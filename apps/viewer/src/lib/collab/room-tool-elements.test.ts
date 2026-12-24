@@ -28,6 +28,7 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { referencedExpressIds } from './entity-reference-wire.js';
+import { bindFileRecords } from './file-records.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
@@ -624,6 +625,8 @@ describe('someone who is already in the room (#14700)', () => {
     registerStoreSlot(store, SLOT);
     const view = new MutablePropertyView(store.properties, 'theirs'), doc = collab.createCollabDoc(), refused: string[] = [];
     roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    // As the viewer does for whoever has the file: the room holds some of its records already (#14903).
+    bindFileRecords(doc, collab, SLOT, store, undefined);
     const detach = attachRemoteApply(docApi, fakeSession(doc), () => ({ modelId: MODEL, store }), {
       isLocallyDeleted: () => false, onRejectedWrite: (reason) => refused.push(reason),
       onProperty: () => {}, onPropertyDelete: () => {},

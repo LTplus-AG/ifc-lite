@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { normalizeIfcTypeName, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FilteredElement } from './filter-evaluate.js';
@@ -23,7 +24,7 @@ export function createdFilterRecord(
     retype: view.getEntityTypeMutation(expressId)?.newType,
     named: view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value] as const),
     positional: view.getPositionalMutationsForEntity(expressId) ?? [],
-  }, store.schemaVersion);
+  }, recordSchemaOf(store));
 }
 
 /** The same class and root values export will write for a live filter result. */

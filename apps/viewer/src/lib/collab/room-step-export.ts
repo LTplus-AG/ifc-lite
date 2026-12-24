@@ -8,8 +8,10 @@ import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
+import { referencedExpressIds } from './entity-reference-wire';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { quantityInRoom, roomUnitsOf } from './room-units';
+import { referenceAttributeSlotsForStore } from './schema-attribute-names';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveRotationState } from '@/lib/placement-rotate';
@@ -155,11 +157,22 @@ export function canExportRoomAsStep(
   const portable = roomSymbolicSource(roomStore);
   if (!portable) return false;
   if (portable.ownerIds.size !== portable.seededIds.size) return false;
+  // The export starts from the file, and would write the placement that an element had there.
+  if (portable.otherPlacements?.size) return false;
   const portableRoomIds = new Set(portable.ownerIds.values());
-  if (portableRoomIds.size !== roomStore.entities.expressId.length) return false;
-  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId))) return false;
+  // Records that the room holds as the source does are in the source. One that was changed is not covered by it.
+  const sharedRoomIds = new Set(portable.sharedRecords?.values());
+  if (portableRoomIds.size + sharedRoomIds.size !== roomStore.entities.expressId.length) return false;
+  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId))) return false;
   if (!roomView) return true;
-  return roomView.getMutations().every(mutation => portableRoomIds.has(mutation.entityId));
+  return roomView.getMutations().every(mutation => portableRoomIds.has(mutation.entityId) && !refersToRoomRecord(roomStore, mutation));
+}
+
+/** Whether an edit names a record by its number in the room's model, which is another record in the file. */
+function refersToRoomRecord(roomStore: IfcDataStore, { type, entityId, attributeName, newValue }: Mutation): boolean {
+  if (type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return false;
+  const slots = referenceAttributeSlotsForStore(roomStore, roomStore.entities.getTypeName(entityId));
+  return referencedExpressIds(newValue, slots[Number(attributeName?.slice(1))] ?? false).size > 0;
 }
 
 /**
@@ -176,7 +189,7 @@ export function roomStepExportSource(
   if (!portable || !canExportRoomAsStep(roomStore, roomView)) return null;
 
   const sourceIdByRoomId = new Map<number, number>();
-  for (const [sourceId, roomId] of portable.ownerIds) sourceIdByRoomId.set(roomId, sourceId);
+  for (const [sourceId, roomId] of [...portable.ownerIds, ...(portable.sharedRecords ?? [])]) sourceIdByRoomId.set(roomId, sourceId);
   const toSourceIds = (ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined => {
     if (ids === null || ids === undefined) return ids;
     const out = new Set<number>();

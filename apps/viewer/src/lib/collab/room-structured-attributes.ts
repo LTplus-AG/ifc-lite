@@ -2,13 +2,80 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcAttributeValue } from '@ifc-lite/data';
+import type { IfcAttributeValue, SharedFileRecords } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { decodeRoomAttributeValue } from './entity-reference-wire.js';
-import { attributeNamesForStore } from './schema-attribute-names.js';
+import { decodeRoomAttributeValue, referencedExpressIds } from './entity-reference-wire.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
 
 interface StructuredEntity {
   attributes?: Readonly<Record<string, unknown>>;
+}
+
+const PROPERTY = 'bsi::ifc::prop::';
+const FILE_SCHEMAS: readonly SharedFileRecords['schemaVersion'][] = ['IFC2X3', 'IFC4', 'IFC4X3'];
+
+/** What the room has of a record that a new element could refer to. */
+interface FoundRecord {
+  path: string;
+  type: string;
+  attributes: IfcAttributeValue[];
+  /** The attributes it should have and does not. */
+  lacks: string[];
+  /** It lacks nothing, and every value could be read. */
+  complete: boolean;
+  refersTo: Set<number>;
+}
+
+const isStorey = ({ type }: { type: string }): boolean => /^IFCBUILDINGSTOREY$/i.test(type);
+const isContext = ({ type }: { type: string }): boolean => /^IFCGEOMETRICREPRESENTATION(SUB)?CONTEXT$/i.test(type);
+
+/**
+ * The attributes a new element needs of this entity when it refers to it as to the record of a file (#14903), or `null`
+ * for an element: the seed gives it only some of its attributes. Of a storey its placement is enough, of an owner
+ * history that there is one.
+ */
+function neededAttributes(type: string, names: readonly string[]): readonly string[] | null {
+  if (isStorey({ type })) return ['ObjectPlacement'];
+  if (type.toUpperCase() === 'IFCOWNERHISTORY') return [];
+  return names.length > 0 && names[0] !== 'GlobalId' ? names : null;
+}
+
+/**
+ * Those of the found records that are whole: complete, and so is every record they refer to, however far. A placement
+ * whose point lost its coordinates would put an element in the wrong place. The contexts are taken all or none, as the
+ * owner shares them: without one, an element would be drawn in another context than the file has for it.
+ *
+ * `lacking` names what is missing in the records that a storey or a context depends on.
+ */
+function wholeRecords(store: IfcDataStore, found: ReadonlyMap<number, FoundRecord>): { whole: Map<number, FoundRecord>; lacking: string[] } {
+  const referrers = new Map<number, number[]>(), broken: number[] = [];
+  const isElement = (id: number) => attributeNamesForStore(store, store.getEntity(id)?.type ?? '')[0] === 'GlobalId';
+  for (const [id, { complete, refersTo }] of found) {
+    if (!complete) broken.push(id);
+    for (const other of refersTo) {
+      if (isElement(other)) continue;
+      if (!found.has(other)) broken.push(id);
+      const known = referrers.get(other);
+      if (known) known.push(id); else referrers.set(other, [id]);
+    }
+  }
+  const whole = new Map(found);
+  for (let id = broken.pop(); id !== undefined; id = broken.pop()) {
+    if (whole.delete(id)) broken.push(...referrers.get(id) ?? []);
+  }
+  const contexts = [...found].filter(([, record]) => isContext(record)).map(([id]) => id);
+  if (contexts.some((id) => !whole.has(id))) for (const id of contexts) whole.delete(id);
+
+  // A set also visits what is added to it meanwhile.
+  const needed = new Set([...found].filter(([, record]) => isContext(record) || isStorey(record)).map(([id]) => id)), lacking: string[] = [];
+  for (const id of needed) {
+    const record = found.get(id);
+    if (!record) continue;
+    for (const other of record.refersTo) needed.add(other);
+    // A storey without a word about its placement is in every room of an older version. The tools say so when one is used.
+    if (!isStorey(record)) for (const name of record.lacks) lacking.push(`${record.path}.${name}: missing`);
+  }
+  return { whole, lacking };
 }
 
 /** Restore CRDT attributes onto an IFCX store's otherwise-empty positional entity rows. */
@@ -16,15 +83,20 @@ export function hydrateStructuredEntityAttributes(
   store: IfcDataStore,
   pathToId: ReadonlyMap<string, number>,
   structuredForPath: (path: string) => StructuredEntity | undefined,
+  /** The schema of the STEP file that was shared; none for an IFCX file. */
+  schemaVersion?: string,
 ): string[] {
+  const fileSchema = FILE_SCHEMAS.find((schema) => schema === schemaVersion);
+  const records = new Map<number, { type: string; attributes: IfcAttributeValue[] }>(), found = new Map<number, FoundRecord>();
+  // First, since the schema says where each attribute goes.
+  if (fileSchema) store.sharedFile = { schemaVersion: fileSchema, records };
   const baseGetEntity = store.getEntity.bind(store);
   const baseGetEntitiesByType = store.getEntitiesByType.bind(store);
   const hydrated = new Map<number, IfcAttributeValue[]>();
   const diagnostics: string[] = [];
   for (const [path, expressId] of pathToId) {
-    const base = baseGetEntity(expressId);
-    const structured = structuredForPath(path);
-    if (!base || !structured?.attributes) continue;
+    const base = baseGetEntity(expressId), given = structuredForPath(path)?.attributes;
+    if (!base || !given) continue;
     const names = attributeNamesForStore(store, base.type);
     // A STEP-backed room payload may already have positional values attached
     // by `attachRoomStepSource` (including GlobalId and relationship slots).
@@ -34,20 +106,31 @@ export function hydrateStructuredEntityAttributes(
       { length: Math.max(names.length, base.attributes.length) },
       (_, index) => index < base.attributes.length ? base.attributes[index] : null,
     );
-    for (const [key, value] of Object.entries(structured.attributes)) {
-      if (!key.startsWith('bsi::ifc::prop::')) continue;
-      const name = key.slice('bsi::ifc::prop::'.length);
+    let complete = true;
+    for (const [key, value] of Object.entries(given)) {
+      if (!key.startsWith(PROPERTY)) continue;
+      const name = key.slice(PROPERTY.length);
       const index = names.indexOf(name);
       if (index < 0) continue;
       const decoded = decodeRoomAttributeValue(store, value);
       if (!decoded.ok) {
         diagnostics.push(`${path}.${name}: ${decoded.reason}`);
+        complete = false;
         continue;
       }
       values[index] = decoded.value as IfcAttributeValue;
     }
     hydrated.set(expressId, values);
+    const needed = fileSchema ? neededAttributes(base.type, names) : null;
+    if (!needed) continue;
+    const lacks = needed.filter((name) => !(`${PROPERTY}${name}` in given)), refersTo = new Set<number>();
+    const slots = referenceAttributeSlotsForStore(store, base.type);
+    for (const name of needed) referencedExpressIds(values[names.indexOf(name)], slots[names.indexOf(name)] ?? false, refersTo);
+    found.set(expressId, { path, type: base.type, attributes: values, lacks, complete: complete && lacks.length === 0, refersTo });
   }
+  const { whole, lacking } = wholeRecords(store, found);
+  for (const [expressId, { type, attributes }] of whole) records.set(expressId, { type, attributes });
+  diagnostics.push(...lacking);
   store.getEntity = (expressId) => {
     const base = baseGetEntity(expressId);
     const attributes = hydrated.get(expressId);

@@ -40,7 +40,7 @@ describe('addRoofToStore', () => {
     expect(roof?.attributes[8]).toBe('.FLAT_ROOF.');
   });
 
-  it('drops PredefinedType for IFC2X3', () => {
+  it('gives an IFC2X3 roof its mandatory ShapeType', () => {
     const view = new MutablePropertyView(null, 'm1');
     const editor = new StoreEditor(makeStore(50), view);
     const result = addRoofToStore(
@@ -49,7 +49,8 @@ describe('addRoofToStore', () => {
       { Position: [0, 0, 0], Width: 6, Depth: 4, Thickness: 0.3 },
     );
     const roof = view.getNewEntities().find((e) => e.expressId === result.roofId);
-    expect(roof?.attributes).toHaveLength(8);
+    expect(roof?.attributes).toHaveLength(9);
+    expect(roof?.attributes[8]).toBe('.FLAT_ROOF.');
   });
 
   it('supports polygon profile', () => {

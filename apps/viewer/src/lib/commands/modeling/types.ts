@@ -198,7 +198,7 @@ export interface ModelingCommand<G = unknown> {
   /** Backspace: drop the last placed point. Absent = the key falls through. */
   undoPoint?(g: G): G;
   ghost?(g: G, ctx: CommandContext): MeshData[];
-  validate?(g: G, ctx: CommandContext): { ok: true } | { ok: false; reasonKey: TranslationKey };
+  validate?(g: G, ctx: CommandContext): { ok: true } | { ok: false; reasonKey: TranslationKey; reason?: string };
   commit(g: G, tx: AuthoringTransaction): CommitResult;
   /** The gesture after a successful commit. Default: a fresh `init`. */
   afterCommit?(g: G, result: CommitResult, ctx: CommandContext): G | CommandSignal;

@@ -39,8 +39,8 @@ const plus = (a: readonly number[], b: readonly number[]) => a.map((v, i) => v +
 
 afterEach(cleanUp);
 /** `load` with a repeated shape at `START`, and a parsed file, which a 2D drawing asks for the type. */
-async function loadAt(t: TestContext, lift: number, map?: typeof turned): Promise<Loaded> {
-  const loaded = await load(t, lift, START, false, map), { model } = loaded;
+async function loadAt(t: TestContext, lift: number, map?: typeof turned, start = START): Promise<Loaded> {
+  const loaded = await load(t, lift, start, false, map), { model } = loaded;
   Object.assign(model, { ifcDataStore: await storeOf(INSTANCED) });
   await act(async () => useViewerStore.setState({ models: new Map([[model.id, model]]) }));
   return loaded;
@@ -196,4 +196,17 @@ it('a move of an element that is partly released follows a turn made before it i
   });
   // [1, 3, -2] with the move is [2, 3, -2] in the model's axes, and a quarter turn takes x to -z.
   assert.deepEqual(drawn(scene), [[-2, 3, -2]]);
+});
+
+it('two far parts of a moved element are read back where the file has them, also where the map bends', async (t) => {
+  // Bends far more than a map projection, so that the difference shows. The live scene shifts both parts alike.
+  const bend = (x: number, y: number, z: number): Point => [x + 1e-6 * x * x, y, z];
+  const loaded = await loadAt(t, 0, bend, [0, 0, 0]), { model, scene } = loaded;
+  enqueueInstancedShards(model.id, [buildShardBytes(INSTANCED, [1000, 0, 0])], instancedShardSupplyToken(model.id));
+  await drained();
+  await move([[INSTANCED, [10, 0, 0]]]);
+  assert.deepEqual(drawn(scene), [[10, 0, 0], [1011, 0, 0]], 'in the scene');
+  await loaded.release();
+  const places = [[10, 0, 0], [1011.02, 0, 0]]; // the file has them at 10 and 1010
+  assert.deepEqual(await found(loaded), { exported: places, drawing: places }, 'after the release');
 });

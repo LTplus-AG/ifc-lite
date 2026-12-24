@@ -96,6 +96,7 @@ class DiskWorker {
 function show(scene: Scene): void {
   setGlobalRendererRef({ current: {
     isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
+    setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
     getGPUDevice: () => device, getPipeline: () => pipeline, getScene: () => scene,
     getCamera: () => new Proxy({}, { get: () => () => {} }), prepareDirectSnapshotPicking: async () => true,
   } as unknown as Renderer });

@@ -32,7 +32,7 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { registerViewportCapture } from '../lib/viewport-capture.js';
 import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
-import { discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '../store/instancedShardQueue.js';
+import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
@@ -278,8 +278,12 @@ async function released(occurrences: [number, number][], work: (scene: Awaited<R
   const store = useViewerStore as unknown as StoreApi<TapState>;
   await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `moved-${process.pid}-${occurrences.length}`, locks: null } } as never });
   try {
-    enqueueInstancedShards(MODEL, [shard(occurrences)], instancedShardGeneration());
+    // The reopen drew its instanced shapes before the backing started, so they count only once supplied anew and stated whole.
+    discardInstancedShards();
+    const supply = instancedShardSupplyToken(MODEL);
+    enqueueInstancedShards(MODEL, [shard(occurrences)], supply);
     drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
+    completeInstancedShardSupply(MODEL, 1, supply);
     const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
     assert.equal(status.complete, true);
     scene.releaseGeometryData();

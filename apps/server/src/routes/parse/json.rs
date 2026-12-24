@@ -107,7 +107,7 @@ pub async fn parse_full(
         parse_in_worker(&state, JobKind::Json, raw_query, &cache_key, data, admission_guard).await?;
 
     // Cache result (background). Also mirror the symbolic stream into the
-    // dedicated `{cache_key}-symbolic-v8` entry so it's reachable through
+    // dedicated `{cache_key}-symbolic-v9` entry so it's reachable through
     // `GET /api/v1/parse/symbolic/{cache_key}` regardless of which endpoint
     // first processed the file (issue #900).
     // The write shares the body's bytes, so it holds their reservation too.

@@ -14,6 +14,7 @@ import { toast } from '@/components/ui/toast';
 import type { LandXmlTinDocument } from './landXmlSemantics';
 import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from './federationAlign';
 import { capturePreAlignment } from './federationRealign';
+import { InstanceAlignmentPass, measureShardBytes, type ModelInstanceAlignment } from '@/lib/geo/instance-alignment';
 import { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } from './landXmlSpatialLines';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
 import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
@@ -25,6 +26,8 @@ export interface FederatedSpatialFinalizeResult {
   federationAlignmentStatus: FederatedModel['federationAlignmentStatus'];
   /** The anchor placement the geometry was re-baked into; see `FederatedModel.alignmentReference`. */
   alignmentReference?: ModelSpatialPlacement;
+  /** Where that placement puts the model's instanced parts; see `FederatedModel.instanceAlignment`. */
+  instanceAlignment?: ModelInstanceAlignment;
   /** LandXML only, and only when non-empty: the assumptions the placement actually rests on. */
   landXmlAssumptionsApplied?: readonly LandXmlGeorefAssumption[];
 }
@@ -121,6 +124,8 @@ function reportFederationAlignmentOutcome(
 export async function finalizeFederatedSpatialPlacement(options: {
   dataStore: IfcDataStore;
   geometry: GeometryResult;
+  /** The model's GPU-instancing shards, read and never changed: they are also what the cache stores. */
+  instancedShards?: readonly ArrayBuffer[];
   modelId: string;
   fileName: string;
   spatialReference?: ModelSpatialReference;
@@ -181,18 +186,23 @@ export async function finalizeFederatedSpatialPlacement(options: {
     : extractModelSpatialPlacement(options.dataStore, options.geometry.coordinateInfo, mutation);
   let preAlignment: PreAlignmentSnapshot | undefined;
   let federationAlignmentStatus: FederatedModel['federationAlignmentStatus'] = 'none';
+  let instanceAlignment: ModelInstanceAlignment | undefined;
   const assumeIfcSharedVertical = useViewerStore.getState().ifcSharedVerticalDatum;
   const unknownVertical = options.landXmlDocument ? unknownVerticalPolicy(options.landXmlAssumptions)
     : parsed && reference ? ifcUnknownVerticalPolicy(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : 'refuse';
   if (reference && parsed) {
     options.setProgress({ phase: 'Aligning georeferenced model', percent: 90 });
     preAlignment = capturePreAlignment(options.geometry);
+    const { instancedShards = [] } = options;
+    const instances = new InstanceAlignmentPass((map) => measureShardBytes(instancedShards, map));
     const status = await alignGeometryToReference(options.geometry, parsed, reference, {
       allowEmptyGeometry: hasLandXmlSpatialRecords(options.landXmlDocument),
       unknownVertical,
+      instances,
     });
     if (!options.isCurrent()) return null;
     federationAlignmentStatus = status;
+    instanceAlignment = instances.record(status);
     // An identity spatial transform leaves vertices untouched, but the model
     // has nevertheless entered the reference frame. Commit that frame before
     // the LandXML render-frame pass below: reframing from the old source RTC
@@ -245,5 +255,5 @@ export async function finalizeFederatedSpatialPlacement(options: {
     ? ifcSharedVerticalDatumApplied(parsed.spatialReference, reference.spatialReference, federationAlignmentStatus, assumeIfcSharedVertical)
     : undefined;
   return { preAlignment, federationAlignmentStatus, ifcSharedVerticalDatumAssumed,
-    ...alignmentReferencePatch(federationAlignmentStatus, reference), ...appliedPatch(applied) };
+    ...alignmentReferencePatch(federationAlignmentStatus, reference), ...(instanceAlignment ? { instanceAlignment } : {}), ...appliedPatch(applied) };
 }

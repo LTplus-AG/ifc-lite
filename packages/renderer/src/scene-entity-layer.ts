@@ -17,7 +17,8 @@ import {
   recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn,
   translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformBridge,
 } from './scene-entity-transforms.js';
-import { setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
+import { measureModelInstancesIn, setModelInstanceFrameIn, setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
+import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 import { computeEntityLocalBounds, computeEntityTransform } from './scene-entity-bounds.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ModelYaw } from './model-translation.js';
@@ -137,6 +138,15 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
   getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
   setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
     return setModelRotationIn(this, SceneEntityLayer.editBridge, modelIndex, angle, pivot);
+  }
+
+  /** The frame federation alignment put this model's instanced occurrences in (#14862), and what a frame would do to them. */
+  getModelInstanceFrame(modelIndex: number): InstanceFrame | null { return this.modelTranslations.getInstanceFrame(modelIndex); }
+  setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean {
+    return setModelInstanceFrameIn(this, SceneEntityLayer.editBridge, modelIndex, frame);
+  }
+  measureModelInstances(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent {
+    return measureModelInstancesIn(this, modelIndex, map, toleranceM);
   }
 
   /** Bulk variant of `translateMeshesForEntity`. */

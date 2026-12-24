@@ -196,14 +196,15 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
                 i += 1;
                 continue;
             }
+            let shallow_band = flush_band_at(mag);
             let delta = if min_sin < 0.1 {
-                (0.25 * min_sin).min(delta).max(band * 4.0)
+                (0.25 * min_sin).min(delta).max(shallow_band * 4.0)
             } else {
                 delta
             };
             let (quad, probe2, precomputed) = if min_sin < 0.1 {
                 let Some((q, pr, na, nb)) = super::coplanar::shallow_edge_sweep(
-                    a, b, ed, n2, ap, d_prev, lp, d_next, ln, band, delta,
+                    a, b, ed, n2, ap, d_prev, lp, d_next, ln, shallow_band, delta,
                 ) else {
                     i += 1;
                     continue;

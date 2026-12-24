@@ -334,19 +334,22 @@ fn the_wall_of_issue_098_has_its_exact_surface_14573() {
     let mut faults = Vec::new();
     in_both_frames(|local| {
         let result = process(WALL_W, &ProcessingRequest::full_pass(), &mut ());
-        for mesh in &result.meshes {
-            let (volume, area) =
-                (signed_volume(&mesh.positions, &mesh.indices), surface(&mesh.positions, &mesh.indices));
-            let line = format!(
-                "local frame {local}, #{}: volume {volume:.4} m3, surface {area:.4} m2, {} open edges",
-                mesh.express_id,
-                open_edges(&mesh.positions, &mesh.indices, 1.0e4)
-            );
-            println!("[#14573 wall_W] {line}");
-            if mesh.express_id == 928204 && ((volume - 32.4191).abs() > 0.01 || (area - 169.107).abs() > 0.02) {
-                faults.push(line);
-            }
+        let Some(mesh) = result.meshes.iter().find(|m| m.express_id == 928204) else {
+            faults.push(format!("local frame {local}: wall #928204 missing"));
+            return;
+        };
+        let (volume, area) = (
+            signed_volume(&mesh.positions, &mesh.indices),
+            surface(&mesh.positions, &mesh.indices),
+        );
+        let open = open_edges(&mesh.positions, &mesh.indices, 1.0e4);
+        let line = format!(
+            "local frame {local}, #928204: volume {volume:.4} m3, surface {area:.4} m2, {open} open edges"
+        );
+        println!("[#14573 wall_W] {line}");
+        if (volume - 32.4191).abs() > 0.01 || (area - 169.107).abs() > 0.02 || open > 0 {
+            faults.push(line);
         }
     });
-    assert!(faults.is_empty(), "exact 32.4191 m3 and 169.107 m2:\n{}", faults.join("\n"));
+    assert!(faults.is_empty(), "exact 32.4191 m3, 169.107 m2 and 0 open edges:\n{}", faults.join("\n"));
 }

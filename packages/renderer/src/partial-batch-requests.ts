@@ -87,10 +87,9 @@ export class PartialBatchRequests {
    *          no split, or it cannot be partitioned (CPU geometry released, a
    *          colour-merged piece, a cold bucket). Hide/isolate alone never
    *          splits: a partly hidden batch is drawn whole and its hidden
-   *          entities are discarded on the GPU (#10264 S2). The whole draw is
-   *          routed by `shouldRouteBatchTransparent` and faded by the lowest
-   *          alpha of `ids`, the pre-#677/#4129 behaviour: a mixed batch stays
-   *          transparent and a fade is too wide, never missing or drawn twice.
+   *          entities are discarded on the GPU (#10264 S2). A batch that wants
+   *          a split but cannot be partitioned is then drawn once per
+   *          {@link subsets} instead (`entity-layers.ts`, #14772).
    */
   pushSplit(batch: BatchedMesh, isTransparent: boolean, ids: Set<number> | null = null): boolean {
     const groups = this.alphaGroups(batch, ids);
@@ -107,6 +106,26 @@ export class PartialBatchRequests {
     if (split == null || !this.canPartition(batch)) return false;
     this.emit(batch, split, '');
     return true;
+  }
+
+  /** Whether any batch of this routing could want a split: false costs a caller nothing per batch. */
+  maySplit(isTransparent: boolean): boolean {
+    return this.xray.active || (isTransparent && this.colorOverrides != null && this.colorOverrides.size > 0);
+  }
+
+  /**
+   * The entity sets {@link pushSplit} would draw apart, in its order, without
+   * asking whether the batch can be partitioned; null when one draw is enough.
+   */
+  subsets(batch: BatchedMesh, isTransparent: boolean, ids: Set<number> | null = null): Set<number>[] | null {
+    const halves = (set: Iterable<number>, transparent: boolean): Set<number>[] | null => {
+      const split = mixedPromotion(set, this.colorOverrides, transparent, this.userFaded);
+      return split && [split.promoted, split.remaining];
+    };
+    const groups = this.alphaGroups(batch, ids);
+    return groups != null
+      ? groups.flatMap((g) => halves(g.ids, g.alpha < OPAQUE_ALPHA_CUTOFF) ?? [g.ids])
+      : halves(ids ?? batch.expressIds, isTransparent);
   }
 
   /**

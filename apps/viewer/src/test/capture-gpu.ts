@@ -22,6 +22,7 @@ export function installCaptureGpu(renderer: Renderer, canvas: HTMLCanvasElement,
   const savedEnums = Object.keys(enums).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
   for (const [name, value] of Object.entries(enums)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   let refusal: CaptureRenderRefusal | null = null;
+  let scopeAnswer = (): Promise<GPUError | null> => Promise.resolve(null);
   const stats = { submissions: 0, encodedPasses: 0, finished: 0, pushedScopes: 0, poppedScopes: 0 };
   const pass = new Proxy({}, { get: () => () => {} });
   const encoder = new Proxy({}, { get: (_target, name) => {
@@ -50,7 +51,7 @@ export function installCaptureGpu(renderer: Renderer, canvas: HTMLCanvasElement,
         },
       };
       case 'pushErrorScope': return () => { stats.pushedScopes++; };
-      case 'popErrorScope': return () => { stats.poppedScopes++; return Promise.resolve(null); };
+      case 'popErrorScope': return () => { stats.poppedScopes++; return scopeAnswer(); };
       case 'createCommandEncoder': return () => encoder;
       case 'createBuffer': return ({ size }: GPUBufferDescriptor) => {
         const data = new ArrayBuffer(size);
@@ -90,6 +91,8 @@ export function installCaptureGpu(renderer: Renderer, canvas: HTMLCanvasElement,
   state.pipeline = pipeline;
   return {
     stats,
+    /** What each later error scope reports; a promise left open keeps a growing table unconfirmed (#14772). */
+    answerScopes(answer: () => Promise<GPUError | null>): void { scopeAnswer = answer; },
     refuse(mode: CaptureRenderRefusal): () => void {
       refusal = mode;
       const rect = canvas.getBoundingClientRect;

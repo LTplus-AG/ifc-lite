@@ -215,6 +215,24 @@ describe('room seed + reconstruct: two copies of one file (#4444)', () => {
     reconstructor.teardown();
   });
 
+  it('#14787 says that shapes were replaced when a peer changes the geometry, not when shapes first arrive or properties change', async () => {
+    const { reconstructor, store } = joiner(doc, blobStore, 'r1');
+    const model = () => store.state().models.get('room:r1:m1')!;
+    await reconstructor.reconstruct();
+    assert.equal(model().roomShapesRevision, undefined);
+    const properties = model().ifcDataStore;
+    collab.setAttribute(doc, `/m1/${WALL_GUID}`, 'bsi::ifc::prop::Name', 'Renamed in copy B');
+    await reconstructor.reconstruct();
+    assert.notEqual(model().ifcDataStore, properties);
+    assert.equal(model().roomShapesRevision, undefined);
+    collab.addGeometryRef(doc, `/m1/${WALL_GUID}`, collab.getGeometryRef(doc, `/m0/${WALL_GUID}`)!.geomIds[0]);
+    const shapes = model().geometryResult;
+    await reconstructor.reconstruct();
+    assert.notEqual(model().geometryResult, shapes);
+    assert.ok((model().roomShapesRevision ?? 0) > 0);
+    reconstructor.teardown();
+  });
+
   it('queues a fresh snapshot when a reconstruction is requested in flight', async () => {
     let releaseFirstParse: (() => void) | undefined;
     let firstParseStarted: (() => void) | undefined;

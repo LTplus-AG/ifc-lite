@@ -208,6 +208,27 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 }
 
 const PREFIX = 'ifc-lite:placements:v1:';
+/**
+ * What is saved for the workspace as it is, and the frame key it was saved under.
+ *
+ * Nothing under the current key: try the pre-#4936 georeferenced key
+ * format once, so a real placement saved under viewer 1.47.x is not silently
+ * dropped (see `legacyGeoreferencedFrameKey`). `savedFrame` is then the
+ * legacy string itself, matching `manifest.frameKey` as saved, not the
+ * current key; the next save writes back under the current key, with the
+ * records it does not replace.
+ * Never behind an explicit re-alignment pin: the legacy key is derived from
+ * the anchor's OWN embedded georef, i.e. the frame the workspace was
+ * re-aligned AWAY from, so a manifest found under it holds pivots for a
+ * different CRS than the pinned one (#4936 round 6 review).
+ */
+function savedRecord(storage: Pick<Storage, 'getItem'>, state: ViewerState): { saved: string | null; savedFrame: string } {
+  const frame = placementFrameKey(state), saved = storage.getItem(PREFIX + frame);
+  if (saved || state.modelPlacement.realignedFrameKey) return { saved, savedFrame: frame };
+  const legacy = legacyGeoreferencedFrameKey(state);
+  return legacy && legacy !== frame ? { saved: storage.getItem(PREFIX + legacy), savedFrame: legacy } : { saved, savedFrame: frame };
+}
+
 /** `unapplied`: models whose saved placement is not in effect (yet), so what they stand in now must not replace it. */
 export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, unapplied?: ReadonlySet<string>): void {
   const frame = placementFrameKey(state), key = PREFIX + frame;
@@ -215,7 +236,7 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   const manifest = makePlacementManifest(models, state.modelPlacement.placements, frame);
   // Keep unloaded sources for later restoration, but replace all records for
   // loaded fingerprints, including explicit zero/reset placements.
-  const previous = storage.getItem(key);
+  const previous = savedRecord(storage, state).saved;
   const incoming = new Set(manifest.models.map((entry) => entry.sourceContentHash));
   if (previous) {
     try {
@@ -231,25 +252,11 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
 }
 
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState): Map<string, ModelPlacement> {
-  const frame = placementFrameKey(state);
-  let saved = storage.getItem(PREFIX + frame), resolveFrame = frame;
-  // Nothing under the current key: try the pre-#4936 georeferenced key
-  // format once, so a real placement saved under viewer 1.47.x is not silently
-  // dropped (see `legacyGeoreferencedFrameKey`). `resolveFrame` is the
-  // legacy string itself, matching `manifest.frameKey` as saved, not the
-  // current `frame`; the next save writes back under the current key.
-  // Never behind an explicit re-alignment pin: the legacy key is derived from
-  // the anchor's OWN embedded georef, i.e. the frame the workspace was
-  // re-aligned AWAY from, so a manifest found under it holds pivots for a
-  // different CRS than the pinned one (#4936 round 6 review).
-  if (!saved && !state.modelPlacement.realignedFrameKey) {
-    const legacy = legacyGeoreferencedFrameKey(state);
-    if (legacy && legacy !== frame) { saved = storage.getItem(PREFIX + legacy); resolveFrame = legacy; }
-  }
+  const { saved, savedFrame } = savedRecord(storage, state);
   if (!saved) return new Map();
   const manifest = parsePlacementManifest(saved);
   manifest.models = manifest.models.filter((entry) => entry.sourceContentHash !== null &&
     [...state.models].filter(([, model]) => model.sourceContentHash === entry.sourceContentHash).length === 1);
-  const restored = resolvePlacementManifest(manifest, state.models, resolveFrame);
+  const restored = resolvePlacementManifest(manifest, state.models, savedFrame);
   return new Map([...restored].filter(([id]) => !state.modelPlacement.placements.has(id)));
 }

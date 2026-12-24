@@ -228,6 +228,31 @@ it('#14787 a turn asked for while the saved place waits is about the point it wa
   }
 });
 
+for (const [what, patch] of [
+  ['its load time is set back, as after a failed replacement', { loadedAt: 5 }],
+  ['its source file is named anew', { sourceFile: new File(['same'], 'house.ifc') }],
+] as const) {
+  it(`#14787 what waits for a reopened model is carried out when meanwhile ${what}`, async () => {
+    for (const byUser of [false, true]) {
+      localStorage.clear();
+      await saveHeading();
+      await open(reopen);
+      const read = holdReads(MODEL);
+      identify();
+      const turning = byUser ? state().setModelRotation([MODEL], { ...QUARTER, angle: 1 }) : undefined; // waits behind the saved heading
+      act(() => state().updateModel(MODEL, patch));
+      await act(async () => { read.release(); await turning; });
+      await settled(() => heading() === (byUser ? 1 : QUARTER.angle));
+      assert.equal(savedHeading(), heading());
+    }
+  });
+}
+
+const place = () => { const { translation, rotation } = placementFor(state().modelPlacement, MODEL); return [translation, rotation.angle]; };
+const saved = () => { const entry = savedPlacement(); return entry && [entry.translation, entry.rotation.angle]; };
+const TURNED = [[0, 0, 0], QUARTER.angle], MOVED = [[5, 0, 0], 0];
+const runningRead = () => useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
+
 /** Another model whose offset makes the workspace frame a different one, with its own saved places. */
 const changeFrame = () => act(() => {
   const before = placementFrameKey(state()), model = { ...fixtureModel('far'), loadedAt: 1 }, box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
@@ -248,7 +273,6 @@ for (const end of ['read', 'cancelled'] as const) {
     identify();
     assert.equal(savedHeading(), QUARTER.angle);
     changeFrame();
-    const place = () => { const { translation, rotation } = placementFor(state().modelPlacement, MODEL); return [translation, rotation.angle]; };
     const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
     assert.ok(job);
     await act(async () => { if (end === 'cancelled') cancelActivity(job.id); read.release(); });
@@ -260,3 +284,97 @@ for (const end of ['read', 'cancelled'] as const) {
     assert.deepEqual([place()[0], savedPlacement()?.translation], [[10, 0, 0], [10, 0, 0]], 'a move of the user is added');
   });
 }
+
+/** Saves a move in the model's own frame and a turn in the other one, then reopens it in its own frame. */
+async function savedInBothFrames() {
+  await open(firstOpening);
+  identify();
+  applyMove();
+  await open(firstOpening);
+  changeFrame();
+  identify();
+  await act(async () => { await state().setModelRotation([MODEL], QUARTER); });
+  assert.deepEqual(saved(), TURNED);
+  await open(reopen);
+  identify();
+  assert.deepEqual(place(), MOVED);
+}
+
+it('#14787 a place that was only restored gives way to the one saved for the frame that comes, and back again', async () => {
+  await savedInBothFrames();
+  const read = holdReads(MODEL);
+  changeFrame();
+  assert.deepEqual(saved(), TURNED, 'not saved over');
+  read.release();
+  await settled(() => heading() === QUARTER.angle);
+  assert.deepEqual([place(), saved()], [TURNED, TURNED]);
+  act(() => state().removeModel('far'));
+  await settled(() => heading() === 0);
+  assert.deepEqual([place(), saved()], [MOVED, MOVED], 'its own frame again');
+});
+
+it('#14787 the place saved for the frame that comes stays saved when the read for it is cancelled', async () => {
+  await savedInBothFrames();
+  const read = holdReads(MODEL);
+  changeFrame();
+  const job = runningRead();
+  assert.ok(job);
+  await act(async () => { cancelActivity(job.id); read.release(); });
+  await settled(() => !runningRead());
+  act(() => state().addModel({ ...fixtureModel('other'), sourceContentHash: 'other-source' }));
+  act(() => { state().openReposition(['other']); state().previewModelTranslation([5, 0, 0]); state().applyModelTranslation(); }); // saves the workspace
+  assert.deepEqual(saved(), TURNED);
+});
+
+it('#14787 a place the user gave the model is carried into the frame that comes and saved there', async () => {
+  await savedInBothFrames();
+  applyMove();
+  changeFrame();
+  assert.deepEqual([place(), saved()], [[[10, 0, 0], 0], [[10, 0, 0], 0]]);
+});
+
+it('#14787 a move made directly after the frame changed is the one that stays', async () => {
+  await savedInBothFrames();
+  act(() => {
+    changeFrame();
+    state().openReposition([MODEL]); state().previewModelTranslation([5, 0, 0]); state().applyModelTranslation();
+  });
+  assert.deepEqual([place(), saved()], [[[10, 0, 0], 0], [[10, 0, 0], 0]]);
+});
+
+it('#14787 a restored place is carried into a frame nothing is saved for, also when its heading waits', async () => {
+  await open(firstOpening);
+  identify();
+  applyMove();
+  await open(reopen);
+  identify();
+  changeFrame();
+  assert.deepEqual([place(), saved()], [MOVED, MOVED]);
+
+  localStorage.clear();
+  await saveHeading();
+  await open(reopen);
+  const read = holdReads(MODEL);
+  identify();
+  changeFrame();
+  assert.equal(saved(), undefined);
+  read.release();
+  await settled(() => heading() === QUARTER.angle);
+  assert.deepEqual(saved(), TURNED);
+});
+
+it('#14787 what another model has saved for the frame that comes is restored, not overwritten by its unmoved place', async () => {
+  const addOther = () => act(() => state().addModel({ ...fixtureModel('other'), idOffset: 200, sourceContentHash: 'other-source' }));
+  const moveOther = () => act(() => { state().openReposition(['other']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation(); });
+  await open(firstOpening);
+  addOther();
+  changeFrame();
+  moveOther();
+  await open(firstOpening);
+  addOther();
+  identify();
+  applyMove(); // so that the change of frame has something to save
+  changeFrame();
+  assert.deepEqual(placementFor(state().modelPlacement, 'other').translation, [7, 0, 0]);
+  assert.deepEqual(place(), MOVED);
+});

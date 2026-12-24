@@ -25,6 +25,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
+import type { ViewerState } from '@/store';
 
 /** The slice actions this helper needs (a narrow view of the viewer store). */
 export interface RoomModelApplyState {
@@ -38,6 +39,12 @@ export interface RoomModelApplyState {
   /** Signal that mesh positions/normals were mutated in place (dataSlice.ts) — see
    *  the call below for why the non-active-model branch needs it too. */
   bumpGeometryContentVersion: () => void;
+}
+
+/** Say that shapes a room model already had were replaced or moved, for whoever keeps a point picked on them (`sameShapes`, #14787). */
+export function noteRoomShapesChanged(state: Pick<ViewerState, 'models' | 'updateModel'>, roomModelId: string): void {
+  const model = state.models.get(roomModelId);
+  if (model) state.updateModel(roomModelId, { roomShapesRevision: (model.roomShapesRevision ?? 0) + 1 });
 }
 
 /**

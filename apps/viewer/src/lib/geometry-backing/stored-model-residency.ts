@@ -182,9 +182,7 @@ function commitRound(): void {
 function refuseClosed(next: WaitingChange): boolean {
   const { models } = next.api.getState();
   for (const [id, then] of next.models) {
-    const now = models.get(id);
-    // The stored shapes belong to one store; any other model may get its properties while this waits.
-    if (sameOpening(then, now) && (!keepsFlatMeshesStored(then) || now?.ifcDataStore === then.ifcDataStore)) continue;
+    if (sameOpening(then, models.get(id))) continue;
     leave(next);
     next.reject(refused('storedClosed', then.name));
     return true;

@@ -363,7 +363,7 @@ it('#14787 a turn together with a server model whose properties arrive during th
 
 for (const [how, replace] of [
   ['the same file is opened again', (other: FederatedModel) => { state().removeModel('other'); state().addModel(other); }],
-  ['it is refreshed', (other: FederatedModel) => state().upsertModel({ ...other, sourceFile: new File(['anew'], 'other.ifc') })],
+  ['it is refreshed', (other: FederatedModel) => state().upsertModel({ ...other, ifcDataStore: fixtureModel('other').ifcDataStore, sourceFile: new File(['anew'], 'other.ifc') })],
 ] as const) {
   it(`#14787 waiting turns are refused as closed when ${how} under the id of one of their models`, async () => {
     await firstOpening();

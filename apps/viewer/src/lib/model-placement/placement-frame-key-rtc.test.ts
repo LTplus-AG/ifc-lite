@@ -381,6 +381,10 @@ describe('restoreWorkspacePlacements falls back to the pre-#4936 (v1.47.0) legac
 
     const restored = restoreWorkspacePlacements(disk, state).get('a');
     assert.deepEqual(restored?.translation, [7, 0, 0], 'a real placement saved under the v1.47.0 key must still be found');
+    // The first save under the current key hides the old record, so it has to take over what it does not replace (#14787).
+    saveWorkspacePlacements(disk, state, new Set(['a']));
+    assert.ok(disk.getItem('ifc-lite:placements:v1:' + placementFrameKey(state)));
+    assert.deepEqual(restoreWorkspacePlacements(disk, state).get('a')?.translation, [7, 0, 0]);
   });
 
   it('does not fall back once the workspace is pinned by an explicit re-alignment (#4936 round 6 review)', async () => {

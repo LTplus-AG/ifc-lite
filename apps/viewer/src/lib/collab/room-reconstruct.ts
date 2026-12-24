@@ -15,12 +15,12 @@
  */
 import type { BlobStore, CollabSession, LocalPlacement, ModelSlot, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MeshData } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { applyRoomModelData } from './room-model-apply';
+import { applyRoomModelData, noteRoomShapesChanged } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
@@ -254,26 +254,23 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           }
         },
       };
+      const publish = (geometryResult: GeometryResult) => {
+        // The first time shapes only arrive. After that they take the place of others under the same model.
+        if (!firstBuild) noteRoomShapesChanged(deps.get(), modelId);
+        applyRoomModelData(deps.get(), modelId, { geometryResult });
+      };
+      const fromMeshes = (list: MeshData[]) => buildGeometryResultFromMeshes(rehome(list, idOffset), payload.geometryResult.coordinateInfo);
       const meshes = await hydrateGeometryFromRoom(slotApi, session, blobStore, payload.pathToId, {
         cache: geomCache,
         onFailure: (message) => {
           if (live()) deps.notify(message);
         },
         onProgress: (soFar) => {
-          if (live() && soFar.length > 0) {
-            applyRoomModelData(deps.get(), modelId, {
-              geometryResult: buildGeometryResultFromMeshes(rehome(soFar, idOffset), payload.geometryResult.coordinateInfo),
-            });
-          }
+          if (live() && soFar.length > 0) publish(fromMeshes(soFar));
         },
       });
       lastMeshCount += meshes.length;
-      if (live()) {
-        applyRoomModelData(deps.get(), modelId, {
-          geometryResult:
-            meshes.length > 0 ? buildGeometryResultFromMeshes(rehome(meshes, idOffset), payload.geometryResult.coordinateInfo) : payload.geometryResult,
-        });
-      }
+      if (live()) publish(meshes.length > 0 ? fromMeshes(meshes) : payload.geometryResult);
     }
     return { payload, state };
   };

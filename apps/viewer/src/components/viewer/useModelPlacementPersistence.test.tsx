@@ -168,3 +168,39 @@ it('saves a translation-only placement under the new key when a convergence re-a
   assert.deepEqual(restoreWorkspacePlacements(localStorage, reloaded).get('again')?.translation, [5, 0, 0],
     'the placement must be saved under the post-convergence key, or it is lost on reload');
 });
+
+it('a restored heading whose pivot a convergence rebases still counts as restored, and gives way to what is saved for that frame (#14787)', () => {
+  const anchor = { x: 777, y: 888, z: 999 };
+  const anchored = (id: string, at?: CoordinateInfo['wasmRtcOffset']) => ({ ...modelWithAnchor(id, at), loadedAt: 1 }); // the frame rule passes over a model without a load time
+  const turn = (angle: number) => ({ translation: [0, 0, 0] as [number, number, number], rotation: { angle, pivot: [1, 2, 3] as [number, number, number] }, locked: false });
+  const savedIn = (at: CoordinateInfo['wasmRtcOffset'], angle: number) => saveWorkspacePlacements(localStorage, {
+    ...useViewerStore.getState(), ...fixtureModels(anchored('first', at)), geometryResult: null,
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([['first', turn(angle)]])) });
+  const heading = () => useViewerStore.getState().modelPlacement.placements.get('first')?.rotation.angle;
+  localStorage.clear();
+  savedIn(undefined, 0.5);
+  savedIn(anchor, 1);
+  useViewerStore.setState({ ...fixtureModels(anchored('first')), geometryResult: null, modelPlacement: emptyPlacementState(), repositionOpen: false });
+  render(<Harness />);
+  assert.equal(heading(), 0.5);
+  act(() => {
+    const live = useViewerStore.getState().models.get('first')!.geometryResult!;
+    (live as { coordinateInfo: CoordinateInfo }).coordinateInfo = coordInfo(anchor);
+    useViewerStore.getState().rebasePlacementFrame(new Map([['first', { x: -anchor.x, y: -anchor.y, z: -anchor.z }]]));
+    useViewerStore.getState().updateModel('first', {});
+  });
+  assert.equal(heading(), 1);
+  const reloaded = { ...useViewerStore.getState(), ...fixtureModels(anchored('again', anchor)), modelPlacement: emptyPlacementState() };
+  assert.equal(restoreWorkspacePlacements(localStorage, reloaded).get('again')?.rotation.angle, 1);
+});
+
+it('an explicit re-alignment looks up what is saved for its frame, although no model changes (#14787)', () => {
+  const pin = JSON.stringify({ explicitTarget: 'EPSG:3857' });
+  const pinned = { ...useViewerStore.getState(), ...fixtureModels(model('saved')) };
+  pinned.modelPlacement = { ...importPlacements(emptyPlacementState(), new Map([['saved', { translation: [7, 0, 0], locked: false }]])), realignedFrameKey: pin };
+  saveWorkspacePlacements(localStorage, pinned);
+  const ui = render(<Harness />);
+  assert.equal(ui.textContent, '25,0,0');
+  act(() => useViewerStore.setState((state) => ({ modelPlacement: { ...state.modelPlacement, realignedFrameKey: pin } })));
+  assert.equal(ui.textContent, '7,0,0');
+});

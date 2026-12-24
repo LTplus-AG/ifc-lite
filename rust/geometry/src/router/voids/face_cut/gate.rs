@@ -42,10 +42,11 @@ fn moved(x: f64) -> f64 {
     0.5 * SNAP_GRID + x.abs() * f64::from(f32::EPSILON)
 }
 
-/// Half a step of f32 at `x`: the rounding of that one coordinate.
+/// Half a step of f32 at `x`: the rounding of that one coordinate. The steps
+/// double at a power of two; the finer ones, towards zero, are read there.
 fn rounding(x: f64) -> f64 {
     let x = x.abs() as f32;
-    0.5 * f64::from(x.next_up() - x)
+    0.5 * f64::from(x - x.next_down())
 }
 
 /// What storing the two solids can have moved them anywhere on them, per axis.
@@ -131,10 +132,10 @@ pub(super) fn flush(
     Ok(pairs)
 }
 
-/// How `g` lies to `f` over the rectangle their boxes share. It has to be
-/// certain at each corner. `None` for faces that share no area or are not
-/// parallel, and where the answers differ: one plane leaves the other there, as
-/// steeper ones do, and the cut asks for each corner again.
+/// How `g` lies to `f` over the rectangle their boxes share: on the same side
+/// at each of its corners, or it is not certain. Corners that differ say nothing
+/// about the middle, where both faces can stray towards each other. `None` for
+/// faces that share no area or are not parallel.
 fn lie(f: &Face, g: &Face, band: Band) -> Result<Option<Side>, Refuse> {
     if dot(f.n, g.n).abs() < PARALLEL {
         return Ok(None);
@@ -147,13 +148,15 @@ fn lie(f: &Face, g: &Face, band: Band) -> Result<Option<Side>, Refuse> {
     if (0..2).any(|k| hi[k] - lo[k] <= band.reach()) {
         return Ok(None);
     }
-    let mut sides = [Side::Contact; 4];
-    let corners = [(lo[0], lo[1]), (lo[0], hi[1]), (hi[0], lo[1]), (hi[0], hi[1])];
-    for (side, (x, y)) in sides.iter_mut().zip(corners) {
+    let mut all = None;
+    for (x, y) in [(lo[0], lo[1]), (lo[0], hi[1]), (hi[0], lo[1]), (hi[0], hi[1])] {
         let mut p = [0.0; 3];
         (p[axes[0]], p[axes[1]]) = (x, y);
         p[w] = (g.d - g.n[axes[0]] * x - g.n[axes[1]] * y) / g.n[w];
-        *side = band.side(p, dot(f.n, p) - f.d, f.stray + g.stray, f.n)?;
+        let side = band.side(p, dot(f.n, p) - f.d, f.stray + g.stray, f.n)?;
+        if *all.get_or_insert(side) != side {
+            return Err(Refuse::Unsure);
+        }
     }
-    Ok(sides.iter().all(|&side| side == sides[0]).then_some(sides[0]))
+    Ok(all)
 }

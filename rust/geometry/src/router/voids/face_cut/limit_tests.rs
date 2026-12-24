@@ -166,15 +166,33 @@ fn a_skin_is_measured_where_it_is() {
 }
 
 /// A recess turned about its own corner, which lies on the wall's face: in
-/// contact there, a millimetre inside at its other end. All of it goes and the
-/// wedge before it stays, or the cut is refused.
+/// contact there, a millimetre inside at its other end.
 #[test]
-fn a_recess_that_leaves_the_wall_face_slowly_keeps_its_size() {
+fn a_recess_that_leaves_the_wall_face_slowly_is_refused() {
     let ring = [[2.0, 0.0, 1.0], [3.0, 1.0e-3, 1.0], [3.0, 0.1, 1.0], [2.0, 0.1, 1.0]];
-    let Some((mesh, left)) = cut_some(&wall(), vec![shape(prism(&ring, [0.0, 0.0, 1.0]))]) else { return };
-    assert_eq!(left, 0);
-    let volume = signed_volume(&mesh);
-    assert!((volume - (9.0 - 0.0995)).abs() < 2.0e-5, "{volume}");
+    assert!(cut_some(&wall(), vec![shape(prism(&ring, [0.0, 0.0, 1.0]))]).is_none());
+}
+
+/// The opening's top is inclined by 1/1024: at the corners of the shared area it
+/// is a millimetre above the slab's top or below it, certain either way. In the
+/// middle the slab rises by a step of f32 storage and the opening's top sinks by
+/// one, and just right of it 92 um of slab lie above the opening.
+#[test]
+fn corners_that_differ_do_not_speak_for_the_middle() {
+    let step = 2.0_f64.powi(-14);
+    let slab = slab_with_plateau(512.0, step);
+    let mut below = slab.clone();
+    let rings = [(1.0, None), (1.0, Some(0.0)), (0.5, Some(0.0)), (0.4375, Some(-step))];
+    for (i, p) in below.positions.chunks_exact_mut(3).enumerate() {
+        let (r, top) = rings[i / 4];
+        let (x, y) = [(-r, -r), (r, -r), (r, r), (-r, r)][i % 4];
+        let z = top.map_or(511.0, |sunk| 512.0 + x / 1024.0 + sunk);
+        p.copy_from_slice(&[(512.0 + x) as f32, y as f32, z as f32]);
+    }
+    assert!(signed_volume(&below) > 3.9, "premise: a solid of about 4 m3");
+    let (lo, hi) = below.bounds();
+    let opening = CutterKind::NonRectangular(below, lo.cast(), hi.cast(), None);
+    assert!(cut_some(&slab, vec![opening]).is_none());
 }
 
 #[test]

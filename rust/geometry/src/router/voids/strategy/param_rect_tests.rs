@@ -10,11 +10,13 @@ use super::super::VoidContext;
 use super::*;
 use nalgebra::{Matrix3, Rotation3, Vector3};
 
+#[path = "param_rect_tilt_tests.rs"]
+mod tilt;
+
 /// Thickness of the wall along its own z, from z = 0.
 const BACK: f64 = 0.3;
-/// The wall is 4 x 3 m, 3.6 m³.
+/// The wall is 4 x 3 m.
 const HALF: [f64; 3] = [2.0, 1.5, 0.5 * BACK];
-const WALL: f64 = 12.0 * BACK;
 /// Every opening is 1 x 1.2 m.
 const MOUTH: f64 = 1.2;
 /// How far the kernel's grid moves a face: half a step of 15.3 µm.
@@ -41,13 +43,34 @@ fn storage(at: [f64; 3]) -> f64 {
 struct Outcome {
     removed: f64,
     levels: Vec<f64>,
+    mesh: Mesh,
 }
 
 fn cut(turn: &Matrix3<f64>, at: [f64; 3], depths: &[(f64, f64)]) -> Option<Outcome> {
+    let boxes: Vec<Niche> = depths.iter()
+        .map(|&(from, to)| Niche {
+            tilt: Matrix3::identity(),
+            center: [0.3, -0.2, (from + to) * 0.5],
+            half: [0.5, 0.6, (to - from) * 0.5],
+        })
+        .collect();
+    cut_boxes(turn, at, HALF, &boxes)
+}
+
+/// A box in the wall's axes, `center` measured from the middle of its front.
+#[derive(Clone, Copy)]
+struct Niche {
+    tilt: Matrix3<f64>,
+    center: [f64; 3],
+    half: [f64; 3],
+}
+
+/// The wall of half size `half`, and its openings for the box cut.
+fn wall_with(turn: &Matrix3<f64>, at: [f64; 3], half: [f64; 3], boxes: &[Niche]) -> (Mesh, VoidContext) {
     let at = Vector3::from(at);
     let place = |x: f64, y: f64, z: f64| Point3::from(at + turn * Vector3::new(x, y, z));
-    let center = place(0.0, 0.0, HALF[2]);
-    let corner = Point3::new(HALF[0], HALF[1], HALF[2]);
+    let center = place(0.0, 0.0, half[2]);
+    let corner = Point3::from(half);
     let upright = GeometryRouter::make_box_mesh(Point3::from(-corner.coords), corner);
     let mut wall = rotate_mesh_from_frame(&upright, turn, &Point3::origin());
     for p in wall.positions.chunks_exact_mut(3) {
@@ -55,20 +78,25 @@ fn cut(turn: &Matrix3<f64>, at: [f64; 3], depths: &[(f64, f64)]) -> Option<Outco
             p[k] = (f64::from(p[k]) + center[k]) as f32;
         }
     }
-    let openings = depths.iter().map(|&(from, to)| RectParam {
-        r: *turn,
-        center: place(0.3, -0.2, (from + to) * 0.5),
-        half: [0.5, 0.6, (to - from) * 0.5],
+    let openings = boxes.iter().map(|b| RectParam {
+        r: turn * b.tilt,
+        center: place(b.center[0], b.center[1], b.center[2]),
+        half: b.half,
     });
     let ctx = VoidContext {
         merged_openings: Vec::new(),
         openings: Vec::new(),
         param: Some(ParamRectCut {
-            host: RectParam { r: *turn, center, half: HALF },
+            host: RectParam { r: *turn, center, half },
             openings: openings.collect(),
         }),
         bool2d: None,
     };
+    (wall, ctx)
+}
+
+fn cut_boxes(turn: &Matrix3<f64>, at: [f64; 3], half: [f64; 3], boxes: &[Niche]) -> Option<Outcome> {
+    let (wall, ctx) = wall_with(turn, at, half, boxes);
     let out = GeometryRouter::new().try_param_rect_cut(&wall, &ctx)?;
     assert!(crate::exact_topology::strict_closed_mesh(&out));
 
@@ -82,7 +110,7 @@ fn cut(turn: &Matrix3<f64>, at: [f64; 3], depths: &[(f64, f64)]) -> Option<Outco
     let mut levels: Vec<f64> = points.iter().map(|p| p.dot(&axis)).collect();
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() < 1.0e-6);
-    Some(Outcome { removed: WALL - volume, levels })
+    Some(Outcome { removed: 8.0 * half.iter().product::<f64>() - volume, levels, mesh: out })
 }
 
 /// Cut the wall as it stands and turned, near the origin and far from it, with
@@ -103,15 +131,19 @@ fn check_at(places: &[[f64; 3]], depths: &[(f64, f64)], levels: &[f64], removed_
                 assert!(*turn != Matrix3::identity() && at == FAR[0], "no cut at {at:?}");
                 continue;
             };
-            assert_eq!(out.levels.len(), levels.len(), "at {at:?}: {:?}", out.levels);
-            let face = GRID + storage(at);
-            for (got, want) in out.levels.iter().zip(levels) {
-                assert!((got - want).abs() <= face, "at {at:?}: a face at {got} instead of {want}");
-            }
-            let want = MOUTH * removed_depth;
-            assert!((out.removed - want).abs() <= SURFACE * face, "at {at:?}: took {} m³ instead of {want}", out.removed);
+            compare(&out, at, levels, removed_depth);
         }
     }
+}
+
+fn compare(out: &Outcome, at: [f64; 3], levels: &[f64], removed_depth: f64) {
+    assert_eq!(out.levels.len(), levels.len(), "at {at:?}: {:?}", out.levels);
+    let face = GRID + storage(at);
+    for (got, want) in out.levels.iter().zip(levels) {
+        assert!((got - want).abs() <= face, "at {at:?}: a face at {got} instead of {want}");
+    }
+    let want = MOUTH * removed_depth;
+    assert!((out.removed - want).abs() <= SURFACE * face, "at {at:?}: took {} m³ instead of {want}", out.removed);
 }
 
 #[test]
@@ -209,5 +241,18 @@ fn an_opening_that_only_touches_a_face_cuts_nothing() {
         for depth in [(-0.2, 0.0), (BACK, 0.5)] {
             assert!(cut(turn, at, &[depth]).is_none(), "{depth:?} at {at:?}");
         }
+    }
+}
+
+/// The wall and the recesses of #14843: 1.5 x 0.2 x 1.5 m, 1 x 1 m, from the outer
+/// face. Rounding the wall and the floor to the grid explains 0.035 l. The floor
+/// used to lie 0.1 mm too deep, which took 0.07 to 0.08 l too much.
+#[test]
+fn a_recess_of_12_and_of_50_mm_takes_its_calculated_volume() {
+    for depth in [0.012, 0.05] {
+        let recess =
+            Niche { tilt: Matrix3::identity(), center: [0.0, 0.0, 0.5 * depth], half: [0.5, 0.5, 0.5 * depth] };
+        let out = cut_boxes(&Matrix3::identity(), [0.0; 3], [0.75, 0.75, 0.1], &[recess]).expect("cut");
+        assert!((out.removed - depth).abs() < 5.0e-5, "took {} m³ instead of {depth}", out.removed);
     }
 }

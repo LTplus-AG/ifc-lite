@@ -96,7 +96,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   /** #14566: the index knows the projects, their units are read from the file. */
   const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[], drawn: Parameters<typeof readMixedProjectUnits>[2]) => {
     const mixedProjectUnits = await readMixedProjectUnits(store, projectIds, drawn);
-    if (!owns() || streamedStore !== store) return;
+    // The model may have been closed, or opened again under the same id, while the file was read.
+    if (streamedStore !== store || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== store) return;
     useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
     mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)
       .forEach((message, i) => toast.error(message, `${mixedUnitsNotice}${i}`));
@@ -121,6 +122,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     },
   );
   const dispose = () => {
+    streamedStore = undefined;
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
     session.dispose();

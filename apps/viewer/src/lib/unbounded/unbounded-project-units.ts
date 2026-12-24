@@ -6,14 +6,14 @@
 
 import { findMixedProjectUnits, type MixedProjectUnits, type ProjectDrawnUnits } from '../units/mixed-project-units.js';
 import { parseRefList, splitStepArgs, stripStepComments, type DecodedStepRecord } from './step-record-decode.js';
+import type { LocatedStepRecord } from './step-record-fetch.js';
 import { collectNextUnitHopRefs, parseExplicitUnitRef, resolveExplicitUnit } from './step-unit-decode.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
 
 type DrawnScales = Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
 
 interface StepRecordReader {
-  fetchStepRecord(expressId: number): Promise<(DecodedStepRecord & { byteOffset: number }) | null>;
-  fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, DecodedStepRecord>>;
+  fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, LocatedStepRecord>>;
 }
 
 /** The units a streamed file is drawn in, named by their scale: no project may declare them. */
@@ -51,8 +51,8 @@ export async function readMixedProjectUnits(
   store: StepRecordReader, projectIds: readonly number[], drawn: DrawnScales,
 ): Promise<MixedProjectUnits[]> {
   if (projectIds.length < 2) return [];
-  const projects = (await Promise.all(projectIds.map((id) => store.fetchStepRecord(id))))
-    .filter((record) => record !== null)
+  // As one batch: a file can hold thousands of projects, many in one block.
+  const projects = [...(await store.fetchStepRecordsBatch(projectIds)).values()]
     .sort((a, b) => a.byteOffset - b.byteOffset)
     .flatMap((record) => parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId ?? []);
   if (projects.length < 2) return [];

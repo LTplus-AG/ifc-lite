@@ -1591,6 +1591,44 @@ for (const open of ['cold', 'warm'] as const) {
     }));
 }
 
+for (const [how, replace] of [
+  ['closed and opened again', () => { useViewerStore.getState().removeModel('mixed'); addStreamingModel('mixed'); }],
+  ['replaced in place', () => addStreamingModel('mixed')],
+] as const) {
+  it(`a slow read says nothing about a model that was ${how} under the same id (#14566)`, async () => {
+    let release!: () => void, answer!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    await withTwoProjects('cold', '.MILLI.', { release: released }, async ({ file, units, warnings }) => {
+      const slice = file.slice.bind(file);
+      let asked = 0, served = 0;
+      Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => ({
+        arrayBuffer: async () => {
+          asked++;
+          await answered;
+          const bytes = await slice(start, end).arrayBuffer();
+          served++;
+          return bytes;
+        },
+      }) });
+      release();
+      await waitFor(() => asked > 0, 'the projects are being read');
+      replace();
+      useViewerStore.getState().updateModel('mixed', { mixedProjectUnits: [] });
+      answer();
+      // Until the old loader has read all it wants.
+      for (let quiet = 0; quiet < 20;) {
+        const before = asked;
+        await setImmediate();
+        quiet = asked === before && served === asked ? quiet + 1 : 0;
+      }
+      assert.ok(served > 1, 'premise: the old loader read on after the replacement');
+      assert.deepEqual(units(), [], 'the new model keeps its own report');
+      assert.deepEqual(warnings(), []);
+    });
+  });
+}
+
 it('drops the warning when a stale saved index is rebuilt from a file whose projects now agree (#14566)', async () => {
   let scout!: () => void, release!: () => void;
   const gates = {

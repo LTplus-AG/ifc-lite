@@ -18,7 +18,7 @@ import { requiredModule } from '@/i18n/__tests__/required-module.js';
 import { resolve } from '@/i18n/registry.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
 import { detectUnitsFromHeadTail } from '@/lib/unbounded/step-unit-decode.js';
-import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js';
+import { UnboundedDataStore, type UnboundedFileReader } from '@/lib/unbounded/unbounded-data-store.js';
 import { useViewerStore } from '@/store/index.js';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue.js';
 import { cleanup, render } from '@/test/render.js';
@@ -68,11 +68,12 @@ function step(projects: readonly (readonly string[] | null)[], ids = projects.ma
 const bytesOf = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
 const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(bytesOf(text), { disableWorkerScan: true });
 
-/** The same file as a read-only streaming session holds it: an index over the file, records read on demand. */
-function streamed(text: string): UnboundedDataStore {
-  const file = new File([text], 'streamed.ifc');
+/** The same file as a read-only streaming session holds it: an index over the file, in blocks that end at `cuts`, records read on demand. */
+function streamed(text: string, cuts: readonly number[] = [], file: UnboundedFileReader = new File([text], 'streamed.ifc')): UnboundedDataStore {
   const blocks = new EntityBlockIndex(4);
-  blocks.appendBatch(Uint32Array.of(1), Uint32Array.of(0xffffff), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(file.size));
+  const starts = [0, ...cuts];
+  starts.forEach((start, i) => blocks.appendBatch(
+    Uint32Array.of(1), Uint32Array.of(0xffffff), Uint32Array.of(start), Uint32Array.of(0), Uint32Array.of((starts[i + 1] ?? file.size) - start)));
   const lookup = { lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }) };
   return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), lookup, 'IFC4', 1);
 }
@@ -143,6 +144,29 @@ describe('projects in different units (#14566)', () => {
     const text = step([[MM], [M]], [7, 2]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('mm', 'm')]);
     assert.deepEqual(await readMixedProjectUnits(text, [2, 7]), [length('mm', 'm')]);
+  });
+
+  it('reads thousands of projects in a few reads, in file order', async () => {
+    // The first project in the file has the highest id and is the only one in millimetres.
+    const ids = Array.from({ length: 2000 }, (_, i) => 102_000 - i);
+    const text = step(ids.map((_, i) => [i === 0 ? MM : M]), ids);
+    const file = new File([text], 'streamed.ifc');
+    let reads = 0;
+    const store = streamed(text, [text.indexOf('#101000=IFCPROJECT')], {
+      size: file.size, slice: (start, end) => { reads++; return file.slice(start, end); },
+    });
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    assert.deepEqual(await read(store, [...ids].reverse(), { lengthScale: 0.001, planeAngleToRadians: 1 }), [length('mm', 'm')]);
+    assert.ok(reads <= 10, `${reads} reads`);
+  });
+
+  it('reads on when the projects do not fit into one batch', async () => {
+    const text = ['1', '2', '3'].reduce(
+      (whole, p) => whole.replace(`'Project ${p}'`, `'${'x'.repeat(1_500_000)}'`), step([[M], [M], [MM]]));
+    const store = streamed(text, [text.indexOf('#2=IFCPROJECT'), text.indexOf('#3=IFCPROJECT')]);
+    assert.equal((await store.fetchStepRecordsBatchBudgeted([1, 2, 3])).truncated, true, 'premise: more than one batch');
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    assert.deepEqual(await read(store, [1, 2, 3], { lengthScale: 1, planeAngleToRadians: 1 }), [length('m', 'mm')]);
   });
 
   it('finds them in a store restored from the cache', async () => {

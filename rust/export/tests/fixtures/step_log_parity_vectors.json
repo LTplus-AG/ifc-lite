@@ -7451,7 +7451,7 @@
   },
   {
    "name": "regenerated-member-uses-ifc4-membership-ifc2x3",
-   "why": "#8142: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger and IfcDate",
+   "why": "#8142 and #14986: in an IFC2X3 file a regenerated property still reads IFC4 membership, keeping IfcPositiveInteger after rounding and IfcDate",
    "source": "ifc2x3-ifc4-members",
    "log": {
     "modelId": "model",
@@ -7466,7 +7466,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "Grade",
       "oldValue": 2,
-      "newValue": 5,
+      "newValue": 4.5,
       "valueType": 2
      },
      {

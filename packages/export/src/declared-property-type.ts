@@ -54,8 +54,9 @@
  *    precedence, which is what stops a value-only edit — the UI passes `String`
  *    — from rewriting a neighbouring `IFCTEXT` as `IFCLABEL` all over again.
  *
- * 3. **The VALUE must be representable in that base.** `serializeTypedMarker`
- *    coerces, so without this an `IFCLENGTHMEASURE` carrying a non-numeric
+ * 3. **The VALUE must be representable in that base.** INTEGER members use
+ *    the same rounding as the shape-derived integer serializer (#14986).
+ *    `serializeTypedMarker` coerces, so without this an `IFCLENGTHMEASURE` carrying a non-numeric
  *    value would be written as `IFCLENGTHMEASURE(NaN)`, where the shape-derived
  *    path writes `$`. This gate also excludes the multi-valued property kinds
  *    for free: an `IfcPropertyBoundedValue` is extracted as a measure `dataType`
@@ -268,17 +269,15 @@ function relaxedMember(name: string, base: string): string | null {
 }
 
 /**
- * The schema-cased `IfcValue` member a regenerated property is written back
- * with, else `null` for the shape-derived fallback. See the module docstring for
- * the four gates. Normally this is `dataType`'s own member; for a value outside
- * a CONSTRAINED member's domain it is that member's nearest unconstrained
- * ancestor (gate 4).
+ * The schema-cased `IfcValue` member and the value to write with it, or `null`
+ * for the shape-derived fallback. A value outside a constrained member's
+ * domain uses its nearest unconstrained ancestor when available (gate 4).
  */
-export function declaredNominalValueType(
+function resolveNominalValue(
   value: unknown,
   type: PropertyValueType,
   dataType: string | undefined,
-): string | null {
+): { name: string; value: string | number | boolean } | null {
   if (value === null || value === undefined) return null;
   // The caller NAMED a member rather than echoing a shape (#3715), so it
   // outranks the source token even inside one EXPRESS base — see gate 2.
@@ -286,19 +285,29 @@ export function declaredNominalValueType(
   // have rejected it below, and `serializePropertyValue` writes the same
   // token for these three anyway, so this branch changes nothing for it.
   const named = NAMED_MEMBERS.get(type);
-  if (named !== undefined) return typeof value === 'string' ? named : null;
+  if (named !== undefined) return typeof value === 'string' ? { name: named, value } : null;
   if (!dataType) return null;
   const leaf = lookupNominalValueLeaf(dataType.trim().toUpperCase());
   if (!leaf) return null;
   const [name, base] = leaf;
   const accepted = acceptedBases(type);
   if (!accepted || !accepted.includes(base)) return null;
-  if (!valueFitsBase(value, base)) return null;
+  // NUMBER members can carry fractions. Only round values for an INTEGER base.
+  const written = base === 'INTEGER' && typeof value === 'number' ? Math.round(value) : value;
+  if (!valueFitsBase(written, base)) return null;
   const constraint = CONSTRAINED_MEMBERS.get(name);
   // `valueFitsBase` has already established a finite number, or the digits of a
   // large integer, for every base a constrained member resolves to.
-  if (constraint && !constraint(Number(value))) return relaxedMember(name, base);
-  return name;
+  const resolved = constraint && !constraint(Number(written)) ? relaxedMember(name, base) : name;
+  return resolved === null ? null : { name: resolved, value: written };
+}
+
+export function declaredNominalValueType(
+  value: unknown,
+  type: PropertyValueType,
+  dataType: string | undefined,
+): string | null {
+  return resolveNominalValue(value, type, dataType)?.name ?? null;
 }
 
 /**
@@ -312,9 +321,9 @@ export function serializeNominalValue(
   type: PropertyValueType,
   dataType: string | undefined,
 ): string {
-  const declared = declaredNominalValueType(value, type, dataType);
+  const declared = resolveNominalValue(value, type, dataType);
   if (declared === null) return serializePropertyValue(value, type);
-  return serializeTypedMarker(declared, value as string | number | boolean);
+  return serializeTypedMarker(declared.name, declared.value);
 }
 
 /** Numeric IfcMeasureWithUnit.ValueComponent in the IFC2X3 project unit graph. */

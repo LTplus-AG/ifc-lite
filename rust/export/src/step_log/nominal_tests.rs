@@ -28,6 +28,20 @@ fn a_named_member_outranks_the_source_token() {
 }
 
 #[test]
+fn nominal_integer_vectors_14986() {
+    let vectors: Vec<(&str, f64, &str)> =
+        serde_json::from_str(include_str!("../../tests/fixtures/nominal_integer_vectors.json"))
+            .expect("nominal integer vectors parse");
+    for (declared, value, expected) in vectors {
+        assert_eq!(
+            serialize_nominal_value(&json!(value), pvt::INTEGER, Some(declared)),
+            expected,
+            "{declared} with input {value}",
+        );
+    }
+}
+
+#[test]
 fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_property_value(&json!(null), pvt::LOGICAL), "IFCLOGICAL(.U.)");
     assert_eq!(serialize_property_value(&json!(null), pvt::STRING), "$");

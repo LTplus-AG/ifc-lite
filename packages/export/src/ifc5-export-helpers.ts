@@ -123,13 +123,14 @@ export function stepTypeToClassName(stepType: string): string {
  * The exported node path of an entity whose GlobalId is a namespaced path
  * (#4444): a store reconstructed from a shared room keys its entities by room
  * path, `/<slotId>/<GlobalId>`, and an exported file must not carry the
- * room-internal slot. Removes `prefix` when the GlobalId is under it
- * (`/m1/<GlobalId>` → `/<GlobalId>`); any other GlobalId is returned verbatim,
+ * room-internal slot. Removes `prefix` and its slash when the GlobalId is under
+ * it (`/m1/<GlobalId>` → `<GlobalId>`, `/m1//wall` → `/wall`), which gives the
+ * path of the original file (#14937); any other GlobalId is returned verbatim,
  * so an owner's own STEP-parsed store (bare GlobalIds) is unaffected.
  */
 export function stripNodePathPrefix(globalId: string, prefix: string | undefined): string {
   if (!prefix || !globalId.startsWith(`${prefix}/`)) return globalId;
-  return globalId.slice(prefix.length);
+  return globalId.slice(prefix.length + 1) || globalId;
 }
 
 /** One property set the IFCX wire dialect could not represent (see {@link recordIfEmptyPset}). */

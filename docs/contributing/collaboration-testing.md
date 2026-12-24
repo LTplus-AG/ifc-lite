@@ -210,10 +210,9 @@ copies of one file, so that every IFC identity collides on purpose:
 3. Rejoin: close the recipient, open the link again — still two models.
 4. Export on the recipient: the Export dialog lists both `room:*` models
    like any federation. Room models are IFC5, and merged export is STEP-only,
-   so export each to its own `.ifcx`. Inside, the entity paths are the model's
-   own `/<GlobalId>` paths — the room's slot (`/m0/…`, `/m1/…`) is stripped on
-   export, so either copy's file reads like a single-model room export and
-   diffs against the other where the copies actually differ (here: the
+   so export each to its own `.ifcx`. Inside, the entity paths are those of
+   the original file — the room's slot (`/m0/…`, `/m1/…`) is stripped on
+   export, so either copy's file can be laid over the original and diffs against the other where the copies actually differ (here: the
    member's texture).
 
 What to look for in the doc (DevTools, `session.doc`): the `models` map holds

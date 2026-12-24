@@ -67,7 +67,7 @@ describe('slot paths', () => {
     expect(slotPath(m1, WALL)).toBe(`/m1/${WALL}`);
     expect(slotPath(legacyModelSlot(), WALL)).toBe(guidToPath(WALL));
     expect(prefixPathForSlot(m1, 'abc/def')).toBe('/m1/abc/def');
-    expect(prefixPathForSlot(m1, '/abc')).toBe('/m1/abc');
+    expect(prefixPathForSlot(m1, '/abc')).toBe('/m1//abc');
     expect(prefixPathForSlot(legacyModelSlot(), '/abc')).toBe('/abc');
   });
 
@@ -185,15 +185,15 @@ describe('two copies of one file (#4444)', () => {
     seedFromIfcx(doc, file, { slot: m1 });
     expect(entitiesMap(doc).size).toBe(6);
     expect(getEntity(doc, '/m1/wall')).toBeDefined();
-    expect(getEntity(doc, '/m1/wallType')).toBeDefined();
+    expect(getEntity(doc, '/m1//wallType')).toBeDefined();
     expect(childrenOf(doc, '/m0/site')).toEqual({ wall: '/m0/wall' });
     expect(childrenOf(doc, '/m1/site')).toEqual({ wall: '/m1/wall' });
     const wallJson = snapshotToIfcx(doc, { slot: m1 }).data.find((n) => n.path === '/m1/wall');
-    expect(wallJson?.inherits).toEqual({ type: '/m1/wallType' });
+    expect(wallJson?.inherits).toEqual({ type: '/m1//wallType' });
     // Re-seeding a per-slot snapshot into a fresh doc reproduces that slot only.
     const fresh = createCollabDoc();
     seedFromIfcx(fresh, JSON.stringify(snapshotToIfcx(doc, { slot: m1 })));
-    expect(Array.from(entitiesMap(fresh).keys()).sort()).toEqual(['/m1/site', '/m1/wall', '/m1/wallType']);
+    expect(Array.from(entitiesMap(fresh).keys()).sort()).toEqual(['/m1//wallType', '/m1/site', '/m1/wall']);
   });
 
   it('IFCX: each slot keeps its own header / imports / schemas; a per-slot snapshot emits only those', () => {

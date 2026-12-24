@@ -18,6 +18,8 @@ export interface RecordWarning {
   recordId: number;
   /** The line exactly as in `stats.warnings`. */
   message: string;
+  /** The line is about a group of elements and can name only the first few; this is one of them. */
+  elementGroup?: true;
 }
 
 /** The two lists of a pass a warning about a record goes to. */
@@ -32,6 +34,12 @@ export function warnAboutRecords(sink: WarningSink, recordIds: readonly number[]
     sink.warnings.push(message);
     for (const recordId of recordIds) sink.recordWarnings.push({ recordId, message });
   }
+}
+
+/** Adds `message` to the warnings, as a line about all of `elementIds` together. */
+export function warnAboutElements(sink: WarningSink, elementIds: readonly number[], message: string): void {
+  sink.warnings.push(message);
+  for (const recordId of elementIds) sink.recordWarnings.push({ recordId, message, elementGroup: true });
 }
 
 /** The records a left out `line` names that are written without it. `IfcRoot`'s own owner history does not count. */

@@ -32,7 +32,7 @@ import {
 } from './type-owned-psets.js';
 import { recordSourceLineDelivery } from './delta-modification-ledger.js';
 import { noteRoundedRecord } from './rounded-records.js';
-import { warnAboutRecords } from './record-warnings.js';
+import { warnAboutElements, warnAboutRecords } from './record-warnings.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
@@ -165,7 +165,7 @@ export function generatePropertyAndQuantitySetEntities(
   }
 
   for (const { message, recordIds } of units.warnings()) {
-    warnAboutRecords(pass, recordIds, message);
+    warnAboutElements(pass, recordIds, message);
     pass.unitWarnings.push(message);
     console.warn(`[StepExporter] ${message}`);
   }

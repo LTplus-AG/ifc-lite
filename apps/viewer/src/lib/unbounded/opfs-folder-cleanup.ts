@@ -63,6 +63,15 @@ export async function holdFolder(locks: LockManager | undefined, name: string): 
   return await holdShared(locks, folderLock(name)) !== null;
 }
 
+/** Keep a folder from being removed until the returned function is called. Asks for its lock at once and waits for nothing. */
+export function keepFolder(locks: LockManager | undefined, name: string): () => void {
+  let release = () => {};
+  const kept = new Promise<void>(resolve => { release = resolve; });
+  locks?.request(folderLock(name), { mode: 'shared' }, () => kept)
+    .catch((error: unknown) => console.debug('[opfs-storage] no lock on a stored folder:', error));
+  return release;
+}
+
 /** A folder for one session that no other tab knows. It is never found again, so it is among the first to go. */
 export function spareFolder(): string {
   return `x_${Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')}`;

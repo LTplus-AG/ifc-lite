@@ -149,7 +149,7 @@ beforeEach(async () => {
   mock.method(GeometryProcessor.prototype, 'processAdaptive', kernel);
   native = appearanceInstanceScene([]);
   const { scene } = native;
-  renderer = { getScene: () => scene, getGPUDevice: () => native.device, requestRender() {}, isReady: () => false, isGpuTessellationEnabled: () => false,
+  renderer = { getScene: () => scene, getGPUDevice: () => native.device, requestRender() {}, clearCaches() {}, isReady: () => false, isGpuTessellationEnabled: () => false,
     setModelTranslation: scene.setModelTranslation.bind(scene), setModelRotation: scene.setModelRotation.bind(scene),
     setModelInstanceFrame: scene.setModelInstanceFrame?.bind(scene) } as unknown as Renderer;
   setGlobalRendererRef({ current: renderer });
@@ -505,3 +505,41 @@ it('says on the edit card that the axes are those of the file, only where the mo
   isMove(shownMove(bodies.get(ADDED)!.wall!), [0, 0, -0.5]);
   assert.ok(!card(FIRST).textContent!.includes(hint));
 });
+
+/** An Exploded lift that waits for the next drawn frame, as `useLevelDisplayEffect` queues it. */
+const lift = (y: number) => state().setPendingMeshTranslations(new Map([bodies.get(ADDED)!.id!, bodies.get(ADDED)!.wall!].map((local) => [model(ADDED).idOffset + local, [0, y, 0]]))); // check-ok: the test's own expectation
+const raised = ({ wall, part }: ReturnType<typeof standing>, y: number) => ({ wall: wall.map((p) => [p[0], p[1] + y, p[2]]), part: part.map((p) => [p[0], p[1] + y, p[2]]) });
+
+// A script can move and turn in one step, and nothing is drawn while the graphics device is being recovered.
+for (const [what, frame, angle, change] of [
+  ['a new heading', LV95_ACROSS, 0.7, () => turn(1.2)],
+  ['the first heading', LV95_ACROSS, 0, () => turn(1.2)],
+  ['no heading any more', LV95_ACROSS, 0.7, () => turn(0)],
+  ['another reference model', LV95_ACROSS, 0, () => alignTo(ADDED)],
+  ['another reference model, turned by hand', WEB, 0.7, () => alignTo(ADDED)],
+] as const) {
+  it(`counts a move once that is still to be drawn when the model gets ${what} (#14907)`, async () => {
+    await both({ frame: LV95 }, { frame });
+    if (angle) await turn(angle);
+    state().setEditEnabled(true);
+    const { id, wall } = bodies.get(ADDED)!, before = standing();
+    const back = async () => { await alignTo(FIRST); await turn(angle); };
+    const move = () => { for (const local of [wall!, id!]) assert.ok(state().translateEntity(ADDED, local, [3, 2, 0.5]).ok); };
+    move(); draw();
+    const moved = standing();
+    await change();
+    const expected = standing();
+    await back();
+    state().undo(ADDED); state().undo(ADDED); draw();
+    same(standing(), before, 0.001, 'before the second move');
+
+    move(); lift(3.5);
+    await change();
+    draw();
+    same(standing(), raised(expected, 3.5), 0.001, 'when it is drawn');
+    lift(-3.5); draw();
+    same(standing(), expected, 0.001, 'with the storey down again');
+    await back();
+    same(standing(), moved, 0.001, 'after going back');
+  });
+}

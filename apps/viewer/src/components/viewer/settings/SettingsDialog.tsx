@@ -87,7 +87,6 @@ export function SettingsDialog({ open, section, provider, onSectionChange, onOpe
   const wide = useSyncExternalStore(subscribeSm, isSmViewport, () => true);
   const sections = SETTINGS_SECTIONS.filter((id) => {
     if (id === 'api-keys') return isFeatureEnabled('ai.assistant');
-    if (id === 'privacy') return isFeatureEnabled('privacy.analytics') || isFeatureEnabled('automate.extensions');
     if (id === 'collaboration') return isFeatureEnabled('collab.sessions');
     if (id === 'feature-flags') return isRegistryAvailable();
     return true;

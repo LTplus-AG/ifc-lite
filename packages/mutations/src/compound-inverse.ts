@@ -8,6 +8,7 @@ import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import { withoutEntityExposure } from './entity-read-barrier.js';
 import type { Mutation, NewEntity } from './types.js';
 
 type MapField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Map<infer _Key, infer _Value> ? K : never }[keyof OverlaySnapshot];
@@ -102,6 +103,18 @@ function putBack(target: Map<unknown, unknown>, { key, value, position }: Entry)
   else target.set(key, structuredClone(value));
 }
 
+function restoreNested(target: Map<unknown, unknown>, key: unknown, nested: ValueInverse): void {
+  if (!(target instanceof NewEntityMap)) {
+    restoreValue(target.get(key), nested);
+    return;
+  }
+  // The map finds the old class of a record by the record it holds, so hand it a new one (#14741).
+  const present: unknown = target.get(key as number);
+  const child: unknown = withoutEntityExposure(() => structuredClone(present));
+  restoreValue(child, nested);
+  target.set(key as number, child as NewEntity);
+}
+
 function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse: CollectionInverse): void {
   if (target instanceof Set && inverse.kind === 'set') {
     for (const entry of inverse.entries) {
@@ -111,8 +124,7 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
   } else if (target instanceof Map && inverse.kind === 'map') {
     for (const entry of inverse.entries) {
       if (entry.nested) {
-        const child: unknown = target.get(entry.key);
-        restoreValue(child, entry.nested);
+        restoreNested(target, entry.key, entry.nested);
       } else if (entry.present) putBack(target, entry);
       else target.delete(entry.key);
     }

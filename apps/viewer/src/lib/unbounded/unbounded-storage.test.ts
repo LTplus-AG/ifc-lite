@@ -566,14 +566,14 @@ describe('unbounded external storage primitives', () => {
     Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => new Promise(() => {}) } });
     t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
-      let result: Awaited<ReturnType<typeof checkUnboundedStorageSupport>> | undefined;
-      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).then(answer => { result = answer; });
+      let answered = false;
+      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).finally(() => { answered = true; });
       t.mock.timers.tick(29_999);
       await new Promise(resolve => setImmediate(resolve));
-      assert.equal(result, undefined);
+      assert.equal(answered, false);
       t.mock.timers.tick(1);
-      await check;
-      assert.deepEqual([result?.supported, result?.reason], [false, 'quota-unavailable']);
+      const { supported, reason } = await check;
+      assert.deepEqual([supported, reason], [false, 'quota-unavailable']);
     } finally {
       if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
     }

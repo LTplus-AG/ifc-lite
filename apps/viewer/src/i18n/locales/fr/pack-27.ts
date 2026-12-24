@@ -73,6 +73,7 @@ export const pack27Fr = {
   "unboundedStreaming.chip.title": "Mode streaming local pour grands fichiers IFC (RAM/VRAM bornée). L’édition, l’export de modèle, la détection de conflits, l’accrochage de mesure et la fédération sont désactivés.",
   "unboundedStreaming.chip.aria": "Mode streaming lecture seule pour grands fichiers",
   "unboundedStreaming.chip.ariaWithSize": "Mode streaming lecture seule pour grands fichiers ({size})",
+  "unboundedStreaming.partsMissing": "Des parties du modèle manquent dans cette vue, faute de place dans la mémoire graphique. Rapprochez-vous pour en voir plus.",
   "unboundedStreaming.schedule.reason": "La génération d’un planning à partir de ce modèle est indisponible en mode streaming lecture seule",
   "unboundedStreaming.schedule.title": "Planning non lu",
   "unboundedStreaming.schedule.message": "En mode streaming lecture seule, utilisé pour les grands fichiers, la visionneuse ne lit pas les plannings du fichier. Ce fichier peut contenir des entités {task} qui ne sont pas affichées ici. La génération d’un planning à partir de ce modèle est désactivée pour la même raison.",

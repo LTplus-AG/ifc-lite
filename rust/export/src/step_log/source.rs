@@ -33,9 +33,10 @@ const TRACKED: &[&str] = &[
 pub(crate) struct Source<'a> {
     pub(crate) content: &'a [u8],
     pub(crate) preserve_latin1: bool,
-    /// Every record id in the order the TypeScript exporter visits them: the
-    /// parser's compact entity index is sorted by express id, and
-    /// `writeSourceEntityLines` iterates it.
+    /// Every record id in file order, a repeated one at its last record: the
+    /// order the TypeScript exporter writes them in (`writtenSourceRecords`).
+    /// It is the order readers list an element's property sets in, so a save
+    /// must not change it (#14624).
     pub(crate) order: Vec<u32>,
     line_of: HashMap<u32, (usize, usize)>,
     /// Highest express id in the file.
@@ -60,8 +61,7 @@ impl<'a> Source<'a> {
                 by_type.entry(t).or_default().push(id);
             }
         }
-        let crate::step_index::RecordIndex { mut order, spans: line_of, max_id, duplicates } = index;
-        order.sort_unstable();
+        let crate::step_index::RecordIndex { order, spans: line_of, max_id, duplicates } = index;
         Source { content, order, line_of, max_id, duplicates, by_type, preserve_latin1: false }
     }
 

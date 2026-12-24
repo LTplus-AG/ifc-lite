@@ -1449,6 +1449,197 @@ describe('CsvConnector.match: overlay-created entities are candidates (#5198, #5
   });
 });
 
+describe('CsvConnector.match: created entities follow the model schema (#14984)', () => {
+  function withSchema(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3') {
+    const { entities, strings } = makeEntities([]);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    view.setExpressIdWatermark(100);
+    const connector = new CsvConnector(entities, view, strings, undefined, schemaVersion);
+    return { connector, view };
+  }
+
+  const matchByName = (connector: CsvConnector, name: string) =>
+    connector.match([{ Name: name }], {
+      matchStrategy: { type: 'name', column: 'Name' },
+      propertyMappings: [],
+    })[0].matchedEntityIds;
+
+  it('matches a created IFC2X3 IfcApproval by its IFC2X3 Name slot (6th), not the IFC4 slot (2nd)', async () => {
+    const { connector, view } = withSchema('IFC2X3');
+    // IFC2X3 IfcApproval: Description, ApprovalDateTime, ApprovalStatus,
+    // ApprovalLevel, ApprovalQualifier, Name (index 5), Identifier (index 6).
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+
+    expect(matchByName(connector, 'Permit')).toEqual([created]);
+    expect(matchByName(connector, '#8')).toEqual([]);
+
+    const mapping: DataMapping = {
+      matchStrategy: { type: 'name', column: 'Name' },
+      propertyMappings: [
+        { sourceColumn: 'Status', targetPset: 'Pset_Review', targetProperty: 'Status', valueType: PropertyValueType.String },
+      ],
+    };
+
+    const syncStats = connector['import']('Name,Status\nPermit,Approved\n#8,Wrong\n', mapping);
+    expect(syncStats.matchedRows).toBe(1);
+    expect(syncStats.unmatchedRows).toBe(1);
+    expect(view.getPropertyValue(created, 'Pset_Review', 'Status')).toBe('Approved');
+
+    const asyncStats = await connector.importAsync(
+      'Name,Status\nPermit,Final\n#8,Wrong\n',
+      mapping,
+      () => {},
+    );
+    expect(asyncStats.matchedRows).toBe(1);
+    expect(asyncStats.unmatchedRows).toBe(1);
+    expect(view.getPropertyValue(created, 'Pset_Review', 'Status')).toBe('Final');
+  });
+
+  it('matches a created IFC4 IfcApproval by its IFC4 Name slot (2nd)', () => {
+    const { connector, view } = withSchema('IFC4');
+    // IFC4 IfcApproval: Identifier (index 0), Name (index 1), ...
+    const created = view.createEntity('IfcApproval', ['A1', 'Permit', null, null, null, 'Other']).expressId;
+
+    expect(matchByName(connector, 'Permit')).toEqual([created]);
+    expect(matchByName(connector, 'Other')).toEqual([]);
+  });
+
+  it('matches a created IFC2X3 IfcApprovalRelationship by its IFC2X3 Name slot (4th)', () => {
+    const { connector, view } = withSchema('IFC2X3');
+    // IFC2X3 IfcApprovalRelationship: RelatedApproval, RelatingApproval, Description, Name (index 3).
+    const created = view.createEntity('IfcApprovalRelationship', ['#10', '#11', 'Notes', 'LinkA']).expressId;
+
+    expect(matchByName(connector, 'LinkA')).toEqual([created]);
+    expect(matchByName(connector, '#10')).toEqual([]);
+  });
+
+  it('does not read another slot as Name when the class lacks Name in IFC2X3', () => {
+    // IFC2X3 IfcMaterialLayer has no Name attribute; IFC4 added Name at index 3.
+    const ifc2x3 = withSchema('IFC2X3');
+    ifc2x3.view.createEntity('IfcMaterialLayer', ['#1', 0.2, false, 'NotAName']);
+    expect(matchByName(ifc2x3.connector, 'NotAName')).toEqual([]);
+
+    const ifc4 = withSchema('IFC4');
+    const created4 = ifc4.view.createEntity('IfcMaterialLayer', ['#1', 0.2, false, 'Concrete']).expressId;
+    expect(matchByName(ifc4.connector, 'Concrete')).toEqual([created4]);
+  });
+
+  it('queued Name edit still overrides the authored IFC2X3 slot', () => {
+    const { connector, view } = withSchema('IFC2X3');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    view.setAttribute(created, 'Name', 'Revised');
+
+    expect(matchByName(connector, 'Revised')).toEqual([created]);
+    expect(matchByName(connector, 'Permit')).toEqual([]);
+  });
+
+  it('positional edits win over named edits and authored values, including null clear, across undo and redo', () => {
+    const { connector, view } = withSchema('IFC2X3');
+    const approvalA = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    const approvalB = view.createEntity('IfcApproval', [null, '#9', null, null, null, 'Permit', 'A2']).expressId;
+
+    // Before positional edit: both approvals match Permit.
+    expect(matchByName(connector, 'Permit')).toEqual([approvalA, approvalB]);
+    expect(matchByName(connector, 'Revised')).toEqual([]);
+
+    // Positional edit on slot 5 moves A off Permit onto Revised; B stays on Permit.
+    view.setPositionalAttribute(approvalA, 5, 'Revised');
+    expect(matchByName(connector, 'Permit')).toEqual([approvalB]);
+    expect(matchByName(connector, 'Revised')).toEqual([approvalA]);
+
+    // CSV import targeting Permit writes only to B, not A.
+    const mapping: DataMapping = {
+      matchStrategy: { type: 'name', column: 'Name' },
+      propertyMappings: [
+        { sourceColumn: 'Status', targetPset: 'Pset_Review', targetProperty: 'Status', valueType: PropertyValueType.String },
+      ],
+    };
+    connector['import']('Name,Status\nPermit,OnlyB\n', mapping);
+    expect(view.getPropertyValue(approvalB, 'Pset_Review', 'Status')).toBe('OnlyB');
+    expect(view.getPropertyValue(approvalA, 'Pset_Review', 'Status')).toBeNull();
+
+    // Undo positional edit restores both IDs on Permit; redo returns A to Revised.
+    view.removePositionalMutation(approvalA, 5);
+    expect(matchByName(connector, 'Permit')).toEqual([approvalA, approvalB]);
+    expect(matchByName(connector, 'Revised')).toEqual([]);
+
+    view.setPositionalAttribute(approvalA, 5, 'Revised');
+    expect(matchByName(connector, 'Permit')).toEqual([approvalB]);
+    expect(matchByName(connector, 'Revised')).toEqual([approvalA]);
+
+    // Positional edit and null clear both win over a queued named edit on the same slot.
+    view.setAttribute(approvalA, 'Name', 'NamedA');
+    expect(matchByName(connector, 'Revised')).toEqual([approvalA]);
+    expect(matchByName(connector, 'NamedA')).toEqual([]);
+
+    view.setPositionalAttribute(approvalA, 5, null);
+    expect(matchByName(connector, 'Permit')).toEqual([approvalB]);
+    expect(matchByName(connector, 'Revised')).toEqual([]);
+    expect(matchByName(connector, 'NamedA')).toEqual([]);
+
+    view.removePositionalMutation(approvalA, 5);
+    expect(matchByName(connector, 'NamedA')).toEqual([approvalA]);
+    expect(matchByName(connector, 'Permit')).toEqual([approvalB]);
+  });
+
+  it('retype to a class without Name drops the key even with named/positional edits, and undo restores it', () => {
+    const { connector, view } = withSchema('IFC2X3');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    view.setAttribute(created, 'Name', 'Permit');
+
+    expect(matchByName(connector, 'Permit')).toEqual([created]);
+
+    // IFC2X3 IfcMaterialLayer has no Name attribute.
+    view.setEntityType(created, 'IfcMaterialLayer');
+    expect(matchByName(connector, 'Permit')).toEqual([]);
+
+    // Undo retype restores the IFC2X3 IfcApproval Name match.
+    view.removeTypeMutation(created);
+    expect(matchByName(connector, 'Permit')).toEqual([created]);
+
+    // Retype to IFC2X3 IfcApprovalRelationship (Name at index 3) keeps authored Name by name.
+    const plain = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'MovedPermit', 'A2']).expressId;
+    view.setEntityType(plain, 'IfcApprovalRelationship');
+    expect(matchByName(connector, 'MovedPermit')).toEqual([plain]);
+    view.removeTypeMutation(plain);
+    expect(matchByName(connector, 'MovedPermit')).toEqual([plain]);
+  });
+
+  it('respects pending Name and GlobalId edits on parsed source entities during CSV matching', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall-1', name: 'Permit' },
+    ]);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    view.setExpressIdWatermark(100);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC2X3');
+
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    view.setAttribute(1, 'Name', 'Other');
+    view.setAttribute(1, 'GlobalId', 'guid-wall-renamed');
+
+    expect(matchByName(connector, 'Permit')).toEqual([created]);
+    expect(matchByName(connector, 'Other')).toEqual([1]);
+    expect(
+      connector.match([{ G: 'guid-wall-1' }, { G: 'guid-wall-renamed' }], {
+        matchStrategy: { type: 'globalId', column: 'G' },
+        propertyMappings: [],
+      }).map((r) => r.matchedEntityIds),
+    ).toEqual([[], [1]]);
+
+    const mapping: DataMapping = {
+      matchStrategy: { type: 'name', column: 'Name' },
+      propertyMappings: [
+        { sourceColumn: 'Status', targetPset: 'Pset_Review', targetProperty: 'Status', valueType: PropertyValueType.String },
+      ],
+    };
+    connector['import']('Name,Status\nPermit,ApprovalOnly\n', mapping);
+    expect(view.getPropertyValue(created, 'Pset_Review', 'Status')).toBe('ApprovalOnly');
+    expect(view.getPropertyValue(1, 'Pset_Review', 'Status')).toBeNull();
+  });
+});
+
 /**
  * #5958: `generateMutations` used to collect its mutations in a local array
  * returned only at the end, while writing each one to the view as it went.

@@ -1,0 +1,109 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Type, controls and the small parts that look the same everywhere. */
+
+:root {
+  --edge: 24px;
+  --panel: 416px;
+  --rule: 1px solid var(--ifl-ink);
+  --thin: 1px solid var(--ifl-line);
+  --small: 0.8125rem;
+}
+*, ::before, ::after { box-sizing: border-box; }
+html { background: var(--ifl-paper); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; color: var(--ifl-ink); background: var(--ifl-paper); font: 400 1rem/1.5 var(--ifl-sans); }
+h1, h2, h3, p, dl, dd, ol, ul, figure, table, fieldset { margin: 0; padding: 0; border: 0; }
+ol, ul { list-style: none; }
+h1, h2 { font-variation-settings: var(--ifl-wide); letter-spacing: -0.03em; line-height: 0.94; text-wrap: balance; }
+h3 { font-size: 1rem; font-weight: 700; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+code, pre, .mono { font-family: var(--ifl-mono); font-size: var(--small); }
+button, input { font: inherit; color: inherit; }
+button, label { touch-action: manipulation; }
+a, button, label, input { -webkit-tap-highlight-color: transparent; }
+[hidden]:not([hidden='until-found']) { display: none !important; }
+:focus-visible { outline: 2px solid var(--ifl-focus); outline-offset: 2px; }
+::selection { background: var(--ifl-ink); color: var(--ifl-paper); }
+
+.sr, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip:focus { position: fixed; z-index: 20; top: 12px; left: 12px; padding: 12px 16px; background: var(--ifl-paper); border: var(--rule); font: inherit; color: var(--ifl-ink); }
+
+.btn {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px;
+  border: var(--rule); border-radius: 0; background: var(--ifl-paper); color: var(--ifl-ink);
+  font-weight: 600; font-size: 0.9375rem; line-height: 1.2; text-decoration: none; cursor: pointer;
+}
+.btn.mono { font: 400 var(--small)/1.2 var(--ifl-mono); }
+.btn.mono svg { width: 14px; margin-left: 8px; fill: none; stroke: currentColor; stroke-width: 1.25; }
+.btn.main, .btn:active { background: var(--ifl-ink); color: var(--ifl-paper); }
+.btn.main:active { background: var(--ifl-ink-2); }
+.btn[disabled] { opacity: 0.55; cursor: progress; }
+.btn:has(input:focus-visible) { outline: 2px solid var(--ifl-focus); outline-offset: 2px; }
+.btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.fine { font-size: var(--small); line-height: 1.45; color: var(--ifl-ink-3); }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: var(--small); font-weight: 600; }
+
+.code { position: relative; }
+.code figcaption { margin-bottom: 4px; font-size: var(--small); font-weight: 600; }
+.code pre {
+  margin: 0; padding: 8px 6px 8px 10px; overflow-x: auto; background: var(--ifl-paper-2); color: var(--ifl-ink-2);
+  font-size: 0.71875rem; line-height: 1.38; letter-spacing: -0.02em; tab-size: 2; scrollbar-width: thin;
+}
+.code pre code { font-size: inherit; }
+.code .c { color: var(--ifl-ink-3); }
+.code .s, .code .k { color: var(--ifl-ink); }
+.code .k { font-weight: 400; text-decoration: none; }
+.code .copy {
+  position: absolute; right: 0; top: 0; padding: 0 0 4px 12px; border: 0; background: none; cursor: pointer;
+  font-size: var(--small); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em;
+}
+.code:not(:has(figcaption)) { padding-top: 25px; }
+
+.rows > div { display: grid; grid-template-columns: 7.5em 1fr; gap: 12px; padding: 6px 0; border-top: var(--thin); }
+.rows > div:first-child { border-top: 0; padding-top: 0; }
+.rows dt { font-weight: 600; }
+.rows dd { color: var(--ifl-ink-2); }
+.nums { display: grid; gap: 10px; }
+.nums:not(.two, .three) { grid-template-columns: auto 1fr; }
+.nums:not(.two, .three) > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; column-gap: 14px; }
+.nums dt { font-size: 1.75rem; line-height: 1.1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nums dd { color: var(--ifl-ink-2); }
+.nums.three { grid-template-columns: repeat(3, 1fr); }
+.nums.two { grid-template-columns: 1fr 1fr; gap: 20px; }
+
+.bars { width: 100%; border-collapse: collapse; }
+.bars caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+.bars tr { display: grid; grid-template-columns: 11.5em 1fr; align-items: center; padding: 2px 0; }
+.bars th { text-align: left; font-weight: 400; color: var(--ifl-ink-2); }
+.bars td { display: flex; align-items: center; gap: 8px; padding: 0; }
+.bars i { height: 12px; background: var(--ifl-ink); max-width: calc(100% - 3.2em); }
+.bars i.other { background: none; border: var(--rule); }
+.bars b { font: 400 var(--small) var(--ifl-mono); }
+
+/* The drawing is black lines on nothing. It takes the paper of the theme, and in the dark one light lines. */
+.plan > a { display: block; border: var(--thin); }
+.plan img { display: block; width: 100%; height: auto; object-fit: contain; }
+:root[data-theme='dark'] .plan img { filter: invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .plan img { filter: invert(1); } }
+@media print { :root .plan img { filter: none !important; } }
+.plan figcaption { margin-top: 6px; font-size: var(--small); color: var(--ifl-ink-3); }
+
+.demo { display: grid; gap: 12px; }
+.out:empty { display: none; }
+.out { display: grid; gap: 4px; }
+.out .big { font-size: 2rem; line-height: 1.1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.out .name { font-weight: 600; overflow-wrap: anywhere; }
+.out .line { display: block; max-height: 4.2em; overflow: hidden; font-size: 0.71875rem; line-height: 1.4; color: var(--ifl-ink-2); overflow-wrap: anywhere; }
+.link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+:is(a, .link, .copy):active { text-decoration-thickness: 2px; }
+
+/* A finger leaves its last place hovered until the next tap, so only a pointer that hovers gets these. */
+@media (hover: hover) and (pointer: fine) {
+  :is(a, .link, .copy):hover { text-decoration-thickness: 2px; }
+  .btn:hover { background: var(--ifl-ink); color: var(--ifl-paper); }
+  .btn.main:hover { background: var(--ifl-ink-2); }
+}

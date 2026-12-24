@@ -18,7 +18,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type ExportEntityRef } from './entity-iteration.js';
+import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, writtenSourceRecords, type ExportEntityRef } from './entity-iteration.js';
 
 const ref = (type: string, byteOffset: number): ExportEntityRef => ({ type, byteOffset, byteLength: 10 });
 
@@ -149,5 +149,20 @@ describe('inSourceOrder (#12719)', () => {
     expect(order([[1, 30], [2, 0], [3, 50], [4, 10], [5, 40]])).toEqual([[2, 0], [4, 10], [1, 30], [5, 40], [3, 50]]);
     const [[, first]] = [...inSourceOrder(getCompleteEntityIndex({ entityIndex: { byId: new Map([[1, ref('A', 9)], [2, ref('B', 0)], [3, ref('C', 5)]]) } } as unknown as IfcDataStore))];
     expect(first).toEqual(ref('B', 0));
+  });
+});
+
+describe('writtenSourceRecords (#14624)', () => {
+  it('finds a number both indexes have without looking any record up', () => {
+    // Numbers of the two indexes interleave, and #4 is in both: last in the file from the deferred one.
+    const index = getCompleteEntityIndex({
+      entityIndex: { byId: new Map([[1, ref('IFCWALL', 0)], [4, ref('IFCWALL', 10)], [6, ref('IFCWALL', 20)]]) },
+      deferredEntityIndex: new Map([[2, ref('IFCPROPERTYSINGLEVALUE', 5)], [4, ref('IFCPROPERTYSINGLEVALUE', 30)], [9, ref('IFCPROPERTYSINGLEVALUE', 25)]]),
+    } as unknown as IfcDataStore);
+    for (const part of [index, ...(index.parts ?? [])]) part.get = () => { throw new Error('looked up'); };
+    const warnings: string[] = [];
+    expect([...writtenSourceRecords(index, () => false, warnings)].map(([id, r]) => [id, r.byteOffset]))
+      .toEqual([[1, 0], [2, 5], [6, 20], [9, 25], [4, 30]]);
+    expect(warnings).toEqual(['Entity #4 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.']);
   });
 });

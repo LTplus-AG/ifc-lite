@@ -15,16 +15,9 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number;
+  skippedCount?: number; elementNotes?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869)
   /** Whether the changes of the schedule are in the file. */
   scheduleWritten?: boolean;
-}
-
-/** The first reason why models were skipped, and the one for the schedule when another model hides it. */
-export function skippedReason(skipped: readonly { reason: string }[], scheduleRefused: string | null): string {
-  const first = skipped[0].reason;
-  return scheduleRefused && first !== scheduleRefused && skipped.some(({ reason }) => reason === scheduleRefused)
-    ? `${first}; ${scheduleRefused}` : first;
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */

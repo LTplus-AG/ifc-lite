@@ -8,7 +8,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
 import { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
 
-// Wall #10 has two psets (#21 before #51 in byType, linked #51 before #21 in relationships); Wall #11 has one pset + one qset.
+// Wall #10 has two psets (#21 before #51 by number, linked #51 before #21 in the file); Wall #11 has one pset + one qset.
 const SAMPLE_IFC = [
   'ISO-10303-21;', 'HEADER;',
   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
@@ -140,7 +140,7 @@ describe('attachDataStoreAccessors O(degree) lazy on-demand lookup', () => {
     expect(getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-X');
   });
 
-  it('matches fresh and byType-rebuilt maps without materializing, and falls back cleanly', async () => {
+  it('matches fresh maps in content and order (#14624) without materializing, and falls back cleanly', async () => {
     const fresh = await new IfcParser().parseColumnar(new TextEncoder().encode(SAMPLE_IFC).buffer);
     const { getEntity: _ge, getEntitiesByType: _get, getProperties: _gp, getQuantities: _gq, onDemandPropertyMap: _op, onDemandQuantityMap: _oq, ...rest } = fresh;
 
@@ -153,17 +153,11 @@ describe('attachDataStoreAccessors O(degree) lazy on-demand lookup', () => {
     expect([freshLazy.getProperties(999), freshLazy.getQuantities(999), freshCounts]).toEqual([[], [], { p: 0, q: 0 }]);
 
     expect(fresh.relationships.inverse.getTargets(10, RelationshipType.DefinesByProperties).filter((id) => id === 21 || id === 51)).toEqual([51, 21]);
-    const rebuiltProps = new Map<number, number[]>();
-    for (const psetId of fresh.entityIndex.byType.get('IFCPROPERTYSET') ?? []) {
-      for (const eid of fresh.relationships.getRelated(psetId, RelationshipType.DefinesByProperties, 'forward')) {
-        const list = rebuiltProps.get(eid) ?? []; list.push(psetId); rebuiltProps.set(eid, list);
-      }
-    }
     const orderCounts = { p: 0, q: 0 }, orderData: IfcStoreData = { ...rest };
-    defineLazy(orderData, rebuiltProps, fresh.onDemandQuantityMap!, orderCounts);
+    defineLazy(orderData, fresh.onDemandPropertyMap!, fresh.onDemandQuantityMap!, orderCounts);
     const orderStore = attachDataStoreAccessors(orderData, { directLazyLookup: true });
     const directProps = orderStore.getProperties(10);
-    expect([directProps.map((p) => p.name), orderCounts]).toEqual([['Pset_WallCommon', 'Pset_WallExtra'], { p: 0, q: 0 }]);
+    expect([directProps.map((p) => p.name), orderCounts]).toEqual([['Pset_WallExtra', 'Pset_WallCommon'], { p: 0, q: 0 }]);
     void orderStore.onDemandPropertyMap;
     expect(orderStore.getProperties(10)).toEqual(directProps);
 

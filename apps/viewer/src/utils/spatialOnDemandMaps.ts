@@ -35,6 +35,20 @@ export interface OnDemandMaps {
 }
 
 /**
+ * Put each element's sets in the order the parser linked them. The rebuild visits
+ * the sets by their own record number, a fresh parse the relations in file order.
+ * The cache stores the inverse edges as the parser added them, in that order (#14624).
+ */
+function orderAsLinked(map: Map<number, number[]>, relationships: RelationshipGraph): void {
+  for (const [entityId, list] of map) {
+    if (list.length < 2) continue;
+    const sets = new Set(list);
+    const linked = relationships.getRelated(entityId, RelationshipType.DefinesByProperties, 'inverse');
+    map.set(entityId, linked.filter((id) => sets.delete(id)));
+  }
+}
+
+/**
  * Rebuild on-demand property/quantity maps from relationships and entity types
  * Uses FORWARD direction: pset -> elements (more efficient than inverse lookup)
  * OPTIMIZED: Uses entityIndex.byType for property/quantity set lookup since
@@ -110,6 +124,9 @@ export function rebuildOnDemandMaps(
       list.push(qsetId);
     }
   }
+
+  orderAsLinked(onDemandPropertyMap, relationships);
+  orderAsLinked(onDemandQuantityMap, relationships);
 
   // Process material associations (FORWARD: material definition -> elements),
   // mirroring the columnar parser's onDemandMaterialMap. Needed so cache-loaded

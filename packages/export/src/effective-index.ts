@@ -208,10 +208,10 @@ export function getEffectiveEntityIndex(
     view && typeof view.getTypeMutations === 'function' ? view.getTypeMutations() : EMPTY_RETYPES;
   if (created.size === 0 && tombstones.size === 0 && retypes.size === 0) {
     // @raw-entity-enumeration-ok canonical effective index uses source buckets only when no create/delete/retype changes exist
-    return sourceOnly(base, dataStore.entityIndex.byType, view);
+    return sourceOnly(base, dataStore.entityIndex.byType, view, dataStore.schemaVersion);
   }
   // @raw-entity-enumeration-ok canonical overlay index copies these source buckets, then applies creates, tombstones and retypes
-  return new OverlayIndex(base, dataStore.entityIndex.byType, view!, created, tombstones, retypes);
+  return new OverlayIndex(base, dataStore.entityIndex.byType, view!, created, tombstones, retypes, dataStore.schemaVersion);
 }
 
 const EMPTY_IDS: ReadonlySet<number> = new Set<number>();
@@ -228,6 +228,7 @@ function sourceOnly(
   base: CompleteEntityIndex,
   byType: Map<string, number[]>,
   view: MutablePropertyView | null,
+  schema: string | undefined,
 ): EffectiveEntityIndex {
   return {
     get: (id) => base.get(id),
@@ -242,14 +243,14 @@ function sourceOnly(
     isDeleted: () => false,
     refsOf: () => undefined,
     refGroupsOf: view
-      ? (id, sourceGroups) => sourceBackedRefGroups(view, base, EMPTY_RETYPES, id, sourceGroups)
+      ? (id, sourceGroups) => sourceBackedRefGroups(view, base, EMPTY_RETYPES, id, sourceGroups, schema)
       : undefined,
     hasSourceMutation: view ? (id) => hasQueuedSourceMutation(view, id) : undefined,
     effectiveAttributeRef: view
-      ? (id, attrName, sourceRef) => effectiveSingleRef(view, id, base.get(id)?.type, attrName, sourceRef)
+      ? (id, attrName, sourceRef) => effectiveSingleRef(view, id, base.get(id)?.type, attrName, sourceRef, undefined, schema)
       : (_id, _attrName, sourceRef) => sourceRef,
     effectiveAttributeListRefs: view
-      ? (id, attrName, sourceRefs) => effectiveListRefs(view, id, base.get(id)?.type, attrName, sourceRefs)
+      ? (id, attrName, sourceRefs) => effectiveListRefs(view, id, base.get(id)?.type, attrName, sourceRefs, undefined, schema)
       : (_id, _attrName, sourceRefs = []) => sourceRefs,
     byType,
   };

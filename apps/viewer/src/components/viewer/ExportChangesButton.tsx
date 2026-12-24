@@ -30,11 +30,12 @@ import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import {
   collectChangedModels,
+  exportableChangeCount,
   totalChangeCount,
-  buildChangedArtifacts, skippedReason,
+  buildChangedArtifacts,
   type ChangedModelsResult,
 } from '@/lib/export/model-changes';
-import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -85,7 +86,7 @@ function reviewGroupsEqual(a: ModelReviewGroup[], b: ModelReviewGroup[]): boolea
   for (let i = 0; i < a.length; i++) {
     const ga = a[i];
     const gb = b[i];
-    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount) {
+    if (ga.modelId !== gb.modelId || ga.modelName !== gb.modelName || ga.unitemizedCount !== gb.unitemizedCount || ga.georefLeftOut !== gb.georefLeftOut) {
       return false;
     }
     if (ga.entities.length !== gb.entities.length) return false;
@@ -193,8 +194,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   // The same live change set the unexported-edits guards read (#5604).
   const changed = useChangedModels();
 
-  const totalCount = totalChangeCount(changed);
-  const modelCount = changed.models.length;
+  const exportable = changed.models.map(exportableChangeCount).filter(count => count > 0);
+  const totalCount = exportable.reduce((n, count) => n + count, 0);
+  const modelCount = exportable.length;
 
   // Built only while the dialog is open, from the live overlay — this is what
   // the user sees on screen. `handleConfirm` below re-derives this same shape
@@ -245,7 +247,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(t('lists.resultsTable.exportFailed', { message: skippedReason(skipped, scheduleRefused) }));
+          toast.error(t('lists.resultsTable.exportFailed', { message: skipReason(skipped) }) + leftOutNote(files, skipped));
         } else {
           toast.info(t('notices.export.noChanges'));
         }
@@ -275,22 +277,20 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const unrepresented = files.reduce((n, f) => n + f.skippedCount, 0);
+      const leftOut = leftOutNote(files, skipped);
       const exported = files.length === 1
         ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
         : t('notices.export.models', { models: files.length, count: exportedChanges });
       if (skipped.length > 0) {
-        // A refused schedule is an error: that message stays. The empty-pset note rides along: a skipped model must not hide it (#5201).
-        toast[skipped.some(({ reason }) => reason === scheduleRefused) ? 'error' : 'info'](
+        // A refused schedule is an error: that message stays. The note rides along: a skipped model must not hide it (#5201).
+        toast[scheduleRefused && skipped.some(({ reason }) => reason.includes(scheduleRefused)) ? 'error' : 'info'](
           t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skippedReason(skipped, scheduleRefused),
-          }) + unrepresentedPsetsNote(unrepresented),
+            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipReason(skipped),
+          }) + leftOut,
         );
-      } else if (unrepresented > 0) {
-        // Not a plain success: part of the edits could not be written (#5201).
-        toast.info(exported + unrepresentedPsetsNote(unrepresented));
       } else {
-        toast.success(exported);
+        // Not a plain success when part of the edits could not be written (#5201).
+        toast[leftOut ? 'info' : 'success'](exported + leftOut);
       }
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
@@ -350,14 +350,14 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     );
   }
 
-  // Nothing to export — but keep rendering while an export is in flight so a
-  // mid-export clear (count -> 0) doesn't unmount the button and drop state.
-  if (totalCount === 0 && !isExporting) {
+  // No pending edits. Keep rendering during an export: a mid-export clear must not drop the button's state.
+  if (totalChangeCount(changed) === 0 && !isExporting) {
     return null;
   }
 
-  const tooltip =
-    modelCount > 1
+  const tooltip = totalCount === 0 // only edits that no file holds
+    ? t('exportDialog.ifcxGeorefNote')
+    : modelCount > 1
       ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
       : t('exportChangesButton.tooltipSingle', { count: totalCount });
 
@@ -387,9 +387,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
               <Download className="h-4 w-4 mr-2" />
             )}
             {t('exportChangesButton.buttonLabel')}
-            <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">
-              {totalCount}
-            </Badge>
+            {totalCount > 0 && (
+              <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">{totalCount}</Badge>
+            )}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{tooltip}</TooltipContent>

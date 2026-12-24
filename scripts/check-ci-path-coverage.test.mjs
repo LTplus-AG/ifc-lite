@@ -629,17 +629,17 @@ test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
 });
 
 test('deriveInputs keeps only literals that resolve, and never escapes the repo', () => {
-  const exists = (p) => ['apps', 'apps/landing/app.jsx', 'tests/benchmark/baseline.json'].includes(p);
+  const exists = (p) => ['apps', 'apps/landing/src/content/bench-rows.html', 'tests/benchmark/baseline.json'].includes(p);
   const src = `
     const SEARCH_DIRS = ['apps'];
-    const file = 'apps/landing/app.jsx';
+    const file = 'apps/landing/src/content/bench-rows.html';
     const base = join(ROOT, 'tests', 'benchmark', 'baseline.json');
     const escape = join(ROOT, '..', '..', 'secrets');
     const prose = 'this is not a path';
     const templated = \`\${ROOT}/nope\`;
   `;
   const got = deriveInputs(src, exists);
-  // `apps/landing/app.jsx` is subsumed by the `apps` walk and collapses into
+  // `apps/landing/src/content/bench-rows.html` is subsumed by the `apps` walk and collapses into
   // it -- see dropSubsumed. Coverage of that exact file is held instead by
   // REQUIRED_COVERAGE in the check, which is why the by-name floor exists.
   assert.deepEqual(got, ['apps', 'tests/benchmark/baseline.json']);
@@ -676,7 +676,7 @@ test('dropSubsumed keeps the parent, which is the safe direction', () => {
 });
 
 test('matchesAny is false for a sibling that merely shares a prefix', () => {
-  assert.ok(!matchesAny('apps/landing/app.jsx', ['apps/viewer/**', 'apps/viewer-embed/**']));
+  assert.ok(!matchesAny('apps/landing/src/content/bench-rows.html', ['apps/viewer/**', 'apps/viewer-embed/**']));
   assert.ok(matchesAny('apps/viewer/src/main.ts', ['apps/viewer/**']));
 });
 
@@ -768,7 +768,7 @@ for (const [glob, expected] of [
   ],
   [
     'apps/landing/**',
-    /apps\/landing\/app\.jsx cannot trigger scripts\/docs\/generate-docs-sections\.mjs/,
+    /apps\/landing\/src\/content\/bench-rows\.html cannot trigger scripts\/docs\/generate-docs-sections\.mjs/,
   ],
 ]) {
   test(`removing '${glob}' from the filters reopens a real hole and is named`, () => {

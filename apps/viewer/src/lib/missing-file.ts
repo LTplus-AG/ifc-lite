@@ -20,7 +20,7 @@
 import { isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { resolve as translate } from '@/i18n/registry';
 import { isChunkLoadError } from './chunk-load-error.js';
-import { checkLiveVersion, lastLiveVersion } from './live-version.js';
+import { checkLiveVersion } from './live-version.js';
 import { isStaleDeploymentError, reportMissingFile, reportOfflineChunkFailure, reportStaleDeployment, retractStaleDeployment } from './stale-deployment.js';
 
 /** `reload`: the page reloads or its refusal is shown. `newer`, `offline`: a notice says what to do. */
@@ -41,18 +41,11 @@ export interface MissingFileOptions {
 }
 
 // ../components/StaleDeploymentNotice.tsx connects the store, so this module stays free of it.
-// Until then everything counts as open: no reload takes away what nobody could look at.
-let readOpenWork: () => boolean = () => true;
+// Until then everything counts as open: no reload takes away what nobody could look at. An app that
+// never connects it has no notice either (the embedded viewer), so a failure there is its caller's to show.
+let readOpenWork: (() => boolean) | null = null;
 export function setOpenWorkSource(read: () => boolean): void {
   readOpenWork = read;
-}
-
-/**
- * Whether a missing file ends in an automatic reload: a newer version is known to be live and nothing is open.
- * `false` as well before the first check, when nobody knows yet.
- */
-export function willReloadByItself(): boolean {
-  return lastLiveVersion() === 'newer' && !readOpenWork();
 }
 
 /** One failure often arrives twice, thrown to its caller and broadcast by the engine. The caller's message is enough. */
@@ -89,7 +82,7 @@ export async function recoverMissingFile({ failure, reload, shownByCaller = fals
       return 'unavailable';
     }
     // Asked after the check: a model may have been opened meanwhile.
-    if (reload && !readOpenWork()) {
+    if (reload && readOpenWork && !readOpenWork()) {
       reload();
       return 'reload';
     }
@@ -102,8 +95,9 @@ export async function recoverMissingFile({ failure, reload, shownByCaller = fals
 }
 
 /**
- * Whether a worker's `onerror` means that its script, or one that script imports, did not load. Browsers then fire a
- * plain event; code that ran and crashed fires an `ErrorEvent`, which has a `message` even if it says nothing.
+ * Whether a worker's `onerror` means that its script, or one that script imports, did not load: it did not arrive, or
+ * what arrived is no usable script. Browsers fire the same plain event for both. Code that ran and crashed fires an
+ * `ErrorEvent`, which has a `message` even if it says nothing.
  */
 export function isMissingWorkerScript(event: Event): boolean {
   return !('message' in event);
@@ -119,9 +113,10 @@ export function describeMissingFile(err: unknown): string | null {
 /**
  * Load-failure routing for the model loader: `true` when a notice tells the user
  * what to do (a newer version, or no connection), so the caller skips its error
- * card. Otherwise the card reports the failure, worded by ./load-error-message.ts.
+ * card. Otherwise the card reports the failure, worded by ./load-error-message.ts:
+ * also in an app without the notice, where nobody else would say it (#14899).
  */
 export async function surfaceStaleDeployment(err: unknown): Promise<boolean> {
   if (!isStaleDeploymentError(err)) return false;
-  return await recoverMissingFile({ failure: err, shownByCaller: true }) !== 'unavailable';
+  return await recoverMissingFile({ failure: err, shownByCaller: true }) !== 'unavailable' && readOpenWork !== null;
 }

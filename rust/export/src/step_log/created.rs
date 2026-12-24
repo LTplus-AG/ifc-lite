@@ -40,7 +40,7 @@ fn overrides(
         }
     }
     for (index, value, text) in named {
-        match if text { Some(quoted(&value)) } else { named_attribute(upper, index, &value, &args[index], pass.schema) } {
+        match if text { Some(quoted(&value)) } else { named_attribute(upper, index, &value, &args[index], pass.schema)? } {
             Some(s) => args[index] = s,
             None => pass.warnings.push(format!(
                 "entity #{id}: attribute {} not written - {} is not a number and the slot is REAL-typed",

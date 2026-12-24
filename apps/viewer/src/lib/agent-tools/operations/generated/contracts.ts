@@ -1825,7 +1825,14 @@ export const operationContracts: readonly OperationContract[] = [
   ...group("model-exports", "modelExportOperations", [
     ["exports.changedModels", "changes", "Produce full native IFC/IFCX files with pending edits for every changed model, using the same exporter and ZIP bundler as Export modified IFC. Retains schedule attribution, portable appearance resources, native skips and format-loss diagnostics. Returns one connection-owned file or ZIP; no browser download or remote publication. Model/federation changes during production refuse the result.", ["artifact"], s1(), obj({
       artifact: s100(),
-      files: arr(obj({ filename: str(), model_id: str(), changes: int(), skipped_psets: int() })),
+      files: arr(obj({
+        filename: str(),
+        model_id: str(),
+        changes: int(),
+        skipped_psets: int(),
+        georeferencing_left_out: bool(),
+        elements_left_out: s21()
+      })),
       skipped: arr(obj({ name: str(), reason: str() })),
       schedule_spliced: bool(),
       schedule_refused: s55()

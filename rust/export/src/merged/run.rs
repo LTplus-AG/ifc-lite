@@ -215,7 +215,7 @@ impl<'r> MergeRun<'r> {
             salt: &salt,
             source_schema: &source_schema,
             converting,
-            upgrading: crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, schema),
+            upgrading: crate::schema_unrooted_upgrade::Upgrade::merging(&source_schema, schema),
             preserve_latin1: crate::schema_typed_properties::applies_to_source(model.content, &source_schema, schema),
             flatten: crate::schema_style_flatten::StyleFlatten::for_export(model.content, &source_schema, schema), // D57
             reserved: None, // `plan::reserved_guids`, read at the first re-stamp (#12719)

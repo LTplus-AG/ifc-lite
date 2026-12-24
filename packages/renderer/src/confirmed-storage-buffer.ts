@@ -66,6 +66,9 @@ export class ConfirmedStorageBuffer {
   /** Settles true once a larger buffer is bound, false when WebGPU rejected it; null when none is pending. */
   get pending(): Promise<boolean> | null { return this.growth; }
 
+  /** Let go of the written image; the buffer stays, and the next image is written again. */
+  forget(): void { this.image = null; }
+
   destroy(): void { this.buffer.destroy(); }
 
   private grow(image: Uint32Array): void {

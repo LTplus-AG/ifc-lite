@@ -546,11 +546,11 @@ jobs:
             # own job for the same reasons agents_md has one: it needs no build
             # artifact, no pnpm install and no Depot runner, and its INPUT is
             # every first-party source tree in the repo -- `docs/**` (its
-            # stylesheets), `tools/**` (its `.mjs` and `.py` harnesses) and
-            # `apps/landing/**` among them, none of which is in `frontend` and
-            # none of which should drag a PR through the nine-job frontend
+            # stylesheets) and `tools/**` (its `.mjs` and `.py` harnesses)
+            # among them, neither of which is in `frontend` as a whole and
+            # neither of which should drag a PR through the nine-job frontend
             # lane just to check a comment at the top of a file. Each of those
-            # three was confirmed to hold scanned files, not assumed to: a
+            # two was confirmed to hold scanned files, not assumed to: a
             # trigger justified by a tree the gate reads nothing from is the
             # same false comfort as the gate itself was before #4087. A gate
             # whose trigger is narrower than its input cannot fire on the PR
@@ -601,15 +601,18 @@ jobs:
               # its baseline, so the snapshot must be able to trigger the job.
               - 'scripts/api-surface.json'
               # oxlint lints all of `apps/` except `apps/landing`, but this
-              # filter names the two apps individually rather than `apps/**` —
-              # broadening it would drag every landing-page edit through the
-              # full frontend lane. The cost of that choice: a NEW app under
-              # `apps/` gets linted without being able to trigger the Lint job,
-              # so the PR adding it skips the gate and drops its violations on
-              # whoever touches the frontend next. Add it here when you add it.
+              # filter names each app individually rather than `apps/**`. The
+              # cost of that choice: a NEW app under `apps/` gets linted
+              # without being able to trigger the Lint job, so the PR adding it
+              # skips the gate and drops its violations on whoever touches the
+              # frontend next. Add it here when you add it.
               - 'apps/viewer/**'
               - 'apps/viewer-embed/**'
               - 'apps/cloud-service/**'
+              # The landing page has TypeScript, tests and a package manifest,
+              # so the gates that walk `apps/` read it and have to run on the
+              # PR that edits it. COST: a page edit runs the full frontend lane.
+              - 'apps/landing/**'
               - 'apps/report-service/**'
               - 'apps/queue-bot/**'
               # apps/queue-bot's tests parse this policy file strictly, so a
@@ -747,13 +750,9 @@ jobs:
               # them must run the gates that validate them.
               - 'tests/ai-eval/**'
               - '.github/workflows/test.yml'
-              # scripts/generate-coverage-ledger.mjs and its test read these
-              # two paths directly (the sample fixture set and the generated
-              # ledger doc it checks for freshness). apps/landing/** is
-              # deliberately excluded from `frontend` above, so this names the
-              # one subtree the ledger generator actually reads rather than
-              # widening that exclusion.
-              - 'apps/landing/samples/**'
+              # scripts/generate-coverage-ledger.mjs and its test read the
+              # sample fixtures (carried by apps/landing/** above) and the
+              # generated ledger doc they check for freshness.
               - 'docs/architecture/coverage-ledger.md'
               # scripts/generate-enum-reconciliation.mjs checks this generated ledger (#5365).
               - 'docs/architecture/schema-enum-reconciliation.md'
@@ -2733,6 +2732,7 @@ jobs:
             scripts/lib/crates-io.test.mjs \
             scripts/lib/module-size-ratchet.test.mjs \
             scripts/lib/npm-pack-output.test.mjs \
+            scripts/lib/replacing-loads.test.mjs \
             scripts/lib/pr-green-sweep.test.mjs \
             scripts/lib/refwalk-classify.test.mjs \
             scripts/lib/rust-major-offset.test.mjs \
@@ -4413,6 +4413,13 @@ jobs:
       # Seconds, no Python: names the page and the fix before the full build.
       - name: Every docs page is in the nav or declared not_in_nav
         run: node scripts/docs/check-mkdocs-nav.mjs
+      # The landing page ships from the same deploy, so it is checked and built here the same way.
+      - name: Type-check and test the landing page
+        run: pnpm --filter @ifc-lite/landing run typecheck && pnpm --filter @ifc-lite/landing run test
+      - name: Build the landing page, as the ifclite.dev deploy does
+        env:
+          LANDING_ONLY: '1'
+        run: bash apps/landing/build-docs.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -4554,10 +4561,10 @@ jobs:
   #
   # Its own job rather than a step in node-tests, for the reason the
   # `license_headers` filter block above states: the gate READS every
-  # first-party source tree, including `docs/**`, `tools/**` (whose `.mjs` and
-  # `.py` harnesses it scans) and `apps/landing/**`, which `frontend`
-  # deliberately does not carry. Wiring it into node-tests would either leave
-  # it unable to fire on three of the trees it scans, or drag doc-only PRs
+  # first-party source tree, including `docs/**` and `tools/**` (whose `.mjs`
+  # and `.py` harnesses it scans), which `frontend` deliberately does not
+  # carry as a whole. Wiring it into node-tests would either leave it unable
+  # to fire on parts of both trees, or drag doc-only PRs
   # through the whole frontend lane. Here it is
   # one checkout plus node on a free runner: no pnpm install, no build
   # artifact, no Depot runner.

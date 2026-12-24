@@ -14,7 +14,8 @@ import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
 import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
-import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+import { center, completeTile } from './unbounded-tile-mesh.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
@@ -33,7 +34,9 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
-  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
+  onIndexComplete: (info: Summary & Bounds & {
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+  }) => void;
   onWarning: (error: Error) => void;
   onError: (error: Error) => void;
 }

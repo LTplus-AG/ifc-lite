@@ -1,0 +1,12 @@
+node_modules
+dist
+# The engine for the live demo, put here by build-docs.sh
+public/wasm
+
+# The repository ignores every folder called site, meant for the built docs. Here it is the first stop of the journey.
+!site/
+
+# Not part of the page: 21 MB for Blender, and the building before its last change. `pnpm run model` writes both again, see
+# world/ifc/README.md.
+public/world/model/terrace.glb
+public/world/model/terrace-rev02.ifc

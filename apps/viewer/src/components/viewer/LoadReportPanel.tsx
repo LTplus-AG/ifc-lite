@@ -17,24 +17,25 @@
  */
 
 import { useCallback, useId, useMemo } from 'react';
-import { FileWarning, Download, Focus, X } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
+import { FileWarning, Download, Focus } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { focusLoadReportEntity } from '@/lib/load-report-focus';
 import { buildLoadReports, downloadLoadReportJSON, hasOmittedTypeRecords, type LoadReportAffectedEntity, type LoadReportSummary } from '@/lib/loadReport';
+import { mixedProjectUnitMessages } from '@/lib/units/mixed-project-units';
 import { cn } from '@/lib/utils';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 
 interface LoadReportPanelProps {
   onClose?: () => void;
 }
 
 function statusLabel(report: LoadReportSummary): { labelKey: TranslationKey; className: string } {
-  // A known type-geometry omission (#8341) is an issue even without CSG diagnostics.
-  if (!report.diagnosticsAvailable && !hasOmittedTypeRecords(report)) {
+  // A known type-geometry omission (#8341) or mixed project units (#14566) are an issue even without CSG diagnostics.
+  if (!report.diagnosticsAvailable && !hasOmittedTypeRecords(report) && report.mixedProjectUnits.length === 0) {
     return { labelKey: 'loadReportPanel.status.unavailable', className: 'text-muted-foreground' };
   }
   if (report.isClean) {
@@ -108,11 +109,12 @@ function ModelReportCard({
         {report.tessellationTier ? t('loadReportPanel.tierSuffix', { tier: report.tessellationTier }) : ''}
         {report.skipSmallCuts ? t('loadReportPanel.fastModeSuffix') : ''}
       </div>
-      {(report.actions.length > 0 || hasOmittedTypeRecords(report)) && (
+      {(report.actions.length > 0 || hasOmittedTypeRecords(report) || report.mixedProjectUnits.length > 0) && (
         <ul className="mt-2 list-disc space-y-1 pl-4 text-2xs">
           {hasOmittedTypeRecords(report) && (
             <li>{t('loadReportPanel.omittedTypeRecords', { name: report.name, count: report.omittedTypeRecords ?? 0 })}</li>
           )}
+          {mixedProjectUnitMessages(t, report.name, report.mixedProjectUnits).map((message) => <li key={message}>{message}</li>)}
           {report.actions.map((action, i) => (
             // Actions are a fixed, stable-order list built from this report's
             // own counters — no reorderable/keyed identity beyond position.
@@ -137,6 +139,7 @@ function ModelReportCard({
 }
 
 export function LoadReportPanel({ onClose }: LoadReportPanelProps) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const models = useViewerStore((s) => s.models);
 
@@ -150,24 +153,16 @@ export function LoadReportPanel({ onClose }: LoadReportPanelProps) {
 
   return (
     <section aria-label={t('loadReportPanel.title')} className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        <FileWarning className="h-4 w-4 text-warn" />
-        <span className="flex-1 text-sm font-medium">{t('loadReportPanel.title')}</span>
-        <AssistantAction />
-        <IconButton
-          label={t('loadReportPanel.exportJsonTitle')}
-          className="h-6 w-6"
-          onClick={handleExport}
-          disabled={reports.length === 0}
-        >
-          <Download className="h-3.5 w-3.5" />
-        </IconButton>
-        {onClose && (
-          <IconButton label={t('common.close')} className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<FileWarning className="text-warn" />}
+        title={t('loadReportPanel.title')}
+        actions={[
+          { id: 'load-report-export', label: t('loadReportPanel.exportJsonTitle'), icon: <Download className="h-4 w-4" />,
+            onSelect: handleExport, disabled: reports.length === 0 },
+          assistantAction,
+        ]}
+        onClose={onClose}
+      />
       <div className="flex-1 overflow-y-auto">
         {reports.length === 0 ? (
           <div className="p-3 text-xs text-muted-foreground">{t('loadReportPanel.noModelsLoaded')}</div>

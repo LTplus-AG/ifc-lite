@@ -207,5 +207,6 @@ export const pack46Ru = {
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Добавить и отменить изменения",
   "viewerShell.file.ifcxLayerEditedMeanwhile": "Открытая модель была изменена во время добавления '{name}', поэтому файл не добавлен. Экспортируйте изменения и добавьте файл ещё раз.",
+  "viewerShell.file.openEditedMeanwhile": "Открытые модели были изменены во время открытия '{name}', поэтому они остаются открытыми. Экспортируйте изменения, затем откройте файл снова.",
   "viewerShell.toast.dismiss": "Закрыть уведомление",
 } satisfies Catalogue;

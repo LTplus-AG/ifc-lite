@@ -182,16 +182,20 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     const shown: string[] = [];
     const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
     try {
-      for (const [models, message] of [
-        [[missing, planned], `error: Export failed: ${NO_DATA}; ${REASON}`],
+      for (const [models, message, placed = false] of [
+        [[missing, planned], `error: Export failed: ${NO_DATA} — ${REASON}`],
         // With a refused schedule the message is an error, which stays until it is dismissed.
-        [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}; ${REASON})`],
-        [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${REASON})`],
+        [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
+        [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
         [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${REASON})`],
         [[missing, good], `info: Exported 1 of 2 models — 1 skipped (${NO_DATA})`],
+        // IFC2X3 can hold neither the schedule nor the georeferencing: both are named.
+        [[planned], `error: Export failed: Not all georeferencing edits can be written to the file. ${REASON}`, true],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (Not all georeferencing edits can be written to the file. ${REASON})`, true],
       ] as const) {
         shown.length = 0;
-        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model !== planned).map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned' });
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model !== planned).map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned',
+          georefMutations: new Map(placed ? [['planned', { projectedCRS: { name: 'EPSG:2056' } }]] : []) });
         const container = renderButton();
         await act(async () => { findToolbarButton(container).click(); });
         await act(async () => { findDialogExportButton().click(); });

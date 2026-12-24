@@ -66,8 +66,7 @@ export function buildSourceIterationContext(
 ): SourceIterationContext {
   return {
     dataStore,
-    applySourceLineMutations: (expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected) =>
-      applySourceLineMutations(mutationView, expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected),
+    applySourceLineMutations: (...args) => applySourceLineMutations(mutationView, ...args),
     isGeometryEntity,
     propertySetContext,
     relationshipWithheldWarning,

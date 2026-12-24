@@ -17,6 +17,7 @@
  *  - ENUM and STRING slots (`getEnumTypedSlots` / `getStringTypedSlots`,
  *    `attribute-slot-types.ts`), which decide how a named edit is serialized;
  *  - REAL slots per data schema (`getRealTypedSlots`, `attribute-real-slots.ts`);
+ *  - INTEGER slots per schema, and which of them hold a list (`getWholeTypedSlots`);
  *  - the `IfcValue` leaves a regenerated property's `NominalValue` may be
  *    declared as, with the relaxation `declaredNominalValueType` applies to a
  *    value outside a constrained member's domain (`declared-property-type.ts`).
@@ -59,7 +60,7 @@ const src = async (rel) => import(pathToFileURL(join(ROOT, rel)).href);
 
 const { attrIndex } = await src('packages/export/src/subset-entity-reader.ts');
 const { getEnumTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
-const { getRealTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
+const { getRealTypedSlots, getWholeTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
 const { declaredNominalValueType, CONSTRAINED_IFC_VALUE_MEMBERS } = await src(
   'packages/export/src/declared-property-type.ts',
 );
@@ -173,6 +174,8 @@ for (const upper of [...universe.keys()].sort()) {
   );
 }
 
+const { wholeSlotsTable } = await import(pathToFileURL(join(ROOT, 'scripts/lib/step-log-whole-slots.mjs')).href);
+
 const { ifcValueMemberRows } = await import(pathToFileURL(join(ROOT, 'scripts/lib/ifc-value-members.mjs')).href);
 const leaves = ifcValueMemberRows({
   getSchemaRegistryForVersion,
@@ -258,7 +261,7 @@ const text = `// This Source Code Form is subject to the terms of the Mozilla Pu
 //! Schema facts for the mutation-log STEP writer (\`crate::step_log\`, #5941),
 //! computed by running the TypeScript \`StepExporter\`'s own functions, which
 //! are that writer's parity target: \`attrIndex\`, \`getEnumTypedSlots\`,
-//! \`getStringTypedSlots\`, \`getRealTypedSlots\` and
+//! \`getStringTypedSlots\`, \`getRealTypedSlots\`, \`getWholeTypedSlots\` and
 //! \`declaredNominalValueType\`.
 //!
 //! DO NOT EDIT - regenerate with
@@ -287,6 +290,8 @@ pub type SlotRow = (&'static str, [u16; 7], &'static SlotMasks);
 pub static SLOT_ROWS: &[SlotRow] = &[
 ${rows.join('\n')}
 ];
+
+${wholeSlotsTable({ universe, getWholeTypedSlots, getRealTypedSlots, mask })}
 
 /// \`(schema, UPPERCASE type, attribute list, PredefinedType list)\` from
 /// each schema's entity table (\`retype.ts\`'s \`lookupEntityInfo\`), sorted.

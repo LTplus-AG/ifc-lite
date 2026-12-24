@@ -10,11 +10,12 @@
 //! `georefMutations` are left out of a merged export and the merge says so in
 //! its warnings instead of dropping them silently.
 
-use std::io;
+use std::io::{self, Write};
 
-use crate::merged::{export_merged_models, resolve_output_schema, MergedModel, MergedOptions, MergedStats};
+use crate::merged::{merge_with_offsets, resolve_output_schema, MergedModel, MergedOptions, MergedStats};
 use crate::step_api::StepOptions;
 
+use super::finished::Finished;
 use super::wire::MutationLog;
 use super::write::bake;
 
@@ -33,7 +34,7 @@ pub fn export_merged_models_with_logs(
     let target = resolve_output_schema(models, opts)?;
     let mut baked: Vec<Option<Vec<u8>>> = Vec::with_capacity(models.len());
     let mut georef_dropped = 0usize;
-    let mut rounded = Vec::new();
+    let (mut baked_warnings, mut changed) = (Vec::new(), Vec::new());
     // `hasGeorefEdits`: an empty `georefMutations: {}` requests nothing, so nothing is dropped.
     let requests_georef = |l: &MutationLog| l.georef_mutations.as_ref().is_some_and(super::georef::requests_anything);
     for (i, model) in models.iter().enumerate() {
@@ -47,10 +48,12 @@ pub fn export_merged_models_with_logs(
         let mut edits = log.clone();
         edits.georef_mutations = None;
         // A kept set GlobalId would unify onto another model's set (#12616, #12648).
-        let (text, bake_stats) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1, Some(&target))
+        let (text, bake_stats, bake_changed) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1, Some(&target))
             .map_err(|e| io::Error::new(e.kind(), format!("model {i}: {e}")))?;
-        // A value the bake wrote rounded is gone from the merge's source, so the merge names it (#14817).
-        rounded.extend(bake_stats.warnings.into_iter().filter(|w| super::counts::is_rounding(w)).map(|w| format!("Model \"{}\": {w}", model.id)));
+        // The merge reads the baked text, so only the bake can name what it changed or left out (#14817, #14870).
+        let label = |message: &str| format!("Model \"{}\": {message}", model.id);
+        baked_warnings.extend(bake_stats.warnings.iter().filter(|w| !bake_changed.iter().any(|c| c.message == **w)).map(|w| label(w)));
+        changed.extend(bake_changed.into_iter().map(|mut c| { c.message = label(&c.message); (i, c) }));
         baked.push(Some(text.into_bytes()));
     }
     let inputs: Vec<MergedModel> = models
@@ -62,11 +65,17 @@ pub fn export_merged_models_with_logs(
             included: model.included.clone(),
         })
         .collect();
-    let (out, mut stats) = export_merged_models(&inputs, opts);
+    let (out, mut stats, offsets) = merge_with_offsets(&inputs, opts);
     if out.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, stats.warnings.join("\n")));
     }
-    stats.warnings.append(&mut rounded);
+    stats.warnings.append(&mut baked_warnings);
+    // The merge can still drop a record, or in a conversion an attribute: only what its file holds is named.
+    let changed: Vec<_> = changed.into_iter().filter_map(|(i, mut c)| { c.record = c.record.checked_add(*offsets.get(i)?)?; Some(c) }).collect();
+    let mut sink = io::sink();
+    let mut finished = Finished::new(&mut sink, changed.iter().map(|c| c.record).collect());
+    finished.write_all(out.as_bytes())?;
+    stats.warnings.extend(finished.keep(changed, &target).into_iter().map(|c| c.message));
     if georef_dropped > 0 {
         stats.warnings.push(format!(
             "{georef_dropped} model log(s) carried georeferencing edits, which a native merged export does not apply yet; export the model on its own to write them."

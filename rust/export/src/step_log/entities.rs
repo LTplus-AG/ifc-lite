@@ -13,7 +13,7 @@ impl LogNewEntity {
     /// The authored line before any later edits, shared by replay and export.
     pub(crate) fn authored_line(&self, schema: &str) -> Result<String, Unwritable> {
         let upper = self.entity_type.to_uppercase();
-        let args = self.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, schema));
+        let args = self.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, schema, &mut Vec::new()));
         let args = args.collect::<Result<Vec<_>, _>>()?;
         Ok(format!("#{}={upper}({});", self.express_id, args.join(",")))
     }

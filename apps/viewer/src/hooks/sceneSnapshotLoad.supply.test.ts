@@ -108,7 +108,7 @@ it('#14581 tells the user when a stored scene is shown without a part whose uplo
 });
 
 /** IFNS v1: one template triangle, one occurrence of `entityId`. */
-function shardBytes(entityId: number): ArrayBuffer {
+function shardBytes(entityId: number, at = [3, 4, 5]): ArrayBuffer {
   const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0], normals = [0, 0, 1, 0, 0, 1, 0, 0, 1], indices = [0, 1, 2];
   const dataOffset = 32 + 48 + 88;
   const buffer = new ArrayBuffer(dataOffset + (positions.length + normals.length + indices.length) * 4);
@@ -117,7 +117,7 @@ function shardBytes(entityId: number): ArrayBuffer {
   [0, 9, 0, 9, 0, 3].forEach((w, i) => view.setUint32(32 + i * 4, w, true));
   view.setUint32(84, entityId, true);
   [0.5, 0.5, 0.5, 1].forEach((c, i) => view.setFloat32(88 + i * 4, c, true));
-  [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1].forEach((m, i) => view.setFloat32(104 + i * 4, m, true));
+  [1, 0, 0, at[0], 0, 1, 0, at[1], 0, 0, 1, at[2], 0, 0, 0, 1].forEach((m, i) => view.setFloat32(104 + i * 4, m, true));
   let cursor = dataOffset;
   for (const v of positions) { view.setFloat32(cursor, v, true); cursor += 4; }
   for (const v of normals) { view.setFloat32(cursor, v, true); cursor += 4; }
@@ -165,10 +165,14 @@ for (const during of ['nothing', 'discard', 'lost part'] as const) {
 }
 
 
-it('refuses a stored scene that holds a part it cannot read, with nothing drawn, so the file is read again', async () => {
-  const modelId = 'snap-unreadable';
+const FAR = [-2_600_000, -1_200_000, -400];
+for (const [what, shards, refusal] of [
+  ['holds a part it cannot read', () => [shardBytes(77), new ArrayBuffer(12)], /too small for header/],
+  ['was meshed against a distant model\'s offset (#14592)', () => [shardBytes(77, FAR)], /distant model's offset/],
+] as const) it(`refuses a stored scene that ${what}, with nothing drawn, so the file is read again`, async () => {
+  const modelId = 'snap-refused';
   const writer = new BufferWriter();
-  writeInstancedShards(writer, [shardBytes(77), new ArrayBuffer(12)]);
+  writeInstancedShards(writer, shards());
   const entry = new Blob([writer.build()]);
   const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
   const snapshot = await encodeSceneSnapshot({ policy: 'p', pieceCount: 0, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
@@ -182,7 +186,7 @@ it('refuses a stored scene that holds a part it cannot read, with nothing drawn,
   const stopViewport = subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex()));
   const adopting = adoptCachedSceneSnapshot({ sceneSnapshot: { arrayBuffer: async () => snapshot }, sceneSnapshotKey: sceneSnapshotKey('p'), buffer: entry } as never,
     modelId, undefined, NOOP_LOAD_TRACE).finally(stopViewport);
-  await assert.rejects(adopting, /too small for header/);
+  await assert.rejects(adopting, refusal);
   assert.equal(drawn, 0);
 });
 

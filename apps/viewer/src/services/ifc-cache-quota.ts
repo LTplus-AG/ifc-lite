@@ -32,6 +32,8 @@ export interface CacheEntry {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
+  ownFrame?: boolean;
   /** The finished scene, attached after finalize (`putSceneSnapshot`). A second Blob, so deleting the record purges both and old readers ignore it. */
   sceneSnapshot?: Blob;
   /** The renderer policy `sceneSnapshot` was built under. */

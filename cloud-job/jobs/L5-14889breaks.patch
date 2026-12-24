@@ -17,13 +17,13 @@ diff --git a/apps/viewer/zz-n.mjs b/apps/viewer/zz-n.mjs
 new file mode 100644
 --- /dev/null
 +++ b/apps/viewer/zz-n.mjs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,75 @@
 +import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 +import { execFileSync, spawnSync } from 'node:child_process';
-+const H = 'src/components/viewer/useModelPlacementPersistence.ts', M = 'src/lib/model-placement/manifest.ts', P = 'src/lib/model-placement/persistence.ts', F = 'src/hooks/ingest/federationRtcRebase.ts', S = 'src/lib/model-placement/state.ts', L = 'src/store/slices/modelPlacementSlice.ts', Y = 'src/lib/model-placement/history.ts', U = 'src/hooks/useIfcFederation.ts', A = 'src/lib/agent-tools/operations/authoring-placement.ts', B = 'src/lib/agent-tools/operations/authoring-placement-files.ts', W = 'src/components/viewer/reposition/PlacementFiles.tsx', T = 'src/components/viewer/placement/LocalTab.tsx', X = 'src/lib/model-placement/loading-refusal.ts';
++const H = 'src/components/viewer/useModelPlacementPersistence.ts', M = 'src/lib/model-placement/manifest.ts', P = 'src/lib/model-placement/persistence.ts', F = 'src/hooks/ingest/federationRtcRebase.ts', S = 'src/lib/model-placement/state.ts', L = 'src/store/slices/modelPlacementSlice.ts', Y = 'src/lib/model-placement/history.ts', U = 'src/hooks/useIfcFederation.ts', A = 'src/lib/agent-tools/operations/authoring-placement.ts', B = 'src/lib/agent-tools/operations/authoring-placement-files.ts', W = 'src/components/viewer/reposition/PlacementFiles.tsx', T = 'src/components/viewer/placement/LocalTab.tsx', X = 'src/lib/model-placement/loading-refusal.ts', G = 'src/lib/model-placement/two-point-align-apply.ts';
 +const NEW = 'src/hooks/useIfcFederation.savedHeading.test.tsx', FRAMES = 'src/components/viewer/useModelPlacementPersistence.savedFrames.test.tsx';
 +const TESTS = [NEW, 'src/components/viewer/placement/LocalTab.twoPointAlign.test.tsx', 'src/lib/agent-tools/operations/authoring-writes.test.ts', 'src/lib/model-placement/history-locks.test.ts', FRAMES, 'src/components/viewer/useModelPlacementPersistence.test.tsx', 'src/lib/model-placement/placement-frame-key-rtc.test.ts', 'src/lib/model-placement/persistence.test.ts', 'src/lib/model-placement/manifest.test.ts', 'src/hooks/ingest/federationRtcRebase.test.ts'];
-+const FILES = [H, M, P, F, S, L, Y, U, A, B, W, T], EXTRA = [X], keep = Object.fromEntries([...FILES, ...EXTRA].map((f) => [f, readFileSync(f, 'utf8')]));
++const FILES = [H, M, P, F, S, L, Y, U, A, B, W, T, G], EXTRA = [X], keep = Object.fromEntries([...FILES, ...EXTRA].map((f) => [f, readFileSync(f, 'utf8')]));
 +const run = (name, detail, tests = TESTS) => {
 +  const { stdout } = spawnSync('node', ['--import', 'tsx', '--import', './src/test/vite-module-hooks.mjs', '--test', '--test-concurrency=2', '--test-timeout=60000', '--test-reporter=tap', ...tests], { encoding: 'utf8', maxBuffer: 1e9 });
 +  console.log(`MUT ${name}: ${(stdout.match(/^# (tests|pass|fail) \d+/gm) ?? []).join(' ')}`);
@@ -41,7 +41,7 @@ new file mode 100644
 +at('63e808607fc8d0699fe97abb7d7b1322a73ec7f5'); run('code of 63e808607f', false); back();
 +for (const [name, f, a, b] of [
 +  ['not converted when read', M, 'if (angle === 0 || !now || !saved || equalTranslation(saved, now)) return pivot;', 'return pivot;'],
-+  ['offset not written', M, 'pivotOffset: placements.get(instanceId)?.rotation?.angle ? pivotFrameOffset(model) : undefined,', ''],
++  ['offset not written', M, 'pivotOffset: placements.get(instanceId)?.rotation?.angle && !placements.get(instanceId)?.frameUnknown ? pivotFrameOffset(model) : undefined,', ''],
 +  ['offset not kept when parsed', M, "...(entry.pivotOffset ? { pivotOffset: [...entry.pivotOffset] as const } : {})", ''],
 +  ['malformed offset accepted', M, 'entry.pivotOffset !== undefined && !finiteTranslation(entry.pivotOffset)', 'false'],
 +  ['no check after the conversion', M, 'assertRenderableTranslation(moved);', ''],
@@ -68,6 +68,13 @@ new file mode 100644
 +  ['a load without a word refuses for good', H, 'if (loading.current.has(id)) follow(id);', ''],
 +  ['a begun move survives the record', H, ' || restored.get(id)?.unread', ''],
 +  ['a guess goes into a file', X, 'uncertain ? resolve', 'false && uncertain ? resolve'],
++  ['an undone rotation is written with a guessed frame', M, ' && !placements.get(instanceId)?.frameUnknown', ''],
++  ['a record that can be from two frames is replaced', P, 'incoming.delete(entry.sourceContentHash)', 'void 0'],
++  ['such a record is not noticed when restored', P, ' else if (frameUnknown(record, model, frames)) unknown.add(id);', ''],
++  ['such a record is not noticed after loading', P, 'if (!failed && frameUnknown(kept.entry, model, kept.frames)) unknown.add(id);', ''],
++  ['a new rotation does not settle it', S, '{ frameUnknown: _old, ...placement }: ModelPlacement', '{ ...placement }: ModelPlacement'],
++  ['a new alignment does not settle it', G, 'turnedPlacement(placement, translation, rotation)', '({ ...placement, translation, rotation })'],
++  ['a reset does not settle it', S, 'turnedPlacement(placement, ZERO_TRANSLATION, ZERO_ROTATION)', '{ ...placement, translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION }'],
 +  ['no gate: move', L, 'refuseWhileLoading(state, ids);\n    const modelPlacement = begin', 'const modelPlacement = begin'],
 +  ['no gate: apply', L, 'refuseWhileLoading(state, []);', ''],
 +  ['no gate: undo and redo', L, 'refuseWhileLoading(state, state.modelPlacement[direction].at(-1)?.before.keys() ?? []);', ''],

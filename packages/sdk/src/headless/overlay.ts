@@ -28,12 +28,13 @@
  * for a read-only caller.
  */
 
-import { countEffectiveEntityTypes, type PropertySet, type QuantitySet } from '@ifc-lite/data';
+import { countEffectiveEntityTypes, isStepString, type PropertySet, type QuantitySet } from '@ifc-lite/data';
 import { storeHasSourceEntity, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
 import {
   getInheritanceChainAcrossSchemas,
   createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type SchemaEntityNameSnapshot,
   effectiveRelationshipEdges,
+  effectiveSlotValue,
   resolveEffectiveEntityRecord,
   resolveEffectiveRelationshipOverlay,
   type EffectiveRelationshipOverlay,
@@ -184,7 +185,7 @@ class ViewOverlay implements PendingOverlay {
       named: this.view.getAttributeMutationsForEntity(entity.expressId).map(({ name, value }) => [name, value] as const),
       positional: this.view.getPositionalMutationsForEntity(entity.expressId) ?? [],
     }, this.store.schemaVersion, this.schemaNames);
-    return toCreatedEntity({ ...entity, type: record.type, attributes: record.attributes as NewEntity['attributes'] });
+    return toCreatedEntity({ ...entity, type: record.type, attributes: record.attributes.map((_, index) => effectiveSlotValue(record, index)) as NewEntity['attributes'] });
   }
 
   get createdAll(): readonly CreatedEntity[] {
@@ -371,9 +372,10 @@ function toCreatedEntity(entity: NewEntity): CreatedEntity {
  * ways to write a string attribute, so the quotes have to come off before the
  * value is hashed — otherwise a created entity could never content-match the
  * same entity read back out of a file. `$` (unset), `*` (derived) and `#42`
- * (a reference) are not text.
+ * (a reference) are not text, unless marked with `stepString` (#14568).
  */
 export function stepText(value: unknown): string | undefined {
+  if (isStepString(value)) return value.literal || undefined;
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed === '' || trimmed === '$' || trimmed === '*' || trimmed.startsWith('#')) return undefined;

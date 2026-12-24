@@ -9,6 +9,7 @@
  */
 
 import {
+  isStepString,
   IfcTypeEnum,
   isBuildingLikeSpatialType,
   type SpatialHierarchy,
@@ -213,6 +214,17 @@ export function buildSpatialAncestryIndex(
       return getName(c) || (getClass ? getClass(c) : '');
     },
   };
+}
+
+/** Authored text as a reader sees it: text that looks like a STEP token is held as `{ literal }`. */
+export function authoredText(value: unknown): unknown {
+  return isStepString(value) ? value.literal : value;
+}
+
+/** The Name a created entity was authored with. */
+export function authoredElementName(record: { readonly attributes?: readonly unknown[] } | null | undefined): string {
+  const name = authoredText(record?.attributes?.[2]);
+  return typeof name === 'string' ? name : '';
 }
 
 /**

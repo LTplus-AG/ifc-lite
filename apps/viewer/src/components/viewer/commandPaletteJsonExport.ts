@@ -26,6 +26,7 @@
 
 import { exactTypeName } from '@ifc-lite/data';
 import { normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { effectiveRecordText } from '@/lib/effective-entity';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 
 /**
@@ -38,14 +39,6 @@ const TABLE_ROWS = {
   byType: new Map<string, readonly number[]>(),
   byId: { get: () => ({ type: 'IFC-LITE-TABLE-ROW' }) },
 };
-
-function stepText(value: unknown): string {
-  if (typeof value !== 'string' || value === '$' || value === '*') return '';
-  const trimmed = value.trim();
-  return trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")
-    ? trimmed.slice(1, -1).replace(/''/g, "'")
-    : trimmed;
-}
 
 export function buildCommandPaletteJsonEntities(
   d: IfcDataStore,
@@ -63,7 +56,7 @@ export function buildCommandPaletteJsonEntities(
         named: view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
         positional: view.getPositionalMutationsForEntity(id) ?? [],
       }, d.schemaVersion);
-      const field = (name: string) => stepText(record.attributes[record.names.indexOf(name)]);
+      const field = (name: string) => effectiveRecordText(record, name);
       out.push({ expressId: id, globalId: field('GlobalId'), name: field('Name'), type: record.type, properties });
       continue;
     }

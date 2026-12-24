@@ -966,3 +966,23 @@ END-ISO-10303-21;`;
   assert.equal(checkMaterialFacet(facet, 28, createDataAccessor(raw)).passed, true);
   assert.equal(checkMaterialFacet(facet, 28, createDataAccessor(server)).passed, true);
 });
+
+it('server hydration puts a space nested in a zone on the storey above both (#14643)', () => {
+  const model: DataModel = {
+    entities: ServerEntityIndex.fromRows([]), propertySets: new Map(), quantitySets: new Map(),
+    relationships: [], classifications: [], materials: [], documents: [],
+    spatialHierarchy: {
+      nodes: [
+        { entity_id: 1, parent_id: 0, level: 0, path: 'P', type_name: 'IFCPROJECT', children_ids: [2, 5], element_ids: [] },
+        { entity_id: 2, parent_id: 1, level: 1, path: 'P/L1', type_name: 'IFCBUILDINGSTOREY', name: 'Level 1', children_ids: [3], element_ids: [] },
+        { entity_id: 3, parent_id: 2, level: 2, path: 'P/L1/Zone', type_name: 'IFCSPATIALZONE', name: 'Zone A', children_ids: [4], element_ids: [] },
+        { entity_id: 4, parent_id: 3, level: 3, path: 'P/L1/Zone/Room', type_name: 'IFCSPACE', name: 'Room', children_ids: [], element_ids: [] },
+        { entity_id: 5, parent_id: 1, level: 1, path: 'P/Loose', type_name: 'IFCSPACE', name: 'Loose', children_ids: [], element_ids: [] },
+      ], project_id: 1, element_to_storey: new Map(), element_to_building: new Map(),
+      element_to_site: new Map(), element_to_space: new Map(),
+    },
+  };
+
+  const { elementToStorey } = convertServerDataModel(model, parseResult, { size: 1 }, []).spatialHierarchy!;
+  assert.deepEqual([...elementToStorey].sort(([a], [b]) => a - b), [[3, 2], [4, 2]]);
+});

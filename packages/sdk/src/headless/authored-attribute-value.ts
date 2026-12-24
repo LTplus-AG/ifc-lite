@@ -2,9 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isStepString } from '@ifc-lite/data';
+
 /** Coerce one authored STEP attribute to the scalar shape used by queries. */
 export function authoredValue(value: unknown): string | number | boolean | undefined {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (isStepString(value)) return value.literal;
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const wrapper = value as { real?: number; typed?: { value?: string | number | boolean } };
     if (typeof wrapper.real === 'number') return wrapper.real;

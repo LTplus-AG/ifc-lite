@@ -16,6 +16,8 @@
  * access, no I/O.
  */
 
+import { stepAttributeText, stepString } from '@ifc-lite/data';
+import { serializeStepValue } from '@ifc-lite/export/step-records';
 import { generateIfcGuid, isValidIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import { completePlacementAxes } from '../ifc-creator-math.js';
@@ -191,6 +193,16 @@ export function emitRelContainedInSpatialStructure(
 }
 
 /**
+ * User text for an attribute slot; null when there is none. Bare, `#12`, `.A.`, `*` or `$` is
+ * written as a STEP token and `'A'` is read without its apostrophes, so such text is marked (#14568).
+ */
+export function stepText(value: unknown): IfcAttributeValue {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  return serializeStepValue(value).startsWith("'") && stepAttributeText(text) === text ? value : stepString(value);
+}
+
+/**
  * Build the leading attributes shared by every IfcElement subclass
  * (GlobalId → OwnerHistory → Name → Description → ObjectType →
  * ObjectPlacement → Representation → Tag). Callers append their
@@ -208,12 +220,12 @@ export function ifcElementHeader(
   return [
     productGuid(params, random),
     ownerHistoryRef(ownerHistoryId),
-    params.Name ?? defaultName,
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? defaultName),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.Tag ?? null,
+    stepText(params.Tag),
   ];
 }
 

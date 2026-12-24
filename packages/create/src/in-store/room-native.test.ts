@@ -12,6 +12,7 @@ import { roomCandidatesFromFaces, occupancyTest } from './room-candidates.js';
 import { existingSpaceFootprintEntriesByStorey } from './space-footprints.js';
 import { planRoomCreation } from './room-creation-plan.js';
 import { storeyFootprintFaceInStore } from './room-footprint-native.js';
+import { readSplitSource } from './split-identity.js';
 import { createRoomsInStore, syncRoomLayoutInStore, updateRoomOutlineInStore, roomChainInStore } from './room-store.js';
 
 // #6232 D5 invariant: a native DCEL rectangle split partitions its original
@@ -30,9 +31,8 @@ const rects: Pt[][] = [
   [[20,19.9],[24,19.9],[24,20.1],[20,20.1]], [[23.9,20],[24.1,20],[24.1,23],[23.9,23]],
   [[20,22.9],[24,22.9],[24,23.1],[20,23.1]], [[19.9,20],[20.1,20],[20.1,23],[19.9,23]],
 ];
-async function session() {
-  const bytes = readFileSync(sample);
-  const store = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), { disableWorkerScan: true });
+async function session(bytes: Uint8Array = readFileSync(sample)) {
+  const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
   return { store, view, editor };
 }
@@ -178,3 +178,43 @@ it.skipIf(!available)('native Auto/Pick/footprint policy preserves occupancy, na
     expect(footprint?.centre).toEqual(rooms[0].centre);
   } finally { plate.free(); }
 });
+
+it.skipIf(!available)('a split room carries its edited name, description, type and long name to the new room (#14568)', async () => {
+  const { store, view, editor } = await session();
+  const plate = fromRects(flattenRoomRects(rects), .05, Number.MIN_VALUE);
+  try {
+    const [face] = candidates(store, editor, plate);
+    const [id] = createRoomsInStore(store, editor, 42, [{ outline: face.inner, height: 3, z: 0, Name: 'Native room', grossArea: face.grossArea, netArea: face.netArea, derived: true }]);
+    const now = { Name: 'Edited room', Description: 'Edited text', ObjectType: 'Edited type', LongName: 'Edited long name' };
+    for (const [name, value] of Object.entries(now)) view.setAttribute(id, name, value);
+    const before = candidates(store, editor, plate);
+    expect(applyLayoutOp(plate, { kind: 'split', a: [21, 20], b: [21, 23] }, .01)).toBe(true);
+    const { created: [added] } = syncRoomLayoutInStore(store, editor, before, readFaces(plate));
+    for (const room of [id, added]) expect(readSplitSource(store, editor, room)?.identity).toEqual(now);
+  } finally { plate.free(); }
+});
+
+it.skipIf(!available).each(['#12', '.A.', '*', '$'].flatMap(text => (['file', 'session'] as const).filter(from => from === 'file' || text !== '$').map(from => ({ text, from }))))(
+  'a room split in the layout keeps the text $text from the $from as text, also in a second split (#14568)', async ({ text, from }) => {
+    const texts = { Name: text, Description: text, ObjectType: text, LongName: text };
+    const exported = (s: Awaited<ReturnType<typeof session>>) => new StepExporter(s.store, s.view).export({ schema: 'IFC4', applyMutations: true }).content;
+    const plate = fromRects(flattenRoomRects(rects), .05, Number.MIN_VALUE);
+    try {
+      const first = await session();
+      const [face] = candidates(first.store, first.editor, plate);
+      const [id] = createRoomsInStore(first.store, first.editor, 42, [{ outline: face.inner, height: 3, z: 0, Name: 'Native room', grossArea: face.grossArea, netArea: face.netArea, derived: true }]);
+      if (from === 'file') for (const slot of [2, 3, 4, 7]) first.editor.setPositionalAttribute(id, slot, { literal: text });
+      const open = await session(exported(first));
+      if (from === 'session') for (const [name, value] of Object.entries(texts)) open.view.setAttribute(id, name, value);
+      const rooms = [id];
+      for (const x of [21, 20.5]) {
+        const before = candidates(open.store, open.editor, plate);
+        expect(applyLayoutOp(plate, { kind: 'split', a: [x, 20], b: [x, 23] }, .01)).toBe(true);
+        rooms.push(...syncRoomLayoutInStore(open.store, open.editor, before, readFaces(plate)).created);
+      }
+      expect(rooms).toHaveLength(3);
+      const file = exported(open), saved = await session(file), lines = new TextDecoder().decode(file).split('\n');
+      for (const room of rooms) expect(readSplitSource(saved.store, saved.editor, room)?.identity).toEqual(texts);
+      for (const room of rooms.slice(1)) expect(lines.find(line => line.startsWith(`#${room}=`))).toContain(`,'${text}','${text}','${text}',#`);
+    } finally { plate.free(); }
+  });

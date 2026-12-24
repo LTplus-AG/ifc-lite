@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { normalizeIfcTypeName, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { isStepString } from '@ifc-lite/data';
+import { effectiveSlotValue, normalizeIfcTypeName, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FilteredElement } from './filter-evaluate.js';
 
@@ -35,8 +36,8 @@ export function effectiveFilterFields(
   const record = createdFilterRecord(store, view, expressId);
   if (record) {
     const value = (name: string): string | undefined => {
-      const index = record.names.indexOf(name);
-      const raw = index < 0 ? undefined : record.attributes[index];
+      const raw = effectiveSlotValue(record, record.names.indexOf(name));
+      if (isStepString(raw)) return raw.literal;
       return typeof raw === 'string' && raw !== '$' ? raw : undefined;
     };
     return { ifcType: record.type, name: value('Name'), globalId: value('GlobalId') ?? '' };

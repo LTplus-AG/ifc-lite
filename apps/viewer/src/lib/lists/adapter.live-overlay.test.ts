@@ -65,6 +65,14 @@ END-ISO-10303-21;`;
   assert.deepEqual(executeList(definition, provider).rows.map((row) => row.values[0]), ['Wall A', 'Converted wall']);
   assert.deepEqual(executeList({ ...definition, expressIdsByModel: { default: [42] } }, provider).rows, []);
 
+  // Marked text that looks like a STEP token is that text (#14568).
+  for (const literal of ['$', '*', '#12']) {
+    const marked = view.createEntity('IfcWall', ['0Wall00000000000000050', null, { literal }]);
+    view.setPositionalAttribute(41, 2, { literal });
+    assert.equal(provider.getEntityName(marked.expressId), literal);
+    assert.equal(provider.getEntityName(41), literal);
+  }
+
   const otherView = new MutablePropertyView(store.properties, 'b');
   otherView.deleteEntity(41);
   const otherProvider = createListDataProvider(store, '', undefined, otherView);

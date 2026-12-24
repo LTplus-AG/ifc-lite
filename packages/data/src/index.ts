@@ -69,6 +69,8 @@ export {
   enumVal,
   serializeValue,
   stepString,
+  isStepString,
+  stepAttributeText,
   formatStepReal,
   toStepLineWithRegistry,
   generateHeader,

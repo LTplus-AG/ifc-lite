@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
+import { stepString } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 
@@ -54,5 +55,22 @@ describe('IFC5 effective entity enumeration (#5249)', () => {
     expect(named(source, 'Deleted Wall')).toBeDefined();
     expect(named(source, 'New Wall')).toBeUndefined();
     expect(named(source, 'Retyped Wall')?.attributes?.['bsi::ifc::class']).toMatchObject({ code: 'IfcWall' });
+  });
+
+  it.each(['$', '*', '#12', '.A.', "'quoted'"])('writes the marked text %s of a created and a source element as it is (#14568)', async (text) => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(MODEL).buffer);
+    const view = new MutablePropertyView(null, 'ifc5-effective');
+    const editor = new StoreEditor(store, view);
+    editor.addEntity('IfcWall', ['0GUID00000000000000040', null, stepString(text), stepString(text), null, null, null, null]);
+    editor.setPositionalAttribute(20, 2, stepString(text));
+    editor.setPositionalAttribute(20, 3, stepString(text));
+    editor.setPositionalAttribute(30, 2, '$');
+
+    const written = nodes(new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false }).content);
+    const attributes = (path: string) => written.find((node) => node.path === path)?.attributes;
+    for (const path of ['0GUID00000000000000040', '0GUID00000000000000020']) {
+      expect(attributes(path)).toMatchObject({ 'bsi::ifc::prop::Name': text, 'bsi::ifc::prop::Description': text });
+    }
+    expect(attributes('0GUID00000000000000030')).not.toHaveProperty('bsi::ifc::prop::Name');
   });
 });

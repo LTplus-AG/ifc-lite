@@ -61,4 +61,11 @@ describe('JSON export writes the edited model (#5249)', () => {
     const psets = rows[0].properties as Array<{ name: string; properties: Array<{ name: string; value: unknown }> }>;
     assert.equal(psets.find((p) => p.name === 'Pset_WallCommon')?.properties.find((p) => p.name === 'FireRating')?.value, 'EI60');
   });
+
+  it('writes a created name that looks like a STEP token as text (#14568)', async () => {
+    const { store, view } = await session();
+    const ids = ['$', '*', '#12'].map((literal) => view.createEntity('IfcWall', ['g', null, { literal }]).expressId);
+    const rows = buildCommandPaletteJsonEntities(store, view);
+    assert.deepEqual(ids.map((id) => rows.find((r) => r.expressId === id)?.name), ['$', '*', '#12']);
+  });
 });

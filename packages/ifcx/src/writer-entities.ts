@@ -4,7 +4,7 @@
 
 import {
   getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3,
-  IFC_ENTITY_NAMES, IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum,
+  IFC_ENTITY_NAMES, IfcTypeEnumToString, iterateEffectiveEntities, stepAttributeText, type IfcTypeEnum,
 } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcxExportData } from './writer.js';
@@ -34,20 +34,13 @@ function getAttributesByType(): Map<string, readonly string[]> {
   return attributesByType;
 }
 
-function textValue(value: unknown): string {
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'")
-    : value;
-}
-
 function createdText(
   type: string,
   attributes: readonly unknown[] | undefined,
   name: 'GlobalId' | 'Name' | 'Description',
 ): string {
   const slot = getAttributesByType().get(type)?.indexOf(name) ?? -1;
-  return slot < 0 ? '' : textValue(attributes?.[slot]);
+  return slot < 0 ? '' : stepAttributeText(attributes?.[slot]);
 }
 
 /** One IFCX writer domain: source rows plus the live overlay's creates, minus tombstones. */

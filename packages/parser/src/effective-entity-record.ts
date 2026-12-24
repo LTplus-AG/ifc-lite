@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcAttributeValue } from '@ifc-lite/data';
+import { isStepString, stepString, type IfcAttributeValue } from '@ifc-lite/data';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
@@ -25,6 +25,17 @@ export interface EffectiveEntityRecord {
   attributes: unknown[];
   /** Attribute names of the effective class, positionally aligned with `attributes`. */
   names: string[];
+  /** Slots of `attributes` whose text was authored as `{ literal }`; see {@link effectiveSlotValue}. */
+  quoted?: ReadonlySet<number>;
+}
+
+/**
+ * One slot as it was authored: text marked `{ literal }` comes back marked. `attributes` holds
+ * its plain text, where `$` as a name and `$` for no name look the same (#14568).
+ */
+export function effectiveSlotValue(record: EffectiveEntityRecord, index: number): unknown {
+  const value = record.attributes[index];
+  return typeof value === 'string' && record.quoted?.has(index) ? stepString(value) : value;
 }
 
 /**
@@ -74,7 +85,9 @@ export function resolveEffectiveEntityRecord(
   }
   for (const [index, value] of edits.positional) attributes[index] = value;
   const checkArray = beforeMaterialize?.(attributes);
-  return { type, attributes: literalReadValues(attributes, checkArray), names };
+  const quoted = new Set<number>();
+  attributes.forEach((value, index) => { if (isStepString(value)) quoted.add(index); });
+  return { type, attributes: literalReadValues(attributes, checkArray), names, ...(quoted.size > 0 && { quoted }) };
 }
 
 /** Where a read list holds a value that was authored as `{ literal }` or `{ typed }`.
@@ -102,7 +115,7 @@ function literalReadValues(values: unknown[], checkArray?: ReturnType<Materializ
         }
         target[index] = copy;
       } else {
-        const isLiteral = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string';
+        const isLiteral = isStepString(value);
         target[index] = isLiteral ? value.literal : value;
         if (isLiteral && target !== result) convertedValues.set(target, (convertedValues.get(target) ?? new Set()).add(index));
       }

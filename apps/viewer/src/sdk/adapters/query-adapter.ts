@@ -41,6 +41,7 @@ import { normalizePropertyValue } from './query-property-value.js';
 import { evaluateFilterGroups, evaluateOptionsOf } from '@ifc-lite/rules';
 import { totalRuleCount } from '@ifc-lite/rules';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '../../lib/model-tags/evaluator-models.js';
+import { effectiveRecordText } from '../../lib/effective-entity.js';
 import { customGroupingsFromLenses } from '../../lib/lens/custom-groupings.js';
 
 export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
@@ -54,20 +55,13 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
     const created = view?.getNewEntity(ref.expressId);
     if (created && view) {
       // Effective class + name-relaid attributes, exactly as export writes them.
-      const { type, attributes, names } = resolveEffectiveEntityRecord(created, {
+      const record = resolveEffectiveEntityRecord(created, {
         retype: view.getEntityTypeMutation(ref.expressId)?.newType,
         named: view.getAttributeMutationsForEntity(ref.expressId).map(({ name, value }) => [name, value] as const),
         positional: view.getPositionalMutationsForEntity(ref.expressId) ?? [],
       }, model.ifcDataStore.schemaVersion);
-      const text = (name: string): string => {
-        const value = attributes[names.indexOf(name)];
-        if (typeof value !== 'string' || value === '$' || value === '*') return '';
-        const trimmed = value.trim();
-        return trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")
-          ? trimmed.slice(1, -1).replace(/''/g, "'")
-          : trimmed;
-      };
-      return { ref, globalId: text('GlobalId'), name: text('Name'), type,
+      const text = (name: string) => effectiveRecordText(record, name);
+      return { ref, globalId: text('GlobalId'), name: text('Name'), type: record.type,
         description: text('Description'), objectType: text('ObjectType') };
     }
     const node = new EntityNode(model.ifcDataStore, ref.expressId);

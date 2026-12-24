@@ -104,12 +104,13 @@ pub(super) fn build_element_lookups(
 
     // #11468 parity with `packages/parser`'s `elementToStorey`: the aggregated
     // parts of a directly contained element are on its storey, and so is an
-    // element contained in an IfcSpace/IfcSpatialZone that a project-reachable
-    // storey aggregates (the space may be nested in another space), with its
-    // parts. Direct containment in a reachable storey wins, so this runs after
+    // IfcSpace/IfcSpatialZone that a project-reachable storey aggregates (also
+    // one nested in another space, #14643) and an element contained in it, with
+    // its parts. Direct containment in a reachable storey wins, so this runs after
     // those rows are in. The walk goes through space-like nodes only. An
     // element reached through spaces on several storeys goes to the lowest
-    // storey id; the parser applies the same rule.
+    // storey id; the parser applies the same rule. A space that is part of the
+    // building, say, is on the first reachable storey that contains it.
     claim_through_spaces(
         relationships,
         nodes_map,
@@ -168,9 +169,6 @@ fn claim_through_spaces(
     for (element_id, space_id) in element_to_space {
         elements_in_space.entry(*space_id).or_default().push(*element_id);
     }
-    if elements_in_space.is_empty() {
-        return;
-    }
     let mut storeys: Vec<u32> = project_reachable
         .iter()
         .copied()
@@ -182,13 +180,45 @@ fn claim_through_spaces(
         .collect();
     // Lowest storey id first, so it wins an element reached from several storeys.
     storeys.sort_unstable();
+    // Spaces the tree shows below neither a storey nor a space, by the first storey containing them.
+    let is_space = |id: u32| {
+        nodes_map
+            .get(&id)
+            .is_some_and(|n| is_space_like_spatial_type(&n.type_name.to_uppercase()))
+    };
+    let mut contained_spaces: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    let mut contained: FxHashSet<u32> = FxHashSet::default();
+    for rel in relationships {
+        if rel
+            .rel_type
+            .eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE")
+            && storeys.binary_search(&rel.relating_id).is_ok()
+            && project_reachable.contains(&rel.related_id)
+            && is_space(rel.related_id)
+        {
+            let parent = nodes_map[&rel.related_id].parent_id;
+            if !is_space(parent)
+                && storeys.binary_search(&parent).is_err()
+                && contained.insert(rel.related_id)
+            {
+                contained_spaces
+                    .entry(rel.relating_id)
+                    .or_default()
+                    .push(rel.related_id);
+            }
+        }
+    }
     let mut visited: FxHashSet<u32> = FxHashSet::default();
     for storey in storeys {
         let mut pending: Vec<u32> = nodes_map[&storey].children_ids.clone();
+        pending.extend(contained_spaces.get(&storey).into_iter().flatten());
         while let Some(id) = pending.pop() {
             let Some(node) = nodes_map.get(&id) else { continue };
             if !is_space_like_spatial_type(&node.type_name.to_uppercase()) || !visited.insert(id) {
                 continue;
+            }
+            if owned.insert(id) {
+                element_to_storey.push((id, storey));
             }
             for element_id in elements_in_space.get(&id).into_iter().flatten() {
                 if owned.insert(*element_id) {

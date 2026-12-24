@@ -11,6 +11,7 @@ import {
   parseStepValue,
   ref,
   serializeValue,
+  stepAttributeText,
   stepString,
   toStepLineWithRegistry,
 } from './step-serializers.js';
@@ -28,6 +29,15 @@ describe('explicit literal strings (#9876)', () => {
   it('preserves the existing derived and omitted marker conventions', () => {
     expect(serializeValue('*')).toBe('*');
     expect(serializeValue(null)).toBe('$');
+  });
+});
+
+describe('stepAttributeText (#14568)', () => {
+  it.each(['$', '*', '#42', "'quoted'", ''])('reads the marked text %j exactly', text => {
+    expect(stepAttributeText(stepString(text))).toBe(text);
+  });
+  it.each([['Wall', 'Wall'], ["'O''Brien'", "O'Brien"], ["'", "'"], ['$', ''], [null, ''], [undefined, ''], [3, ''], [{ real: 3 }, '']])('reads %j as %j', (value, text) => {
+    expect(stepAttributeText(value)).toBe(text);
   });
 });
 

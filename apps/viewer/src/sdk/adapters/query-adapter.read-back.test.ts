@@ -129,3 +129,19 @@ it('#9352 viewer query reads current raw sets on an occurrence and its type', as
   assert.equal(inherited?.typeName, '');
   assert.equal(inherited?.properties[0].properties[0].value, 'EI90');
 });
+
+it('reads marked text that looks like a STEP token as that text (#14568)', async () => {
+  await seed();
+  const state = useViewerStore.getState(), view = state.mutationViews.get(MODEL_ID)!;
+  const editor = new StoreEditor(state.models.get(MODEL_ID)!.ifcDataStore!, view);
+  const query = createQueryAdapter(useViewerStore);
+  for (const literal of ['$', '*', '#12']) {
+    const marked = { literal };
+    const created = editor.addEntity('IfcWall', ['0000000000000000000009', null, marked, marked, marked]);
+    for (const slot of [2, 3, 4]) editor.setPositionalAttribute(ref.expressId, slot, marked);
+    for (const target of [{ modelId: MODEL_ID, expressId: created.expressId }, ref]) {
+      const { name, description, objectType } = query.entityData(target)!;
+      assert.deepEqual({ name, description, objectType }, { name: literal, description: literal, objectType: literal });
+    }
+  }
+});

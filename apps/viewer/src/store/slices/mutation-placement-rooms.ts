@@ -5,9 +5,7 @@
 import type { Mutation, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntities } from '@ifc-lite/data';
-import { prepareGeneratedRoomUpdate } from '../../../../../packages/create/src/in-store/generated-room-update.js';
-import { readAttributes } from '../../../../../packages/create/src/in-store/edit/placement-core.js';
-import { GENERATED_SPACE_OBJECTTYPE } from '../../../../../packages/create/src/in-store/generate-spaces.js';
+import { generatedRoomTest, prepareGeneratedRoomUpdate } from '../../../../../packages/create/src/in-store/generated-room-update.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-edit';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
@@ -19,8 +17,8 @@ import { resolve } from '@/i18n/registry';
 function generatedRoomTarget(store: ModellingStore, modelId: string, expressId: number) {
   const target = modelEditTarget(store.getState(), modelId);
   if (!target || !/^IFC(WALL|WALLSTANDARDCASE|CURTAINWALL)$/.test(target.editor.getEntityType(expressId)?.toUpperCase() ?? '')) return null;
-  return [...iterateEffectiveEntities(target.dataStore, target.view, ['IFCSPACE'])].some(({ expressId: id }) =>
-    readAttributes(target.dataStore, target.view, target.editor, id)?.[4] === GENERATED_SPACE_OBJECTTYPE) ? target : null;
+  const isGenerated = generatedRoomTest(target.dataStore, target.editor);
+  return [...iterateEffectiveEntities(target.dataStore, target.view, ['IFCSPACE'])].some(({ expressId: id }) => isGenerated(id)) ? target : null;
 }
 
 /** Only a successful collaboration fallback reports that room updates were skipped. */

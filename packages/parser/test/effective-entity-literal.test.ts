@@ -4,7 +4,7 @@
 import { expect, it } from 'vitest';
 import { serializeValue, stepString } from '@ifc-lite/data';
 import { EntityExtractor } from '../src/entity-extractor.js';
-import { resolveEffectiveEntityRecord } from '../src/effective-entity-record.js';
+import { effectiveSlotValue, resolveEffectiveEntityRecord } from '../src/effective-entity-record.js';
 
 function read(text: string) {
   const source = new TextEncoder().encode(text);
@@ -30,4 +30,12 @@ it('unwraps shared nested aggregate markers without mutating the authored arrays
     { named: [], positional: [] }, 'IFC4');
   expect(effective.attributes[0]).toEqual([['$', '#42'], ['$', '#42'], ['*']]);
   expect(inner).toEqual([stepString('$'), stepString('#42')]);
+});
+
+it('tells marked text from a bare token, also after a retype (#14568)', () => {
+  const effective = resolveEffectiveEntityRecord({ type: 'IfcWall', attributes: ['g', null, stepString('$'), '$', stepString('A')] },
+    { retype: 'IfcDoor', named: [], positional: [[4, '$'], [7, stepString('#12')]] }, 'IFC4');
+  const read = (name: string) => effectiveSlotValue(effective, effective.names.indexOf(name));
+  expect(effective.attributes[2]).toBe('$');
+  expect(['Name', 'Description', 'ObjectType', 'Tag', 'NoSuchName'].map(read)).toEqual([stepString('$'), '$', '$', stepString('#12'), undefined]);
 });

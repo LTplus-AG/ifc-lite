@@ -1,10 +1,11 @@
 bash -c '
 export CARGO_TERM_COLOR=never IFC_LITE_REQUIRE_FIXTURES=1 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TARGET_DIR=$HOME/job/target
-J=$HOME/job; G=rust/geometry/src; F1=84001bb3f01d6e96ed996d698b7ba70d2ad56b26; F2=0de4a32055bc18376ffeabb88955502002ede7e8; MODELS=$PWD/tests/models/ara3d
-red() { cargo test -p ifc-lite-geometry --no-fail-fast --test issue_14697_touching_openings_sheet --test issue_14698_consolidation_keeps_cut_closed > $J/$1.log 2>&1; echo "RESULT $1 exit=$?"; grep -E "^test [a-z]|^ *left:|^error|open|volume" $J/$1.log | cut -c1-130 | sort -u | head -9 | sed "s/^/RESULT  /"; }
+J=$HOME/job; G=rust/geometry/src; F=61ea9ef7992afbced331d47d00b653f6cdd07967; MODELS=$PWD/tests/models/ara3d
+red() { cargo test -p ifc-lite-geometry --no-fail-fast --test issue_14698_consolidation_keeps_cut_closed > $J/$1.log 2>&1; echo "RESULT $1 exit=$?"; grep -E "^test [a-z]|^ *left:|^error|open|volume" $J/$1.log | cut -c1-130 | sort -u | head -9 | sed "s/^/RESULT  /"; }
 undo() { git diff $1 $2 -- $G | git apply -R && find $G -name "*.rs" -exec touch {} +; }
 tree() { git fetch -q origin $1 && git worktree add -q --detach $J/$2 $1 && cd $J/$2; }
-red both-fixes; undo $F2 $F1 && red without-14697; undo $F2~1 $F2 && red without-both
+git cat-file -e $F~1 2>/dev/null || git fetch -q --deepen=5 origin $F
+red with-14698; undo $F~1 $F && red without-14698
 tree e3fed27e5ebf6a9e3aaca208bd3a26a3db3cf906 p99 && git -c user.name=c -c user.email=c@invalid merge -q --no-edit 4ac5bb01bda6775d398ff47dfcc04359cc479e68 && { cargo test -p ifc-lite-geometry --no-fail-fast --lib --test issue_14734_lost_operand_in_cutter > $J/p99.log 2>&1; echo "RESULT 14799 exit=$?"; grep -E "^test .*FAILED|^test result|^error|^ +--> " $J/p99.log | cut -c1-150 | head -14 | sed "s/^/RESULT  /"; }
 tree d8f5f75388520875083d3a7b792ddd676eda9f54 p33 && for s in 0 1; do R3_LOG=1 R3_STITCH=$s R3_MODELS=$MODELS cargo test -p ifc-lite-processing --test zz_r3_14833 -- --nocapture --test-threads=1 > $J/p33.log 2>&1; echo "RESULT 14833 stitch=$s exit=$?"; echo "RESULT  exact/10um:" $(grep -hoE "^RESULT (beam|mapped).*" $J/p33.log | sed -E "s/.*exact ([0-9]+) 10um ([0-9]+)/\1\/\2/"); grep -E "^RESULT (ISSUE|S_Off)|^error|panicked" $J/p33.log | cut -c1-110; grep "^OPEN" $J/p33.log | md5sum | sed "s/^/RESULT  open list /"; cp $J/p33.log $J/p33-$s.log; done
 python3 $HOME/runner/cloud-job/jobs/r3-analyse.py $J/p33-0.log

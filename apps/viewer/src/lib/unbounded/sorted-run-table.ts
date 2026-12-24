@@ -16,7 +16,7 @@
  *      scan (`lookupSortedKeys`) touching only the 1–4 pages covering a tile's IDs.
  */
 
-import { shortRead } from './opfs-storage-error.js';
+import { shortRead, shortWrite } from './opfs-storage-error.js';
 
 export interface SyncAccessHandleLike {
   getSize(): number;
@@ -151,7 +151,7 @@ export class SortedU32PairTable {
     const byteLen = w * 8;
     const bytes = new Uint8Array(this.sortBuf.buffer, 0, byteLen);
     const written = this.runHandle.write(bytes, { at: this.runWritePos });
-    if (written !== byteLen) throw new Error(`SortedU32PairTable: short run write (${written}/${byteLen})`);
+    if (written !== byteLen) throw shortWrite('SortedU32PairTable: short run write', written, byteLen);
     this.runs.push({ offset: this.runWritePos, count: w });
     this.runWritePos += byteLen;
     this.bufCount = 0;
@@ -239,7 +239,7 @@ export class SortedU32PairTable {
       if (fencesOut) fencesOut.push(outBuf[0]!);
       const byteLen = outCount * 8;
       const written = dest.write(new Uint8Array(outBuf.buffer, 0, byteLen), { at: writeAt });
-      if (written !== byteLen) throw new Error(`SortedU32PairTable: short SST write (${written}/${byteLen})`);
+      if (written !== byteLen) throw shortWrite('SortedU32PairTable: short SST write', written, byteLen);
       writeAt += byteLen;
       outCount = 0;
     };

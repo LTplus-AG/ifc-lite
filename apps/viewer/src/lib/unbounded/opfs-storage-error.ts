@@ -19,6 +19,15 @@ export function shortRead(what: string, got: number, wanted: number): Error {
   return Object.assign(new Error(`${what} (${got}/${wanted})`), { name: 'NotReadableError' });
 }
 
+/**
+ * A write that took less than it was given: the disk is full. With a count that cannot be one, such as Chromium's
+ * -4 for a file that is gone, the file is lost.
+ */
+export function shortWrite(what: string, written: number, wanted: number): Error {
+  const name = written >= 0 && written < wanted ? 'QuotaExceededError' : 'NotReadableError';
+  return Object.assign(new Error(`${what} (${written}/${wanted})`), { name });
+}
+
 /** The browser no longer has the file, or can no longer read it. */
 export function isLostStorageError(error: unknown): boolean {
   return LOST.has((error as { name?: string } | null)?.name ?? '');

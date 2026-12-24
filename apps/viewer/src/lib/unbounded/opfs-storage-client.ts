@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { OpfsRequestError, OpfsSilenceError } from './opfs-storage-error.js';
-import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
+import { SHORT_LIMIT_MS, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
@@ -47,6 +47,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private watch?: ReturnType<typeof setInterval>;
   private silentMs = 0;
   private limitMs = STEP_LIMIT_MS;
+  /** The worker has said something. Until then its script may never have started. */
+  private started = false;
 
   constructor(
     private readonly signal?: AbortSignal,
@@ -55,6 +57,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     ),
   ) {
     worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number }>) => {
+      this.started = true;
       this.heard(data.alive);
       const { id, ok, error, name, ...payload } = data;
       const request = this.pending.get(id);
@@ -71,7 +74,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
-  private heard(limitMs = STEP_LIMIT_MS): void {
+  private heard(limitMs = this.started ? STEP_LIMIT_MS : SHORT_LIMIT_MS): void {
     this.silentMs = 0;
     this.limitMs = limitMs;
   }

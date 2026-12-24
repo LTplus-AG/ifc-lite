@@ -12,6 +12,7 @@ import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef }
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
 import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
 import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
@@ -1379,13 +1380,15 @@ for (const [when, failing, failure, code, says] of [
   ['the browser drops the files of a saved model before its first tile is read', 'readCachedTile', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the browser drops the files while the model is indexed', 'finalizeCold', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the browser drops the files of an open model', 'tiles', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['a search by GlobalId is the first to miss the files', 'lookupGuid', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the properties of an element are the first to miss the files', 'lookupEntityRels', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the disk is full while the model is indexed', 'finalizeCold', FULL, 'unbounded_storage_full', /storage is full/],
 ] as const) {
   it(`ends the model with a plain message and a Retry when ${when} (#14704)`, async () => {
     withWebGPU();
     await withFakeGpuGlobals(async (device) => {
       const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-      const fixture = await makeWarmFixture('dropped.ifc', 33);
+      const fixture = await makeWarmFixture('dropped.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
       const open = failing === 'readCachedTile' ? 'warm' : 'cold';
       serveStreamingIndex({
         ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
@@ -1406,6 +1409,11 @@ for (const [when, failing, failure, code, says] of [
         if (failing === 'tiles') {
           await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
           layer()!.onCameraFrame!([5, 5, 5], 1, 800);
+        }
+        if (failing === 'lookupGuid' || failing === 'lookupEntityRels') {
+          await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+          const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+          await assert.rejects(failing === 'lookupGuid' ? store.findByGlobalIdAsync('0000000000000000000001') : store.getPropertiesAsync(1), { name: failure.name });
         }
         await waitFor(() => errors.length > 0, 'the failure is reported');
         assert.deepEqual(errors.map(e => e.code), [code]);
@@ -1476,6 +1484,20 @@ for (const [what, code, says, ask] of [
   } finally {
     mock.timers.reset();
   }
+});
+
+for (const [what, value, code, retry, says] of [
+  ['has no workers', undefined, 'unbounded_storage_unsupported', null, /cannot store the working files/],
+  ['does not let one start', class { constructor() { throw new DOMException('blocked', 'SecurityError'); } }, 'unbounded_storage_check_failed', undefined, /could not be checked.*Try again/],
+] as const) it(`names the storage when the browser ${what} (#14797)`, async () => {
+  withWebGPU();
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value });
+  setGlobalRendererRef({ current: readyRenderer });
+  const run = harness();
+  await run.load;
+  assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [[code, retry]]);
+  assert.match(run.errors[0]!.message, says);
+  assert.deepEqual([run.settled(), run.begun()], [1, 0]);
 });
 
 for (const [answer, persist] of [['refuses', async () => false], ['has not answered yet', () => new Promise<boolean>(() => {})]] as const) {

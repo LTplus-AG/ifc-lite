@@ -1,1 +1,1 @@
-bash $HERE/meshes/gate.sh full:614ab9c7f6c58237ddb68b09f7e3188e305e915b:csg_manifold_gate,csg_topology_gate full:614ab9c7f6c58237ddb68b09f7e3188e305e915b:retained-runtime full:614ab9c7f6c58237ddb68b09f7e3188e305e915b:none:processing
+bash $HERE/meshes/gate.sh named:603cf300d56e7a545d946e8ecd7d8952b1adcd43 full:603cf300d56e7a545d946e8ecd7d8952b1adcd43:csg_manifold_gate,csg_topology_gate full:603cf300d56e7a545d946e8ecd7d8952b1adcd43:retained-runtime

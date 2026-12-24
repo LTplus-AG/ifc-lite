@@ -166,8 +166,8 @@ mod wire_decode;
 mod tests;
 
 pub use collate::{
-    bake_source_at_world, collate_instances, compose_instance_world_row_major,
-    instance_rel_row_major_f32, recomposes, verify_recomposition, Collated, InstanceMeshRef,
+    bake_source_at_world, bake_template_at_world, collate_instances, compose_instance_world_row_major,
+    instance_rel_row_major_f32, instance_rel_row_major_f32_within, recomposes, verify_recomposition, Collated, InstanceMeshRef,
     InstanceOccurrence, InstanceTemplate,
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};

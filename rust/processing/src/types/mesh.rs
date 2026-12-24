@@ -386,9 +386,11 @@ pub struct InstanceRecord {
     /// `express_id` of the template `MeshData` this occurrence instantiates — the
     /// consumer's link from record to the geometry it draws (JS-safe u32).
     pub template_express_id: u32,
-    /// Representation-identity of the shared geometry (`IfcRepresentationMap` id).
+    /// Representation-identity of the shared geometry: the `IfcRepresentationMap` id,
+    /// bit 32 set for the copies that mirror against its first template (#14582).
+    /// Matches the template MeshData's `instance.rep_identity`.
     pub rep_identity: u128,
-    /// Row-major, TEMPLATE-RELATIVE mat4: applied to the template's baked world
+    /// Row-major, TEMPLATE-RELATIVE, never mirroring mat4: applied to the template's world
     /// geometry (`template.origin + positions`) it yields this occurrence's world
     /// geometry (`rel_k = post_rtc(M_k) · post_rtc(M_ref)⁻¹`).
     pub transform: [f32; 16],

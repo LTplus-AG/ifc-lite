@@ -254,9 +254,9 @@ pub use geom_hash::{
 pub use extrusion::{extrude_profile, extrude_profile_lofted, extrude_profile_with_voids};
 pub use math::winding::{is_mirroring, is_mirroring_f32, rewind_if_mirrored};
 pub use instancing::{
-    bake_source_at_world, collate_and_encode, collate_instances, collate_refs,
+    bake_source_at_world, bake_template_at_world, collate_and_encode, collate_instances, collate_refs,
     append_own_order_mark, collate_refs_in_basis, collate_refs_verified_in, compose_instance_world_row_major, decode_instance_finishes, decode_instanced,
-    encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, instance_rel_row_major_f32, recomposes, verify_recomposition, Collated,
+    encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, instance_rel_row_major_f32, instance_rel_row_major_f32_within, recomposes, verify_recomposition, Collated,
     DecodedInstance, DecodedInstanced, DecodedTemplate, InstanceMeshRef, InstanceOccurrence,
     InstanceTemplate, INSTANCED_MAGIC, INSTANCED_VERSION, OWN_ORDER_MAGIC, OWN_ORDER_VERSION,
 };

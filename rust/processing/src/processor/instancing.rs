@@ -5,7 +5,10 @@
 //! #1623 Phase 2 "don't-bake" finalize: turn the geometry phase's collected
 //! [`RawInstanceOccurrence`]s into [`InstanceRecord`]s against the retained template
 //! meshes, recovering any (effectively unreachable) orphan from the shared source
-//! registry so geometry is never silently lost.
+//! registry so geometry is never silently lost. A record is its transform applied to
+//! its template and nothing else, and a mirrored copy needs the reverse triangle
+//! order (#14582): the plan materializes one template per source, so the copies that
+//! mirror against it get a template of their own here, baked from that one.
 //!
 //! Also the home of what this finalize shares with the browser batch's
 //! `resolve_batch_occurrences` (`rust/wasm-bindings/src/api/gpu_meshes/instancing.rs`):
@@ -24,7 +27,7 @@ use crate::element::StyleSource;
 
 /// Resolve the collected don't-bake occurrences into [`InstanceRecord`]s against the
 /// retained template meshes. `meshes` is mutated ONLY by APPENDING recovered orphan
-/// flats — templates and every other mesh are left untouched (byte-identical) — so
+/// flats, mirrored templates and far copies — every other mesh is left untouched — so
 /// this is a no-op on the flat path (`raw` empty).
 pub(super) fn finalize_instances(
     raw: Vec<(RawInstanceOccurrence, StyleSource)>,
@@ -49,40 +52,10 @@ pub(super) fn finalize_instances(
     for (rep, occs) in groups {
         // Template present (the common, expected case): emit template-relative records.
         if let Some(&t_idx) = template_by_rep.get(&rep) {
-            if let Some(im) = meshes[t_idx].instance.as_ref() {
-                let m_ref = ifc_lite_geometry::compose_instance_world_row_major(im);
-                let template_express_id = meshes[t_idx].express_id;
-                let mut batch = Vec::with_capacity(occs.len());
-                let mut all_ok = true;
-                for (occ, style) in &occs {
-                    match ifc_lite_geometry::instance_rel_row_major_f32(
-                        &occ.world_transform,
-                        &m_ref,
-                        rtc,
-                    ) {
-                        Some(transform) => batch.push((InstanceRecord {
-                            express_id: occ.express_id,
-                            ifc_type: occ.ifc_type.clone(),
-                            global_id: occ.global_id.clone(),
-                            name: occ.name.clone(),
-                            presentation_layer: occ.presentation_layer.clone(),
-                            color: occ.color,
-                            template_express_id,
-                            rep_identity: rep,
-                            transform,
-                            geometry_item_id: occ.geometry_item_id,
-                        }, *style)),
-                        // Singular m_ref (degenerate placement) ⇒ recover flat instead.
-                        None => {
-                            all_ok = false;
-                            break;
-                        }
-                    }
-                }
-                if all_ok {
-                    records.extend(batch);
-                    continue;
-                }
+            if let Some((baked, batch)) = instantiate(&meshes[t_idx], &occs, rtc) {
+                orphan_flats.extend(baked);
+                records.extend(batch);
+                continue;
             }
         }
         // Orphan / degenerate recovery: reconstruct each occurrence as a flat mesh
@@ -111,6 +84,115 @@ pub(super) fn finalize_instances(
         recovered_styles.push(style);
     }
     (records, styles, recovered_styles)
+}
+
+/// Set in the `rep_identity` of a template baked for the copies that mirror against
+/// the materialized one, and of their records. The map's express id fills the 32
+/// bits below. Only this finalize sets it.
+const MIRRORED: u128 = 1 << 32;
+
+/// The furthest a record may move a point of its copy by storing its transform as
+/// f32, in metres. A copy past it, 8 km or more from its template, is baked.
+const MAX_NARROWING_M: f64 = 5e-4;
+
+type Occurrence = (RawInstanceOccurrence, StyleSource);
+type Meshes = Vec<(MeshData, StyleSource)>;
+type Records = Vec<(InstanceRecord, StyleSource)>;
+
+/// `occs` as records against `template`, and against a second one for those that
+/// mirror against it. The meshes are that second template and every copy a record
+/// would misplace. `None` when a placement cannot be taken back (degenerate), so
+/// the group recovers flat instead.
+fn instantiate(template: &MeshData, occs: &[Occurrence], rtc: [f64; 3]) -> Option<(Meshes, Records)> {
+    let mirrors = |world: &[f64; 16]| {
+        ifc_lite_geometry::is_mirroring(&ifc_lite_geometry::Matrix4::from_row_slice(world))
+    };
+    let side = mirrors(&ifc_lite_geometry::compose_instance_world_row_major(
+        template.instance.as_ref()?,
+    ));
+    // The arrival order is not deterministic, and the lowest-id mirrored copy
+    // becomes the second template.
+    let mut occs: Vec<&Occurrence> = occs.iter().collect();
+    occs.sort_by_key(|(occ, _)| (occ.express_id, occ.geometry_item_id));
+    let (same, mirrored): (Vec<_>, Vec<_>) = occs
+        .into_iter()
+        .partition(|(occ, _)| mirrors(&occ.world_transform) == side);
+
+    let (mut meshes, mut records) = (Vec::new(), Vec::new());
+    place(template, &same, rtc, &mut meshes, &mut records)?;
+    if let Some(((first, style), rest)) = mirrored.split_first() {
+        let second = baked_copy(template, first, rtc)?.with_instance(Some(ifc_lite_geometry::InstanceMeta {
+            transform: first.world_transform,
+            local_transform: None,
+            canonical_transform: None,
+            rep_identity: first.rep_identity | MIRRORED,
+            instanceable: true,
+        }));
+        place(&second, rest, rtc, &mut meshes, &mut records)?;
+        meshes.push((second, *style));
+    }
+    Some((meshes, records))
+}
+
+/// Every occurrence as an [`InstanceRecord`] against `template`, or as a mesh of its
+/// own past [`MAX_NARROWING_M`]. `None` when the template's placement is singular.
+fn place(
+    template: &MeshData,
+    occs: &[&Occurrence],
+    rtc: [f64; 3],
+    meshes: &mut Meshes,
+    records: &mut Records,
+) -> Option<()> {
+    let meta = template.instance.as_ref()?;
+    let m_ref = ifc_lite_geometry::compose_instance_world_row_major(meta);
+    let mut reach = [0.0f64; 3];
+    for p in template.positions.chunks_exact(3) {
+        for k in 0..3 {
+            reach[k] = reach[k].max((template.origin[k] + f64::from(p[k])).abs());
+        }
+    }
+    for (occ, style) in occs {
+        let (transform, moved) = ifc_lite_geometry::instance_rel_row_major_f32_within(
+            &occ.world_transform,
+            &m_ref,
+            rtc,
+            reach,
+        )?;
+        if moved > MAX_NARROWING_M {
+            meshes.push((baked_copy(template, occ, rtc)?, *style));
+            continue;
+        }
+        records.push((InstanceRecord {
+            express_id: occ.express_id,
+            ifc_type: occ.ifc_type.clone(),
+            global_id: occ.global_id.clone(),
+            name: occ.name.clone(),
+            presentation_layer: occ.presentation_layer.clone(),
+            color: occ.color,
+            template_express_id: template.express_id,
+            rep_identity: meta.rep_identity,
+            transform,
+            geometry_item_id: occ.geometry_item_id,
+        }, *style));
+    }
+    Some(())
+}
+
+/// `occ` as a mesh of its own, moved there from `template`.
+fn baked_copy(template: &MeshData, occ: &RawInstanceOccurrence, rtc: [f64; 3]) -> Option<MeshData> {
+    let template = ifc_lite_geometry::InstanceMeshRef {
+        positions: &template.positions,
+        normals: &template.normals,
+        indices: &template.indices,
+        origin: template.origin,
+        instance_meta: template.instance.as_ref(),
+        entity_id: template.express_id,
+        color: template.color,
+        item_id: template.geometry_item_id,
+    };
+    let (baked, origin) =
+        ifc_lite_geometry::bake_template_at_world(&template, &occ.world_transform, rtc)?;
+    Some(occurrence_mesh(occ, baked).with_origin(origin))
 }
 
 /// Group don't-bake occurrences by shared-template key (`rep_identity`, the
@@ -200,35 +282,33 @@ fn recover_occurrences<'a, T>(
         return false;
     };
     for (occ, context) in occs {
-        let (positions, normals, indices) =
-            ifc_lite_geometry::bake_source_at_world(&source, &occ.world_transform, rtc);
-        if positions.is_empty() || indices.is_empty() {
+        let baked = ifc_lite_geometry::bake_source_at_world(&source, &occ.world_transform, rtc);
+        if baked.0.is_empty() || baked.2.is_empty() {
             continue;
         }
-        emit(
-            MeshData::new(
-                occ.express_id,
-                occ.ifc_type.clone(),
-                positions,
-                normals,
-                indices,
-                occ.color,
-            )
-            .with_element_metadata(
-                occ.global_id.clone(),
-                occ.name.clone(),
-                occ.presentation_layer.clone(),
-            )
-            // #2985: a recovered occurrence renders FLAT, so its item id has to
-            // ride the mesh rather than the shard — without this the one path
-            // that produces no instance record also reports no source item, and
-            // the absence is indistinguishable from "this geometry has none".
-            // `false` = the id is a representation item, never a material (#3199).
-            .with_style_metadata(None, occ.geometry_item_id, false),
-            context,
-        );
+        emit(occurrence_mesh(occ, baked), context);
     }
     true
+}
+
+/// A don't-bake occurrence as a mesh of its own, over its baked
+/// `(positions, normals, indices)`.
+fn occurrence_mesh(
+    occ: &RawInstanceOccurrence,
+    (positions, normals, indices): (Vec<f32>, Vec<f32>, Vec<u32>),
+) -> MeshData {
+    MeshData::new(occ.express_id, occ.ifc_type.clone(), positions, normals, indices, occ.color)
+        .with_element_metadata(
+            occ.global_id.clone(),
+            occ.name.clone(),
+            occ.presentation_layer.clone(),
+        )
+        // #2985: a recovered occurrence renders FLAT, so its item id has to
+        // ride the mesh rather than the shard — without this the one path
+        // that produces no instance record also reports no source item, and
+        // the absence is indistinguishable from "this geometry has none".
+        // `false` = the id is a representation item, never a material (#3199).
+        .with_style_metadata(None, occ.geometry_item_id, false)
 }
 
 #[cfg(test)]

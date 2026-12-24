@@ -147,7 +147,8 @@ pub(super) fn to_post_rtc(mut m: Matrix4<f64>, rtc: [f64; 3]) -> Matrix4<f64> {
 // (kept re-exported below) — the module-size ratchet budget pushed them out once
 // the per-member rigidity fix and its diagnostics landed here.
 pub use super::dont_bake::{
-    bake_source_at_world, compose_instance_world_row_major, instance_rel_row_major_f32,
+    bake_source_at_world, bake_template_at_world, compose_instance_world_row_major,
+    instance_rel_row_major_f32, instance_rel_row_major_f32_within,
 };
 
 /// `collate_refs` over geometry `Mesh` values (thin wrapper, no geometry clone).

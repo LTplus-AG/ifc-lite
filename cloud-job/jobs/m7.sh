@@ -19,5 +19,22 @@ all() {
   run "$1-viewertests" env TEST_PATTERN='slices/mutation|export-changes-json|store-adapter' pnpm run test
   cd "$ROOT"
 }
+without() { # label, commit whose sources to use, commit to compare the tests with: the new tests must fail
+  local n=$1 old=$2 base=$3 head v m
+  head=$(git rev-parse HEAD); git fetch -q origin "$old" "$base"
+  m=$(git diff --name-only --diff-filter=AM "$base" "$head" -- packages/mutations/src | grep '\.test\.ts$' | sed 's#^packages/mutations/##')
+  v=$(git diff --name-only --diff-filter=AM "$base" "$head" -- apps/viewer/src | grep '\.test\.tsx\?$' | sed 's#^apps/viewer/##')
+  for f in $(git diff --name-only --diff-filter=M "$old" "$head" -- packages/mutations/src apps/viewer/src | grep -v '\.test\.tsx\?$'); do git checkout -q "$old" -- "$f"; done
+  if [ -n "$m" ]; then (cd packages/mutations; pnpm exec vitest run $m 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -aE '^ *FAIL |^ *Tests +' | sort -u | cut -c1-190 | sed "s/^ */MUT $n: /" | head -40); fi
+  if [ -n "$v" ]; then (cd packages/mutations; pnpm exec tsc > /dev/null 2>&1); (cd apps/viewer; node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-reporter=tap $v 2>&1 | grep -aE '^ *not ok |^# (pass|fail) ' | cut -c1-190 | sed "s/^ */MUT $n: /" | head -30); fi
+  git checkout -q -f "$head"; (cd packages/mutations; pnpm run build > /dev/null 2>&1)
+}
+BASE=ed3f16196e0d44f908cd98aa68a599287645ad3e
 all first
+run lint pnpm lint
+without first-old 2fff915d7893a23af1095e08771d37c694f38d53 "$BASE"
+without first-base "$BASE" "$BASE"
 git checkout -q -- . ; git fetch -q origin "$SECOND"; git checkout -q --detach "$SECOND" && echo "RC second-checkout $(git rev-parse HEAD)" && all second
+run second-lint pnpm lint
+without second-old 41e2c3e49ad4acf3c0f77ea9f59822632e1d8b77 b7fa247163f4887140d6a043e084290c6cda0d3b
+without second-base b7fa247163f4887140d6a043e084290c6cda0d3b b7fa247163f4887140d6a043e084290c6cda0d3b

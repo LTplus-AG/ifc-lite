@@ -5079,4 +5079,35 @@ describe('the frame draws in an order that does not depend on the load (#14934)'
         assert.deepEqual(drawn([...parts].reverse()), first);
         assert.deepEqual(drawn([parts[2]!, parts[0]!, parts[3]!, parts[1]!]), first);
     });
+
+    it('drops the cached draw order when the scene empties onto the fallback path', () => {
+        const h = makeHarness();
+        try {
+            const scene = sceneOf(h);
+            scene.appendToBatches([triangle(1, GREY)], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+            h.render();
+            const [batch] = scene.getBatchedMeshes();
+            assert.ok(batch, 'the batched frame recorded one batch');
+
+            let modelReads = 0;
+            const originalModels = batch.modelIndices;
+            Object.defineProperty(batch, 'modelIndices', {
+                configurable: true,
+                get() { modelReads++; return originalModels; },
+            });
+
+            h.render();
+            assert.equal(modelReads, 0, 'the cached draw order reuses the batch while it stays in the scene');
+
+            const realGetBatches = scene.getBatchedMeshes.bind(scene);
+            scene.getBatchedMeshes = () => [];
+            h.render(); // empty scene takes the individual-mesh fallback
+
+            scene.getBatchedMeshes = realGetBatches;
+            h.render();
+            assert.ok(modelReads > 0, 'the empty fallback cleared the cached draw order instead of retaining removed batches');
+        } finally {
+            h.renderer.destroy();
+        }
+    });
 });

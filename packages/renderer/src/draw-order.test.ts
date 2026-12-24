@@ -67,4 +67,32 @@ describe('the draw order of a frame (#14934)', () => {
     const a = batch('a', 'red#c0', [5]), b = batch('b', 'red#c1', [3]);
     assert.deepEqual(new DrawOrder<Batch, OrderedTemplate>().batches([a, b, a]).map((entry) => entry.name), ['b', 'a', 'a']);
   });
+
+  it('places a mixed-model batch the same whatever order its models arrived in', () => {
+    // Group A mixes model 0 and model 1; group B holds model 0. Reading modelIndices[0] flipped A behind B when model 1 arrived first.
+    const aZeroFirst = batch('a', 'a#c0', [10, 20], { modelIndices: [0, 1] });
+    const aOneFirst = batch('a', 'a#c1', [20, 10], { modelIndices: [1, 0] });
+    const b = batch('b', 'b#c2', [30], { modelIndices: [0] });
+    for (const a of [aZeroFirst, aOneFirst]) {
+      for (const given of [[a, b], [b, a]]) {
+        assert.deepEqual(new DrawOrder<Batch, OrderedTemplate>().batches(given).map((entry) => entry.name), ['a', 'b']);
+      }
+    }
+    // Same group, bounds, entity ids and model set, differing only in how (model, expressId) pairs up:
+    // A pairs (0,10)+(1,20), B pairs (0,20)+(1,10). Both batch orders and piece permutations must agree.
+    const aPairs = [
+      batch('A', 'grey#A', [10, 20], { bounds: box(0), modelIndices: [0, 1] }),
+      batch('A', 'grey#A', [20, 10], { bounds: box(0), modelIndices: [1, 0] }),
+    ];
+    const bPairs = [
+      batch('B', 'grey#B', [10, 20], { bounds: box(0), modelIndices: [1, 0] }),
+      batch('B', 'grey#B', [20, 10], { bounds: box(0), modelIndices: [0, 1] }),
+    ];
+    for (const a of aPairs) {
+      for (const b of bPairs) {
+        assert.deepEqual(new DrawOrder<Batch, OrderedTemplate>().batches([a, b]).map((entry) => entry.name), ['A', 'B']);
+        assert.deepEqual(new DrawOrder<Batch, OrderedTemplate>().batches([b, a]).map((entry) => entry.name), ['A', 'B']);
+      }
+    }
+  });
 });

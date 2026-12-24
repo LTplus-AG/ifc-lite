@@ -106,10 +106,30 @@ class OrderedList<T extends object> {
   }
 }
 
-const byId = (a: number, b: number): number => a - b;
+function lowestModel(models?: readonly (number | undefined)[]): number {
+  if (!models || models.length === 0) return 0;
+  let min = Infinity;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i] ?? 0;
+    if (model < min) min = model;
+  }
+  return min;
+}
+
+function compareEntries(a: OrderedBatch, b: OrderedBatch): number {
+  const entriesOf = (batch: OrderedBatch) => batch.expressIds
+    .map((id, i) => [batch.modelIndices?.[i] ?? 0, id] as const)
+    .sort((x, y) => less(x[0], y[0]) || less(x[1], y[1]));
+  const ea = entriesOf(a), eb = entriesOf(b);
+  for (let i = 0; i < ea.length && i < eb.length; i++) {
+    const cmp = less(ea[i]![0], eb[i]![0]) || less(ea[i]![1], eb[i]![1]);
+    if (cmp !== 0) return cmp;
+  }
+  return ea.length - eb.length;
+}
 
 function batchPlace<T extends OrderedBatch>(item: T): Place<T> {
-  return { item, model: item.modelIndices?.[0] ?? 0, group: groupOf(item.colorKey), first: lowest(item.expressIds), count: item.expressIds.length, size: 0 };
+  return { item, model: lowestModel(item.modelIndices), group: groupOf(item.colorKey), first: lowest(item.expressIds), count: item.expressIds.length, size: 0 };
 }
 
 function templatePlace<T extends OrderedTemplate>(item: T): Place<T> {
@@ -119,7 +139,7 @@ function templatePlace<T extends OrderedTemplate>(item: T): Place<T> {
 /** The draw order of one scene's lists. The result is the caller's to read until the next call, not to change. */
 export class DrawOrder<B extends OrderedBatch, T extends OrderedTemplate> {
   private readonly batchList = new OrderedList<B>(batchEntryStamp, batchPlace,
-    (a, b) => compareBoxes(a.bounds, b.bounds) || compareNumbers([...a.expressIds].sort(byId), [...b.expressIds].sort(byId)));
+    (a, b) => compareBoxes(a.bounds, b.bounds) || compareEntries(a, b));
   private readonly templateList = new OrderedList<T>((template) => template.instanceCount, templatePlace, (a, b) => compareBoxes(a.bounds, b.bounds));
 
   batches(items: readonly B[]): readonly B[] { return this.batchList.of(items); }

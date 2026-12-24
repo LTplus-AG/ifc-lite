@@ -18,7 +18,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 
-export type OrderedMesh = Pick<MeshData, 'expressId' | 'modelIndex' | 'positions' | 'indices' | 'origin'>;
+export type OrderedMesh = Pick<MeshData, 'expressId' | 'modelIndex' | 'positions' | 'indices' | 'origin'> & { readonly normals?: MeshData['normals'] };
 
 function compareArrays(a: ArrayLike<number>, b: ArrayLike<number>): number {
   if (a.length !== b.length) return a.length - b.length;
@@ -31,7 +31,7 @@ function compareContents(a: OrderedMesh, b: OrderedMesh): number {
   return (a.modelIndex ?? 0) - (b.modelIndex ?? 0)
     || a.indices.length - b.indices.length || a.positions.length - b.positions.length
     || compareArrays(a.origin ?? [0, 0, 0], b.origin ?? [0, 0, 0])
-    || compareArrays(a.positions, b.positions) || compareArrays(a.indices, b.indices);
+    || compareArrays(a.positions, b.positions) || compareArrays(a.normals ?? [], b.normals ?? []) || compareArrays(a.indices, b.indices);
 }
 
 const compareMeshes = (a: OrderedMesh, b: OrderedMesh): number => a.expressId - b.expressId || compareContents(a, b);

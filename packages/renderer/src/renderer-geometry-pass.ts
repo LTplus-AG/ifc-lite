@@ -177,6 +177,7 @@ export function encodeGeometryPasses(f: GeometryPassFrame): GeometryPassResult {
     if (allBatchedMeshes.length > 0 || scene.getTexturedMeshes().length > 0 || scene.getInstancedTemplates().length > 0) {
         return encodeBatchedGeometry(f, allBatchedMeshes);
     }
+    drawOrders.delete(scene);
     encodeIndividualMeshes(f);
     return { selectedMeshesForMask: [], stream: undefined };
 }

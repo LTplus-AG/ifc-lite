@@ -107,6 +107,25 @@ describe('entityIndexOrder (#14934)', () => {
     const meshes = ids.map((id, i) => mesh(id, 10 - i)), order = [...entityIndexOrder(meshes)!];
     assert.deepEqual(order, [2, 4, 5, 6, 1, 3, 0]);
   });
+
+  it('orders same-entity meshes that share positions and indices by their normals', async () => {
+    const up = mesh(4, 2);
+    const down: MeshData = { ...mesh(4, 2), normals: new Float32Array([0, 0, -1, 0, 0, -1, 0, 0, -1]) };
+    assert.equal(entityIndexOrder([down, up]), null);
+    assert.deepEqual(entityIndexOrder([up, down]), new Uint32Array([1, 0]));
+
+    const drawnNormals = async (pair: readonly MeshData[]) => {
+      const { device, batches } = await load([pair]);
+      const batch = batches()[0]!;
+      const floats = new Float32Array(device.read(batch.vertexBuffer));
+      const indices = new Uint32Array(device.read(batch.indexBuffer), 0, batch.indexCount);
+      const nz: number[] = [];
+      for (let t = 0; t < indices.length; t += 3) nz.push(floats[indices[t]! * 7 + 5]!);
+      return nz;
+    };
+    assert.deepEqual(await drawnNormals([up, down]), [-1, 1]);
+    assert.deepEqual(await drawnNormals([down, up]), [-1, 1]);
+  });
 });
 
 describe('a merged batch draws its elements by entity id (#14934)', () => {

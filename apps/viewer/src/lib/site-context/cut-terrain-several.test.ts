@@ -138,6 +138,11 @@ test('without a terrain there is nothing to cut and nothing to report (#14746)',
 // ---- The user goes on working while the clipper answers ---------------------
 
 const remove = (id: string) => useViewerStore.getState().removeModel(id);
+const issuesOf = (id: string) => useViewerStore.getState().siteContextModels.get(id)?.issues.length ?? 0;
+/** Settles as soon as a terrain has an issue. Race it with the cut, which may end without one. */
+const refusalOf = (id: string) => new Promise<void>((resolve) => {
+  const stop = useViewerStore.subscribe(() => { if (issuesOf(id)) { stop(); resolve(); } });
+});
 const groundOf = (id: string) => useViewerStore.getState().models.get(id)?.geometryResult?.meshes[0];
 
 test('a terrain removed while another one is refused stays away, in the store and in the scene (#14746)', async () => {
@@ -183,7 +188,8 @@ for (const [what, change] of [
     const scene = open([ground(1), ground(2), ground(3)], [1]);
     const cutting = scene.cut();
     // The first terrain is refused, and the building changes while the second one is being cut.
-    while (!useViewerStore.getState().siteContextModels.get('terrain-1')?.issues.length) await Promise.resolve();
+    await Promise.race([refusalOf('terrain-1'), cutting]);
+    assert.equal(issuesOf('terrain-1'), 1, 'the first terrain is refused before the cut is over');
     change(scene);
     const { cut, refused, skipped } = await cutting;
     assert.deepEqual(scene.ground(), [WHOLE, WHOLE, WHOLE]);

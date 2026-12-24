@@ -1,5 +1,21 @@
 # @ifc-lite/server-bin
 
+## 6.0.0
+
+### Major Changes
+
+- [#14474](https://github.com/LTplus-AG/ifc-lite/pull/14474) [`0d25913`](https://github.com/LTplus-AG/ifc-lite/commit/0d25913e29930a8403dae6febfbb195e8c14d41d) Thanks [@louistrue](https://github.com/louistrue)! - A thin wall or sheet far from the rest of the model is cut correctly on the server. A 20 mm wall with a window, 50 km from another wall, came back with 0.118 m³ instead of 0.220 m³, and a 5 mm one was wrong from about 10 km on.
+  
+  **If you read meshes from the server, check that you add `origin`.** A mesh whose bounding-box centre lies 1 km or more from the origin of the model's frame, on any axis, now carries its place in `origin`, with positions relative to it. Until now a server on default settings sent nearly all of them with absolute positions and a zero `origin`. Read every vertex as `origin + position`, added in f64: `origin` in JSON (left out when it is zero), `origin_x`, `origin_y` and `origin_z` in the Parquet mesh table. A reader that ignores it draws these meshes near the origin. Nothing changes for meshes nearer than 1 km, for the shared-shape and optimized layouts (`origin + R * position`, as before), or for the axes and units (Y-up metres). `@ifc-lite/server-client` hands `origin` on in `MeshData.origin`; it does not add it to `positions`.
+  
+  In the browser build, round, turned and other openings that are cut as a mesh are now also kept in a frame of their own from 1 km out. Their corners were rounded to the f32 grid there, 1 mm at 12 km, before the cut. Mesh `origin` values work as before.
+
+### Patch Changes
+
+- [#14715](https://github.com/LTplus-AG/ifc-lite/pull/14715) [`7bd80fd`](https://github.com/LTplus-AG/ifc-lite/commit/7bd80fd77046f9646145501b20abef462376419a) Thanks [@louistrue](https://github.com/louistrue)! - Replace an older fallback server automatically. Installing a new version before its server archives were published left the previous server in use until it was downloaded by hand. Later starts now try the exact release again, and keep the working server and print the reason if it cannot be fetched yet.
+
+- [#14729](https://github.com/LTplus-AG/ifc-lite/pull/14729) [`bddadb9`](https://github.com/LTplus-AG/ifc-lite/commit/bddadb93f62fa7d618b2f1e068f53af290e5cfc9) Thanks [@louistrue](https://github.com/louistrue)! - The server no longer uses what it cached before the geometry corrections in this release. It parses a file again the next time a client uploads it. **A model opened only by its hash answers `404` until you upload the original file again.** If old and new servers run side by side during the update, open a model again afterwards if its properties are missing or outdated. Its cache keys move to `-json-v12`, `-parquet-v14` (default layout), `-parquet-v15` (shared shapes), `-parquet-optimized-v6`, `-datamodel-v13` and `-symbolic-v8`, with the matching metadata and progress entries.
+
 ## 5.0.2
 
 ### Patch Changes

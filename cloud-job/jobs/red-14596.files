@@ -1,0 +1,4 @@
+apps/viewer/src/components/viewer/walk/walkController.test.ts
+apps/viewer/src/components/viewer/walk/walkFloors.ts
+apps/viewer/src/components/viewer/walk/walkSession.test.ts
+apps/viewer/src/test/walk-scene-fixture.ts

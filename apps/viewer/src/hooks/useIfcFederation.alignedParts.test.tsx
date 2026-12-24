@@ -37,7 +37,7 @@ import { readInstancedOccurrences } from '@/lib/geometry-backing/instanced-readb
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
 import { setRemeshClientFactory } from '@/lib/remesh/remesh-service';
 import { withInstancedMeshes } from '@/utils/instancedExport';
-import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { subscribeModelRotationSync, withModelRotationsUnbaked } from '@/components/viewer/useModelRotationSync';
 import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDrain';
 import { StepExporter } from '@ifc-lite/export';
 import { GeometryEditCard } from '@/components/viewer/GeometryEditCard';
@@ -46,6 +46,9 @@ import { resolve } from '@/i18n/registry';
 import { cleanup, click, render } from '@/test/render';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
+import { configureCrsLoaders, type CrsLoaders } from '@ifc-lite/geo';
+import { restartCrsNetwork } from '@/lib/geo/crs-network';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -60,7 +63,8 @@ const WEB: MapFrame = { crs: 'EPSG:3857', east: 950_700, north: 6_003_300 };
 
 interface Body { frame: MapFrame; /** Length of the body, metres. */ size?: number; mesh?: boolean; end?: Deferred<void>; id?: number;
   /** The ordinary wall's id, drawn as the mesh. */ wall?: number;
-  /** Where the kernel put its origin (IFC metres), as for a model from the cache. */ rtc?: Point; /** Leave out the height system. */ noHeights?: boolean }
+  /** Where the kernel put its origin (IFC metres), as for a model from the cache. */ rtc?: Point; /** Leave out the height system. */ noHeights?: boolean;
+  /** Direction of the storey's x axis in the building, as a turned storey placement gives it. */ storeyAxis?: readonly [number, number] }
 type Point = { x: number; y: number; z: number }
 const bodies = new Map<string, Body>();
 const state = () => useViewerStore.getState();
@@ -75,10 +79,13 @@ function ifc(name: string, body: Body): File {
   const context = /(#\d+)=IFCGEOMETRICREPRESENTATIONCONTEXT\(/.exec(text)![1];
   const { crs, east, north, axis = [1, 0] } = body.frame;
   const real = (v: number) => (Number.isInteger(v) ? `${v}.` : `${v}`);
-  const geo = `#900001=IFCPROJECTEDCRS('${crs}',$,$,${body.noHeights ? '$' : "'EPSG:5729'"},$,$,$);\n`
+  const turnedStorey = body.storeyAxis && `#900003=IFCDIRECTION((${body.storeyAxis.map(real)},0.));\n#900004=IFCCARTESIANPOINT((0.,0.,0.));\n#900005=IFCAXIS2PLACEMENT3D(#900004,$,#900003);\n`;
+  const geo = `${turnedStorey ?? ''}#900001=IFCPROJECTEDCRS('${crs}',$,$,${body.noHeights ? '$' : "'EPSG:5729'"},$,$,$);\n`
     + `#900002=IFCMAPCONVERSION(${context},#900001,${real(east)},${real(north)},0.,${real(axis[0])},${real(axis[1])},1.);\n`;
-  const end = text.lastIndexOf('ENDSEC;');
-  return new File([text.slice(0, end) + geo + text.slice(end)], `${name}.ifc`);
+  const own = turnedStorey && /=IFCBUILDINGSTOREY\([^;]*?\$,\$,(#\d+),/.exec(text)![1];
+  const placedText = own ? text.replace(new RegExp(`(${own}=IFCLOCALPLACEMENT\\([^,]+,)#\\d+`), '$1#900005') : text;
+  const end = placedText.lastIndexOf('ENDSEC;');
+  return new File([placedText.slice(0, end) + geo + placedText.slice(end)], `${name}.ifc`);
 }
 
 const AT = [20, 30, 0] as const; // IFC metres
@@ -102,19 +109,25 @@ function placed(text: string, id: number): Point {
   return { x, y, z };
 }
 
+/** The same place along the axes of the model: the storey may be turned. */
+function inModel(text: string, id: number, { storeyAxis: [c, s] = [1, 0] }: Body): Point {
+  const { x, y, z } = placed(text, id);
+  return { x: c * x - s * y, y: s * x + c * y, z };
+}
+
 async function* kernel(this: GeometryProcessor, bytes: Uint8Array): AsyncGenerator<StreamingGeometryEvent> {
   const text = new TextDecoder().decode(new Uint8Array(bytes));
   const [, body] = [...bodies].find(([name]) => text.includes(`'${name}'`))!;
   const size = body.size ?? 6;
   yield { type: 'start', totalEstimate: 1 };
-  const { rtc } = body, part = placed(text, body.id!);
+  const { rtc } = body, part = inModel(text, body.id!, body);
   yield { type: 'rtcOffset', rtcOffset: rtc ?? { x: 0, y: 0, z: 0 }, hasRtc: !!rtc };
   const box = { min: { x: 20, y: 0, z: -30.2 }, max: { x: 20 + size, y: 3, z: -30 } };
   const coordinateInfo: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box,
     hasLargeCoordinates: false, wasmRtcFrame: { ...(rtc ?? { x: 0, y: 0, z: 0 }), needsShift: !!rtc }, ...(rtc ? { wasmRtcOffset: rtc } : {}) };
   const shard = encodeInstancedShard([{ positions: positions(size), ...shape, origin: [5, 0, 0] }],
     [{ templateIndex: 0, entityId: body.id!, color: [1, 1, 1, 1], transform: [1, 0, 0, AT[0] - 5 + part.x, 0, 1, 0, AT[1] + part.y, 0, 0, 1, AT[2] + part.z, 0, 0, 0, 1] }]);
-  const meshes = body.mesh === false ? [] : [{ expressId: body.wall!, ...meshAt(size, placed(text, body.wall!)) }];
+  const meshes = body.mesh === false ? [] : [{ expressId: body.wall!, ...meshAt(size, inModel(text, body.wall!, body)) }];
   yield { type: 'batch', meshes, instancedShards: [shard], coordinateInfo, totalSoFar: 1 };
   await body.end?.promise;
   yield { type: 'complete', totalMeshes: meshes.length, coordinateInfo };
@@ -543,3 +556,214 @@ for (const [what, frame, angle, change] of [
     same(standing(), moved, 0.001, 'after going back');
   });
 }
+
+/** A coordinate system that is not in the bundled list, so its definition has to be downloaded. */
+const TO_DOWNLOAD: MapFrame = { crs: 'EPSG:987654', east: 465_130, north: 5_247_760, axis: [0.96, 0.28] };
+let download: Deferred<void> | null = null, asked = 0, loaders: CrsLoaders | null = null;
+async function bothWithDownload(angle: number): Promise<void> {
+  loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async () => {
+    asked += 1; await download?.promise;
+    return '+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs';
+  } });
+  await both({ frame: LV95 }, { frame: TO_DOWNLOAD });
+  if (angle) await turn(angle);
+  state().setEditEnabled(true);
+}
+afterEach(() => { download?.resolve(); download = null; if (loaders) configureCrsLoaders(loaders); loaders = null; });
+
+/** Change the reference model, and do `meanwhile` while the definition is being downloaded. */
+async function alignWithDownload(to: string, meanwhile: () => unknown): Promise<void> {
+  restartCrsNetwork(); download = deferred(); asked = 0;
+  await act(async () => {
+    let finished = false;
+    state().setAnchorModelIdOverride(to);
+    const pass = federation.realignFederation().finally(() => { finished = true; });
+    await settle();
+    assert.ok(asked > 0 && !finished, 'the pass is waiting');
+    await meanwhile();
+    download!.resolve();
+    await pass; await settle();
+  });
+  download = null;
+}
+const moveBoth = (by: [number, number, number]) => { for (const local of [bodies.get(ADDED)!.wall!, bodies.get(ADDED)!.id!]) assert.ok(state().translateEntity(ADDED, local, by).ok); };
+/** Wall and part stand where the saved file puts them, with this reference model and with the other one. */
+async function asSaved(angle: number, reference: string, expected: Point): Promise<void> {
+  const other = reference === ADDED ? FIRST : ADDED, now = standing();
+  await alignTo(other);
+  const next = standing(), { id, wall } = bodies.get(ADDED)!;
+  const saved = new StepExporter(model(ADDED).ifcDataStore!, state().mutationViews.get(ADDED)!).export({ schema: 'IFC4', applyMutations: true }).content as Uint8Array<ArrayBuffer>;
+  for (const local of [wall!, id!]) {
+    const at = placed(new TextDecoder().decode(saved), local);
+    assert.ok(Math.hypot(at.x - expected.x, at.y - expected.y, at.z - expected.z) < 1e-4, `the file has ${JSON.stringify(at)}`);
+  }
+  await act(async () => { state().clearAllModels(); discardInstancedShards(); native.scene.clear(); state().setAnchorModelIdOverride(null); await openFirst({ frame: LV95 }); });
+  await act(async () => { await federation.addModel(new File([saved], `${ADDED}.ifc`), { modelId: ADDED }); await settle(); });
+  if (angle) await turn(angle);
+  await alignTo(reference);
+  same(now, standing(), 0.001, 'from the saved file');
+  await alignTo(other);
+  same(next, standing(), 0.001, 'from the saved file, after the next change');
+}
+
+for (const angle of [0, 0.7]) for (const to of ['the added model', 'the first model']) for (const drawn of [true, false]) {
+  it(`shows a move made while ${to} becomes the reference where the file has it, ${angle ? 'turned by hand' : 'not turned'}, ${drawn ? 'with' : 'without'} a frame in between (#14907)`, async () => {
+    await bothWithDownload(angle);
+    const reference = to === 'the added model' ? ADDED : FIRST;
+    if (reference === FIRST) await alignTo(ADDED);
+    await alignWithDownload(reference, () => { moveBoth([3, 2, 0.5]); if (drawn) draw(); });
+    draw();
+    await asSaved(angle, reference, { x: 3, y: 2, z: 0.5 });
+  });
+}
+
+it('undoes and redoes while a re-alignment waits (#14907)', async () => {
+  await bothWithDownload(0.7);
+  moveBoth([3, 2, 0.5]); draw();
+  await alignWithDownload(ADDED, () => { state().undo(ADDED); draw(); state().undo(ADDED); draw(); state().redo(ADDED); state().redo(ADDED); draw(); state().undo(ADDED); state().undo(ADDED); });
+  draw();
+  await asSaved(0.7, ADDED, { x: 0, y: 0, z: 0 });
+});
+
+it('ends a drag that began before the re-alignment where the file has it (#14907)', async () => {
+  await bothWithDownload(0.7);
+  const { id } = bodies.get(ADDED)!, step = (batch: string) => { for (const local of [bodies.get(ADDED)!.wall!, id!]) assert.ok(state().translateEntity(ADDED, local, [1, 0.5, 0], batch).ok); };
+  step('drag'); draw(); step('drag'); // the second step is still to be drawn when the pass begins
+  await alignWithDownload(ADDED, () => { step('drag'); draw(); step('drag'); });
+  step('drag'); draw();
+  await asSaved(0.7, ADDED, { x: 5, y: 2.5, z: 0 });
+});
+
+it('shows a move from a shared session after the re-alignment, beside the same move made here (#14907)', async () => {
+  await bothWithDownload(0.7);
+  const { id, wall } = bodies.get(ADDED)!;
+  await alignWithDownload(ADDED, () => {
+    moveElementMesh(state(), ADDED, model(ADDED).idOffset + wall!, [3, 0.5, -2]); // check-ok: as `collabSlice` shows it, Y-up
+    assert.ok(state().translateEntity(ADDED, id!, [3, 2, 0.5]).ok);
+    draw();
+  });
+  draw();
+  const there = standing();
+  same(there, { wall: there.part, part: there.wall }, 0.001, 'from each other');
+  await alignTo(FIRST);
+  const back = standing();
+  same(back, { wall: back.part, part: back.wall }, 0.001, 'from each other after the next change');
+});
+
+/** A move is shown again at once, as it is outside a re-alignment. */
+async function released(angle: number, reference: string): Promise<void> {
+  state().clearPendingMeshTranslations();
+  const before = standing();
+  moveBoth([1, 0, 0]);
+  assert.equal(state().pendingMeshTranslations?.size, 2, 'the next move is not held back');
+  draw();
+  assert.ok(furthest(standing().wall, before.wall) > 0.9);
+  await asSaved(angle, reference, { x: 4, y: 2, z: 0.5 });
+}
+
+it('shows moves again after a re-alignment that failed (#14907)', async () => {
+  await bothWithDownload(0.7);
+  await act(async () => {
+    await assert.rejects(withModelRotationsUnbaked(async () => { await settle(); moveBoth([3, 2, 0.5]); throw new Error('no reference'); }), /no reference/);
+  });
+  draw();
+  await released(0.7, FIRST);
+});
+
+it('shows moves again after a re-alignment that was cancelled (#14907)', async () => {
+  await bothWithDownload(0.7);
+  await alignWithDownload(ADDED, () => { moveBoth([3, 2, 0.5]); draw(); state().updateModel(ADDED, { name: 'renamed' }); });
+  draw();
+  assert.notEqual(model(ADDED).federationAlignmentStatus, 'anchor', 'the pass was rolled back');
+  await released(0.7, FIRST);
+});
+
+it('shows moves again after two re-alignments that overlap (#14907)', async () => {
+  await bothWithDownload(0.7);
+  let second: Promise<void> | undefined;
+  await alignWithDownload(ADDED, () => {
+    moveBoth([3, 0, 0]); draw();
+    state().setAnchorModelIdOverride(FIRST);
+    second = federation.realignFederation();
+    moveBoth([0, 2, 0.5]); draw();
+  });
+  await act(async () => { await second; await settle(); });
+  draw();
+  assert.equal(model(FIRST).federationAlignmentStatus, 'anchor');
+  await released(0.7, FIRST);
+});
+
+it('forgets a move of a model that was closed meanwhile (#14907)', async () => {
+  await bothWithDownload(0);
+  await alignWithDownload(ADDED, () => { moveBoth([3, 2, 0.5]); state().removeModel(ADDED); });
+  assert.equal(state().pendingMeshTranslations, null);
+});
+
+it('does not move the elements of a file that was closed and opened again meanwhile (#14907)', async () => {
+  await bothWithDownload(0);
+  const before = standing(), { frame } = bodies.get(ADDED)!;
+  let again: Promise<unknown> | undefined;
+  await alignWithDownload(FIRST, async () => {
+    moveBoth([3, 2, 0.5]);
+    state().removeModel(ADDED);
+    again = add({ frame }); // the same ids, from the file without the edit
+    await settle();
+  });
+  await act(async () => { await again; await settle(); });
+  assert.equal(state().pendingMeshTranslations, null);
+  same(standing(), before, 0.001, 'from the file as it was');
+});
+
+it('keeps a storey lift apart from a move that waits for the re-alignment (#14907)', async () => {
+  await bothWithDownload(0.7);
+  await alignWithDownload(ADDED, () => { lift(3.5); moveBoth([3, 2, 0.5]); });
+  for (const delta of state().pendingMeshTranslations!.values()) isMove([...delta], [0, 3.5, 0]);
+  const flatNow = standing();
+  draw();
+  same(standing(), raised(flatNow, 3.5), 0.001, 'with the storey lifted');
+  lift(-3.5); draw();
+  await asSaved(0.7, ADDED, { x: 3, y: 2, z: 0.5 });
+});
+
+// The file stores a position along the axes of the parent placement. In the first case both turns cancel.
+for (const [what, frame, storeyAxis, east] of [['a turned map that the storey turns back', LV95_ACROSS, [0, -1], [1, 0, 0]], ['its own coordinate system', LV95, [0.6, 0.8], [0.6, 0, -0.8]]] as const) {
+  it(`shows a move on a turned storey where the saved file has it, in ${what} (#14907)`, async () => {
+    await both({ frame: LV95 }, { frame, storeyAxis });
+    state().setEditEnabled(true);
+    const { id, wall } = bodies.get(ADDED)!;
+    moveBoth([1, 0, 0]);
+    for (const local of [wall!, id!]) isMove(shownMove(local), [...east], 1e-4);
+    draw();
+    for (const local of [wall!, id!]) {
+      const [x, y, z] = state().readEntityPosition(ADDED, local)!;
+      assert.ok(state().setEntityPosition(ADDED, local, [x + 2, y + 2, z + 0.5]).ok);
+    }
+    state().undo(ADDED); state().redo(ADDED);
+    draw();
+    await asSaved(0, FIRST, { x: 3, y: 2, z: 0.5 });
+  });
+}
+
+it('measures a moved part where it stands when its model is aligned again (#14862)', async () => {
+  await both({ frame: LV95 }, { frame: UTM32, mesh: false });
+  state().setEditEnabled(true);
+  assert.ok(state().translateEntity(ADDED, bodies.get(ADDED)!.id!, [100, 0, 0]).ok);
+  draw();
+  await alignTo(FIRST);
+  const { min, max } = model(ADDED).geometryResult!.coordinateInfo.shiftedBounds, x = parts(ADDED).map((p) => p[0]);
+  assert.ok(min.x <= Math.min(...x) + 0.01 && max.x >= Math.max(...x) - 0.01, `the model box ends at ${max.x}, the part at ${Math.max(...x)}`);
+});
+
+it('forgets the moves and lifts of a closed model that were still to be drawn (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_NEXT_DOOR });
+  state().setEditEnabled(true);
+  const kept = globalId(FIRST);
+  assert.ok(state().translateEntity(FIRST, bodies.get(FIRST)!.id!, [1, 0, 0]).ok);
+  moveBoth([3, 2, 0.5]); lift(3.5);
+  state().removeModel(ADDED);
+  assert.deepEqual([...state().pendingMeshTranslations!.keys()], [kept]);
+  assert.deepEqual([...state().pendingElementMoves!.keys()], [kept]);
+  state().clearAllModels();
+  assert.equal(state().pendingMeshTranslations, null);
+  assert.equal(state().pendingElementMoves, null);
+});

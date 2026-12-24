@@ -32,18 +32,10 @@ export const pack34De = {
   "schedule.toolbar.undoTooltip": "Rückgängig ({keys})",
   "schedule.toolbar.redoScheduleEdit": "Terminplanänderung wiederholen",
   "schedule.toolbar.redoTooltip": "Wiederholen ({keys})",
-  "schedule.toolbar.discardedToast": {
-    "one": "{formattedCount} ausstehende Aufgabe verworfen.",
-    "other": "{formattedCount} ausstehende Aufgaben verworfen."
-  },
-  "schedule.toolbar.discardPendingAriaLabel": {
-    "one": "{formattedCount} ausstehende erzeugte Aufgabe verwerfen",
-    "other": "{formattedCount} ausstehende erzeugte Aufgaben verwerfen"
-  },
-  "schedule.toolbar.discardPendingTooltip": {
-    "one": "{formattedCount} ausstehende Terminplanaufgabe verwerfen",
-    "other": "{formattedCount} ausstehende Terminplanaufgaben verwerfen"
-  },
+  "schedule.toolbar.discardChanges": "Terminplanänderungen verwerfen",
+  "schedule.toolbar.discardQuestion": "Alle Änderungen am gezeigten Terminplan und alle erzeugten Aufgaben gehen verloren. Das lässt sich nicht rückgängig machen.",
+  "schedule.toolbar.discardConfirm": "Verwerfen",
+  "schedule.toolbar.changedMeanwhile": "Der Terminplan oder das aktive Modell hat sich inzwischen geändert. Es wurde nichts verworfen oder ersetzt.",
   "schedule.toolbar.noDates": "Keine Datumsangaben",
   "schedule.toolbar.noDatesTitle": "Keine echten Datumsangaben — künstlicher Zeitraum wird verwendet",
   "schedule.toolbar.scaleHour": "Stunde",
@@ -222,6 +214,7 @@ export const pack34De = {
   "schedule.animation.taskType.userDefined": "Benutzerdefiniert",
   "schedule.animation.taskType.notDefined": "Nicht definiert",
   "schedule.panel.pendingSourceSchedule": "Das Gantt-Diagramm zeigt ausstehende Änderungen. IFC-Terminplanänderungen für dieses Modell müssen separat abgeglichen werden.",
+  "schedule.panel.otherModelEdited": "Hier steht der bearbeitete Terminplan von „{owner}“. Der Terminplan von „{active}“ erscheint, sobald diese Änderungen verworfen sind.",
   "schedule.panel.importReplaceWarning": "Der Import von „{fileName}“ ersetzt den aktuellen Terminplan und dessen Rückgängig-Verlauf.",
   "schedule.panel.replace": "Ersetzen",
   'scriptPanel.files.export': 'Gespeichertes Skript exportieren',

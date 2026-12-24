@@ -22,6 +22,7 @@ import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCacheKey.js';
+import type { ServedCacheHit } from '../hooks/ingest/cacheRevalidation.js';
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
@@ -166,7 +167,7 @@ END-ISO-10303-21;`;
 }
 
 /** Open the same file again: served from the stored copy, into an empty scene. */
-export async function reopen(): Promise<Scene> {
+export async function reopen(revalidate: (hit: ServedCacheHit) => void = () => {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
   federationRegistry.clear();
@@ -177,7 +178,7 @@ export async function reopen(): Promise<Scene> {
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: g => { geometry = g; }, updateModel() {},
     finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
-    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    settleLoadUi() {}, revalidateServedCacheHit: async (hit) => { revalidate(hit); },
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   assert.equal(outcome, 'served', 'the stored copy was used');

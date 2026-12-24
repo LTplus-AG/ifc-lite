@@ -24,7 +24,7 @@ import {
   computeActiveProductIds,
 } from './schedule-selectors.js';
 import { createScheduleTaskActions } from './schedule-task-actions.js';
-import { createScheduleUndoActions } from './schedule-undo-actions.js';
+import { createScheduleUndoActions, syncScheduleDirtyModels } from './schedule-undo-actions.js';
 import type {
   GanttTimeScale,
   ScheduleCrossSliceReads,
@@ -212,6 +212,12 @@ export const createScheduleSlice: StateCreator<
     });
 
     return removed;
+  },
+
+  discardSchedule: () => {
+    const dirtyModels = syncScheduleDirtyModels(get(), false);
+    get().setScheduleData(null);
+    set(state => ({ dirtyModels, mutationVersion: (state.mutationVersion ?? 0) + 1 }) as Partial<ScheduleSlice>);
   },
 
   ...createScheduleTaskActions(set, get),

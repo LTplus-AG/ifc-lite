@@ -27,6 +27,7 @@ import type { LevelDisplayMode } from '@/store/slices/levelDisplaySlice';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { clashWorkerWasmBuilt, installClashWorker } from '@/test/clash-worker-fixture';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { StoreyLift } from '@/test/storey-lift-fixture';
 import { useClash } from './useClash.js';
 
@@ -718,6 +719,41 @@ describe('storeys that move while a clash run is going (#14707)', () => {
         assert.equal(state.clashRunSeq, seq + 1, 'the result is published');
         assert.equal(state.clashResult!.clashes.length, 1);
       });
+    }
+  }
+
+  for (const { what, worker, cachedModel, detect } of RUNS) {
+    if (!worker) continue;
+    for (const [from, to] of [['stacked', 'exploded'], ['exploded', 'stacked']] as const) {
+      for (const order of [['move', 'release'], ['release', 'move']] as const) {
+        it(`#14887 ${what} finds what is shown or says why not: ${from}, then ${order.join(' and ')}`, async (t) => {
+          if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+          await mount(true, cachedModel);
+          await act(async () => { show(from); });
+          restoreWorker = atMidRun(worker, cachedModel);
+          const seq = useViewerStore.getState().clashRunSeq;
+          const { meshes } = useViewerStore.getState().models.get('A')!.geometryResult!;
+          let changes = 0;
+          midRun = () => {
+            if (changes++) return;
+            for (const step of order) {
+              if (step === 'release') releaseCpuMeshBuffers(meshes);
+              else flushSync(() => useViewerStore.setState({ levelDisplayMode: to, explodedGap: 10 }));
+            }
+          };
+          await act(async () => { await detect(); });
+          const state = useViewerStore.getState();
+          assert.ok(changes > 0, 'setup: both happened during the run');
+          assert.equal(meshes[1].positions.length, 0, 'setup: the shapes are released');
+          assert.equal(state.clashRunning, false);
+          // No stored copy to read them from: a result is only right if it is the one for the storeys shown now.
+          if (state.clashError === null) assert.equal(state.clashResult!.clashes.length, to === 'stacked' ? 1 : 0);
+          else {
+            assert.match(state.clashError, /could not be read|geometry was unavailable/);
+            assert.equal(state.clashRunSeq, seq, 'nothing is published');
+          }
+        });
+      }
     }
   }
 

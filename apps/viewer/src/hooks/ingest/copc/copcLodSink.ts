@@ -51,7 +51,7 @@ export function createCopcLodSink(ctx: CopcIngestContext): CopcLodSink & { passS
       deviationAgain = true;
       return;
     }
-    deviationRun = ctx.renderer.computeDeviations({ maxRange: 1.0 })
+    deviationRun = ctx.renderer.computeDeviations({ maxRange: 1.0, reuseBvh: true })
       .then(() => useViewerStore.getState().bumpPointCloudDeviationRevision())
       .catch((err: unknown) => console.warn('[copc-lod] deviation refresh failed:', err))
       .finally(() => {

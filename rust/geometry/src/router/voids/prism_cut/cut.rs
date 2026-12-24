@@ -7,6 +7,9 @@
 
 use super::caps::{build_face_cap, cap_plane_breakpoints};
 use super::checks::{has_measurable_region, partition_consistent};
+use super::coplanar::{
+    coplanar_band, host_tri_inside_cutter, tri_coplanar_with_plane, tri_unit_normal,
+};
 use super::decompose::decompose_tri;
 use super::face::{cached_crossing, face_plane, CrossCache, Seam};
 use super::frame::{cap_xor, stack_faces, Face, PrismFrame};
@@ -31,6 +34,7 @@ pub(super) fn cut_prism(
     }
 
     let aabbs: Vec<(V3, V3)> = tris.iter().map(PTri::aabb).collect();
+    let band = coplanar_band(pf);
     let mut cache: CrossCache = CrossCache::default();
 
     let mut out: Vec<PTri> = Vec::with_capacity(tris.len() + 16);
@@ -70,7 +74,15 @@ pub(super) fn cut_prism(
         // Gather T ∩ ∂solid seam sub-segments + T-edge subdivision points.
         let mut segs: Vec<(usize, V3, V3)> = Vec::new(); // (face idx, a3, b3)
         let mut edge_pts: [Vec<V3>; 3] = Default::default();
+        let tri_n = tri_unit_normal(t);
+        let mut coplanar_face_n: Option<V3> = None;
         for (fi, (&face, &(m, c))) in faces.iter().zip(&planes).enumerate() {
+            if let Some(tn) = tri_n {
+                if tri_coplanar_with_plane(t, tn, m, c, band) {
+                    coplanar_face_n = Some(tn);
+                    continue;
+                }
+            }
             // Chord of T with this face plane (strict >0 side test — symmetric
             // and vertex-exact, so neighbours agree bit-for-bit).
             let dist = [
@@ -102,7 +114,7 @@ pub(super) fn cut_prism(
             // No boundary reaches this triangle: it is wholly inside or wholly
             // outside the (open) solid.
             let centroid = scale(add(add(t.p[0], t.p[1]), t.p[2]), 1.0 / 3.0);
-            if pf.contains(centroid) {
+            if host_tri_inside_cutter(pf, centroid, coplanar_face_n, band) {
                 inside.push(t.clone());
                 any_cut = true;
             } else {
@@ -112,7 +124,18 @@ pub(super) fn cut_prism(
         }
 
         // Conforming decomposition of T by the seam constraints.
-        if !decompose_tri(t, pf, &faces, &segs, &edge_pts, &mut out, &mut inside, &mut seams) {
+        if !decompose_tri(
+            t,
+            pf,
+            &faces,
+            &segs,
+            &edge_pts,
+            coplanar_face_n,
+            band,
+            &mut out,
+            &mut inside,
+            &mut seams,
+        ) {
             return Err(7);
         }
         any_cut = true;

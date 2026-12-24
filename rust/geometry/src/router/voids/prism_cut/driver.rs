@@ -114,6 +114,43 @@ fn refinement_region(pf: &PrismFrame) -> (V3, V3) {
 }
 
 impl Execution {
+    /// Cut the merged openings out of `mesh` face by face ([`super::solid`]).
+    ///
+    /// Openings this cannot take come back as a residual context for the exact
+    /// kernel, which the caller runs on the result. `None`: nothing was cut
+    /// here and the kernel gets the untouched host with every opening.
+    pub(in crate::router::voids) fn try_prism_cut(
+        &self,
+        mesh: &Mesh,
+        ctx: &VoidContext,
+    ) -> Option<(Mesh, Option<VoidContext>)> {
+        #[cfg(feature = "opening-perf-trace")]
+        crate::opening_perf_trace::record(|c| c.prism_attempts = c.prism_attempts.saturating_add(1));
+        if ctx.merged_openings.is_empty() || mesh.is_empty() || mesh.indices.len() < 12 {
+            return None;
+        }
+        let min_volume = min_opening_volume(self.tessellation_quality);
+        let outcome = super::solid::run::cut(mesh, ctx, min_volume)?;
+        if !consolidated_change_is_measurable(mesh, &outcome.mesh) {
+            defer(4);
+            return None;
+        }
+        if !result_volume_within_bounds(mesh, &outcome.mesh, outcome.cutter_volume) {
+            defer(8);
+            return None;
+        }
+        record_cut(ctx.merged_openings.len() - outcome.left.len(), outcome.left.len());
+        let residual: Vec<CutterKind> =
+            outcome.left.iter().map(|&i| ctx.merged_openings[i].clone()).collect();
+        let residual = (!residual.is_empty()).then(|| VoidContext {
+            openings: residual.clone(),
+            merged_openings: residual,
+            param: None,
+            bool2d: None,
+        });
+        Some((outcome.mesh, residual))
+    }
+
     /// Try the analytic prism subtraction on `mesh`.
     ///
     /// Iterates the merged openings in order; each opening whose cutter is a
@@ -123,7 +160,8 @@ impl Execution {
     /// recurses through [`Execution::apply_void_context`], mirroring the
     /// 2D path's residual composition). `None` ⇒ no opening was cut and the
     /// caller must run the FULL original context through the exact kernel.
-    pub(in crate::router::voids) fn try_prism_cut(
+    #[allow(dead_code)] // the route being replaced, kept until its hosts are counted
+    fn triangle_prism_cut(
         &self,
         mesh: &Mesh,
         ctx: &VoidContext,

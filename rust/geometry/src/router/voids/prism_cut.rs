@@ -255,6 +255,7 @@ mod kit;
 mod plane2;
 mod profile;
 mod slabs;
+mod solid;
 mod ptri;
 
 #[cfg(test)]

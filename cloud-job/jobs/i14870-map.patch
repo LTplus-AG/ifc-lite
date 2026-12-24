@@ -1,0 +1,25 @@
+diff --git a/rust/export/src/step_log/finished.rs b/rust/export/src/step_log/finished.rs
+index 0afe0f46977..4f8688c00d7 100644
+--- a/rust/export/src/step_log/finished.rs
++++ b/rust/export/src/step_log/finished.rs
+@@ -86,7 +86,7 @@ impl<'w> Finished<'w> {
+     /// The `changes` that are still in the file of `schema`, in the order given.
+     pub(crate) fn keep(&self, changes: Vec<Changed>, schema: &str) -> Vec<Changed> {
+         let schema = crate::schema_convert::canon(schema);
+-        let mut seen: HashMap<(u32, String, String), usize> = HashMap::new();
++        let mut seen: HashMap<String, u64> = HashMap::new();
+         changes
+             .into_iter()
+             .filter(|change| {
+@@ -98,9 +98,9 @@ impl<'w> Finished<'w> {
+                 let Some(slot) = at.and_then(|at| slots.get(at)) else { return false };
+                 let Some(digits) = &change.written else { return slot.trim() == "$" };
+                 // A list can hold the number more than once: each change takes one.
+-                let taken = seen.entry((id, change.attribute.clone(), digits.clone())).or_default();
++                let taken = seen.entry(format!("{id} {} {digits}", change.attribute)).or_default();
+                 *taken += 1;
+-                numbers(slot).filter(|n| n == digits).count() >= *taken
++                numbers(slot).filter(|n| n == digits).count() as u64 >= *taken
+             })
+             .collect()
+     }

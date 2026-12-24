@@ -60,7 +60,7 @@ git checkout -q "$M" -- rust && run size-main old main; git checkout -q HEAD -- 
 a=$(stat -c %s "$W/new/ifc-lite-extras_bg.wasm") b=$(stat -c %s "$W/old/ifc-lite-extras_bg.wasm"); say "exporter engine: base $b, change $a, difference $((a-b)) bytes (build-wasm.sh gave $NEW)"
 # The packages on this engine. Without wasm-pack in PATH the build takes the engine on disk.
 unset CI; wait $INSTALL; say "install exit=$(cat "$W/install.rc")"; [ "$(cat "$W/install.rc")" = 0 ] || { tail -20 "$W/install.log" >> "$W/fail"; exit 1; }
-run build pnpm exec turbo run build --filter=@ifc-lite/export --filter=@ifc-lite/geometry --output-logs=errors-only || exit 1
+run build pnpm exec turbo run build --filter=@ifc-lite/export --filter=@ifc-lite/geometry --filter=@ifc-lite/renderer --output-logs=errors-only || exit 1
 [ "$(stat -c %s $X)" = "$NEW" ] || say "THE ENGINE WAS REPLACED during the package build"
 run fixtures node scripts/fixtures/fetch-fixtures.mjs
 run wasm-contract node scripts/test-wasm-contract.mjs

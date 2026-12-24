@@ -1,0 +1,33 @@
+diff --git a/rust/export/src/step_log/rounded.rs b/rust/export/src/step_log/rounded.rs
+index b6088d223f8..f8cb5b229ca 100644
+--- a/rust/export/src/step_log/rounded.rs
++++ b/rust/export/src/step_log/rounded.rs
+@@ -67,9 +67,25 @@ pub(crate) fn is_given(value: &Value, digits: &str) -> bool {
+     // Text such as `0x10` is a number to JavaScript only.
+     let text = text.trim().to_ascii_lowercase();
+     let radix = [("0x", 16), ("0o", 8), ("0b", 2)].into_iter().find_map(|(prefix, radix)| Some((text.strip_prefix(prefix)?, radix)));
+-    radix.filter(|(number, _)| !number.starts_with('+'))
+-        .and_then(|(number, radix)| u128::from_str_radix(number, radix).ok())
+-        .is_some_and(|given| digits.parse() == Ok(given))
++    radix.and_then(|(number, radix)| decimal(number, radix)).is_some_and(|given| given == digits)
++}
++
++/// The digits of `number` in base `radix` as decimal digits, however many there are.
++fn decimal(number: &str, radix: u32) -> Option<String> {
++    let mut reversed: Vec<u32> = Vec::new();
++    for c in number.chars() {
++        let mut carry = c.to_digit(radix)?;
++        for digit in &mut reversed {
++            carry += *digit * radix;
++            *digit = carry % 10;
++            carry /= 10;
++        }
++        while carry > 0 || reversed.is_empty() {
++            reversed.push(carry % 10);
++            carry /= 10;
++        }
++    }
++    (!reversed.is_empty()).then(|| reversed.iter().rev().filter_map(|&digit| char::from_digit(digit, 10)).collect())
+ }
+ 
+ /// `changedValueMessage`.

@@ -356,11 +356,29 @@ impl ProfileProcessor {
                 segment_points.reverse();
             }
 
-            // Append to result, avoiding duplicates at connection points
+            // Append to result, avoiding duplicates at connection points.
+            // Match `create_side_walls`'s 1e-20 squared edge-length floor so a
+            // near-coincident join (e.g. polyline to trimmed circle arc
+            // differing by ~1e-14) never splits a vertex across +0.0/-0.0 in
+            // f32 while side walls skip the zero-length edge (#14671).
+            const MIN_EDGE_LEN_SQ: f64 = 1e-20;
             for pt in segment_points {
-                if all_points.last() != Some(&pt) {
+                let duplicate = all_points
+                    .last()
+                    .is_some_and(|prev: &Point2<f64>| (pt - prev).norm_squared() < MIN_EDGE_LEN_SQ);
+                if !duplicate {
                     all_points.push(pt);
                 }
+            }
+        }
+
+        if depth == 0 {
+            const MIN_EDGE_LEN_SQ: f64 = 1e-20;
+            while all_points.len() > 1
+                && (all_points[all_points.len() - 1] - all_points[0]).norm_squared()
+                    < MIN_EDGE_LEN_SQ
+            {
+                all_points.pop();
             }
         }
 

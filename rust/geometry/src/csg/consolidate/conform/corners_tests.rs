@@ -78,3 +78,11 @@ fn issue_14824_faces_that_meet_store_the_same_corners() {
         assert_eq!(open(&output), 0, "1 m = {unit} units");
     }
 }
+
+#[test]
+fn issue_14824_a_corner_off_the_plane_is_flattened() {
+    let at = |z: f64| Point3::new(8.0, 0.0, z);
+    // An f32 step is 2^-20 at 8 m.
+    assert!(on_plane(&at(0.0), &at(2.0f64.powi(-20)), &Point3::origin()));
+    assert!(!on_plane(&at(0.0), &at(15.0e-6), &Point3::origin()));
+}

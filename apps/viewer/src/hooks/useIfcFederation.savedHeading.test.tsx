@@ -731,6 +731,48 @@ it('#14889 a place imported exactly as it stands after a failed load replaces th
   assert.deepEqual([placementFor(state().modelPlacement, 'attic').unread, saved('attic')?.pivotOffset], [undefined, [0, 0, 0]]);
 });
 
+it('#14889 the user is told once that changes to a model with an old record are not saved when it did not load completely', async () => {
+  const unfinished = () => [[translate('notices.placement.sessionOnly', { models: state().models.get('shed')!.name }), 1]];
+  const again = () => { state().resetViewerState(); state().clearAllModels(); state().upsertModel({ ...model('shed', 1, null), loadState: 'streaming-geometry', geometryResult: null }); state().addModel(roomModel()); };
+  for (const [name, end] of [
+    ['dismissed', () => dismiss(getToasts()[0].id)], ['loaded again', again], ['removed', () => state().removeModel('shed')],
+    ['imported', () => state().importModelPlacements(manifestOf('shed', heading('shed')))],
+  ] as const) {
+    const stored = await openOldRecord('shed');
+    assert.deepEqual(notices(), [], 'not while it is loading');
+    state().updateModel('shed', { loadState: 'error', loadError: 'broken' });
+    await wait();
+    assert.deepEqual(notices(), unfinished());
+    for (const locked of [true, false]) state().setModelPositionLocked('shed', locked);
+    await wait();
+    assert.deepEqual([notices(), localStorage.getItem(key())], [unfinished(), stored], 'not again with every change, none of which is saved');
+    end();
+    await wait();
+    state().setModelPositionLocked('far', true);
+    assert.deepEqual(notices(), [], name);
+  }
+});
+
+it('#14889 there is no notice when a model without a saved rotation, or with a new record, did not load completely, and its changes are saved', async () => {
+  for (const [name, change] of [
+    ['nothing saved', () => {}], ['only moved', () => { state().openReposition(['house']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation(); }],
+    ['a new record', () => state().setModelRotation(['house'], { angle: QUARTER, pivot: PIVOT })],
+  ] as const) {
+    localStorage.clear();
+    await open('far', 'house');
+    change();
+    await wait();
+    await open();
+    state().addModel({ ...model('house', 1, null), loadState: 'streaming-geometry' });
+    state().addModel(roomModel());
+    await wait();
+    state().updateModel('house', { loadState: 'error', loadError: 'broken' });
+    state().setModelPositionLocked('house', true);
+    await wait();
+    assert.deepEqual([notices(), savedHouse()?.locked], [[], true], name);
+  }
+});
+
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {
   // An earlier viewer saved the point in the house's own frame, and only a part of it says that it cannot be moved.

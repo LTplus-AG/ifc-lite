@@ -488,6 +488,8 @@ it('#14770 appearance scope, multi-piece scene swap, and camera preservation wor
 
 it('#14770 export changes writes the same STEP file and JSON delta after reopening', async () => {
   const runChangesExport = async () => {
+    const current = model();
+    useViewerStore.setState({ models: new Map([[MODEL, { ...current, schemaVersion: 'IFC4' }]]) });
     const view = editable();
     view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60');
     const artifacts = await buildChangedArtifacts(state(), defaultBuildArtifactsDeps);
@@ -504,7 +506,9 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
       mutations: parsedDelta.mutations.map(({ id: _id, timestamp: _ts, ...rest }) => rest),
     };
     const raw = typeof artifacts.files[0]?.content === 'string' ? artifacts.files[0].content : '';
-    const dataSection = raw.slice(raw.indexOf('DATA;'));
+    const dataSection = raw
+      .slice(raw.indexOf('DATA;'))
+      .replace(/(IFCPROPERTYSET|IFCRELDEFINESBYPROPERTIES)\('[^']+'/g, "$1('<guid>'");
     return {
       skipped: artifacts.skipped,
       fileCount: artifacts.files.length,
@@ -517,7 +521,7 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
 
   await firstOpening();
   const first = await runChangesExport();
-  assert.equal(first.skipped.length, 0);
+  assert.deepEqual(first.skipped, []);
   assert.equal(first.fileCount, 1);
   assert.equal(first.ext, 'ifc');
   assert.equal(first.delta.mutations.length, 1);

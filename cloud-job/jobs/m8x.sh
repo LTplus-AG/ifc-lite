@@ -25,6 +25,10 @@ export IFC_LITE_REQUIRE_FIXTURES=1; T="cargo test -p ifc-lite-export --no-fail-f
 green rust-both . $T --test issue_14817_whole_counts --test issue_14882_quantity_number --test step_log_parity
 node scripts/fixtures/fetch-fixtures.mjs --check > "$L/fx" 2>&1; echo "RESULT fixtures exit=$?"
 $T --test export_golden step > "$L/gold" 2>&1; echo "RESULT golden exit=$? $(pick "$L/gold")"; grep -aE 'MOVED|has no pin|stale pin' "$L/gold" | sed -E 's/pinned ([0-9a-f]+) \(([0-9]+) bytes\), got/was \2,/; s/^ */RESULT   /' | cut -c1-190
+X=rust/export/tests/zz_dump.rs; cp "$J/dump.rs" $X; mkdir -p "$L/new" "$L/old"
+DUMP_DIR="$L/new" $T --test zz_dump > "$L/d1" 2>&1; echo "RESULT dump-new exit=$?"
+git checkout -q $B -- rust/export/src; DUMP_DIR="$L/old" $T --test zz_dump > "$L/d2" 2>&1; echo "RESULT dump-old exit=$?"; git checkout -q HEAD -- rust/export/src; rm -f $X
+grep -aE '^error' -A6 "$L/d1" "$L/d2" | head -20; (cd "$L" && wc -c old/* new/* | sed '$d; s/^ */RESULT   bytes /'; diff -r -U0 old new | grep -aE '^[-+]' | cut -c1-170 | sed 's/^/RESULT   diff /' | head -24)
 sed -i 's/^    schema == "IFC4X3"$/    schema == "NONE"/' rust/export/src/step_log/counts.rs; red rust-14817 . $T --test issue_14817_whole_counts
 sed -i 's/canon(merge_target.unwrap_or(&target))/canon(\&target)/' rust/export/src/step_log/write.rs; red rust-14817-merge . $T --test issue_14817_whole_counts
 sed -i 's/matches!(target, "IFC2X3" | "IFC4") \&\&/matches!(target, "NONE") \&\&/' rust/export/src/schema_quantity_number.rs; red rust-14882 . $T --test issue_14882_quantity_number

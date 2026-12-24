@@ -85,7 +85,7 @@ async function finishLoad(kind: Kind, copyHeld: () => Promise<boolean>, parts: A
   await finalizeStreamedModel({
     file: new File(['x'], 'house.ifc'), modelId: 'house', target: { kind }, trace: NOOP_LOAD_TRACE, isStale: () => false, isCurrent: () => true,
     describeSession: () => '', session: () => 1, dataStorePromise: Promise.resolve({ entityCount: 1, entityIndex: { byId: new Map() } }),
-    scanOutcome: { droppedRecords: () => false }, facts: {}, live: { shardGeneration: 0 }, cachePlan: { tier: 'mesh-only', shouldCache: true },
+    scanOutcome: { droppedRecords: () => false, refusedRecords: () => false }, facts: {}, live: { shardGeneration: 0 }, cachePlan: { tier: 'mesh-only', shouldCache: true },
     sharedRtcOffset: { x: 1, y: 1, z: 1 }, get copyHeld() { return copyHeld(); }, cacheKeyFor: () => KEY, saveToCache: wrote('cache'), sourceBuffer: () => new ArrayBuffer(1),
     placementIdentity: async () => undefined, opfsWriteEligible: true, opfsCapturedScene: () => ({}), coldCaptureMod: { writeOpfsCapturedScene: wrote('opfs') },
     coldSceneCapture: null, noteCacheTier() {}, finalize: async () => {}, compactSourceAfterLoad: ended.resolve, updateModel() {},

@@ -11,6 +11,7 @@
 "@ifc-lite/cli": patch
 "@ifc-lite/wasm": patch
 "@ifc-lite/server-bin": patch
+"@ifc-lite/viewer": patch
 ---
 
 Keep every digit of an integer property beyond 2^53 in IFCX files.
@@ -20,3 +21,5 @@ Keep every digit of an integer property beyond 2^53 in IFCX files.
 `PropertyTable` and `Property.value` can now return a string for a property of type `Integer`: the digits of an integer beyond 2^53, which a number cannot hold. Smaller integers stay numbers. For arithmetic, `roundedPropertyValue` gives such a value as the nearest number; lists use it, so sums, sorting and number columns still count these integers. Filters compare such a value exactly: `'9007199254740993'` is greater than `9007199254740992`, not equal to it. To name an integer beyond 2^53 in a filter, give its digits as a string. `comparePropertyValues` takes the property's type as an optional fourth argument for this; without it, digits are text.
 
 Integers between 2^31 and 2^53 from an IFCX file no longer wrap around to another number in the property table or the cache.
+
+Lists and charts in the viewer count an integer beyond 2^53 as a rounded number and show it rounded. The property panel shows every digit for IFCX files and models from the server; for a STEP file it shows the rounded number, as before. The IFCX and STEP exports write every digit.

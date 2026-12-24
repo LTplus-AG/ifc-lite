@@ -17,6 +17,7 @@
 //! in `rust/core/tests/fixtures/unit_symbol_vectors.json`.
 
 pub mod measure;
+pub mod named;
 pub mod scales;
 pub mod symbols;
 
@@ -24,8 +25,7 @@ use std::collections::BTreeMap;
 
 use crate::decoder::EntityDecoder;
 use crate::slot;
-pub use measure::{measure_unit, MeasureUnit};
-pub use scales::UnitScales;
+pub use self::{measure::{measure_unit, MeasureUnit}, scales::UnitScales};
 use symbols::{compose_derived, conversion_unit_symbol, si_unit_symbol_and_scale};
 
 /// A resolved display unit: the symbol to render plus the factor that converts a

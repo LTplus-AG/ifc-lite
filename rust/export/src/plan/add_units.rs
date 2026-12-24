@@ -4,7 +4,7 @@
 //! prefix and name. A child of `add`, beside `add_assoc.rs`, whose
 //! [`Shared`] it builds through.
 
-use ifc_lite_core::project_units::{measure_unit, MeasureUnit};
+use ifc_lite_core::project_units::{measure_unit, named::si_unit_type, MeasureUnit};
 
 use crate::plan::add_assoc_types::{NewPropertySet, PropertyValue, ValueUnit};
 use crate::plan::attrs::attribute_index;
@@ -115,41 +115,4 @@ pub(super) fn build_units(emit: &mut Emit, shared: &mut Shared, units: &CheckedU
         out.push(ids);
     }
     Ok(out)
-}
-
-/// The `IfcUnitEnum` an UPPERCASE `IfcSIUnitName` measures, or `None` when
-/// `name` is not one.
-fn si_unit_type(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "METRE" => "LENGTHUNIT",
-        "SQUARE_METRE" => "AREAUNIT",
-        "CUBIC_METRE" => "VOLUMEUNIT",
-        "GRAM" => "MASSUNIT",
-        "SECOND" => "TIMEUNIT",
-        "AMPERE" => "ELECTRICCURRENTUNIT",
-        "KELVIN" | "DEGREE_CELSIUS" => "THERMODYNAMICTEMPERATUREUNIT",
-        "MOLE" => "AMOUNTOFSUBSTANCEUNIT",
-        "CANDELA" => "LUMINOUSINTENSITYUNIT",
-        "RADIAN" => "PLANEANGLEUNIT",
-        "STERADIAN" => "SOLIDANGLEUNIT",
-        "HERTZ" => "FREQUENCYUNIT",
-        "NEWTON" => "FORCEUNIT",
-        "PASCAL" => "PRESSUREUNIT",
-        "JOULE" => "ENERGYUNIT",
-        "WATT" => "POWERUNIT",
-        "COULOMB" => "ELECTRICCHARGEUNIT",
-        "VOLT" => "ELECTRICVOLTAGEUNIT",
-        "FARAD" => "ELECTRICCAPACITANCEUNIT",
-        "OHM" => "ELECTRICRESISTANCEUNIT",
-        "SIEMENS" => "ELECTRICCONDUCTANCEUNIT",
-        "WEBER" => "MAGNETICFLUXUNIT",
-        "TESLA" => "MAGNETICFLUXDENSITYUNIT",
-        "HENRY" => "INDUCTANCEUNIT",
-        "LUMEN" => "LUMINOUSFLUXUNIT",
-        "LUX" => "ILLUMINANCEUNIT",
-        "BECQUEREL" => "RADIOACTIVITYUNIT",
-        "GRAY" => "ABSORBEDDOSEUNIT",
-        "SIEVERT" => "DOSEEQUIVALENTUNIT",
-        _ => return None,
-    })
 }

@@ -15,4 +15,4 @@ Values set directly on a record follow the same rule, and the line names the rec
 
 `stats.changedValues` holds these changes on their own: `entityId` is the element or type for a property, and the record itself for a value set directly on one. `recordId`, `attribute` and `written` say where the value is and what was written. A merged export lists its changes in `stats.warnings` only, has no `changedValues`, names the model, and leaves out values that are not in the merged file. `ifc-lite mutate` prints the export's warnings.
 
-An export through the Rust writer (`exportStep`) does not list these values yet, and still cuts the fraction off a whole number set directly on a record.
+An export through the Rust writer (`exportStep`) returns only the file, so it does not list these values.

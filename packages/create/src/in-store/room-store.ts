@@ -15,7 +15,7 @@ import { resolveSplitTarget, type SlabSplitChain } from './edit/split-target.js'
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readSplitSource } from './split-identity.js';
+import { carryClassAttributes, readSplitSource } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
@@ -195,7 +195,7 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
       // Read the ids in use again for each piece: they include the piece before it.
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
     }).spaceId;
-    if (classification == null) draft.setPositionalAttribute(id, 9, null);
+    carryClassAttributes(draft, source, id);
     return id;
   });
   rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));

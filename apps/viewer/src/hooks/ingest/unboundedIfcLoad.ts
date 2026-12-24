@@ -9,7 +9,7 @@ import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
 import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
-import { formatSize } from '../../lib/unbounded/opfs-quota-guard.js';
+import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
@@ -56,6 +56,16 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
   };
 }
 
+/** The file would have been streamed. Say why it takes the ordinary way, and with it far more memory (#14928). */
+function explainOrdinaryLoad(storage: UnboundedStorageCheckResult | undefined): void {
+  let message: string;
+  if (!storage) message = resolve('unboundedStreaming.fallback.webgpu');
+  else if (storage.reason && storageRefusal(storage.reason).code === 'unbounded_storage_too_small') {
+    message = resolve('unboundedStreaming.fallback.space', { needed: formatSize(storage.requiredBytes), available: formatSize(storage.availableBytes ?? 0) });
+  } else message = resolve('unboundedStreaming.fallback.storage');
+  toast.info(message, undefined, 15_000);
+}
+
 /** The loader owns cancellation until publication. From that point the
  * model owns the session, including cold indexing and warm revalidation. */
 export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' | 'fallback'> {
@@ -66,6 +76,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   if (!renderer) {
     if (args.fallbackAllowed) {
       console.warn('[useIfc] WebGPU renderer unavailable for optional local streaming; falling back to standard loader.');
+      explainOrdinaryLoad(undefined);
       return 'fallback';
     }
     // Without WebGPU a retry fails the same way, so it gets no Retry.
@@ -211,6 +222,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     dispose();
     if (!admitted && args.fallbackAllowed && error instanceof UnboundedPreAdmissionError) {
       console.warn('[useIfc] Local streaming prerequisites unavailable before admission; falling back to standard loader:', error.message);
+      explainOrdinaryLoad(error.storage);
       return 'fallback';
     }
     if (!isCurrent() || signal.aborted) throw error;

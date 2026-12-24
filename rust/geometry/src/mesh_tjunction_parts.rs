@@ -62,13 +62,17 @@ fn root(part: &mut [usize], mut k: usize) -> usize {
 }
 
 /// Whether the part reaches `h_eps` or more to the side of its long axis, the
-/// measure a single sliver is judged by.
+/// measure a single sliver is judged by. The axis is chosen by position alone:
+/// the order of the triangles and of their corners must not decide.
 fn is_wide(mesh: &Mesh, slivers: &[[u32; 3]], members: &[(usize, usize)], h_eps: f64) -> bool {
     let points = || members.iter().flat_map(|&(_, k)| slivers[k]).map(|i| pos_of(mesh, i));
-    let farthest = |from: [f64; 3]| {
-        points().fold(from, |far, p| if v3::dist(from, p) > v3::dist(from, far) { p } else { far })
+    let by_position = |a: &[f64; 3], b: &[f64; 3]| {
+        a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2]))
     };
-    let start = farthest(pos_of(mesh, slivers[members[0].1][0]));
-    let end = farthest(start);
+    let farthest = |from: [f64; 3]| {
+        points().max_by(|a, b| v3::dist(from, *a).total_cmp(&v3::dist(from, *b)).then_with(|| by_position(a, b)))
+    };
+    let Some(start) = points().min_by(by_position).and_then(farthest) else { return false };
+    let Some(end) = farthest(start) else { return false };
     points().any(|p| height(start, end, p).is_some_and(|h| h >= h_eps))
 }

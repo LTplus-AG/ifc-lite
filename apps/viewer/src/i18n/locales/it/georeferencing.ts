@@ -49,7 +49,7 @@ export const georeferencingIt = {
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenziato da una definizione CRS IfcRigidOperation o IfcWellKnownText di IFC4X3. Questa vista è di sola lettura.',
   'properties.georef.geographicCrsReadOnly': 'Questo modello è collocato su un IfcGeographicCRS (longitudine e latitudine). Le modifiche al CRS o al riferimento altimetrico non possono essere salvate nel file IFC. La posizione resta modificabile.',
   'properties.georef.unknownInFile': 'Impossibile leggere la georeferenziazione nel file di questo modello: una modifica potrebbe sovrascriverne le coordinate. Per modificarla, aprire il file IFC stesso.',
-  'properties.georef.unknownMapUnit': 'L’unità di mappa "{unit}" non può essere scritta in un file IFC. Scegliere un’altra unità.',
+  'properties.georef.unknownMapUnit': 'L’unità di mappa "{unit}" non può essere scritta in un file IFC. Scegliere un’altra unità o un altro sistema di coordinate.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa e XAxisOrdinate descrivono la rotazione solo insieme, e questo file non ne indica nessuno o ne indica uno solo. Impostare invece la rotazione del modello come angolo.',
   'properties.georef.positionFirst': 'Questo file indica il sistema di riferimento delle coordinate ma nessuna posizione, quindi questo valore non può essere salvato da solo. Inserire prima la posizione del modello.',
   'properties.georef.noProjectedCrs': 'Nessun CRS proiettato',

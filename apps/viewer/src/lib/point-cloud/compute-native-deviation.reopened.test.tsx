@@ -432,3 +432,96 @@ it('#14770 pointclouds.computeDeviation operation succeeds on reopen and refuses
     return true;
   });
 });
+
+it('#14770 COPC LOD settle refuses to reuse a cached BVH after hiding a contributing model, including queued refreshes', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  addStoredModel('annex', [wall(1, 30, [0, 0, 1, 1])], true);
+  const harness = installDeviationRenderer(scene);
+
+  const initial = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(initial.result.bvhTriangles, 84, 'primary (72) + visible annex (12)');
+  assert.equal(state().pointCloudDeviationComputed, true);
+
+  // Hide annex (only changes visibility); a subsequent settled scan chunk must NOT reuse the A+B BVH.
+  const hiddenAnnex = { ...state().models.get('annex')!, visible: false };
+  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', hiddenAnnex) }));
+
+  const sink = createCopcLodSink({ renderer: harness.renderer, handle: { id: 1 } });
+  const revBefore = state().pointCloudDeviationRevision;
+  const dispatchesBefore = harness.bvhUploads;
+  sink.append(
+    { id: '3-0-0-0', entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
+    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+  );
+  sink.passSettled();
+  // Queue a second refresh immediately behind the first.
+  sink.append(
+    { id: '3-0-0-1', entry: { key: { d: 3, x: 0, y: 0, z: 1 } } } as unknown as CopcLodNode,
+    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+  );
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(state().pointCloudDeviationRevision, revBefore, 'stale A+B distances are never stamped as current');
+  assert.equal(state().pointCloudDeviationComputed, false, 'stale run is invalidated rather than advertised');
+  assert.equal(harness.bvhUploads, dispatchesBefore);
+});
+
+it('#14770 explicit recompute rebuilds BVH when a remeshed wall keeps vertex 0, origin, IDs and lengths but moves its opposite end', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+
+  const first = await computeNativeDeviation(harness.renderer, 1.0);
+  const maxBefore = first.result.bounds!.max[0];
+
+  // Remesh wall 1 keeping positions[0..2] (0,0,0), origin, expressId and buffer lengths identical,
+  // while extending its opposite end along +X to x = 42.
+  const movedWall = wall(1, 0, [1, 0, 0, 1]);
+  movedWall.positions[3] = 42;
+  movedWall.positions[6] = 42;
+  movedWall.positions[15] = 42;
+  movedWall.positions[18] = 42;
+  state().replaceEntityMeshes(MODEL, new Map([[1, [movedWall]]]));
+
+  const uploadsBefore = harness.bvhUploads;
+  const second = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.ok(harness.bvhUploads > uploadsBefore, 'BVH was rebuilt for the remeshed wall');
+  assert.ok(second.result.bounds!.max[0] >= 42 && second.result.bounds!.max[0] > maxBefore, 'new bounds reflect the moved opposite end');
+});
+
+it('#14770 a superseded or ModelShapesChangedError failure never clears a newer computed run', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let releaseOld = () => {};
+  let oldEntered = false;
+  installDeviationRenderer(scene, {
+    delayCompute: () => new Promise<void>((resolve) => {
+      oldEntered = true;
+      releaseOld = resolve;
+    }),
+  });
+
+  render(<DeviationPanel triangleCount={36} />);
+  const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? ''));
+  assert.ok(btn());
+  click(btn()!);
+  for (let i = 0; i < 50 && !oldEntered; i++) await advance(10);
+  assert.ok(oldEntered);
+
+  // A newer run completes on a replacement renderer while the older run is still blocked.
+  const freshHarness = installDeviationRenderer(scene);
+  await computeNativeDeviation(freshHarness.renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  const newerRevision = state().pointCloudDeviationRevision;
+
+  // Now mutate the model so the older run fails with ModelShapesChangedError when released.
+  editable().deleteEntity(1);
+  releaseOld();
+  await advance(25);
+
+  assert.equal(state().pointCloudDeviationRevision, newerRevision);
+  assert.equal(state().pointCloudDeviationComputed, true, 'old rejected run never clears the newer run');
+  cleanup();
+});

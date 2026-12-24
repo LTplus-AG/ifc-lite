@@ -97,6 +97,24 @@ export function mergeRoomModelMeshes(
   return instanced.length > 0 ? [...merged, ...instanced] : merged;
 }
 
+const EMPTY_NORMALS = new Float32Array(0);
+
+/**
+ * Copy wall/space vertices and indices out of the OPFS shared arena so a tiny
+ * wall never pins a 1 MiB shared arena block in memory while cached.
+ */
+function detachRoomMesh(mesh: MeshData, ifcType: string): MeshData {
+  return {
+    expressId: mesh.expressId,
+    ifcType,
+    positions: new Float32Array(mesh.positions),
+    normals: EMPTY_NORMALS,
+    indices: new Uint32Array(mesh.indices),
+    color: mesh.color,
+    ...(mesh.origin ? { origin: [mesh.origin[0], mesh.origin[1], mesh.origin[2]] } : {}),
+  };
+}
+
 function filterRoomFlatMeshes(
   store: IfcDataStore,
   view: ReturnType<ViewerState['getMutationView']>,
@@ -106,13 +124,7 @@ function filterRoomFlatMeshes(
   for (const mesh of stored) {
     const ifcType = mesh.ifcType ?? effectiveContextType(store, view ?? null, mesh.expressId);
     if (!isRoomMeshType(ifcType)) continue;
-    if (mesh.ifcType === ifcType) {
-      out.push(mesh);
-    } else {
-      const shell = copyMeshShell(mesh);
-      shell.ifcType = ifcType;
-      out.push(shell);
-    }
+    out.push(detachRoomMesh(mesh, ifcType));
   }
   return out;
 }
@@ -167,6 +179,13 @@ export function storedRoomMeshesRevision(): number {
 
 export function clearStoredRoomMeshesCache(): void {
   cache = new WeakMap<IfcDataStore, CacheEntry>();
+  notifyCache();
+}
+
+/** Release detached stored room meshes for one store (e.g. on Room tool exit). */
+export function releaseStoredRoomMeshes(store: IfcDataStore | null | undefined): void {
+  if (!store || !cache.has(store)) return;
+  cache.delete(store);
   notifyCache();
 }
 

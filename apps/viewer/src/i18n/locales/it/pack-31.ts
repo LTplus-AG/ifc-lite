@@ -217,6 +217,12 @@ export const pack31It = {
     many: 'Esporta l’IFC modificato… con {count} modifiche applicate',
     other: 'Esporta l’IFC modificato… con {count} modifiche applicate',
   },
+  'exportChangesButton.warningsTitle': 'Esportato con avvisi',
+  'exportChangesButton.warningsDescription': {
+    one: 'L’esportazione è stata salvata, ma ha modificato o tralasciato dei dati. {countDisplay} avviso:',
+    many: 'L’esportazione è stata salvata, ma ha modificato o tralasciato dei dati. {countDisplay} avvisi:',
+    other: 'L’esportazione è stata salvata, ma ha modificato o tralasciato dei dati. {countDisplay} avvisi:',
+  },
   'searchableSelect.defaultPlaceholder': 'Seleziona...',
   'searchableSelect.searchPlaceholder': 'Cerca...',
   'searchableSelect.filterOptionsLabel': 'Filtra le opzioni',

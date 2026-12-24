@@ -407,3 +407,55 @@ describe('ExportChangesButton — result indicator belongs to the latest export 
     }
   });
 });
+
+describe('ExportChangesButton — warnings of the export (#14871)', () => {
+  beforeEach(() => { clearDownloads(); unmountAll(); });
+
+  /** The fixture has no geometric context, so a map conversion entered for it cannot be written. */
+  async function exportAll(models: readonly { id: string; georef: boolean }[]) {
+    const ifcDataStore = await parseFixtureModel();
+    const calls: string[] = [];
+    const toasts = (['error', 'success', 'info'] as const).map((kind) => mock.method(toast, kind, () => { calls.push(kind); }));
+    const analytics = mock.method(posthog, 'capture', () => {});
+    const views = models.map(({ id }) => {
+      const view = new MutablePropertyView(null, id);
+      view.setAttribute(FIXTURE_WALL_A, 'Name', 'Reviewed edit');
+      return [id, view] as const;
+    });
+    useViewerStore.setState({
+      models: new Map(models.map(({ id }, i) => [id, { ...makeModel(), id, name: `${id}.ifc`, idOffset: i * 1000, ifcDataStore }])),
+      mutationViews: new Map(views), mutationVersion: 1,
+      georefMutations: new Map(models.filter(({ georef }) => georef)
+        .map(({ id }) => [id, { mapConversion: { eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 500 } }])),
+    });
+    try {
+      const container = renderButton();
+      await act(async () => { findToolbarButton(container).click(); });
+      await act(async () => { findDialogExportButton().click(); });
+      await waitFor(() => downloadedNames().length > 0 && calls.length > 0, 'the export did not finish');
+      return calls;
+    } finally {
+      for (const m of [...toasts, analytics]) m.mock.restore();
+      useViewerStore.setState({ georefMutations: new Map() });
+    }
+  }
+
+  it('lists what the export could not write, and does not call it a success', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: true }]), ['info']);
+    assert.match(dialogText(), /IfcMapConversion/);
+    assert.match(dialogText(), /house\S*\.ifc/);
+  });
+
+  it('names the file each warning belongs to when several were exported', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: true }, { id: 'annex', georef: false }, { id: 'garage', georef: true }]), ['info']);
+    const sections = [...document.body.querySelectorAll('[role="dialog"] section')].map((section) => section.getAttribute('aria-label') ?? '');
+    assert.equal(sections.length, 2);
+    assert.match(sections[0], /house/);
+    assert.match(sections[1], /garage/);
+  });
+
+  it('is a plain success, with no list, when there is nothing to warn about', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: false }]), ['success']);
+    assert.equal(document.body.querySelector('[role="dialog"]'), null);
+  });
+});

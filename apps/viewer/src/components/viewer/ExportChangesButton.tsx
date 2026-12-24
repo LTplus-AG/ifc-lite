@@ -34,7 +34,8 @@ import {
   buildChangedArtifacts,
   type ChangedModelsResult,
 } from '@/lib/export/model-changes';
-import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
+import { ExportChangesWarnings, reportChangesExport, type WarnedFile } from './ExportChangesWarnings';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -189,6 +190,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   // listing the pending changes; the dialog's own Export button is the
   // confirm step that actually runs `handleExport` below.
   const [reviewOpen, setReviewOpen] = useState(false);
+  // The files of the last export that came with warnings; shown until closed (#14871).
+  const [warned, setWarned] = useState<readonly WarnedFile[]>([]);
 
   // The same live change set the unexported-edits guards read (#5604).
   const changed = useChangedModels();
@@ -275,23 +278,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const unrepresented = files.reduce((n, f) => n + f.skippedCount, 0);
-      const exported = files.length === 1
-        ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
-        : t('notices.export.models', { models: files.length, count: exportedChanges });
-      if (skipped.length > 0) {
-        // The empty-pset note rides along: a skipped model must not hide it (#5201).
-        toast.info(
-          t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipped[0].reason,
-          }) + unrepresentedPsetsNote(unrepresented),
-        );
-      } else if (unrepresented > 0) {
-        // Not a plain success: part of the edits could not be written (#5201).
-        toast.info(exported + unrepresentedPsetsNote(unrepresented));
-      } else {
-        toast.success(exported);
-      }
+      setWarned(reportChangesExport(files, skipped, exportedChanges, t));
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
@@ -327,7 +314,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     void handleExport(freshGroups);
   }, [groups, handleExport, setGroups, t]);
 
-  const review = (
+  const review = <>
     <ExportChangesReviewDialog
       open={reviewOpen}
       onOpenChange={setReviewOpen}
@@ -336,7 +323,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       isExporting={isExporting}
       onConfirm={handleConfirm}
     />
-  );
+    <ExportChangesWarnings files={warned} onClose={() => setWarned([])} />
+  </>;
 
   // A registry surface's own trigger; it composes with (not replaces) the
   // trigger's click handler, and the surface gates it on pending changes.
@@ -352,7 +340,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
 
   // Nothing to export — but keep rendering while an export is in flight so a
   // mid-export clear (count -> 0) doesn't unmount the button and drop state.
-  if (totalCount === 0 && !isExporting) {
+  if (totalCount === 0 && !isExporting && warned.length === 0) {
     return null;
   }
 

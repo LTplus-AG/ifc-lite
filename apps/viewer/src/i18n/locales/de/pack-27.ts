@@ -323,6 +323,11 @@ export const pack27De = {
     one: 'Geändertes IFC exportieren … mit {count} angewendeter Änderung',
     other: 'Geändertes IFC exportieren … mit {count} angewendeten Änderungen',
   },
+  'exportChangesButton.warningsTitle': 'Mit Warnungen exportiert',
+  'exportChangesButton.warningsDescription': {
+    one: 'Der Export wurde gespeichert, hat aber etwas geändert oder weggelassen. Es gibt {countDisplay} Warnung:',
+    other: 'Der Export wurde gespeichert, hat aber etwas geändert oder weggelassen. Es gibt {countDisplay} Warnungen:',
+  },
   'searchableSelect.defaultPlaceholder': 'Auswählen …',
   'searchableSelect.searchPlaceholder': 'Suchen …',
   'searchableSelect.filterOptionsLabel': 'Optionen filtern',

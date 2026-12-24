@@ -344,6 +344,12 @@ export const pack25Fr = {
     many: 'Exporter l’IFC modifié… avec {count} de modifications appliquées',
     other: 'Exporter l’IFC modifié… avec {count} modifications appliquées',
   },
+  'exportChangesButton.warningsTitle': 'Exporté avec des avertissements',
+  'exportChangesButton.warningsDescription': {
+    one: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissement :',
+    many: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
+    other: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
+  },
   // ---- SearchableSelect.tsx
   'searchableSelect.defaultPlaceholder': 'Sélectionner…',
   'searchableSelect.searchPlaceholder': 'Rechercher…',

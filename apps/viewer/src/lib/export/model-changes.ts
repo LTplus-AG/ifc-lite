@@ -237,6 +237,8 @@ export interface ChangesExportArtifact {
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
   skippedCount?: number;
+  /** The exporter's own diagnostics: what it changed or could not write (#14871). */
+  warnings?: readonly string[];
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */
@@ -283,15 +285,10 @@ export interface BuildArtifactsDeps {
 }
 
 /** A produced file (base name is deduped so `base.ext` is unique in the set). */
-export interface ArtifactFile {
+export interface ArtifactFile extends Required<ChangesExportArtifact> {
   base: string;
-  ext: 'ifc' | 'ifczip' | 'ifcx';
-  mime: string;
-  content: string | Uint8Array;
   modelId: string;
   changeCount: number;
-  /** See {@link ChangesExportArtifact.skippedCount}. */
-  skippedCount: number;
 }
 
 export interface SkippedModel {
@@ -389,6 +386,7 @@ export async function buildChangedArtifacts(
         modelId: entry.id,
         changeCount: entry.changeCount,
         skippedCount: artifact.skippedCount ?? 0,
+        warnings: artifact.warnings ?? [],
       });
     } catch (err) {
       skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError') });

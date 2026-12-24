@@ -355,23 +355,24 @@ fn a_cut_with_openings_left_sets_off_no_rebuild_14343() {
     assert!(rebuilt(&finished).is_none());
 }
 
-/// The cleanup that keeps a sliver would close this one by a split it tries
-/// only in its second round. The probe must not see that.
+/// The cleanup that keeps a sliver leaves this one closed. The steps of a cut take
+/// the sliver, and a gap of 14 micrometres is left; only that counts here.
 #[test]
 fn a_sliver_that_would_stay_is_no_reason_to_adopt_14343() {
     let refined = indexed(
-        &[
-            [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [70e-6, 0.0, 14e-6],
-            [40e-6, 0.0, -14e-6], [0.0, 0.0, 1e-6], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0],
-        ],
-        &[
-            [6, 2, 1], [0, 4, 3], [4, 1, 3], [1, 2, 3], [0, 3, 2], [0, 1, 4],
-            [0, 5, 1], [0, 7, 5], [0, 5, 8], [0, 8, 7], [5, 7, 8],
-        ],
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [70e-6, 0.0, 14e-6], [0.0, 0.0, 1e-6]],
+        &[[5, 2, 1], [0, 4, 3], [4, 1, 3], [1, 2, 3], [0, 3, 2], [0, 1, 4]],
     );
     assert!(super::super::directed_closed(&refined), "premise: closed on the grid");
-    let mut kept = refined.clone();
-    kept.clean_degenerate_watertight();
-    assert!(super::super::directed_closed(&kept), "premise: the other cleanup closes it");
+    let cleaned = |clean: fn(&mut Mesh)| {
+        let mut mesh = refined.clone();
+        clean(&mut mesh);
+        mesh
+    };
+    let kept = cleaned(Mesh::clean_degenerate_watertight);
+    assert!(super::super::directed_closed(&kept), "premise: the other cleanup leaves it closed");
+    let by_index = cleaned(Mesh::clean_degenerate);
+    assert!(!super::super::directed_closed(&by_index), "premise: without the sliver it is not");
+    assert!(closed_enough_to_emit(&by_index), "premise: so the cleanup with splits decides");
     assert!(!can_adopt_refinement(ConsolidationBoundary::Established, &refined));
 }

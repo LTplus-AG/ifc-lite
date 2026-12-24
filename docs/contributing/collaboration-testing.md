@@ -221,8 +221,9 @@ What to look for in the doc (DevTools, `session.doc`): the `models` map holds
 The recipient's own store keys entities by that room path too (the inspector
 shows `/m1/<GlobalId>` as the GlobalId); only the exported file is un-homed.
 
-Known limit: an IFCX seed re-homes `children` / `inherits` references under
-the slot, but not path-valued *attributes* of a custom schema — the runtime
+Known limit: an IFCX seed re-homes `children` / `inherits` references, the image
+of a texture, space boundaries and system memberships under the slot, but not
+path-valued *attributes* of a custom schema — the runtime
 cannot tell a path-typed attribute from a string. Such an attribute keeps the
 file's unqualified path and dangles on a recipient. STEP seeds are unaffected.
 

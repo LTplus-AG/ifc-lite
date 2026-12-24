@@ -123,6 +123,7 @@ function translateFlatMeshesForEntity(scene: SceneEntityLayer, bridge: SceneEnti
   scene.bumpPickGeometryRevision();
   reuploadTexturedMeshes(scene, expressId, meshDataList);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   // The per-entity selection-highlight meshes in `this.meshes` are frozen
   // position copies made at selection time and are otherwise only cleared by
   // clear() — so a moved-while-selected entity (the gizmo holds the selection
@@ -142,6 +143,7 @@ export function recomputeInstancedBoundsIn(scene: SceneEntityLayer, expressId: n
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences || occurrences.length === 0) return;
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   for (const occ of occurrences) {
     const cpu = scene.instancedTemplateCpu[occ.templateIndex];
     if (!cpu) continue;
@@ -159,7 +161,10 @@ export function recomputeInstancedBoundsIn(scene: SceneEntityLayer, expressId: n
     const template = scene.instancedTemplates[occ.templateIndex];
     if (template) foldOccurrenceWorldBox(template, w);
   }
-  if (scene.instanceSuppression.has(expressId)) scene.boundingBoxes.delete(expressId);
+  if (scene.instanceSuppression.has(expressId)) {
+    scene.boundingBoxes.delete(expressId);
+    scene.flatBoundsUnfolded.delete(expressId);
+  }
 }
 
 /** Translate every GPU-instanced occurrence of `expressId` by `delta` (CPU record + GPU buffer + bounds, #1289). */
@@ -271,6 +276,8 @@ export function rotateMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEn
   scene.bumpPickGeometryRevision();
   reuploadTexturedMeshes(scene, expressId, meshDataList);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
+  if (scene.instancedEntityMap.has(expressId) && !scene.instanceSuppression.has(expressId)) recomputeInstancedBoundsIn(scene, expressId);
   // Selection-highlight meshes are frozen copies — evict so the highlight
   // re-extracts from the rotated geometry next frame (same as translate).
   scene.evictHighlightMeshes(expressId);

@@ -15,10 +15,12 @@
  * in the units of a STEP file is written in SI units: 3000 mm become 3 m.
  */
 
-import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
-import { extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
+import { QuantityType, type Quantity } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
+import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
 
 /** A quantity that is missing in the exported file. */
 export interface Ifc5LeftOutQuantity {
@@ -29,46 +31,32 @@ export interface Ifc5LeftOutQuantity {
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
    * `name-taken`: another value of the same element is written under the same key.
-   * `unknown-unit`: the file declares a unit for it that cannot be read.
+   * `unknown-unit`: the unit declared for it cannot be read, or an edit of the project's units left its size open.
    * `not-writable`: the value is no number or too large in SI units, or its name cannot be a part of a key.
+   * `grouped`: an `IfcPhysicalComplexQuantity`, which groups other quantities. IFCX has no form for it.
+   * `unreadable`: the record of the quantity or of its set was edited to something that cannot be read.
    */
-  reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable';
+  reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable' | 'grouped' | 'unreadable';
 }
 
-const SI_UNITS: Partial<Record<QuantityType, { symbol: string; measure: string; unitType: string }>> = {
-  [QuantityType.Length]: { symbol: 'm', measure: 'IfcLengthMeasure', unitType: 'LENGTHUNIT' },
-  [QuantityType.Area]: { symbol: 'm²', measure: 'IfcAreaMeasure', unitType: 'AREAUNIT' },
-  [QuantityType.Volume]: { symbol: 'm³', measure: 'IfcVolumeMeasure', unitType: 'VOLUMEUNIT' },
-  [QuantityType.Weight]: { symbol: 'kg', measure: 'IfcMassMeasure', unitType: 'MASSUNIT' },
-  [QuantityType.Time]: { symbol: 's', measure: 'IfcTimeMeasure', unitType: 'TIMEUNIT' },
-};
 /** What the official names of quantities stand for. A reader knows only the name and takes the type and the unit from it. */
 const OFFICIAL_TYPES = new Map<string, QuantityType>([
   ...['Height', 'Width', 'Length', 'Depth'].map((name) => [name, QuantityType.Length] as const),
   ...['NetArea', 'NetSideArea', 'CrossSectionArea'].map((name) => [name, QuantityType.Area] as const),
   ...['Volume', 'NetVolume'].map((name) => [name, QuantityType.Volume] as const),
 ]);
-const LENGTH_POWER: Partial<Record<QuantityType, number>> = { [QuantityType.Length]: 1, [QuantityType.Area]: 2, [QuantityType.Volume]: 3 };
-
-/** Read an entity's quantity sets with the edits applied, also where the parser deferred them. */
-function readQuantitySets(store: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly QuantitySet[] {
-  const base = (id: number): QuantitySet[] => {
-    const eager = store.quantities?.getForEntity(id) ?? [];
-    return eager.length > 0 || !store.onDemandQuantityMap?.has(id) ? eager : extractQuantitiesOnDemand(store, id);
-  };
-  // Older integrations can supply property-only view shims.
-  return typeof view?.getQuantitiesForEntity === 'function' ? view.getQuantitiesForEntity(entityId, base) : base(entityId);
-}
 
 /** Writes the quantities of one export and notes those it leaves out. */
 export class Ifc5QuantityWriter {
   readonly leftOut: Ifc5LeftOutQuantity[] = [];
-  private readonly units: ReturnType<typeof extractProjectUnits> | null;
-  private readonly fromIfcx: boolean;
+  private readonly reader: Ifc5QuantityReader;
+  private readonly units: Ifc5QuantityUnits | null;
+  /** `entity:set` of the file's sets that the session measured again after an edit of the shape. */
+  private remeasured: ReadonlySet<string> | undefined;
 
-  constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
-    this.fromIfcx = store.schemaVersion === 'IFC5';
-    this.units = !this.fromIfcx && store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
+  constructor(store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
+    this.reader = new Ifc5QuantityReader(store, view);
+    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view);
   }
 
   /** The value in SI units with the symbol of its unit; `null` where the unit cannot be read. */
@@ -76,31 +64,41 @@ export class Ifc5QuantityWriter {
     const { type, value, unit, explicitUnit } = quantity;
     // A unit an edit names, or one an IFCX file states: the value belongs to it.
     if (unit !== undefined && unit !== explicitUnit) return { value, unit };
-    if (this.fromIfcx) return { value };
     const si = SI_UNITS[type];
-    if (!si) return { value };
-    let scale = quantity.explicitUnitSiScale ?? (this.store.lengthUnitScale ?? 1) ** (LENGTH_POWER[type] ?? 0);
-    if (this.units) {
-      if (quantity.explicitUnitSiScale === undefined) {
-        if (this.units.unitForMeasure(si.measure) === null) return null;
-        // Without a unit of its own, an area or a volume is in powers of the length unit, which may be the unreadable one.
-        const fromLength = LENGTH_POWER[type] !== undefined && !this.units.resolvedForUnitType(si.unitType);
-        if (fromLength && this.units.unitForMeasure('IfcLengthMeasure') === null) return null;
-      }
-      scale = quantitySiScale(quantity, this.units);
-    }
-    if (quantity.explicitUnitUnresolved || !Number.isFinite(scale)) return null;
+    if (!this.units || !si) return { value };
+    const scale = this.units.scaleOf(quantity);
+    if (scale === null) return null;
     // 2.7 rather than the 2.7000000000000002 that a factor of 0.001 leaves.
     return { value: scale === 1 ? value : Number((value * scale).toPrecision(15)), unit: si.symbol };
   }
 
+  /**
+   * The sets the session measures from the shape of an element. Their areas and volumes are in the units of the
+   * file, so after an edit of those units their size is open; a length is as the shape has it and stays right.
+   */
+  private measuredSets(entityId: number): (setName: string) => boolean {
+    const { view } = this;
+    if (!view || !this.units?.edited || !view.hasQuantityBase?.()) return () => false;
+    if (view.getNewEntity(view.resolveBaseEntityId(entityId))) {
+      const typed = new Set(view.getQuantitiesForEntity(entityId, () => []).map(({ name }) => name));
+      return (setName) => !typed.has(setName);
+    }
+    const remeasured = this.remeasured ??= new Set([...view.getQuantityBaseRevisions?.() ?? []].map((set) => `${set.entityId}:${set.setName}`));
+    return (setName) => remeasured.has(`${entityId}:${setName}`);
+  }
+
   write(attributes: Record<string, unknown>, entityId: number): void {
-    for (const { name: setName, quantities } of readQuantitySets(this.store, this.view, entityId)) {
+    const { sets, missing } = this.reader.read(entityId);
+    const isMeasured = this.measuredSets(entityId);
+    for (const { name: setName, quantities } of sets) {
       for (const quantity of quantities) {
-        const reason = this.writeOne(attributes, setName, quantity);
+        const isOpen = (quantity.type === QuantityType.Area || quantity.type === QuantityType.Volume)
+          && quantity.explicitUnit === undefined && quantity.unit === undefined && isMeasured(setName);
+        const reason = isOpen ? 'unknown-unit' : this.writeOne(attributes, setName, quantity);
         if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
       }
     }
+    for (const quantity of missing) this.leftOut.push({ entityId, ...quantity });
   }
 
   private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity): Ifc5LeftOutQuantity['reason'] | null {

@@ -31,6 +31,8 @@ const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
   'name-taken': 'another value has the same name',
   'unknown-unit': 'its unit cannot be read',
   'not-writable': 'its name or value cannot be written',
+  grouped: 'it groups other quantities, and IFCX has no form for that',
+  unreadable: 'its record cannot be read',
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */

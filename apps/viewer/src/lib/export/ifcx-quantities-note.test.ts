@@ -25,7 +25,7 @@ describe('quantities an IFCX file lacks (#14955)', () => {
     setLocale('en');
     assert.deepEqual(quantityNotes(rows), [
       '2 quantities left out because IFC5 has no official names for them (GrossVolume). Turn off “Only Known IFC5 Properties” to include them',
-      '1 quantity could not be written (Length)',
+      '1 quantity could not be written (Length): the unit is not known',
     ]);
     for (const locale of ['de', 'fr', 'it', 'ru'] as const) {
       const { default: notices, ...named } = await import(`@/i18n/locales/${locale}/notices`) as { default?: Catalogue } & Record<string, Catalogue>;
@@ -37,9 +37,31 @@ describe('quantities an IFCX file lacks (#14955)', () => {
     }
   });
 
+  it('gives the reason of each quantity, one sentence for each reason (#15039)', async () => {
+    const reasons = ['not-writable', 'unreadable', 'grouped', 'name-taken', 'unknown-unit'] as const;
+    const rows = reasons.map((reason, i) => left(`Q${i}`, reason));
+    setLocale('en');
+    assert.deepEqual(quantityNotes(rows), [
+      '1 quantity could not be written (Q4): the unit is not known',
+      '1 quantity could not be written (Q3): another value has the same name',
+      '1 quantity could not be written (Q2): this is a group of quantities, which IFCX has no form for',
+      '1 quantity could not be written (Q1): the record in the model cannot be read',
+      '1 quantity could not be written (Q0): IFCX cannot store the name or the value',
+    ]);
+    const english = new Set(quantityNotes(rows).map((note) => note.split('): ')[1]));
+    for (const locale of ['de', 'fr', 'it', 'ru'] as const) {
+      const { default: notices, ...named } = await import(`@/i18n/locales/${locale}/notices`) as { default?: Catalogue } & Record<string, Catalogue>;
+      registerLocale(locale, notices ?? Object.values(named)[0]);
+      setLocale(locale);
+      const own = quantityNotes(rows).map((note) => note.split('): ')[1]);
+      assert.equal(new Set(own).size, 5, locale);
+      assert.ok(own.every((reason) => reason && !english.has(reason)), locale);
+    }
+  });
+
   it('names at most five', async () => {
     setLocale('en');
-    assert.deepEqual(quantityNotes('ABCDEFG'.split('').map((name) => left(name, 'name-taken'))), ['7 quantities could not be written (A, B, C, D, E, …)']);
+    assert.deepEqual(quantityNotes('ABCDEFG'.split('').map((name) => left(name, 'name-taken'))), ['7 quantities could not be written (A, B, C, D, E, …): another value has the same name']);
   });
 
   it('is part of the notes of the export dialog and of "Export modified IFC", from what the exporter left out', async () => {

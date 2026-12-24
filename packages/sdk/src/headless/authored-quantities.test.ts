@@ -53,4 +53,22 @@ describe('headless authored base quantities (#9296)', () => {
       } finally { session.close(); }
     });
   }
+
+  it('reads the edited record of a quantity, not the value of the file (#15039)', async () => {
+    const creator = new IfcCreator({ Schema: 'IFC4' });
+    const storey = creator.addIfcBuildingStorey({ Name: 'Ground', Elevation: 0 });
+    const wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [5, 0, 0], Height: 3, Thickness: 0.2 });
+    creator.addIfcElementQuantity(wall, { Name: 'Mine', Quantities: [{ Name: 'Span', Value: 5, Kind: 'IfcQuantityLength' }] });
+    const { content } = creator.toIfc();
+    const record = Number(/#(\d+)=IFCQUANTITYLENGTH\('Span'/.exec(content)![1]);
+    const session = await openModel(new TextEncoder().encode(content), { disableWorkerScan: true });
+    try {
+      const { bim } = session;
+      const modelId = bim.model.activeId()!;
+      const span = () => bim.quantities({ modelId, expressId: wall }).find(set => set.name === 'Mine')?.quantities[0].value;
+      expect(span()).toBe(5);
+      bim.store.setPositionalAttribute({ modelId, expressId: record }, 3, 7);
+      expect(span()).toBe(7);
+    } finally { session.close(); }
+  });
 });

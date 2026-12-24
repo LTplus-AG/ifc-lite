@@ -308,6 +308,11 @@ export const miscPanelsBEn = {
     one: 'Export modified IFC… with {count} change applied',
     other: 'Export modified IFC… with {count} changes applied',
   },
+  'exportChangesButton.warningsTitle': 'Exported with warnings',
+  'exportChangesButton.warningsDescription': {
+    one: 'The export was saved, but it changed or left out something. It gave {countDisplay} warning:',
+    other: 'The export was saved, but it changed or left out something. It gave {countDisplay} warnings:',
+  },
 
   // ---- SearchableSelect.tsx ---------------------------------------------------
   'searchableSelect.defaultPlaceholder': 'Select...',

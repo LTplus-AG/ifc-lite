@@ -1823,9 +1823,15 @@ export const operationContracts: readonly OperationContract[] = [
     }, ["materials","classificationSystems","classifications","predefinedTypes","propertyValues"]), {"needs":"model"}],
   ]),
   ...group("model-exports", "modelExportOperations", [
-    ["exports.changedModels", "changes", "Produce full native IFC/IFCX files with pending edits for every changed model, using the same exporter and ZIP bundler as Export modified IFC. Retains schedule attribution, portable appearance resources, native skips and format-loss diagnostics. Returns one connection-owned file or ZIP; no browser download or remote publication. Model/federation changes during production refuse the result.", ["artifact"], s1(), obj({
+    ["exports.changedModels", "changes", "Produce full native IFC/IFCX files with pending edits for every changed model, using the same exporter and ZIP bundler as Export modified IFC. Retains schedule attribution, portable appearance resources, native skips, format-loss diagnostics and the export warnings per file. Returns one connection-owned file or ZIP; no browser download or remote publication. Model/federation changes during production refuse the result.", ["artifact"], s1(), obj({
       artifact: s100(),
-      files: arr(obj({ filename: str(), model_id: str(), changes: int(), skipped_psets: int() })),
+      files: arr(obj({
+        filename: str(),
+        model_id: str(),
+        changes: int(),
+        skipped_psets: int(),
+        warnings: s21()
+      })),
       skipped: arr(obj({ name: str(), reason: str() })),
       schedule_spliced: bool()
     }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],

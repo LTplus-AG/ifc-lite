@@ -72,7 +72,7 @@ function nextAfterProperties(next: number, groupSizes: readonly number[], maxId 
   return size - 1 <= maxId - next ? next + size : undefined;
 }
 
-/** Allocate in source iteration order as the default full STEP export does. */
+/** Allocate in the order the default full STEP export writes the candidates in: that of the file (#14624). */
 export function previewTypedPropertyNames(
   records: SourceRecords,
   index: CompleteEntityIndex,
@@ -82,9 +82,11 @@ export function previewTypedPropertyNames(
   const retained = new Map<number, ReadonlySet<string>>();
   if (!byId.size) return retained;
   let next = getMaxExpressId(index) + 1;
-  for (const [id] of index) {
-    const candidate = byId.get(id);
-    if (!candidate) continue;
+  const placed = [...byId].flatMap(([id, candidate]) => {
+    const offset = records.offset(id);
+    return offset === undefined ? [] : [{ id, candidate, offset }];
+  });
+  for (const { id, candidate } of placed.sort((a, b) => a.offset - b.offset)) {
     const slots = records.slots(id);
     const row = rowFor(candidate.type);
     if (!slots || !row || slots.length !== row[1]) continue;

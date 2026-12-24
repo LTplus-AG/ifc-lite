@@ -4561,11 +4561,11 @@ ${quantities('#22')}`);
 #23=IFCQUANTITYVOLUME('NetVolume',$,#4,12.,$);
 #24=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);
 #25=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);`);
-        // Cache hydration rebuilds the map in byType order, opposite the edges here.
-        store.onDemandQuantityMap?.set(10, [20, 21]);
-        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(8);
+        // #21 is linked first in the file, so it comes first with the map and without it (#14624).
+        expect(store.onDemandQuantityMap?.get(10)).toEqual([21, 20]);
+        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(12);
         const restored = { ...store, onDemandQuantityMap: undefined };
-        expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(8);
+        expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(12);
     });
 
     it('W5 resolves deferred occurrence sets without an on-demand map', async () => {

@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import { describe, it, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -17,6 +17,7 @@ import { downloadedNames, clearDownloads } from '@/test/download-capture';
 import { advance, waitFor } from '@/test/render';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ExportChangesButton } from './ExportChangesButton.js';
+import * as layoutHosts from './ViewerLayoutLazyHosts.js';
 import { FIXTURE_WALL_A, parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
 
 function makeModel(): FederatedModel {
@@ -405,5 +406,79 @@ describe('ExportChangesButton — result indicator belongs to the latest export 
       for (const m of toasts) m.mock.restore();
       analytics.mock.restore();
     }
+  });
+});
+
+describe('ExportChangesButton — warnings of the export (#14871)', () => {
+  beforeEach(() => { clearDownloads(); unmountAll(); });
+
+  /** What the layout mounts beside every panel. */
+  function renderLayoutHost(): void {
+    const { ExportChangesWarningsHost: Host } = layoutHosts as { ExportChangesWarningsHost?: ComponentType };
+    if (!Host) return; // the list is then missing, and the test says so
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<TooltipProvider><Host /></TooltipProvider>));
+    mounted.push({ root, container });
+  }
+
+  /** The fixture has no geometric context, so a map conversion entered for it cannot be written. */
+  async function exportAll(models: readonly { id: string; georef: boolean }[], closePanel = false) {
+    const ifcDataStore = await parseFixtureModel();
+    const calls: string[] = [];
+    const toasts = (['error', 'success', 'info'] as const).map((kind) => mock.method(toast, kind, () => { calls.push(kind); }));
+    const analytics = mock.method(posthog, 'capture', () => {});
+    const views = models.map(({ id }) => {
+      const view = new MutablePropertyView(null, id);
+      view.setAttribute(FIXTURE_WALL_A, 'Name', 'Reviewed edit');
+      return [id, view] as const;
+    });
+    useViewerStore.setState({
+      models: new Map(models.map(({ id }, i) => [id, { ...makeModel(), id, name: `${id}.ifc`, idOffset: i * 1000, ifcDataStore }])),
+      mutationViews: new Map(views), mutationVersion: 1,
+      georefMutations: new Map(models.filter(({ georef }) => georef)
+        .map(({ id }) => [id, { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 500 } }])),
+    });
+    try {
+      const container = renderButton();
+      await act(async () => { findToolbarButton(container).click(); });
+      act(() => { findDialogExportButton().click(); });
+      assert.deepEqual(calls, [], 'setup: the export is still running');
+      if (closePanel) unmountAll();
+      renderLayoutHost();
+      await waitFor(() => downloadedNames().length > 0 && calls.length > 0, 'the export did not finish');
+      if (calls[0] === 'info') await waitFor(() => document.body.querySelector('[role="dialog"] section') !== null, 'no list of warnings');
+      return calls;
+    } finally {
+      for (const m of [...toasts, analytics]) m.mock.restore();
+      useViewerStore.setState({ georefMutations: new Map() });
+    }
+  }
+
+  it('lists what the export could not write, and does not call it a success', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: true }]), ['info']);
+    assert.match(dialogText(), /IfcMapConversion/);
+    assert.match(dialogText(), /house\S*\.ifc/);
+  });
+
+  it('lists them also when the panel with the button was closed before the export finished', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: true }], true), ['info']);
+    assert.match(dialogText(), /IfcMapConversion/);
+    act(() => { [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Close')!.click(); });
+    assert.equal(document.body.querySelector('[role="dialog"]'), null, 'closed');
+  });
+
+  it('names the file each warning belongs to when several were exported', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: true }, { id: 'annex', georef: false }, { id: 'garage', georef: true }]), ['info']);
+    const sections = [...document.body.querySelectorAll('[role="dialog"] section')].map((section) => section.getAttribute('aria-label') ?? '');
+    assert.equal(sections.length, 2);
+    assert.match(sections[0], /house/);
+    assert.match(sections[1], /garage/);
+  });
+
+  it('is a plain success, with no list, when there is nothing to warn about', async () => {
+    assert.deepEqual(await exportAll([{ id: 'house', georef: false }]), ['success']);
+    assert.equal(document.body.querySelector('[role="dialog"]'), null);
   });
 });

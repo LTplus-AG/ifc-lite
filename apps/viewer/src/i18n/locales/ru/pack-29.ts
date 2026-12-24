@@ -343,6 +343,13 @@ export const pack29Ru = {
     many: "Экспортировать изменённый IFC… с {count} применёнными изменениями",
     other: "Экспортировать изменённый IFC… (применено изменений {count})",
   },
+  "exportChangesButton.warningsTitle": "Экспортировано с предупреждениями",
+  "exportChangesButton.warningsDescription": {
+    one: "Файл сохранён, но при экспорте часть данных изменена или пропущена. {countDisplay} предупреждение:",
+    few: "Файл сохранён, но при экспорте часть данных изменена или пропущена. {countDisplay} предупреждения:",
+    many: "Файл сохранён, но при экспорте часть данных изменена или пропущена. {countDisplay} предупреждений:",
+    other: "Файл сохранён, но при экспорте часть данных изменена или пропущена. {countDisplay} предупреждения:",
+  },
   "searchableSelect.defaultPlaceholder": "Выбрать...",
   "searchableSelect.searchPlaceholder": "Поиск...",
   "searchableSelect.filterOptionsLabel": "Фильтровать варианты",

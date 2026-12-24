@@ -95,9 +95,12 @@ fn a_tie_that_a_stronger_link_settles_is_not_counted_14634() {
     let ties = "#20=IFCRELAGGREGATES('a3',$,$,$,#3,(#10));\n#21=IFCRELAGGREGATES('a4',$,$,$,#4,(#10));\n";
     let tied = map(&file(MM, ties)).expect("the units differ");
     assert_eq!((scale(&tied, 10), tied.in_several_projects()), (None, 1), "premise: the tie alone counts");
-    let settled = map(&file(MM, &format!("{ties}#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('c',$,$,$,(#10),#4);")))
-        .expect("the units differ");
-    assert_eq!((scale(&settled, 10), settled.in_several_projects()), (Some(0.001), 0));
+    // Settled for either project: the later tie, to site #4, leads to the other one once.
+    for (site, drawn_at) in [(4, Some(0.001)), (3, None)] {
+        let place = format!("{ties}#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('c',$,$,$,(#10),#{site});");
+        let settled = map(&file(MM, &place)).expect("the units differ");
+        assert_eq!((scale(&settled, 10), settled.in_several_projects()), (drawn_at, 0), "in site #{site}");
+    }
 }
 
 /// A reader that holds only the projects gets the answer of the whole map, and

@@ -20,7 +20,7 @@ use crate::{Mesh, Point3};
 /// the precision-critical case this path is FOR), since it builds its own frame
 /// from the parametrics. Any miss falls through unchanged.
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Option<Cut> {
-    if !crate::rect_fast::param_enabled() {
+    if !crate::rect_fast::param_enabled() || ctx.param.as_ref().is_some_and(|param| param.drops_a_turn()) {
         return None;
     }
     let mesh = execution.try_param_rect_cut(host, ctx)?;

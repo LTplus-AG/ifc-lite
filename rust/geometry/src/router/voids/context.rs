@@ -7,7 +7,9 @@
 //! host-opening control; every void-cut stage only reads it.
 
 use super::malformed_opening_repair::{opening_obb_if_malformed, OpeningBox};
+use super::geom::signed_permutation_map;
 use super::{bool2d_path, CutterKind};
+use crate::kernel::mesh_bridge::SNAP_GRID;
 #[allow(unused_imports)] // rustdoc link target
 use crate::program::openings::execute::Execution;
 use crate::Point3;
@@ -127,4 +129,35 @@ pub struct RectParam {
 pub(crate) struct ParamRectCut {
     pub(crate) host: RectParam,
     pub(crate) openings: Vec<RectParam>,
+}
+
+impl ParamRectCut {
+    /// Whether cutting along the host's axes moves a corner of an opening by
+    /// more than the kernel's grid. The capture lets a box through whose axes
+    /// are up to 0.057° off, and the cut drops that turn (#14855).
+    pub(crate) fn drops_a_turn(&self) -> bool {
+        let rt = self.host.r.transpose();
+        self.openings.iter().any(|op| {
+            let turn = rt * op.r;
+            let Some(map) = signed_permutation_map(&turn, 1.0e-3) else { return false };
+            map.iter().enumerate().any(|(i, &(axis, sign))| {
+                let lost = |j: usize| if j == axis { turn[(i, j)] - sign } else { turn[(i, j)] };
+                (0..3).map(|j| lost(j).abs() * op.half[j]).sum::<f64>() > SNAP_GRID
+            })
+        })
+    }
+
+    /// The same boxes without that turn.
+    pub(crate) fn straightened(&self) -> Self {
+        let rt = self.host.r.transpose();
+        let mut straight = self.clone();
+        for op in &mut straight.openings {
+            if let Some(map) = signed_permutation_map(&(rt * op.r), 1.0e-3) {
+                let mut axes = Matrix3::zeros();
+                map.iter().enumerate().for_each(|(i, &(axis, sign))| axes[(i, axis)] = sign);
+                op.r = self.host.r * axes;
+            }
+        }
+        straight
+    }
 }

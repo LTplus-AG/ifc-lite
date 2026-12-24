@@ -70,7 +70,7 @@ impl Execution {
                 if let HostStage::Prism = stage {
                     let authored = ctx;
                     ctx = settled
-                        .get_or_init(|| flat_contact::as_bounds(&mesh, authored))
+                        .get_or_init(|| flat_contact::settled(&mesh, authored))
                         .as_ref()
                         .unwrap_or(authored);
                 }

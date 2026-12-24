@@ -39,6 +39,22 @@ fn one_hit_anywhere_is_found_from_anywhere() {
     }
 }
 
+/// The search for the quote alone starts behind the first other mark, or
+/// behind [`NEAR_BLOCKS`]: a quote on either side of both, and none at all.
+#[test]
+fn a_quote_behind_many_other_marks_is_the_first_one() {
+    for len in [1, 63, 64, 65, 300] {
+        for fill in *b"1;=/" {
+            let mut bytes = vec![fill; len];
+            assert_every_offset(&bytes);
+            for place in [0, 1, len / 2, len - 1] {
+                bytes[place.min(len - 1)] = b'\'';
+                assert_every_offset(&bytes);
+            }
+        }
+    }
+}
+
 /// Past [`NEAR_BLOCKS`] the search changes hands, and it works in runs of
 /// [`FAR_BYTES`]: a hit on either side of both edges, `/` before and after it.
 #[test]

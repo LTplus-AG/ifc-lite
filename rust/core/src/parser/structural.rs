@@ -19,8 +19,8 @@ use super::byte_lane::{Lane, LANE};
 
 const BLOCK: usize = 64;
 
-/// Blocks without a hit before [`StructuralWindow::next`] hands over to
-/// [`far`]. Long point lists are plain for kilobytes, and there `memchr`,
+/// Blocks without a hit before a question is handed over to a library search:
+/// [`far`], or `memchr` for the quote alone. Long point lists are plain for kilobytes, and there `memchr`,
 /// which picks the widest vectors the CPU has, is faster than 16-byte lanes.
 const NEAR_BLOCKS: usize = 2;
 
@@ -42,46 +42,54 @@ impl StructuralWindow {
     /// The first `'`, `;`, `=` or `/` at or after `from`.
     #[inline(always)]
     pub(super) fn next(&mut self, bytes: &[u8], from: usize) -> Option<usize> {
+        self.near(bytes, from).map_or_else(|further| far(bytes, further), Some)
+    }
+
+    /// The first `'` at or after `from`: the only byte that matters inside a
+    /// string, where the other three are text. Most strings are short and have
+    /// none of the three; after the first one, or a long plain run, the search
+    /// is for the quote alone, so a text full of them costs no stop at each.
+    #[inline(always)]
+    pub(super) fn next_quote(&mut self, bytes: &[u8], from: usize) -> Option<usize> {
+        let further = match self.near(bytes, from) {
+            Ok(hit) if bytes[hit] == b'\'' => return Some(hit),
+            Ok(hit) => hit + 1,
+            Err(further) => further,
+        };
+        Some(further + memchr::memchr(b'\'', bytes.get(further..)?)?)
+    }
+
+    /// The first hit in the block of `from` or the few after it, else where
+    /// the search has to go on.
+    #[inline(always)]
+    fn near(&mut self, bytes: &[u8], from: usize) -> Result<usize, usize> {
         let block = from & !(BLOCK - 1);
         if block != self.block {
             if from >= bytes.len() {
-                return None;
+                return Err(from);
             }
             self.load(bytes, block);
         }
         let hits = self.hits & (u64::MAX << (from % BLOCK));
         if hits != 0 {
-            return Some(block + hits.trailing_zeros() as usize);
+            return Ok(block + hits.trailing_zeros() as usize);
         }
-        self.next_block(bytes, block + BLOCK)
-    }
-
-    /// The first `'` at or after `from`: the only byte that matters inside a
-    /// string, where the other three are text.
-    #[inline(always)]
-    pub(super) fn next_quote(&mut self, bytes: &[u8], mut from: usize) -> Option<usize> {
-        loop {
-            let hit = self.next(bytes, from)?;
-            if bytes[hit] == b'\'' {
-                return Some(hit);
-            }
-            from = hit + 1;
-        }
+        self.next_blocks(bytes, block + BLOCK)
     }
 
     #[inline]
-    fn next_block(&mut self, bytes: &[u8], mut block: usize) -> Option<usize> {
+    fn next_blocks(&mut self, bytes: &[u8], mut block: usize) -> Result<usize, usize> {
         for _ in 0..NEAR_BLOCKS {
             if block >= bytes.len() {
-                return None;
+                break;
             }
             self.load(bytes, block);
             if self.hits != 0 {
-                return Some(block + self.hits.trailing_zeros() as usize);
+                return Ok(block + self.hits.trailing_zeros() as usize);
             }
             block += BLOCK;
         }
-        far(bytes, block)
+        Err(block)
     }
 
     #[inline(always)]

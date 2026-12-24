@@ -6,6 +6,10 @@
 
 use crate::parser::{lexical, structural::plain_text_end};
 
+/// Blanks between two records that are read one by one. A longer gap is left to
+/// the search, which passes it many bytes at a time.
+const NEAR_BLANKS: usize = 4;
+
 impl<'a> super::EntityScanner<'a> {
     /// Locate the next `#<digits><trivia>=<keyword>` declaration start,
     /// jumping past `/* ... */` comments and non-declaration `#` tokens.
@@ -17,7 +21,8 @@ impl<'a> super::EntityScanner<'a> {
             // Between two records there is almost always a line break and
             // nothing else, so the next '#' is read, not searched for.
             let mut candidate = self.position;
-            while candidate < len && lexical::is_step_space(bytes[candidate]) {
+            let near = len.min(candidate + NEAR_BLANKS);
+            while candidate < near && lexical::is_step_space(bytes[candidate]) {
                 candidate += 1;
             }
             // Step (1): jump past any `/* … */` comment that starts at or

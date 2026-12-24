@@ -10,12 +10,12 @@
  */
 
 import { BufferReader, readInstancedShards, SectionType, type openGeometryChunksV13 } from '@ifc-lite/cache';
-import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
+import { decodeSceneSnapshot, OPAQUE_ALPHA_CUTOFF, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
 import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
-import { noteInstancedShardModel } from '../store/instancedShardModels.js';
+import { noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, noteStoredOccurrences, unattestInstancedShards } from '../store/instancedShardQueue.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
@@ -129,14 +129,18 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, tr
 export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly DecodedInstancedShard[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  for (const shard of shards) {
+  // The whole set is known, so the scene can pick its instancing path before the first upload.
+  const occurrences = shards.map(({ instances }) => instances.reduce((n, { color }) => n + (color[3] >= OPAQUE_ALPHA_CUTOFF ? 1 : 0), 0));
+  let upcoming = occurrences.reduce((sum, n) => sum + n, 0);
+  shards.forEach((shard, i) => {
+    upcoming -= occurrences[i];
     try {
-      scene.addInstancedShard(device, shard, 0);
+      scene.addInstancedShard(device, shard, 0, upcoming);
     } catch (err) {
       all = false;
       console.warn('[useIfcCache] snapshot shard upload failed (device lost?), skipping:', err);
     }
-  }
+  });
   // Partly drawn (or not at all): the scene's set is no longer any backing's, even before commit.
   if (!all) unattestInstancedShards(modelId);
   return all;
@@ -159,8 +163,10 @@ export function commitOpfsSceneSnapshot(
   let shardsUploaded = false;
   let committed = false;
   try {
-    shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
-    if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
+    // Separate spans: on instanced-heavy reopens this window sat untraced between adoption and the first frame.
+    shardsUploaded = trace.span('scene.shardUpload', () => uploadSnapshotShards(scene, device, modelId, decodedShards),
+      { shards: decodedShards.length });
+    if (shardsUploaded) committed = trace.span('scene.commitDirect', () => scene.commitDirectSnapshot?.(adoption, 0) === true);
     if (committed) {
       try {
         noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
@@ -176,6 +182,7 @@ export function commitOpfsSceneSnapshot(
     if (!committed) {
       if (decodedShards.length) {
         scene.removeInstancedTemplatesForModel(0);
+        noteInstancedShardsWithdrawn(modelId);
         if (shardsUploaded) unattestInstancedShards(modelId);
       }
       scene.abandonSceneSnapshot(adoption);

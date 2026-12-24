@@ -6,8 +6,7 @@
  * `loadFile` for a local file once it is admitted: unbounded streaming, the
  * OPFS fast reopen, preflight and Gaussian admission, LandXML, the source read
  * and identity, and the per-format branches. A STEP/IFC source continues in
- * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget);
- * behaviour is unchanged.
+ * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget).
  */
 
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
@@ -164,7 +163,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
-      if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
+      if (opfsOutcome === 'served') { initializeModel(); return; } // already initialized: this releases the adds that waited for its ids
+      if (opfsOutcome === 'stale') { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
     } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
     if (opfsBeginThrew) throw opfsBeginErr;
   }

@@ -36,8 +36,9 @@ note "HEAD $(git rev-parse HEAD)"
 if [ $MODE = cmd ] && [ -f "$HERE/jobs/$NAME.patch" ]; then
   git apply --index --whitespace=nowarn "$HERE/jobs/$NAME.patch" || { note "STOP: patch does not apply"; exit 1; }; note "with patch"
 fi
-if [ $MODE = checks ]; then
-  M=$4; git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q origin "$M"
+# MERGE=<main commit> in front of the command: also the other modes run on the merge with main (branches from before 24 December lack the context engine).
+if [ $MODE = checks ] || [ -n "${MERGE:-}" ]; then
+  M=${MERGE:-${4:-}}; git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q origin "$M"
   git -c user.name=cloud-check -c user.email=cloud-check@invalid merge -q --no-edit "$M" || { note "STOP: conflict with $M"; git status --short | grep '^U' >> "$R"; exit 1; }
   note "merged with $M: tree $(git rev-parse 'HEAD^{tree}')"
 fi

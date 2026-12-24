@@ -167,34 +167,34 @@ impl ClippingProcessor {
     /// Keep ordinary consolidation unchanged; source provenance is available
     /// only to the existing bounded remote-plane recovery (#7633).
     pub(crate) fn consolidate_prism_cut(mesh: Mesh, host: &Mesh) -> ConsolidationOutcome {
-        Self::consolidate_with_outcome(mesh, 1.0, true, true,
+        Self::consolidate_with_outcome(&mesh, 1.0, true, true,
             ConsolidationUse::ClosedOutput, true, Some(host), &mut Default::default())
     }
 
     /// IFC boolean operands receive source hygiene after scaling to metres;
     /// void outputs instead retain represented closed subgrid boundaries.
-    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
+    pub(super) fn consolidate_operand(&self, mesh: &Mesh) -> Mesh {
         Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
             ConsolidationUse::BooleanOperand, true)
     }
 
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {
-        Self::consolidate_with_outcome(mesh, length_unit_scale, preserve_supported, preserve_folds,
+        Self::consolidate_with_outcome(&mesh, length_unit_scale, preserve_supported, preserve_folds,
             ConsolidationUse::ClosedOutput, true, prism_host, &mut Default::default()).mesh
     }
 
-    fn consolidate_with_use(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
+    fn consolidate_with_use(mesh: &Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool) -> Mesh {
         Self::consolidate_with_outcome(mesh, length_unit_scale, preserve_supported, preserve_folds,
             usage, preserve_connected, None, &mut Default::default()).mesh
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn consolidate_with_outcome(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
+    fn consolidate_with_outcome(mesh: &Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool,
         prism_host: Option<&Mesh>, subs: &mut sub_results::SubResults) -> ConsolidationOutcome {
-        if mesh.indices.len() < 6 { return ConsolidationOutcome::established(mesh); }
-        let shared = subs.shared_geometry(&mesh, length_unit_scale, usage);
+        if mesh.indices.len() < 6 { return ConsolidationOutcome::established(mesh.clone()); }
+        let shared = subs.shared_geometry(mesh, length_unit_scale, usage);
         let buckets = &shared.buckets;
         let mut supported = supported_cells::find_with_policy(buckets, preserve_folds, preserve_connected);
         if !preserve_supported {
@@ -210,10 +210,10 @@ impl ClippingProcessor {
             buckets, &shared.merged_bucket_keys, &supported, length_unit_scale, usage, subs.baseline_plans(),
         );
         let Some(output) = candidates::emit(&mut planned, buckets, &supported) else {
-            return ConsolidationOutcome::established(mesh);
+            return ConsolidationOutcome::established(mesh.clone());
         };
-        if output.is_empty() { return ConsolidationOutcome::established(mesh); }
-        let output = candidates::prefer_raw_if_cleaner(&mesh, output, buckets, &supported);
+        if output.is_empty() { return ConsolidationOutcome::established(mesh.clone()); }
+        let output = candidates::prefer_raw_if_cleaner(mesh, output, buckets, &supported);
         // Fold retention may leave the fold's own boundary open, never the rest
         // of the host: where it does, the fold-free result is the better one.
         // The fold-free consolidation is the same call in both checks below, so
@@ -223,7 +223,7 @@ impl ClippingProcessor {
             && preservation::tears_beyond_folds(&output, buckets, &supported)
         {
             subs.record_baseline_plans(&planned.plans, &planned.supported_bids);
-            let ordinary = subs.run(&mesh, length_unit_scale, preserve_supported, false, usage, preserve_connected);
+            let ordinary = subs.run(mesh, length_unit_scale, preserve_supported, false, usage, preserve_connected);
             // Only a fully closed fold-free host replaces the fold output; one
             // that is merely less open gives up the fold's finite support for
             // nothing (rvt01 #26681 pins that trade).
@@ -250,7 +250,7 @@ impl ClippingProcessor {
             if !exact || !public {
                 let ordinary = fold_free.take().unwrap_or_else(|| {
                     subs.record_baseline_plans(&planned.plans, &planned.supported_bids);
-                    subs.run(&mesh, length_unit_scale, preserve_supported, false, usage, preserve_connected)
+                    subs.run(mesh, length_unit_scale, preserve_supported, false, usage, preserve_connected)
                 });
                 if ((!exact && crate::exact_topology::strict_closed_mesh(&ordinary))
                     || (!public && preservation::public_weld_closed(&ordinary)))
@@ -266,7 +266,7 @@ impl ClippingProcessor {
             // Rejecting the connected extension must retain the established
             // isolated-cell policy, not silently remove its certified cells.
             subs.record_baseline_plans(&planned.plans, &planned.supported_bids);
-            let baseline = subs.run(&mesh, length_unit_scale,
+            let baseline = subs.run(mesh, length_unit_scale,
                 supported.has_connected_patch, preserve_folds, usage, false);
             // An already closed ordinary boundary needs no source-cell rescue.
             if crate::exact_topology::strict_closed_mesh(&baseline) { return ConsolidationOutcome::established(baseline); }
@@ -296,7 +296,7 @@ impl ClippingProcessor {
             }
         }
         let mut output = recovery::retry_closed_input(
-            &mesh, output, buckets, planned, length_unit_scale, &supported, prism_host,
+            mesh, output, buckets, planned, length_unit_scale, &supported, prism_host,
         );
         // Carry the input's placement / frame metadata (`origin` local-frame
         // translation, `rtc_applied`, and the #1474 world-capture `local_bounds` /

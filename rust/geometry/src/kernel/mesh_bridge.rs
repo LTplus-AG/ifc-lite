@@ -200,6 +200,36 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     (tris_to_mesh_without_plane_tags(&tris), changed, conforming)
 }
 
+/// Like [`subtract_with_change`] with `opening = false`, and also returns the
+/// largest Euclidean vertex displacement applied by grid snapping + plane weld
+/// in caller units. Used only by the narrow metre-unit operand retry (#14671).
+pub(crate) fn subtract_operand_with_max_shift(host: &Mesh, cutter: &Mesh) -> (Mesh, bool, f64) {
+    if super::budget::tripped() { return (Mesh::new(), false, 0.0); }
+    let collect = |m: &Mesh| -> (Vec<Tri>, Vec<Tri>) {
+        let v = |i: u32| -> Option<[f64; 3]> {
+            let b = (i as usize).checked_mul(3)?;
+            let p = m.positions.get(b..b.checked_add(3)?)?;
+            let c = [p[0] as f64, p[1] as f64, p[2] as f64];
+            c.iter().all(|x| x.is_finite()).then_some(c)
+        };
+        m.indices.chunks_exact(3).filter_map(|t| {
+            let raw = [v(t[0])?, v(t[1])?, v(t[2])?];
+            let snp = raw.map(|p| [snap(p[0]), snap(p[1]), snap(p[2])]);
+            Some((raw, snp))
+        }).unzip()
+    };
+    let max_shift = |a: &[Tri], b: &[Tri]| a.iter().zip(b).flat_map(|(ta, tb)| ta.iter().zip(tb))
+        .fold(0.0_f64, |m, (p, q)| m.max(((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()));
+    let ((h_raw, h_snp), (c_raw, mut c_snp)) = (collect(host), collect(cutter));
+    let h_shift = max_shift(&h_raw, &h_snp);
+    let h = orient_outward(h_snp);
+    promote_cutter_verts_onto_host_faces(&mut c_snp, &h);
+    if super::budget::tripped() { return (Mesh::new(), false, 0.0); }
+    let shift = h_shift.max(max_shift(&c_raw, &c_snp));
+    let (tris, changed, _) = difference_all_lenient_with_conformity(&h, &[&orient_outward(c_snp)]);
+    (tris_to_mesh_without_plane_tags(&tris), changed, shift)
+}
+
 /// `host − (∪ cutters)` as a `Mesh` — the batched void-group subtract.
 ///
 /// The cutters are pairwise disjoint or abut within one snap-grid cell (the

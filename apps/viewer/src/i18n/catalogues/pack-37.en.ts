@@ -132,7 +132,7 @@ export const pack37En = {
   // --- GeometryEditCard.tsx ---
   'geometryExport.editCard.header': 'Geometry',
   'geometryExport.editCard.positionSectionLabel': 'Storey-local position in m (IFC Z-up)',
-  'geometryExport.editCard.turnedModelHint': 'The model is turned in this view. X, Y and Z are the axes of its own file.',
+  'geometryExport.editCard.turnedModelHint': 'X, Y and Z follow the placement in the file. In this view they are turned.',
   'geometryExport.editCard.nudgeStepAriaLabel': 'Nudge step in metres',
   'geometryExport.editCard.nudgeStepOption': '±{step} m',
   'geometryExport.editCard.nonStandardPlacementHint':

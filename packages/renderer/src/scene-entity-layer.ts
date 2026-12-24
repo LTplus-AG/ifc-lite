@@ -18,6 +18,7 @@ import {
   translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformBridge,
 } from './scene-entity-transforms.js';
 import { measureModelInstancesIn, setModelInstanceFrameIn, setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
+import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 import { computeEntityLocalBounds, computeEntityTransform } from './scene-entity-bounds.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -109,6 +110,13 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    */
   translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
     return translateInstancedEntityIn(this, expressId, delta);
+  }
+
+  getInstancedEntitySource(expressId: number): [number, number, number] | null {
+    const occ = this.instancedEntityMap.get(expressId)?.[0], cpu = occ && this.instancedTemplateCpu[occ.templateIndex];
+    if (!occ || !cpu) return null;
+    const { anchors } = this.modelTranslations.instanceSource(cpu.instanceData, cpu.canonicalAnchors), i = occ.byteOffset / INSTANCE_STRIDE_BYTES * 3;
+    return [anchors[i], anchors[i + 1], anchors[i + 2]];
   }
 
   protected recomputeInstancedBounds(expressId: number): void {

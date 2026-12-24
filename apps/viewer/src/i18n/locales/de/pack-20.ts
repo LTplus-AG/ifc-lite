@@ -110,7 +110,7 @@ export const pack20De = {
   "geometryExport.energy.exportButton": "{formatLabel} exportieren",
   "geometryExport.editCard.header": "Geometrie",
   "geometryExport.editCard.positionSectionLabel": "Geschosslokale Position in m (IFC: Z nach oben)",
-  "geometryExport.editCard.turnedModelHint": "Das Modell steht in dieser Ansicht gedreht. X, Y und Z sind die Achsen seiner eigenen Datei.",
+  "geometryExport.editCard.turnedModelHint": "X, Y und Z folgen der Platzierung in der Datei. In dieser Ansicht stehen sie gedreht.",
   "geometryExport.editCard.nudgeStepAriaLabel": "Verschiebeschritt in Metern",
   "geometryExport.editCard.nudgeStepOption": "±{step} m",
   "geometryExport.editCard.nonStandardPlacementHint": "Entität hat eine nicht standardmäßige Platzierung (abgebildete Darstellung oder nur 2D). Direktes Verschieben wird nicht unterstützt — Duplizieren und Löschen funktionieren weiterhin.",

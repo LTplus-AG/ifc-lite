@@ -50,7 +50,7 @@ import { canMutate } from '@/store/mutation-permission';
 import { useIfc } from '@/hooks/useIfc';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
 import { getEntityCenter } from '@/utils/viewportUtils';
-import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { displayedFileMove } from '@/lib/model-placement/displayed-move';
 import { dragTranslation } from '@/lib/model-placement/drag';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { IFC_AXIS_COLORS } from '@/lib/viewport-ui/overlay-theme';
@@ -62,14 +62,7 @@ type Axis = 'x' | 'y' | 'z';
 
 
 /** Renderer-frame unit vector for each IFC axis. */
-const AXIS_RENDERER_OFFSET: Record<Axis, Vec3> = {
-  // IFC +X = renderer +X
-  x: { x: 1, y: 0, z: 0 },
-  // IFC +Y = renderer -Z (renderer Z is forward; IFC Y is plan-forward)
-  y: { x: 0, y: 0, z: -1 },
-  // IFC +Z = renderer +Y (Z-up vs Y-up)
-  z: { x: 0, y: 1, z: 0 },
-};
+const IFC_AXIS: Record<Axis, [number, number, number]> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 function pickViewerOrigin(meshes: import('@ifc-lite/geometry').MeshData[] | null, globalId: number): Vec3 | null {
   return getEntityCenter(meshes ?? null, globalId);
@@ -87,6 +80,7 @@ export function GizmoOverlay() {
   const readEntityPosition = useViewerStore((s) => s.readEntityPosition);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const mutationViews = useViewerStore((s) => s.mutationViews);
   const { models, geometryResult } = useIfc();
 
   // Drag state — refs instead of state to avoid re-render thrashing.
@@ -168,10 +162,9 @@ export function GizmoOverlay() {
   const axisPerMeter: Partial<Record<Axis, Vec2>> = {};
   const axisWorldLengths: Partial<Record<Axis, number>> = {};
   for (const axis of ['x', 'y', 'z'] as const) {
-    // The axes of the model's file, as they stand in the scene: the element
-    // stays under the pointer and the drag is saved in the file's axes (#14907).
-    const unit = AXIS_RENDERER_OFFSET[axis];
-    const [ox, oy, oz] = displayedMove({ models, modelPlacement }, ready.modelId, [unit.x, unit.y, unit.z]);
+    // The axes the file stores the position in, as they stand in the scene: the element
+    // stays under the pointer and the drag is saved along them (#14907).
+    const [ox, oy, oz] = displayedFileMove({ models, modelPlacement, mutationViews }, ready.modelId, ready.expressId, IFC_AXIS[axis]);
     const off: Vec3 = { x: ox, y: oy, z: oz };
     // Probe at 1 metre to measure pixels-per-metre along this
     // axis. If the axis is nearly parallel to the camera view

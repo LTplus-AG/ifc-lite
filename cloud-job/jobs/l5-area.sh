@@ -2,6 +2,7 @@
 # l5-area.sh <main commit>: types and every test file this branch touches; then the same tests with main's version of the
 # changed code (files the branch adds stay), where the tests of a fix must be red. LIST=1 only prints the files.
 M=$1; H=$(cd "$(dirname "$0")" && pwd); bad=0
+git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q origin "$M" || { echo "RC MAIN NOT FETCHED"; exit 1; }
 ch() { git diff --name-only --diff-filter="$1" "$M" "${TIP:-HEAD}"; }
 T='\.test\.(ts|tsx|mjs)$'
 VT=$(ch AM | grep -E "^apps/viewer/src/.*$T" | sed 's|^apps/viewer/||'); PT=$(ch AM | grep -E "^packages/.*$T"); ST=$(ch AM | grep -E "^scripts/.*$T")

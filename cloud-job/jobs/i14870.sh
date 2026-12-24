@@ -48,6 +48,8 @@ F="$P/pkg/ifc-lite.d.ts $P/pkg-extras/ifc-lite-extras.d.ts $P/pkg-retained/ifc-l
 old() { env -u RUSTFLAGS PATH="$D:$PATH" CARGO_PROFILE_WASM_EXTRAS_TRIM_PATHS=all CARGO_UNSTABLE_TRIM_PATHS=true CARGO_PROFILE_RELEASE_TRIM_PATHS=all CARGO_UNSTABLE_BUILD_STD=std,panic_abort CONST_RANDOM_SEED=ifc-lite-reproducible-wasm rustup run nightly-2025-11-15 "$D/wasm-pack" build rust/wasm-bindings --target web --out-dir "$W/$1" --out-name ifc-lite-extras --profile wasm-extras --no-opt --no-default-features --features extras,console_error_panic_hook; }
 # Both sizes with the same command, so that only the source differs.
 run size-new old new; git checkout -q "$BASE" -- rust; run size-old old old; git checkout -q HEAD -- rust
+M=808ff141012b84cfc94da216e2912c84f130d6a3; git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$M"
+git checkout -q "$M" -- rust && run size-main old main; git checkout -q HEAD -- rust; say "exporter engine: main $(stat -c %s "$W/main/ifc-lite-extras_bg.wasm")"
 a=$(stat -c %s "$W/new/ifc-lite-extras_bg.wasm") b=$(stat -c %s "$W/old/ifc-lite-extras_bg.wasm"); say "exporter engine: base $b, change $a, difference $((a-b)) bytes (build-wasm.sh gave $NEW)"
 # The packages on this engine. Without wasm-pack in PATH the build takes the engine on disk.
 unset CI; run install env CI=true pnpm install --frozen-lockfile --reporter=append-only || exit 1

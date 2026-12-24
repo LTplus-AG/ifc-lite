@@ -158,11 +158,7 @@ export function useChatTurnController({
     if (extensionsEnabled && (classified.intent === 'authoring' || classified.intent === 'fork') && classified.confidence >= 0.75 && !options?.intent) {
       if (!authoringHintShownRef.current) {
         authoringHintShownRef.current = true;
-        toast.info(
-          classified.intent === 'fork'
-            ? 'Heads up: that reads like a fork. Use the Extensions → Ideas panel for diff-based authoring.'
-            : 'Heads up: that reads like an authoring request. The Extensions → Ideas panel offers plan-first authoring.',
-        );
+        toast.info(t(classified.intent === 'fork' ? 'notices.chat.forkHint' : 'notices.chat.authoringHint'));
       }
       setAuthoringTelemetry({ intent: classified.intent, startedAt: Date.now() });
     } else if (!extensionsEnabled || (classified.intent !== 'authoring' && classified.intent !== 'fork')) {

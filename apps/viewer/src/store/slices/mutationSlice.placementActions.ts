@@ -9,6 +9,7 @@
  * when the store has no STEP placement chain (a recipient's IFCX store).
  */
 
+import { refused, refusal } from '@/lib/refusal';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -22,7 +23,7 @@ import {
   verticalRefDirectionRefusal,
 } from '@/lib/placement-edit.js';
 import { pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
@@ -32,17 +33,17 @@ type PlacementActions = Pick<MutationSlice,
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
-    if (denial) return { ok: false, reason: denial };
+    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    if (denial) return refused(denial);
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
     // below so undo/redo + dirty-tracking come for free.
     const view = writeView(get, modelId);
-    if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
+    if (!view) return refused(modelUnavailable(modelId));
     const editor = getOrCreateStoreEditor(get, set, modelId);
-    if (!editor) return { ok: false, reason: 'Failed to resolve store editor' };
+    if (!editor) return refused(modelUnavailable(modelId));
     const dataStore = get().models.get(modelId)?.ifcDataStore;
-    if (!dataStore) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+    if (!dataStore) return refused(modelUnavailable(modelId));
 
     const chain = resolvePlacementChain(dataStore, view, editor, expressId);
     if (!chain) {
@@ -52,11 +53,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       if (get().collabTranslateEntity(modelId, expressId, delta)) {
         return { ok: true, newCoordinates: delta };
       }
-      return {
-        ok: false,
-        reason:
-          'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
-      };
+      return refused(refusal('notices.edit.placementChain'));
     }
     // `delta` is metres; the point holds the file's native unit (#6233).
     const [x, y, z] = chain.coordinates;
@@ -113,14 +110,14 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
-    if (denial) return { ok: false, reason: denial };
+    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    if (denial) return refused(denial);
     const view = writeView(get, modelId);
-    if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
+    if (!view) return refused(modelUnavailable(modelId));
     const editor = getOrCreateStoreEditor(get, set, modelId);
-    if (!editor) return { ok: false, reason: 'Failed to resolve store editor' };
+    if (!editor) return refused(modelUnavailable(modelId));
     const dataStore = get().models.get(modelId)?.ifcDataStore;
-    if (!dataStore) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+    if (!dataStore) return refused(modelUnavailable(modelId));
 
     const chain = resolvePlacementChain(dataStore, view, editor, expressId);
     if (!chain) {
@@ -137,11 +134,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
           return { ok: true, newCoordinates: position };
         }
       }
-      return {
-        ok: false,
-        reason:
-          'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
-      };
+      return refused(refusal('notices.edit.placementChain'));
     }
     // Push the IFC → renderer delta for the rendered mesh. Same
     // Z-up → Y-up conversion as `translateEntity` above. `position` is
@@ -179,8 +172,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
-    if (denial) return { ok: false, reason: denial };
+    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    if (denial) return refused(denial);
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
       if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated.batch);
@@ -198,7 +191,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       if (state && state.refDirectionId !== null) {
         const vertical = verticalRefDirectionRefusal(state);
-        if (vertical) return { ok: false, reason: vertical };
+        if (vertical) return refused({ reason: vertical, message: { labelKey: 'notices.edit.rotationVertical' } });
         const newYaw = state.yawZ + deltaYaw;
         const inPlane = Math.hypot(state.refDirection[0], state.refDirection[1]);
         const newRatios: [number, number, number] = [
@@ -217,10 +210,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       notifySkippedRoomRotation(api, modelId, expressId);
       return { ok: true, newYawZ: deltaYaw };
     }
-    return {
-      ok: false,
-      reason: 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
-    };
+    return refused(refusal('notices.edit.rotationChain'));
   },
 
   readEntityRotation: (modelId, expressId) => {

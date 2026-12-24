@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useMemo, useState } from 'react';
 import type { SourceFile } from '@ifc-lite/plugin-api';
 import { useIfc } from '@/hooks/useIfc';
@@ -107,12 +108,12 @@ export function useLoadedSourceModels({ providerName, projectId, onSynced }: Use
       if (synced > 0 && lastLatestFileName && lastProviderTitle) {
         toast.success(
           synced === 1
-            ? `Synced ${lastLatestFileName} from ${lastProviderTitle}`
-            : `Synced ${synced} models from ${lastProviderTitle}`,
+            ? translate('notices.sources.synced', { file: lastLatestFileName, provider: lastProviderTitle })
+            : translate('notices.sources.syncedModels', { count: synced, provider: lastProviderTitle }),
         );
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to sync source model');
+      toast.error(err instanceof Error ? err.message : translate('notices.sources.syncFailed'));
     } finally {
       setSyncingFileIds((previous) => {
         const next = new Set(previous);

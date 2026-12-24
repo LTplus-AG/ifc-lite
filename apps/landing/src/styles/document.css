@@ -1,0 +1,32 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The plain document: no script, no WebGL, or a print. Plates, headings and three columns. */
+
+#world, #name-it, .ruler, .bar, .source, .callout, .block .scale, .block .sheet, .block .steps, .block .fold, .block .modes, .depths { display: none; }
+.block { max-width: 1200px; margin: 0 auto; padding: 16px var(--edge); }
+.links { display: flex; align-items: center; gap: 24px; font-weight: 600; font-size: 0.9375rem; }
+.links a { text-decoration: none; }
+.links a:active { text-decoration: underline; text-decoration-thickness: 2px; }
+@media (hover: hover) and (pointer: fine) { .links a:hover { text-decoration: underline; text-decoration-thickness: 2px; } }
+.brand { display: flex; align-items: center; gap: 9px; margin-right: auto; font-weight: 700; font-size: 1.0625rem; }
+.brand svg { height: 22px; }
+.roof { fill: var(--ifl-red); }
+
+/* Only where the picture was wanted and did not come, or went away. Loading the page again starts at the same sheet. */
+.again { display: none; position: fixed; z-index: 5; right: var(--edge); bottom: var(--edge); }
+.gave-up .again { display: inline-flex; }
+.gave-up body { padding-bottom: 92px; }
+.stop { max-width: 1200px; margin: 0 auto; padding: 0 var(--edge) 72px; scroll-margin-top: 16px; }
+.stop .plate { display: block; width: 100%; height: auto; margin-bottom: 24px; background: var(--ifl-paper-2); }
+.say { border-top: var(--rule); padding-top: 14px; }
+.cls { display: flex; justify-content: space-between; margin-bottom: 14px; color: var(--ifl-ink-3); }
+.say h2 { font-size: clamp(2.25rem, 6vw, 4rem); }
+.say h1 { font-size: clamp(2.75rem, 9vw, 6.5rem); }
+.note { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; margin-top: 20px; font-size: 0.9375rem; }
+.note > :is(.acts, .demo, .out) { grid-column: 1 / -1; }
+.lead { grid-column: 1 / -1; max-width: 34em; font-size: 1.25rem; line-height: 1.4; }
+.depth { display: flex; flex-direction: column; align-items: stretch; gap: 14px; scroll-margin-top: 16px; }
+.depth h3 { padding-top: 8px; border-top: var(--thin); }
+@media (max-width: 860px) { .note { grid-template-columns: minmax(0, 1fr); } }

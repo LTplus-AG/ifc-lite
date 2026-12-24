@@ -1,5 +1,11 @@
 # @ifc-lite/server-client
 
+## 6.4.2
+
+### Patch Changes
+
+- [#14769](https://github.com/LTplus-AG/ifc-lite/pull/14769) [`10133b1`](https://github.com/LTplus-AG/ifc-lite/commit/10133b1aa015ea0b3110ab035ed7ce052559174f) Thanks [@louistrue](https://github.com/louistrue)! - The README says what to do when a server upgrade makes a model opened by its hash answer `404`: upload the original file to the server again.
+
 ## 6.4.1
 
 ### Patch Changes

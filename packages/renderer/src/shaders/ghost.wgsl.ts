@@ -32,6 +32,8 @@ const GHOST_TAIL =
   '            input.color.a * TRANSLUCENT_OPACITY_SCALE,\n' +
   '          );\n' +
   '          ghost.objectIdEncoded = encodeId24(input.entityId);\n' +
+  // A ghosted terrain is one surface too: the edge pass draws no line between its tiles.
+  '          ghost.objectIdEncoded.a = surfaceIdAlpha(1.0, uniforms.transmission.y > 0.5);\n' +
   '          return ghost;\n';
 
 function deriveGhostShader(src: string): string {

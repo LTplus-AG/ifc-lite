@@ -94,6 +94,17 @@ test('source data reads as properties: members by name, lists as text, no record
   assert.equal(dataStore.entities.getName(2), 'Gebäude 101');
 });
 
+test('two source values that would read as the same name are both found by name', () => {
+  const layer = buildingsLayer(null);
+  const attributes = { CityJSON: { source: { height: 12 }, 'source.height': 13 } };
+  layer.features.forEach(feature => Object.assign(feature, { attributes }));
+  const { properties } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0).dataStore;
+  for (const id of [1, 2]) {
+    assert.equal(properties.getPropertyValue(id, 'CityJSON', 'source.height'), 12);
+    assert.equal(properties.getPropertyValue(id, 'CityJSON', 'source.height (2)'), 13);
+  }
+});
+
 test('the building the core marks as the model\'s own is found, and none is when nothing matched', () => {
   assert.deepEqual(subjectOf(buildingsLayer(1)), { expressIds: [2], name: 'Gebäude 101', method: 'footprint', overlap: 0.83 });
   assert.equal(subjectOf(buildingsLayer(null)), null, 'no match: nothing to hide');

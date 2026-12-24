@@ -6,15 +6,14 @@
  * Binary download, caching, and execution.
  */
 
-import { existsSync, mkdirSync, chmodSync, unlinkSync } from 'fs';
-import { readFile, writeFile } from 'fs/promises';
+import { existsSync } from 'fs';
+import { readFile } from 'fs/promises';
 import { join, dirname } from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
 import { fileURLToPath } from 'url';
-import { extract } from 'tar';
-import { execFileSync } from 'child_process';
 import { getPlatformInfo, getPlatformDescription, type PlatformInfo } from './platform.js';
-import { verifyArchiveChecksum } from './checksum.js';
+import { retryExactRelease } from './fallback-retry.js';
+import { createStagingDir, downloadFile, installArchive, removeStagingDir, type ProgressCallback } from './staged-install.js';
 import { fallbackInUseWarning, findFallbackRelease, HttpStatusError, noBinaryMessage, parseVersionSidecar,
   serverReleaseTag, versionSidecar, type FallbackLookup } from './release-fallback.js';
 
@@ -52,139 +51,37 @@ export function getBinaryPath(platformInfo?: PlatformInfo): string {
 }
 
 /**
- * Check if binary exists and is the correct version.
+ * The installed server for this package version, or null when there is none.
+ * `fallback` names the older release that supplied it, if one did.
  */
-export async function isBinaryCached(): Promise<boolean> {
-  const binaryPath = getBinaryPath();
-
-  if (!existsSync(binaryPath)) {
-    return false;
-  }
-
-  // Check version file
-  if (!existsSync(VERSION_FILE)) {
-    return false;
-  }
+async function readInstalled(): Promise<{ version: string; fallback: string | null } | null> {
+  if (!existsSync(getBinaryPath()) || !existsSync(VERSION_FILE)) return null;
 
   try {
     const cached = parseVersionSidecar(await readFile(VERSION_FILE, 'utf-8'));
-    const currentVersion = await getPackageVersion();
-    if (cached.version !== currentVersion) return false;
-    if (cached.fallback) console.warn(fallbackInUseWarning(currentVersion, cached.fallback));
-    return true;
+    return cached.version === (await getPackageVersion()) ? cached : null;
   } catch {
     // Legitimately silent: an unreadable version sidecar means "not cached",
     // which triggers a fresh download — the same, safe outcome as a genuine
     // cache miss. The download path reports its own failures.
-    return false;
+    return null;
   }
 }
 
 /**
- * Download progress callback type.
+ * Check if binary exists and is the correct version. An older fallback server
+ * counts as cached, with a warning; {@link ensureBinary} tries to replace it.
  */
-export type ProgressCallback = (downloaded: number, total: number) => void;
-
-/**
- * Download file with progress reporting.
- */
-async function downloadFile(
-  url: string,
-  destPath: string,
-  onProgress?: ProgressCallback
-): Promise<void> {
-  const response = await fetch(url, {
-    headers: {
-      'User-Agent': 'ifc-lite-server-bin',
-    },
-    redirect: 'follow',
-  });
-
-  if (!response.ok) {
-    throw new HttpStatusError(response.status, response.statusText);
-  }
-
-  const contentLength = response.headers.get('content-length');
-  const total = contentLength ? parseInt(contentLength, 10) : 0;
-  let downloaded = 0;
-
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('No response body');
-  }
-
-  // Ensure directory exists
-  mkdirSync(dirname(destPath), { recursive: true });
-
-  const chunks: Uint8Array[] = [];
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    chunks.push(value);
-    downloaded += value.length;
-
-    if (onProgress && total > 0) {
-      onProgress(downloaded, total);
-    }
-  }
-
-  // Write all chunks to file
-  const buffer = Buffer.concat(chunks);
-  await writeFile(destPath, buffer);
+export async function isBinaryCached(): Promise<boolean> {
+  const installed = await readInstalled();
+  if (installed?.fallback) console.warn(fallbackInUseWarning(installed.version, installed.fallback));
+  return installed !== null;
 }
 
-/**
- * Extract tar.gz archive.
- */
-async function extractTarGz(archivePath: string, destDir: string): Promise<void> {
-  mkdirSync(destDir, { recursive: true });
+export type { ProgressCallback };
 
-  await extract({
-    file: archivePath,
-    cwd: destDir,
-  });
-}
-
-/**
- * Extract zip archive (Windows).
- * Uses PowerShell on Windows, unzip on Unix (fallback).
- */
-async function extractZip(archivePath: string, destDir: string): Promise<void> {
-  mkdirSync(destDir, { recursive: true });
-
-  if (process.platform === 'win32') {
-    // Use PowerShell on Windows. Pass paths via environment variables and
-    // reference them with $env: + -LiteralPath so quoting/wildcard handling in
-    // the path cannot break out of the command.
-    const psScript =
-      `$ErrorActionPreference='Stop'; ` +
-      `Expand-Archive -LiteralPath $env:IL_ARCHIVE -DestinationPath $env:IL_DEST -Force`;
-    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
-      stdio: 'pipe',
-      env: { ...process.env, IL_ARCHIVE: archivePath, IL_DEST: destDir },
-    });
-  } else {
-    // Use unzip on Unix (fallback, shouldn't normally be needed). execFileSync
-    // passes argv directly with no shell, so path metacharacters are inert.
-    execFileSync('unzip', ['-o', archivePath, '-d', destDir], { stdio: 'pipe' });
-  }
-}
-
-/**
- * Extract archive based on type.
- */
-async function extractArchive(
-  archivePath: string,
-  destDir: string,
-  archiveType: 'tar.gz' | 'zip'
-): Promise<void> {
-  if (archiveType === 'zip') {
-    await extractZip(archivePath, destDir);
-  } else {
-    await extractTarGz(archivePath, destDir);
-  }
+function exactAssetUrl(version: string, platformInfo: PlatformInfo): string {
+  return `${RELEASE_BASE_URL}/${serverReleaseTag(version)}/${platformInfo.archiveName}`;
 }
 
 /**
@@ -197,12 +94,24 @@ export async function downloadBinary(onProgress?: ProgressCallback): Promise<str
   console.log(`Downloading IFC-Lite server for ${getPlatformDescription(platformInfo)}...`);
   console.log(`Version: ${version}`);
 
-  const tag = serverReleaseTag(version);
-  const downloadUrl = `${RELEASE_BASE_URL}/${tag}/${platformInfo.archiveName}`;
-  const archivePath = join(CACHE_DIR, platformInfo.archiveName);
-  const binaryPath = getBinaryPath(platformInfo);
+  const stagingDir = createStagingDir(CACHE_DIR);
+  try {
+    return await downloadInto(stagingDir, platformInfo, version, onProgress);
+  } finally {
+    removeStagingDir(stagingDir);
+  }
+}
 
-  if (existsSync(archivePath)) unlinkSync(archivePath); // stale partial download
+async function downloadInto(
+  stagingDir: string,
+  platformInfo: PlatformInfo,
+  version: string,
+  onProgress?: ProgressCallback
+): Promise<string> {
+  const tag = serverReleaseTag(version);
+  const downloadUrl = exactAssetUrl(version, platformInfo);
+  const archivePath = join(stagingDir, platformInfo.archiveName);
+  const binaryPath = getBinaryPath(platformInfo);
 
   console.log(`Downloading from: ${downloadUrl}`);
 
@@ -225,7 +134,7 @@ export async function downloadBinary(onProgress?: ProgressCallback): Promise<str
 
     if (!lookup.found) {
       throw new Error(noBinaryMessage({
-        version, downloadUrl, errorText, reason: lookup.reason, archiveName: platformInfo.archiveName,
+        version, downloadUrl, errorText, reason: lookup.reason, archiveName: platformInfo.archiveName, notFound,
       }));
     }
 
@@ -249,49 +158,54 @@ export async function downloadBinary(onProgress?: ProgressCallback): Promise<str
     fallbackVersion = fallback.version;
   }
 
-  // Verify archive integrity before we extract / chmod / execute it. Fails
-  // closed on a mismatch AND on a missing checksum: every release this
-  // package version can download publishes a .sha256 sidecar per archive
-  // (see checksum.ts for why that mapping holds).
-  await verifyArchiveChecksum(archivePath, resolvedAssetUrl, platformInfo.archiveName);
-
-  console.log('Extracting archive...');
-
-  // Extract archive based on type
-  await extractArchive(archivePath, CACHE_DIR, platformInfo.archiveType);
-
-  // Make binary executable (Unix only)
-  if (platformInfo.platform !== 'win32') {
-    chmodSync(binaryPath, 0o755);
-  }
-
-  // Verify binary exists
-  if (!existsSync(binaryPath)) {
-    throw new Error(
-      `Binary not found after extraction: ${binaryPath}\n` +
-      `Archive may have unexpected structure.`
-    );
-  }
-
-  // Keyed on THIS package's version even for a fallback install (reused, not
-  // re-resolved every run); the sidecar names the fallback so each run warns.
-  await writeFile(VERSION_FILE, versionSidecar(version, fallbackVersion));
-
-  // Clean up archive
-  unlinkSync(archivePath);
+  // Keyed on THIS package's version even for a fallback install; the sidecar
+  // names the fallback, so each start warns and ensureBinary tries again.
+  await installArchive({
+    stagingDir, archivePath, assetUrl: resolvedAssetUrl, platformInfo, binaryPath,
+    versionFile: VERSION_FILE, sidecar: versionSidecar(version, fallbackVersion),
+  });
 
   console.log(`Binary installed at: ${binaryPath}`);
   return binaryPath;
 }
 
+/** Replace the fallback server with the one this package version was built for, if it can be had now. */
+async function replaceFallback(version: string, fallback: string, onProgress?: ProgressCallback): Promise<void> {
+  const platformInfo = getPlatformInfo();
+  const assetUrl = exactAssetUrl(version, platformInfo);
+  let responded = false;
+  const outcome = await retryExactRelease(CACHE_DIR, version, async ({ signal, deadline }, onResponse) => {
+    const stagingDir = createStagingDir(CACHE_DIR);
+    try {
+      const archivePath = join(stagingDir, platformInfo.archiveName);
+      await downloadFile(assetUrl, archivePath, onProgress, signal, () => {
+        onResponse();
+        responded = true;
+        console.log(`Release ${serverReleaseTag(version)} is available now, replacing the older server...`);
+      });
+      await installArchive({
+        stagingDir, archivePath, assetUrl, platformInfo, signal, deadline, binaryPath: getBinaryPath(platformInfo),
+        versionFile: VERSION_FILE, sidecar: versionSidecar(version),
+      });
+    } finally {
+      removeStagingDir(stagingDir);
+    }
+  });
+  if (outcome.installed) console.log(`Server v${version} installed.`);
+  // After a broken-off download the cursor is still on its progress line.
+  else console.warn(`${responded ? '\n' : ''}${fallbackInUseWarning(version, fallback, outcome)}`);
+}
+
 /**
- * Ensure binary is available, downloading if necessary.
+ * Ensure binary is available, downloading if necessary. While an older
+ * fallback server is in use, this also tries the exact release again; if that
+ * fails, the older server stays in use.
  */
 export async function ensureBinary(onProgress?: ProgressCallback): Promise<string> {
-  if (await isBinaryCached()) {
-    return getBinaryPath();
-  }
-  return downloadBinary(onProgress);
+  const installed = await readInstalled();
+  if (!installed) return downloadBinary(onProgress);
+  if (installed.fallback) await replaceFallback(installed.version, installed.fallback, onProgress);
+  return getBinaryPath();
 }
 
 /** Options for {@link runBinary}. */

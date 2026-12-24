@@ -158,7 +158,7 @@ export const pack32De = {
   'ribbon.commandsShortcut': 'Strg+K',
   'ribbon.infoTooltip': 'Info (?)',
   'ribbon.expand': 'Menüband erweitern',
-  'ribbon.scrollStart': 'Menüband zurückblättern',
+  'ribbon.scrollStart': 'Vorherige Befehle anzeigen',
   'ribbon.scrollEnd': 'Weitere Befehle anzeigen',
   'ribbon.collapse': 'Menüband reduzieren',
   'ribbon.notice.message': 'Das Menüband enthält dieselben Befehle, nach Aufgaben gruppiert.',

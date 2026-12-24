@@ -12,7 +12,9 @@
  * as icon buttons while they fit, and everything else is a labelled row in
  * the "More actions" menu. When the dock is narrow, the inline actions move
  * into the menu first. The title truncates only when even that is not
- * enough, so the panel's name never gives way to an icon row ("BCF …").
+ * enough, so the panel's name never gives way to an icon row ("BCF …"). In
+ * the narrowest dock a truncated title would keep a letter or two; there it
+ * takes its own line above the controls, without the icon (#14747).
  *
  * A `leading` control (a run slot's Re-run or Cancel) always stays visible
  * and takes one of the two inline places.
@@ -79,6 +81,10 @@ const MAX_INLINE = 2;
 const SLOT_PX = 32;
 /** The row's horizontal padding plus the gap between title and actions. */
 const CHROME_PX = 32;
+/** The icon plus the gap after it. */
+const ICON_PX = 24;
+/** Less than this beside the controls does not name a panel (icon, count and about five letters). */
+const TITLE_MIN_PX = 88;
 
 export function PanelHeader({
   icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, showHostedTitle = false, className,
@@ -96,7 +102,7 @@ export function PanelHeader({
   const toured = tourAnchor ? listed.find((action) => action.data?.['data-tour'] === tourAnchor) : undefined;
   const present = toured ? [toured, ...listed.filter((action) => action !== toured)] : listed;
   const budget = Math.max(0, MAX_INLINE - (leading ? 1 : 0));
-  const inlineCount = useInlineCount(budget, present.length, closable, title);
+  const inlineCount = useInlineCount(budget, present.length, closable, title, titled && Boolean(icon));
   const inlineShown = toured ? Math.max(inlineCount.count, Math.min(1, budget)) : inlineCount.count;
   const inline = present.slice(0, inlineShown);
   const overflow = present.slice(inlineShown);
@@ -107,11 +113,11 @@ export function PanelHeader({
     <div
       ref={inlineCount.rootRef}
       data-panel-header=""
-      className={cn('flex h-10 shrink-0 items-center gap-2 border-b border-border px-3', className)}
+      className={cn('flex shrink-0 items-center gap-2 border-b border-border px-3', inlineCount.stacked ? 'flex-wrap gap-y-1 py-1.5' : 'h-10', className)}
     >
       {titled && (
-        <div ref={inlineCount.titleGroupRef} className="flex min-w-0 flex-1 items-center gap-2">
-          {icon && <span aria-hidden="true" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
+        <div ref={inlineCount.titleGroupRef} className={cn('flex min-w-0 items-center gap-2', inlineCount.stacked ? 'basis-full' : 'flex-1')}>
+          {icon && !inlineCount.stacked && <span aria-hidden="true" data-panel-icon="" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
           <h2 className="min-w-0 truncate font-mono text-xs" title={title}>{title}</h2>
           {meta && <span className="flex shrink-0 items-center">{meta}</span>}
         </div>
@@ -182,28 +188,31 @@ function PanelHeaderOverflow({ actions, label }: { actions: readonly PanelHeader
  * How many actions fit inline. The title's natural width (its `scrollWidth`,
  * whether or not it is truncated right now) is reserved first, so actions
  * leave for the overflow menu before the title gives up a single character.
+ * `stacked`: even then the title would be cut below `TITLE_MIN_PX`, so it goes
+ * on its own line and the actions have the next one to themselves.
  * Without layout (a unit test, a hidden dock) the full budget applies.
  */
-function useInlineCount(budget: number, actionCount: number, hasClose: boolean, title: string) {
+function useInlineCount(budget: number, actionCount: number, hasClose: boolean, title: string, hasIcon: boolean) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const titleGroupRef = React.useRef<HTMLDivElement>(null);
   const actionsRef = React.useRef<HTMLDivElement>(null);
   const wanted = Math.min(budget, actionCount);
   const [count, setCount] = React.useState(wanted);
+  const [stacked, setStacked] = React.useState(false);
 
   React.useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     const measure = () => {
       const width = root.clientWidth;
-      if (width === 0) { setCount(wanted); return; }
+      if (width === 0) { setCount(wanted); setStacked(false); return; }
       const titleGroup = titleGroupRef.current;
       let titleWidth = 0;
       if (titleGroup) {
-        for (const child of Array.from(titleGroup.children) as HTMLElement[]) {
-          titleWidth += Math.max(child.scrollWidth, child.offsetWidth);
-        }
-        titleWidth += Math.max(0, titleGroup.children.length - 1) * 8;
+        // The icon is counted from its prop: stacking removes it, which must not undo the stacking.
+        const texts = (Array.from(titleGroup.children) as HTMLElement[]).filter((child) => !child.matches('[data-panel-icon]'));
+        for (const child of texts) titleWidth += Math.max(child.scrollWidth, child.offsetWidth);
+        titleWidth += Math.max(0, texts.length - 1) * 8 + (hasIcon ? ICON_PX : 0);
       }
       // Controls that never move: `leading` and close.
       let fixed = hasClose ? SLOT_PX : 0;
@@ -211,13 +220,15 @@ function useInlineCount(budget: number, actionCount: number, hasClose: boolean, 
       if (leadingEl && !leadingEl.matches('[data-panel-action],[data-panel-overflow],[data-panel-close]')) {
         fixed += leadingEl.offsetWidth + 4;
       }
+      const controls = (k: number) => CHROME_PX + fixed + k * SLOT_PX + (actionCount - k > 0 ? SLOT_PX : 0);
+      const stack = controls(0) + Math.min(titleWidth, TITLE_MIN_PX) > width;
+      const beside = stack ? 0 : titleWidth;
       let fit = 0;
       for (let k = wanted; k >= 0; k--) {
-        const needsOverflow = actionCount - k > 0;
-        const total = CHROME_PX + titleWidth + fixed + k * SLOT_PX + (needsOverflow ? SLOT_PX : 0);
-        if (total <= width) { fit = k; break; }
+        if (controls(k) + beside <= width) { fit = k; break; }
       }
       setCount(fit);
+      setStacked(stack);
     };
     measure();
     // The title group's content can widen while the root keeps its width (a
@@ -231,7 +242,7 @@ function useInlineCount(budget: number, actionCount: number, hasClose: boolean, 
       content?.disconnect();
       resize?.disconnect();
     };
-  }, [wanted, actionCount, hasClose, title]);
+  }, [wanted, actionCount, hasClose, title, hasIcon]);
 
-  return { count: Math.min(count, wanted), rootRef, titleGroupRef, actionsRef };
+  return { count: Math.min(count, wanted), stacked, rootRef, titleGroupRef, actionsRef };
 }

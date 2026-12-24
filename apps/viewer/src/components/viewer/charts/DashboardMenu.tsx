@@ -59,9 +59,9 @@ export function DashboardMenu({ dashboard, onUpsert, onDelete, onActivate }: Das
       const imported = await importDashboard(file);
       onUpsert(imported);
       onActivate(imported.id);
-      toast.success(`Imported dashboard "${imported.name}"`);
+      toast.success(t('notices.charts.dashboardImported', { name: imported.name }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to import the dashboard');
+      toast.error(err instanceof Error ? err.message : t('notices.charts.dashboardImportFailed'));
     }
   };
 

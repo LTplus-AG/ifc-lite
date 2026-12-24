@@ -23,14 +23,17 @@ A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
 the file for changes. If it detects a change, it rebuilds the index.
 
-Use a regular browser window with WebGPU and allow persistent storage for
-the viewer site. The viewer checks the estimated quota and tests synchronous
-file access in the browser's origin private file system (OPFS) before
-replacing the current model. It also requires the browser to grant persistent
-storage for files at or above the threshold. A browser can deny this even in
-a regular window. If that happens, check site permissions or use the native
-CLI. If space is low, clear unneeded cached models and free disk space.
-Quota estimates cannot guarantee that later writes will succeed.
+Use a regular browser window with WebGPU. The viewer checks the estimated
+quota and tests synchronous file access in the browser's origin private file
+system (OPFS) before replacing the current model. For files of 2 GiB or larger
+it also asks the browser to keep the site's storage permanently, but it opens
+the file whatever the answer. Without that promise the browser may delete the
+cached index and tiles when space gets short or you clear the site data. A
+closed model is then indexed again the next time you open it. If it happens
+while the model is open, the viewer says so and offers **Retry**. A private
+window may keep these files in memory or allow much less storage. If space is
+low, clear unneeded cached models and free disk space. Quota estimates cannot
+guarantee that later writes will succeed.
 
 The **read-only streaming** banner identifies this mode. You can navigate,
 pick elements, inspect properties on demand, hide or isolate elements, and
@@ -454,6 +457,12 @@ When `pathIndex.getStats().hierarchicalTruncated` is true, reading an entry’s
 expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
 UTF-16 code units raises a `RangeError` instead of returning a partial list.
 Direct lookup with `pathIndex.resolvePath(path)` remains available.
+
+A node may have slashes in its own path, such as `/wall`. A layer entry whose
+path is made of child names, such as `wall/Window` where that child is the node
+`win`, is left out with a warning, because it would replace `win` in every
+reference to `wall/Window`. Use the path of the child itself, or give the entry
+a class if it is a node of its own.
 
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
@@ -1168,6 +1177,8 @@ absent on stores not parsed from STEP here.
 from the current conversion, including its optional axis scale factors.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
+
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 

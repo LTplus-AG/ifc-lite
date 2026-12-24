@@ -26,3 +26,13 @@ fn attribute_value_reads_numbers_by_the_core_grammar() {
         assert_eq!(attribute_value(value, current), expected, "{value} over {current}");
     }
 }
+
+/// `*` marks an attribute a subtype derives, which no IFC text attribute is,
+/// so a name `*` is text (#14669). `$` clears the slot. Mirrored in
+/// `packages/export/src/attribute-slot-types.test.ts`.
+#[test]
+fn only_the_null_marker_is_a_token_in_a_text_slot() {
+    for (value, expected) in [("$", "$"), ("*", "'*'"), ("#12", "'#12'"), ("", "''")] {
+        assert_eq!(string_slot(value), expected, "{value}");
+    }
+}

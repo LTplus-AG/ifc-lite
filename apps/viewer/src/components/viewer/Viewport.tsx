@@ -26,7 +26,7 @@ import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
 import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { hasPendingMeasurementState } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, markGlobalRendererConfigured, clearGlobalRefs } from '@/lib/renderer-ref';
+import { setGlobalCanvasRef, setGlobalRendererRef, markGlobalRendererConfigured, markGlobalRendererFailed, clearGlobalRefs } from '@/lib/renderer-ref';
 import { clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { useTranslation } from '@/i18n';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
@@ -187,7 +187,7 @@ export function Viewport({
   // opens before the asynchronous device initialization fails.
   const captureRendererFailure = useEffectEvent(() => {
     const status = prewarming ? 'prewarm-failed' : 'active-failed';
-    return () => onRendererHealthChange?.(status);
+    return () => { onRendererHealthChange?.(status); return status; };
   });
   const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
   const retirePrewarm = useEffectEvent(() => {
@@ -270,7 +270,8 @@ export function Viewport({
       const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
       console.error('[Viewport] Renderer init failed:', message);
       setInitError(message);
-      rendererFailed();
+      // A speculative viewport is replaced by a fresh one, so a load that waits keeps waiting.
+      if (rendererFailed() === 'active-failed') markGlobalRendererFailed(renderer, message);
     });
 
     return () => {

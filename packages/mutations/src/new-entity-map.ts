@@ -4,13 +4,12 @@
 
 import { ReferenceSlotIndex, referenceSlot } from './reference-slot-index.js';
 import type { NewEntity } from './types.js';
-import { EntityOrder, type EntityNeighbours } from './entity-order.js';
+import { EntityOrder } from './entity-order.js';
 import { observeEntityAttributes, withoutEntityExposure } from './entity-read-barrier.js';
-import { restoreEntityOrder } from './restore-entity-order.js';
 
 // Every `declare`d field of NewEntityMap. A field missing here is enumerable,
 // and Safari then fails to clone the map (see the constructor).
-const INDEX_FIELDS = ['order', 'displaced', 'byReference', 'referencesById', 'byType',
+const INDEX_FIELDS = ['order', 'byReference', 'referencesById', 'byType',
   'exposed', 'exposureCallback', 'weakSelf', 'slots', 'exposureListeners'] as const;
 
 /**
@@ -29,8 +28,6 @@ export class NewEntityMap extends Map<number, NewEntity> {
   // calls `set` before subclass fields initialise, and an emitted field would
   // then reset whatever `super(entries)` had indexed. List each in INDEX_FIELDS.
   declare private order?: EntityOrder;
-  /** The native entries and the buckets still lack the order that `order` holds. */
-  declare private displaced?: boolean;
   declare private byReference?: Map<number, Set<number>>;
   declare private referencesById?: Map<number, Set<number>>;
   declare private byType?: Map<string, Map<number, NewEntity>>;
@@ -52,9 +49,12 @@ export class NewEntityMap extends Map<number, NewEntity> {
     }
   }
 
-  override set(expressId: number, entity: NewEntity): this {
-    (this.order ??= new EntityOrder()).append(expressId);
+  /** A record that is not present goes to `position`, or after all others
+   * without one; a present record keeps its place. The next ordered read sorts
+   * once, however many records an undo puts back before it (#14449). */
+  override set(expressId: number, entity: NewEntity, position?: number): this {
     const previous = super.get(expressId);
+    if (!previous) (this.order ??= new EntityOrder()).add(expressId, position);
     if (previous && previous.type.toUpperCase() !== entity.type.toUpperCase()) this.unindex(previous);
     super.set(expressId, entity);
     this.byType ??= new Map();
@@ -122,7 +122,6 @@ export class NewEntityMap extends Map<number, NewEntity> {
   override clear(): void {
     this.slots?.clear();
     this.order = undefined;
-    this.displaced = false;
     this.byType?.clear();
     this.byReference?.clear();
     this.referencesById?.clear();
@@ -132,13 +131,18 @@ export class NewEntityMap extends Map<number, NewEntity> {
 
   /**
    * `structuredClone` and the cooperative clone copy any `Map` as a plain
-   * `Map`, dropping the index. Snapshots restore through this.
+   * `Map`, dropping the index. Snapshots restore through this. `positions`
+   * holds the creation positions that differ from the express id; without it
+   * the given order is kept.
    */
-  static from(entities: ReadonlyMap<number, NewEntity>): NewEntityMap {
-    return entities instanceof NewEntityMap ? entities : new NewEntityMap(entities);
+  static from(entities: ReadonlyMap<number, NewEntity>, positions?: ReadonlyMap<number, number>): NewEntityMap {
+    if (entities instanceof NewEntityMap) return entities;
+    const map = new NewEntityMap();
+    for (const [id, row] of entities) map.set(id, row, positions && (positions.get(id) ?? id));
+    return map;
   }
 
-  // Every ordered read first applies the order that `place` left pending.
+  // Every ordered read first sorts records that `set` put back out of order.
   override keys() { this.settle(); return super.keys(); }
   override values() { this.settle(); return super.values(); }
   override entries() { this.settle(); return super.entries(); }
@@ -177,38 +181,23 @@ export class NewEntityMap extends Map<number, NewEntity> {
     return (this.byType?.get(type.toUpperCase()) ?? new Map<number, NewEntity>()).values();
   }
 
-  /** Insertion order for sparse inverse capture; new keys sort after old keys. */
-  creationOrderEnd(): number { this.settle(); return this.order?.end ?? 0; }
-  positionOf(id: number): number { this.settle(); return this.order?.positionOf(id) ?? Infinity; }
-  neighboursOf(id: number): EntityNeighbours | undefined { return this.order?.neighboursOf(id); }
-  /** The last record in creation order; null when there is none. */
-  lastId(): number | null { return this.order?.last ?? null; }
+  /** No record is placed after this position. */
+  creationOrderEnd(): number { return this.order?.last ?? 0; }
+  positionOf(id: number): number { return this.has(id) ? this.order!.positionOf(id) : Infinity; }
 
-  /** Put a restored record back between its former neighbours. The other
-   * records are visited once, by the next ordered read, however many records
-   * an undo restores before it (#14449). */
-  place(id: number, former: EntityNeighbours): void {
-    if (this.order?.place(id, former)) this.displaced = true;
-  }
-
-  /** Apply pending places. Native copies (`structuredClone`) need this first. */
+  /** Bring the native entries and the buckets into order. Native copies
+   * (`structuredClone`) need this first. Ordinary authoring appends and never
+   * gets here. */
   settle(): void {
-    if (this.displaced) this.restoreOrder(this.order!.ids());
-  }
-
-  /** Undo may restore a forgotten record before survivors. Only that explicit
-   * operation rebuilds ordering; ordinary authoring remains incremental. */
-  restoreBefore(before: ReadonlyMap<number, number | null>): void {
-    if (before.size) this.restoreOrder(restoreEntityOrder(this.keys(), before));
-  }
-  restoreOrder(ids: readonly number[]): void {
+    if (!this.order?.displaced) return;
+    const ids = this.order.sort([...super.keys()]);
     const types = new Map<number, string>();
     for (const [type, bucket] of this.byType ?? []) for (const id of bucket.keys()) types.set(id, type);
     const byType = new Map<string, Map<number, NewEntity>>(), byReference = new Map<number, Set<number>>();
     const rows: Array<[number, NewEntity]> = [];
     for (const id of ids) {
-      const row = this.get(id), type = types.get(id);
-      if (!row || type === undefined) throw new Error('Created entity order changed before undo');
+      const row = super.get(id), type = types.get(id);
+      if (!row || type === undefined) throw new Error('Created entity index is incomplete');
       rows.push([id, row]);
       let bucket = byType.get(type);
       if (!bucket) byType.set(type, bucket = new Map());
@@ -222,8 +211,6 @@ export class NewEntityMap extends Map<number, NewEntity> {
     // Prepare metadata before publication; never reparse unrelated attributes.
     super.clear();
     for (const [id, row] of rows) super.set(id, row);
-    this.order = EntityOrder.from(ids);
-    this.displaced = false;
     this.byType = byType; this.byReference = byReference;
     this.slots = undefined; // Rebuilt from the reordered buckets on demand.
   }

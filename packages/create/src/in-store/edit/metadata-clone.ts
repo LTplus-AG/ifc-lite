@@ -86,14 +86,17 @@ export function cloneElementMetadata(
   // first pass both copies would land in the new list.
   const uniqueTargets = Array.from(new Set(targetExpressIds));
   const editedProperties = new Set<string>(), editedQuantities = new Set<string>();
-  if (view.hasChanges(sourceExpressId)) for (const change of view.getEffectiveChanges(sourceExpressId)) {
+  // Made once for all three steps: it reads every quantity of the source from the file (#14881).
+  // The steps between write to relationships and targets, never to the source.
+  const sourceChanges = view.getEffectiveChanges(sourceExpressId);
+  for (const change of sourceChanges) {
     if (change.entityId !== sourceExpressId || change.setName === undefined) continue;
     // Edited source values are copied through the effective mutation view
     // below, not by sharing their stale source definition.
     if (change.kind === 'property') editedProperties.add(change.setName);
     if (change.kind === 'quantity') editedQuantities.add(change.setName);
   }
-  const isDeleted = deletedDefinitions(view, sourceExpressId);
+  const isDeleted = deletedDefinitions(view, sourceExpressId, sourceChanges);
   const propertyNames = new Map<number, Set<string>>(), quantityNames = new Map<number, Set<string>>();
   const namesFor = (id: number, quantity: boolean): Set<string> => {
     const cache = quantity ? quantityNames : propertyNames;
@@ -158,6 +161,7 @@ export function cloneElementMetadata(
       if (joining.length > 0) editor.setPositionalAttribute(relId, index, appendTargetsToList(attrs[index], joining));
       // Joining the relation would hand these targets the sets they must not get.
       for (const { targets, setIds } of partial.values()) {
+        // Several sets stay a plain list in the session; STEP export spells the type (#14588).
         const owner = asRef(attrs[1]), sets = setIds.map(refToken);
         editor.addEntity('IfcRelDefinesByProperties', [
           generateIfcGuid(guidRandom), owner === null ? null : refToken(owner),
@@ -168,6 +172,6 @@ export function cloneElementMetadata(
       if (joining.length > 0 || partial.size > 0) touched++;
     }
   }
-  cloneEffectiveMetadata(view, editor, sourceExpressId, uniqueTargets, dataStore);
+  cloneEffectiveMetadata(view, editor, sourceExpressId, uniqueTargets, dataStore, sourceChanges);
   return { relationshipsTouched: touched };
 }

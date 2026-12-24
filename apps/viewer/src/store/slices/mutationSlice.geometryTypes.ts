@@ -8,6 +8,7 @@
  * plus the direction-to-offset step `duplicateEntity` sizes a copy with.
  */
 
+import type { FailedEdit, Refused } from '@/lib/refusal';
 import type {
   BeamInStoreParams,
   ColumnInStoreParams,
@@ -109,7 +110,7 @@ export interface MutationGeometryActions {
     expressId: number,
     deltaIfc: [number, number, number],
     batchId?: string,
-  ) => { ok: true; newCoordinates: [number, number, number] } | { ok: false; reason: string };
+  ) => { ok: true; newCoordinates: [number, number, number] } | Refused;
   /**
    * Absolute version of `translateEntity` — replaces the entity's
    * storey-local position instead of adding a delta. Same chain
@@ -119,7 +120,7 @@ export interface MutationGeometryActions {
     modelId: string,
     expressId: number,
     position: [number, number, number],
-  ) => { ok: true; newCoordinates: [number, number, number] } | { ok: false; reason: string };
+  ) => { ok: true; newCoordinates: [number, number, number] } | Refused;
   /**
    * Rotate an IfcProduct about the storey-up Z axis by `deltaYaw`
    * radians. Updates RefDirection on the placement's
@@ -138,7 +139,7 @@ export interface MutationGeometryActions {
     modelId: string,
     expressId: number,
     deltaYaw: number,
-  ) => { ok: true; newYawZ: number } | { ok: false; reason: string };
+  ) => { ok: true; newYawZ: number } | Refused;
   /**
    * Snapshot of the placement's current yaw about Z (radians) plus
    * the metadata the UI needs to render a rotation gizmo. Returns
@@ -182,7 +183,7 @@ export interface MutationGeometryActions {
     newStart: [number, number, number],
     newEnd: [number, number, number],
     batchId?: string,
-  ) => { ok: true; newLength: number } | { ok: false; reason: string };
+  ) => { ok: true; newLength: number } | Refused;
   /** Rebuild a resized wall's mesh locally and for collaborators. */
   refreshWallMesh: (modelId: string, expressId: number) => void;
   /**
@@ -218,7 +219,7 @@ export interface MutationGeometryActions {
     modelId: string,
     expressId: number,
     distanceFromStart: number,
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number }; openings: { toLeft: number; toRight: number; skipped: number } } | { ok: false; reason: string };
+  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number }; openings: { toLeft: number; toRight: number; skipped: number } } | Refused;
   /**
    * Read-only helper for the Split-tool live preview: projects an
    * arbitrary storey-local 3D cursor onto the wall axis and returns
@@ -243,7 +244,7 @@ export interface MutationGeometryActions {
     modelId: string,
     expressId: number,
     distanceFromStart: number,
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | { ok: false; reason: string };
+  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | Refused;
   /**
    * Linear-element analogue of `readWallSplitProjection`. Returns
    * null when the entity isn't an `addBeam` / `addColumn` /
@@ -282,7 +283,7 @@ export interface MutationGeometryActions {
     expressId: number,
     cutA: [number, number],
     cutB: [number, number],
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | { ok: false; reason: string };
+  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | Refused;
   /**
    * Add a fully-anchored IfcColumn (and its sub-graph) to a parsed model.
    * Returns the new column's expressId, or null if the model can't be
@@ -292,37 +293,37 @@ export interface MutationGeometryActions {
     modelId: string,
     storeyExpressId: number,
     params: ColumnInStoreParams | ProfiledColumnInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcWall anchored to a storey. */
   addWall: (
     modelId: string,
     storeyExpressId: number,
     params: WallInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcSlab anchored to a storey. */
   addSlab: (
     modelId: string,
     storeyExpressId: number,
     params: SlabInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcBeam anchored to a storey: a rectangle (`Width` x `Height`) or a parametric `Profile`. */
   addBeam: (
     modelId: string,
     storeyExpressId: number,
     params: BeamInStoreParams | ProfiledBeamInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add a free-standing IfcDoor anchored to a storey. */
   addDoor: (
     modelId: string,
     storeyExpressId: number,
     params: DoorInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add a free-standing IfcWindow anchored to a storey. */
   addWindow: (
     modelId: string,
     storeyExpressId: number,
     params: WindowInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /**
    * Cut an opening into a host wall (or slab), or place a door or window in
    * one: the whole graph as one undo batch, the host re-meshed with its void
@@ -341,32 +342,32 @@ export interface MutationGeometryActions {
     modelId: string,
     storeyExpressId: number,
     params: SpaceInStoreParams,
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcRoof: a flat slab-like rectangle or polygon, or a roof by footprint with EdgeSlopes. */
   addRoof: (
     modelId: string,
     storeyExpressId: number,
     params: RoofInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcPlate (thin flat element) — slab-like rectangle or polygon. */
   addPlate: (
     modelId: string,
     storeyExpressId: number,
     params: PlateInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Add an IfcMember (generic structural — brace, post, strut). */
   addMember: (
     modelId: string,
     storeyExpressId: number,
     params: MemberInStoreParams | ProfiledMemberInStoreParams
-  ) => { expressId: number } | { error: string };
+  ) => { expressId: number } | FailedEdit;
   /** Auto-generate IfcSpace volumes for every enclosed area formed by the storey's walls
    *  (existing + overlay). `dryRun: true` detects without emitting — for live UI previews. */
   generateSpacesFromWalls: (
     modelId: string,
     storeyExpressId: number,
     options?: GenerateSpacesOptions,
-  ) => GenerateSpacesResult | { error: string };
+  ) => GenerateSpacesResult | FailedEdit;
   /**
    * Duplicate an existing IfcRoot product in a chosen direction.
    * Offset magnitude is one source-bbox dimension along the picked
@@ -382,5 +383,5 @@ export interface MutationGeometryActions {
     sourceExpressId: number,
     direction?: DuplicateDirection,
     options?: DuplicateInStoreOptions
-  ) => { expressId: number; globalId: number } | { error: string };
+  ) => { expressId: number; globalId: number } | FailedEdit;
 }

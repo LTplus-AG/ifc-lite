@@ -85,21 +85,22 @@ test('#3726: the discovery scan finds this repo\'s real snapshots', () => {
   })
     .split('\n')
     .filter(Boolean);
-  const found = discoverSnapshots({
-    trackedFiles: tracked,
-    readFile: (p) => readFileSync(join(REPO_ROOT, p), 'utf8'),
-    isRepoFile: (p) => {
-      try {
-        return statSync(join(REPO_ROOT, p)).isFile();
-      } catch {
-        return false;
-      }
-    },
-  });
+  const readFile = (p) => readFileSync(join(REPO_ROOT, p), 'utf8');
+  const isRepoFile = (p) => {
+    try {
+      return statSync(join(REPO_ROOT, p)).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const found = discoverSnapshots({ trackedFiles: tracked, readFile, isRepoFile });
   // The gate refuses to run below three; a scan that silently found nothing is
   // the failure mode this asserts against.
   assert.ok(found.length >= 3, `expected >= 3 snapshots, found ${found.length}`);
-  assert.ok(found.some((s) => s.path === ALLOWLIST));
+  assert.ok(found.some((s) => s.path === 'scripts/agents-md-budget.txt'));
+  // The size allowlist counts only while it has rows: an empty one pins no file.
+  const hasRows = recordedFiles(readFile(ALLOWLIST), isRepoFile).size > 0;
+  assert.equal(found.some((s) => s.path === ALLOWLIST), hasRows);
 });
 
 test('#3726 replay: #3689 re-recorded the allowlist on a tree that predated #3668', () => {

@@ -113,7 +113,7 @@ ${generateTypeTraits()}
         }
     }
 
-${generateSchemaQueries(schema, typeUniverse.entities, visibility)}impl fmt::Display for IfcType {
+${generateSchemaQueries(schema, typeUniverse.entities, orderedEntities, visibility)}impl fmt::Display for IfcType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.name())
     }

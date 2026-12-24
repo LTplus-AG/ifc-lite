@@ -56,7 +56,7 @@ function createNativeRoomService(store: StoreApi) {
     // Await the canonical native mesh producer so an immediately preceding
     // script edit cannot derive rooms from an older renderer snapshot.
     const initial = store.getState(), initialPlane = buildStoreyWorkplane(initial, model.modelId, storeyId, 0);
-    if ('refused' in initialPlane) return { walls:[],factory:SpacePlateHandle,unavailable:initialPlane.refused };
+    if ('refused' in initialPlane) return { walls:[],factory:SpacePlateHandle,unavailable:initialPlane.refused.reason };
     if (!initial.models.get(model.modelId)?.geometryResult) return {walls:[],factory:SpacePlateHandle,unavailable:'Current native mesh geometry is unavailable'};
     const frameBefore = JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>initialPlane.localToRender(point as [number,number,number])));
     const ids = storeyRoomGeometryIds(initial, model.modelId, storeyId, initialPlane);
@@ -65,7 +65,7 @@ function createNativeRoomService(store: StoreApi) {
       if (mesh.status !== 'applied') throw new Error(`Room native geometry preparation ${mesh.status}; retry after the model finishes updating`);
     }
     const state = store.getState(), plane = buildStoreyWorkplane(state, model.modelId, storeyId, 0);
-    if ('refused' in plane) return {walls:[],factory:SpacePlateHandle,unavailable:plane.refused};
+    if ('refused' in plane) return {walls:[],factory:SpacePlateHandle,unavailable:plane.refused.reason};
     if (JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>plane.localToRender(point as [number,number,number])))!==frameBefore) throw new Error('The native storey/model frame changed during Room preparation');
     const missing = missingRoomWallGeometry(state,model.modelId,storeyId,plane);
     if (missing) return {walls:[],factory:SpacePlateHandle,unavailable:missing};

@@ -85,7 +85,7 @@ function ViewportContainerLive() {
   // Scan-to-BIM detections under review (#6894): a lazy host, mounted only while a run exists.
   const scanRunActive = useViewerStore((s) => s.scanDetectionRun !== null);
 
-  const { loadFile, loading, clearAllModels, loadFilesSequentially, addModel } = useIfc();
+  const { loadFile, loading, loadFilesSequentially, loadFederatedIfcx, addModel } = useIfc();
   const releaseGeometryMemory = useViewerStore((s) => s.releaseGeometryMemory);
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
@@ -168,7 +168,7 @@ function ViewportContainerLive() {
     handleStartBlank,
     handleGeometrySettingsReload,
   } = useViewportFileIngestion(
-    { loadFile, clearAllModels, loadFilesSequentially, addModel },
+    { loadFile, loadFilesSequentially, loadFederatedIfcx, addModel },
     webGpuGuard,
   );
   // Check if any models are loaded (even if hidden) - used to show empty 3D vs starting UI
@@ -200,14 +200,13 @@ function ViewportContainerLive() {
   // WebGPU viewport, or openings/spaces hidden in 2D/3D reappear in the world
   // view (issue #1337: a 900 m-tall IfcOpeningElement roof-cutter rendered as
   // a giant salmon column). The viewport hides them by id on the GPU; the
-  // Cesium GLB builder reads `geometryResult.meshes`, so it gets the list
-  // without them. A list of references, built only while the world view is on.
+  // Cesium GLB builder gets the whole list and the same ids, because a reopened
+  // model's stored shapes join the list only there (#14770).
   const cesiumGeometryResult = useMemo(() => {
     if (!cesiumEnabled || !mergedGeometryResult || !sceneGeometry) return null;
-    const hidden = typeHidden.ids;
-    return { ...mergedGeometryResult, meshes: hidden.size ? sceneGeometry.filter((mesh) => !hidden.has(mesh.expressId)) : sceneGeometry };
+    return { ...mergedGeometryResult, meshes: sceneGeometry };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cesiumEnabled, mergedGeometryResult, sceneGeometry, geometryVersion, typeHidden]);
+  }, [cesiumEnabled, mergedGeometryResult, sceneGeometry, geometryVersion]);
 
   const computedIsolatedIds = useVisibilityIsolation();
 
@@ -248,7 +247,7 @@ function ViewportContainerLive() {
             cameraMapConversion={georef.baseMapConversion}
             projectedCRS={georef.projectedCRS}
             coordinateInfo={georef.coordinateInfo}
-            geometryResult={cesiumGeometryResult}
+            geometryResult={cesiumGeometryResult} typeHidden={typeHidden}
             computedIsolatedIds={computedIsolatedIds}
             lengthUnitScale={georef.lengthUnitScale}
             storeyElevations={georef.storeyElevations}

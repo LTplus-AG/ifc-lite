@@ -347,3 +347,68 @@ it('a Building outside the project tree isolates as itself until the session att
     ...PARSED, [SITE]: sorted([...ALL, OUTSIDE_WALL]), [OUTSIDE]: [OUTSIDE_WALL], [OUTSIDE_STOREY]: [OUTSIDE_WALL],
   });
 });
+
+it('an assembly retyped to a container or room keeps its parts, also after undo and redo (#14577)', () => {
+  const state = useViewerStore.getState;
+  const part = view.createEntity('IfcWall', [guid(nextGuid++), null, 'Part', null, null, null, null, null]).expressId;
+  const nested = view.createEntity('IfcWall', [guid(nextGuid++), null, 'Nested', null, null, null, null, null]).expressId;
+  aggregate(7, part);
+  aggregate(part, nested);
+  const assembly = [7, part, nested];
+  const check = (label: string, isContainer: boolean) => {
+    const rows = treeRows();
+    const at = rows.findIndex(row => row.expressIds[0] === 7);
+    const below = rows.slice(at + 1).findIndex(row => row.depth <= rows[at].depth);
+    assert.deepEqual(sorted(rows.slice(at, at + 1 + below).flatMap(row => row.expressIds)), assembly, `rows, ${label}`);
+    assert.equal(rows.filter(row => assembly.includes(row.expressIds[0])).length, 3, `each once, ${label}`);
+    assert.deepEqual(eye(rows[at]), assembly, `eye, ${label}`);
+    for (const [id, own] of [[SITE, LEVEL_1], [STOREY_2, []]] as const) {
+      const contents = sorted([...LEVEL_2, ...own, part, nested]);
+      assert.deepEqual(eye(rows.find(row => row.expressIds[0] === id)!), contents, `eye of #${id}, ${label}`);
+      assert.deepEqual(isolate(id), contents, `isolate #${id}, ${label}`);
+    }
+    if (!isContainer) return;
+    assert.deepEqual(isolate(7), assembly, `isolate, ${label}`);
+    assert.deepEqual(sorted(expandRefToElements(state(), { modelId: 'm', expressId: 7 }).map(ref => ref.expressId)), assembly, `basket, ${label}`);
+  };
+  check('before', false);
+  for (const type of ['IfcSpace', 'IfcBuilding', 'IfcBuildingStorey']) {
+    const isContainer = type !== 'IfcSpace'; // isolation and the basket take a room as itself
+    assert.ok(state().setEntityType('m', 7, type));
+    check(type, isContainer);
+    state().undo('m');
+    check(`${type} undone`, false);
+    state().redo('m');
+    check(`${type} redone`, isContainer);
+    state().undo('m');
+  }
+});
+
+it("a room's eye covers the parts of an assembly in it, without edits too (#14577)", async () => {
+  await load(SOURCE.replace('ENDSEC;\nEND-ISO', `${wall(105)}\n${aggregates(106, ROOM_WALL, 105)}\nENDSEC;\nEND-ISO`));
+  const roomEye = () => eye(treeRows().find(row => row.expressIds[0] === ROOM)!);
+  assert.deepEqual(roomEye(), [ROOM, ROOM_WALL, 105]);
+  view.setAttribute(WALL, 'Name', 'Renamed');
+  assert.deepEqual(roomEye(), [ROOM, ROOM_WALL, 105], 'after an edit');
+});
+
+it('with several models open, an assembly retyped to a storey lists its parts in the storey list (#14577)', () => {
+  const part = view.createEntity('IfcWall', [guid(nextGuid++), null, 'Part', null, null, null, null, null]).expressId;
+  aggregate(7, part);
+  retype(7, 'IfcBuildingStorey');
+  const models = new Map([...useViewerStore.getState().models, ['empty', fixtureModel('empty')]]);
+  const unified = buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, modelId => modelId === 'm' ? view : null);
+  const storey = unified.flatMap(level => level.storeys).find(({ storeyId }) => storeyId === 7);
+  assert.deepEqual(storey?.elements, [part]);
+});
+
+it('a storey moved under a wall leaves the tree as it does after export and reload (#14577)', async () => {
+  view.setPositionalAttribute(REL_STOREYS, 5, [`#${STOREY_2}`]);
+  aggregate(OUTSIDE_WALL, STOREY_1);
+  const moved = { [SITE]: LEVEL_2, [BUILDING]: LEVEL_2, [STOREY_2]: LEVEL_2, [ANNEX]: [] };
+  assert.deepEqual(panel(), moved);
+  assert.deepEqual(isolate(STOREY_1), sorted(LEVEL_1), 'its contents can still be isolated');
+  const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+  await load(typeof content === 'string' ? content : new TextDecoder().decode(content));
+  assert.deepEqual(panel(), moved, 'reloaded');
+});

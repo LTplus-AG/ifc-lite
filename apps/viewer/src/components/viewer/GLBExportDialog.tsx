@@ -37,6 +37,7 @@ import { isNoRenderGeometryError } from '@ifc-lite/geometry';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
 import { produceNativeGlb } from '@/lib/export/native-glb';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { exportableModels } from '@/lib/export/capture-export';
 import { useTranslation } from '@/i18n';
@@ -129,7 +130,8 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
       });
       return { success: true, message: msg };
     } catch (err) {
-      if (!isNoRenderGeometryError(err)) console.error('Export failed:', err); // a typed refusal is expected (#7766)
+      const refused = isNoRenderGeometryError(err) || err instanceof ModelShapesUnreadableError;
+      if (!refused) console.error('Export failed:', err); // a typed refusal is expected (#7766)
       const kind = classifyLoadError(err);
       // The Rust boundary fails closed on an empty visible set; translate the
       // typed error into the operator-friendly message.
@@ -157,7 +159,8 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
       // it classifies as `unknown`, so capturing it would mint a fresh PostHog
       // issue per filter mistake and bury the trap signal this capture exists
       // to surface.
-      if (!isNoRenderGeometryError(err)) {
+      // Unreadable shapes (#14770): that message names the model, so it must not leave the browser.
+      if (!refused) {
         posthog.captureException(err, { context: 'export_glb', error_kind: kind });
       }
       return { success: false, message: errMsg };
@@ -206,7 +209,7 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
         <div className="w-32 pt-2">
           <Label>{t('geometryExport.glb.colorSourceLabel')}</Label>
         </div>
-        <div className="flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-2">
           <Select
             value={colorSource}
             onValueChange={(v) => setColorSource(v as ColorSource)}

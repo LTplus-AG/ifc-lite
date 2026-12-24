@@ -20,7 +20,8 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     void map.get(3)!.attributes;
     expect([...map.referenceSlotIds('IFCRELVOIDSELEMENT', 4, 900)]).toHaveLength(40);
     expect([...map.referencing(900)]).toHaveLength(40);
-    map.restoreOrder([...map.keys()].reverse());
+    map.set(41, rel(41), 0.5); // Placed first, so the next ordered read sorts.
+    expect(map.keys().next().value).toBe(41);
     map.delete(7);
     stop();
     expect(exposed).toEqual([3]);

@@ -69,3 +69,26 @@ it('#9411 reorders undo indices without rereading unrelated geometry payloads', 
   expect(visits).toBe(0);
   expect(view.getNewEntities().map(row => row.expressId)).toEqual([first, second]);
 });
+
+// Edited ids that do not ascend. The undone record returns to its own place, also when the view was copied in between.
+for (const copy of ['none', 'copy', 'copy twice', 'copy inside a transaction'] as const) it(`#14449 compound undo restores the order of edited records (state copy: ${copy})`, () => {
+  const view = new MutablePropertyView(null, 'overrides');
+  for (const id of [500, 600, 3]) view.setAttribute(id, 'Name', '#900');
+  recordCompoundMutation(view, draft => { draft.removeAttributeMutation(600, 'Name'); draft.setAttribute(700, 'Name', '#900'); });
+  if (copy === 'copy inside a transaction') view.runAtomic(draft => draft.prepareAtomic(() => {}).commit());
+  else for (let i = 0; i < ['none', 'copy', 'copy twice'].indexOf(copy); i++) view.prepareAtomic(() => {}).commit();
+  expect(view.getAttributeOverrideReferenceCandidates(900)).toEqual([500, 3, 700]);
+  undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected compound inverse'); });
+  expect(view.getAttributeOverrideReferenceCandidates(900)).toEqual([500, 600, 3]);
+});
+
+it('#14449 a rolled back transaction leaves the places of edited records alone', () => {
+  const view = new MutablePropertyView(null, 'overrides');
+  for (const id of [500, 600, 3]) view.setAttribute(id, 'Name', '#900');
+  recordCompoundMutation(view, draft => { draft.removeAttributeMutation(600, 'Name'); draft.setAttribute(700, 'Name', '#900'); });
+  const prepared = view.prepareAtomic(draft => { draft.setAttribute(2, 'Name', '#900'); });
+  prepared.commit();
+  prepared.rollback();
+  undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected compound inverse'); });
+  expect(view.getAttributeOverrideReferenceCandidates(900)).toEqual([500, 600, 3]);
+});

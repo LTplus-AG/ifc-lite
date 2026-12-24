@@ -18,7 +18,7 @@ import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
-import { instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import { instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
   clearDirectSnapshotOwner,
   fitCameraToSnapshot,
@@ -179,11 +179,13 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
+    let unreadable = false; // then the file is read anew, which need not wait for the 3D view
+    const needed = async (part: Promise<ArrayBuffer | null>) => { const buffer = await part; unreadable ||= !buffer; return buffer; };
     const [gpuBuf, metaBuf, sourceBuf, renderer] = await Promise.all([
-      trace.span('cache.snapshotRead', () => stream.gpu),
-      trace.span('cache.read', () => stream.meta),
-      stream.source,
-      waitRendererReady(isStale),
+      needed(trace.span('cache.snapshotRead', () => stream.gpu)),
+      needed(trace.span('cache.read', () => stream.meta)),
+      needed(stream.source),
+      waitRendererReady(() => unreadable || isStale(), trace),
     ]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();
@@ -253,7 +255,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
     if (isStale()) return 'stale';
     const supply = instancedShardSupplyToken(modelId);
-    const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
+    const supplyMoved = () => instancedShardModelRemoved(modelId, supply);
     typeToken = {};
     const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
     if (!typeOk || isStale() || supplyMoved() || rendererChanged()) {
@@ -305,6 +307,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const adoptedEntry = entry;
     setOpfsAnalysisBacking(dataStore, {
       flatEvidence: analysis.flat,
+      coordinateInfo: geometry.coordinateInfo,
       async readMeshes() {
         const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
           console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);
@@ -354,20 +357,19 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const supersession = revalidateAgainst ? watchLoadSupersession('any') : null;
+    const supersession = watchLoadSupersession('any');
     runAfterModelSettled(
       { job: 'opfs-revalidate', modelId, store: dataStore },
       () => {
-        if (isStale()) { supersession?.stop(); return; }
+        if (isStale()) { supersession.stop(); return; }
         const identity = startLoadSourceIdentity(modelId, file, isStale);
-        if (!revalidateAgainst || !supersession) return;
         void revalidateServedCacheHit({
           file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
           supersession,
           deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
         });
       },
-      () => supersession?.stop(),
+      () => supersession.stop(),
     );
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
       const release = stream.release;

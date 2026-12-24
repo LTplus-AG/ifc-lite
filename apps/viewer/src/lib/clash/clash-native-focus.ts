@@ -1,11 +1,12 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { clashElementCache } from '@/lib/clash/element-cache';
+import { clashElementCache, clashElementIdentity } from '@/lib/clash/element-cache';
+import { levelShiftSince, shiftedClashBounds, shiftedPositions } from '@/lib/clash/level-shift';
 import { useViewerStore } from '@/store';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
-import { type Clash, type ClashElement, type ClashElementRef } from '@ifc-lite/clash';
+import { type Clash, type ClashElementRef } from '@ifc-lite/clash';
 import { contactClusters } from '@ifc-lite/clash/contact';
 import { buildClashPairColors, CLASH_COLOR_A } from '@/lib/clash/clash-colors';
 import { clashFramingBounds } from '@/lib/clash/clash-framing';
@@ -31,8 +32,6 @@ export function createClashFocus(options: {
   installClashGhost: (ids: Set<number>) => void;
 }) {
   const { installClashIsolation, installClashGhost } = options;
-  const elementsByIdentity = clashElementCache;
-  const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
   const refOf = (ref: ClashElementRef): SelectionRef | null => {
     const state = useViewerStore.getState();
     const loaded = state.models.has(ref.model);
@@ -89,16 +88,22 @@ export function createClashFocus(options: {
     const colors = buildClashPairColors(a ? clash.a.ref : null, b ? clash.b.ref : null);
     state.setClashHighlightColors(colors);
     let contactDrawn = false;
-    // The pair as shown now comes first: the copies a main-thread run keeps stay
-    // where detection found them when the storeys are exploded or stacked since.
-    // Both shapes come from one source, or they could sit at different heights;
-    // a mesh whose CPU buffers were released reads as empty and does not count.
-    const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null | undefined) => {
+    // What the run stored stays where detection found it when the storeys are
+    // exploded or stacked since, so it moves by the difference (#14575).
+    const shiftOf = levelShiftSince(state.clashRawResult, state);
+    const bounds = clash.bounds ? shiftedClashBounds(clash.bounds, shiftOf(clash.a), shiftOf(clash.b)) : null;
+    const keptCopy = (ref: ClashElementRef): ResolvedFocusGeometry | null => {
+      const kept = clashElementCache.current.get(clashElementIdentity(ref));
+      return kept ? { key: kept.key, positions: shiftedPositions(kept.positions, shiftOf(ref)), indices: kept.indices } : null;
+    };
+    // The pair as shown now comes first, the copies a main-thread run keeps second.
+    // Both shapes come from one source: one of them may predate a model edit.
+    // A mesh whose CPU buffers were released reads as empty and does not count.
+    const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null) => {
       const pair = [a && read(clash.a), b && read(clash.b)] as const;
       return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
     };
-    const [elA, elB] = pairFrom(resolveClashElementOnDemand)
-      ?? pairFrom((ref) => elementsByIdentity.current.get(elementIdentity(ref))) ?? [];
+    const [elA, elB] = pairFrom(resolveClashElementOnDemand) ?? pairFrom(keptCopy) ?? [];
     if (elA && elB) {
       try {
         const clusters = contactClusters(
@@ -118,12 +123,12 @@ export function createClashFocus(options: {
     }
     if (!contactDrawn) {
       state.setClashContactLines(null);
-      state.setClashOverlapBox(clash.bounds ? { min: clash.bounds.min, max: clash.bounds.max } : null);
+      state.setClashOverlapBox(bounds);
     }
     applyFocusMode(globalIds, mode);
     paintClashOverLens(colors);
     state.setClashSelectedId(clash.id);
-    const framing = clash.bounds ? clashFramingBounds(clash.bounds) : null;
+    const framing = bounds ? clashFramingBounds(bounds) : null;
     requestAnimationFrame(() => {
       const cb = useViewerStore.getState().cameraCallbacks;
       if (framing && cb.frameClashRegion) {

@@ -278,12 +278,12 @@ describe('parseRawStepInput', () => {
 
   it('rejects list literals with an actionable error, without corrupting the value', () => {
     const result = parseRawStepInput('(1,2,3)');
-    assert.deepStrictEqual(result, { error: 'Lists and typed values must be edited from the script panel' });
+    assert.deepStrictEqual(result, { errorKey: 'properties.rawStepRow.listOrTyped' });
   });
 
   it('rejects typed-value literals the same way', () => {
     const result = parseRawStepInput("IFCLABEL('x')");
-    assert.deepStrictEqual(result, { error: 'Lists and typed values must be edited from the script panel' });
+    assert.deepStrictEqual(result, { errorKey: 'properties.rawStepRow.listOrTyped' });
   });
 
   it('falls back to treating an unrecognised token as a plain string', () => {

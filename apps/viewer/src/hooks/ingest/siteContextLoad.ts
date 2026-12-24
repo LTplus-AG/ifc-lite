@@ -21,6 +21,7 @@
  * Revision 2 retains its own frame and requires declared compatible heights.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { SiteContextFormatError, type SiteContextLayer } from '@ifc-lite/site-context';
@@ -121,7 +122,10 @@ function emptyCategoryMessage(layer: SiteContextLayer): string {
     if (ground.status === 'ground-unavailable' && ground.groundIssue) return ground.groundIssue.message;
   }
   const reasons = layer.issues.map((issue) => issue.message).join('; ');
-  return `The ${layer.kind} of this site context has no geometry${reasons ? `: ${reasons}` : '.'}`;
+  const category = translate(`siteContext.category.${layer.kind}`);
+  return reasons
+    ? translate('notices.siteContext.emptyBecause', { category, reason: reasons })
+    : translate('notices.siteContext.empty', { category });
 }
 
 /**
@@ -232,7 +236,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       return;
     }
     if (!anchor && useViewerStore.getState().models.size > (options.targetKind === 'federated' ? 0 : 1)) {
-      toast.info('No loaded model is georeferenced, so the site context is shown in its own frame, not around a model.');
+      toast.info(translate('notices.siteContext.ownFrame'));
     }
     if (doc.snapshot && options.arrival?.wholeCategory && plan.here.kind === 'buildings') {
       await markWorldwideSubject(doc.snapshot, plan.here, options.arrival.anchorModelId);
@@ -310,10 +314,10 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     // One site context per scene, on every path: this model replaces the loaded one of its kind.
     await adoptSiteContextModel(options.modelId, { ...plan.here, issues }, options.arrival);
     if (heightAssumed && !doc.snapshot) {
-      toast.info('The model states no vertical datum, so its heights were taken as LN02 (EPSG:5728) to place the site context.');
+      toast.info(translate('notices.siteContext.heightAssumed'));
     }
     if (record?.federationAlignmentStatus === 'failed') {
-      toast.error('The site context could not be placed against the model\'s georeference; it is shown in its own frame.');
+      toast.error(translate('notices.siteContext.notPlaced'));
     }
     for (const layer of plan.siblings) {
       if (isStale()) return;

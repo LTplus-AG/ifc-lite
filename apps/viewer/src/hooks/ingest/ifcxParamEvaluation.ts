@@ -10,6 +10,7 @@
  * the parser keeps the stored geometry for any occurrence it could not re-evaluate.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
 import { toast } from '../../components/ui/toast.js';
 
@@ -111,13 +112,14 @@ export async function withIfcxParamEvaluation<T>(
   const badBake = diagnostics.find(d => d.status === 'invalid' && d.code === 'outputDigest');
   const notified = diagnostics.filter(isNotified);
   if (badBake) {
-    toast.info(`Stored geometry at ${badBake.path} did not match its bake digest. It is visible for inspection and excluded from geometry analysis and export.`);
+    toast.info(translate('notices.load.badBake', { path: badBake.path }));
     return result;
   }
   if (notified.length > 0) {
     const [first] = notified;
-    const more = notified.length > 1 ? ` (+${notified.length - 1} more, see console)` : '';
-    toast.info(`Parametric geometry kept its stored shape: ${first.message}${more}`);
+    toast.info(notified.length > 1
+      ? translate('notices.load.storedShapesKept', { reason: first.message, more: notified.length - 1 })
+      : translate('notices.load.storedShapeKept', { reason: first.message }));
   }
   return result;
 }

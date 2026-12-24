@@ -33,7 +33,6 @@ import { decodeElevationContext } from './elevationContextDecode';
 import { decodeFootprintContext } from './footprintContextDecode';
 import { loadCityModel } from './cityModelLoad';
 import { loadSiteContextModel } from './siteContextLoad';
-import { drapeWorldwideSatelliteImagery, WORLDWIDE_SATELLITE_ATTRIBUTION } from './terrainImageryTiles';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rastersFixturePath = resolve(here, '../../../../../packages/site-context/src/providers/__fixtures__/elevation-rasters.json');
@@ -452,7 +451,7 @@ test('no-operator Overture footprints suppress 3D on terrain outage, retain plan
   );
 });
 
-test('privacy.third-party refusal blocks context-source ingest and Esri worldwide imagery stays off by default with credit constant', async t => {
+test('privacy.third-party refusal blocks context-source ingest', async t => {
   resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] });
   const fetched = t.mock.method(globalThis, 'fetch', async () => { throw new Error('no request may go out'); });
   const bounds = [4.88, 52.37, 4.89, 52.38];
@@ -482,17 +481,4 @@ test('privacy.third-party refusal blocks context-source ingest and Esri worldwid
     );
   }
   assert.equal(fetched.mock.callCount(), 0);
-
-  // Esri imagery refused when privacy disabled AND when VITE_ESRI_WORLD_IMAGERY is unset.
-  const privRes = await drapeWorldwideSatelliteImagery('missing-model');
-  assert.equal(privRes.ok, false);
-  if (!privRes.ok) assert.match(privRes.reason, /disabled by privacy/);
-
-  resetFeaturesForTest();
-  const defaultRes = await drapeWorldwideSatelliteImagery('missing-model');
-  assert.equal(defaultRes.ok, false);
-  if (!defaultRes.ok) assert.match(defaultRes.reason, /not enabled in this build/);
-
-  assert.match(WORLDWIDE_SATELLITE_ATTRIBUTION.text, /Powered by Esri/);
-  assert.match(WORLDWIDE_SATELLITE_ATTRIBUTION.licence, /confirmation pending/);
 });

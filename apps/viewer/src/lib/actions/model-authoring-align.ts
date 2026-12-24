@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { alignmentStoreyInStore, type PlanBox } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
+import { refusalFrom, RefusalError } from '@/lib/refusal';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
@@ -36,7 +37,7 @@ export function reviewAlignment(state: ViewerState, batch: ModelAuthoringBatch, 
     throw new AuthoringRefusal('conflict', 'The current native Align placement differs from the captured expected state');
   }
   try { row.resolved.alignment.storeyId = alignmentStoreyInStore(target, { reference, targets, mode: op.mode }); }
-  catch (error) { throw new AuthoringRefusal('invalid', error instanceof Error ? error.message : String(error)); }
+  catch (error) { throw new AuthoringRefusal('invalid', refusalFrom(error)); }
   const owned = prepared.get(batch)?.get(row.index);
   if (!owned || owned.digest !== batchDigest(batch) || !owned.current(state)) {
     throw new AuthoringRefusal('blocked', 'Prepare current native Align geometry before approving this row');
@@ -61,7 +62,7 @@ export async function prepareReviewedAlignments(get: () => ViewerState, batch: M
   for (const row of preview.rows) {
     if (row.op.op !== 'element.align') continue;
     const binding = row.resolved.alignment;
-    if (!binding || !row.modelId || row.status !== 'blocked') throw new Error(row.issue ?? 'The native Align row is not eligible for geometry preparation');
+    if (!binding || !row.modelId || row.status !== 'blocked') throw new RefusalError({ reason: row.issue ?? 'The native Align row is not eligible for geometry preparation', message: row.issueMessage });
     const lease = readOnlyModelEditLease(get(), row.modelId);
     if (!lease) throw new Error('The native Align source is unavailable');
     valid(); lease.validate();
@@ -83,5 +84,5 @@ export async function prepareReviewedAlignments(get: () => ViewerState, batch: M
   prepared.set(batch, results);
   const fresh = previewModelAuthoring(get(), batch);
   const failure = fresh.rows.find(row => row.op.op === 'element.align' && row.status !== 'ready');
-  if (failure) { prepared.delete(batch); throw new Error(failure.issue ?? 'The native Align writer refused the prepared geometry'); }
+  if (failure) { prepared.delete(batch); throw new RefusalError({ reason: failure.issue ?? 'The native Align writer refused the prepared geometry', message: failure.issueMessage }); }
 }

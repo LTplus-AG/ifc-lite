@@ -203,7 +203,8 @@ describe('scan-to-BIM creation round trip (#6894)', () => {
   it('refuses an empty batch, writing nothing', { skip }, async () => {
     const primary = await load(blankFile('METRE'));
     const outcome = createScanElements({ modelId: primary.id, proposals: [], scanName: 'room.e57' });
-    assert.deepEqual(outcome, { ok: false, reason: 'No accepted proposals to create.' });
+    assert.equal(outcome.ok, false);
+    assert.equal(!outcome.ok && outcome.reason, 'No accepted proposals to create.');
     assert.equal(useViewerStore.getState().undoStacks.get(primary.id)?.length ?? 0, 0);
   });
 });

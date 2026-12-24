@@ -60,7 +60,7 @@ export function conformsTo(registry: SchemaRegistry, type: string, expected: str
 }
 
 /** Follow defined types down to the underlying primitive (`IfcLengthMeasure` -> `REAL`). */
-function underlying(registry: SchemaRegistry, type: string): string {
+export function expressPrimitive(registry: SchemaRegistry, type: string): string {
   let current = type;
   for (let hops = 0; hops < 8 && registry.types[current]; hops++) current = registry.types[current];
   return current.toUpperCase();
@@ -98,7 +98,7 @@ export function schemaAttributes(
       if (!attribute.optional) throw new Error(`${op}: ${type}.${attribute.name} is mandatory`);
       return null;
     }
-    const primitive = underlying(registry, attribute.type);
+    const primitive = expressPrimitive(registry, attribute.type);
     if (typeof value === 'boolean') {
       if (primitive !== 'BOOLEAN' && primitive !== 'LOGICAL') throw new Error(`${op}: ${type}.${attribute.name} is not a boolean`);
       return value ? '.T.' : '.F.';

@@ -5,22 +5,21 @@
 import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives, runsOnPR } from './workflow-job-condition.mjs';
 import { implies, replaceOutsideStrings, stripActionsStrings } from './workflow-pr-paths.mjs';
 
+// Every trigger is asked about every path, so each pattern is compiled once.
+function compiledOnce(compile) {
+  const built = new Map();
+  return (glob) => {
+    if (!built.has(glob)) built.set(glob, compile(glob));
+    return built.get(glob);
+  };
+}
+
 // Lane globs use picomatch semantics. A subtree also covers its directory.
-const regexCache = new Map();
+export const globToRegExp = compiledOnce((glob) => compileGlob(glob));
 
-export function globToRegExp(glob) {
-  const cached = regexCache.get(glob);
-  if (cached) return cached;
-  const built = compileGlob(glob);
-  regexCache.set(glob, built);
-  return built;
-}
-
-// GitHub workflow paths quantify the previous literal. Keep these patterns
-// out of the paths-filter cache, where ? consumes a separate character.
-export function workflowPathRegExp(glob) {
-  return compileGlob(glob, true);
-}
+// GitHub workflow paths quantify the previous literal. They have a cache of
+// their own, because in the paths-filter ? consumes a separate character.
+export const workflowPathRegExp = compiledOnce((glob) => compileGlob(glob, true));
 
 function compileGlob(glob, workflow = false) {
   if (typeof glob !== 'string' || glob.length === 0) {
@@ -262,7 +261,7 @@ export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
  *
  * Two literal shapes, both of which the real gates use:
  *   - a quoted string that is itself a repo path (`'packages'`, `'apps'`,
- *     `'.github/workflows'`, `'apps/landing/app.jsx'`)
+ *     `'.github/workflows'`, `'apps/landing/src/content/bench-rows.html'`)
  *   - `join(ROOT, 'tests', 'benchmark', 'baseline.json')` and the same shape
  *     with any root identifier
  *

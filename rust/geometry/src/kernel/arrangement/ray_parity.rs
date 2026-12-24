@@ -23,6 +23,51 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     side_of_edges(q1, q2, t) != Sign::Zero
 }
 
+/// Whether the segment `q1→q2` meets triangle `t` at all: unlike
+/// [`exact_seg_hits_tri`] it also counts an end on `t` and a line through one of
+/// its edges or corners, and a segment in the plane of `t`. As exact as the
+/// predicates (their products must not underflow), also for a `t` without area.
+pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    let apart = |k: usize| {
+        q1[k].max(q2[k]) < t[0][k].min(t[1][k]).min(t[2][k])
+            || q1[k].min(q2[k]) > t[0][k].max(t[1][k]).max(t[2][k])
+    };
+    if (0..3).any(apart) {
+        return false;
+    }
+    // Of a `t` without area the three sides lie on one line. A segment that is not in
+    // one plane with that line has a side of each sign, so it counts as beside too.
+    let beside = |s: [Sign; 3]| s.contains(&Sign::Positive) && s.contains(&Sign::Negative);
+    let ends = [q1, q2].map(|q| orient3d_explicit(t[0], t[1], t[2], q));
+    if ends[0] != Sign::Zero && ends[0] == ends[1] {
+        return false;
+    }
+    !beside([(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| orient3d_explicit(q1, q2, a, b)))
+        && (ends != [Sign::Zero; 2] || !apart_in_plane(q1, q2, t))
+}
+
+/// Whether a line parts the segment `q1→q2` from triangle `t`, both in one plane.
+/// Two convex shapes that don't meet have such a line along a side of one of them;
+/// only two on one line don't, and there the bounding boxes tell. A line that parts
+/// them in one of the three axis views parts them in space, so no view has to be
+/// chosen, and one that shows the plane edge-on just finds none.
+fn apart_in_plane(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    [(0, 1), (1, 2), (2, 0)].into_iter().any(|(i, j)| {
+        let side = |a: [f64; 3], b: [f64; 3], p: [f64; 3]| {
+            Sign::from_f64(geometry_predicates::orient2d([a[i], a[j]], [b[i], b[j]], [p[i], p[j]]))
+        };
+        let beyond = |a, b, c| {
+            let s = side(a, b, q1);
+            s != Sign::Zero && s == side(a, b, q2) && s != side(a, b, c)
+        };
+        let corners = t.map(|p| side(q1, q2, p));
+        (corners[0] != Sign::Zero && corners == [corners[0]; 3])
+            || beyond(t[0], t[1], t[2])
+            || beyond(t[1], t[2], t[0])
+            || beyond(t[2], t[0], t[1])
+    })
+}
+
 /// The one side of all three edges of `t` on which the line `q1→q2` passes, or
 /// `Zero` when it misses `t`. Of the two triangles at an edge it meets exactly, it
 /// passes one. One copy for every caller: the exact test inside it is large.
@@ -195,3 +240,7 @@ pub(super) fn point_inside(p: [f64; 3], tris: &[Tri], far_l: f64, aabb: Aabb) ->
     let far = sound_far(p, ray_dir(), far_l, aabb);
     tris.iter().filter(|t| exact_seg_hits_tri(p, far, t)).count() % 2 == 1
 }
+
+#[cfg(test)]
+#[path = "ray_parity_tests.rs"]
+mod tests;

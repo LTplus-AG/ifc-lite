@@ -20,6 +20,7 @@
  * the slice composes them the day it wants `tx.store.addCurtainWall`.
  */
 
+import { failedEdit, refusalFrom, type FailedEdit } from '@/lib/refusal';
 import {
   addCurtainWallToStore,
   addGridToStore,
@@ -33,17 +34,17 @@ import {
 } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 import { ensureStoreyPlacement } from './storeyPlacement.js';
 
 export type CurtainWallOutcome =
   | { readonly expressId: number; readonly partIds: readonly number[]; readonly build: CurtainWallBuildResult }
-  | { readonly error: string };
+  | FailedEdit;
 
 export type GridOutcome =
   | { readonly expressId: number; readonly build: GridBuildResult }
-  | { readonly error: string };
+  | FailedEdit;
 
 /** Model-local names of what one curtain wall is made of, for the storey tree. */
 const PART_TYPE = { member: 'IFCMEMBER', plate: 'IFCPLATE' } as const;
@@ -54,12 +55,12 @@ function writeOnStorey<T>(
   modelId: string,
   storeyId: number,
   build: (editor: StoreEditor, anchor: ReturnType<typeof resolveSpatialAnchor>) => T,
-): T | { error: string } {
+): T | FailedEdit {
   const get = store.getState;
-  const denial = mutationDenial(get(), modelId);
-  if (denial) return { error: denial };
+  const denial = mutationRefusal(get(), modelId);
+  if (denial) return failedEdit(denial);
   const target = modelEditTarget(get(), modelId);
-  if (!target) return { error: `No model loaded for id "${modelId}"` };
+  if (!target) return failedEdit(modelUnavailable(modelId));
   try {
     return recordModellingEdit(store, modelId, (_methods, draft) => {
       // A storey without an ObjectPlacement (optional in the schema) gets one at the origin.
@@ -67,7 +68,7 @@ function writeOnStorey<T>(
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return failedEdit(refusalFrom(error));
   }
 }
 

@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { editRefusalError } from '@/lib/edit-refusals';
+import { RefusalError, type Refusal } from '@/lib/refusal';
 import { readStoreyInventory, readTopAttachment, setTopConstraintInStore, type TopConstraint } from '@ifc-lite/create';
 import { PropertyValueType } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
@@ -11,11 +14,11 @@ import { effectiveStoreyId } from '@/lib/effective-storey';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { runInspectorEdit } from './inspector-edits';
 
-export function attachWallTop(modelId: string, wallId: number, constraint: TopConstraint, onError?: (reason: string) => void): boolean {
+export function attachWallTop(modelId: string, wallId: number, constraint: TopConstraint, onError?: (refused: Refusal) => void): boolean {
   return runInspectorEdit(modelId, tx => {
     const remesh = recordModellingEdit(useViewerStore, modelId, (_methods, draft) => {
       const store = tx.store.models.get(modelId)?.ifcDataStore;
-      if (!store) throw new Error('Model is no longer loaded');
+      if (!store) throw new RefusalError(modelUnavailable(modelId));
       return setTopConstraintInStore(store, draft, wallId, constraint).remesh;
     }, tx.batchId);
     // Native graph publication covers geometry. Attachment properties are
@@ -45,20 +48,20 @@ export function wallOffsets(modelId: string, wallId: number) {
   return { base: wall.start[2], top, attached: !!attachment, wall };
 }
 
-export function setWallOffset(modelId: string, wallId: number, kind: 'top' | 'base', value: number, onError?: (reason: string) => void): boolean {
+export function setWallOffset(modelId: string, wallId: number, kind: 'top' | 'base', value: number, onError?: (refused: Refusal) => void): boolean {
   return runInspectorEdit(modelId, tx => {
-    if (!Number.isFinite(value)) throw new Error('Enter a finite offset in metres');
+    if (!Number.isFinite(value)) throw editRefusalError('editRefusal.finiteOffset');
     const offsets = wallOffsets(modelId, wallId);
-    if (!offsets || kind === 'top' && offsets.top === null) throw new Error('A resolved storey top is required');
+    if (!offsets || kind === 'top' && offsets.top === null) throw editRefusalError('editRefusal.storeyTopRequired');
     const delta = value - (kind === 'top' ? offsets.top! : offsets.base);
     const height = offsets.wall.height + (kind === 'top' ? delta : offsets.attached ? -delta : 0);
-    if (height < 0.1) throw new Error('The wall must be at least 0.1 m tall');
+    if (height < 0.1) throw editRefusalError('editRefusal.wallMinHeight', { height: '0.1' });
     // Keep the attachment; unlike typing Height, this edits its implicit offset.
     const sized = commitElementSize(useViewerStore, modelId, wallId, { kind: 'wall', height });
-    if (!sized.ok) throw new Error(sized.reason);
+    if (!sized.ok) throw new RefusalError(sized);
     if (kind === 'base') {
       const moved = tx.store.translateEntity(modelId, wallId, [0, 0, delta], tx.batchId);
-      if (!moved.ok) throw new Error(moved.reason);
+      if (!moved.ok) throw new RefusalError(moved);
     }
     return [wallId, ...sized.remesh];
   }, onError);

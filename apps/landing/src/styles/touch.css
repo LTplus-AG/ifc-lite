@@ -1,0 +1,27 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* For fingers: 44 px to hit, whatever the size of the letters. */
+
+@media (max-width: 760px), (pointer: coarse) {
+  .world .depths { margin: -8px 0 -5px; }
+  .world .note[data-open]:not([data-open='']) .depths { margin-bottom: 4px; }
+  .depths button { min-height: 44px; min-width: 44px; text-align: left; }
+  .modes label { min-width: 44px; }
+  .world .more { gap: 0 22px; }
+  .world .more:not(:has(.btn)) { margin: -8px 0 -10px; }
+  .more :is(a, .link), .index-foot a, .register .d a { display: inline-flex; align-items: center; min-height: 44px; min-width: 24px; position: relative; }
+  .more :is(a, .link)::after { content: ''; position: absolute; inset: 0 -11px; }
+  .register .t { position: relative; justify-self: start; }
+  .register .t::after { content: ''; position: absolute; inset: -9px -8px; }
+  .register .d { margin: -4px 0 -9px; }
+  .index-side li { padding: 0; }
+  .index-side :is(li, section > p) a { display: inline-flex; align-items: center; min-height: 44px; }
+  .packs li { grid-template-columns: 1fr auto; align-items: center; }
+  .index-side li .fine { display: block; margin-top: -10px; }
+  /* These stand in or beside a line of text. Their reach grows, their place stays. */
+  :is(.plan figcaption, .rows dd) a { position: relative; white-space: nowrap; }
+  .code .copy::after, :is(.plan figcaption, .rows dd) a::after { content: ''; position: absolute; inset: -15px -8px; }
+  .world .source::after, .world .links .brand::after { content: ''; position: absolute; inset: 0 0 -19px; }
+}

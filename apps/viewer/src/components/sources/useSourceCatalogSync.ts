@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileSourceProvider, PluginContext, SourceContainer, SourceFile } from '@ifc-lite/plugin-api';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -178,7 +179,7 @@ export function useSourceCatalogSync({ provider, ctx, setError, onSynced }: UseS
           const fileCount = filePage.items.length;
           const partial = containerPage.cursor !== undefined || filePage.cursor !== undefined;
           toast.success(
-            `Synced ${folderCount} folder${folderCount === 1 ? '' : 's'} and ${fileCount} IFC file${fileCount === 1 ? '' : 's'}${partial ? ' (more available — use Load more)' : ''}`,
+            translate(partial ? 'notices.sources.catalogSyncedPartly' : 'notices.sources.catalogSynced', { folders: folderCount, files: fileCount }),
           );
         }
       } catch (err) {

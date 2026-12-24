@@ -19,7 +19,9 @@
  * Express ids are preserved, overlay-allocated ones included, so the mesher's
  * output keys straight back onto the model. Geometry styles use the caller's
  * load-time wire; material appearances travel with the effective subgraph so
- * its pre-pass can refresh their colours after edits.
+ * its pre-pass can refresh their colours after edits. So do colours per
+ * triangle and textures: the wire holds one colour per item, and the mesher
+ * reads these maps from the buffer it meshes.
  */
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
@@ -35,6 +37,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { contextRootsFor } from './remesh-context-roots.js';
+import { presentationMapsOf } from './presentation-map-closure.js';
 import { gridReferenceContext, stepReferenceReader } from './grid-reference-context.js';
 import { collectGridPlacementDependents } from './grid-placement-dependents.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -146,6 +149,11 @@ export function serializeEntitySubgraph(
     if (typeof material !== 'number' || !walked.has(material)) continue;
     for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
   }
+  // A colour or texture map names its shape; the shape does not name the map.
+  const maps = presentationMapsOf(store, view, index, walked);
+  for (const id of maps) {
+    for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
+  }
   const owningGrid = gridReferenceContext(index, (id) => writer.line(id, false), schema);
   const expandedGrids = new Set<number>();
   // Set iteration visits newly added ids too. Each owning grid expands once,
@@ -174,7 +182,9 @@ export function serializeEntitySubgraph(
     if (narrowed !== null) lines.set(id, narrowed);
   }
 
-  const ids = [...lines.keys()].sort((a, b) => a - b);
+  // By id, but the maps last and in their own order: the first one on a shape counts.
+  const mapIds = new Set(maps.filter((id) => lines.has(id)));
+  const ids = [...lines.keys()].filter((id) => !mapIds.has(id)).sort((a, b) => a - b).concat([...mapIds]);
   const body = ids.map((id) => lines.get(id)).join('\n');
   const text = `${stepHeader(schema)}${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
   return { bytes: new TextEncoder().encode(text), ids: new Set(ids), unreadable: writer.unreadable };

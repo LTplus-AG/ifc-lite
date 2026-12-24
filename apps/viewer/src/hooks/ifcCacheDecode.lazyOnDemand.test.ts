@@ -10,7 +10,8 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { StringTable, EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
-import { BinaryCacheWriter, type CacheDataStore } from '@ifc-lite/cache';
+import { BinaryCacheWriter, toCacheDataStore, type CacheDataStore } from '@ifc-lite/cache';
+import { IfcParser } from '@ifc-lite/parser';
 import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 import { decodeCachedMetadata } from './ifcCacheDecode.js';
 import { rebuildOnDemandMaps } from '../utils/spatialHierarchy.js';
@@ -76,6 +77,35 @@ describe('cache hit on-demand maps', () => {
     dataStore.getProperties(11);
     assert.equal(builds(), 1);
     assert.deepEqual(dataStore.onDemandPropertyMap?.get(11)?.slice().sort(), [50, 51]);
+  });
+
+  it('list the sets of an element in the order of the fresh parse, not by number (#14624)', async () => {
+    const source = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('o.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,$);",
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#11=IFCWALL('0000000000000000000011',$,'V',$,$,$,$,$,$);",
+      ...[20, 22, 24].map((id) => `#${id}=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('v${id}'),$);`),
+      ...[21, 23, 25].map((id) => `#${id}=IFCPROPERTYSET('00000000000000000000${id}',$,'Same',$,(#${id - 1}));`),
+      ...[31, 33].map((id) => `#${id}=IFCELEMENTQUANTITY('00000000000000000000${id}',$,'Qto',$,$,());`),
+      // Linked as 25, 21, 23 and 33, 31; #44 repeats a link and must not list #21 again.
+      "#50=IFCRELDEFINESBYPROPERTIES('0000000000000000000050',$,$,$,(#10,#11),#25);",
+      "#40=IFCRELDEFINESBYPROPERTIES('0000000000000000000040',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#21,#23)));",
+      "#44=IFCRELDEFINESBYPROPERTIES('0000000000000000000044',$,$,$,(#10),#21);",
+      "#52=IFCRELDEFINESBYPROPERTIES('0000000000000000000052',$,$,$,(#10),#33);",
+      "#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#10),#31);",
+      'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
+    const sourceBuffer = new TextEncoder().encode(source).buffer as ArrayBuffer;
+    const fresh = await new IfcParser().parseColumnar(sourceBuffer, { disableWorkerScan: true });
+    const buffer = await new BinaryCacheWriter().write(toCacheDataStore(fresh), undefined, sourceBuffer, { includeGeometry: false, omitSourceHash: true });
+    const { dataStore } = await decodeCachedMetadata({ buffer, sourceBuffer }, undefined, counting().trace);
+    assert.deepEqual(fresh.onDemandPropertyMap?.get(10), [25, 21, 23]);
+    assert.deepEqual(dataStore.onDemandPropertyMap?.get(10), [25, 21, 23]);
+    assert.deepEqual(dataStore.onDemandPropertyMap?.get(11), [25]);
+    assert.deepEqual(fresh.onDemandQuantityMap?.get(10), [33, 31]);
+    assert.deepEqual(dataStore.onDemandQuantityMap?.get(10), [33, 31]);
+    const values = (store: { getProperties(id: number): Array<{ properties: Array<{ value: unknown }> }> }) => store.getProperties(10).map((set) => set.properties[0]?.value);
+    assert.deepEqual(values(dataStore), values(fresh));
+    assert.deepEqual(values(dataStore), ['v24', 'v20', 'v22'], 'the values of #25, #21 and #23');
   });
 
   it('an assignment replaces a map as a plain field', async () => {

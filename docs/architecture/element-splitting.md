@@ -363,7 +363,9 @@ sourceExpressId, targetExpressIds)` (`metadata-clone.ts`) that:
 1. Walks every `IfcRelDefinesByProperties` referencing the source,
    appends the target to its `RelatedObjects` list. When the relation names
    several sets and the target may take only some of them, the target gets
-   its own relation for those.
+   its own relation for those. STEP export writes several sets as
+   `IFCPROPERTYSETDEFINITIONSET((#a,#b))`; IFC2X3 has no such type, so there
+   each set gets a relation of its own.
 2. Same for `IfcRelDefinesByType` (occurrence → type).
 3. Same for `IfcRelAssociatesClassification` and
    `IfcRelAssociatesMaterial`.

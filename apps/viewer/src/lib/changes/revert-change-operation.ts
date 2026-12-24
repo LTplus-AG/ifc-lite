@@ -9,7 +9,7 @@ import { hasAppearanceHistoryEntry } from '@/lib/appearance/history';
 import { applyRedoToView, applyUndoToView } from '@/store/slices/mutation-history-apply';
 import { leavesPartialPosition } from '@/lib/geo/complete-position';
 import { georefPatch } from '@/store/slices/mutation-history-replay';
-import { inverseMutationTargets, revertedMutationIds } from '@/store/slices/mutation-inverse-registry';
+import { inverseMutationTargets, markReverted } from '@/store/slices/mutation-inverse-registry';
 import { mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
 import { changeOperations, type ChangeOperation } from './change-operations.js';
 
@@ -103,7 +103,6 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       const current = store.getState();
       if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
     }
-    for (const id of ids) revertedMutationIds(store).add(id);
     // The viewer's Ctrl+Y addresses the active model. Keep the just-undone
     // operation reachable even when the drawer row belonged to another model.
     store.getState().setActiveModel(live.modelIds[0]);
@@ -159,7 +158,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
   }
 
   const registry = inverseMutationTargets(store);
-  for (const mutation of live.mutations) revertedMutationIds(store).add(mutation.id);
+  for (const modelId of live.modelIds) markReverted(store, modelId, live.mutations.filter(mutation => mutation.modelId === modelId), true);
   let batchId: string | undefined;
   for (const modelId of live.modelIds) {
     const inverses = ordered.filter(mutation => mutation.modelId === modelId).map(mutation => ({

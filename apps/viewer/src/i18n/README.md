@@ -826,6 +826,17 @@ short symbol/unit clusters (`⌘Z`, `m²`) — and ratchets a per-file count in
 node-tests job): a file's count may never rise above its baseline row,
 and a fall also fails until `node scripts/check-i18n-literals.mjs --update` re-records it (a ratchet in both directions).
 
+The same script also scans every non-test `.ts`/`.tsx` file under
+`apps/viewer/src` for English messages passed to `toast.*` (the message and its
+action label), including those that arrive through a variable or helper in the
+same file or through a helper listed in `NOTICE_HELPERS`, and for `reason: '…'` refusals in the terrain-image and element-editing code (the areas in
+`REFUSAL_RE`). Put such texts in `catalogues/notices.en.ts` (terrain-image reasons in
+`site-layers.en.ts`, reasons of the editing tools in `edit-refusals.en.ts`) and, outside
+React, read them with `resolve` from `@/i18n/registry` when the message is shown.
+A refusal that scripts or the assistant also read keeps its English `reason` and carries
+the catalogue key beside it (`lib/refusal.ts`); show it with `shownRefusal`. The scan does not follow text
+across files, into the parameters of a translation, or into `error.message`.
+
 ## Italian glossary and maintenance
 
 Use piano for storey, elemento for model product, proprietà, quantità,

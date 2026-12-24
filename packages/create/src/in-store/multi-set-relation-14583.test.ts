@@ -53,10 +53,10 @@ beforeAll(async () => {
     add('IfcElementQuantity', ['0000000000000000000A03', null, 'Qto_C', null, null, [add('IfcQuantityCount', ['Pieces', null, null, 1])]]),
   ];
   const relation = add('IfcRelDefinesByProperties', ['0000000000000000000B00', null, null, null, [`#${wall}`, `#${neighbour}`], sets]);
-  files.bare = s.save();
+  files.typed = s.save();
   const list = `(${sets.join(',')})`;
-  expect(files.bare).toContain(`),${list});`);
-  files.typed = files.bare.replace(new RegExp(`^(${relation}=.*),\\(${sets.join(',')}\\)\\);$`, 'm'), `$1,IFCPROPERTYSETDEFINITIONSET(${list}));`);
+  expect(files.typed).toMatch(new RegExp(`^${relation}=`, 'm'));
+  files.bare = files.typed.replace(`),IFCPROPERTYSETDEFINITIONSET(${list}));`, `),${list});`);
   expect(files.typed).not.toBe(files.bare);
 }, 120_000);
 
@@ -169,9 +169,9 @@ it.each(['typed', 'bare'] as const)('#14583 a roof plane that goes takes every s
   const own = ['Pset_R1', 'Pset_R2'].map((name, i) => `#${editor.addEntity('IfcPropertySet', [`0000000000000000000C0${i}`, null, name, null, []]).expressId}`);
   editor.addEntity('IfcRelDefinesByProperties', ['0000000000000000000C09', null, null, null, [`#${last}`], own]);
   const list = `(${own.join(',')})`, text = authored.save();
-  expect(text).toContain(`(#${last}),${list});`);
+  expect(text).toContain(`(#${last}),IFCPROPERTYSETDEFINITIONSET(${list}));`);
 
-  const s = await open(spelling === 'bare' ? text : text.replace(`,${list});`, `,IFCPROPERTYSETDEFINITIONSET(${list}));`));
+  const s = await open(spelling === 'typed' ? text : text.replace(`,IFCPROPERTYSETDEFINITIONSET(${list}));`, `,${list});`));
   editFootprintRoofInStore(s.store, new StoreEditor(s.store, s.view), roofId, { EdgeSlopes: [slope, 0, slope, 0] });
   expect(planes(s)).not.toContain(last);
   expect(s.save()).not.toContain("'Pset_R");

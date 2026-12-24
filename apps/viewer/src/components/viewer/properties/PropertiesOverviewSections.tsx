@@ -14,6 +14,8 @@ import { ZoneVolumeBreakdown } from '../ZoneVolumeBreakdown';
 import { ModelMetadataPanel } from './ModelMetadataPanel';
 import { PersistentCollapsible } from './PersistentCollapsible';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
+import { PostalAddressSection } from './PostalAddressSection';
+import type { PostalAddressPart } from './postalAddress';
 import { AttributeEditorField } from './AttributeEditorField';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
 import type { useInheritedTypeQuantities } from './useInheritedTypeQuantities';
@@ -71,13 +73,14 @@ export function PropertiesEmptyOrModelView({
   );
 }
 
-/** Overview collapsible sections above the PropertiesPanel tabs: IFC Attributes, Structure, and Location Zones. */
+/** Overview collapsible sections above the PropertiesPanel tabs: IFC Attributes, Address, Structure, and Location Zones. */
 export function PropertiesOverviewSections({
   findQuery,
   editMode,
   selectedEntity,
   selectedEntityId,
   foundAttributes,
+  foundAddress,
   foundStructure,
   foundZones,
   inheritedTypeQuantities,
@@ -90,6 +93,7 @@ export function PropertiesOverviewSections({
   selectedEntity: EntityRef | null;
   selectedEntityId: number | null;
   foundAttributes: ReadonlyArray<{ name: string; value: string | number | boolean }>;
+  foundAddress: ReadonlyArray<PostalAddressPart>;
   foundStructure: ReadonlyArray<SpatialContainmentStat> | undefined;
   foundZones: ReadonlyArray<ZoneMembershipRow> | undefined;
   inheritedTypeQuantities: ReturnType<typeof useInheritedTypeQuantities>;
@@ -128,6 +132,7 @@ export function PropertiesOverviewSections({
           </CollapsibleContent>
         </PersistentCollapsible>
       )}
+      <PostalAddressSection parts={foundAddress} findQuery={findQuery} />
       {foundStructure && foundStructure.length > 0 && (
         <PersistentCollapsible id="structure" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
           <InspectorSectionTrigger title={t('properties.panel.structureHeading')} count={foundStructure.length} />

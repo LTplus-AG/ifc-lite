@@ -47,13 +47,12 @@ import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import type { GeometryProcessorDisposer } from './ingest/geometryHandleDisposal.js';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
+import { announceOrShowFailure, failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
 import { classifyLoadError } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
-import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
-import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
+import { beginResumableLoad } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
@@ -66,7 +65,7 @@ function hydrateMutations(): void {
 
 /**
  * A primary replaces the scene after admission. A federated addition uses its
- * allocated model ID and shared RTC. Ordinary loads share finalizeModel for
+ * allocated model ID and the scene's RTC offset (`sharedRtcOffsetForAdd`). Ordinary loads share finalizeModel for
  * georeferencing and saved edits. Local streaming requires an exclusive scene.
  */
 export type LoadTarget =
@@ -78,8 +77,6 @@ export type LoadTarget =
       visible?: boolean;
       collapsed?: boolean;
       loadedAt?: number;
-      /** Shared RTC offset from the earliest existing model (IFC Z-up). */
-      sharedRtcOffset?: { x: number; y: number; z: number };
     };
 
 /**
@@ -180,19 +177,23 @@ export function useIfcLoader() {
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
     const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
-    const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
+    const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError, options?.siteContextArrival !== undefined);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
-      onFailure: error => {
+      onFailure: async error => {
         const candidate = useViewerStore.getState().models.get(modelId);
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
         const message = formatLoadError(error, file.name, 'ifc_model_load');
         if (initialized) updateModel(modelId, { loadState: 'error', loadError: message });
-        if (surfaceStaleDeployment(error) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // a composition is not resumed: it gets the card
-        else showLoadError(message, classifyLoadError(error, 'ifc_model_load'));
-        settleLoadUi();
+        if (await announceOrShowFailure(error, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(message, classifyLoadError(error, 'ifc_model_load')))) settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
+    /** Nothing joins a streamed model, whose elements keep their own ids. An add refused late ends as a cancelled one does: its format takes back what it drew (#14656). */
+    const refusedBesideStreamed = (): boolean => {
+      if (target.kind !== 'federated' || !hasUnboundedStreamingModel(useViewerStore.getState().models)) return false;
+      showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); cancelled = true;
+      return true;
+    };
+    if (refusedBesideStreamed()) return;
     setLoading(true);
     useViewerStore.getState().setLoadingFileName(fileName);
     setError(null);
@@ -202,7 +203,7 @@ export function useIfcLoader() {
     const federatedHead = target.kind === 'federated' ? await localAdmission?.preflight() : undefined;
     if (federatedHead === null || isStale()) return;
     if (joiningPrimary && (!await waitForPrimaryInitialization(joiningPrimary.ready, metadataAbort.signal) || isStale())) { activity.cancelled = true; settleLoadUi(); return; }
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
+    if (refusedBesideStreamed()) return;
 
     {
       const scene = target.kind === 'federated' ? getGlobalRenderer()?.getScene() : undefined;
@@ -295,7 +296,7 @@ export function useIfcLoader() {
         get gpuParamModelGen() { return gpuParamModelGen; }, get modelCompletion() { return modelCompletion; },
       };
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
-      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
+      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, refusedBesideStreamed, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
       const isResourceRetryLoad = options?.isResourceRetry === true;
       const sourceIdentity: LoadSourceIdentity = {
         get modelSourceIdentity() { return modelSourceIdentity; }, set modelSourceIdentity(id) { modelSourceIdentity = id; },
@@ -356,10 +357,10 @@ export function useIfcLoader() {
         get omittedTypeRecords() { return omittedTypeRecords; }, set omittedTypeRecords(n) { omittedTypeRecords = n; },
       };
       await loadLocalSource({
-        file, modelId, target, options, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, isResourceRetryLoad, metadataAbort, activity, b,
+        file, modelId, target, options, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, refusedBesideStreamed, isResourceRetryLoad, metadataAbort, activity, b,
         describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}`, identity: sourceIdentity, session, firstPaint, facts, live, streamingMode,
         federatedHead, earlyScout, geometryKernel, localAdmission, loadFileRef,
-        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, showLoadError,
+        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, announceFrame: primarySession?.announceFrame, showLoadError,
         settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, setGeometryResult, setIfcDataStore,
         updateModel, setGeometryStreamingActive, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
       });

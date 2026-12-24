@@ -17,6 +17,7 @@
  * wall. Escape (or a double-click) stops chaining; a second Escape leaves.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { WallPlaceBar } from '@/components/viewer/tools/command/PlacementBars';
 import { WallPlaceScene } from '@/components/viewer/tools/command/WallPlaceScene';
 import { WallPlacePlan } from '@/components/viewer/tools/command/WallPlacePlan';
@@ -105,7 +106,7 @@ export const WALL_PLACE: ModelingCommand<WallPlaceGesture> = {
     const wall = tx.store.addWall(tx.modelId, tx.storeyId, {
       Start: [start[0], start[1], z], End: [end[0], end[1], z], Thickness, Height: top.Height,
     });
-    if ('error' in wall) throw new Error(`Couldn't add wall: ${wall.error}`);
+    if ('error' in wall) throw quotedRefusalError('editRefusal.add.wall', wall);
     // The attachment is part of the same undo step as the wall.
     if (top.attachTo) recordWallTop(tx.store, tx.modelId, wall.expressId, top.attachTo);
     // An L at the chained corner (and where the loop closes), a T where an end lands on another wall.

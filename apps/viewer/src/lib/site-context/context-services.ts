@@ -75,14 +75,6 @@ export function footprintGroundPolicy(
   };
 }
 
-/**
- * Esri World Imagery outside Switzerland stays off until Esri's terms for this use are confirmed.
- * A build turns it on with `VITE_ESRI_WORLD_IMAGERY=confirmed`.
- */
-export function worldwideImageryAllowed(flag: string | undefined = import.meta.env?.VITE_ESRI_WORLD_IMAGERY): boolean {
-  return flag?.trim() === 'confirmed';
-}
-
 /** Planner capabilities for worldwide loaders; browser-direct builds offer both without operator services. */
 export function contextServiceCapabilities(services = worldwideContextServices()): string[] {
   return [

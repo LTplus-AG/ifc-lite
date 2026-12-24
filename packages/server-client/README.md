@@ -95,7 +95,8 @@ const result = await client.parseParquet(stored); // or parseParquetStream(store
 ```
 
 Nothing is hashed or uploaded. A miss rejects with `IfcServerError` (`404`,
-`NOT_FOUND`); there is no upload to fall back to.
+`NOT_FOUND`); there is no upload to fall back to. A server upgrade can cause such
+a miss: upload the original file to the server again.
 
 The reference helpers (`isProcessedModelRef`, `normalizeProcessedModelHash`,
 `assertProcessedModelHash`, `processedModelSize`, `ProcessedModelRef`) are

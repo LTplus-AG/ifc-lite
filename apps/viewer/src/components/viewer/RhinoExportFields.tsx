@@ -45,7 +45,7 @@ function SelectRow<T extends string>({ label, value, options, labelOf, onChange,
   return (
     <div className="flex items-start gap-4">
       <Label className="w-32 pt-2">{label}</Label>
-      <div className="flex-1 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         <Select value={value} onValueChange={(next) => onChange(next as T)} disabled={disabled}>
           <SelectTrigger aria-label={label}>
             <SelectValue />

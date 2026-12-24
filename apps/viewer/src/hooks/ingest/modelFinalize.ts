@@ -9,6 +9,7 @@
  * `createModelFinalizer` and passes it to each format branch.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryDiagnostics, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
@@ -18,6 +19,7 @@ import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
+import { mixedProjectUnitMessages, mixedProjectUnitsOf } from '../../lib/units/mixed-project-units.js';
 import { toast } from '../../components/ui/toast.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
@@ -115,6 +117,8 @@ export interface ModelFinalizerContext {
   activity: ReturnType<typeof createModelLoadActivity>;
   isStale(): boolean;
   isCurrent(): boolean;
+  /** Ends an add with a message once the scene holds a streamed model, which may show only while the add loads. */
+  refusedBesideStreamed(): boolean;
   setProgress: ViewerState['setProgress'];
   registerModelOffset: ViewerState['registerModelOffset'];
   updateModel: ViewerState['updateModel'];
@@ -122,11 +126,14 @@ export interface ModelFinalizerContext {
 }
 
 export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel {
-  const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live } = ctx;
+  const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, refusedBesideStreamed, setProgress, registerModelOffset, updateModel, live } = ctx;
   return async (dataStore, geometryResult, schemaVersion, patch, instancedShards = [], gpuParametricBlobs = []) => {
     // A complete model carries its identity (#7022); the pass ran beside the load.
     const sourceContentHash = await trace.span('finalize.identityWait', () => live.placementIdentity);
     if (isStale()) return;
+    // #14566: here because every parsed load passes, a cached or reopened one too.
+    const mixedUnits = mixedProjectUnitsOf(dataStore);
+    const reportMixedUnits = () => mixedProjectUnitMessages(translate, fileName, mixedUnits).forEach((message) => toast.error(message));
     // Ordering notice (issue #1804): alignment is baked into a scan at
     // ITS load time (an f64 decode-time offset — it cannot be applied
     // retroactively to already-quantised f32 GPU positions). If this
@@ -144,10 +151,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
           st.georefMutations.get(modelId),
         );
         if (ownPlacement && computePointCloudAlignment(ownPlacement)) {
-          toast.info(
-            'Point clouds loaded before this model keep their raw coordinates — '
-            + 'reload the scan to align it with the model georeference.',
-          );
+          toast.info(translate('notices.scan.reloadToAlign'));
         }
       }
     }
@@ -165,6 +169,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       if (!spatialFinalize) return;
       const { preAlignment, federationAlignmentStatus, alignmentReference, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
+      if (refusedBesideStreamed()) return; // no await from here to `addModel`, so nothing can start streaming in between
       // Federation registry: transform expressIds to globally-unique ids.
       const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
       const idOffset = registerModelOffset(modelId, maxExpressId);
@@ -220,10 +225,11 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
         preAlignment, ...(alignmentReference ? { alignmentReference } : {}),
         federationAlignmentStatus, ifcSharedVerticalDatumAssumed, ...(landXmlAssumptionsApplied ? { landXmlAssumptionsApplied } : {}),
-        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
+        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
       };
       trace.span('finalize.publish', () => useViewerStore.getState().addModel(federatedModel));
       activity.published = true;
+      reportMixedUnits();
       options?.onModelRegistered?.();
       // The registry also holds scans that arrived before any compatible
       // anchor. Once this model is visible to `findReferenceSpatialModel`,
@@ -236,7 +242,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         useViewerStore.getState().setPointCloudAlignmentAvailable(hasRegisteredPointCloudAlignment());
       } catch (error) {
         console.error('[useIfc] point-cloud anchor realignment failed:', error);
-        toast.error('Point-cloud realignment failed; existing scan transforms were restored.');
+        toast.error(translate('notices.scan.realignFailed'));
       }
       // GPU-instancing (#1912): forward this model's shards now — NOT during
       // streaming — because the renderer drain re-homes each occurrence's raw
@@ -270,9 +276,10 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       loadError: patch?.loadError ?? null,
       pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
       ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
+      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
     }));
     activity.published = true;
+    reportMixedUnits();
     live.modelCompletion?.settleModel();
   };
 }

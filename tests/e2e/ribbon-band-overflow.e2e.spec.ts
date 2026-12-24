@@ -54,10 +54,10 @@ for (const locale of LOCALES) {
         const tab = tabs.nth(i);
         const name = (await tab.textContent())?.trim();
         await tab.click();
-        const frame = page.locator('.ribbon-band-frame');
+        const frame = page.locator('.scroll-strip-frame:has(.shell-ribbon-band)');
         const band = frame.locator('.shell-ribbon-band');
-        const end = frame.locator('[data-ribbon-scroll="end"]');
-        const start = frame.locator('[data-ribbon-scroll="start"]');
+        const end = frame.locator('[data-scroll-button="end"]');
+        const start = frame.locator('[data-scroll-button="start"]');
         const overflow = await band.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
         if (!overflow) {
           await expect(end, `${name}: nothing hidden, no button`).toBeHidden();

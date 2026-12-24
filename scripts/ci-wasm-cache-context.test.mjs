@@ -92,6 +92,11 @@ test('a cache hit without wasm-pack still gives tiles3d its context WASM', (t) =
   }
   assert.ok(existsSync(join(root, DIST_WASM)), 'the build output the test jobs download has no context WASM');
   assert.equal(readFileSync(join(root, DIST_WASM), 'utf-8'), 'built\n');
+  // The entry also carries what it was built from, so a job that gets only dist can build on it.
+  rmSync(join(root, CONTEXT_WASM));
+  const rebuilt = run(bare, 'node', ['packages/tiles3d/scripts/copy-metadata-wasm.mjs'], { CI: '1' });
+  assert.equal(rebuilt.status, 0, rebuilt.stdout + rebuilt.stderr);
+  assert.ok(existsSync(join(root, DIST_WASM)), 'the finished build was not recognised as built from these sources');
 });
 
 test('the cached build fails without wasm-pack, and a build without the context WASM is not recorded', (t) => {

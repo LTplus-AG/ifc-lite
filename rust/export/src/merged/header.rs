@@ -19,7 +19,7 @@ pub(super) fn output_schema(models: &[MergedModel], opts: &MergedOptions) -> Str
 
 /// Validate an explicit merge target schema before output; `None` keeps the
 /// first model's exact `FILE_SCHEMA` token (or `IFC4` when no model is given).
-pub(super) fn resolve_output_schema(models: &[MergedModel], opts: &MergedOptions) -> std::io::Result<String> {
+pub(crate) fn resolve_output_schema(models: &[MergedModel], opts: &MergedOptions) -> std::io::Result<String> {
     if let Some(target) = crate::file_schema::validate_target_schema(opts.schema.as_deref())? {
         return Ok(target);
     }

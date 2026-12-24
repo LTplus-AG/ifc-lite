@@ -6,7 +6,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
 import type { hashGeometry } from './mesh-geometry-hash.js';
-import type { repartitionHydratedRecoveryBucket, SceneRecoveryHost } from './scene-device-recovery.js';
+import type { repartitionHydratedRecoveryBucket, SceneBucketRecoveryHost } from './scene-device-recovery.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { selectEvictions, ResidencyShell } from './residency.js';
 import type { SubsetParentResidency } from './scene-subset-residency.js';
@@ -21,13 +21,13 @@ interface ColdResidencyDeps {
   vertexBytes: number;
 }
 
-export interface ColdResidencyHost extends SceneRecoveryHost {
+export interface ColdResidencyHost extends SceneBucketRecoveryHost {
   buckets: Map<string, PrecisionBucket>;
   coldBuckets: Set<string>;
-  modelTranslations: SceneRecoveryHost['modelTranslations'] & Pick<ModelTranslations, 'placeMesh' | 'sourceMesh'>;
+  modelTranslations: SceneBucketRecoveryHost['modelTranslations'] & Pick<ModelTranslations, 'placeMesh' | 'sourceMesh'>;
   residencyFrame: number;
   hostEvictionListeners: Set<() => void>;
-  lastDrawnFrame: SceneRecoveryHost['lastDrawnFrame'] & { getAnyUse(id: number): number | undefined };
+  lastDrawnFrame: SceneBucketRecoveryHost['lastDrawnFrame'] & { getAnyUse(id: number): number | undefined };
   fragmentPieces: { forBatch(batch: BatchedMesh): unknown };
   getResidentCpuBytes(): number;
   offLattice: WeakSet<MeshData>;

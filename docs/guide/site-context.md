@@ -651,11 +651,6 @@ public networks and `privacy.third-party`, carry approximate EGM2008/source-datu
 warnings, and make no guarantee of universal coverage, unlimited traffic, or zero
 upstream cost.
 
-Esri World Imagery draping outside Switzerland is **off by default** until Esri's
-terms are confirmed; a deployment opts in only by setting
-`VITE_ESRI_WORLD_IMAGERY=confirmed`, which displays Esri's required attribution
-while imagery is draped. Swiss swisstopo imagery is unaffected.
-
 When an operator configures `VITE_ELEVATION_SERVICE_URL` to a scoped relay route
 (for example `/api/context/elevation` or a trusted HTTPS prefix; HTTP allowed for
 localhost development), the browser uses that service instead of direct public

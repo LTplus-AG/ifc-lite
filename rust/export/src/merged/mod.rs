@@ -38,6 +38,7 @@ pub use entry_points::{export_merged, export_merged_with_stats, try_export_merge
 mod guid;
 mod header;
 mod line_edit;
+pub(crate) use header::resolve_output_schema;
 pub(crate) use line_edit::arg_refs;
 mod orphan_shape;
 mod output;

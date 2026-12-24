@@ -23,7 +23,7 @@ use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
 use super::cow::{next_occurrence, ReuseByName, SourceSets};
 use super::enumerated::enumerated_tokens;
-use super::jsval::{to_step_real, JsVal};
+use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
@@ -142,7 +142,7 @@ fn set_global_id(
 }
 
 /// The first attribute of source record `id`, as text.
-fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     let (_, attrs) = pass.src.entity(id)?;
     match attrs.into_iter().next()? {
         JsVal::Str(guid) => Some(guid),
@@ -200,6 +200,7 @@ fn pset_lines(
             let id = pass.allocate()?;
             let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
             let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
+            let value = super::counts::property_token(pass, host, &pset.name, prop, value);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
@@ -268,7 +269,8 @@ fn qset_lines(
             } else {
                 ""
             };
-            lines.push((id, format!("#{id}={entity}({},$,$,{}{formula});", quoted(&q.name), to_step_real(q.value)?)));
+            let value = super::counts::quantity_token(pass, host, &qset.name, &q.name, q.ty, q.value)?;
+            lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;

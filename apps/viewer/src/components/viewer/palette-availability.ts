@@ -23,7 +23,8 @@ import type { TranslationKey } from '@/i18n';
 import { useViewerStore, type ViewerState } from '@/store';
 import { canMutate, mutationDenialKey, mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
-import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { hasUnboundedStreamingModel, isUnboundedStreamingStore, UNBOUNDED_FEDERATION_REASON, UNBOUNDED_READ_ONLY_REASON, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
+import { resolveActiveDataStore } from './schedule/generate-schedule-helpers';
 import { getWebGPUStatus } from '@/hooks/useWebGPU';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
 import { modelWorkspaceTarget, resolveModelId } from '@/lib/commands/modeling/workspace-target';
@@ -227,6 +228,7 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
   }
   if (id.startsWith('schedule:')) {
     if (!hasData) return blocked('commandPalette.availability.ifc');
+    if (id === 'schedule:generate' && isUnboundedStreamingStore(resolveActiveDataStore(s.ifcDataStore, s.activeModelId, s.models))) return blocked(UNBOUNDED_SCHEDULE_REASON);
     if (id !== 'schedule:generate' && !s.scheduleData) return blocked('commandPalette.availability.schedule');
   }
   if ((id === 'extensions:author' && !context.activateRightPanel)

@@ -9,6 +9,7 @@
  */
 
 import { useTranslation } from '@/i18n';
+import { shownRefusal } from '@/lib/refusal';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { updateCommandGesture } from '@/lib/commands/modeling/runtime';
 import type { CommandHudProps } from '@/lib/commands/modeling/types';
@@ -46,8 +47,8 @@ export function TrimExtendBar({ gesture }: CommandHudProps<TrimExtendGesture>) {
               {preview.joinKind ? ` · ${t('trimExtend.bar.join', { kind: preview.joinKind })}` : ''}
             </span>
           ) : (
-            <span className="max-w-80 truncate px-1 text-xs text-status-danger" data-trim-extend="refused" title={preview.reason}>
-              {preview.reason}
+            <span className="max-w-80 truncate px-1 text-xs text-status-danger" data-trim-extend="refused" title={shownRefusal(preview.refusal, t)}>
+              {shownRefusal(preview.refusal, t)}
             </span>
           )}
         </>

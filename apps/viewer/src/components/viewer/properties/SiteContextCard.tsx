@@ -11,12 +11,10 @@
  * "terms unverified" caveat), verbatim.
  */
 
-import { worldwideImageryAllowed } from '@/lib/site-context/context-services';
 import { useState } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
-import { isFeatureEnabled } from '@/lib/features';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { SiteContextLayerKind } from '@ifc-lite/site-context';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
@@ -109,30 +107,8 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
       setDraping(false);
     }
   };
-  const drapeSatellite = async () => {
-    setDraping(true);
-    try {
-      const [{ drapeWorldwideSatelliteImagery }, { reportDrapeOutcomes }] = await Promise.all([
-        import('@/hooks/ingest/terrainImageryTiles'),
-        import('@/hooks/ingest/terrainImageryDrape'),
-      ]);
-      const result = await drapeWorldwideSatelliteImagery(model.id);
-      if (result.ok) reportDrapeOutcomes(result.value);
-      else toast.error(result.reason);
-    } catch (error) {
-      console.error('[site-context] satellite drape failed:', error);
-      toast.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setDraping(false);
-    }
-  };
-  const canDrapeWorldwide = info.kind === 'terrain'
-    && !info.planBox
-    && !info.imagery
-    && !model.terrainImagery
-    && Boolean(model.spatialReference?.horizontal?.id)
-    && worldwideImageryAllowed()
-    && isFeatureEnabled('privacy.third-party');
+  // A style without images takes them off the meshes; `terrainImagery` still records what was draped.
+  const showsTerrainImagery = model.geometryResult?.meshes.some((mesh) => mesh.textureRef) ?? false;
   const number = (value: number) => formatLocaleNumber(locale, value, { maximumFractionDigits: 0, useGrouping: false });
   return (
     <section className="border-b border-border" aria-labelledby={`site-context-card-${model.id}`}>
@@ -160,20 +136,13 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
         {info.imagery && (
           <Row label={t('siteContext.card.imagery')} value={`${info.imagery.attribution.text} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, info.imagery.nearGroundSampleDistance ?? info.imagery.groundSampleDistance, { maximumFractionDigits: 2 }) })}${info.imagery.nearGroundSampleDistance ? ` – ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, info.imagery.groundSampleDistance, { maximumFractionDigits: 2 }) })}` : ''}`} />
         )}
-        {!info.imagery && model.terrainImagery && (
+        {!info.imagery && model.terrainImagery && showsTerrainImagery && (
           <Row label={t('siteContext.card.imagery')} value={`${model.terrainImagery.sourceName} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, model.terrainImagery.displayedGsd, { maximumFractionDigits: 2 }) })}`} />
         )}
         {info.kind === 'terrain' && info.planBox && !info.imagery && (
           <div className="px-3 py-2">
             <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={draping} onClick={() => { void drape(); }}>
               {t('siteContext.card.drape')}
-            </Button>
-          </div>
-        )}
-        {canDrapeWorldwide && (
-          <div className="px-3 py-2">
-            <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={draping} onClick={() => { void drapeSatellite(); }}>
-              {t('siteContext.card.drapeSatellite')}
             </Button>
           </div>
         )}

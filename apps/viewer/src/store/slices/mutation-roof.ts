@@ -9,6 +9,7 @@
  * shared room the recorded definition is published with the body.
  */
 
+import { refusalFrom, refused, type Refused } from '@/lib/refusal';
 import { getFootprintRoofPlaneParts, refreshTopAttachmentsInStore, editFootprintRoofInStore, footprintDefinitionProperties, ROOF_FOOTPRINT_PSET, type RoofFootprintEdit, type FootprintRoofDefinition } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyValue } from '@ifc-lite/collab';
@@ -16,18 +17,18 @@ import { mirrorRoofMeasurements } from './mutation-roof-measurements.js';
 import { roomPropertyApi } from '@/lib/collab/room-property-api.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { rememberRemesh } from '@/lib/remesh/remesh-registry.js';
 import { modelEditTarget, recordResolvedModellingCommit, type ModelEditTarget, type ModellingStore } from './mutation-modelling-records.js';
 
-export type RoofEditOutcome = { readonly ok: true; readonly remesh: number[] } | { readonly ok: false; readonly reason: string };
+export type RoofEditOutcome = { readonly ok: true; readonly remesh: number[] } | Refused;
 type RoofDefinition = FootprintRoofDefinition | ReturnType<MutablePropertyView['getForEntity']>[number]['properties'];
 
 export function editRoofIn(store: ModellingStore, modelId: string, expressId: number, patch: RoofFootprintEdit): RoofEditOutcome {
-  const refusal = mutationDenial(store.getState(), modelId);
-  if (refusal) return { ok: false, reason: refusal };
+  const refusal = mutationRefusal(store.getState(), modelId);
+  if (refusal) return refused(refusal);
   const target = modelEditTarget(store.getState(), modelId);
-  if (!target) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+  if (!target) return refused(modelUnavailable(modelId));
   const depth = store.getState().undoStacks.get(modelId)?.length ?? 0;
   try {
     const { remesh } = withRoofDefinitionRollback(store, target, expressId, publish => recordResolvedModellingCommit(store, target, draft => draft.runAtomic(draft => {
@@ -46,7 +47,7 @@ export function editRoofIn(store: ModellingStore, modelId: string, expressId: nu
       });
     return { ok: true, remesh };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }
 

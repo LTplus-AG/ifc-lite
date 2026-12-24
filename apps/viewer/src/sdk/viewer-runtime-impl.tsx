@@ -9,6 +9,7 @@
  * connects, or the browser has previously installed extensions).
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { DEFAULT_FLAVOR_ID } from '@ifc-lite/extensions';
 import type { BimContext } from '@ifc-lite/sdk';
@@ -81,19 +82,15 @@ export function useExtensionHostLifecycle(
           syncFlag();
           const failed = statuses.filter((s) => !s.ok && s.record.enabled);
           if (failed.length > 0) {
-            const label = failed.length === 1
-              ? `Extension "${failed[0].id}" failed to load.`
-              : `${failed.length} extensions failed to load.`;
-            toast.error(`${label} Open the Extensions panel → Repair queue to retry.`);
+            toast.error(failed.length === 1
+              ? translate('notices.extensions.oneFailed', { id: failed[0].id })
+              : translate('notices.extensions.someFailed', { count: failed.length }));
           }
         })
         .catch((err) => {
           console.error('[ExtensionHostProvider] init failed:', err);
           const message = err instanceof Error ? err.message : String(err);
-          toast.error(
-            `Extension system failed to start: ${message}. Installed extensions ` +
-            `may be unavailable — open the Extensions panel to recover.`,
-          );
+          toast.error(translate('notices.extensions.systemFailed', { reason: message }));
         });
     }
 

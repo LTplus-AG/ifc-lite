@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { planBoxOf, type PlanBox } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
+import { RefusalError } from '@/lib/refusal';
 import { modelMeshes } from '@/lib/commands/modeling/align-boxes';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
@@ -14,7 +15,7 @@ export async function prepareNativeAlignmentGeometry(get: () => ViewerState, mod
   const native = await requestRemesh(get, modelId, ids, 'shape');
   if (native.status !== 'applied') throw new Error(`Align native geometry preparation ${native.status}; retry after the model finishes updating`);
   const state = get(), plane = buildStoreyWorkplane(state, modelId, storeyId, 0);
-  if (!isWorkplane(plane)) throw new Error(plane.refused);
+  if (!isWorkplane(plane)) throw new RefusalError(plane.refused);
   const boxes = new Map<number, PlanBox>();
   for (const id of ids) {
     const box = planBoxOf(modelMeshes(state, modelId), toGlobalIdFromModels(state.models, modelId, id), plane);

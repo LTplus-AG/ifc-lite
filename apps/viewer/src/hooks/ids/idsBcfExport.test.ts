@@ -59,6 +59,7 @@ function setup(expand: boolean, snapshots = false, cameraEnabled = true) {
     getScene: () => ({ getEntityBoundingBox: (id: number) => id === 10 ? near : id === 1_000_021 ? far : null,
       getInstancedEntityBounds: () => null }),
     renderWithResult: (options: RenderOptions) => { renders.push(options); return true; },
+    pendingFrameTables: () => null,
     getGPUDevice: () => null, requestRender: () => {},
   } as unknown as Renderer;
   setGlobalRendererRef({ current: renderer });

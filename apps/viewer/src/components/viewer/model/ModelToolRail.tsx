@@ -14,6 +14,7 @@
  * for the drawing tools, no selection for Split.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -80,7 +81,7 @@ function useWorkplaneBlockText(): string | null {
     [modelId, workplane, models, placement],
   );
   if (!block) return null;
-  return block.kind === 'noStorey' ? t('modelWorkspace.blocked.noStorey') : block.reason;
+  return block.kind === 'noStorey' ? t('modelWorkspace.blocked.noStorey') : shownRefusal(block, t);
 }
 
 export function ModelToolRail() {

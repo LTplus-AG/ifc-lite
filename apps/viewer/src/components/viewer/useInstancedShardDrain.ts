@@ -24,12 +24,11 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
-import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
+import { noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
-import { toast } from '@/components/ui/toast-store';
-import { resolve as t } from '@/i18n/registry';
-import { drainInstancedShards, hasPendingInstancedShards, markInstancedShardsUnreadable, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { tellPartMissing } from './tell-part-missing.js';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 import { fitInstanceOnlyBounds, instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import type { Bounds } from './streamingBounds.js';
@@ -89,6 +88,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         const trace = activeLoadTrace(); // #6979: shards only arrive while a load streams
         const ownerless: string[] = [];
         const unreadable: string[] = [];
+        const notUploaded: string[] = [];
         let uploaded = 0;
         let dropped = 0;
         const liveModels = useViewerStore.getState().models;
@@ -116,27 +116,26 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           // CRITICAL: never let a shard upload throw out of the drain.
           // addInstancedShard creates GPU buffers; on a degraded backend whose
           // device is being lost (e.g. CI's SwiftShader), createBuffer throws.
-          // Instanced overlays are non-essential, so a failed shard is dropped:
-          // the flat geometry still renders.
+          // A failed shard is dropped, so the rest still draws. Its elements are in
+          // no flat mesh, so the user is told that they are missing.
           let outcome: 'uploaded' | 'dropped' = 'dropped';
           try {
             applyFederationOffsetToShard(shard, idOffset);
-            liftNewInstancedOccurrences(shard, p.currentLevelY ?? new Map());
-            trace.span('instanced.upload', () => scene.addInstancedShard(device, shard, modelIndex));
+            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map());
+            trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
+            noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
             uploaded++;
             outcome = 'uploaded';
           } catch (err) {
             console.warn('[useInstancedShardDrain] instanced shard upload failed (device lost?), skipping:', err);
           }
           // Settled once its upload was attempted: a later throw cannot replay it.
-          if (outcome === 'dropped') dropped++;
+          if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
-        for (const modelId of new Set(unreadable)) {
-          if (markInstancedShardsUnreadable(modelId)) toast.error(t('modelLoad.partUnreadable', { model: liveModels.get(modelId)?.name ?? modelId }));
-        }
+        for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);
         if (uploaded === 0) { if (dropped > 0 || ownerless.length > 0) renderer.requestRender(); return; }
         if (instanceOnlyLoadPossible(p.geometryKernel, scene) && p.geometry?.length === 0 && !p.appearanceSourceGeometry?.length
           && scene.getInstancedModelIndices().length > 0) {

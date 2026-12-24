@@ -48,9 +48,10 @@ import { findUnreferencedAssets, TEXT_EXTENSIONS } from './lib/asset-usage.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // Scoped to apps/viewer/public per #4111 — the SPA that actually shipped the
-// dead favicons. Not generalized to every app's static directory: apps/landing
-// and docs/assets are plain static trees with no build step to silently
-// accumulate unreviewed output into, and widening scope without a concrete
+// dead favicons. Not generalized to every app's static directory: docs/assets is
+// a plain static tree with no build step to silently accumulate unreviewed output
+// into, apps/landing/public mostly holds files its own scripts write and its code
+// loads by name at run time, and widening scope without a concrete
 // second incident to point at is exactly the kind of speculative generality
 // AGENTS.md asks gates to avoid.
 const SCAN_DIR = 'apps/viewer/public';

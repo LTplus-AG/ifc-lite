@@ -35,6 +35,7 @@ import { useViewerStore } from '@/store';
 import { watchModelUnloads } from '@/lib/remesh/remesh-service';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
+import { liftArrivals } from './lift-arrivals';
 
 export interface MeshEditDrainParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -51,13 +52,15 @@ export interface MeshEditDrainParams {
   geometryReplacementVersion: number;
   lastReplacementVersionRef: MutableRefObject<number>;
   processedMeshIdsRef: MutableRefObject<Set<string>>;
+  /** The Exploded lifts the scene holds (`sceneLevelY`). */
+  currentLevelY?: ReadonlyMap<number, number>;
 }
 
 export function useMeshEditDrain(params: MeshEditDrainParams): void {
   const {
     rendererRef, isInitialized, gpuRecoveryEpoch = 0, isStreaming, geometry,
     pendingMeshRemovals, clearPendingMeshRemovals, pruneGeometryMeshes,
-    lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef, geometryReplacementVersion, lastReplacementVersionRef,
+    lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef, geometryReplacementVersion, lastReplacementVersionRef, currentLevelY,
   } = params;
   const pendingMeshEdits = useViewerStore((s) => s.pendingMeshEdits);
   const clearPendingMeshEdits = useViewerStore((s) => s.clearPendingMeshEdits);
@@ -127,6 +130,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
       fresh.push(mesh);
       freshKeys.push(geometryMeshKey(mesh, index));
     });
+    liftArrivals(fresh, currentLevelY);
     const uploaded = runGpuUpload('appendToBatches:mesh-edits', () => {
       if (fresh.length > 0) scene.appendToBatches(fresh, device, pipeline, false);
       else if (scene.hasPendingBatches()) scene.rebuildPendingBatches(device, pipeline);
@@ -152,6 +156,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     renderer.clearCaches();
     renderer.requestRender();
     clearPendingMeshEdits();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `currentLevelY` changes only with a move that itself reaches the meshes; it must not replay an edit.
   }, [pendingMeshEdits, geometry, geometryReplacementVersion, isInitialized, gpuRecoveryEpoch, isStreaming, clearPendingMeshEdits,
     rendererRef, processedMeshIdsRef, lastGeometryLengthRef, lastGeometryRef, lastReplacementVersionRef]);
 

@@ -59,8 +59,8 @@ export interface UseGeometryStreamingParams {
    * peer's placement edit. Drained into `scene.rotateMeshesForEntities`.
    */
   pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
-  /** Current absolute renderer-Y lifts, keyed by global entity id. New arrivals
-   * inherit them before upload; later level changes still use pending deltas. */
+  /** The absolute renderer-Y lifts the scene holds (`sceneLevelY`), keyed by global entity id. New arrivals
+   * inherit them before upload; a lift that still waits comes to them as a pending delta. */
   currentLevelY?: ReadonlyMap<number, number>;
   /**
    * modelId → renderer modelIndex (same map ViewportContainer stamps onto

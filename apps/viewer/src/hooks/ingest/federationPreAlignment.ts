@@ -6,6 +6,7 @@
 
 import type { FederatedModel, PreAlignmentSnapshot } from '../../store/index.js';
 import { growPreAlignment } from '../../store/slices/data-mesh-prealign.js';
+import { copyLiftedPositions } from '@/lib/held-lift';
 import { captureInlineClouds, restoreInlineClouds } from './federationAlignClouds.js';
 
 /** The geometry channels federation alignment snapshots and restores. */
@@ -49,7 +50,7 @@ export function restorePreAlignment(
   const meshes = geometry.meshes;
   const restoreCount = Math.min(meshes.length, snapshot.positions.length);
   for (let i = 0; i < restoreCount; i += 1) {
-    meshes[i].positions = new Float32Array(snapshot.positions[i]);
+    meshes[i].positions = copyLiftedPositions(snapshot.positions[i]);
     const normals = snapshot.normals[i];
     if (normals) meshes[i].normals = new Float32Array(normals);
     const origin = snapshot.origins[i];

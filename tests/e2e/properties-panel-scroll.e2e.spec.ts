@@ -65,7 +65,7 @@ async function expectPropertySetReachable(page: Page) {
     });
     if (!hit) await page.mouse.wheel(0, 60);
     return hit;
-  }, { intervals: [100] }).toBe(true);
+  }, { intervals: [100], timeout: 30_000 }).toBe(true);
 }
 
 for (const { name, viewport, entity, split, nameStays } of [

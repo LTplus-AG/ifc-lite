@@ -102,11 +102,15 @@ fn emitted(planning: KeyPlanning, n: u32) -> Vec<Emitted> {
 /// plans; one job more and it is capped. Unrequested is off at any size.
 #[test]
 fn key_planning_is_capped_one_job_past_the_cap() {
-    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Planned);
-    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS + 1), KeyPlanning::Capped);
-    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Off);
-    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS + 1), KeyPlanning::Off);
-    assert_eq!(KeyPlanning::decide(true, 0), KeyPlanning::Planned);
+    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS, false), KeyPlanning::Planned);
+    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS + 1, false), KeyPlanning::Capped);
+    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS, false), KeyPlanning::Off);
+    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS + 1, false), KeyPlanning::Off);
+    assert_eq!(KeyPlanning::decide(true, 0, false), KeyPlanning::Planned);
+    // #14634: equal records in two units are not equal shapes.
+    assert_eq!(KeyPlanning::decide(true, 0, true), KeyPlanning::MixedUnits);
+    assert_eq!(KeyPlanning::decide(false, 0, true), KeyPlanning::Off);
+    assert_eq!(KeyPlanning::MixedUnits.skipped(), Some("mixed-units"));
 }
 
 /// Past the cap the jobs go out exactly as with key planning off: the same
@@ -115,7 +119,7 @@ fn key_planning_is_capped_one_job_past_the_cap() {
 #[test]
 fn past_the_cap_emits_the_jobs_exactly_as_off() {
     let n = GLOBAL_KEY_PLAN_MAX_JOBS as u32;
-    let capped = emitted(KeyPlanning::decide(true, n as usize + 1), n + 1);
+    let capped = emitted(KeyPlanning::decide(true, n as usize + 1, false), n + 1);
     assert!(capped == emitted(KeyPlanning::Off, n + 1), "capped emits exactly as off");
     assert!(capped.iter().all(|e| matches!(e, Emitted::Jobs(_, _, None))), "no plan event, no plan column");
     // Off: the first wave by id in one chunk, then routing-key chunks.
@@ -125,7 +129,7 @@ fn past_the_cap_emits_the_jobs_exactly_as_off() {
     let Emitted::Jobs(ids, affinity, _) = &capped[1] else { unreachable!() };
     assert_eq!((ids[0], affinity[0]), (1025, 1025 % 97), "later chunks route by key");
 
-    let planned = emitted(KeyPlanning::decide(true, n as usize), n);
+    let planned = emitted(KeyPlanning::decide(true, n as usize, false), n);
     assert!(matches!(planned.first(), Some(Emitted::Plan(..))) && matches!(planned.last(), Some(Emitted::Complete(..))));
     assert!(planned[1..planned.len() - 1].iter().all(|e| matches!(e, Emitted::Jobs(_, _, Some(_)))), "every planned chunk carries its plan");
 }

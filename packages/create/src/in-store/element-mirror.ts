@@ -16,6 +16,7 @@ import { axis3d, refId } from './host-geometry-frame.js';
 import { liveEntityConforms } from './resolve-relations.js';
 import { mirrorDoorHandedness } from './element-mirror-door.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export interface MirrorElementsParams {
   /** Two distinct storey-local IFC XY points in metres. */
@@ -38,6 +39,7 @@ export function mirrorElementsInStore(store: IfcDataStore, editor: StoreEditor, 
     return [2 * dot * u[0] - p[0], 2 * dot * u[1] - p[1]];
   };
   return editor.runAtomic(draft => {
+    assertFirstProjectUnits(store, draft.getMutationView(), ids);
     if (ids.some(id => liveEntityConforms(store, id, 'IfcGrid', draft.getMutationView()))) {
       throw new Error('Mirror does not support grids');
     }

@@ -12,7 +12,7 @@
 //! on the sink. The pass
 //! after it ([`super::pass`]) only meshes.
 
-use super::diagnostics;
+use super::unit_refusals;
 use super::entity_index::{IndexBuilder, ProcessingIndex};
 use super::job::{geometry_priority_score, EntityJob};
 use super::opening_filter::apply_opening_filter;
@@ -85,6 +85,7 @@ pub(super) struct Resolved<'c> {
     pub(super) skipped_entity_ids: HashSet<u32>,
     pub(super) presentation_layer_by_assigned_id: FxHashMap<u32, String>,
     pub(super) mapped_item_plan: FxHashMap<u32, (u32, u32)>,
+    pub(super) project_units: Option<ifc_lite_core::ProjectUnitMap>,
 }
 
 /// The scan and the shared post-scan resolution, before any filter.
@@ -161,19 +162,12 @@ pub(super) fn resolve<'c>(
             &mut scanned.decoder,
         ))
     });
-    // Spatial probes and refused units need the original list of geometry
-    // records as evidence, even when none will be meshed. Skip the optional
-    // bounds prepass on wasm32 so the browser engine stays under its raw-byte
-    // bundle ratchet; door topology outputs remain identical.
-    let filter_nearby = cfg!(not(target_arch = "wasm32"))
-        && req.door_topology
-        && !req.spatial_topology
-        && unit_scales.length_unit_refused.is_none();
+    let filter_nearby = filters_nearby(req, &scanned, &unit_scales);
     if req.door_topology && !filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
     }
     let mut geometry_entity_count = scanned.jobs.len();
-    let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
+    let refused_unit_jobs = unit_refusals::refuse_jobs_for_unit(&unit_scales, scanned.project_units.as_ref(), &mut scanned.jobs);
     if req.is_cancelled() {
         scanned.jobs.clear();
     }
@@ -214,7 +208,7 @@ pub(super) fn resolve<'c>(
     let Scanned {
         decoder, entity_index, mut jobs, spans, layers, mut georef_candidates,
         rel_defines_spans, mapped_item_plan, defer_style_updates,
-        mut prepass, mut has_texture_maps, ..
+        project_units, mut prepass, mut has_texture_maps, ..
     } = scanned;
     if req.is_cancelled() {
         jobs.clear();
@@ -258,7 +252,22 @@ pub(super) fn resolve<'c>(
         skipped_entity_ids,
         presentation_layer_by_assigned_id: layers,
         mapped_item_plan,
+        project_units,
     }
+}
+
+/// Whether door topology may pass over records far from every door. Spatial
+/// probes and refused units need the original list of geometry records as
+/// evidence, even when none will be meshed; the probe reads in one unit
+/// (#14634). Skip the optional bounds prepass on wasm32 so the browser engine
+/// stays under its raw-byte bundle ratchet; door topology outputs remain
+/// identical.
+fn filters_nearby(req: &ProcessingRequest, scanned: &Scanned<'_>, unit_scales: &UnitScales) -> bool {
+    cfg!(not(target_arch = "wasm32"))
+        && req.door_topology
+        && !req.spatial_topology
+        && scanned.project_units.is_none()
+        && unit_scales.length_unit_refused.is_none()
 }
 
 /// Scan, then install the finished index and run the shared post-scan

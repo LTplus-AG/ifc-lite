@@ -19,6 +19,8 @@ pub(super) type StyleMaps = std::sync::Arc<(
 pub(super) struct BatchSetup<'a> {
     pub decoder: EntityDecoder<'a>,
     pub router: GeometryRouter,
+    /// Only for a file whose projects differ in their units (#14634).
+    pub units: Option<super::project_units::BatchUnits<'a>>,
     pub ctx: Arc<OwnedMeshProductionContext>,
     pub opts: MeshProductionOptions,
     pub style_maps: StyleMaps,
@@ -61,7 +63,10 @@ impl IfcAPI {
         if let Some(plan) = global_plan {
             super::global_plan::resolve_mapped_items(plan, &mut decoder);
         }
-        let instancing_armed = arm_instancing && !needs_shift && hash_tolerance.is_none() && global_plan.is_none();
+        let project_units = self.project_units();
+        // A placeholder stands for its source's first occurrence, whose units
+        // need not be its own (#14634).
+        let instancing_armed = project_units.is_none() && arm_instancing && !needs_shift && hash_tolerance.is_none() && global_plan.is_none();
         let instance_plan = if instancing_armed {
             self.mapped_instance_plan()
         } else {
@@ -106,7 +111,7 @@ impl IfcAPI {
         // survives; an instance placeholder carries ONE colour. The same id set
         // the native orchestrator arms (`style::indexed_colour_split_guard_ids`),
         // derived once per content alongside the maps.
-        let router = ifc_lite_processing::execution::build_router(
+        let router_in = |unit_scale, caches| ifc_lite_processing::execution::build_router(
             ifc_lite_geometry::RouterConfig {
                 unit_scale,
                 tessellation_quality: self.tessellation_quality(),
@@ -115,8 +120,16 @@ impl IfcAPI {
                 ..Default::default()
             },
             ifc_lite_processing::execution::SchedulerPolicy::PerBatch,
-            caches, layers, instance_plan.as_ref(), indexed_colour.split_guard_ids.as_ref(),
+            caches, layers.clone(), instance_plan.as_ref(), indexed_colour.split_guard_ids.as_ref(),
         );
+        let router = router_in(unit_scale, caches);
+        let units = project_units.map(|table| super::project_units::BatchUnits {
+            lanes: table.groups.iter().map(|group| (
+                self.batch_decoder(content, group.unit_scale, Some(group.plane_angle_to_radians)),
+                router_in(group.unit_scale, group.router_caches()),
+            )).collect(),
+            table,
+        });
 
         // The canonical styled-item index the shared producer consumes — built
         // once per worker alongside `geometry_styles` above (#1097).
@@ -153,6 +166,7 @@ impl IfcAPI {
         BatchSetup {
             decoder,
             router,
+            units,
             ctx,
             opts,
             style_maps,

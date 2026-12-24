@@ -10,6 +10,7 @@ import type { AuthoringTransaction } from '@/lib/commands/modeling/types';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records';
 import { emitClippedProfile } from '@/store/slices/mutation-split-slab';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
+import { assertFirstProjectUnits } from '@/lib/other-units-refusal';
 import { readSpaceEnvelope } from './space-envelope-read';
 import { ceilingAt, envelopeMeasures, type SpaceEnvelope } from './space-envelope';
 import { asRef, createStyleEntityReader, indexExistingStyles } from '../../../../../packages/create/src/in-store/style-entity-reader';
@@ -42,6 +43,7 @@ export function writeSpaceEnvelope(tx: AuthoringTransaction, modelId: string, ex
       || name != null && typeof name !== 'string') throw new Error('The space has an unreadable style attachment.');
     attachments.set(from, { refs: refs.map(v => `#${asRef(v)!}`), name: name ?? null });
   }
+  assertFirstProjectUnits(target.dataStore, target.view, [expressId]);
   const k = getModelLengthUnitScale(target.dataStore);
   const qsets = target.view.getQuantitiesForEntity(expressId);
   const units = extractProjectUnits(target.dataStore.source, target.dataStore.entityIndex);

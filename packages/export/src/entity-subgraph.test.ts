@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { serializeEntitySubgraph, remeshContextRoots } from './entity-subgraph.js';
@@ -202,6 +202,32 @@ describe('serializeEntitySubgraph (#6232)', () => {
     const sub = serializeEntitySubgraph(store, view, { targets: new Set([WALL]) });
     expect(sub.ids.has(site) && sub.ids.has(place)).toBe(true);
     expect(closure(await parse(sub.bytes)).dangling).toEqual([]);
+  });
+
+  it('carries the way up to its own project in a file with several, and nothing else of them (#14634)', async () => {
+    const text = model(2, [
+      `#900=IFCPROJECT(${guid(900)},$,'Q',$,$,$,$,(#20),#901);`,
+      '#901=IFCUNITASSIGNMENT((#902));',
+      '#902=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      `#903=IFCBUILDINGSTOREY(${guid(903)},$,'Q0',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#904=IFCRELAGGREGATES(${guid(904)},$,$,$,#900,(#903));`,
+      `#905=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(905)},$,$,$,(#910,#920),#903);`,
+      `#910=IFCWALL(${guid(910)},$,'In Q',$,$,#101,#104,$,$);`,
+      `#920=IFCWALL(${guid(920)},$,'Neighbour',$,$,#101,#104,$,$);`,
+    ]);
+    const store = await parse(text);
+    const sub = serializeEntitySubgraph(store, null, { targets: new Set([910]) });
+    const back = await parse(sub.bytes);
+
+    expect(closure(back).dangling).toEqual([]);
+    expect(resolveOwningIfcProjectId(back.entityIndex, back.relationships, 910)).toBe(900);
+    expect(sub.ids.has(920)).toBe(false);
+    expect(lineOf(sub.bytes, 905)).toBe(`#905=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(905)},$,$,$,(#910),#903);`);
+
+    // An opening alone brings its host, and with it the host's project.
+    const opening = await parse(serializeEntitySubgraph(store, null, { targets: new Set([OPENING]) }).bytes);
+    expect(opening.relationships.getRelated(WALL, RelationshipType.ContainsElements, 'inverse')).toEqual(
+      store.relationships.getRelated(WALL, RelationshipType.ContainsElements, 'inverse'));
   });
 
   it('carries queued edits and drops tombstoned context', async () => {

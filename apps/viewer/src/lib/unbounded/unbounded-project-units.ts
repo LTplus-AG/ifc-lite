@@ -51,5 +51,6 @@ export async function readMixedProjectUnits(store: StepRecordReader, projectIds:
     if (next.length === 0) break;
     for (const [id, record] of await store.fetchStepRecordsBatch(next)) records.set(id, record);
   }
-  return findMixedProjectUnits(projects.map((id) => projectUnits(assignments.get(id), records)), SCOUT_DEFAULTS);
+  return findMixedProjectUnits(projects.map((id) => projectUnits(assignments.get(id), records)), SCOUT_DEFAULTS)
+    .map((mixed) => ({ ...mixed, streamed: true }));
 }

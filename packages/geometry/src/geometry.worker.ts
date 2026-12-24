@@ -322,6 +322,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       return;
     }
 
+    if (e.data.type === 'set-project-units') {
+      apiReplay.setProjectUnits(e.data, await ensureInit());
+      return;
+    }
+
     if (e.data.type === 'set-merge-layers') {
       apiReplay.setMergeLayers(e.data.enabled === true, api);
       return;

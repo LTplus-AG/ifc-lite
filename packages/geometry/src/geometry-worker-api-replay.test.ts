@@ -34,6 +34,7 @@ const wasm = vi.hoisted(() => {
     }
     setGlobalInstancePlan(sourceIds: Uint32Array, counts: Uint32Array) { this.log('setGlobalInstancePlan', [[...sourceIds], [...counts]]); }
     addGlobalKeyPlan(jobIds: Uint32Array, planIndex: Uint32Array) { this.log('addGlobalKeyPlan', [[...jobIds], [...planIndex]]); }
+    setProjectUnits(...columns: (Uint32Array | Float64Array)[]) { this.log('setProjectUnits', columns.map(column => [...column])); }
     processGeometryBatch() {
       this.log('processGeometryBatch');
       throw new WebAssembly.RuntimeError('unreachable');
@@ -278,6 +279,22 @@ describe('geometry.worker.ts IfcAPI state replay', () => {
     expect(callsOn(nextLoad, isContent)).toEqual([
       ...COLUMN_CALLS, ARMED_PLAN, ['addGlobalKeyPlan', [[2], [4]]],
     ]);
+  });
+
+  it('replays the units of mixed projects (#14634) after the index and forgets them with the load', async () => {
+    const units = { ids: Uint32Array.of(7), groups: Uint32Array.of(0), unitScales: Float64Array.of(0.001), planeAngles: Float64Array.of(1) };
+    const installed: [string, unknown] = ['setProjectUnits', [[7], [0], [0.001], [1]]];
+    const unitsOrIndex = (name: string) => name === 'setProjectUnits' || name === 'setEntityIndex';
+    await send({ type: 'init', wasmModule });
+    await send(INDEX);
+    await send({ type: 'set-project-units', ...units });
+    expect(callsOn(wasm.state.handles, unitsOrIndex)).toEqual([INDEX_CALL, installed]);
+    await send({ type: 'init', wasmModule });
+    expect(callsOn(wasm.state.handles, unitsOrIndex)).toEqual([INDEX_CALL, installed]);
+
+    await send(INDEX);
+    await send({ type: 'init', wasmModule });
+    expect(callsOn(wasm.state.handles, unitsOrIndex)).toEqual([INDEX_CALL]);
   });
 
   it('a new entity index clears the old columns, so a re-built handle gets only the index', async () => {

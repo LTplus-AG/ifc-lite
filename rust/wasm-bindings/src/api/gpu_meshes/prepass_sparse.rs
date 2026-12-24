@@ -305,7 +305,7 @@ impl IfcAPI {
             &bytes, &spans, &mapped_spans, has_layer_set, &mut decoder,
         );
         // The sparse pre-pass does not request model-wide keys.
-        let cols_obj = super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers, false);
+        let cols_obj = super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers, None);
         crate::api::set_js_prop(&cols_obj, "type", &"prepass-columns".into());
 
         let misses = self.take_sparse_misses();

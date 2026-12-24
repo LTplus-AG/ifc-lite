@@ -523,7 +523,10 @@ function distribute(source: Uint8Array, workers: Worker[]) {
 ```
 
 In the receiving worker, install the source once. Keep the unit, rotation,
-RTC, style, material and opening data from the same scan. This example counts
+RTC, style, material and opening data from the same scan. `projectUnits` is
+there only when the file holds several projects in different units: without
+`setProjectUnits` the elements of the later projects would be meshed in the
+first project's units. This example counts
 flat meshes. If you extract individual meshes, free each handle in its own
 `finally` block.
 
@@ -536,6 +539,8 @@ function meshCount({ source, pre }: { source: Uint8Array; pre: GeometryPrePass }
   try {
     api.setSourceBytes(source);
     if (pre.styleFinishes) api.setStyleFinishes(pre.styleIds, pre.styleFinishes);
+    const units = pre.projectUnits;
+    if (units) api.setProjectUnits(units.ids, units.groups, units.unitScales, units.planeAngles);
     const [x, y, z] = pre.rtcOffset ?? [0, 0, 0];
     const meshes = api.processGeometryBatchFromSource(
       pre.jobs, pre.unitScale, x, y, z, pre.needsShift,

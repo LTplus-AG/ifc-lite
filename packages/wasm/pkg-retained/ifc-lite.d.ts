@@ -1716,6 +1716,17 @@ export class IfcAPI {
      */
     setPrepassGeometryFinishes(geom_ids: Uint32Array | number[], geom_finishes: Float32Array | number[]): void;
     /**
+     * Install the elements written in other units than the file's first
+     * project (the pre-pass `project-units` event, or `projectUnits` of
+     * `buildPrePassOnce`, which installs it on its own instance itself).
+     * `ids[i]` is meshed at `unitScales[groups[i]]` metres and
+     * `planeAngles[groups[i]]` radians per unit; every other element at the
+     * scales the batch call names. A NaN scale refuses the group's elements.
+     * Call it after `setEntityIndex`, which clears it. Throws when the columns
+     * do not fit together.
+     */
+    setProjectUnits(ids: Uint32Array | number[], groups: Uint32Array | number[], unit_scales: Float64Array | number[], plane_angles: Float64Array | number[]): void;
+    /**
      * Enable or disable the PARAMETRIC rectangular-opening fast path (the
      * placement-frame, ground-truth-exact analytic cut) for `processGeometryBatch`.
      *

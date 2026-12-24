@@ -272,10 +272,16 @@ export const pack27De = {
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in der Einheit des ersten Projekts ({first}). Objekte der anderen Projekte können daher die falsche Größe und Lage haben.',
+    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeigt jedes Objekt in der Einheit seines eigenen Projekts. Einige Werte aus der Datei, etwa Mengen, werden noch in der Einheit des ersten Projekts ({first}) gelesen, und die Geometrie der Objekte der anderen Projekte lässt sich nicht bearbeiten.',
   'loadReportPanel.mixedAngleUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeigt jedes Objekt in der Einheit seines eigenen Projekts. Einige Winkel aus der Datei werden noch in der Einheit des ersten Projekts ({first}) gelesen, und die Geometrie der Objekte der anderen Projekte lässt sich nicht bearbeiten.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in der Einheit des ersten Projekts ({first}). Objekte der anderen Projekte können daher die falsche Größe und Lage haben.',
+  'loadReportPanel.streamedMixedAngleUnits':
     '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeichnet alles in der Einheit des ersten Projekts ({first}). Bögen und Neigungen der anderen Projekte können daher falsch sein.',
   'loadReportPanel.unreadableUnit': 'nicht lesbare Einheit',
+  'loadReportPanel.laterLengthUnitRefused':
+    '„{name}“ enthält ein Projekt mit einer unbrauchbaren Längeneinheit (null, negativ oder keine Zahl). Die Objekte dieses Projekts wurden deshalb nicht gezeichnet. Die Eigenschaften dieser Objekte sind weiterhin verfügbar.',
   'geometryModeBanner.detailPinRemoved': 'Detail-Fixierung entfernt',
   'geometryModeBanner.fastEnabled': 'Schnelle Geometrie aktiviert',
   'geometryModeBanner.exactEnabled': 'Exakte Geometrie aktiviert',

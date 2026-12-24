@@ -16,20 +16,17 @@
 use super::diagnostics::DiagnosticCollectors;
 use super::entity_index::ProcessingIndex;
 use super::job::{AppearanceResolver, EntityJob};
-use super::jobs::{
-    new_worker_decoder_caches, new_worker_point_caches, WorkerDecoderCaches,
-    WorkerPointCaches,
-};
 use super::pass_metadata::{element_material_fallbacks, populate_metadata, replay_deferred_styles};
 use super::phase_marks::{mark, Clock, Mark};
 use super::resolve::{Facts, Resolved};
 use super::run_snapshot::{self, RunSnapshot};
+use super::unit_lanes::UnitLanes;
 use super::{ProcessingRequest, ProcessingSink};
 use crate::mesh_frame::MeshCoordinateSpace;
 use crate::style::{GeometryStyleInfo, ModelFinishes};
 use crate::types::mesh::{MeshData, RawInstanceOccurrence};
 use ifc_lite_core::EntityDecoder;
-use ifc_lite_geometry::{GeometryRouter, TessellationQuality};
+use ifc_lite_geometry::TessellationQuality;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -39,12 +36,9 @@ use std::time::Duration;
 pub(super) struct PassContext<'c> {
     pub(super) content: &'c [u8],
     pub(super) entity_index: ProcessingIndex,
-    pub(super) unit_scale: f64,
+    /// The unit scales, and the caches whose content is in them.
+    pub(super) lanes: UnitLanes<'c>,
     pub(super) rtc_offset: (f64, f64, f64),
-    /// Resolved once on the warm shared decoder and seeded into every
-    /// per-element decoder, which is cold-cached: without it every arc-bearing
-    /// element would re-pay an O(file) IFCPROJECT scan.
-    pub(super) seed_plane_angle_to_radians: f64,
     pub(super) quality: TessellationQuality,
     /// Door topology reads Reference-only openings (#12540).
     pub(super) reference_openings: bool,
@@ -57,15 +51,6 @@ pub(super) struct PassContext<'c> {
     /// One owned model snapshot shared by every job, re-taken on style replay.
     pub(super) run: RunSnapshot,
     pub(super) diag: DiagnosticCollectors,
-    /// Model-wide content-dedup cache: every per-job router dedups against it, so
-    /// byte-identical geometry the exporter failed to share via IfcMappedItem
-    /// (Tekla parts) is meshed once across the pool. Held only for a hash
-    /// get/insert; meshing runs outside the lock.
-    pub(super) item_dedup_cache: ifc_lite_geometry::ItemDedupCache,
-    pub(super) brep_signature_cache: ifc_lite_geometry::SharedBrepSignatureCache,
-    /// Shared IfcMappedItem source cache (#1623): each RepresentationMap source is
-    /// meshed once, not once per owning element.
-    pub(super) mapped_item_cache: ifc_lite_geometry::SharedMappedItemCache,
     /// One boolean cut per group of identical voided hosts (`IFC_LITE_CUT_CACHE=off` disables).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) cut_cache: Option<ifc_lite_geometry::SharedCutCache>,
@@ -77,9 +62,6 @@ pub(super) struct PassContext<'c> {
     /// The don't-bake occurrences of every chunk/thread; resolved into
     /// `InstanceRecord`s against the retained template meshes after the pass.
     pub(super) raw_instance_collector: std::sync::Mutex<Vec<(RawInstanceOccurrence, crate::element::StyleSource)>>,
-    /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
-    pub(super) worker_point_caches: WorkerPointCaches,
-    pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
     pub(super) cancel: Option<Arc<std::sync::atomic::AtomicBool>>, // installed on every worker
     /// Some job of this pass started on a thread inside a resource scope
     /// (account, source stop, terminal domain) it did not install: its output
@@ -132,7 +114,11 @@ impl<'c> PassContext<'c> {
             void_index,
             skipped_entity_ids,
             mapped_item_plan,
+            project_units,
         } = resolved;
+        // Both plans below pick one occurrence to stand for others by the
+        // records alone, which says nothing across two units (#14634).
+        let one_unit = project_units.is_none();
         let coord_space = facts.frame.coordinate_space();
         let unit_scale = facts.router.unit_scale();
         let rtc_offset = facts.router.rtc_offset();
@@ -161,7 +147,7 @@ impl<'c> PassContext<'c> {
         // renderer to instance in the site frame too, verified in a browser; #4118
         // part B deliberately does not touch it.
         let instancing_plan: Option<ifc_lite_geometry::MappedInstancePlan> =
-            (req.instancing && req.retain_meshes && coord_space != MeshCoordinateSpace::SiteLocal)
+            (one_unit && req.instancing && req.retain_meshes && coord_space != MeshCoordinateSpace::SiteLocal)
                 .then(|| {
                     Arc::new(
                         mapped_item_plan
@@ -180,7 +166,7 @@ impl<'c> PassContext<'c> {
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
         #[cfg(not(target_arch = "wasm32"))]
-        let cut_cache = (!req.is_cancelled()).then(|| ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
+        let cut_cache = (one_unit && !req.is_cancelled()).then(|| ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
             |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)))).flatten(); // none once cancelled
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
             void_index: Arc::new(void_index),
@@ -193,9 +179,8 @@ impl<'c> PassContext<'c> {
         Self {
             content,
             entity_index,
-            unit_scale,
+            lanes: UnitLanes::new(unit_scale, facts.unit_scales.plane_angle_to_radians, project_units),
             rtc_offset,
-            seed_plane_angle_to_radians: facts.unit_scales.plane_angle_to_radians,
             quality: req.quality,
             reference_openings: req.door_topology,
             drop_non_finite: req.drop_non_finite,
@@ -204,18 +189,11 @@ impl<'c> PassContext<'c> {
             geometry_style_index,
             run,
             diag,
-            item_dedup_cache: GeometryRouter::new_dedup_cache(),
-            brep_signature_cache: GeometryRouter::new_brep_signature_cache(),
-            mapped_item_cache: GeometryRouter::new_mapped_item_cache(),
             #[cfg(not(target_arch = "wasm32"))]
             cut_cache,
             instancing_plan,
             indexed_colour_split_ids,
             raw_instance_collector: std::sync::Mutex::new(Vec::new()),
-            worker_point_caches: new_worker_point_caches(),
-            // Sized identically to `worker_point_caches`: memoizes each worker's
-            // resolved placements and representation contexts across the model.
-            worker_decoder_caches: new_worker_decoder_caches(),
             cancel: req.cancel.clone(),
             foreign_resource_scope: std::sync::atomic::AtomicBool::new(false),
         }
@@ -231,6 +209,7 @@ struct ResolvedInputs {
     void_index: FxHashMap<u32, Vec<u32>>,
     skipped_entity_ids: HashSet<u32>,
     mapped_item_plan: FxHashMap<u32, (u32, u32)>,
+    project_units: Option<ifc_lite_core::ProjectUnitMap>,
 }
 
 /// Whether the caller asked the pass to stop meshing and emitting. The
@@ -273,6 +252,7 @@ pub(super) fn run<'c>(
         skipped_entity_ids,
         presentation_layer_by_assigned_id,
         mapped_item_plan,
+        project_units,
     } = resolved;
 
     let geometry_start = mark(Mark::GeometryStart, Clock::now());
@@ -290,6 +270,7 @@ pub(super) fn run<'c>(
             void_index,
             skipped_entity_ids,
             mapped_item_plan,
+            project_units,
         },
         sink,
     );

@@ -114,6 +114,7 @@ pub fn job_type(
 /// Router-wide counters are taken once per native job or once per browser
 /// batch. Per-element CSG failures and unsupported-item audit remain at their
 /// existing owned-production/publication boundaries.
+#[derive(Default)]
 pub struct RouterDrain {
     pub classification: ifc_lite_geometry::ClassificationStats,
     pub hosts: FxHashMap<u32, ifc_lite_geometry::HostOpeningDiagnostic>,
@@ -129,6 +130,22 @@ impl RouterDrain {
     pub fn take_with_rectangular_no_ops(router: &GeometryRouter) -> (Self, u64) {
         let (hosts, no_ops) = router.take_host_opening_report();
         (Self::take_with_hosts(router, hosts), no_ops)
+    }
+
+    /// Add what another router of the same pass counted.
+    pub fn absorb(&mut self, other: Self) {
+        self.classification.rectangular += other.classification.rectangular;
+        self.classification.diagonal += other.classification.diagonal;
+        self.classification.non_rectangular += other.classification.non_rectangular;
+        self.hosts.extend(other.hosts);
+        self.oversized_refs += other.oversized_refs;
+        self.rect_fast.fired += other.rect_fast.fired;
+        self.rect_fast.openings_cut += other.rect_fast.openings_cut;
+        self.rect_fast.defer_host_not_box += other.rect_fast.defer_host_not_box;
+        self.rect_fast.defer_not_through += other.rect_fast.defer_not_through;
+        self.rect_fast.defer_off_face += other.rect_fast.defer_off_face;
+        self.rect_fast.defer_near_edge += other.rect_fast.defer_near_edge;
+        self.rect_fast.defer_no_openings += other.rect_fast.defer_no_openings;
     }
 
     fn take_with_hosts(

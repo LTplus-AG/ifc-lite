@@ -14,6 +14,7 @@ import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { GateTracker } from './stall-phase.js';
 import { parseOmittedTypeRecords } from './omitted-type-records.js';
 import { forwardKeyPlan } from './global-instance-plan.js';
+import { forwardProjectUnits } from './project-units.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
@@ -189,6 +190,8 @@ export function installPoolPrepass(host: PrepassHost) {
         trace.milestone('prepass.keyPlan'); console.log(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         onSparseFacts(evt);
+      } else if (evt.type === 'project-units') {
+        eventQueue.push(...forwardProjectUnits(broadcastSetup, evt)); wake();
       } else if (evt.type === 'prepass-columns') {
         setup.columns(evt);
       } else if (evt.type === 'complete') {

@@ -13,7 +13,9 @@
  * buffer for). Nor does it reach the project, whose unit assignment and
  * representation contexts the pre-pass reads, or the sites, whose placement
  * the mesher recognises to pick a host's cut frame (#10435; the subgraph
- * writes them without their representation). This module names those roots.
+ * writes them without their representation). In a file with several projects it
+ * also needs the way up to its own project, whose units it is drawn in
+ * (#14634). This module names those roots.
  *
  * Cost is O(targets + their relationship edges): the parsed relationship
  * graph answers the source relationships by CSR lookup, and the overlay's
@@ -113,7 +115,30 @@ export function contextRootsFor(
   }
 
   if (view) addOverlayRelationships(index, view, live, openings, out);
+  // Last: the hosts of the targets are in by now, and an opening is drawn in its host's units.
+  if ([...out].filter((id) => index.typeOf(id) === 'IFCPROJECT').length > 1) addOwningProjects(store, index, [...live, ...out], follow);
   return out;
+}
+
+/**
+ * A file with several projects may hold them in different units, and the
+ * mesher draws each element in those of the project it belongs to (#14634).
+ * So such an element brings its way up to the project: container, storey,
+ * building, site. The serializer narrows each relationship's list to what the
+ * subgraph holds, so no sibling comes along.
+ */
+function addOwningProjects(
+  store: IfcDataStore,
+  index: EffectiveEntityIndex,
+  from: readonly number[],
+  follow: (edges: readonly Edge[], into?: Set<number>) => void,
+): void {
+  // A set visits what is added while it is walked, and each id once.
+  const reached = new Set(from.filter((id) => !index.typeOf(id)?.startsWith('IFCREL')));
+  for (const id of reached) {
+    follow(store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements), reached);
+    follow(store.relationships.inverse.getEdges(id, RelationshipType.Aggregates), reached);
+  }
 }
 
 /**

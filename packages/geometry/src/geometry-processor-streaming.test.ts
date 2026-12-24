@@ -234,6 +234,22 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     ]);
   });
 
+  // #14634: the unit of a later project is unusable, so only its objects are missing.
+  it('announces a refused length unit of a later project apart from the first one\'s', async () => {
+    for (const [scale, refusals] of [[Number.NaN, [{ type: 'unitRefused', laterProjects: true }]], [0.001, []]] as const) {
+      wasmMocks.buildPrePassOnce.mockReturnValue({
+        jobs: new Uint32Array(), totalJobs: 0, unitScale: 1, unitRefused: false,
+        rtcOffset: new Float64Array(3), needsShift: false,
+        voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array(),
+        styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+        projectUnits: { ids: Uint32Array.of(2), groups: Uint32Array.of(0), unitScales: Float64Array.of(scale), planeAngles: Float64Array.of(1) },
+      });
+      const events: Array<{ type: string }> = [];
+      for await (const event of new GeometryProcessor().processStreaming(new Uint8Array([65]))) events.push(event);
+      expect(events.filter((event) => event.type === 'unitRefused')).toEqual(refusals);
+    }
+  });
+
   it('rejects overlapping WASM streaming runs before re-entering the processor', async () => {
     const firstGeometry = new GeometryProcessor();
     const secondGeometry = new GeometryProcessor();

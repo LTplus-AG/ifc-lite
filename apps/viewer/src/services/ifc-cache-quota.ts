@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { STORE_NAME } from './ifc-cache-connection.js';
 
 export interface CacheEntry {
@@ -32,6 +33,8 @@ export interface CacheEntry {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
   /** The finished scene, attached after finalize (`putSceneSnapshot`). A second Blob, so deleting the record purges both and old readers ignore it. */
   sceneSnapshot?: Blob;
   /** The renderer policy `sceneSnapshot` was built under. */

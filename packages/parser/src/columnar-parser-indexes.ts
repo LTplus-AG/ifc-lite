@@ -250,9 +250,16 @@ export const PROPERTY_CONTAINER_TYPES = new Set([
     'IFCELEMENTQUANTITY',
 ]);
 
-/** Properties and quantities that group others. The load indexes them like any
- * helper record, but reports the ones too wide to build (#14546). */
-export const COMPLEX_PROPERTY_TYPES = new Set(['IFCCOMPLEXPROPERTY', 'IFCPHYSICALCOMPLEXQUANTITY']);
+/** Helper records the load only indexes, but still reports when they are too
+ * wide to build: properties and quantities that group others (#14546), and what
+ * only the georeferencing step reads. A direct parse leaves that step to its
+ * caller, who runs it after the load has reported, so only a list can name
+ * those here; the worker counts what the step refuses, of any type (#14738). */
+export const REPORTED_HELPER_TYPES = new Set([
+    'IFCCOMPLEXPROPERTY', 'IFCPHYSICALCOMPLEXQUANTITY',
+    'IFCRIGIDOPERATION', 'IFCMAPCONVERSIONSCALED', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT',
+    'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCMONETARYUNIT',
+]);
 
 export function isIfcTypeLikeEntity(typeUpper: string): boolean {
     return typeUpper.endsWith('TYPE') || typeUpper.endsWith('STYLE');

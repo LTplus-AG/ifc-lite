@@ -112,6 +112,8 @@ try {
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
 
+`store.dropCensus` counts the records the load kept and skipped, per class. A store from `WorkerParser` carries the same census as a direct parse. When the field is absent, the counts are unknown: do not read that as "nothing was skipped".
+
 ## Client-Side Parsing
 
 ### Basic Parsing

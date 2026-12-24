@@ -370,7 +370,7 @@ export function useIfcCache() {
         fileName,
         sourceBuffer.byteLength,
         undefined,
-        { lastModified, fullSourceHash, sourceContentKey: dataStore.source.contentKey ?? undefined },
+        { lastModified, fullSourceHash, sourceContentKey: dataStore.source.contentKey ?? undefined, dropCensus: dataStore.dropCensus },
       );
       if (!write) return null;
       console.log(`[useIfcCache] ✓ Cache saved successfully (mtime=${lastModified ?? 'n/a'}, fullHash=${fullSourceHash ? 'yes' : 'no'})`);

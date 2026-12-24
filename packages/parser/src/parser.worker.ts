@@ -21,7 +21,7 @@
 import { readPrepassFingerprint } from './prepass-source-fingerprint.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
 import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
-import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
+import { addGeoreference } from './worker-georeference.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
@@ -309,7 +309,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       }
       return publishedContentKey ?? null;
     };
-    let georeferencing: ReturnType<typeof extractGeoreferencingOnDemand> | undefined;
+    let georeferencing: IfcDataStore['georeferencing'];
     const dataStore: IfcDataStore = await scanAndBuildColumnarStore(sourceInput, {
       // Inside a worker, spawning another worker for scan is wasteful.
       disableWorkerScan: true,
@@ -334,8 +334,8 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
             // rendering. Do the full-source/hash and property-set walks here.
             serialized.payload.sourceContentKey = chooseContentKey(partialStore);
             if (!deferPropertyAtomIndex) {
-              georeferencing = extractGeoreferencingOnDemand(partialStore);
-              serialized.payload.georeferencing = georeferencing;
+              addGeoreference(serialized.payload, partialStore); // The load reports its refusals later.
+              georeferencing = serialized.payload.georeferencing;
             }
             return serialized;
           });
@@ -357,8 +357,10 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const { payload, transfers, transportBytes } = trace.span('parser.transport.serialize', () => {
       const serialized = indexPublisher.serialize(dataStore, true);
       serialized.payload.sourceContentKey = chooseContentKey(dataStore);
-      serialized.payload.georeferencing = georeferencing === undefined
-        ? extractGeoreferencingOnDemand(dataStore) : georeferencing;
+      if (georeferencing === undefined) {
+        const refused = addGeoreference(serialized.payload, dataStore);
+        if (refused !== undefined) postOutput({ type: 'diagnostic', id, message: refused });
+      } else serialized.payload.georeferencing = georeferencing;
       return serialized;
     });
     // CRITICAL: every field here MUST be synchronous. Do NOT await on this path —

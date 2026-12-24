@@ -42,7 +42,7 @@ jobs:
         id: check
         run: |
           status=0
-          node scripts/refresh-viewer-test-durations.mjs --check-coverage > "$RUNNER_TEMP/coverage.txt" || status=$?
+          node scripts/refresh-viewer-test-durations.mjs --check-coverage > "$RUNNER_TEMP/coverage.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/coverage.txt"
           {
             echo 'detail<<VIEWER_TIMING_EOF'

@@ -23,6 +23,8 @@ git checkout -q $B -- packages/sdk/src/headless/backend.ts packages/sdk/src/name
 git checkout -q $B -- apps/viewer/src/sdk/adapters/export-adapter-step.ts; red viewer-14882 apps/viewer env TEST_PATTERN=export-adapter-step.warnings pnpm run test
 export IFC_LITE_REQUIRE_FIXTURES=1; T="cargo test -p ifc-lite-export --no-fail-fast"
 green rust-both . $T --test issue_14817_whole_counts --test issue_14882_quantity_number --test step_log_parity
+node scripts/fixtures/fetch-fixtures.mjs --check > "$L/fx" 2>&1; echo "RESULT fixtures exit=$?"
+$T --test export_golden step > "$L/gold" 2>&1; echo "RESULT golden exit=$? $(pick "$L/gold")"; grep -aE 'MOVED|has no pin|stale pin' "$L/gold" | sed -E 's/pinned ([0-9a-f]+) \(([0-9]+) bytes\), got/was \2,/; s/^ */RESULT   /' | cut -c1-190
 sed -i 's/^    schema == "IFC4X3"$/    schema == "NONE"/' rust/export/src/step_log/counts.rs; red rust-14817 . $T --test issue_14817_whole_counts
 sed -i 's/canon(merge_target.unwrap_or(&target))/canon(\&target)/' rust/export/src/step_log/write.rs; red rust-14817-merge . $T --test issue_14817_whole_counts
 sed -i 's/matches!(target, "IFC2X3" | "IFC4") \&\&/matches!(target, "NONE") \&\&/' rust/export/src/schema_quantity_number.rs; red rust-14882 . $T --test issue_14882_quantity_number

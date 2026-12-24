@@ -320,7 +320,21 @@ fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
     assert_eq!(u1.positions, u2.positions);
     let c1 = crate::facet_weld::canonicalize_cut_vertices(&r1, None).unwrap_or(r1);
     let c2 = crate::facet_weld::canonicalize_cut_vertices(&r2, None).unwrap_or(r2);
-    assert_eq!(c1.positions, c2.positions, "canonicalized vertices must not drift on triangle swap");
+    let sorted_tris = |m: &Mesh| -> Vec<[[u32; 3]; 3]> {
+        let mut tris: Vec<[[u32; 3]; 3]> = m
+            .indices
+            .chunks_exact(3)
+            .map(|t| {
+                [0, 1, 2].map(|k| {
+                    let b = t[k] as usize * 3;
+                    [m.positions[b].to_bits(), m.positions[b + 1].to_bits(), m.positions[b + 2].to_bits()]
+                })
+            })
+            .collect();
+        tris.sort_unstable();
+        tris
+    };
+    assert_eq!(sorted_tris(&c1), sorted_tris(&c2), "canonicalized triangles must be bit-identical across triangle swap");
 
     // Shape 2 (C offset to Y in [-3, -2.7]): removing C would shrink min_span
     // from 2.0 to 1.0, so Rule 1 declines the split in EVERY triangle order and

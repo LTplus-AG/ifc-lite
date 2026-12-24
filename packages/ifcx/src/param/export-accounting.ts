@@ -7,6 +7,7 @@
 import { ATTR, IFCLITE_ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { ownKeys } from './carrier.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
+import { namedOverridesOf } from '../named-overrides.js';
 
 export const IFC_ATTRIBUTES = 'ifcxparam::ifc';
 export const TYPE_NAME = 'bsi::ifc::prop::TypeName';
@@ -71,6 +72,16 @@ export function unwrittenContent(
   if (isEnd) content.push(...[...node.children.keys()].map(name => `the child ${name}`));
   if (Object.keys(paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.ports) ?? {}).length && !inherited(PARAM_DERIVED)) content.push('ports');
   return content.sort();
+}
+
+/** Nodes named by a path of child names, such as `wall/Window`, which several layers are composed without. */
+export function ignoredNodes(layers: readonly IfcxFile[], composed: ReadonlyMap<string, ComposedNode>): { path: string; layer: string }[] {
+  const leftOut = namedOverridesOf(composed);
+  return layers.flatMap(({ header, data }, i) => {
+    const paths = new Set(data.map(({ path }) => path).filter(path => leftOut.has(path)));
+    const id = paramRecord(header)?.id;
+    return [...paths].map(path => ({ path, layer: `layer ${i + 1}${typeof id === 'string' && id ? ` (${id})` : ''}` }));
+  });
 }
 
 /** Edges to nodes that no layer holds, as the path of the node and the edge. A deleted node is no loss. */

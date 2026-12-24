@@ -7,7 +7,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
-import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, runWithoutRenameRefusal, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
@@ -69,9 +69,13 @@ function snapshotView(
         if (!originalValue) continue;
         const type = portable.dataStore.entities.getTypeName(sourceId);
         const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
-        if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
+        if (index >= 0) {
+          if (name === 'Name') runWithoutRenameRefusal(view, () => editor.setPositionalAttribute(sourceId, index, null));
+          else editor.setPositionalAttribute(sourceId, index, null);
+        }
       } else if (typeof value === 'string' && value !== originalValue) {
-        view.setAttribute(sourceId, name, value);
+        if (name === 'Name') runWithoutRenameRefusal(view, () => view.setAttribute(sourceId, name, value));
+        else view.setAttribute(sourceId, name, value);
       }
     }
 

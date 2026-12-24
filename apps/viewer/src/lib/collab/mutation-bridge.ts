@@ -24,7 +24,7 @@ export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { runWithoutRenameRefusal, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
@@ -201,6 +201,7 @@ export function applyRemoteAttribute(
   entityId: number,
   attrName: string,
   value: unknown,
+  onWarning?: (warnings: readonly string[]) => void,
 ): string | null {
   const plainName = attrName.startsWith('bsi::ifc::prop::')
     ? attrName.slice('bsi::ifc::prop::'.length)
@@ -213,12 +214,12 @@ export function applyRemoteAttribute(
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
     if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      runWithoutRenameRefusal(view, () => view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]), onWarning);
       return null;
     }
     return decoded.reason;
   }
-  if (value !== null && value !== undefined) view.setAttribute(entityId, plainName, String(value));
+  if (value !== null && value !== undefined) runWithoutRenameRefusal(view, () => view.setAttribute(entityId, plainName, String(value)), onWarning);
   return null;
 }
 

@@ -34,6 +34,7 @@ import { deleteCached, writeOfHit, type CacheResult } from '../services/cacheSer
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { rebuildSpatialHierarchy, type OnDemandMaps } from '../utils/spatialHierarchy.js';
 import { calculateStoreyHeights } from '../utils/localParsingUtils.js';
+import { assertCachedInOwnFrame } from './ingest/cachedModelFrame.js';
 import { buildEntityIndexFromCachedColumns, defineLazyOnDemandMaps, lazyOnDemandMapsBuilder, ON_DEMAND_KEYS } from './ifcCacheDecodeStore.js';
 
 /**
@@ -246,16 +247,18 @@ export async function decodeCachedMetadata(
 }
 
 /**
- * The instancing shards persisted beside the flat meshes, or none. Throws when one cannot be decoded:
+ * The instancing shards persisted beside the flat meshes, or none. Throws when one cannot be decoded,
+ * or when they were stored at a distant model's offset (`assertCachedInOwnFrame`):
  * the callers drop the entry and parse the file, instead of showing the model without that part.
  */
-export function readCachedInstancedShards(decoded: DecodedCacheMetadata): ArrayBuffer[] {
+export function readCachedInstancedShards(decoded: DecodedCacheMetadata, hit: Pick<CacheResult, 'ownFrame'>): ArrayBuffer[] {
   const shardsSection = decoded.headerInfo.sections.find((s) => s.type === SectionType.InstancedShards);
   if (!shardsSection) return [];
   const shardsReader = new BufferReader(decoded.cacheBuffer);
   shardsReader.position = shardsSection.offset;
   const shards = readInstancedShards(shardsReader);
   for (const bytes of shards) decodeInstancedShard(new Uint8Array(bytes));
+  assertCachedInOwnFrame(hit, shards);
   return shards;
 }
 
@@ -296,7 +299,7 @@ export async function decodeCachedModel(
       totalTriangles: open.totalTriangles,
       coordinateInfo: open.coordinateInfo,
     },
-    instancedShards: readCachedInstancedShards(decoded),
+    instancedShards: readCachedInstancedShards(decoded, cacheResult),
   };
 }
 
@@ -313,8 +316,8 @@ export interface CacheLoadResult {
  * Federated cache hit: decode the whole entry off the active slot, then let
  * the caller register it (`finalizeModel`: alignment, id offset, addModel),
  * exactly like a fresh federated parse. A corrupt entry is deleted and
- * reported as a miss so the caller reparses; a registration failure is the
- * caller's and propagates.
+ * reported as a miss so the caller reparses; so is an entry `register` answers
+ * false for, which stays stored. A registration failure is the caller's and propagates.
  */
 export async function loadFederatedCacheHit(
   cacheResult: CacheResult,
@@ -322,7 +325,7 @@ export async function loadFederatedCacheHit(
   fallbackSourceBuffer: ArrayBufferLike,
   isStale: () => boolean,
   trace: LoadTrace,
-  register: (hit: DecodedCachedModel) => Promise<void>,
+  register: (hit: DecodedCachedModel) => Promise<void | false>,
 ): Promise<CacheLoadResult> {
   const miss = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
   let hit: DecodedCachedModel | null;
@@ -334,7 +337,7 @@ export async function loadFederatedCacheHit(
     return miss;
   }
   if (!hit || isStale()) return miss;
-  await register(hit); // the whole model enters the scene at once: first append = stream complete
+  if (await register(hit) === false) return miss; // the whole model enters the scene at once: first append = stream complete
   if (isStale()) return miss;
   const appendedAt = trace.milestone('geometry.firstAppend');
   trace.milestone('geometry.streamComplete');

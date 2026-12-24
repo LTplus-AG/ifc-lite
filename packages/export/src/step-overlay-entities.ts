@@ -53,7 +53,7 @@ import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
 import type { OnRejected } from './step-attribute-serializers.js';
-import { noteRoundedRecord, noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
+import { noteRoundedRecord, noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -206,6 +206,7 @@ export function writeOverlayCreatedEntities(
         pass.countSchema,
       );
     }
+    refuseUnwritable(rounded);
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
     let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);

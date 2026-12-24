@@ -7,7 +7,7 @@ import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { checkStorageAndMakeRoom } from './opfs-admission.js';
-import { requestPersistentStorage } from './opfs-quota-guard.js';
+import { requestPersistentStorage, storageWorkerRefusal } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -99,7 +99,7 @@ export class UnboundedSessionCoordinator {
       opfs = this.opfs = new OpfsStorageClient(signal);
     } catch (error) {
       this.dispose();
-      throw new UnboundedPreAdmissionError(error instanceof Error ? error.message : String(error));
+      throw new UnboundedPreAdmissionError('The storage worker could not be created', storageWorkerRefusal(file.size, error));
     }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
@@ -331,7 +331,7 @@ export class UnboundedSessionCoordinator {
   ): void {
     bindTileLayerIndex({
       layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer, store, tiles, boundsMinYup, boundsMaxYup,
-      meshers, opfs, signal: this.demand.signal, onWarning: callbacks.onWarning, indexProbe: this.indexProbe,
+      meshers, opfs, signal: this.demand.signal, onWarning: callbacks.onWarning, onFirstPlace: callbacks.onFirstPlace, onPartsMissing: callbacks.onPartsMissing, indexProbe: this.indexProbe,
       onStorageLost: error => this.track(Promise.reject(error), callbacks),
     });
   }
@@ -352,13 +352,13 @@ export class UnboundedSessionCoordinator {
       throw new Error('The streaming session was detached before indexing finished');
     }
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup,
-      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount } = result;
+      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys } = result;
     const scanMs = performance.now() - started;
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));
-    opfs.onFailure = error => this.track(Promise.reject(error), cb);
+    opfs.onFailure = store.onStorageLost = error => this.track(Promise.reject(error), cb);
     store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     const indexState: BoundIndexState<SessionCallbacks> = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb };
     this.boundIndex = indexState;
@@ -373,7 +373,7 @@ export class UnboundedSessionCoordinator {
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
-    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount,
+    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys,
       boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
   }
 

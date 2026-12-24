@@ -20,6 +20,7 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
@@ -136,13 +137,8 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // move), reverse it so the rendered mesh follows the undo.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      get().setPendingMeshTranslations(
-        new Map([[meshMove.globalId, [
-          -meshMove.rendererDelta[0],
-          -meshMove.rendererDelta[1],
-          -meshMove.rendererDelta[2],
-        ]]]),
-      );
+      const [x, y, z] = meshMove.rendererDelta;
+      moveElementMesh(get(), modelId, meshMove.globalId, [-x, -y, -z]);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -242,9 +238,7 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // follows the redo — mirror of the undo reversal above.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      get().setPendingMeshTranslations(
-        new Map([[meshMove.globalId, meshMove.rendererDelta]]),
-      );
+      moveElementMesh(get(), modelId, meshMove.globalId, meshMove.rendererDelta);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;

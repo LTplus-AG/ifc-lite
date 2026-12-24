@@ -78,6 +78,8 @@ async function open(text = FILE) {
   return { store, view, editor: new StoreEditor(store, view) };
 }
 
+const save = ({ store, view }: Pick<Awaited<ReturnType<typeof open>>, 'store' | 'view'>) => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+
 const HOW = {
   duplicated: ({ store, editor }) => copyProductInStore(createCopyContext(store, editor), WALL).copyId,
   'split into a new piece': ({ store, view, editor }) => {
@@ -86,12 +88,13 @@ const HOW = {
     return piece;
   },
 } satisfies Record<string, (model: Awaited<ReturnType<typeof open>>) => number>;
+const WAYS = Object.keys(HOW) as (keyof typeof HOW)[];
 
 const EXPECTED = {
   Length: [30, 1e-3], Area: [5, 1e-4], Volume: [7, 1e-3], Angle: [45, Math.PI / 180], Mass: [250, 1e-3],
 } as const;
 
-describe.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s', how => {
+describe.each(WAYS)('an element %s', how => {
   it.each([true, false])('keeps the units of its sets (edited first: %s)', async edited => {
     const model = await open();
     if (edited) {
@@ -99,7 +102,7 @@ describe.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s', how => 
       model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
     }
     const copy = HOW[how](model);
-    const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+    const { content, stats } = save(model);
     const saved = await parse(content);
     const text = new TextDecoder().decode(content);
     for (const id of [WALL, copy]) {
@@ -129,11 +132,11 @@ it('a copy whose quantity unit was removed stays without one', async () => {
   const model = await open();
   model.view.setQuantity(WALL, 'Qto_Own', 'Length', 0.03, QuantityType.Length, null);
   const copy = HOW.duplicated(model);
-  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const saved = await parse(save(model).content);
   expect(extractQuantitiesOnDemand(saved, copy)[0].quantities.find(q => q.name === 'Length')).toEqual({ name: 'Length', type: QuantityType.Length, value: 0.03 });
 });
 
-it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, false], [how, true]] as const))('an element %s keeps a unit whose name alone would lead to another size (edited in that unit: %s)', async (how, edited) => {
+it.each(WAYS.flatMap(how => [[how, false], [how, true]] as const))('an element %s keeps a unit whose name alone would lead to another size (edited in that unit: %s)', async (how, edited) => {
   // A FOOT that is not 0.3048 m, and two units called SPAN.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#57);
 #81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#80);
@@ -151,7 +154,7 @@ it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, false],
     model.view.setQuantity(WALL, 'Qto_Own', name, value, QuantityType.Length, unit);
   }
   const copy = HOW[how](model);
-  const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  const { content, stats } = save(model);
   const saved = await parse(content);
   for (const id of [WALL, copy]) for (const [name, value, scale] of [['Length', edited ? 31 : 30, 0.3048006], ['Courses', edited ? 5 : 4, 0.23]] as const) {
     const property = extractPropertiesOnDemand(saved, id).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === name);
@@ -167,7 +170,7 @@ it('a copy whose quantity states a unit of another kind says that it leaves the 
   const model = await open(FILE.replace("'Length',$,#30,30.", "'Length',$,#31,30."));
   model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
   const copy = HOW.duplicated(model);
-  const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  const { content, stats } = save(model);
   const saved = await parse(content);
   const length = (id: number) => extractQuantitiesOnDemand(saved, id)[0].quantities.find(q => q.name === 'Length');
   expect(length(WALL)).toEqual({ name: 'Length', type: QuantityType.Length, value: 30, explicitUnitUnresolved: true });
@@ -180,7 +183,7 @@ const FOOT = `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#57);
 #81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#80);
 `;
 
-it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s says that it loses a unit whose record was deleted', async how => {
+it.each(WAYS)('an element %s says that it loses a unit whose record was deleted', async how => {
   // Without the record, `ft` alone would be read as 0.3048 m, and no unit as metres.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
     .replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace("'Length',$,#30,30.", "'Length',$,#81,30."));
@@ -188,7 +191,7 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s says that it lo
   model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
   model.view.deleteEntity(81);
   const copy = HOW[how](model);
-  const { stats, content } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  const { stats, content } = save(model);
   expect(new TextDecoder().decode(content)).not.toContain('#81');
   // This property reader follows the session, where the record is gone; the quantity reader shows the file.
   for (const [member, unit] of [['Pset_Own.Length', '"#81"'], ['Qto_Own.Length', '"ft (0.3048006 in SI units)"']]) {
@@ -197,7 +200,20 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s says that it lo
   }
 });
 
-it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s takes a unit from the set that has the value, not from a detached namesake', async how => {
+it.each(WAYS)('an element %s keeps every digit of a large whole number and its unit', async how => {
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`).replace('IFCLENGTHMEASURE(30.),#30)', 'IFCINTEGER(9007199254740993),#81)'));
+  model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  const copy = HOW[how](model);
+  const { stats, content } = save(model);
+  const saved = await parse(content);
+  for (const id of [WALL, copy]) {
+    const { expressId } = extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Length') as { expressId?: number };
+    expect(new TextDecoder().decode(content)).toContain(`#${expressId}=IFCPROPERTYSINGLEVALUE('Length',$,IFCINTEGER(9007199254740993),#81);`);
+  }
+  expect(stats.warnings).toEqual([]);
+});
+
+it.each(WAYS)('an element %s takes a unit from the set that has the value, not from a detached namesake', async how => {
   // Both kinds have a second set of the same name: `Length` in millimetres in the first, in that foot in the second.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));
 #87=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(12.),#81);
@@ -229,7 +245,7 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s takes a unit fr
 const IN_FEET = FILE.replace('IFCUNITASSIGNMENT((#57))', 'IFCUNITASSIGNMENT((#81))').replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
   .replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace("'Length',$,#30,30.", "'Length',$,#81,30.");
 
-it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, 'set'], [how, 'member'], [how, 'set and member']] as const))('an element %s keeps the unit of a renamed %s', async (how, renamed) => {
+it.each(WAYS.flatMap(how => [[how, 'set'], [how, 'member'], [how, 'set and member']] as const))('an element %s keeps the unit of a renamed %s', async (how, renamed) => {
   const model = await open(IN_FEET), { view } = model;
   const set = renamed === 'member' ? 'Pset_Own' : 'Pset_New', name = renamed === 'set' ? 'Length' : 'Span';
   if (renamed !== 'member') view.renameProperty([WALL], { psetName: 'Pset_Own' }, { psetName: 'Pset_New' });
@@ -244,7 +260,7 @@ it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, 'set'],
   expect(stats.warnings).toEqual([]);
 });
 
-it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the units it shows when its relationship was pointed at a set with other units', async how => {
+it.each(WAYS)('an element %s keeps the units it shows when its relationship was pointed at a set with other units', async how => {
   // Wall B has sets of the same names as wall A, with `Length` in that foot. A's own sets have it in millimetres.
   const { store, view, editor } = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));
 #87=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(12.),#81);
@@ -262,14 +278,14 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the units
   const shownProperty = view.getForEntity(WALL).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length')!;
   expect(shownProperty).toMatchObject({ value: 12, unitSiScale: 0.3048006 });
   const copy = HOW[how]({ store, view, editor });
-  const saved = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const saved = await parse(save({ store, view }).content);
   expect(extractPropertiesOnDemand(saved, copy).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length'))
     .toMatchObject({ value: 12, unitSiScale: 0.3048006 });
   expect(extractQuantitiesOnDemand(saved, copy).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === 'Length'))
     .toMatchObject({ value: 30, explicitUnitSiScale: 1e-3 }); // this host reads quantities as the file relates them
 });
 
-it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps a unit whose name looks like a reference to another one', async how => {
+it.each(WAYS)('an element %s keeps a unit whose name looks like a reference to another one', async how => {
   // The foot is called `#57`, and record #57 is the metre.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#57);
 #81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'#57',#80);
@@ -277,14 +293,14 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps a unit wh
   model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
   model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
   const copy = HOW[how](model);
-  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const saved = await parse(save(model).content);
   for (const id of [WALL, copy]) {
     expect(extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Length'), `property of #${id}`).toMatchObject({ value: 30, unitSiScale: 0.3048 });
     expect(extractQuantitiesOnDemand(saved, id)[0].quantities.find(q => q.name === 'Length'), `quantity of #${id}`).toMatchObject({ value: 30, explicitUnitSiScale: 0.3048 });
   }
 });
 
-it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [
+it.each(WAYS.flatMap(how => [
   // A unit called `K` that counts from the freezing point: 20 is 293.15 K.
   [how, 'K', '1.', '-273.15', 1, 273.15],
   // 0 K is -459.67 degrees Fahrenheit.
@@ -299,7 +315,7 @@ it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [
 #40=IFCPROPERTYSET(`));
   model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
   const copy = HOW[how](model);
-  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const saved = await parse(save(model).content);
   for (const id of [WALL, copy]) {
     const temperature = extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Temperature');
     expect(temperature?.value, `#${id}`).toBe(20);

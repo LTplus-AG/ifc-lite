@@ -151,9 +151,8 @@ export function dismiss(id: number) {
 export const toast = {
   success: (message: string, action?: Toast['action'], key?: string): void => { addToast('success', message, action ? null : 3000, action, key); },
   error: (message: string, key?: string, action?: Toast['action']): void => { addToast('error', message, null, action, key); },
-  info: (message: string, action?: Toast['action']): void => { addToast('info', message, action ? null : 3000, action); },
-  /** Information too long to read in passing: it stays until dismissed, like an error. */
-  persistentInfo: (message: string): void => { addToast('info', message, null); },
+  /** `durationMs` is for a text that takes longer to read. */
+  info: (message: string, action?: Toast['action'], durationMs = 3000): void => { addToast('info', message, action ? null : durationMs, action); },
   /**
    * An error about an in-progress tool gesture, which means nothing once the
    * tool is gone (#6233): it dismisses itself after `durationMs`, and the
@@ -165,5 +164,7 @@ export const toast = {
     // surface handoff. Gesture cleanup owns only a still-transient lifetime.
     return () => { if (timers.has(id)) dismiss(id); };
   },
+  /** Information too long to read in passing: it stays until dismissed, like an error. */
+  persistentInfo: (message: string): void => { addToast('info', message, null); },
 };
 

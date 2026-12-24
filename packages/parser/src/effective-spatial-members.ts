@@ -11,6 +11,8 @@ export interface EffectiveSpatialContext {
   relationships: EffectiveRelationshipOverlay;
   isDeleted(expressId: number): boolean;
   typeName(expressId: number): string;
+  /** Whether the session created the record. Without it, every record is taken to come from the file. */
+  isCreated?(expressId: number): boolean;
 }
 
 /** Direct non-spatial members of one container, in source-edge then queued-edge order.

@@ -797,7 +797,7 @@ fn represented_spatial_placement_refusal_preserves_product_marker() {
     let out = scanner.process_chunk_internal(suffix, prefix.len() as u64, true);
     assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31, 32]);
     assert_eq!(out.col(COL_PROD_IDS), &[31, 32]);
-    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31, 0]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31, 32]);
     assert_eq!(out.truncated_record_count, 1);
 }
 
@@ -1467,7 +1467,8 @@ fn member_flag_preserves_all_map_bits_and_product_loss() {
         #304=IFCSTRUCTURALSURFACEMEMBER($,$,$,$,$,#4294967296,#999,.SHELL.,$);");
     let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
     assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[u32::MAX, u32::MAX, u32::MAX, 0]);
-    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0, 0, 0, 304]);
+    // #14994: the three absent placements are unknown too, but only #304 was refused.
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[301, 302, 303, 304]);
     assert_eq!(out.truncated_record_count, 1);
 }
 
@@ -2273,7 +2274,7 @@ fn valid_and_absent_wall_placements_add_no_loss() {
     let mut scanner = UnboundedStreamScanner::new(true);
     let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
     assert_eq!(out.col(COL_PROD_IDS), &[30, 31, 32]);
-    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0, 0, 42]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[30, 0, 42]);
     assert_eq!(&out.prod_world_xyz[3..6], &[1., 2., 3.]);
     assert_eq!(out.oversized_id_count, 0);
     assert_eq!(out.truncated_record_count, 0);
@@ -3713,4 +3714,39 @@ fn redefined_drawable_clears_stale_map_id() {
     let o2 = scanner.process_chunk_internal(c2, c1.len() as u64, true);
     assert_eq!(o2.col(COL_PROD_REP_MAP_IDS), &[0], "retired generation cleared");
     assert_eq!(o2.truncated_record_count, 0);
+}
+
+#[test]
+fn absent_placement_is_unresolved_while_origin_placement_resolves() {
+    // (#14994) ObjectPlacement = $ has unknown world position (its geometry may be
+    // kilometres from the origin) without counting as a record loss, while an explicit
+    // placement at (0,0,0) remains resolved at the origin.
+    let src = format!(
+        "DATA;\n{DIRECT_SHAPE}\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+         #10=IFCLOCALPLACEMENT($,#2);\n\
+         #20=IFCCARTESIANPOINT((8000.,0.,0.));\n\
+         #30=IFCWALL('0123456789abcdefghijk1',$,'NoPlacement',$,$,$,#99,$);\n\
+         #31=IFCWALL('0123456789abcdefghijk2',$,'OriginPlacement',$,$,#10,#99,$);\n\
+         ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let wall_start = src.find("#30=IFCWALL").unwrap();
+    for split in [0, wall_start, wall_start + 4] {
+        let mut scanner = UnboundedStreamScanner::new(false);
+        if split > 0 {
+            let first = scanner.process_chunk_internal(&src.as_bytes()[..split], 0, false);
+            assert!(first.col(COL_PROD_IDS).is_empty());
+            assert_eq!(first.truncated_record_count, 0);
+        }
+        let out = scanner.process_chunk_internal(&src.as_bytes()[split..], split as u64, true);
+        assert_eq!(out.col(COL_PROD_IDS), &[30, 31]);
+        assert_eq!(
+            out.col(COL_PROD_UNRESOLVED_PARENT),
+            &[30, 0],
+            "placement $ must be marked unknown while real origin placement resolves (split {split})"
+        );
+        assert_eq!(&out.prod_world_xyz[3..6], &[0.0, 0.0, 0.0]);
+        assert_eq!(out.truncated_record_count, 0, "valid $ placement must not count as a truncated record");
+    }
 }

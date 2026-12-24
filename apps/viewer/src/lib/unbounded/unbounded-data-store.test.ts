@@ -1262,9 +1262,18 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
     );
 
-    // The stale entry is still there, so this also covers replacing it (#14048).
+    // A v8 index could have put a product with ObjectPlacement = $ in an origin tile (#14994).
+    const files = host.dirs.get(key)!;
+    const v8Manifest = { ...legacyManifest, version: 8 };
+    const v8Bytes = enc.encode(JSON.stringify(v8Manifest));
+    files.set('manifest.json', v8Bytes);
+    const previousOpens = host.openHandles.length;
+    assert.deepEqual(await ctrl.checkWarm({ key, fileSize, lastModified }), { hit: false }, 'v8 placement index must be rescanned (#14994)');
+    assert.equal(host.openHandles.length, previousOpens, 'a v8 miss must not open its tile tables');
+    assert.deepEqual(files.get('manifest.json'), v8Bytes, 'the warm probe must leave the entry alone');
+
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
-    host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
+    files.set('protos.bin', new Uint8Array([99, 98, 97]));
     await ctrl.beginCold({ key });
     await ctrl.finalizeCold({
       manifestBase: makeManifestBase(fileSize, lastModified),
@@ -1274,6 +1283,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     ctrl.close();
     const warm2 = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm2.hit, true);
+    assert.equal(warm2.manifest?.version, 9, 'the rebuilt index must reopen under v9 (#14994)');
     assert.equal(warm2.hlodBuf, undefined, 'stale hlod.bin must be cleared on cold re-scan');
     assert.equal(warm2.protosBuf, undefined, 'stale protos.bin must be cleared on cold re-scan');
     assert.equal(warm2.spatialTreeBuf, undefined, 'stale spatial_tree.bin must be cleared on cold re-scan');

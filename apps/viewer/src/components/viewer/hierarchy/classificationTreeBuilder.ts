@@ -140,7 +140,7 @@ export function buildClassificationTree(
         // The eye acts on globalIds: an assembly is drawn by its parts.
         expressIds: [member.expressId], globalIds: [member.globalId, ...(member.parts ?? [])],
         assemblyChildGlobalIds: member.parts, noGeometry: member.noGeometry,
-        modelIds: [modelId], modelId, hasChildren: false, isExpanded: false, isVisible: true,
+        modelIds: [modelId], modelId, hasChildren: false, isExpanded: false, isVisible: true, followsSelection: true,
       });
       for (let i = row.children.length - 1; i >= 0; i--) pending.push({ row: row.children[i], depth: depth + 1 });
     }

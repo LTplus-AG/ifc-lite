@@ -266,4 +266,36 @@ ${associate(20, '#1', 10)}`));
       expect(fromTree(id)).toEqual(extractClassificationsOnDemand(store, id).map(info => [info.system, info.identification, info.unresolved ?? false]));
     }
   });
+
+  /** Classifies the loaded type #9, whose loaded occurrences are #1 and #2, in this session. */
+  function classifyType(): MutablePropertyView {
+    const view = new MutablePropertyView(null, 'm');
+    view.setExpressIdWatermark(5000);
+    const system = view.createEntity('IFCCLASSIFICATION', [null, null, null, 'Session', null, null, null]).expressId;
+    const reference = view.createEntity('IFCCLASSIFICATIONREFERENCE', [null, 'S1', 'New', `#${system}`, null, null]).expressId;
+    view.createEntity('IFCRELASSOCIATESCLASSIFICATION', ['relNew', null, null, null, ['#9'], `#${reference}`]);
+    return view;
+  }
+
+  it.each<[string, Parameters<typeof serverStore>[0], Outline[]]>([
+    ['without a classification', [], []],
+    ['with a classification of its own', [[9, 51, walls]], [['eBKP-H', [], [['C2.1 Outer walls', [1, 2], []]]]]],
+  ])('gives a session classification of a loaded type %s to its loaded occurrences', (_, rows, loaded) => {
+    const store = serverStore(rows, [[9, 1], [9, 2]]);
+    const view = classifyType();
+    const tree = buildClassificationUsageTree(store, view);
+    expect(outline(tree).sort()).toEqual([['Session', [], [['S1 New', [1, 2], []]]], ...loaded]);
+    for (const id of [1, 2]) expect(extractClassificationsOnDemand(store, id, view).at(-1)).toMatchObject({ system: 'Session', identification: 'S1' });
+    view.deleteEntity(2);
+    expect(outline(buildClassificationUsageTree(store, view)).find(([name]) => name === 'Session')).toEqual(['Session', [], [['S1 New', [1], []]]]);
+  });
+
+  it('does not claim the classification of a loaded type for an element whose type relation was edited', () => {
+    const store = serverStore([], [[9, 1]]);
+    store.entityIndex.byType.set('IFCRELDEFINESBYTYPE', [1000]);
+    const view = classifyType();
+    view.deleteEntity(1000);
+    expect(extractClassificationsOnDemand(store, 1, view)).toEqual([{ unresolved: true }]);
+    expect(outline(buildClassificationUsageTree(store, view))).toEqual([['unresolved', [1], []]]);
+  });
 });

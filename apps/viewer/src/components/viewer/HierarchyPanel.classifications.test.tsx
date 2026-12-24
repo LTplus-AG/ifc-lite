@@ -6,6 +6,7 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import { afterEach, beforeEach, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer/core';
@@ -40,8 +41,9 @@ DATA;
 #10=IFCWALL('${guid(10)}',$,'Wall A',$,$,$,$,$,$);
 #11=IFCWALL('${guid(11)}',$,'Wall B',$,$,$,$,$,$);
 #12=IFCWALL('${guid(12)}',$,'Wall C',$,$,$,$,$,$);
+#13=IFCWALL('${guid(13)}',$,'Wall D',$,$,$,$,$,$);
 #20=IFCGROUP('${guid(20)}',$,'Plain group',$,$);
-#21=IFCRELASSIGNSTOGROUP('${guid(21)}',$,$,$,(#10),$,#20);
+#21=IFCRELASSIGNSTOGROUP('${guid(21)}',$,$,$,(#10,#13),$,#20);
 #30=IFCCLASSIFICATION('CRB','2012',$,'eBKP-H',$,$,$);
 #31=IFCCLASSIFICATIONREFERENCE($,'C2.1','Outer walls',#30,$,$);
 #32=IFCCLASSIFICATIONREFERENCE($,'C2.2','Inner walls',#30,$,$);
@@ -50,7 +52,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-it('#14504 isolates one reference and its classification from the Groups tab', async () => {
+async function openGroupsTab() {
   // A second model gives the classified one a non-zero id offset.
   const other = fixtureModel('Other', { idOffset: federationRegistry.registerModel('Other', 50), entities: [{ expressId: 10, type: 'IfcWall' }] });
   const idOffset = federationRegistry.registerModel('Classified', 40);
@@ -67,12 +69,19 @@ it('#14504 isolates one reference and its classification from the Groups tab', a
     click(button);
     await settle();
   };
+  const showClassifications = async () => {
+    const chip = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Classifications');
+    assert.ok(chip, 'the Classifications chip');
+    click(chip);
+    await settle();
+  };
   assert.ok(rows().some(row => row.includes('Plain group')));
+  return { container, idOffset, rows, press, showClassifications };
+}
 
-  const chip = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Classifications');
-  assert.ok(chip, 'the Classifications chip');
-  click(chip);
-  await settle();
+it('#14504 isolates one reference and its classification from the Groups tab', async () => {
+  const { container, idOffset, rows, press, showClassifications } = await openGroupsTab();
+  await showClassifications();
   assert.ok(!rows().some(row => row.includes('Plain group')), 'the chip leaves IfcGroup rows out');
 
   await press('Expand eBKP-H');
@@ -81,4 +90,21 @@ it('#14504 isolates one reference and its classification from the Groups tab', a
   assert.deepEqual(useViewerStore.getState().isolatedEntities, new Set([idOffset + 10, idOffset + 11]));
   await press('Isolate eBKP-H');
   assert.deepEqual(useViewerStore.getState().isolatedEntities, new Set([idOffset + 10, idOffset + 11, idOffset + 12]));
+});
+
+it('#14504 opens the reference of an element selected outside the tree, and leaves the IfcGroup rows as they are', async () => {
+  const { idOffset, rows, showClassifications } = await openGroupsTab();
+  const select = async (expressId: number) => {
+    act(() => useViewerStore.getState().setSelectedEntityId(idOffset + expressId));
+    await settle();
+  };
+  const before = rows();
+  await select(13); // only in the IfcGroup
+  assert.deepEqual(rows(), before, 'the IfcGroup stays closed');
+
+  await showClassifications();
+  assert.ok(!rows().some(row => row.includes('C2.2') || row.includes('Wall C')), 'closed at first');
+  await select(12);
+  assert.ok(rows().some(row => row.includes('Wall C')), rows().join(' | '));
+  assert.ok(!rows().some(row => row.includes('Wall A')), 'the other reference stays closed');
 });

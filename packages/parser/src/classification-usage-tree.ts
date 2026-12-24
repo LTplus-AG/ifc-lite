@@ -163,6 +163,7 @@ function candidates(store: IfcDataStore, view: ClassificationReadView | undefine
             }
         }
     };
+    const parsedOccurrences = (id: number) => store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'forward') ?? [];
     const edges = view ? classificationEdges(store, view) : undefined;
     if (edges) {
         const occurrencesOf = new Map<number, number[]>();
@@ -173,10 +174,10 @@ function candidates(store: IfcDataStore, view: ClassificationReadView | undefine
                 else occurrencesOf.set(typeId, [occurrence]);
             }
         }
-        add(edges.references.keys(), id => occurrencesOf.get(id) ?? []);
+        // Without source bytes the edges hold only this session's relations; the loaded types are in the graph.
+        add(edges.references.keys(), id => [...(occurrencesOf.get(id) ?? []), ...(store.source?.length ? [] : parsedOccurrences(id))]);
     }
     if (!edges || !store.source?.length) {
-        const parsedOccurrences = (id: number) => store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'forward') ?? [];
         if (store.onDemandClassificationMap) add(store.onDemandClassificationMap.keys(), parsedOccurrences);
         else if (store.relationships) {
             const classified: number[] = [];

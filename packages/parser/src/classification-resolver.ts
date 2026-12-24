@@ -40,6 +40,9 @@ export interface AssociatedClassificationIds {
     references: number[];
     /** Source-empty stores only: targets of associations written this session. */
     authored: number[];
+    /** Source-empty stores only: targets of associations written this session on
+     *  the type the loaded model gave the entity. */
+    authoredOnLoadedType: number[];
     /** Source-empty stores only: an edit touched source rows whose bytes are missing. */
     unresolvedSource: boolean;
 }
@@ -54,7 +57,7 @@ export function associatedClassificationIds(
     entityId: number,
     view?: ClassificationReadView,
 ): AssociatedClassificationIds {
-    if (view?.isDeleted(entityId)) return { references: [], authored: [], unresolvedSource: false };
+    if (view?.isDeleted(entityId)) return { references: [], authored: [], authoredOnLoadedType: [], unresolvedSource: false };
     const overlayEdges = view ? classificationEdges(store, view, entityId) : null;
     const effectiveEdges = store.source?.length ? overlayEdges : null;
     const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
@@ -94,7 +97,13 @@ export function associatedClassificationIds(
         ? subjects.flatMap(id => [...(overlayEdges.references.get(id) ?? []),
             ...(overlayEdges.types.get(id) ?? []).flatMap(typeId => overlayEdges.references.get(typeId) ?? [])])
         : [];
-    return { references: classRefIds ?? [], authored: authoredRefIds, unresolvedSource: overlayEdges?.unresolvedSource ?? false };
+    // Without source bytes the loaded type relations are only in the graph, not among the session's edges.
+    const authoredOnLoadedType = !store.source?.length && overlayEdges
+        ? (store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse') ?? [])
+            .filter(typeId => !subjects.some(id => overlayEdges.types.get(id)?.includes(typeId)))
+            .flatMap(typeId => overlayEdges.references.get(typeId) ?? [])
+        : [];
+    return { references: classRefIds ?? [], authored: authoredRefIds, authoredOnLoadedType, unresolvedSource: overlayEdges?.unresolvedSource ?? false };
 }
 
 /**
@@ -110,11 +119,13 @@ export function extractClassificationsOnDemand(
     view?: ClassificationReadView,
 ): ClassificationInfo[] {
     if (view?.isDeleted(entityId)) return [];
-    const { references: classRefIds, authored: authoredRefIds, unresolvedSource } = associatedClassificationIds(store, entityId, view);
-    const authored = authoredRefIds.flatMap(id => {
+    const { references: classRefIds, authored: authoredRefIds, authoredOnLoadedType, unresolvedSource } = associatedClassificationIds(store, entityId, view);
+    const authored = authoredRefIds.concat(unresolvedSource ? [] : authoredOnLoadedType).flatMap(id => {
         const info = classificationInfoForRef(store, id, view);
         return info ? [info] : [];
     });
+    // An edited source relation may have taken the element off its type; its bytes are not here to tell.
+    if (unresolvedSource) authored.push(...authoredOnLoadedType.map((): ClassificationInfo => ({ unresolved: true })));
     if (classRefIds.length === 0) return authored;
     if (!store.source?.length) {
         // Server-parsed / source-empty store: no source bytes to decode the

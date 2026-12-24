@@ -50,3 +50,35 @@ for (const known of [false, true]) {
     assert.deepEqual([at(made), at(model.geometryResult!.meshes.find(({ expressId }) => expressId === FLAT)!)], [[5, 7, 5], [0, 0, 0]]);
   });
 }
+
+it('after a release, the steps of a drag look for its shapes once, until the list or the ids change', async (t) => {
+  const loaded = await load(t), { model } = loaded;
+  await loaded.release();
+  const part = triangle(5);
+  await addTo(model, [part]);
+  let walks = 0;
+  const watch = () => {
+    const { meshes } = useViewerStore.getState().models.get(model.id)!.geometryResult!, walk = meshes[Symbol.iterator].bind(meshes);
+    Object.defineProperty(meshes, Symbol.iterator, { configurable: true, value: () => { walks++; return walk(); } });
+  };
+  const drag = async (id: number, steps: number) => { walks = 0; for (let step = 0; step < steps; step++) await move([[id, [0, 1, 0]]]); return walks; };
+  watch();
+  const first = await drag(5, 1);
+  assert.ok(first > 0, 'setup: the list is watched');
+  assert.equal(await drag(5, 5), 5 * (first - 1), 'only the first step looks for the shapes');
+  assert.deepEqual(at(part), [0, 6, 0]);
+
+  const added = triangle(5);
+  await addTo(useViewerStore.getState().models.get(model.id)!, [added]); // another list
+  await drag(5, 2);
+  assert.deepEqual([at(part), at(added)], [[0, 8, 0], [0, 2, 0]]);
+
+  await act(async () => { // the ids move with the offset of the model, in the same list
+    const now = useViewerStore.getState().models.get(model.id)!;
+    for (const mesh of now.geometryResult!.meshes) mesh.expressId += 100;
+    useViewerStore.setState({ models: new Map([[model.id, { ...now, idOffset: 100 }]]) });
+  });
+  await drag(105, 2);
+  await drag(5, 1); // nobody's now
+  assert.deepEqual([at(part), at(added)], [[0, 10, 0], [0, 4, 0]]);
+});

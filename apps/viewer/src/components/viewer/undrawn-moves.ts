@@ -29,6 +29,23 @@ export interface SceneHolds {
   partial: boolean;
 }
 
+/** The shapes found for the last elements asked for, per list. A replaced or removed shape makes a new list. */
+const found = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number>; shapes: MeshData[] }>();
+/** More elements than a drag moves are a storey switch, which is asked once: that is not kept. */
+const KEPT_IDS = 1000;
+
+/** The shapes of `ids` in the model. The steps of a drag ask for the same ones, so only the first goes through the list. */
+function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet<number>): readonly MeshData[] {
+  const list = geometryResult?.meshes;
+  if (!list) return [];
+  const last = found.get(list);
+  if (last && last.length === list.length && last.idOffset === idOffset && last.ids.size === ids.size && [...ids].every((id) => last.ids.has(id))) return last.shapes;
+  const shapes: MeshData[] = [];
+  for (const mesh of list) if (ids.has(mesh.expressId)) shapes.push(mesh);
+  if (ids.size <= KEPT_IDS) found.set(list, { length: list.length, idOffset, ids, shapes });
+  return shapes;
+}
+
 /**
  * Run `write` once for each vertex array of `ids` in the store that the scene did not write. `owns`: whether a model has
  * an element, made in the session or not. A drag asks this on every step, so the meshes of a model are only walked if it
@@ -50,8 +67,8 @@ export function writeUndrawn(
       && (scene.instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
     const wanted = new Set(missed.filter((id) => (unowned.has(id) || owns(modelId, id)) && !drawnOtherwise(id)));
     if (wanted.size === 0) continue;
-    for (const mesh of model.geometryResult?.meshes ?? []) {
-      if (!wanted.has(mesh.expressId) || hostsOtherEntities(mesh)) continue;
+    for (const mesh of shapesOf(model, wanted)) {
+      if (hostsOtherEntities(mesh)) continue;
       materializeCompactMesh(mesh); // its records describe the place before
       if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;
       beforeWrite(mesh);

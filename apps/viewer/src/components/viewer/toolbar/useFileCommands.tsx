@@ -39,6 +39,7 @@ import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 import { FILE_ACCEPT, isModelSidecarFile, isSupportedModelFile } from '@/services/supported-model-files';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
+import { carryEllipsoidalMark } from '@/lib/geo/ellipsoidal-mark';
 
 // Share the import between the lazy UI and the operation that needs its consent surface.
 let shareChunkFailed = false;
@@ -327,8 +328,9 @@ export function useFileCommands(): FileCommands {
     // A workflow may have started while the reads (and any permission prompt) were pending.
     if (refuseWhileWorkflowBusy(t)) return;
 
-    // Model tags die with the model; an explicit reload must keep them (#4215).
+    // Model tags and the ellipsoidal mark die with the model; an explicit reload must keep them (#4215, #14679).
     const carry = captureModelTags(useViewerStore.getState());
+    const ellipsoidal = useViewerStore.getState().cesiumEllipsoidalModelIds;
     recordRecentFiles(ok.map((r) => ({ name: r.fresh.name, size: r.fresh.size })));
     void cacheFileBlobs(ok.map((r) => r.fresh));
 
@@ -336,7 +338,7 @@ export function useFileCommands(): FileCommands {
       // Await so the success toast only fires once the reload has completed.
       await loadFile(ok[0].fresh, { kind: 'primary' }, { sourceHandle: ok[0].model.sourceHandle });
       const reloadedId = useViewerStore.getState().activeModelId;
-      if (reloadedId) restoreModelTags(useViewerStore.getState(), carry, ok[0].model.id, reloadedId);
+      if (reloadedId) { restoreModelTags(useViewerStore.getState(), carry, ok[0].model.id, reloadedId); carryEllipsoidalMark(ellipsoidal, reloadedId, ok[0].model.id); }
     } else {
       // Rebuild from fresh bytes (id + order + state kept), holding the lease like Re-align so a flow run cannot refuse the remaining adds.
       const lease = startWorkflowRun('refresh');
@@ -345,7 +347,7 @@ export function useFileCommands(): FileCommands {
         for (const { fresh, model } of ok) {
           const { id, name, loadedAt, visible, collapsed, sourceHandle } = model;
           const reloadedId = await addModel(fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id });
-          if (reloadedId) restoreModelTags(useViewerStore.getState(), carry, id, reloadedId);
+          if (reloadedId) { restoreModelTags(useViewerStore.getState(), carry, id, reloadedId); carryEllipsoidalMark(ellipsoidal, reloadedId, id); }
           if (reloadedId && visible === false) useViewerStore.getState().setModelVisibility(id, false);
         }
       } finally { lease.release(); }

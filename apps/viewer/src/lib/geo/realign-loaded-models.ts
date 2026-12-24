@@ -5,6 +5,7 @@ import { useViewerStore } from '@/store';
 import { isModelLoadPending, watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import type { NativeModelAdder } from '@/services/coordination-loader';
+import { carryEllipsoidalMark } from './ellipsoidal-mark';
 export class MissingAlignmentSourceError extends Error { constructor(readonly modelName: string) { super(`Model source unavailable: ${modelName}`); } }
 export class ModelLoadPendingError extends Error { constructor() { super('A model is still loading'); } }
 /** Drain ordinary add failures while this rebuild still owns the federation. */
@@ -40,12 +41,7 @@ export async function realignLoadedModels(addModel: NativeModelAdder) {
           continue;
         }
         const tag = tags.get(model.id); if (tag) useViewerStore.getState().setSourceTag(reloaded.id, tag);
-        if (ellipsoidal.has(model.id)) {
-          useViewerStore.setState((s) => ({
-            cesiumEllipsoidalModelIds: new Set([...s.cesiumEllipsoidalModelIds, model.id]),
-            ...(s.cesiumSourceModelId === model.id ? { cesiumHeightsAreEllipsoidal: true, cesiumTerrainSaveHeight: null } : {}),
-          }));
-        }
+        carryEllipsoidalMark(ellipsoidal, model.id);
         if (model.visible === false) useViewerStore.getState().setModelVisibility(model.id, false);
         loaded++;
       } catch (error) {

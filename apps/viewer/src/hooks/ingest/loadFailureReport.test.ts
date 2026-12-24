@@ -9,7 +9,7 @@ import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { failedPlaceholderDiscard, loadFailureReporter } from './loadFailureReport.js';
-import { planReplacedSceneRestore, type ReplacedScene } from './primaryReplacement.js';
+import { captureReplacedScene, planReplacedSceneRestore, type ReplacedScene } from './primaryReplacement.js';
 
 const activity = { fail: (message: string) => message };
 
@@ -136,5 +136,33 @@ describe('failedPlaceholderDiscard and planReplacedSceneRestore with prepared so
 
     assert.equal(typeof restore, 'function', 'non-stale prepared failure still schedules replaced-scene restore');
     assert.equal(useViewerStore.getState().models.has('ctx-restore'), false, 'empty failed prepared placeholder is discarded');
+  });
+
+  it('puts the mark that heights are ellipsoidal back on the models it reopens (#14679)', async () => {
+    const row = (id: string, idOffset: number) => placeholderRow(id, new File(['ifc'], `${id}.ifc`), { idOffset, loadState: 'complete', loadError: undefined });
+    useViewerStore.setState({
+      models: new Map([['a', row('a', 0)], ['b', row('b', 1000)]]),
+      cesiumSourceModelId: 'b', cesiumHeightsAreEllipsoidal: true, cesiumEllipsoidalModelIds: new Set(['b']),
+    });
+    const scene = captureReplacedScene(useViewerStore.getState().models);
+    useViewerStore.getState().resetViewerState();
+    useViewerStore.setState({ models: new Map([['bad', placeholderRow('bad', new File(['x'], 'bad.ifc'))]]) });
+    const restore = planReplacedSceneRestore(
+      scene,
+      { initialized: true, current: true, cancelled: false, modelId: 'bad', file: undefined },
+      async (_source, target) => {
+        if (target.kind === 'primary') useViewerStore.setState({ models: new Map() });
+        useViewerStore.getState().upsertModel(row(target.modelId, target.kind === 'primary' ? 0 : 1000));
+        useViewerStore.getState().setCesiumSourceModelId(target.modelId);
+      },
+    );
+    assert.ok(restore);
+    await restore();
+    const state = useViewerStore.getState();
+    assert.deepEqual([...state.models.keys()], ['a', 'b']);
+    assert.deepEqual([[...state.cesiumEllipsoidalModelIds], state.cesiumHeightsAreEllipsoidal], [['b'], true]);
+    state.setCesiumSourceModelId('a');
+    assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, false, 'the other model has none');
+    useViewerStore.getState().resetViewerState();
   });
 });

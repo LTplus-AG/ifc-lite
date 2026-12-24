@@ -30,6 +30,7 @@ import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '..
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
+import { carryEllipsoidalMark } from '@/lib/geo/ellipsoidal-mark';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { isStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 
@@ -44,6 +45,8 @@ interface ReplacedModel {
   loadedAt: number;
   source: ModelSource;
   sourceTag?: SourceTag;
+  /** Its heights were marked as ellipsoidal. */
+  ellipsoidal?: boolean;
   /** The load options that made the model what it was: its file handle (Refresh), a capture's placement, the kernel. */
   options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'assumedLinearUnit' | 'landXmlAssumptions'>;
 }
@@ -59,13 +62,13 @@ export function captureReplacedScene(models: ReadonlyMap<string, FederatedModel>
   if (open.length === 0 || open.some((model) => !model.sourceFile && !model.processedModel)) return undefined;
   const stores = open.flatMap((model) => (model.ifcDataStore ? [model.ifcDataStore] : []));
   if (new Set(stores).size !== stores.length) return undefined; // layers of one composed stack
-  const { sourceTags, siteContextModels } = useViewerStore.getState();
+  const { sourceTags, siteContextModels, cesiumEllipsoidalModelIds } = useViewerStore.getState();
   if (open.filter((model) => siteContextModels.has(model.id)).length > 1) return undefined; // split site-context layers
   return open.map((model) => {
     const capture = model.gaussianSplat;
     return {
       id: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
-      sourceTag: sourceTags.get(model.id),
+      sourceTag: sourceTags.get(model.id), ellipsoidal: cesiumEllipsoidalModelIds.has(model.id),
       source: model.sourceFile ? { file: model.sourceFile } : { name: model.name, processedModel: model.processedModel! },
       options: {
         sourceHandle: model.sourceHandle,
@@ -229,6 +232,7 @@ export function planReplacedSceneRestore(
         if (index > 0) convergeFederationRtcFrame(); // then the frame converges, as after any federated add (#4897)
         // clearAllModels emptied the source tags; revision checks need them back (as realign-loaded-models does).
         if (model.sourceTag) state.setSourceTag(model.id, model.sourceTag);
+        if (model.ellipsoidal) carryEllipsoidalMark(new Set([model.id]), model.id);
         if (index === 0) {
           // Federated targets carry these; anchor selection and Refresh order models by loadedAt.
           state.updateModel(model.id, { loadedAt: model.loadedAt });

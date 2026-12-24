@@ -490,6 +490,25 @@ describe('syncSourceModel — the revision id lands on the replacement model', (
     assert.equal(state.models.has(result.reloadedModelId), true);
     assert.equal(state.activeModelId, result.reloadedModelId);
   });
+
+  it('keeps the mark that the heights are ellipsoidal, whether or not the model is the one shown (#14679)', async () => {
+    for (const shown of [MODEL_ID, 'other']) {
+      seedStore();
+      useViewerStore.setState({
+        cesiumSourceModelId: shown, cesiumHeightsAreEllipsoidal: shown === MODEL_ID, cesiumEllipsoidalModelIds: new Set([MODEL_ID]),
+      });
+      const h = makeHarness();
+      const { reloadedModelId } = await syncSourceModel({
+        modelId: MODEL_ID, tag: makeTag(), sourceHost: h.sourceHost, addModel: h.addModel,
+        removeModel: (id) => useViewerStore.getState().removeModel(id),
+      });
+      const state = useViewerStore.getState();
+      assert.deepEqual([...state.cesiumEllipsoidalModelIds], [reloadedModelId]);
+      assert.equal(state.cesiumHeightsAreEllipsoidal, shown === MODEL_ID, 'the model shown keeps its own setting');
+      state.setCesiumSourceModelId(reloadedModelId);
+      assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, true);
+    }
+  });
 });
 
 describe("syncSourceModel — a resync keeps the surviving half of the user's X-ray", () => {

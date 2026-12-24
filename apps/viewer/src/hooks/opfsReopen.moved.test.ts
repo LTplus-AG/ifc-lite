@@ -242,7 +242,8 @@ for (const [name, write] of Object.entries(FILES)) {
     useViewerStore.setState({ mutationViews: new Map() });
     assert.ok(await write(() => { editable().setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); }), 'the first edit of the model');
     const long = editable();
-    for (let i = 0; i < 100_000; i++) long.setAttribute(1 + (i % 5), 'Description', String(i));
+    // 100,000 different properties: comparing them by writing them all out gave up above two million values. 1,000 elements, as many on one are slow.
+    for (let i = 0; i < 100_000; i++) long.setProperty(1 + (i % 1000), 'Pset_Own', `P${i}`, i);
     assert.deepEqual(await write(() => { long.setProperty(1, 'Pset_Own', 'P', 'changed'); }), [1, 2, 3, 4, 5], 'a property after 100,000 edits');
   });
 

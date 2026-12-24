@@ -112,7 +112,8 @@ for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () 
     const edits = { ...SHAPELESS_EDITS, 'a property after 100,000 edits': SHAPELESS_EDITS['a property'] };
     for (const [what, edit] of Object.entries(edits)) {
       const view = editable();
-      if (edit !== SHAPELESS_EDITS[what]) for (let i = 0; i < 100_000; i++) view.setAttribute(1 + (i % 5), 'Description', String(i));
+      // 100,000 different properties: comparing them by writing them all out gave up above two million values. 1,000 elements, as many on one are slow.
+      if (edit !== SHAPELESS_EDITS[what]) for (let i = 0; i < 100_000; i++) view.setProperty(1 + (i % 1000), 'Pset_Own', `P${i}`, i);
       await dialog();
       const before = saved;
       during = () => edit(view);

@@ -283,6 +283,10 @@ describe('the units of a shared file', () => {
     t.mock.method(console, 'warn', () => {});
     change('Depth', 5);
     assert.deepEqual((await lengths((await join(shared))[0]!)).sets, untouched.sets);
+    // The same for an edit that was not sent.
+    assert.deepEqual((await lengths(old!, 5, 'Depth')).sets, untouched.sets);
+    const unsent = ofWall((await lengths(old!, 4)).sets).find(({ name }) => name === 'Height')!;
+    assert.equal(unsent.value * quantitySiScale(unsent, extractProjectUnits(own.source, own.entityIndex)), 4);
     change('Height', 4);
     const metres = ofWall((await lengths((await join(shared))[0]!)).sets).find(({ name }) => name === 'Height')!;
     assert.equal(metres.value * quantitySiScale(metres, extractProjectUnits(own.source, own.entityIndex)), 4);

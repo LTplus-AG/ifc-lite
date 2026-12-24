@@ -246,7 +246,11 @@ export class IfcxWriter {
 
     // Get properties from mutation view if available and applying mutations
     if (mutationView && options.applyMutations !== false) {
-      const psets = mutationView.getForEntity(entityId);
+      // A view without a property reader sees only its own edits; the table has the rest (#14977).
+      const base = properties && mutationView.hasPropertyBase?.() === false
+        ? properties.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) : undefined;
+      if (base) mutationView.refuseBlindEdits?.(entityId, base);
+      const psets = mutationView.getForEntity(entityId, base && (() => base));
       for (const pset of psets) {
         for (const prop of pset.properties) {
           const key = `user::${pset.name}::${prop.name}`;

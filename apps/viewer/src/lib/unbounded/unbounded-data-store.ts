@@ -179,6 +179,7 @@ export class UnboundedDataStore implements IfcDataStore {
   /** Settle pending GUID queries when the owner abandons an unfinished scan. */
   endSession(): void {
     this.ended = true;
+    this.onStorageLost = null;
     this.indexReady = false;
     this.indexReadyResolve?.();
     this.indexReadyResolve = null;

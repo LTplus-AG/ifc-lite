@@ -53,6 +53,7 @@ import {
 import type { ScanReply } from './unbounded-scan-protocol.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import {
   UnboundedDataStore,
@@ -185,10 +186,6 @@ class MemoryOpfsHost implements OpfsStorageHost {
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.syncSupported ? { supported: true } : { supported: false, reason: 'disabled in test' };
-  }
-
-  async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-    return { quotaBytes: 20 * 1024 ** 3, usageBytes: 1024 };
   }
 }
 
@@ -615,6 +612,28 @@ describe('OpfsStorageClient (#13165)', () => {
     assert.ok(host.openHandles.every(handle => handle.closed));
     assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
     assert.ok(host.opLog.includes('scanner terminated'));
+  });
+
+  it('tells nobody about a lost file once its session has ended (#14797)', async () => {
+    const lost: Error[] = [], reject: ((error: Error) => void)[] = [];
+    const lookup = () => new Promise<never>((_, fail) => { reject.push(fail); });
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), { lookupGuid: lookup, lookupEntityRels: lookup });
+    store.onStorageLost = error => { lost.push(error); };
+    store.updateIndex(new EntityBlockIndex(64), 1, 1);
+    const error = new OpfsRequestError('gone', 'lookupGuid', 'NotFoundError');
+    const search = () => store.findByGlobalIdAsync('0000000000000000000001');
+    const open = assert.rejects(search(), error);
+    await new Promise(resolve => setImmediate(resolve));
+    reject.shift()!(error);
+    await open;
+    assert.deepEqual(lost, [error]);
+    // The index is rebuilt in the same session, for one: that must not end over the old files.
+    const late = [search(), search()].map(found => assert.rejects(found, error));
+    await new Promise(resolve => setImmediate(resolve));
+    store.endSession();
+    for (const fail of reject) fail(error);
+    await Promise.all(late);
+    assert.deepEqual([reject.length, lost], [2, [error]]);
   });
 
   it('round-trips transferred batches, GUIDs, relationships and tile data through a cold and warm session', async () => {

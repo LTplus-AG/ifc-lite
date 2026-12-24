@@ -196,9 +196,8 @@ export class OpfsStorageController {
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ quotaBytes: number; usageBytes: number }> {
+  async beginCold(msg: { key: string }): Promise<void> {
     this.close();
-    const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
     // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
     await dir.removeEntry('manifest.json');
@@ -210,7 +209,6 @@ export class OpfsStorageController {
       dir.removeEntry('spatial_tree.bin'),
     ]);
     this.session = await this.openTables(msg.key, dir, true);
-    return est;
   }
 
   appendScan(msg: AppendScanPayload): void {

@@ -33,7 +33,7 @@ async function startScan(cleanupError?: Error) {
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold(key) { calls.push('begin ' + key); return { quotaBytes: 500, usageBytes: 0 }; },
+    async beginCold(key) { calls.push('begin ' + key); },
     appendScan(batch, transfer) {
       structuredClone(batch, { transfer });
       return new Promise<void>((ack, reject) => { writes.push({ ack, reject }); });

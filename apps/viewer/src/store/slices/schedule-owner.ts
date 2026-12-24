@@ -14,12 +14,10 @@
  */
 
 import type { ViewerState } from '../index.js';
+import { LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 
 type OpenFile = { source?: { readonly length: number } } | null | undefined;
-
-/** Ids that stand for "the file without a registered model": in the export services, and in the agent host. */
-const UNREGISTERED_IDS: readonly string[] = ['__legacy__', 'default'];
 
 /** The schedule with its owner, unsaved edits and undo history: they only make sense together. */
 export const noSchedule = () => ({
@@ -39,7 +37,7 @@ export const noSchedule = () => ({
 /** Whether there is a schedule, or edits of one, that names no registered model as its owner. */
 function hasUnownedSchedule(state: Partial<ViewerState>): boolean {
   const owner = state.scheduleSourceModelId;
-  if (owner && (!UNREGISTERED_IDS.includes(owner) || state.models?.has(owner))) return false;
+  if (owner && (!LEGACY_MUTATION_MODEL_IDS.includes(owner) || state.models?.has(owner))) return false;
   return !!state.scheduleData || !!state.scheduleIsEdited
     || !!state.scheduleUndoStack?.length || !!state.scheduleRedoStack?.length || !!state.scheduleTransaction?.active;
 }

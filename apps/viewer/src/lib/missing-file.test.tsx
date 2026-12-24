@@ -262,7 +262,7 @@ describe('#14702 what counts as open', () => {
     it(`an entry ${what} while the notice is up is named too`, async () => {
       newer();
       openModel();
-      const ui = render(<><StaleDeploymentNotice /><input /><button data-add onClick={(event) => event.stopPropagation()} /></>);
+      const ui = render(<><StaleDeploymentNotice /><input aria-label="Name" /><button data-add onClick={(event) => event.stopPropagation()}>Add</button></>);
       await fail('an engine binary, unhandled');
       const warned = () => notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries'));
       assert.equal(warned(), false, 'the page was not used yet');

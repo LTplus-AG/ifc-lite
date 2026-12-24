@@ -56,6 +56,10 @@ function unavailable(err: unknown, chunk: () => unknown, dialog: boolean): (prop
     const open = host?.open ?? (!dialog || props.open !== false);
     const close = host?.close;
     useEffect(() => {
+      if (!reported && !hasBoundary) {
+        reported = true;
+        captureUnavailableChunk(err);
+      }
       // React keeps the failed import, so opening this again loads nothing: say so again.
       if (open && mounted) recoverChunkLoad(err);
       mounted = true;
@@ -63,12 +67,7 @@ function unavailable(err: unknown, chunk: () => unknown, dialog: boolean): (prop
       if (!open) return;
       if (close) close();
       else onOpenChange?.(false);
-    }, [open, close, onOpenChange]);
-    useEffect(() => {
-      if (reported || hasBoundary) return;
-      reported = true;
-      captureUnavailableChunk(err);
-    }, [hasBoundary]);
+    }, [hasBoundary, open, close, onOpenChange]);
     if (hasBoundary) throw err;
     return null;
   };

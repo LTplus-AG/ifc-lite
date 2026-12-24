@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isStepString } from '@ifc-lite/data';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { getAttributeNames, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 
@@ -51,7 +52,9 @@ export function attributesFromOverlayEntity(
     const value = entity.attributes[i];
     let display: string;
     if (value === null || value === undefined) continue;
-    if (typeof value === 'string') {
+    if (isStepString(value)) {
+      display = value.literal;
+    } else if (typeof value === 'string') {
       if (value === '$' || value.length === 0) continue;
       display = value;
     } else if (typeof value === 'number') {

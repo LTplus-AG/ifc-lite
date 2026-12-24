@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The IFC5 writer's columnar source domain, with live entity edits folded in. */
-import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from '@ifc-lite/data';
-import { getAttributeNamesAcrossSchemas, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcTypeEnumToString, iterateEffectiveEntities, stepAttributeText, type IfcTypeEnum } from '@ifc-lite/data';
+import { effectiveSlotValue, getAttributeNamesAcrossSchemas, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 export interface Ifc5EntityRow {
@@ -15,14 +15,8 @@ export interface Ifc5EntityRow {
   description: string;
 }
 
-function text(value: unknown): string {
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'") : value;
-}
-
-function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
-  const field = (name: string): string => text(attributes[names.indexOf(name)]);
+function createdFields(names: readonly string[], record: EffectiveEntityRecord): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
+  const field = (name: string): string => stepAttributeText(effectiveSlotValue(record, names.indexOf(name)));
   return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
 }
 
@@ -36,9 +30,9 @@ function editedFields(
   const values = { ...fields };
   const slots = getAttributeNamesAcrossSchemas(type);
   const set = (name: string, value: unknown): void => {
-    if (name === 'GlobalId') values.globalId = text(value);
-    if (name === 'Name') values.name = text(value);
-    if (name === 'Description') values.description = text(value);
+    if (name === 'GlobalId') values.globalId = stepAttributeText(value);
+    if (name === 'Name') values.name = stepAttributeText(value);
+    if (name === 'Description') values.description = stepAttributeText(value);
   };
   for (const { name, value } of view.getAttributeMutationsForEntity(id)) set(name, value);
   for (const [slot, value] of view.getPositionalMutationsForEntity(id) ?? []) set(slots[slot] ?? '', value);
@@ -102,7 +96,7 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
       store.schemaVersion,
     );
     const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record.attributes) });
+    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record) });
   }
   return result;
 }

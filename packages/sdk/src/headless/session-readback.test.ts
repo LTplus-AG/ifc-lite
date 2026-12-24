@@ -109,4 +109,19 @@ describe('live session readback of authored relationships', () => {
       expect(bim.typeProperties(wall)).toBeNull();
     } finally { model.close(); }
   });
+
+  it('reads marked text that looks like a STEP token as that text (#14568)', async () => {
+    const { model, bim, S, storey } = await session();
+    try {
+      for (const literal of ['$', '*', '#12']) {
+        const made = S.addWall('m', storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3, Name: literal, Description: literal, ObjectType: literal, Tag: literal });
+        const parsed = bim.query().byType('IfcWall').toArray()[0].ref;
+        for (const slot of [2, 3, 4, 7]) S.setPositionalAttribute(parsed, slot, { literal });
+        for (const wall of [made, parsed]) {
+          expect(bim.entity(wall)).toMatchObject({ name: literal, description: literal, objectType: literal });
+          expect(bim.attributes(wall)).toContainEqual({ name: 'Tag', value: literal });
+        }
+      }
+    } finally { model.close(); }
+  });
 });

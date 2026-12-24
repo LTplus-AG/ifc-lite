@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { stepAttributeText } from '@ifc-lite/data';
+import { effectiveSlotValue, getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
 
@@ -18,12 +19,6 @@ interface EntityColumns {
   ContainedInStorey: number[];
   DefinedByType: number[];
   GeometryIndex: number[];
-}
-
-function stepText(value: unknown): string {
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'") : value;
 }
 
 /** Append live creations after the parsed rows; the caller filters tombstoned source rows. */
@@ -46,7 +41,7 @@ export function appendCreatedParquetEntityRows(
       store.schemaVersion,
     );
     const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    const field = (name: string): string => stepText(record.attributes[names.indexOf(name)]);
+    const field = (name: string): string => stepAttributeText(effectiveSlotValue(record, names.indexOf(name)));
     columns.ExpressId.push(created.expressId);
     columns.GlobalId.push(field('GlobalId'));
     columns.Name.push(field('Name'));

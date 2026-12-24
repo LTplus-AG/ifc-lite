@@ -23,6 +23,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { effectiveFilterFields } from './effective-filter-fields.js';
+import { attributesFor } from './filter-evaluate-mutations.js';
 import { evaluateFilterRules } from './filter-evaluate.js';
 import { Rule } from './filter-rules.js';
 
@@ -104,4 +107,17 @@ describe('evaluateFilterRules — name= absent vs empty element Name (#4930)', (
     assert.ok(ids.includes(WALL_NAME_ABSENT), `#53's Name is absent — "not equal to empty" is vacuously true, got ${ids}`);
     assert.ok(!ids.includes(WALL_NAME_EMPTY), `#54's Name IS '' — it must NOT satisfy != "", got ${ids}`);
   });
+});
+
+it('reads the marked text $ of a created element as text, a bare $ as absent (#14568)', async () => {
+  const store = await parseAbsentNameStore();
+  const view = new MutablePropertyView(null, 'm');
+  view.setExpressIdWatermark(100);
+  const read = (name: string | { literal: string }) => {
+    const { expressId } = view.createEntity('IfcWall', ['0WallCreated0000000001', null, name]);
+    return [effectiveFilterFields(store, view, expressId).name,
+      attributesFor(store, expressId, view).find((attribute) => attribute.name === 'Name')?.value];
+  };
+  assert.deepEqual(read({ literal: '$' }), ['$', '$']);
+  assert.deepEqual(read('$'), [undefined, undefined]);
 });

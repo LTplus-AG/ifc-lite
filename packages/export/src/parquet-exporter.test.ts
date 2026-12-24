@@ -297,6 +297,15 @@ describe('ParquetExporter effective entity rows (#5249)', () => {
       Type: 'IfcWallType', IsType: true,
     });
   });
+
+  it.each(['$', '#12'])('writes the marked text %s of a created element as it is (#14568)', async (text) => {
+    const view = new LiveMutablePropertyView(null, 'm1');
+    view.setExpressIdWatermark(2);
+    const marked = { literal: text };
+    const wall = view.createEntity('IfcWall', ['new-wall-guid', null, marked, marked, marked]);
+    const rows = decodeParquet(await new ParquetExporter(buildDataStore(), undefined, view).exportTable('entities'));
+    expect(rows.find((row) => row.ExpressId === wall.expressId)).toMatchObject({ Name: text, Description: text, ObjectType: text });
+  });
 });
 
 function mesh(partial: Partial<MeshData> & { expressId: number }): MeshData {

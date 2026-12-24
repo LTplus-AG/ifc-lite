@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The existing native metadata surface, with explicit current type quantity coverage. */
-export { resolveEffectiveEntityRecord, type EffectiveEntityRecord, type EntityRecordEdits } from './effective-entity-record.js';
+export { effectiveSlotValue, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type EntityRecordEdits } from './effective-entity-record.js';
 export { effectiveMetadataRecord } from './effective-metadata-record.js';
 export { namedMetadataValue, positionalMetadataValue } from './metadata-edit-value.js';
 export { effectiveStructuralView } from './effective-structural-view.js';

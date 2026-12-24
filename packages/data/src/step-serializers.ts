@@ -35,6 +35,21 @@ export function stepString(value: string): { literal: string } {
   return { literal: value };
 }
 
+/** Text marked by `stepString`. */
+export function isStepString(value: unknown): value is { literal: string } {
+  return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string';
+}
+
+/**
+ * The text of an authored attribute as an exporter shows it: marked text exactly as it is, else a
+ * string without its STEP quotes. `''` for `$` and for anything that is not text.
+ */
+export function stepAttributeText(value: unknown): string {
+  if (isStepString(value)) return value.literal;
+  if (typeof value !== 'string' || value === '$') return '';
+  return value.length >= 2 && value.startsWith("'") && value.endsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : value;
+}
+
 /**
  * Entity reference (#123)
  */

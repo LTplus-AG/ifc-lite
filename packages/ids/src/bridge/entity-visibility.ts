@@ -23,7 +23,7 @@
  * and that gap is separate from enumeration.
  */
 
-import type { EffectiveEntityOverlay } from '@ifc-lite/data';
+import { isStepString, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 
 /**
@@ -120,7 +120,7 @@ function scalarAttributeValue(raw: unknown): AttributeValue | undefined {
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     // Quoted text that only looks like a STEP token (#14568).
-    if ('literal' in raw && typeof raw.literal === 'string') return raw.literal;
+    if (isStepString(raw)) return raw.literal;
     if ('real' in raw && typeof raw.real === 'number') return raw.real;
     if ('typed' in raw && raw.typed && typeof raw.typed === 'object' && 'value' in raw.typed) {
       return typedAuthoredValue(raw.typed as { type?: unknown; value: unknown });

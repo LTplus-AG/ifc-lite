@@ -2,12 +2,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isStepString, stepAttributeText } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { effectiveSlotValue, type EffectiveEntityRecord, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface EffectiveEntity {
   type: string;
   attributes: unknown[];
+}
+
+/** An authored attribute as text; `''` when it is unset (`$`), derived (`*`) or not text. */
+export function effectiveText(value: unknown): string {
+  if (isStepString(value)) return value.literal;
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text === '*' ? '' : stepAttributeText(text);
+}
+
+/** The text a created entity's named attribute is exported with. */
+export function effectiveRecordText(record: EffectiveEntityRecord, name: string): string {
+  return effectiveText(effectiveSlotValue(record, record.names.indexOf(name)));
 }
 
 /** One entity as the current session holds it: deleted reads as null, edits applied. */

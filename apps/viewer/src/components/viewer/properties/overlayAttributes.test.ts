@@ -6,7 +6,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { mergeAttributeMutations } from './overlayAttributes';
+import { attributesFromOverlayEntity, mergeAttributeMutations } from './overlayAttributes';
 
 const SITE = [{ name: 'Name', value: 'Site' }, { name: 'RefElevation', value: 12 }];
 
@@ -21,4 +21,10 @@ it('shows a positional RefElevation edit and a named edit, and leaves list value
 it('returns the attributes unchanged without a view or edits', () => {
   assert.deepEqual(mergeAttributeMutations(SITE, null, 6, 'IfcSite'), SITE);
   assert.deepEqual(mergeAttributeMutations(SITE, new MutablePropertyView(null, 'm'), 6, 'IfcSite'), SITE);
+});
+
+it('shows a new element\'s marked text that looks like a STEP token (#14568)', () => {
+  const entity = new MutablePropertyView(null, 'm').createEntity('IfcWall', ['g', null, { literal: '$' }, '$', { literal: '#12' }]);
+  assert.deepEqual(attributesFromOverlayEntity(entity), [
+    { name: 'GlobalId', value: 'g' }, { name: 'Name', value: '$' }, { name: 'ObjectType', value: '#12' }]);
 });

@@ -89,7 +89,7 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
   if (created) {
     return created.names.flatMap((name, index) => {
       const value = created.attributes[index];
-      return (typeof value === 'string' && value !== '$') || typeof value === 'number' || typeof value === 'boolean'
+      return (typeof value === 'string' && (value !== '$' || created.quoted?.has(index))) || typeof value === 'number' || typeof value === 'boolean'
         ? [{ name, value }] : [];
     });
   }

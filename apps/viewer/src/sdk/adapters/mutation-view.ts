@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isStepString } from '@ifc-lite/data';
+import { effectiveText } from '@/lib/effective-entity';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from '@ifc-lite/parser';
@@ -77,14 +79,8 @@ export function applyAttributeMutationsToEntityData(
     // class does not declare is gone from the saved file, so it is gone here.
     if (retype && names.length > 0 && !names.includes('ObjectType')) next.objectType = '';
     for (const [index, value] of positional ?? []) {
-      const trimmed = typeof value === 'string' ? value.trim() : '';
-      const unset = value == null || trimmed === '' || trimmed === '$' || trimmed === '*';
-      const text = unset ? '' : typeof value === 'string'
-        ? trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")
-          ? trimmed.slice(1, -1).replace(/''/g, "'")
-          : trimmed
-        : null;
-      if (text === null) continue;
+      if (value != null && typeof value !== 'string' && !isStepString(value)) continue;
+      const text = effectiveText(value);
       if (names[index] === 'GlobalId') next.globalId = text;
       else if (names[index] === 'Name') next.name = text;
       else if (names[index] === 'Description') next.description = text;

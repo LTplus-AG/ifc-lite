@@ -6,14 +6,7 @@ import { EntityFlags } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { ElementsEntityTable } from '@ifc-lite/charts';
-
-function textValue(value: unknown): string {
-  if (typeof value !== 'string' || value === '$' || value === '*') return '';
-  const text = value.trim();
-  return text.length >= 2 && text.startsWith("'") && text.endsWith("'")
-    ? text.slice(1, -1).replace(/''/g, "'")
-    : text;
-}
+import { effectiveRecordText, effectiveText } from '@/lib/effective-entity';
 
 function effectiveCreatedRecord(store: IfcDataStore, view: MutablePropertyView, id: number) {
   const created = view.getNewEntity(id);
@@ -92,7 +85,7 @@ export function effectiveChartEntities(store: IfcDataStore, view: MutablePropert
     types.set(row.expressId, row.type);
     if (row.overlayCreated) {
       const record = effectiveCreatedRecord(store, view, row.expressId);
-      if (record) createdNames.set(row.expressId, textValue(record.attributes[record.names.indexOf('Name')]));
+      if (record) createdNames.set(row.expressId, effectiveRecordText(record, 'Name'));
     }
   }
 
@@ -107,7 +100,7 @@ export function effectiveChartEntities(store: IfcDataStore, view: MutablePropert
     const edited = nameIndex >= 0 && positional?.has(nameIndex)
       ? positional.get(nameIndex)
       : named;
-    return edited === undefined ? source.getName(id) : textValue(edited);
+    return edited === undefined ? source.getName(id) : effectiveText(edited);
   };
   return {
     count: ids.length,

@@ -269,6 +269,45 @@ fn slivers_along_an_open_border_go() {
     }
 }
 
+/// A closed slab whose sides are twelve rings of slivers needs them all, and
+/// more rounds than the cleanup takes. That keeps no flap elsewhere in the mesh,
+/// whichever comes first.
+#[test]
+fn slivers_that_a_slab_needs_keep_no_flap() {
+    type Part = (Vec<[f32; 3]>, Vec<[u32; 3]>, usize);
+    let rings = 13_u32;
+    let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let points = (0..rings).flat_map(|r| corners.map(|[x, y]| [x, y, r as f32 * 1e-6])).collect();
+    let top = 4 * (rings - 1);
+    let mut faces = vec![[0, 2, 1], [0, 3, 2], [top, top + 1, top + 2], [top, top + 2, top + 3]];
+    for r in 0..rings - 1 {
+        for k in 0..4 {
+            let (a, b) = (4 * r + k, 4 * r + (k + 1) % 4);
+            faces.extend([[a, b, b + 4], [a, b + 4, a + 4]]);
+        }
+    }
+    let all = faces.len();
+    let mut parts: Vec<Part> = vec![(points, faces, all)];
+    for i in 1..=9 {
+        let x = 2. * i as f32;
+        let sheet = vec![[x, 0., 0.], [x + 1., 0., 0.], [x + 0.5, 1., 0.], [x + 0.5, -5e-6, 0.]];
+        parts.push((sheet, vec![[0, 1, 2], [1, 0, 3]], 1)); // the second is the flap
+    }
+    for _ in 0..2 {
+        let (mut mesh, mut expected) = (Mesh::new(), Vec::new());
+        for (points, faces, stay) in &parts {
+            let base = (mesh.positions.len() / 3) as u32;
+            mesh.positions.extend(points.iter().flatten());
+            mesh.normals.extend([0., 0., 1.].repeat(points.len()));
+            mesh.indices.extend(faces.iter().flatten().map(|i| i + base));
+            expected.extend(faces[..*stay].iter().flatten().map(|i| i + base));
+        }
+        mesh.clean_degenerate_watertight();
+        assert_eq!(mesh.indices, expected);
+        parts.reverse();
+    }
+}
+
 /// Whichever triangle is missing from a sheet with rows and columns under the
 /// grid, the cleanup leaves no more open edges than there were.
 #[test]

@@ -66,10 +66,10 @@ impl Mesh {
             // they stay, and the others are judged again.
             self.positions.truncate(positions);
             self.normals.truncate(normals);
-            let before = held.len();
-            held.extend(slivers.iter().enumerate().filter(|&(k, _)| opened.needs(k)).map(|(_, &at)| at));
-            if held.len() == before || round == MAX_REPEAT_PASSES {
-                held.extend(slivers);
+            let mut hold = |which: &[bool]| held.extend(slivers.iter().zip(which).filter(|&(_, &is)| is).map(|(&at, _)| at));
+            hold(&opened.needed);
+            if round >= MAX_REPEAT_PASSES || !opened.needed.contains(&true) {
+                hold(&opened.patch_needed); // whole, but no other patch
             }
         }
     }

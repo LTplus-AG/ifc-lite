@@ -105,7 +105,7 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, tr
         if (watched) trace?.record('renderer.wait', began, performance.now(), { outcome: 'ready' });
         return renderer;
       }
-      if (isStale?.()) return giveUp('the load was cancelled or replaced');
+      if (isStale?.()) return giveUp('the load no longer needs it');
       if (!renderer && webGPUUnavailable()) return giveUp('no usable GPU was found');
       const failure = renderer ? globalRendererFailure(renderer) ?? rejected.get(renderer) : undefined;
       if (failure !== undefined) return giveUp(`it failed to start (${failure})`);

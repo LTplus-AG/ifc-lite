@@ -16,8 +16,10 @@
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { remeshAuthoredElement } from './authoredFallbackMesh.js';
+import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '../index.js';
+import type { EffectiveEntity } from '../../lib/effective-entity.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { correctPreAlignmentTail, type PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
@@ -33,6 +35,17 @@ export function completeEntityRemoval(get: Get, set: Set, modelId: string, expre
   if (!stashAndPruneEntityMesh(get, set, modelId, expressId)) {
     get().hideEntities([toGlobalIdFromModels(get().models, modelId, expressId)]);
   }
+}
+
+/** `Representation` of an IfcProduct, in every schema. */
+const REPRESENTATION_SLOT = 6;
+
+/**
+ * Whether the scene may draw `entity`: an IfcProduct, unless its attributes state that it has no Representation. In
+ * doubt the answer is yes, as a deleted element must not stay on screen; a wrong count of hidden elements does less harm.
+ */
+export function mayBeDrawn({ type, attributes }: EffectiveEntity): boolean {
+  return attributes[REPRESENTATION_SLOT] !== null && getInheritanceChainAcrossSchemas(type).includes('IfcProduct');
 }
 
 /** What `removedMeshes` holds per stashed entity: the pristine (unrotated)

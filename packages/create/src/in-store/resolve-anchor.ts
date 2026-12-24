@@ -153,6 +153,16 @@ export class AnchorEntityReader {
       : null;
   }
 
+  /** Whether the file's schema declares `type`. {@link entity} also reads a type it does not, with the names of another schema. */
+  declares(type: string): boolean {
+    return this.names().resolve(type) !== undefined;
+  }
+
+  private names(): SchemaEntityNameSnapshot {
+    const schema = this.store?.schemaVersion;
+    return this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  }
+
   entity(id: number): EffectiveEntityRecord | null {
     if (this.view?.isDeleted(id)) return null;
     const created = this.view?.readNewEntity?.(id) ?? this.view?.getNewEntity(id);
@@ -161,12 +171,10 @@ export class AnchorEntityReader {
     const source = ref && this.extractor ? this.extractor.extractEntity(ref) : null;
     const entity = created ?? source;
     if (!entity) return null;
-    const schema = this.store?.schemaVersion;
-    this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
     return resolveEffectiveEntityRecord(entity, {
       retype: this.view?.getEntityTypeMutation(id)?.newType,
       named: this.view?.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const) ?? [],
       positional: this.view?.getPositionalMutationsForEntity(id) ?? [],
-    }, this.store?.schemaVersion, this.schemaNames);
+    }, this.store?.schemaVersion, this.names());
   }
 }

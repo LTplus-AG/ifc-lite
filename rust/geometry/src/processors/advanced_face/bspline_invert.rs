@@ -48,7 +48,7 @@ pub(super) struct Sampler<'a> {
     /// `u = u_max` each map to a single point, in that order.
     pub(super) poles: [bool; 4],
     /// Work units charged so far against [`MAX_BSPLINE_SURFACE_SAMPLE_WORK`].
-    work: Cell<u64>,
+    pub(super) work: Cell<u64>,
 }
 
 /// Where a loop point inverts to.
@@ -104,8 +104,7 @@ impl<'a> Sampler<'a> {
         };
         let us: Vec<f64> = (0..=nu).map(|i| u0 + (u1 - u0) * (i as f64 / nu as f64)).collect();
         let vs: Vec<f64> = (0..=nv).map(|j| v0 + (v1 - v0) * (j as f64 / nv as f64)).collect();
-        sampler.seeds = net.grid(&us, &vs);
-        sampler.charge(((nu + 1) * (nv + 1)) as u64 * net.evaluation_work());
+        sampler.seeds = sampler.charged_grid(&us, &vs);
         let first = sampler.seeds[0].coords;
         let (lo, hi) = sampler.seeds.iter().fold((first, first), |(lo, hi), s| (lo.inf(&s.coords), hi.sup(&s.coords)));
         let size = (hi - lo).norm();
@@ -141,7 +140,18 @@ impl<'a> Sampler<'a> {
 
     fn jet(&self, u: f64, v: f64) -> Jet {
         self.charge(self.net.evaluation_work());
-        self.net.jet(u, v)
+        let jet = self.net.jet(u, v);
+        if jet.twice {
+            self.charge(self.net.second_sum_work());
+        }
+        jet
+    }
+
+    fn charged_grid(&self, us: &[f64], vs: &[f64]) -> Vec<Point3<f64>> {
+        self.charge((us.len() * vs.len()) as u64 * self.net.evaluation_work());
+        let (points, twice) = self.net.grid(us, vs);
+        self.charge(twice * self.net.second_sum_work());
+        points
     }
 
     /// `t` moved by whole periods into the domain of a closed direction.
@@ -165,8 +175,7 @@ impl<'a> Sampler<'a> {
     pub(super) fn grid(&self, us: &[f64], vs: &[f64]) -> Vec<Point3<f64>> {
         let us: Vec<f64> = us.iter().map(|&u| Self::wrap(u, self.u_range, self.closed.0)).collect();
         let vs: Vec<f64> = vs.iter().map(|&v| Self::wrap(v, self.v_range, self.closed.1)).collect();
-        self.charge((us.len() * vs.len()) as u64 * self.net.evaluation_work());
-        self.net.grid(&us, &vs)
+        self.charged_grid(&us, &vs)
     }
 
     /// The `(u, v)` nearest `target`. A descent from `previous` (the last

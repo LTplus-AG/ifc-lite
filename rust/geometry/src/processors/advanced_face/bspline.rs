@@ -6,6 +6,7 @@
 
 use crate::math::tol;
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::rational_point;
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
@@ -152,12 +153,18 @@ fn evaluate_bspline_surface(
             }
         }
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
+    let Some(weights) = weights else { return result };
+    let divides = weight_sum.abs() > tol::BASIS_EPS;
+    if divides {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
     }
-    result
+    if divides && result.iter().all(|c| c.is_finite()) {
+        return result;
+    }
+    // The weights overflowed the sum, or are too small for its floor (#14225).
+    rational_point((u_basis, v_basis), &[], control_points, weights).map_or(result, |(point, _)| point)
 }
 
 /// Whether the expanded knot vectors cover the control net: at least

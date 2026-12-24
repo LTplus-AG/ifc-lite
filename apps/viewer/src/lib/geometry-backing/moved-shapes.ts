@@ -10,11 +10,12 @@
  *   (`Tracked.rewritten`). A release empties the arrays, and from then on the scene cannot move the mesh either.
  *   Each stored mesh keeps the storey lift it holds as a number, and is read at the lift that counts then.
  * - A GPU instance is moved in the scene alone, before and after a release. Its shard is stored as it came, and the
- *   moves are kept beside it (`StoredPlacement.instanceMoves`) and applied when it is read.
+ *   moves are kept beside it (`StoredPlacement.instanceMoves`) and applied when it is read. An element that was deleted
+ *   or meshed again has no instances any more; its shard still holds them, so they are left out when it is read.
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import type { InstanceFrame } from '@ifc-lite/renderer/core';
+import type { InstanceFrame, SceneContents } from '@ifc-lite/renderer/core';
 import { liftInShard, liftNewInstancedOccurrences } from '@/lib/level-arrival';
 
 export type Move = readonly [number, number, number];
@@ -31,6 +32,8 @@ export interface ShapeMoveListener {
   instancesMoved(moves: InstanceMoves): void;
   /** Instances of a model were uploaded at a storey lift that is not in their shard. */
   instancesLifted(modelId: string, lifts: InstanceMoves): void;
+  /** The scene dropped the instances of these elements: deleted, or drawn as ordinary meshes from now on. */
+  instancesRemoved(ids: ReadonlySet<number>): void;
   /** How far the scene has moved the instances of this model. */
   movesOf(modelId: string): InstanceMoves | undefined;
 }
@@ -78,6 +81,13 @@ export function moveShapes(
   }
 }
 
+/** Take elements out of the scene and tell the stored copy which of them had instances there. */
+export function removeShapes(scene: Pick<SceneContents, 'isInstancedEntity' | 'removeMeshesForEntities'>, ids: ReadonlySet<number>): void {
+  const instanced = new Set([...ids].filter((id) => scene.isInstancedEntity(id)));
+  scene.removeMeshesForEntities(ids);
+  if (instanced.size > 0) for (const listener of listeners) listener.instancesRemoved(instanced);
+}
+
 /** Add to `lifts` how far `shard`'s instances are lifted when they are drawn in `frame`. */
 export function collectInstanceLifts(
   shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number> | undefined, frame: InstanceFrame | null, lifts = new Map<number, Move>(),
@@ -116,4 +126,10 @@ export function movedShard(shard: DecodedInstancedShard, moves: InstanceMoves): 
     if (!move) return instance;
     return { ...instance, offset: [move[0], -move[2], move[1]] };
   }) };
+}
+
+/** `shard` without the instances the scene dropped. The shard is left alone. */
+export function remainingShard(shard: DecodedInstancedShard, removed: ReadonlySet<number>): DecodedInstancedShard {
+  if (removed.size === 0 || !shard.instances.some(({ entityId }) => removed.has(entityId))) return shard;
+  return { ...shard, instances: shard.instances.filter(({ entityId }) => !removed.has(entityId)) };
 }

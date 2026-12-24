@@ -149,6 +149,9 @@ export class ModelRotationBaker {
     return moved;
   }
 
+  /** Whether copies of the unturned meshes of this model are held. */
+  holdsCopies(modelId: string): boolean { return this.entries.has(modelId); }
+
   /** Where `mesh` stands now. */
   placeOf(modelId: string, mesh: MeshData): MeshPlace {
     const entry = this.entries.get(modelId);

@@ -19,7 +19,9 @@ export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | u
 
 let holding = false;
 /** Moves made since `holdElementMoves`, in the order they were made. */
-let held: { modelId: string; globalId: number; move: Move }[] = [];
+type ElementMove = NonNullable<ViewerState['pendingElementMoves']> extends Map<number, infer Queued> ? Queued : never;
+interface HeldMove { modelId: string; globalId: number; move: Move; /** Its place in the queue once it was released. */ queued?: ElementMove }
+let held: HeldMove[] = [];
 
 /**
  * Show no move from here until `releaseElementMoves` (#14907).
@@ -35,13 +37,33 @@ export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): v
   if (held.length > 0) held = held.filter(({ modelId }) => models.has(modelId));
 }
 
+/**
+ * Ask when the file is read to mesh elements again. The answer forgets their moves that were waiting then: the new meshes
+ * have them, and they would count twice. A move made since is not in the meshes, so it stays.
+ */
+export function movesInFile(state: () => Pick<ViewerState, 'pendingElementMoves' | 'dropPendingElementMoves'>, modelId: string): (meshed: ReadonlySet<number>) => void {
+  const heldThen = new Set(held), queuedThen = new Set(state().pendingElementMoves?.values());
+  return (meshed) => {
+    held = held.filter((entry) => !heldThen.has(entry) || entry.modelId !== modelId || !meshed.has(entry.globalId));
+    for (const { queued } of heldThen) if (queued) queuedThen.add(queued); // released since, and still to be drawn
+    const now = state(), queued = [...meshed].filter((id) => {
+      const move = now.pendingElementMoves?.get(id);
+      return move?.modelId === modelId && queuedThen.has(move);
+    });
+    if (queued.length > 0) now.dropPendingElementMoves(queued);
+  };
+}
+
 /** Show the moves that waited, now that the geometry stands as `state` says. */
 export function releaseElementMoves(state: () => MoveState): void {
   dropMovesOfClosedModels(state().models);
   const moves = held;
   held = [];
   holding = false;
-  for (const { modelId, globalId, move } of moves) moveElementMesh(state(), modelId, globalId, move);
+  for (const entry of moves) {
+    moveElementMesh(state(), entry.modelId, entry.globalId, entry.move);
+    entry.queued = state().pendingElementMoves?.get(entry.globalId);
+  }
 }
 
 /** A point of the element before its next move, in the model's own render frame; null where the alignment does not need it. */
@@ -70,7 +92,8 @@ export function moveElementMesh(state: MoveState, modelId: string, globalId: num
   if (holding) { held.push({ modelId, globalId, move }); return; }
   const model = state.models?.get(modelId), stored = model?.preAlignment;
   const at = standsAt(state, modelId, globalId), aligned = alignedMove(state, modelId, move, at);
-  model?.geometryResult?.meshes.forEach((mesh, i) => {
+  // Most models have no copies, and a shared session can move thousands of elements at once.
+  if (stored || modelRotationBaker.holdsCopies(modelId)) model?.geometryResult?.meshes.forEach((mesh, i) => {
     // The renderer leaves a mesh alone that also holds other elements.
     if (mesh.expressId !== globalId || hostsOtherEntities(mesh)) return;
     if (stored?.positions[i]) stored.geometryAabbs[i] = moveStoredCopy(stored.positions[i], stored.geometryAabbs[i], move);

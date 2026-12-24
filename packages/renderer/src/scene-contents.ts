@@ -91,11 +91,12 @@ export interface SceneContents {
   /** Absolute user yaw; terrain clipping conservatively retains rotated alternatives. */
   getModelRotation?(modelIndex: number): { angle: number; px: number; pz: number } | null;
   /** The frame a model's instanced occurrences are drawn in after a federation alignment, and what a point map
-   * would do to them, measured from their source records (#14862). A host with a camera sets it on the `Renderer`. */
-  setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean;
-  /** The frame set last; null is the model's own. Optional so other `SceneContents` implementers keep compiling. */
+   * would do to them, measured from their source records (#14862). A host with a camera sets it on the `Renderer`.
+   * These three are optional so other `SceneContents` implementers keep compiling. */
+  setModelInstanceFrame?(modelIndex: number, frame: InstanceFrame | null): boolean;
+  /** The frame set last; null is the model's own. */
   getModelInstanceFrame?(modelIndex: number): InstanceFrame | null;
-  measureModelInstances(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent;
+  measureModelInstances?(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent;
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;
   hasQueuedMeshes(): boolean;

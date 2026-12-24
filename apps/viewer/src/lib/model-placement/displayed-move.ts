@@ -33,8 +33,12 @@ function displayedFileMove(state: AxesState, modelId: string, expressId: number,
 
 /** Whether the axes an element is stored in are not the scene's: its model, or a placement above it, is turned. */
 export function isTurned(state: AxesState, modelId: string, expressId: number): boolean {
-  const [x, , z] = displayedFileMove(state, modelId, expressId, [1, 0, 0]);
-  return Math.abs(Math.atan2(z, x)) > 1e-3; // under a millimetre per metre nobody sees it
+  const unturned: Move[] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]; // the file's x, y and z, Y-up
+  return unturned.some((axis, i) => {
+    const shown = displayedFileMove(state, modelId, expressId, [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0]);
+    const length = Math.hypot(...shown), along = shown[0] * axis[0] + shown[1] * axis[1] + shown[2] * axis[2];
+    return Math.sqrt(Math.max(0, length * length - along * along)) > 1e-3 * length || along < 0; // under a millimetre per metre nobody sees it
+  });
 }
 
 /**

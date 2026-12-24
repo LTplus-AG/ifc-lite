@@ -24,15 +24,13 @@
  * assets are also unreachable) can't spin in a reload loop.
  */
 
-import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 import {
   isWasmAssetUnavailableError,
-  isWorkerScriptSkewMessage,
   WASM_ASSET_UNAVAILABLE_EVENT,
 } from '@ifc-lite/geometry';
 import { pendingReload } from './chunk-version-skew.js';
 import { reloadKeepingOpenModels } from './reload-resume.js';
-import { MISSING_WORKER_SCRIPT, willReloadByItself, recoverMissingFile } from './missing-file.js';
+import { MISSING_WORKER_SCRIPT, recoverMissingFile } from './missing-file.js';
 import { reportStaleDeployment } from './stale-deployment.js';
 
 /** sessionStorage key holding the epoch-ms of the last skew-triggered reload. */
@@ -181,139 +179,5 @@ export function __resetWasmVersionSkewForTests(): void {
   installed = false;
 }
 
-// ── Telemetry noise suppression ──────────────────────────────────────────────
-// A version-skew wasm error is AUTO-RECOVERED: the handlers above reload the tab
-// onto fresh assets and the engine loads. But the exception is captured (by
-// PostHog autocapture, or our own captureException in the load catch) BEFORE the
-// reload navigates away, so a 100%-recovered condition still files an
-// `$exception` — and every rotated hash mints more. The result is a permanently
-// growing error-tracking issue for a class of failure the user never actually
-// experiences.
-//
-// A page that stays (open work, or no newer version known yet, #14702) recovers nothing: its failures are reported.
-//
-// We drop that noise WITHOUT hiding a genuinely-stuck deploy (new assets also
-// unreachable — CSP-blocked worker, a proxy rewriting every wasm to text/plain).
-// The distinguisher is recurrence: a recovered skew fires once or twice then is
-// gone; a genuine block keeps firing because the reload never fixes it. So we
-// suppress only the first few skew exceptions within a short window and let the
-// rest surface. The count decays, so a genuinely-new skew later in a long
-// session (a second deploy) gets a fresh suppression budget rather than being
-// mistaken for a persistent block.
-const SKEW_NOISE_COUNT_KEY = 'ifclite:wasm-skew-noise-count';
-const SKEW_NOISE_TS_KEY = 'ifclite:wasm-skew-noise-ts';
-// Flood cap for the PRE-reload window only: several workers can each throw the
-// same skew error in the tick before the reload navigates away. Anything after
-// a reload is judged by hasRecentReload above, not by this count.
-const SKEW_NOISE_SUPPRESS_MAX = 3;
-// Reset the counter when the last skew was longer ago than this, so an unrelated
-// later skew is judged on its own recurrence, not a stale count.
-const SKEW_NOISE_RESET_MS = 5 * 60_000;
-
-/** Extract the first exception message string from a PostHog `$exception` event. */
-function exceptionMessageOf(
-  event: { event?: string; properties?: Record<string, unknown> } | null,
-): string | undefined {
-  if (!event || event.event !== '$exception' || !event.properties) return undefined;
-  const list = event.properties.$exception_list;
-  if (Array.isArray(list)) {
-    for (const e of list) {
-      const v = (e as { value?: unknown })?.value;
-      if (typeof v === 'string' && v) return v;
-    }
-  }
-  const values = event.properties.$exception_values;
-  if (Array.isArray(values) && typeof values[0] === 'string') return values[0];
-  return undefined;
-}
-
-/** Storage-backed decaying counter of recent skew-noise exceptions. Injectable for tests. */
-export interface SkewNoiseDeps {
-  now: () => number;
-  read: (key: string) => string | null;
-  write: (key: string, value: string) => void;
-  /** Has a skew-recovery reload already run recently, or will none follow? */
-  hasRecentReload: (now: number) => boolean;
-}
-
-const defaultNoiseDeps: SkewNoiseDeps = {
-  now: () => Date.now(),
-  read: (key) => safeStorageGet(key, 'sessionStorage'),
-  // No reload is coming, so nothing recovers and the user sees the failure.
-  hasRecentReload: (now) => recentlyReloaded(now) || !willReloadByItself(),
-  write: (key, value) => { safeStorageSet(key, value, 'sessionStorage'); },
-};
-
-/**
- * Decide whether a captured PostHog event is an auto-recovered wasm version-skew
- * exception that should be dropped as noise. Returns `true` to DROP.
- *
- * Safe defaults: a non-skew event is never dropped; if the recurrence counter
- * cannot be persisted (blocked storage) we do NOT suppress — better a little
- * noise than hiding a failure, and a storage-blocked tab never auto-reloads
- * anyway (it surfaces the error for a manual reload), so keeping it is correct.
- */
-export function shouldSuppressWasmSkewNoise(
-  event: { event?: string; properties?: Record<string, unknown> } | null,
-  deps: SkewNoiseDeps = defaultNoiseDeps,
-): boolean {
-  const message = exceptionMessageOf(event);
-  if (message === undefined) return false;
-  // Two independent signatures, because the underlying recovery is
-  // classified two different ways (#3533). `isWasmAssetUnavailableError`
-  // matches the wasm-binary MIME/404 text (#1363). The worker-script variant
-  // (`geometry-parallel.ts`'s pre-pass/process-worker `onerror` synthesizing
-  // "…worker script failed to load (possibly a stale deployment)") carries
-  // none of those tokens — it was classified by KIND on the
-  // `WASM_ASSET_UNAVAILABLE_EVENT` the geometry library dispatched (trusted,
-  // not re-matched, by `recoverFromWorkerScriptSkew` — see its own doc
-  // comment). By the time the exception lands here only the message text
-  // survives, so we need `isWorkerScriptSkewMessage` to recognize that same
-  // recovered condition — without this, a worker-script skew reloads
-  // correctly but still gets captured as if it were unhandled.
-  if (!isWasmAssetUnavailableError(message) && !isWorkerScriptSkewMessage(message)) return false;
-
-  const now = deps.now();
-
-  // THE decisive signal: a recovery reload has already run for this episode and
-  // we are STILL seeing the error, so the reload did not fix it — this is the
-  // genuinely-stuck deploy (CSP-blocked worker, a proxy rewriting every wasm)
-  // that must reach error tracking. Surface it immediately rather than spending
-  // the suppression budget on it: a stuck user typically hits this once and
-  // gives up, so counting it as "noise" would hide exactly the case this gate
-  // exists to catch.
-  if (deps.hasRecentReload(now)) return false;
-
-  const lastTs = Number(deps.read(SKEW_NOISE_TS_KEY));
-  const decayed = !Number.isFinite(lastTs) || now - lastTs > SKEW_NOISE_RESET_MS;
-  const prior = decayed ? 0 : Number(deps.read(SKEW_NOISE_COUNT_KEY)) || 0;
-  const count = prior + 1;
-
-  // Persist the running count + timestamp, then confirm the write actually
-  // stuck. A blocked store (private mode / sandboxed embed) would otherwise
-  // pin the count at 1 forever and suppress EVERY skew exception — hiding a
-  // genuine persistent block. If we can't bound the count across events we must
-  // not suppress: a storage-blocked tab surfaces the error for a manual reload
-  // (it never auto-reloads either, per the reload veto above), so keeping the
-  // exception is the correct, consistent default.
-  deps.write(SKEW_NOISE_COUNT_KEY, String(count));
-  deps.write(SKEW_NOISE_TS_KEY, String(now));
-  // BOTH reads must confirm. The timestamp is not incidental: if only it fails
-  // to persist, every later call sees no `lastTs`, treats the episode as
-  // decayed, resets the count to 1 and suppresses forever — the same runaway,
-  // just reached through the decay branch instead of the counter.
-  if (
-    deps.read(SKEW_NOISE_COUNT_KEY) !== String(count) ||
-    deps.read(SKEW_NOISE_TS_KEY) !== String(now)
-  ) {
-    return false;
-  }
-
-  return count <= SKEW_NOISE_SUPPRESS_MAX;
-}
-
-/** Test-only: clear the noise counter keys via the given deps. */
-export function __resetWasmSkewNoiseForTests(deps: SkewNoiseDeps = defaultNoiseDeps): void {
-  deps.write(SKEW_NOISE_COUNT_KEY, '0');
-  deps.write(SKEW_NOISE_TS_KEY, '0');
-}
+// Error tracking: while the reload is under way its failures are left out by `shouldSuppressChunkSkewNoise`
+// (./chunk-version-skew.ts), which reads the shared `pendingReload`. Whenever the page stays they are reported.

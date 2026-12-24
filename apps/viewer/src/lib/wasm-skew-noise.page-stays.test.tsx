@@ -3,34 +3,39 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A missing engine file is left out of error tracking only when the page is about to reload by itself.
- * Uses the real version check and the real rule for open work; only the network is replaced.
+ * A missing engine file is left out of error tracking only while the page really reloads by itself.
+ * Runs the recovery the viewer installs at boot and its real event filter; only the network and `location.reload` are replaced.
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, before, beforeEach, describe, it } from 'node:test';
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import { WASM_ASSET_UNAVAILABLE_EVENT } from '@ifc-lite/geometry';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { useViewerStore } from '@/store';
-import { cleanup, render } from '@/test/render.js';
+import { cleanup, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { checkLiveVersion, lastLiveVersion } from './live-version.js';
-import { shouldSuppressWasmSkewNoise } from './wasm-version-skew.js';
+import { beforeSend } from './analytics.js';
+import { __setChunkReloadPendingForTests } from './chunk-version-skew.js';
+import { installWasmVersionSkewRecovery } from './wasm-version-skew.js';
 
 const initial = useViewerStore.getState();
 const realFetch = globalThis.fetch;
-const page = (entry: string) => `<!doctype html><html><head><meta name="ifclite-viewer" content="app"><script type="module" src="${entry}"></script></head></html>`;
-const siteAnswers = (response: Response) => { globalThis.fetch = (async () => response) as typeof fetch; return checkLiveVersion(); };
+const reload = mock.method(window.location, 'reload', () => {});
+const page = (entry: string) => () => new Response(`<!doctype html><html><head><meta name="ifclite-viewer" content="app"><script type="module" src="${entry}"></script></head></html>`);
+const NEWER = page('/assets/main-bbbb.js');
+const SAME = page('/assets/main-aaaa.js');
+const UNKNOWN = () => new Response('', { status: 503 });
+const siteAnswers = (answer: () => Response) => { globalThis.fetch = (async () => answer()) as typeof fetch; };
+const openModel = () => act(() => useViewerStore.setState(fixtureModels(fixtureModel('m'))));
+const closeModel = () => act(() => useViewerStore.setState(initial, true));
 
-/** What the load that failed hands to error tracking. */
+/** What the engine says, and the error the failed load hands to error tracking. */
 const FAILURES = {
-  'an engine binary': "failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc-lite_bg-DGIhe_QG.wasm'",
-  'a worker script': 'Geometry worker script failed to load (possibly a stale deployment)',
+  'an engine binary': { kind: 'wasm', text: "failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc-lite_bg-DGIhe_QG.wasm'" },
+  'a worker script': { kind: 'worker-script', text: 'Geometry worker script failed to load (possibly a stale deployment)' },
 };
-const leftOut = () => Object.fromEntries(Object.entries(FAILURES).map(([name, value]) =>
-  [name, shouldSuppressWasmSkewNoise({ event: '$exception', properties: { $exception_list: [{ value }] } })]));
-const REPORTED = { 'an engine binary': false, 'a worker script': false };
 
 before(() => {
   Object.defineProperty(window.navigator, 'userActivation', { configurable: true, value: { hasBeenActive: false, isActive: false } });
@@ -38,40 +43,66 @@ before(() => {
   entry.setAttribute('type', 'module');
   entry.setAttribute('src', '/assets/main-aaaa.js');
   document.head.append(entry);
+  installWasmVersionSkewRecovery();
 });
 beforeEach(() => { render(<StaleDeploymentNotice />); });
-afterEach(() => {
+afterEach(async () => {
+  await settle();
   cleanup();
   globalThis.fetch = realFetch;
+  reload.mock.resetCalls();
   sessionStorage.clear();
+  __setChunkReloadPendingForTests(null);
   useViewerStore.setState(initial, true);
 });
 
-describe('a missing engine file in error tracking', () => {
-  // First: the page has not checked anything yet.
-  it('is reported while nobody has asked which version is live', () => {
-    assert.equal(lastLiveVersion(), null);
-    assert.deepEqual(leftOut(), REPORTED);
-  });
+for (const [what, { kind, text }] of Object.entries(FAILURES)) {
+  const fails = () => { window.dispatchEvent(new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { kind, message: text } })); };
+  const reported = () => beforeSend({ event: '$exception', properties: { $exception_list: [{ value: text }] } }) !== null;
 
-  it('is left out when a newer version is live and nothing is open: the page reloads by itself', async () => {
-    assert.equal(await siteAnswers(new Response(page('/assets/main-bbbb.js'))), 'newer');
-    assert.deepEqual(leftOut(), { 'an engine binary': true, 'a worker script': true });
-  });
+  describe(`${what} is missing: error tracking`, () => {
+    it('hears nothing while the page reloads onto a newer version', async () => {
+      siteAnswers(NEWER);
+      fails();
+      await settle();
+      assert.equal(reload.mock.callCount(), 1);
+      assert.equal(reported(), false);
+    });
 
-  it('is reported when a newer version is live and a model is open: the page stays', async () => {
-    assert.equal(await siteAnswers(new Response(page('/assets/main-bbbb.js'))), 'newer');
-    act(() => useViewerStore.setState(fixtureModels(fixtureModel('m'))));
-    assert.deepEqual(leftOut(), REPORTED);
-  });
+    it('hears of it again when the reloaded page fails too', async () => {
+      siteAnswers(NEWER);
+      fails();
+      await settle();
+      __setChunkReloadPendingForTests(null); // module memory does not survive a reload, sessionStorage does
+      fails();
+      await settle();
+      assert.equal(reload.mock.callCount(), 1);
+      assert.equal(reported(), true);
+    });
 
-  it('is reported when nobody can say which version is live: nothing is reloaded', async () => {
-    assert.equal(await siteAnswers(new Response('', { status: 503 })), 'unknown');
-    assert.deepEqual(leftOut(), REPORTED);
-  });
+    it('hears of it when a model is open: the page stays', async () => {
+      siteAnswers(NEWER);
+      openModel();
+      fails();
+      await settle();
+      assert.equal(reload.mock.callCount(), 0);
+      assert.equal(reported(), true);
+    });
 
-  it('is reported when the live version lacks the file itself', async () => {
-    assert.equal(await siteAnswers(new Response(page('/assets/main-aaaa.js'))), 'same');
-    assert.deepEqual(leftOut(), REPORTED);
+    for (const [answer, now] of [['the version of this tab again', SAME], ['nothing usable', UNKNOWN]] as const) {
+      it(`hears of it when a newer version was live before, but the site now answers ${answer}`, async () => {
+        siteAnswers(NEWER);
+        openModel();
+        fails();
+        await settle();
+        closeModel();
+        siteAnswers(now);
+        fails();
+        assert.equal(reported(), true, 'while the check runs');
+        await settle();
+        assert.equal(reload.mock.callCount(), 0);
+        assert.equal(reported(), true, 'after the check');
+      });
+    }
   });
-});
+}

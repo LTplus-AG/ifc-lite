@@ -20,7 +20,7 @@
 import { isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { resolve as translate } from '@/i18n/registry';
 import { isChunkLoadError } from './chunk-load-error.js';
-import { checkLiveVersion, lastLiveVersion } from './live-version.js';
+import { checkLiveVersion } from './live-version.js';
 import { isStaleDeploymentError, reportMissingFile, reportOfflineChunkFailure, reportStaleDeployment, retractStaleDeployment } from './stale-deployment.js';
 
 /** `reload`: the page reloads or its refusal is shown. `newer`, `offline`: a notice says what to do. */
@@ -45,14 +45,6 @@ export interface MissingFileOptions {
 let readOpenWork: () => boolean = () => true;
 export function setOpenWorkSource(read: () => boolean): void {
   readOpenWork = read;
-}
-
-/**
- * Whether a missing file ends in an automatic reload: a newer version is known to be live and nothing is open.
- * `false` as well before the first check, when nobody knows yet.
- */
-export function willReloadByItself(): boolean {
-  return lastLiveVersion() === 'newer' && !readOpenWork();
 }
 
 /** One failure often arrives twice, thrown to its caller and broadcast by the engine. The caller's message is enough. */
@@ -102,8 +94,9 @@ export async function recoverMissingFile({ failure, reload, shownByCaller = fals
 }
 
 /**
- * Whether a worker's `onerror` means that its script, or one that script imports, did not load. Browsers then fire a
- * plain event; code that ran and crashed fires an `ErrorEvent`, which has a `message` even if it says nothing.
+ * Whether a worker's `onerror` means that its script, or one that script imports, did not load: it did not arrive, or
+ * what arrived is no usable script. Browsers fire the same plain event for both. Code that ran and crashed fires an
+ * `ErrorEvent`, which has a `message` even if it says nothing.
  */
 export function isMissingWorkerScript(event: Event): boolean {
   return !('message' in event);

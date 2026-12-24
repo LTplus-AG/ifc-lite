@@ -125,8 +125,10 @@ export interface OwnerSeedDeps {
   /**
    * Records the placement each entity's blob is baked at (so every client can
    * render `blob + (current xformop − baseline)`) and returns the path unchanged.
+   * `inPlace`: the blob stands where the file has the entity, so a move that is
+   * already in the room came after it.
    */
-  stampBaseline: (path: string | null) => string | null;
+  stampBaseline: (path: string | null, inPlace?: boolean) => string | null;
   /** False once this join was abandoned (a newer start/stop ran); stops all writes. */
   isCurrent: () => boolean;
   /**
@@ -237,6 +239,7 @@ async function seedModel(
       paths: 'verbatim',
       spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
       units: roomUnitsOf(store),
+      movesAlong: 'model',
       stepSourceBlobHash,
       stepSourceFormat: model.portableStepSourceFormat,
     }));
@@ -296,7 +299,7 @@ async function seedModel(
     session,
     await blobs(),
     model.meshes,
-    (id) => deps.stampBaseline(pathForEntity(store, id - offset)),
+    (id) => deps.stampBaseline(pathForEntity(store, id - offset), true),
     opts,
   );
   return { report, wrote: true };

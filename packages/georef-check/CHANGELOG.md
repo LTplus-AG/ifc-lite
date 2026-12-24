@@ -1,5 +1,16 @@
 # @ifc-lite/georef-check
 
+## 0.5.0
+
+### Minor Changes
+
+- [#14611](https://github.com/LTplus-AG/ifc-lite/pull/14611) [`848a551`](https://github.com/LTplus-AG/ifc-lite/commit/848a551853995e747e9df92df6fe4df7645acb65) Thanks [@louistrue](https://github.com/louistrue)! - The georeferencing check warns about an EPSG code that is not in the bundled copy of the EPSG register (`CRS_CODE_NOT_LISTED`) instead of saying "No problems found". `CrsCatalog` has an optional `isRegister` flag; without it, a missing code is not reported.
+
+### Patch Changes
+
+- Updated dependencies [[`9d42934`](https://github.com/LTplus-AG/ifc-lite/commit/9d42934790783609e063fc4eb2f67469bcf31950)]:
+  - @ifc-lite/parser@11.7.0
+
 ## 0.4.0
 
 ### Minor Changes

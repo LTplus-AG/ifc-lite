@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Suspense, useRef, type ReactNode } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { lazyDialog } from '@/lib/lazy-chunk';
 import { ListChecks } from 'lucide-react';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useTranslation } from '@/i18n';
@@ -12,7 +12,7 @@ import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 
 // Opened on demand: the dialog (editor, reconcile, publication, outbox) stays
 // off the boot path until first opened (eager-bundle ratchet, #6959).
-const BCFDraftsDialog = lazyChunk(() => import('./BCFDraftsDialog').then(module => ({ default: module.BCFDraftsDialog })));
+const BCFDraftsDialog = lazyDialog(() => import('./BCFDraftsDialog').then(module => ({ default: module.BCFDraftsDialog })));
 
 /** Header action for BCF drafts & publication; names how many outbox entries wait for a decision. */
 export function useBcfDraftsAction(): { action: PanelHeaderAction; dialog: ReactNode } {

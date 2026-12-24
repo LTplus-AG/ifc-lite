@@ -16,6 +16,7 @@ import type { IfcxParseOptions, IfcxParseResult } from './parse-result.js';
 import type { FederatedIfcxParseResult, FederatedParseOptions } from './index.js';
 import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
+import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
@@ -181,7 +182,7 @@ function buildRelationships(
     const parentId = pathToId.get(node.path);
     if (parentId === undefined) continue;
 
-    for (const child of node.children.values()) {
+    for (const child of nearestEntities(node, pathToId)) {
       const childId = pathToId.get(child.path);
       // No container holds a type, wherever the file lists its node.
       if (childId !== undefined && !types.has(child.path)) {
@@ -221,6 +222,23 @@ function buildRelationships(
   }
 
   return builder.build();
+}
+
+/** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
+function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  const found = new Set<ComposedNode>();
+  const visited = new Set<string>([node.path]);
+  const pending = [node.children.values()];
+  while (pending.length > 0) {
+    const next = pending[pending.length - 1].next();
+    if (next.done) { pending.pop(); continue; }
+    const child = next.value;
+    if (visited.has(child.path)) continue;
+    visited.add(child.path);
+    if (pathToId.has(child.path)) found.add(child);
+    else pending.push(child.children.values());
+  }
+  return found;
 }
 
 /**
@@ -324,7 +342,7 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
+        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
         value: effective as number,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });

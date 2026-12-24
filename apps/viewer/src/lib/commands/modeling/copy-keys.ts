@@ -10,6 +10,7 @@
  * storey: copy on one storey, switch storey, paste in place.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -27,7 +28,7 @@ function reportCopyVerdict(verdict: CopyVerdict): boolean {
     return true;
   }
   if (verdict.reason === null) return false;
-  toast.error(verdict.reason);
+  toast.error(shownRefusal(verdict));
   return true;
 }
 

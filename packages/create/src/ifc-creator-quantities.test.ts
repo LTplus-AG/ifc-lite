@@ -21,8 +21,8 @@ function wallCreator(Schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' = 'IFC4') {
 // Script and JSON callers are untyped, so any kind and any value can arrive here.
 const quantity = (Kind: string, Value: unknown, Name = 'A'): QuantityDef => ({ Name, Kind, Value }) as QuantityDef;
 
-function quantityLine(Kind: string, Value: unknown): string {
-  const { creator, wall } = wallCreator();
+function quantityLine(Kind: string, Value: unknown, schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' = 'IFC4'): string {
+  const { creator, wall } = wallCreator(schema);
   creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities: [quantity(Kind, Value)] });
   return creator.toIfc().content.split('\n').find((line) => line.includes('=IFCQUANTITY')) ?? '';
 }
@@ -75,10 +75,48 @@ describe('element quantity values (#14788)', () => {
     }
   });
 
-  it.each([[3, '3'], [2.4, '2'], [2.5, '3'], [0.4, '0'], [1e20, '100000000000000000000']])(
-    'rounds the finite count %d to %s', (value, written) => {
-      expect(quantityLine('IfcQuantityCount', value)).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written},$)`);
+  it.each([[3, '3'], [0, '0'], [1e20, '100000000000000000000']])(
+    'writes the whole count %d as %s in every schema', (value, written) => {
+      expect(quantityLine('IfcQuantityCount', value, 'IFC2X3')).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written})`);
+      expect(quantityLine('IfcQuantityCount', value, 'IFC4')).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written},$)`);
+      expect(quantityLine('IfcQuantityCount', value, 'IFC4X3')).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written},$)`);
     });
+
+  it.each([[2.5, '2.5'], [2.4, '2.4'], [0.4, '0.4'], [1e-11, '1.E-11']])(
+    'keeps the count %d in IFC2X3 and IFC4, which allow a fraction (#14879)', (value, written) => {
+      expect(quantityLine('IfcQuantityCount', value, 'IFC2X3')).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written})`);
+      expect(quantityLine('IfcQuantityCount', value, 'IFC4')).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written},$)`);
+    });
+
+  it.each(['IFCQUANTITYCOUNT', 'ifcquantitycount', 'IFCQUANTITYCOUNT ', '\tIfcQuantityCount\n'])('treats the kind %j as a count (#14879)', (kind) => {
+    expect(() => quantityLine(kind, 2.5, 'IFC4X3')).toThrow(/2\.5 is not a whole number.*IfcQuantityCount in IFC4X3/);
+    expect(quantityLine(kind, 3, 'IFC4X3')).toContain("=IFCQUANTITYCOUNT('A',$,$,3,$)");
+    expect(quantityLine(kind, 2.5)).toContain("=IFCQUANTITYCOUNT('A',$,$,2.5,$)");
+  });
+
+  it.each(['IfcWall', 'Count', '', 'IFCQUANTITYCOUNT/**/', "IFCQUANTITYCOUNT('B',$,$,2.5,$);", 'IfcPhysicalComplexQuantity', 'toString', undefined, null, 5])(
+    'refuses the kind %j, which is no quantity class (#14879)', (kind) => {
+      const { creator, wall } = wallCreator();
+      const Quantities = [quantity('IfcQuantityArea', 2.5), quantity(kind as string, 1, 'B')];
+      expect(() => creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities })).toThrow(/Quantity 'B': .*is not a quantity class of IFC4/);
+      expect(creator.toIfc().content).not.toContain('IFCQUANTITY');
+    });
+
+  it('writes an IfcQuantityNumber in IFC4X3, the only version that has it', () => {
+    expect(quantityLine('IfcQuantityNumber', 2.5, 'IFC4X3')).toContain("=IFCQUANTITYNUMBER('A',$,$,2.5,$)");
+    for (const schema of ['IFC2X3', 'IFC4'] as const) {
+      expect(() => quantityLine('IfcQuantityNumber', 2.5, schema)).toThrow(`is not a quantity class of ${schema}`);
+    }
+  });
+
+  it.each([2.5, 2.4, 0.4, 1e-11])('refuses the count %d in IFC4X3, which allows whole numbers only (#14879)', (value) => {
+    const { creator, wall } = wallCreator('IFC4X3');
+    const Quantities = [quantity('IfcQuantityArea', 2.5), quantity('IfcQuantityCount', value, 'B')];
+    expect(() => creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities }))
+      .toThrow(new RegExp(`Quantity 'B': ${value} is not a whole number.*IFC4X3`));
+    // The area before it is not left behind.
+    expect(creator.toIfc().content).not.toContain('IFCQUANTITY');
+  });
 
   it('refuses a count from 1e21, which cannot be written as a whole number here', () => {
     expect(() => quantityLine('IfcQuantityCount', 1e21)).toThrow(/STEP INTEGER/);

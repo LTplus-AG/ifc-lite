@@ -399,6 +399,38 @@ test('a new fixed toast text outside components fails the check and names its li
   }
 });
 
+test('every shape a refusal reports its reason in is found, unless it carries a catalogue key (#14777)', () => {
+  assert.deepEqual(notices(`return { error: 'The wall is gone' };`, true), ['The wall is gone']);
+  assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max \${MAX})\` };`, true), ['Too many rules (max']);
+  assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: undefined };`, true), ['The wall is gone']);
+  assert.deepEqual(notices(`return { error: 'The wall is gone' };`), []);
+});
+
+test('a thrown sentence is found only in code whose errors are shown', () => {
+  const thrown = `throw new Error(\`Wall \${id} is gone\`);`;
+  assert.deepEqual(notices(thrown, 'thrown'), ['is gone']);
+  assert.deepEqual(notices(thrown, true), []);
+  assert.deepEqual(notices(`throw new Error('stale');`, 'thrown'), [], 'a code is not text');
+});
+
+test('a refusal that is translated in only one case still reports its English reason (#14896)', () => {
+  const refusal = (message) => notices(`const known = { labelKey: 'a.b' }; return { ok: false, reason: 'The wall is gone', message: ${message} };`, true);
+  assert.deepEqual(refusal(`translated ? { labelKey: 'a.b' } : undefined`), ['The wall is gone']);
+  assert.deepEqual(refusal(`translated && { labelKey: 'a.b' }`), ['The wall is gone']);
+  assert.deepEqual(refusal(`wall ? { labelKey: 'a.b' } : { labelKey: 'a.c' }`), []);
+  assert.deepEqual(refusal(`found ?? { labelKey: 'a.b' }`), []);
+  assert.deepEqual(refusal('known'), []);
+});
+
+test('a sentence that a placeholder splits into single words is found (#14896)', () => {
+  assert.deepEqual(notices(`throw new Error(\`Wall \${id} missing\`);`, 'thrown'), ['Wall … missing']);
+  assert.deepEqual(notices(`return { error: \`Wall \${id} missing\` };`, true), ['Wall … missing']);
+  assert.deepEqual(notices(`return { error: \`wall-\${id}\` };`, true), [], 'a code with a number is not text');
+  assert.deepEqual(notices(`return { error: gone ? 'gone' : 'stale' };`, true), [], 'two codes are not a sentence');
+});
+
 test('--update refuses to raise a file past its baseline without --allow-raise', () => {
   const { dir, componentsDir } = makeTree();
   try {

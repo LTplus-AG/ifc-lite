@@ -322,7 +322,7 @@ export function sparseOverlay(original: OverlaySnapshot) {
         }
       }
     }
-    return { inverse, written, changedIds, changed: after.nextAllocatedId !== original.nextAllocatedId
+    return { inverse, written, changedIds, before: beforeSmall, after: afterSmall, changed: after.nextAllocatedId !== original.nextAllocatedId
       || orderChanged
       || changes.some(c => !sameOverlayValue(beforeSmall[c.key], afterSmall[c.key]))
       || (journal ? journal.changed : true),

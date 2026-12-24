@@ -8,25 +8,31 @@ import { createServer } from 'node:http';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { startLocalBcfServer, LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN } from '../../../../apps/viewer/src/test/bcf-http-server.js';
 import { buildDefaultToolRegistry } from './index.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
 import { fullScope, readOnlyScope } from '../auth/scope.js';
-import { BCF_PUBLICATION_PROBE_PATH } from '../test/bcf-publication-worker-path.js';
+import { buildBcfPublicationProbe } from '../test/bcf-publication-worker-path.js';
 
 type Entry = { id: string; state: string; intent: unknown; receipt?: { remoteGuid: string }; check?: { candidates: { guid: string }[] } };
 type Probe = { result?: { structuredContent?: { ok?: boolean; entries?: Entry[]; nextCursor?: string; entry?: Entry; outputs?: { key: string; data: unknown }[] } }; error?: { code?: string; message: string } };
 const cleanup: (() => Promise<unknown>)[] = [];
+let built: Awaited<ReturnType<typeof buildBcfPublicationProbe>>;
+beforeAll(async () => { built = await buildBcfPublicationProbe(); }, 60_000);
+afterAll(() => built?.remove());
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 async function probe(directory: string, baseUrl: string, tool: string, input: Record<string, unknown>, principal?: string, remoteUnidentified = false, disconnectBeforeWrite = false, token = LOCAL_BCF_TOKEN,
-  bcfGrants = ['secret.read:BCF_TEST_TOKEN']): Promise<Probe> {
+  bcfGrants = ['secret.read:BCF_TEST_TOKEN'], limitSeconds = 20): Promise<Probe> {
   return new Promise((resolveResult, reject) => {
     const config = { baseUrl, tool, input, principal, remoteUnidentified, disconnectBeforeWrite, bcfGrants, model: resolve('../../apps/viewer/public/samples/building-architecture.ifc') };
-    const child = spawn(process.execPath, ['--import', 'tsx', BCF_PUBLICATION_PROBE_PATH, JSON.stringify(config)],
+    const child = spawn(process.execPath, [built.path, JSON.stringify(config)],
       { env: { ...process.env, IFCLITE_BCF_OUTBOX_DIR: directory, BCF_TEST_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const timeout = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Native BCF probe exceeded 20 seconds')); }, 20_000);
     let output = '', errors = '';
+    const timeout = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`Native BCF probe ${tool} did not finish within ${limitSeconds} seconds and was stopped. Its errors: ${errors || 'none'}`));
+    }, limitSeconds * 1000);
     child.stdout.on('data', chunk => { output += String(chunk); });
     child.stderr.on('data', chunk => { errors += String(chunk); });
     child.on('error', error => { clearTimeout(timeout); reject(error); });
@@ -123,6 +129,19 @@ it.each([['topic', 'literal', 'long'], ['topic', 'literal', 'short'], ['topic', 
     expect(stored).not.toContain(JSON.stringify(token).slice(1, -1));
   }, 60_000);
 
+it('#14794 a probe that hangs is stopped at its limit, and the message names it', async () => {
+  const { directory } = await fixture();
+  let requests = 0;
+  const silent = createServer(() => { requests += 1; }); // takes the request and never answers
+  await new Promise<void>(resolveReady => { silent.listen(0, '127.0.0.1', () => resolveReady()); });
+  cleanup.push(() => new Promise<void>(resolveClosed => { silent.close(() => resolveClosed()); silent.closeAllConnections(); }));
+  const address = silent.address();
+  if (!address || typeof address === 'string') throw new Error('Silent test peer missing address');
+  await expect(probe(directory, `http://127.0.0.1:${address.port}/bcf`, 'run_flow', { flow: flow({}) }, undefined, false, false, LOCAL_BCF_TOKEN, undefined, 5))
+    .rejects.toThrow('Native BCF probe run_flow did not finish within 5 seconds');
+  expect(requests).toBeGreaterThan(0);
+}, 30_000);
+
 it('authorizes a short token_env through actual recovery GETs without exposing or rewriting the receipt (#7374)', async () => {
   const token = 'xy!';
   const { directory, peer } = await fixture({ token });
@@ -157,7 +176,7 @@ it('requires persisted explicit unknown-owner confirmation after a real MCP send
   const { directory, peer } = await fixture();
   const config = { baseUrl: peer.baseUrl, tool: 'run_flow', input: { flow: flow({}) }, holdAfterWrite: true,
     model: resolve('../../apps/viewer/public/samples/building-architecture.ifc') };
-  const child = spawn(process.execPath, ['--import', 'tsx', BCF_PUBLICATION_PROBE_PATH, JSON.stringify(config)],
+  const child = spawn(process.execPath, [built.path, JSON.stringify(config)],
     { env: { ...process.env, IFCLITE_BCF_OUTBOX_DIR: directory, BCF_TEST_TOKEN: LOCAL_BCF_TOKEN }, stdio: 'ignore' });
   const ended = new Promise<void>((resolveEnded, reject) => { child.once('error', reject); child.once('close', () => resolveEnded()); });
   const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);

@@ -175,7 +175,7 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
       {/* Not in the header: with this switch beside it, Close does not fit the narrowest panel. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5">
         {liveStatus === 'ready' || liveStatus === 'preparing' ? (
-          <SegmentedControl size="sm" label={t('ribbon.view.render')}
+          <SegmentedControl size="sm" className="flex-wrap" label={t('ribbon.view.render')}
             value={requested ? 'trace' : 'live'}
             options={[
               { value: 'live', label: t('renderPanel.live') },
@@ -219,7 +219,7 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2 flex flex-col gap-3 text-xs">
         <Section title={t('renderPanel.quality.title')}>
-          <SegmentedControl size="sm"
+          <SegmentedControl size="sm" className="flex-wrap"
             label={t('renderPanel.quality.title')}
             value={settings.quality}
             options={PHOTOREAL_QUALITY_ORDER.map((q) => ({
@@ -264,7 +264,7 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
         </Section>
 
         <Section title={t('renderPanel.light.title')}>
-          <SegmentedControl size="sm"
+          <SegmentedControl size="sm" className="flex-wrap"
             label={t('renderPanel.light.environment')}
             value={settings.environment}
             options={[
@@ -287,7 +287,7 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
             />
           ) : (
             <>
-              <SegmentedControl size="sm"
+              <SegmentedControl size="sm" className="flex-wrap"
                 label={t('renderPanel.light.sun')}
                 value={settings.sunSource}
                 options={[
@@ -334,7 +334,7 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
                 range={L.fStop} step={0.1} format={(v) => `f/${v.toFixed(1)}`}
                 resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.camera.fStop') })} onChange={(fStop) => set({ fStop })}
               />
-              <SegmentedControl size="sm"
+              <SegmentedControl size="sm" className="flex-wrap"
                 label={t('renderPanel.camera.focus')}
                 value={settings.focus}
                 options={[

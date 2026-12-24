@@ -85,7 +85,11 @@ function journal(value: unknown): void {
     // Undo and redo restore these sides (#13912).
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);
-      for (const side of [overlay.before, overlay.after]) if (side !== undefined) checkDetachedFields(record(side));
+      for (const side of [overlay.before, overlay.after]) if (side !== undefined) {
+        const { otherSets } = record(side);
+        checkDetachedFields(record(side));
+        for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
+      }
     }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');
     ids.add(row.id);

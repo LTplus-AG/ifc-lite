@@ -14,6 +14,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { entityHistoryAnchors, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
   generateMutationId,
@@ -54,7 +55,8 @@ export interface EntityOverlayStateRefs {
   deleteQuantityMutation: (entityId: number, key: string) => void;
   setAttributeMutation: (entityId: number, key: string, mutation: AttributeMutation) => void;
   deleteAttributeMutation: (entityId: number, key: string) => void;
-  markOverlayChanged: (entityId?: number) => void;
+  markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
+  markAttributeChanged: (entityId: number, attribute: string | number) => void;
   indexAttributeOverride: (entityId: number) => void;
   replaceHistory: (next: Mutation[]) => void;
   resetExpressIdAllocator: () => void;
@@ -82,7 +84,7 @@ export function writePositionalAttributeOverlay(
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
   entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
-  ctx.markOverlayChanged(entityId);
+  ctx.markAttributeChanged(entityId, index);
 
   const id = generateMutationId();
   const timestamp = Date.now();
@@ -224,10 +226,8 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   ctx.indexAttributeOverride(expressId);
 }
 
-/**
- * Put an added record into the overlay. One that this overlay deleted returns to
- * its old position with its edits (#14449); any other record goes to the end.
- */
+/** Put an added record into the overlay. One that this overlay deleted returns to its
+ * old position with its edits (#14449); any other record goes to the end. */
 export function restoreEntityRecord(ctx: EntityOverlayStateRefs, entity: NewEntity): void {
   const { expressId } = entity;
   if (!ctx.newEntities.has(expressId) && !ctx.forgottenCreatedEntities.has(expressId) && !isAfterEveryRecord(ctx, expressId)) {
@@ -349,6 +349,11 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     entityId: expressId,
   });
   return true;
+}
+
+/** Leaves out the deletion of a restored element: a replay would delete it again (#14584). */
+export function withoutRestoredDeletions(rows: Mutation[], tombstones: ReadonlySet<number>): Mutation[] {
+  return rows.filter(row => row.type !== 'DELETE_ENTITY' || tombstones.has(row.entityId));
 }
 
 /** Read current attribute overrides for one entity. */

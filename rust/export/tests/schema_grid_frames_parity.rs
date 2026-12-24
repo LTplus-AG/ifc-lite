@@ -191,12 +191,8 @@ fn every_step_writer_places_one_product_per_placement_in_ifc2x3() {
 
     let log = ifc_lite_export::MutationLog::from_json(r#"{"mutations":[]}"#).expect("log");
     let (logged, stats) = ifc_lite_export::export_step_with_log(content.as_bytes(), &opts, &log).expect("log export");
-    // The log writer writes source records in id order, the TypeScript exporter's.
-    let sorted = |mut v: Vec<String>| {
-        v.sort();
-        v
-    };
-    assert_eq!(sorted(records(&logged)), sorted(c.expect.clone()), "log writer");
+    // In file order, like the other writers (#14624); this case's records are not in id order.
+    assert_eq!(records(&logged), c.expect, "log writer");
     assert_eq!(stats.written, c.expect.len(), "the log writer counts what it wrote");
 
     let mut streamed = Vec::new();

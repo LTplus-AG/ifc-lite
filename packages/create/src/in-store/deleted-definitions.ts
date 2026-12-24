@@ -10,14 +10,18 @@ import { createStyleEntityReader } from './style-entity-reader.js';
  * The property and quantity set records `source` no longer has, although its
  * relationships still list them until export. A deletion by name hides every set
  * of that name; one by GlobalId hides only that set, so a derived element must
- * still get its namesakes (#14560).
+ * still get its namesakes (#14560). `sourceChanges` is the source's change list where the
+ * caller has it: making it reads every quantity of the source from the file (#14881).
  */
-export function deletedDefinitions(view: MutablePropertyView | null, source: number): (id: number, type: string | null | undefined, attributes: readonly unknown[]) => boolean {
-  const changes = (view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
+export function deletedDefinitions(view: MutablePropertyView | null, source: number, sourceChanges?: readonly EffectiveChange[]): (id: number, type: string | null | undefined, attributes: readonly unknown[]) => boolean {
+  const changes = (sourceChanges ?? view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
     && (change.kind === 'pset-deleted' || change.kind === 'qset-deleted'));
   return (id, type, [globalId, , name]) => {
-    const kind = type?.toUpperCase() === 'IFCELEMENTQUANTITY' ? 'qset-deleted' : 'pset-deleted';
-    return changes.some(change => change.kind === kind && (change.setExpressId !== undefined
+    const definition = type?.toUpperCase();
+    const kind = definition === 'IFCELEMENTQUANTITY' ? 'qset-deleted' : 'pset-deleted';
+    // A detach never applies to a predefined set, and export ignores it there as well (#14584).
+    const detachable = definition === 'IFCPROPERTYSET' || definition === 'IFCELEMENTQUANTITY';
+    return changes.some(change => change.kind === kind && (detachable || change.setGlobalId === undefined) && (change.setExpressId !== undefined
       ? change.setExpressId === id
       : typeof name === 'string' && change.setName === name
         && (change.setGlobalId === undefined || change.setGlobalId === globalId)));

@@ -489,6 +489,16 @@ describe('prepareInstancedRender — per-occurrence finish (#5984)', () => {
     }
   });
 
+  it('adds a move of an occurrence in f64, where f32 has no room for it (#14895)', () => {
+    const shard: Parameters<typeof prepareInstancedRender>[0] = {
+      templates: [{ positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0] }],
+      instances: [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1], transform: rowMajorTranslation(1_000_000, 0, 0), offset: [0.01, 2, 3] }],
+      carriesItemIds: false,
+    };
+    const [{ canonicalAnchors }] = prepareInstancedRender(shard);
+    assert.deepStrictEqual([...canonicalAnchors], [1_000_000.01, 3, -2]);
+  });
+
   it('packInstanceFinish ignores non-finite input', () => {
     assert.strictEqual(packInstanceFinish(Number.NaN, undefined), 0);
     assert.strictEqual(packInstanceFinish(undefined, Number.POSITIVE_INFINITY), 0);

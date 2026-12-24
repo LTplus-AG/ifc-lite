@@ -22,9 +22,10 @@
  * session model's overlay are what they were before.
  */
 
+import { refusalFrom, refused, type Refused } from '@/lib/refusal';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
-import { mutationDenial } from '@/store/mutation-permission';
+import { mutationRefusal } from '@/store/mutation-permission';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { mutationsSince, newMutationBatchId, undoStackLengths } from '@/store/slices/mutation-batch-tags';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
@@ -61,7 +62,7 @@ export type TransactionStore = Pick<StoreApi<ViewerState>, 'getState' | 'setStat
 
 export type TransactionOutcome =
   | { ok: true; batchId: string | null; result: CommitResult }
-  | { ok: false; reason: string };
+  | Refused;
 
 export function runTransaction(
   store: TransactionStore,
@@ -71,8 +72,8 @@ export function runTransaction(
 ): TransactionOutcome {
   const { modelId, storeyId, workplane } = ctx;
   const get = store.getState;
-  const denial = mutationDenial(get(), modelId);
-  if (denial) return { ok: false, reason: denial };
+  const denial = mutationRefusal(get(), modelId);
+  if (denial) return refused(denial);
 
   const before = undoStackLengths(get().undoStacks);
   const redoBefore = get().redoStacks;
@@ -92,9 +93,8 @@ export function runTransaction(
   } catch (error) {
     rollBack(store, before, redoBefore);
     dropOverlayEntitiesSince(get(), overlayBefore);
-    const reason = error instanceof Error ? error.message : String(error);
     console.error(`[modeling] ${cmd.id} commit failed; reverted`, error);
-    return { ok: false, reason };
+    return refused(refusalFrom(error));
   }
 
   const ids = mutationsSince(get().undoStacks, before);

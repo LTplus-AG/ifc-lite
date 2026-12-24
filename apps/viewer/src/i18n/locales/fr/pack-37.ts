@@ -375,6 +375,7 @@ export const pack37Fr = {
   "siteContext.source.buildingsWorldwide": "Emprises de bâtiments du monde entier, approximatives",
   "siteContext.worldwide.cutPad": "Découper l’emprise du bâtiment",
   "siteContext.worldwide.cutPadFailed": "L’emprise du bâtiment n’a pas pu être découpée dans ce terrain. Rechargez le contexte du site, si possible avec un rayon plus petit, puis relancez la découpe.",
+  "siteContext.worldwide.cutPadIncomplete": "L’emprise du bâtiment n’a pas pu être découpée dans tous les terrains. Sans découpe : {terrains}. Rechargez le contexte du site, si possible avec un rayon plus petit, puis relancez la découpe.",
   "siteContext.worldwide.caveat": "Lu directement depuis des données cartographiques publiques. Le terrain est à 30 m dans le monde et plus fin lorsque des modèles nationaux sont ouverts ; les altitudes peuvent différer du référentiel du projet d’un mètre ou plus. Les hauteurs manquantes sont estimées. Non topographique.",
   "siteContext.style.label": "Style de rendu",
   "siteContext.style.clay": "Argile",

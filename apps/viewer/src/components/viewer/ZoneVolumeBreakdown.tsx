@@ -17,6 +17,7 @@
  * wall are not comparable, so the label is not decoration.
  */
 
+import { coverageReason, type QuantityCoverage } from './properties/quantity-coverage';
 import { useMemo, useState } from 'react';
 import { Scissors, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -57,8 +58,8 @@ interface Props {
   quantitySets: readonly QuantitySetLike[];
   projectUnits: ProjectUnits;
   unitDisplayOverrides: Record<string, string>;
-  inheritedQuantityCoverage?: { status: 'available' | 'unavailable'; reason: string | null };
-  quantityUnitCoverage?: { status: 'available' | 'unavailable'; reason: string | null };
+  inheritedQuantityCoverage?: QuantityCoverage;
+  quantityUnitCoverage?: QuantityCoverage;
 }
 
 /** Render a cubic-metre value in the file's declared volume unit (or the user's
@@ -146,10 +147,10 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
 
   const reason = cachedRefusal ?? refusal;
   const inheritedUnavailable = inheritedQuantityCoverage?.status === 'unavailable'
-    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.inheritedUnavailable', { reason: inheritedQuantityCoverage.reason ?? 'unverified current data' })}</output> : null;
+    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.inheritedUnavailable', { reason: coverageReason(t, inheritedQuantityCoverage) })}</output> : null;
 
   const unitsUnavailable = quantityUnitCoverage?.status === 'unavailable' || unresolvedMemberUnit
-    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? 'Explicit native quantity Unit cannot be resolved' : quantityUnitCoverage?.reason ?? 'unverified current data' })}</output> : null;
+    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? t('zonesPanel.volumeBreakdown.reason.unitUnresolved') : coverageReason(t, quantityUnitCoverage) })}</output> : null;
 
   if (!apportionment) {
     return (

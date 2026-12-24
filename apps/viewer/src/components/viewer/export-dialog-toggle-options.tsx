@@ -33,6 +33,8 @@ export interface ExportDialogToggleOptionsProps {
   onlyKnownProperties: boolean;
   setOnlyKnownProperties: (v: boolean) => void;
   modifiedCount: number;
+  /** The model has georeferencing edits, and the chosen format does not hold them (#14719). */
+  georefEditsLeftOut: boolean;
 }
 
 /** The dialog's toggle switches and the pending-changes stats banner. */
@@ -51,6 +53,7 @@ export function ExportDialogToggleOptions({
   onlyKnownProperties,
   setOnlyKnownProperties,
   modifiedCount,
+  georefEditsLeftOut,
 }: ExportDialogToggleOptionsProps) {
   const { t } = useTranslation();
 
@@ -111,6 +114,12 @@ export function ExportDialogToggleOptions({
           <AlertDescription>
             {t('exportDialog.pendingChangesDescription', { count: modifiedCount, countDisplay: modifiedCount })}
           </AlertDescription>
+        </Alert>
+      )}
+      {georefEditsLeftOut && (
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{t('exportDialog.ifcxGeorefNote')}</AlertDescription>
         </Alert>
       )}
     </>

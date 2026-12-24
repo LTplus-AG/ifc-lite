@@ -24,11 +24,9 @@ type Lift = ReadonlyMap<number, number>;
 /** Numbers only, as a result can outlive its models. Keyed by the run's federation identity, then by its result. */
 const detectedLifts = new WeakMap<object, Lift>();
 
-/** Record the lift of the geometry a run reads. `atOneStoreyHeight` keeps that one height for the whole run. `native`: ids read back from storage, which holds no lift. */
-export function rememberDetectedLift(run: object, state: LevelState, native: Iterable<number> = []): void {
-  const lift = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
-  if (lift.size > 0) for (const id of native) lift.delete(id);
-  detectedLifts.set(run, lift);
+/** Record the lift of the geometry a run reads. `atOneStoreyHeight` keeps that one height for the whole run. Shapes read back from storage stand at it too (`withAppliedLift`). */
+export function rememberDetectedLift(run: object, state: LevelState): void {
+  detectedLifts.set(run, currentLevelYForModels(state.models, state.appliedEntityLevelOffsets));
 }
 
 /** Hand the record from the run to the result it published. */

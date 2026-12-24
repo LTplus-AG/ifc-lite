@@ -28,7 +28,7 @@
 import { getAllAttributesForEntity } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
-import { resolveExpressBase, serializeTypedMarker } from './step-serialization.js';
+import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
 
 function isSelectType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
   return Object.prototype.hasOwnProperty.call(registry.selects, type);
@@ -167,11 +167,12 @@ export function serializeQualifiedSelectSlot(
   entityType: string,
   index: number,
   value: IfcAttributeValue,
+  form?: SlotForm,
 ): string | null {
   const selectName = getSelectSlots(entityType).get(index);
   if (selectName === undefined) return null;
   if (!isQualifiableScalar(value)) return null;
   const member = qualifyingMember(selectName, value);
   if (member === null) return null;
-  return serializeTypedMarker(member, value);
+  return serializeTypedMarker(member, value, form);
 }

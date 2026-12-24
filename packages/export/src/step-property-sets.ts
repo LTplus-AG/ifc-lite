@@ -31,6 +31,7 @@ import {
   typeOwnedPsetRewriteWarning,
 } from './type-owned-psets.js';
 import { recordSourceLineDelivery } from './delta-modification-ledger.js';
+import { noteRoundedRecord } from './rounded-records.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
@@ -111,9 +112,13 @@ export function generatePropertyAndQuantitySetEntities(
       keptGlobalIds(entityId, replaces),
       sourceText,
       sourceEnums,
+      pass.countSchema,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
+    for (const { id, type, rounded } of newEntities.memberCopies) noteRoundedRecord(pass, id, type, rounded);
+    pass.warnings.push(...newEntities.changedValues.map(({ message }) => message));
+    pass.changedValues.push(...newEntities.changedValues);
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
@@ -129,11 +134,13 @@ export function generatePropertyAndQuantitySetEntities(
       const source = sourceSets?.[index];
       const generated = source
         ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
-        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId);
+        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId, pass.countSchema);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       pass.entities.push(...convertAppendedLines(pass, options, generated.lines));
       pass.newEntityCount += generated.count;
+      pass.warnings.push(...generated.changedValues.map(({ message }) => message));
+      pass.changedValues.push(...generated.changedValues);
       if (generated.lines.length > 0) pass.modifications.recordEmitted(entityId, 'quantity-set');
       if (typeOwned) {
         const id = 'setId' in generated ? generated.setId : generated.generatedSetIds[0];
@@ -261,6 +268,7 @@ export function generatePropertyAndQuantitySetEntities(
       const changed = preNarrow.line !== sourceLine;
       if (options.deltaOnly !== true || changed) {
         pass.rewrittenEntityLines.set(entityId, line);
+        noteRoundedRecord(pass, entityId, mutated.type, mutated.rounded);
       }
       // A rewritten source line IS in the delta — the one in-place change a
       // delta does carry today (#2462). The repoint itself delivers the
@@ -296,6 +304,7 @@ export function generatePropertyAndQuantitySetEntities(
     const changed = line !== sourceLine;
     if (options.deltaOnly !== true || changed) {
       pass.rewrittenEntityLines.set(entityId, line);
+      noteRoundedRecord(pass, entityId, mutated.type, mutated.rounded);
     }
     // The ledger stays honest about WHICH modification landed: the
     // property-set edit that nominated this host is the thing that just

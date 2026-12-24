@@ -7,6 +7,7 @@ import type { Catalogue } from '../registry';
 import { paramDefinitionIt } from './it/param-definition';
 import { siteLayersIt } from './it/site-layers';
 import { noticesIt } from './it/notices';
+import { editRefusalsIt } from './it/edit-refusals';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -129,4 +130,5 @@ export default {
   ...paramDefinitionIt,
   ...siteLayersIt,
   ...noticesIt,
+  ...editRefusalsIt,
 } satisfies Catalogue;

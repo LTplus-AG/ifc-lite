@@ -16,7 +16,7 @@ export function createStepScanOutcome(fileName: string) {
   let dropped: string | undefined; // the first report: one names the problem
   return {
     /** The parser's `onDiagnostic`: keeps the first `scan:` line saying records were dropped or skipped. Lines that only
-     * say coverage is unknown (a pre-pass that reports no counts, the usual case for a sharded scan) are not a warning. */
+     * say coverage is unknown (a pre-pass that reports no counts, as an older engine does) are not a warning. */
     onDiagnostic(message: string): void {
       if (/^scan: (dropped|skipped) /.test(message)) dropped ??= message.slice('scan: '.length);
     },

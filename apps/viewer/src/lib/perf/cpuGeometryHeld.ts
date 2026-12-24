@@ -117,6 +117,8 @@ type MeshList = { meshes?: readonly MeshData[] | null } | null | undefined;
 export interface CpuGeometrySources {
   /** Per-model geometry results (the store's `models`), with the pre-alignment copy georeferenced federated models keep. */
   models?: Iterable<{ geometryResult?: MeshList; preAlignment?: { positions?: readonly Float32Array[]; normals?: readonly (Float32Array | undefined)[] } | null }>;
+  /** Ground kept from before a building pad was cut (`uncutTerrainMeshes`). */
+  uncutTerrain?: Iterable<readonly MeshData[]>;
   /** The delete-undo stash (the store's `removedMeshes`). */
   removedMeshes?: Iterable<{ meshes?: readonly MeshData[] }>;
   /** The store's top-level `geometryResult` (single-model path; may be the same object as a model's). */
@@ -145,6 +147,7 @@ export function measureCpuGeometryHeld(sources: CpuGeometrySources): CpuGeometry
     for (const array of model.preAlignment?.positions ?? []) account.visit('store.preAlignment', array, 'positions');
     for (const array of model.preAlignment?.normals ?? []) if (array) account.visit('store.preAlignment', array, 'normals');
   }
+  for (const list of sources.uncutTerrain ?? []) visitList('siteContext.uncutTerrain', list);
   for (const stash of sources.removedMeshes ?? []) visitList('store.removedMeshes', stash.meshes);
   // The top-level result aliases the active model; report it only when distinct.
   if (!models.some(model => model.geometryResult?.meshes === sources.geometryResult?.meshes)) {

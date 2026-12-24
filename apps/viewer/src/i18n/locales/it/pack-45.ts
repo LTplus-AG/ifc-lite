@@ -376,6 +376,7 @@ export const pack45It = {
   "siteContext.source.buildingsWorldwide": "Impronte di edifici di tutto il mondo, approssimative",
   "siteContext.worldwide.cutPad": "Ritaglia impronta edificio",
   "siteContext.worldwide.cutPadFailed": "Impossibile ritagliare l’impronta dell’edificio in questo terreno. Ricarica il contesto del sito, se possibile con un raggio minore, poi ritaglia di nuovo.",
+  "siteContext.worldwide.cutPadIncomplete": "Impossibile ritagliare l’impronta dell’edificio in tutti i terreni. Non ritagliati: {terrains}. Ricarica il contesto del sito, se possibile con un raggio minore, poi ritaglia di nuovo.",
   "siteContext.worldwide.caveat": "Letto direttamente da dati cartografici pubblici. Il terreno è a 30 m nel mondo e più dettagliato dove sono aperti modelli nazionali; le quote possono differire dal datum di progetto di un metro o più. Le altezze mancanti sono stimate. Non sono dati di rilievo.",
   "siteContext.style.label": "Stile di resa",
   "siteContext.style.clay": "Argilla",

@@ -9,17 +9,18 @@
  * keeps the preview as the single undo step, Escape reverts it.
  */
 
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import type { StoreyLevelEdit, StoreyLevelPlan, StoreySummary } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
-import { mutationDenial } from '@/store/mutation-permission';
+import { mutationDenialLabel } from '@/store/mutation-permission';
 import { commitStoreyOp } from '@/store/slices/mutation-storey';
 import { keepStoreyPreview, previewStoreyLevel, revertStoreyPreview } from '@/lib/storeys/storey-preview';
 import { parseStoreyLength } from '@/lib/storeys/storey-length';
-import { refusalText } from '@/lib/storeys/storey-text';
+import { notApplied, storeyOutcomeRefusal, storeyRefusal } from '@/lib/storeys/storey-text';
 import { storeyUndoAction } from './storey-toast';
 import { storeyRows } from '@/lib/storeys/storey-actions';
 
@@ -28,7 +29,7 @@ export type LevelField = 'elevation' | 'height';
 export interface LevelDraft {
   readonly storeyId: number;
   readonly field: LevelField;
-  readonly error: string | null;
+  readonly error: Refusal | null;
   readonly plan: StoreyLevelPlan | null;
   /** The model shows the edit now (live preview). */
   readonly previewing: boolean;
@@ -37,7 +38,7 @@ export interface LevelDraft {
 export type RowsState =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly rows: readonly StoreySummary[] }
-  | { readonly status: 'error'; readonly reason: string };
+  | ({ readonly status: 'error' } & Refusal);
 
 const PREVIEW_DELAY_MS = 250;
 const LOADING: RowsState = { status: 'loading' };
@@ -55,7 +56,7 @@ export function useStoreyRows(modelId: string | null): RowsState {
         setState({ modelId, rows: { status: 'ready', rows: storeyRows(useViewerStore.getState(), modelId) } });
       } catch (error) {
         console.error('[storeys] could not read the storeys', error);
-        setState({ modelId, rows: { status: 'error', reason: error instanceof Error ? error.message : String(error) } });
+        setState({ modelId, rows: { status: 'error', ...refusalFrom(error) } });
       }
     }, 0);
     return () => clearTimeout(timer);
@@ -81,17 +82,17 @@ export function useStoreyLevelEditing(modelId: string | null) {
   const revertPreview = useCallback(() => {
     const refused = revertStoreyPreview(useViewerStore);
     if (refused && !refused.ok) {
-      toast.error(refused.refusals[0] ? refusalText(t, refused.refusals[0]) : t('storeyManager.refusal.other', { reason: refused.reason }));
+      toast.error(shownRefusal(storeyOutcomeRefusal(refused), t));
     }
   }, [t]);
 
   const parse = useCallback((field: LevelField, text: string) => {
     const metres = parseStoreyLength(text, { signed: field === 'elevation' });
     if (metres === null || (field === 'height' && metres <= 0)) {
-      return { metres: null, error: t(field === 'height' ? 'storeyManager.invalid.height' : 'storeyManager.invalid.length') };
+      return { metres: null, error: refusal(field === 'height' ? 'storeyManager.invalid.height' : 'storeyManager.invalid.length') };
     }
     return { metres, error: null };
-  }, [t]);
+  }, []);
 
   const preview = useCallback((storeyId: number, field: LevelField, metres: number) => {
     if (!modelId) return;
@@ -100,10 +101,10 @@ export function useStoreyLevelEditing(modelId: string | null) {
     previewed.current = result.applied ? JSON.stringify(edit) : null;
     // A plan's refusal, or the earlier preview that could not be put back first.
     const stuck = !result.plan && result.outcome && !result.outcome.ok ? result.outcome : null;
-    const refusal = result.plan?.refusals[0] ?? stuck?.refusals[0];
-    const error = refusal ? refusalText(t, refusal) : stuck ? t('storeyManager.refusal.other', { reason: stuck.reason }) : null;
+    const planned = result.plan?.refusals[0];
+    const error = planned ? storeyRefusal(planned) : stuck ? storeyOutcomeRefusal(stuck) : null;
     setDraft({ storeyId, field, plan: result.plan, previewing: result.applied, error });
-  }, [modelId, t]);
+  }, [modelId]);
 
   /** A keystroke: validate now, preview once typing pauses. */
   const onDraft = useCallback((storeyId: number, field: LevelField, text: string) => {
@@ -136,8 +137,7 @@ export function useStoreyLevelEditing(modelId: string | null) {
     previewed.current = null;
     const outcome = commitStoreyOp(useViewerStore, modelId, { kind: 'level', edit });
     if (!outcome.ok) {
-      const message = outcome.refusals[0] ? refusalText(t, outcome.refusals[0]) : t('storeyManager.refusal.other', { reason: outcome.reason });
-      setDraft({ storeyId, field, plan: null, previewing: false, error: message });
+      setDraft({ storeyId, field, plan: null, previewing: false, error: storeyOutcomeRefusal(outcome) });
       return false;
     }
     setDraft(null);
@@ -160,28 +160,27 @@ export function useStoreyLevelEditing(modelId: string | null) {
   return { draft, onDraft, onCommit, onCancel };
 }
 
-export interface RenameError { readonly modelId: string; readonly storeyId: number; readonly message: string }
+export interface RenameError extends Refusal { readonly modelId: string; readonly storeyId: number }
 
 /**
  * Rename, with a refusal (an empty name, or the core's reason) shown beside
  * the name field it came from until the name is typed again or cancelled.
  */
 export function useStoreyRename(modelId: string | null) {
-  const { t } = useTranslation();
   const [error, setError] = useState<RenameError | null>(null);
   const rename = useCallback((storeyId: number, name: string): boolean => {
     if (!modelId) return false;
-    if (!name.trim()) { setError({ modelId, storeyId, message: t('storeyManager.invalid.name') }); return false; }
+    if (!name.trim()) { setError({ modelId, storeyId, ...refusal('storeyManager.invalid.name') }); return false; }
     const outcome = commitStoreyOp(useViewerStore, modelId, { kind: 'rename', storeyId, Name: name });
-    setError(outcome.ok ? null : { modelId, storeyId, message: t('storeyManager.refusal.other', { reason: outcome.reason }) });
+    setError(outcome.ok ? null : { modelId, storeyId, ...notApplied(outcome) });
     return outcome.ok;
-  }, [modelId, t]);
+  }, [modelId]);
   const clear = useCallback(() => setError(null), []);
   // A refusal belongs to the model it came from: express ids repeat across models.
   return { rename, error: error?.modelId === modelId ? error : null, clear };
 }
 
-/** Why storeys cannot be edited right now, or null. */
-export function useStoreyEditDenial(modelId: string | null): string | null {
-  return useViewerStore((s) => (modelId ? mutationDenial(s, modelId) : null));
+/** Why storeys cannot be edited right now, as a catalogue key, or null. */
+export function useStoreyEditDenial(modelId: string | null) {
+  return useViewerStore((s) => (modelId ? mutationDenialLabel(s, modelId) : null));
 }

@@ -27,11 +27,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { useDialogs } from '@/components/ui/confirm-dialog';
+import { toast } from '@/components/ui/toast';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { useViewerStore } from '@/store';
+import { rememberSchedule, replacesOtherSchedule } from '@/store/slices/pending-outside-view';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { useIfc } from '@/hooks/useIfc';
 import {
@@ -44,7 +47,7 @@ import {
   type GenerateOrder,
 } from './generate-schedule';
 import { generatedExtraction } from '@/lib/schedule/generated-extraction';
-import { logGeneratedScheduleDebug } from './schedule-utils';
+import { discardScheduleQuestion, logGeneratedScheduleDebug } from './schedule-utils';
 import { formatLocaleDate } from '@/i18n/intlFormat';
 import { HeightStrategyPanel } from './HeightStrategyPanel';
 import { GenerateAdvancedPanel } from './GenerateAdvancedPanel';
@@ -60,6 +63,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
   const { t, locale } = useTranslation();
   const { ifcDataStore, models, activeModelId } = useIfc();
   const commitGeneratedSchedule = useViewerStore(s => s.commitGeneratedSchedule);
+  const { confirmDialog } = useDialogs();
   const mutationViews = useViewerStore(s => s.mutationViews);
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const setGanttPanelVisible = useViewerStore(s => s.setGanttPanelVisible);
@@ -124,8 +128,12 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
     setOptions(prev => ({ ...prev, [key]: value }));
   }, []);
 
-  const handleGenerate = useCallback(() => {
+  const handleGenerate = useCallback(async () => {
     if (!preview || preview.empty) return;
+    // The new schedule would replace the unsaved one of another model (#14946).
+    const target = resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
+    const unchanged = rememberSchedule(useViewerStore.getState);
+    if (replacesOtherSchedule(useViewerStore.getState(), target) && !await confirmDialog(discardScheduleQuestion(t))) return;
     setSubmitting(true);
 
     // Compose in the optional standalone IfcWorkPlan. A new object, not a
@@ -141,17 +149,17 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
     // rAF gives the button time to paint its pressed state before we swap
     // the Gantt rows; cheap-but-visible feedback.
     requestAnimationFrame(() => {
+      setSubmitting(false);
+      if (!unchanged()) { toast.error(t('schedule.toolbar.changedMeanwhile')); return; }
       // Attribute the generated schedule to the currently-active model.
       // Legacy single-model sessions fall back to '__legacy__' so the
       // dirty flag still pairs with the viewer's model identity.
-      const sourceModelId = resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
-      commitGeneratedSchedule(extraction, sourceModelId);
+      commitGeneratedSchedule(extraction, target);
       setGanttPanelVisible(true);
       setAnimationEnabled(true);
-      setSubmitting(false);
       onOpenChange(false);
     });
-  }, [preview, effectiveOptions, createWorkPlan, workPlanName, t, commitGeneratedSchedule, setGanttPanelVisible, setAnimationEnabled, onOpenChange, activeModelId, models]);
+  }, [preview, effectiveOptions, createWorkPlan, workPlanName, t, commitGeneratedSchedule, setGanttPanelVisible, setAnimationEnabled, onOpenChange, activeModelId, models, confirmDialog]);
 
   // Only read in the `preview && !preview.empty` branch below; computed
   // here (not memoized — cheap string ops) so the JSX itself stays a

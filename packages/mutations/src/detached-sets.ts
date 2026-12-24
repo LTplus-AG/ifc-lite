@@ -69,6 +69,17 @@ export function attached<T extends { name: string; globalId?: string; predefined
   });
 }
 
+/** Whether a selector names only read-only sets, which `attached` never hides:
+ * it deletes nothing. One that names no listed set may still select a record. */
+export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean {
+  const named = sets.filter(set => {
+    const nativeId = recordId(set);
+    return row.expressId !== undefined && nativeId !== undefined ? nativeId === row.expressId
+      : set.name === row.name && set.globalId === row.globalId;
+  });
+  return named.length > 0 && named.every(set => isReadOnly(row.kind, set));
+}
+
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {
   const rows = [...(masks.get(id)?.values() ?? [])].filter(row => row.kind === kind && row.name === name);
   const detachedRecords: [string, number][] = [];

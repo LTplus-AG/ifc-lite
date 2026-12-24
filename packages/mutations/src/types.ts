@@ -96,9 +96,10 @@ export interface Mutation {
    * `CREATE_QUANTITY`, `DELETE_QUANTITY_SET`, `DELETE_QUANTITY`). These edits
    * rewrite several overlay rows at once and carry no per-row old value, so
    * undo restores `before` and redo restores `after` via
-   * `MutablePropertyView.restoreSetOverlay` (#5965).
+   * `MutablePropertyView.restoreSetOverlay` (#5965). An edit replayed onto other
+   * content keeps both sides as first recorded, for a further replay (#14584).
    */
-  setOverlay?: { before: SetOverlaySnapshot; after: SetOverlaySnapshot };
+  setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
 }
 
 /**
@@ -108,10 +109,10 @@ export interface Mutation {
 export type SetOverlaySnapshot = {
   entityId: number;
   setName: string;
-  /** Whether a base set of this name is masked by a whole-set deletion. */
-  masked: boolean;
+  masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
+  otherSets?: Array<[key: string, row: QuantityMutation]>; // The quantity `entries` that belong to `Q:Extra` rather than `Q`.
 } & (
   | {
     kind: 'property';

@@ -22,33 +22,38 @@ import {
   hasRetainedGpuParametricBlobs,
   subscribeGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
-import { readViewPdfSource } from '@/lib/export/view-pdf/view-pdf-export-source';
+import { readViewPdfSource, viewPdfModelIds } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
+import { drawsStoredMeshes, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { geometryReleased, withReleasedExportGeometry } from '@/utils/instancedExport';
 
 type ViewPdfSource = ReturnType<typeof readViewPdfSource>;
 /** `loading`: reading released geometry back; `unavailable`: its backing cannot answer yet. */
 export type ViewPdfSourceStatus = 'none' | 'ready' | 'loading' | 'unavailable';
 
+interface ViewPdfSourceResult { source: ViewPdfSource | null; status: ViewPdfSourceStatus; /** Why it is `unavailable`, when there is something to do about it. */ reason?: string }
+
 /** `triggers` are invalidation keys only; the values are read from the store. */
-export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): { source: ViewPdfSource | null; status: ViewPdfSourceStatus } {
+export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): ViewPdfSourceResult {
   const revision = useReleasedGeometryRevision();
+  // A turn or a move changes what the sheet shows, and a turn rewrites the meshes already read in place (#14770).
+  const placement = useViewerStore((s) => s.modelPlacement), content = useViewerStore((s) => s.geometryContentVersion);
   const gpuRevision = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
   const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
   const gpuPending = hasPendingGpuParametricBlobs();
   const hasGpuGeometry = hasGpuBatches || hasRetainedGpuParametricBlobs();
-  const needsAsyncReadback = geometryReleased() || hasGpuGeometry;
+  const needsAsyncReadback = geometryReleased() || hasGpuGeometry || [...useViewerStore.getState().models.values()].some(drawsStoredMeshes);
   const resident = useMemo(
     () => (open && !gpuPending && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().
-    [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
+    [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
   );
   // A token per request, minted during render: a source read for an older request (a previous
   // visibility, backing or view revision) is never returned, not even for the render before its
   // effect runs. Until the current request's source arrives the dialog sees `loading`.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- same invalidation triggers as the resident source.
-  const request = useMemo(() => ({}), [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
-  const [released, setReleased] = useState<{ request: object; source: ViewPdfSource | null; status: ViewPdfSourceStatus }>();
+  const request = useMemo(() => ({}), [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
+  const [released, setReleased] = useState<ViewPdfSourceResult & { request: object }>();
   const shouldRead = open && !gpuPending && needsAsyncReadback;
   // Drop the previous mesh buffers as soon as the dialog closes or the view changes.
   if (released && (!shouldRead || released.request !== request)) setReleased(undefined);
@@ -70,7 +75,7 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): {
       inFlightRef.current = true;
       withReleasedExportGeometry(
         (context) => readViewPdfSource(useViewerStore.getState(), context),
-        undefined,
+        viewPdfModelIds(useViewerStore.getState()),
         undefined,
         { isCurrent: () => latestRequestRef.current === req },
       ).then(
@@ -82,7 +87,7 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): {
         (error: unknown) => {
           console.error('[PdfViewExport] released geometry could not be read back', error);
           if (latestRequestRef.current === req) {
-            setReleased({ request: req, source: null, status: 'unavailable' });
+            setReleased({ request: req, source: null, status: 'unavailable', reason: error instanceof ModelShapesUnreadableError ? error.message : undefined });
           }
         },
       ).finally(() => {
@@ -108,5 +113,5 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): {
   if (open && gpuPending) return { source: null, status: 'loading' };
   if (resident) return { source: resident, status: 'ready' };
   if (!shouldRead) return { source: null, status: 'none' };
-  return released?.request === request ? { source: released.source, status: released.status } : { source: null, status: 'loading' };
+  return released?.request === request ? released : { source: null, status: 'loading' };
 }

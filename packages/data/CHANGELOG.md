@@ -1,5 +1,11 @@
 # @ifc-lite/data
 
+## 7.4.2
+
+### Patch Changes
+
+- [#14608](https://github.com/LTplus-AG/ifc-lite/pull/14608) [`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de) Thanks [@louistrue](https://github.com/louistrue)! - `searchEpsgIndex` lists the systems of a country first when the query is its name. "Netherlands" starts with RD instead of Indonesian grids, and "Switzerland" with LV95 instead of a county in Indiana. "United Kingdom" and "United States" find the short names EPSG uses.
+
 ## 7.4.1
 
 ### Patch Changes

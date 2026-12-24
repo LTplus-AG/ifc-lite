@@ -3,18 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Roof creation publishes its body and footprint before committing (#9356 review). */
+import { failedEdit, refusalFrom, type FailedEdit } from '@/lib/refusal';
 import { addOrdinaryElementInStore, resolveSpatialAnchor, type RoofInStoreParams } from '@ifc-lite/create';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { modelEditTarget, recordResolvedModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
 import { mirrorNewRoofDefinition } from './mutation-roof.js';
 import { ensureStoreyPlacement } from './storeyPlacement.js';
 
 export function createRoofIn(store: ModellingStore, modelId: string, storeyExpressId: number,
-  params: RoofInStoreParams): { expressId: number } | { error: string } {
-  const refusal = mutationDenial(store.getState(), modelId);
-  if (refusal) return { error: refusal };
+  params: RoofInStoreParams): { expressId: number } | FailedEdit {
+  const refusal = mutationRefusal(store.getState(), modelId);
+  if (refusal) return failedEdit(refusal);
   const target = modelEditTarget(store.getState(), modelId);
-  if (!target) return { error: `No model loaded for id "${modelId}"` };
+  if (!target) return failedEdit(modelUnavailable(modelId));
   const element = { kind: 'roof' as const, params };
   let entityId: number;
   try {
@@ -25,7 +26,7 @@ export function createRoofIn(store: ModellingStore, modelId: string, storeyExpre
       }, element), undefined, true,
     (id, view) => mirrorNewRoofDefinition(store, modelId, id, view));
   } catch (error) {
-    return { error: error instanceof Error ? error.message : 'Failed to add roof' };
+    return failedEdit(refusalFrom(error));
   }
   store.getState().recordAuthoredElement(modelId, storeyExpressId, entityId, element, { historyRecorded: true });
   return { expressId: entityId };

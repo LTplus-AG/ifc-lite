@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { RoundedSlots } from './rounded-records.js';
 import type { SourceMember } from './step-pset-copy-on-write.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { LiveMember, LiveMembers } from './step-pset-live-members.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots } from './step-argument-parser.js';
-import { currentSetLine } from './step-native-set-record.js';
+import { currentSetRecord } from './step-native-set-record.js';
 import { escapeStepString } from './step-serialization.js';
 
 /**
@@ -111,11 +112,14 @@ export function collectRenameSources(
   return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };
 }
 
+/** A copied member record, with the values that were rounded in it. */
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots }
+
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */
-export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): string {
-  const line = currentSetLine(ctx, source);
-  const record = line && readStepSlots(line);
-  if (!record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
+export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {
+  const current = currentSetRecord(ctx, source);
+  const record = current && readStepSlots(current.text);
+  if (!current || !record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
   const slots = [`'${escapeStepString(name)}'`, ...record.slots.slice(1)];
-  return `#${id}=${record.type}(${slots.join(',')});`;
+  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded };
 }

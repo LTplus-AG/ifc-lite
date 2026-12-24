@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/ids",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "description": "IDS (Information Delivery Specification) support for IFC-Lite",
   "type": "module",
   "sideEffects": false,

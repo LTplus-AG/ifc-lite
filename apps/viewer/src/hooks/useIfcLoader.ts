@@ -47,13 +47,12 @@ import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import type { GeometryProcessorDisposer } from './ingest/geometryHandleDisposal.js';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
+import { announceOrShowFailure, failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
 import { classifyLoadError } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
-import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
-import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
+import { beginResumableLoad } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
@@ -178,16 +177,14 @@ export function useIfcLoader() {
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
     const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
-    const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
+    const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError, options?.siteContextArrival !== undefined);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
-      onFailure: error => {
+      onFailure: async error => {
         const candidate = useViewerStore.getState().models.get(modelId);
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
         const message = formatLoadError(error, file.name, 'ifc_model_load');
         if (initialized) updateModel(modelId, { loadState: 'error', loadError: message });
-        if (surfaceStaleDeployment(error) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // a composition is not resumed: it gets the card
-        else showLoadError(message, classifyLoadError(error, 'ifc_model_load'));
-        settleLoadUi();
+        if (await announceOrShowFailure(error, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(message, classifyLoadError(error, 'ifc_model_load')))) settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
     /** Nothing joins a streamed model, whose elements keep their own ids. An add refused late ends as a cancelled one does: its format takes back what it drew (#14656). */

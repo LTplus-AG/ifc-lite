@@ -103,7 +103,7 @@ describe.each(['typed', 'bare'] as const)('#14583 the sets of an untouched eleme
     expect([...first].sort()).toEqual([...sets(s, 1)].sort());
     await expectUntouched(s, file, 2);
     // The file has a set two relations name: editing the other wall leaves the first one alone.
-    // The next save keeps the relations where they stand in the file (#14588).
+    // The next save keeps the relations where they stand in the file (#14588, #14624).
     const again = await open(save(file));
     expect(sets(again, 1)).toEqual(first);
     expect([...sets(again, 2)].sort()).toEqual([...sets(file, 2)].sort());

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { refusal, RefusalError } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records';
@@ -16,11 +17,11 @@ import type { TrimExtendPreview } from './trim-extend-plan.js';
 export function commitTrimExtend(tx: AuthoringTransaction, target: TrimTarget, boundary: Boundary, plan: Extract<TrimExtendPreview, { ok: true }>): CommitResult {
   const joinsBoundary = plan.joinKind !== null && boundary.kind === 'wall' && boundary.ref !== null;
   if (joinsBoundary) {
-    const refusal = wallJoinRefusal(tx.store, target.modelId);
-    if (refusal) throw new Error(refusal);
+    const denied = wallJoinRefusal(tx.store, target.modelId);
+    if (denied) throw new RefusalError(denied);
   }
   const axis = target.axis;
-  if (!axis) throw new Error(translate('trimExtend.refused.wallBody'));
+  if (!axis) throw new RefusalError(refusal('trimExtend.refused.wallBody'));
   // Selecting the same original side reproduces the gesture's chosen end.
   const click: [number, number] = plan.end === 'start'
     ? [axis.p0[0], axis.p0[1]]

@@ -161,6 +161,34 @@ describe('elements derived from a wall with a selective detach (#14560)', () => 
     for (const id of [1, 2, copyId]) expect(inFile(saved, 'property', id).flat()).not.toContain(JUNK);
   });
 
+  // Exported before the reader could tell which sets are predefined, such a detach never applies (#14584).
+  it.each([['with values', '0.05'], ['without any value', '$']])('keeps a predefined set %s that a replayed detach names', async (_what, depth) => {
+    const LINING = '1JJJJJJJJJJJJJJJJJJJJJ';
+    const { store, view, editor, save } = await detachedWall('property', LINING, `#40=IFCDOORLININGPROPERTIES('${LINING}',$,'${NAME.property}',$,${depth},$,$,$,$,$,$,$,$,$,$,$,$);
+#43=IFCRELDEFINESBYPROPERTIES('1KKKKKKKKKKKKKKKKKKKKK',$,$,$,(#1),#40);
+`);
+    const { copyId } = copyProductInStore(createCopyContext(store, editor), 1);
+    cloneElementMetadata(store, view, editor, 1, [2]);
+    const saved = await save();
+    const names = (id: number) => extractPredefinedPropertySetNames(saved, id, new MutablePropertyView(null, 'saved'));
+    expect({ wall: names(1), copy: names(copyId), piece: names(2) })
+      .toEqual({ wall: [NAME.property], copy: [NAME.property], piece: [NAME.property] });
+  });
+
+  it('does not list a predefined set of a type as deleted when a replayed detach names it', async () => {
+    const LINING = '1JJJJJJJJJJJJJJJJJJJJJ';
+    const store = await parse(model('property', `#40=IFCDOORLININGPROPERTIES('${LINING}',$,'Lining',$,0.05,$,$,$,$,$,$,$,$,$,$,$,$);
+#41=IFCDOORTYPE('1LLLLLLLLLLLLLLLLLLLLL',$,'Door',$,$,(#40),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+`));
+    const journal = new MutablePropertyView(null, 'm');
+    journal.deletePropertySet(41, 'Lining', { globalId: LINING });
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor((id, current, occurrence) => extractPropertiesOnDemand(store, id, current, occurrence));
+    view.importMutations(journal.exportMutations());
+    expect(view.getForEntity(41).map(set => set.name)).toEqual(['Lining']);
+    expect(view.getEffectiveChanges()).toEqual([]);
+  });
+
   it.each((['property', 'quantity'] as const).flatMap(kind => ['position', 'name'].flatMap(by => [
     { kind, by, moved: true }, { kind, by, moved: false }])))(
     'copies and splits after a kept $kind set took over the detached GlobalId (edited by $by, detached set renumbered: $moved)', async ({ kind, by, moved }) => {

@@ -2082,5 +2082,9 @@
   "properties.address.region": {
     "value": "Region",
     "reason": "The German word for this address part is spelled the same as in English."
+  },
+  "editRefusal.element": {
+    "value": "{id}: {reason}",
+    "reason": "Only punctuation between two parameters; German uses the same colon."
   }
 }

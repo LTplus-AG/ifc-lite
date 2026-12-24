@@ -17,7 +17,8 @@
  */
 
 import type { useViewerStore } from '@/store';
-import { displayedTranslation } from '@/lib/model-placement/state';
+import { isZeroRotation } from '@/lib/model-placement/rotation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
 
@@ -42,6 +43,7 @@ export function resolveGlbSourceBytes(
   // workspace placement live only in the current meshes.
   if (options.mergeLayers) return null;
   if (displayedTranslation(state.modelPlacement, modelId).some((value) => value !== 0)) return null;
+  if (!isZeroRotation(placementFor(state.modelPlacement, modelId).rotation)) return null;
   // Node-extras expressIds stay consistent with the from-meshes output only here.
   if ((model.idOffset ?? 0) !== 0) return null;
 

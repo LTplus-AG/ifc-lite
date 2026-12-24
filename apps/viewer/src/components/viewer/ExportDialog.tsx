@@ -56,6 +56,7 @@ import {
   type SchemaVersion,
   type UnitReconciliationMode,
 } from './export-dialog-runner';
+import { changesGeoreferencing } from '@/lib/geo/georef-changes';
 
 interface ExportDialogProps {
   surface: ExportSurface; trigger?: React.ReactNode;
@@ -184,7 +185,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const modifiedCount = useMemo(
     () => countExportModifications({
       exportScope,
+      changesOnly,
       selectedModelId,
+      selectedDataStore: selectedModel?.ifcDataStore,
       schema,
       models,
       getMutationView,
@@ -194,7 +197,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       scheduleSourceModelId: scheduleSourceModelId ?? null,
       mutationVersion,
     }),
-    [exportScope, selectedModelId, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
+    [exportScope, changesOnly, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
   );
 
   /**
@@ -338,6 +341,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         onlyKnownProperties={onlyKnownProperties}
         setOnlyKnownProperties={setOnlyKnownProperties}
         modifiedCount={modifiedCount}
+        georefEditsLeftOut={isIfc5 && changesGeoreferencing(selectedModel?.ifcDataStore, georefMutations.get(selectedModelId))}
       />
 
       {/* The LandXML-derived IFC download never consumes section options, so it must not offer them. */}

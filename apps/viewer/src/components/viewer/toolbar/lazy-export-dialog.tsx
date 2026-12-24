@@ -84,7 +84,7 @@ const ReplayTrigger = forwardRef<HTMLElement, ReplayTriggerProps>(
 
 function handleActivationFailure(error: unknown): void {
   if (isChunkLoadError(error)) {
-    recoverChunkLoad();
+    recoverChunkLoad(error, true);
     captureUnavailableChunk(error, 'Export dialog');
   }
   console.warn('[export] Dialog chunk failed to load:', error);

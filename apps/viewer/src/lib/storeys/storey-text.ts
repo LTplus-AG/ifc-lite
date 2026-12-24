@@ -10,7 +10,9 @@
  * stand above its wall's new top) keeps the core's own words, prefixed.
  */
 
+import { shownRefusal, type Refusal, type RefusalMessage, type Refused } from '@/lib/refusal';
 import type { StoreyLevelPlan, StoreyNotice, StoreyRefusal } from '@ifc-lite/create';
+import type { TranslationKey } from '@/i18n';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 import { formatElevation } from './storey-length.js';
 
@@ -18,37 +20,49 @@ type T = UseTranslationResult['t'];
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : String(value ?? ''));
 
-export function refusalText(t: T, refusal: StoreyRefusal): string {
+/** A storey refusal as data: it is resolved when shown, so a language switch rewrites it. */
+export function storeyRefusal(refusal: StoreyRefusal): Refusal {
   const p = refusal.params ?? {};
   const count = refusal.elementIds?.length ?? 0;
+  const say = (labelKey: TranslationKey, params?: RefusalMessage['params']): Refusal => ({ reason: refusal.message, message: { labelKey, params } });
   switch (refusal.code) {
     case 'spacing':
-      return t('storeyManager.refusal.spacing', { storey: text(p.storey), neighbour: text(p.neighbour) });
+      return say('storeyManager.refusal.spacing', { storey: text(p.storey), neighbour: text(p.neighbour) });
     case 'crossing':
-      return t(p.side === 'below' ? 'storeyManager.refusal.crossingBelow' : 'storeyManager.refusal.crossingAbove', {
+      return say(p.side === 'below' ? 'storeyManager.refusal.crossingBelow' : 'storeyManager.refusal.crossingAbove', {
         storey: text(p.storey), neighbour: text(p.neighbour),
         neighbourElevation: typeof p.neighbourElevation === 'number' ? formatElevation(p.neighbourElevation) : '',
       });
     case 'topStorey':
-      return t('storeyManager.refusal.topStorey', { storey: text(p.storey) });
+      return say('storeyManager.refusal.topStorey', { storey: text(p.storey) });
     case 'sharedPlacement':
-      return t('storeyManager.refusal.shared', { count });
+      return say('storeyManager.refusal.shared', { count });
     case 'unplaced':
-      return t('storeyManager.refusal.unplaced', { count });
+      return say('storeyManager.refusal.unplaced', { count });
     case 'unreadablePlacement':
-      return t('storeyManager.refusal.unreadable', { count });
+      return say('storeyManager.refusal.unreadable', { count });
     case 'onlyStorey':
-      return t('storeyManager.refusal.onlyStorey');
+      return say('storeyManager.refusal.onlyStorey');
     case 'stale':
-      return t('storeyManager.refusal.stale');
+      return say('storeyManager.refusal.stale');
     case 'tooLarge':
-      return t('storeyManager.refusal.tooLarge', { storey: text(p.storey) });
+      return say('storeyManager.refusal.tooLarge', { storey: text(p.storey) });
     case 'invalidValue':
-      return t('storeyManager.invalid.length');
+      return say('storeyManager.invalid.length');
     default:
-      return t('storeyManager.refusal.other', { reason: refusal.message });
+      return notApplied({ reason: refusal.message });
   }
 }
+
+export const refusalText = (t: T, refusal: StoreyRefusal): string => shownRefusal(storeyRefusal(refusal), t);
+
+/** "Not applied: …" around a refusal that has no storey sentence of its own. */
+export const notApplied = (refusal: Refusal): Refusal =>
+  ({ reason: refusal.reason, message: { labelKey: 'storeyManager.refusal.other', params: { reason: refusal } } });
+
+/** Why a storey edit was refused: the planner's first refusal, else the outcome's own reason. */
+export const storeyOutcomeRefusal = (outcome: Refused & { readonly refusals: readonly StoreyRefusal[] }): Refusal =>
+  outcome.refusals[0] ? storeyRefusal(outcome.refusals[0]) : notApplied(outcome);
 
 export function noticeText(t: T, notice: StoreyNotice): string {
   const count = notice.elementIds.length;

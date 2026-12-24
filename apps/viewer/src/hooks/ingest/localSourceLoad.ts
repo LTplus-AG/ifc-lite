@@ -13,7 +13,6 @@
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
@@ -23,7 +22,6 @@ import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
 import { classifyLoadError, errorCaptureProps } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
 import { serverUploadsEnabled } from '../../lib/processing-server.js';
 import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../../utils/acquireFileBuffer.js';
@@ -43,7 +41,7 @@ import { inspectGaussianAdmission } from './gaussianAdmission.js';
 import { loadGaussianCapture } from './gaussianLoad.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
@@ -357,8 +355,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
     loadState: 'error',
     loadError: friendly,
   });
-  if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
-  else showLoadError(friendly, kind);
+  if (!await announceOrShowFailure(err, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(friendly, kind))) return;
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of
   // ours, so `load_stage` + `error_type` + `online` are all the triage

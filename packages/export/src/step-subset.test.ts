@@ -47,6 +47,33 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+describe('GlobalIds of a repeated record number (#14744)', () => {
+  const guid = (n: number) => `1AAAAAAAAAAAAAAAAAAAA${n}`;
+  const parse = (...records: string[]) => parseStep(`ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n${records.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`);
+  const wall = (id: number, g: number) => `#${id}=IFCWALL('${guid(g)}',$,'Wall',$,$,$,$,$,$);`;
+
+  it('forgets the GlobalId of the replaced record', () => {
+    const parsed = parse(wall(20, 1), wall(20, 2));
+    expect(() => resolveToId(guid(1), parsed)).toThrow(/GlobalId not found/);
+    expect(resolveToId(guid(2), parsed)).toBe(20);
+    expect(() => selectSubsetSeeds(parsed, { products: [guid(1)] })).toThrow(/GlobalId not found/);
+  });
+
+  it('forgets it when the replacing record has none', () => {
+    expect(parse(wall(20, 1), '#20=IFCCARTESIANPOINT((0.,0.,0.));').guidToId.size).toBe(0);
+  });
+
+  it('keeps a GlobalId that another record has taken over, or that the replacing record repeats', () => {
+    expect(resolveToId(guid(1), parse(wall(20, 1), wall(21, 1), wall(20, 2)))).toBe(21);
+    expect(resolveToId(guid(1), parse(wall(20, 1), wall(20, 1)))).toBe(20);
+  });
+
+  it('finds the record that still has a GlobalId the replaced one repeated', () => {
+    const parsed = parse(wall(20, 1), wall(21, 1), wall(21, 2));
+    expect([guid(1), guid(2)].map(g => resolveToId(g, parsed))).toEqual([20, 21]);
+  });
+});
+
 describe('parseStep', () => {
   it('tokenizes instances despite ; and # inside a string literal', () => {
     const p = parseStep(MODEL);

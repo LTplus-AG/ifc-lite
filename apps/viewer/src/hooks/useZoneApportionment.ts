@@ -42,6 +42,7 @@ import {
 } from '../lib/zones/index.js';
 import type { ZoneSet } from '../lib/zones/types.js';
 import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/result-source';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 
 /**
  * The kernel's proved volumes, and the elements whose stored volume federation
@@ -98,7 +99,10 @@ export function gatherProvedVolumes(): ProvedVolumes {
   // The legacy single-model result never went through federation alignment.
   absorb(state.geometryResult, true);
   for (const model of state.models.values()) {
-    absorb(model.geometryResult, geometryVolumesSurviveAlignment(model.federationAlignmentStatus));
+    const trusted = geometryVolumesSurviveAlignment(model.federationAlignmentStatus);
+    absorb(model.geometryResult, trusted);
+    // Reopened from a stored copy (#14770): the volumes are in the copy's table, not on meshes.
+    absorb({ meshes: Array.from(storedFlatElements(state, model), ({ globalId, volume }) => ({ expressId: globalId, geometryVolume: volume })) }, trusted);
   }
   return { byGlobalId, rescaled };
 }

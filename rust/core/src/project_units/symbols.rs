@@ -78,10 +78,12 @@ pub fn si_unit_name(name: &str) -> Option<SiUnitName> {
 pub fn si_unit_symbol_and_scale(name: &str, prefix: Option<&str>) -> Option<(String, f64)> {
     let base = si_unit_name(name)?;
     let (prefix_sym, prefix_mult) = match prefix {
-        Some(p) if !p.trim().trim_matches('.').is_empty() => {
-            (si_prefix_symbol(p), get_si_prefix_multiplier(p.trim().trim_matches('.')))
+        // Folded once, so the symbol and the factor always name the same prefix.
+        Some(p) => {
+            let p = p.trim().trim_matches('.').to_ascii_uppercase();
+            (si_prefix_symbol(&p), get_si_prefix_multiplier(&p))
         }
-        _ => ("", 1.0),
+        None => ("", 1.0),
     };
     let symbol = format!("{prefix_sym}{}", base.symbol);
     let scale = base.base_scale * prefix_mult.powi(base.prefix_power);

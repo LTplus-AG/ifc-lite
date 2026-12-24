@@ -55,7 +55,7 @@ export function storeyMethods(store: StoreApi): StoreyMethods {
       // The Model inspector's own write: one undo step, mirrored attachment properties, re-meshed (#10793).
       const normalized = normalizeMutationModelId(store.getState(), ref.modelId);
       let reason = 'the edit was refused';
-      if (!attachWallTop(normalized, ref.expressId, constraint, (refusal) => { reason = refusal; })) throw new Error(`bim.store.setTopConstraint: ${reason}`);
+      if (!attachWallTop(normalized, ref.expressId, constraint, (refusal) => { reason = refusal.reason; })) throw new Error(`bim.store.setTopConstraint: ${reason}`);
       return refs(normalized, [ref.expressId]);
     },
     renameStorey(ref, Name) {

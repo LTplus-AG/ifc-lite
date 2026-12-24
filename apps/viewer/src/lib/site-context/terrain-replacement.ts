@@ -8,6 +8,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { contextBudgetLedger, observeContextSceneCleanup, measuredContextGeometry } from './context-budget-session';
+import { describeMissingFile } from '../missing-file';
 import { subtractTerrain, terrainTriangles } from './terrain-replacement-geometry';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { uploadTerrainReplacement } from './terrain-replacement-upload';
@@ -241,7 +242,7 @@ export async function reconcileTerrainReplacement(): Promise<void> {
             try {
               useViewerStore.getState().updateSiteContextModel(id, { issues: [...live.issues, {
                 code: 'terrain-replacement-retained-baseline', severity: 'warning',
-                message: `Baseline terrain retained: ${error instanceof Error ? error.message : String(error)}`,
+                message: `Baseline terrain retained: ${describeMissingFile(error) ?? (error instanceof Error ? error.message : String(error))}`,
               }] });
             } finally { issuingWarning = false; }
           }

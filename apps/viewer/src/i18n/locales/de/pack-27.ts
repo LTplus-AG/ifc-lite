@@ -271,6 +271,13 @@ export const pack27De = {
     one: '„{name}“: {count} Typdefinition konnte nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
+  'loadReportPanel.mixedLengthUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Objekte aus Projekten mit einer anderen Einheit können daher die falsche Größe und Lage haben. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
+  'loadReportPanel.mixedAngleUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Bögen und Neigungen aus Projekten mit einer anderen Einheit können daher falsch sein. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
+  'loadReportPanel.mixedUnitsFirstUnreadable':
+    '„{name}“ enthält Projekte mit verschiedenen Einheiten ({units}), und die Einheit des ersten Projekts ist nicht lesbar. Die 3D-Ansicht verwendet eine einzige Einheit für die ganze Datei. Objekte können daher die falsche Größe, Lage oder Form haben.',
+  'loadReportPanel.unreadableUnit': 'nicht lesbare Einheit',
   'geometryModeBanner.detailPinRemoved': 'Detail-Fixierung entfernt',
   'geometryModeBanner.fastEnabled': 'Schnelle Geometrie aktiviert',
   'geometryModeBanner.exactEnabled': 'Exakte Geometrie aktiviert',

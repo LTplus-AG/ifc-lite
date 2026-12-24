@@ -32,8 +32,14 @@ function open(ids = false): MutablePropertyView {
 
 /** Undo and redo as a host writes them: the inverse edit, not recorded, and no word to the journal. */
 class Host {
-  /** `named`: it names the record that it undoes or redoes. */
-  constructor(readonly view = open(), private readonly named = false) {}
+  /** `named`: it names the record that it undoes or redoes. `bare`: nor do the replay helpers, which name it where the target can take a name. */
+  constructor(readonly view = open(), private readonly named = false, bare = false) {
+    this.target = !bare ? view : new Proxy(view, { get: (_target, key) => {
+      const member: unknown = key === 'replayRecord' ? undefined : Reflect.get(view, key, view);
+      return typeof member === 'function' ? member.bind(view) : member;
+    } });
+  }
+  private readonly target: MutablePropertyView;
   private readonly undoStack: Mutation[][] = [];
   private readonly redoStack: Mutation[][] = [];
   private readonly removed = new Map<number, NewEntity>();
@@ -77,10 +83,10 @@ class Host {
     if (row.setOverlay) return view.restoreSetOverlay(undo ? row.setOverlay.before : row.setOverlay.after);
     switch (row.type) {
       case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY':
-        return replayPropertyMutation(view, row, direction, true);
+        return replayPropertyMutation(this.target, row, direction, true);
       case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY':
         if (undo && row.type === 'CREATE_QUANTITY') view.removeQuantityMutation(id, psetName, propName);
-        else replayQuantityMutation(view, row, direction, true);
+        else replayQuantityMutation(this.target, row, direction, true);
         return;
       case 'UPDATE_ATTRIBUTE':
         if (value === null || value === undefined) view.removeAttributeMutation(id, attributeName);
@@ -427,7 +433,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   const agree = ({ view }: Host, when: string) => { for (const way of ['exported', 'records'] as const) expect(shown(replay(view, way)), `${way} after ${when}`).toEqual(shown(view)); };
 
   it.each([['names the records', true], ['only writes', false]])('an abandoned deletion stays undone when a later one is undone: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.deleteQuantity(WALL, QSET, 'Long'));
     host.undo();
     host.edit(v => v.setQuantity(WALL, QSET, 'Long', 2, Length));
@@ -439,7 +445,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   });
 
   it.each([['names the records', true], ['only writes', false]])('a redo of a deletion is no undo of the edit that made the set: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_New' }));
     host.edit(v => v.deletePropertySet(WALL, 'Pset_New'));
     host.undo(); agree(host, 'the undo');
@@ -448,7 +454,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   });
 
   it.each([['names the records', true], ['only writes', false]])('a redo of a rename does not bring back an abandoned deletion of its source: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.deletePropertySet(WALL, PSET));
     host.undo();
     host.edit(v => v.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_New' }));
@@ -459,7 +465,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   });
 
   it.each([['names the records', true], ['only writes', false]])('an undone set of the same members as the later one stays undone: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 3, quantityType: Area }]));
     host.undo();
     host.edit(v => v.setQuantity(WALL, 'Qto_New', 'A', 1, Area));
@@ -470,7 +476,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   });
 
   it.each([['names the records', true], ['only writes', false]])('an undone edit stays undone when a set with the same value came after it: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.setProperty(WALL, 'Pset_New', 'A', 'a', Label));
     host.undo();
     host.edit(v => v.createPropertySet(WALL, 'Pset_New', [{ name: 'A', value: 'a', type: Label }, { name: 'B', value: 'b', type: Label }]));
@@ -481,7 +487,7 @@ describe('which edit an undo or redo means (#15136)', () => {
   });
 
   it.each([['names the records', true], ['only writes', false]])('an undone deletion that changed nothing stays undone: a host that %s', (_host, named) => {
-    const host = new Host(open(), named);
+    const host = new Host(open(), named, !named);
     host.edit(v => v.setProperty(WALL, 'Pset_New', 'A', 'a', Label));
     host.edit(v => v.deleteProperty(WALL, 'Pset_New', 'A'));
     for (let twice = 0; twice < 2; twice++) { host.edit(v => v.deletePropertySet(WALL, 'Pset_New')); host.undo(); }

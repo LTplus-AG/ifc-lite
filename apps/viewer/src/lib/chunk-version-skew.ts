@@ -267,8 +267,9 @@ let noticeForReload: number | null = null;
 
 /** One reload serves every missing file: ./wasm-version-skew.ts shares the mark (#14702). */
 export const pendingReload = {
-  isPending: (now: number): boolean => isWithinReloadWindow(now, reloadPendingSince),
-  mark: (now: number): void => { reloadPendingSince = now; },
+  isPending: defaultDeps.isReloadPending,
+  mark: defaultDeps.markReloadPending,
+  reportIfStalled: () => defaultDeps.reportIfReloadStalls?.(),
 };
 
 /**

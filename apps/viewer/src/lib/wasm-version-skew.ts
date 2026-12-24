@@ -85,7 +85,7 @@ export interface VersionSkewDeps {
   /** Persist the reload attempt. Returning false VETOES the reload (storage unavailable). */
   rememberReload: (now: number) => boolean;
   /** The reload the page is already waiting for, whichever file asked for it. */
-  pending?: { isPending: (now: number) => boolean; mark: (now: number) => void };
+  pending?: { isPending: (now: number) => boolean; mark: (now: number) => void; reportIfStalled: () => void };
 }
 
 const defaultDeps: VersionSkewDeps = {
@@ -127,10 +127,14 @@ export function recoverFromWorkerScriptSkew(deps: VersionSkewDeps = defaultDeps)
 
 function attemptBoundedReload(deps: VersionSkewDeps): boolean {
   const now = deps.now();
-  if (deps.pending?.isPending(now)) return true;
+  if (deps.pending?.isPending(now)) {
+    deps.pending.reportIfStalled();
+    return true;
+  }
   if (deps.hasRecentReload(now)) return false;
   if (!deps.rememberReload(now)) return false;
   deps.pending?.mark(now);
+  deps.pending?.reportIfStalled();
   deps.reload();
   return true;
 }

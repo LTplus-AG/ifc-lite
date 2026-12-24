@@ -190,6 +190,21 @@ describe('#14702 a script and an engine binary missing at the same moment', () =
   }
 });
 
+for (const how of Object.keys(FAILURES)) {
+  it(`#14702 ${how} is missing and the reload does not happen: the notice offers it after a while`, async (t) => {
+    newer();
+    const ui = render(<StaleDeploymentNotice />);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await fail(how);
+    await fail(how);
+    assert.equal(reload.mock.callCount(), 1);
+    assert.equal(notice(ui), null, 'the page may still go');
+    act(() => t.mock.timers.tick(10_000));
+    assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
+    assert.deepEqual(buttons(ui), [text('viewerShell.chunkError.reload')]);
+  });
+}
+
 describe('#14702 what counts as open', () => {
   for (const [what, open] of Object.entries({
     'a load in progress': { loading: true },

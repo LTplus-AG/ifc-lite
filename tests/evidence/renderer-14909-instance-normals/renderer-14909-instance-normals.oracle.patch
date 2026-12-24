@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/renderer/src/instance-normal-matrix.ts b/packages/renderer/src/instance-normal-matrix.ts
+--- a/packages/renderer/src/instance-normal-matrix.ts
++++ b/packages/renderer/src/instance-normal-matrix.ts
+@@ -13,7 +13,6 @@ export type InstanceLinear = readonly [number, number, number, number, number, n
+  * the determinant, so that a mirrored part keeps its outside. Normalize the result. `vs_instanced` does the same.
+  */
+ export function instanceNormalMatrix(linear: InstanceLinear): InstanceLinear {
+-  if (linear.length > 0) return linear;
+   const [ax, ay, az, bx, by, bz, cx, cy, cz] = linear;
+   const ux = by * cz - bz * cy, uy = bz * cx - bx * cz, uz = bx * cy - by * cx;
+   const s = ax * ux + ay * uy + az * uz < 0 ? -1 : 1;

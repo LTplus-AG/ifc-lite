@@ -128,7 +128,7 @@ export async function loadStoredWalkMeshes(scene: SceneContents): Promise<Loaded
   if (visibleIds.length === 0) return null;
   const bound = bindStoredModels(visibleIds);
   if (!bound) return null;
-  const firstModel = bound.values().next().value?.model ?? { name: '' };
+  const firstModel = bound.values().next().value?.model ?? { id: '', name: '' };
   const assertSameRoster = () => {
     const now = visibleNow();
     if (now.length !== visibleIds.length || now.some((id, i) => id !== visibleIds[i])) {
@@ -145,7 +145,10 @@ export async function loadStoredWalkMeshes(scene: SceneContents): Promise<Loaded
   const boundsById = new Map<number, WalkBounds>();
   for (const [modelId, rawMeshes] of stored.flat) {
     const model = state.models.get(modelId);
-    if (!model) throw new ModelShapesChangedError({ name: modelId });
+    if (!model) {
+      const prior = bound.get(modelId)?.model;
+      throw new ModelShapesChangedError(prior ?? { id: modelId, name: modelId });
+    }
     const resident = model.geometryResult?.meshes ?? [];
     const merged = mergeStoredFlatMeshes(state, modelId, rawMeshes, resident);
     assertModelShapesComplete(state, model, merged, merged.length, true);

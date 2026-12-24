@@ -418,7 +418,7 @@ fn looks_away((corners, normal): &Face) -> bool {
     wound.dot(&corners[0]) > 0.
 }
 
-/// The slabs are open, so nothing after the cut can turn them. A wall wound
+/// #14621: the slabs are open, so nothing after the cut can turn them. A wall wound
 /// inward, wholly or in part, has to come out of the cut as one wound outward.
 #[test]
 fn the_slabs_of_a_wall_face_outward_however_it_is_wound() {
@@ -434,8 +434,8 @@ fn the_slabs_of_a_wall_face_outward_however_it_is_wound() {
     }
 }
 
-/// The shell of a cavity faces into the cavity, whichever way the file winds the
-/// pair.
+/// #14621: the shell of a cavity faces into the cavity, whichever way the file
+/// winds the pair.
 #[test]
 fn a_cavity_in_a_layered_wall_stays_a_cavity() {
     for turned in [false, true] {
@@ -455,7 +455,7 @@ fn a_cavity_in_a_layered_wall_stays_a_cavity() {
     }
 }
 
-/// An open surface has no outside: it keeps the winding of the file.
+/// #14621: an open surface has no outside, so it keeps the winding of the file.
 #[test]
 fn an_open_layered_wall_keeps_its_winding() {
     for inward in [false, true] {

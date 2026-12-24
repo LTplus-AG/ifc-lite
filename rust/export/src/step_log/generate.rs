@@ -142,7 +142,7 @@ fn set_global_id(
 }
 
 /// The first attribute of source record `id`, as text.
-fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+pub(crate) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     let (_, attrs) = pass.src.entity(id)?;
     match attrs.into_iter().next()? {
         JsVal::Str(guid) => Some(guid),

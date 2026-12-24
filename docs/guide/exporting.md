@@ -1665,13 +1665,8 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except for
-`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
-splits it when an edit reaches one of its sets, and writes the list as
-`IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation. When `StepExporter` writes IFC2X3, it also joins the relations to one
-set that this export rewrites, including those that name a single set. Both
-writers keep the records of the source in the order of the file. The shared parity fixture
+Rust writer derives instead of drawing at random. Both writers keep the records
+of the source in the order of the file. The shared parity fixture
 `rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
 sides. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with

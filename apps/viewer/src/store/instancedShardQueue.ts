@@ -284,6 +284,11 @@ export function hasPendingInstancedShards(modelId?: string): boolean {
   return modelId === undefined ? pending.length > 0 : pending.some((shard) => shard.modelId === modelId);
 }
 
+/** The bytes still queued for a model, in order. They stay in the queue. */
+export function pendingInstancedShardBytes(modelId: string): ArrayBuffer[] {
+  return pending.flatMap((shard) => (shard.modelId === modelId ? [shard.bytes] : []));
+}
+
 export function subscribeInstancedShards(listener: Listener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

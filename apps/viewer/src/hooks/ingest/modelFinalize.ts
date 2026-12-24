@@ -156,14 +156,14 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         throw new Error('Federated model is missing its data store or geometry');
       }
       const spatialFinalize = await finalizeFederatedSpatialPlacement({
-        dataStore, geometry: geometryResult, modelId, fileName,
+        dataStore, geometry: geometryResult, instancedShards, modelId, fileName,
         spatialReference: patch?.spatialReference, landXmlDocument: patch?.landXmlDocument,
         postAlignmentReframe: patch?.postAlignmentReframe, landXmlAssumptions: patch?.landXmlAssumptions,
         federatedLandXmlStreamingPlan: patch?.federatedLandXmlStreamingPlan,
         isCurrent: () => isCurrent(), setProgress,
       });
       if (!spatialFinalize) return;
-      const { preAlignment, federationAlignmentStatus, alignmentReference, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
+      const { preAlignment, federationAlignmentStatus, alignmentReference, instanceAlignment, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
       if (refusedBesideStreamed()) return; // no await from here to `addModel`, so nothing can start streaming in between
       // Federation registry: transform expressIds to globally-unique ids.
@@ -219,7 +219,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         maxExpressId,
         pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
         ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-        preAlignment, ...(alignmentReference ? { alignmentReference } : {}),
+        preAlignment, ...(alignmentReference ? { alignmentReference } : {}), ...(instanceAlignment ? { instanceAlignment } : {}),
         federationAlignmentStatus, ifcSharedVerticalDatumAssumed, ...(landXmlAssumptionsApplied ? { landXmlAssumptionsApplied } : {}),
         ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
       };

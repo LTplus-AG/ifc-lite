@@ -13,6 +13,7 @@ import { invalidateSpatialIndex } from '@/utils/loadingUtils';
 import { sceneLevelY } from '@/lib/level-arrival';
 import { liftArrivals } from './lift-arrivals';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { syncInstanceFrames } from '@/lib/geo/instance-alignment';
 
 /**
  * Make each model's geometry agree with the heading its placement declares.
@@ -53,6 +54,8 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
+  // The frame comes first: a heading turns the model where the alignment put it (#14862).
+  if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
   for (const modelId of state.models.keys()) {
     const index = indices.get(modelId);
     if (index === undefined) continue;

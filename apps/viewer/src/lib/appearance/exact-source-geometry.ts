@@ -27,6 +27,8 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { hydrateStoredModelMeshes, wasHydratedFromStored } from '@/lib/geometry-backing/hydrate-stored-model';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { requestRemesh, type RemeshOutcome } from '@/lib/remesh/remesh-service';
 
 /** How long the viewport may take to swap the re-meshed geometry in. */
@@ -91,17 +93,29 @@ async function sceneHasExactGeometry(expected: ReadonlyMap<number, number>, sign
  * viewport's swap. Throws, saying why, when that cannot be done.
  */
 export async function ensureExactSourceGeometry(modelId: string, productIds: readonly number[], signal: AbortSignal): Promise<void> {
-  const state = useViewerStore.getState();
+  if (productIds.length === 0) return;
+  let state = useViewerStore.getState();
+  const initialModel = state.models.get(modelId);
+  let hydrated = false;
+  if (initialModel && keepsFlatMeshesStored(initialModel)) {
+    signal.throwIfAborted();
+    hydrated = await hydrateStoredModelMeshes(modelId);
+    signal.throwIfAborted();
+    state = useViewerStore.getState();
+  }
   // An empty store still checks the scene: an earlier re-mesh may have removed a product it still draws from records.
   const meshes = state.models.get(modelId)?.geometryResult?.meshes ?? [];
-  if (productIds.length === 0) return;
   const byGlobalId = new Map(productIds.map((id) => [state.toGlobalId(modelId, id), id]));
   // Only products drawn from compact records (in the store, or still in the scene after an earlier, aborted
   // run re-meshed the store) are prepared. A small-file-tier or federated model (or a load with no worker pool, or whose compact code failed to fetch) has none, and the edit runs as before.
   const scene = getGlobalRenderer()?.getScene();
   const drawnCompact = [...byGlobalId.keys()].filter((id) => (scene?.getMeshDataPieces(id) ?? []).some(isCompact));
   const missing = missingProducts(meshes, byGlobalId, isCompact);
-  if (missing.length === 0 && drawnCompact.length === 0) return;
+  const fromStored = hydrated || wasHydratedFromStored(state.models.get(modelId)?.ifcDataStore);
+  const hydratedFlat = fromStored
+    ? [...byGlobalId.keys()].filter((id) => meshes.some((mesh) => mesh.expressId === id) && !(scene?.getMeshDataPieces(id)?.length))
+    : [];
+  if (missing.length === 0 && drawnCompact.length === 0 && hydratedFlat.length === 0) return;
 
   if (missing.length > 0) {
     const outcome = await requestRemesh(useViewerStore.getState, modelId, missing, 'shape');
@@ -118,8 +132,8 @@ export async function ensureExactSourceGeometry(modelId: string, productIds: rea
       throw new Error(`The exact geometry of ${missing.length} object(s) could not be prepared for appearance (${why}). Refresh the preview, or reload the model.`);
     }
   }
-  // Counted from the store as it is now: after a re-mesh it holds the exact meshes the viewport swaps in.
-  const swapping = new Set([...missing.map((id) => state.toGlobalId(modelId, id)), ...drawnCompact]);
+  // Counted from the store as it is now: after a re-mesh or hydration it holds the exact meshes the viewport swaps in.
+  const swapping = new Set([...missing.map((id) => state.toGlobalId(modelId, id)), ...drawnCompact, ...hydratedFlat]);
   const expected = new Map<number, number>();
   for (const mesh of useViewerStore.getState().models.get(modelId)?.geometryResult?.meshes ?? []) {
     if (swapping.has(mesh.expressId)) expected.set(mesh.expressId, (expected.get(mesh.expressId) ?? 0) + 1);

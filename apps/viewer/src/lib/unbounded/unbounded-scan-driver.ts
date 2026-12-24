@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '../../i18n/registry.js';
+import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { serializeBlocksToBuffer } from './entity-block-index.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
@@ -53,7 +55,11 @@ function exchange<T>(
     function abort() { fail(signal.reason); }
     if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
-    worker.onerror = event => fail(new Error(event.message || 'IFC scanner worker failed'));
+    worker.onerror = event => {
+      if (!isMissingWorkerScript(event)) { fail(new Error(event.message || 'IFC scanner worker failed')); return; }
+      void recoverMissingFile({ shownByCaller: true });
+      fail(new Error(translate('viewerShell.missingFile.message')));
+    };
     worker.onmessageerror = () => fail(new Error('Could not deserialize IFC scanner reply'));
     worker.onmessage = ({ data }: MessageEvent<ScanReply>) => {
       try {

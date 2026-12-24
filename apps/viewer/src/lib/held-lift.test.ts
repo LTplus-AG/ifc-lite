@@ -6,7 +6,7 @@ import { before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry } from '@ifc-lite/geometry/compact';
-import { atLoadedHeight, bringToLevel, copyLiftedPositions, heldLift, missingLift, noteHeldLift } from './held-lift.js';
+import { atLoadedHeight, atOneHeight, bringToLevel, copyLiftedPositions, heldLift, missingLift, noteHeldLift } from './held-lift.js';
 
 before(async () => { await loadCompactGeometry(); });
 
@@ -75,4 +75,48 @@ it('gives a private copy at the loaded height, for what is stored or shared', ()
   assert.equal(atLoadedHeight(m), m, 'no copy of a mesh that is not lifted');
   bringToLevel([m], at(2));
   assert.deepEqual([height(atLoadedHeight(m)), height(m)], [0, 2]);
+});
+
+/** How often `meshes` are read when `during` happens in the first attempt, and the height each is read at last. */
+async function readWhile(meshes: MeshData[], during: () => void): Promise<[number, number[]]> {
+  let attempts = 0;
+  const heights = await atOneHeight(meshes, async (atLoaded) => {
+    const first = height(atLoaded[0]);
+    if (attempts++ === 0) during();
+    await Promise.resolve();
+    return [first, ...atLoaded.slice(1).map(height)];
+  });
+  return [attempts, heights];
+}
+
+it('a move by hand, a turned model or a lift of another model does not start a read again', async () => {
+  const [a, b, lifted, other] = [mesh(1), mesh(2), mesh(3), mesh(4)];
+  bringToLevel([lifted], at(2, 3));
+  const [attempts] = await readWhile([a, b, lifted], () => {
+    a.positions[0] += 1; // the scene moves the array in place and records no lift
+    b.positions = copyLiftedPositions(b.positions); // as a turn or an undo does
+    lifted.positions = copyLiftedPositions(lifted.positions);
+    noteHeldLift(b.positions, 0);
+    bringToLevel([other], at(2, 4));
+  });
+  assert.equal(attempts, 1);
+});
+
+it('reads again when a mesh of its own was lifted, also when it is back or has another array by then', async () => {
+  const lift = (m: MeshData) => bringToLevel([m], at(2, m.expressId)), lower = (m: MeshData) => bringToLevel([m], new Map());
+  const cases: Array<(m: MeshData) => void> = [
+    lift,
+    (m) => { lift(m); lower(m); },
+    (m) => { m.positions = copyLiftedPositions(m.positions); lift(m); },
+    (m) => { const loaded = m.positions.slice(); lift(m); m.positions = loaded; },
+  ];
+  for (const change of cases) {
+    const m = mesh(2);
+    assert.deepEqual(await readWhile([mesh(1), m], () => change(m)), [2, [0, 0]]);
+  }
+});
+
+it('gives up when Exploded is switched on and off during every attempt', async () => {
+  const m = mesh();
+  await assert.rejects(atOneHeight([m], async () => { for (const y of [2, 0]) bringToLevel([m], at(y)); }), /every attempt/);
 });

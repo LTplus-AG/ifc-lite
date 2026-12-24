@@ -157,12 +157,7 @@ impl AlignmentAxis {
         self.curve.horizontal_length() * self.unit_scale
     }
     pub fn evaluate(&self, distance_m: f64) -> Result<AlignmentSample> {
-        if !distance_m.is_finite() || distance_m < 0.0 || distance_m > self.length_m() {
-            return Err(Error::geometry(
-                "Distance must be within the geometric horizontal length",
-            ));
-        }
-        let frame = self.curve.evaluate(distance_m / self.unit_scale);
+        let frame = self.curve.evaluate_checked(distance_m / self.unit_scale)?;
         let p = frame.origin * self.unit_scale;
         let t = frame.tangent;
         let m = &self.placement;

@@ -151,10 +151,10 @@ fn straight_y_frame(station: f64) -> AlignmentFrame {
     }
 }
 
-fn evaluate_alignment(alignment: Option<&AlignmentCurve>, station: f64) -> AlignmentFrame {
+fn evaluate_alignment(alignment: Option<&AlignmentCurve>, station: f64) -> Result<AlignmentFrame> {
     match alignment {
-        Some(a) => a.evaluate(station),
-        None => straight_y_frame(station),
+        Some(a) => a.evaluate_checked(station),
+        None => Ok(straight_y_frame(station)),
     }
 }
 
@@ -166,8 +166,8 @@ fn compute_frame(
     pos: &PositionAlongDirectrix,
     fixed_axis_vertical: bool,
 ) -> Result<AlignmentFrame> {
-    let station = pos.horizontal_station(arc_map);
-    let base = evaluate_alignment(alignment, station);
+    let station = pos.checked_horizontal_station(arc_map)?;
+    let base = evaluate_alignment(alignment, station)?;
 
     // Pick the axis pair used to embed the cross-section in 3D.
     let (mut right, mut up) = if fixed_axis_vertical {
@@ -267,23 +267,23 @@ fn subdivisions(
     alignment: Option<&AlignmentCurve>,
     arc_map: Option<&ArcLengthMap>,
     quality: TessellationQuality,
-) -> usize {
+) -> Result<usize> {
     let span = (b.distance_along - a.distance_along).abs();
     if span < 1e-9 {
-        return 1;
+        return Ok(1);
     }
     let Some(curve) = alignment else {
-        return 1; // Straight directrix: nothing to subdivide.
+        return Ok(1); // Straight directrix: nothing to subdivide.
     };
-    let s_a = a.horizontal_station(arc_map);
-    let s_b = b.horizontal_station(arc_map);
+    let s_a = a.checked_horizontal_station(arc_map)?;
+    let s_b = b.checked_horizontal_station(arc_map)?;
     const PROBES: usize = 16;
     let mut total_angle = 0.0;
     let mut prev_tan: Option<Vector3<f64>> = None;
     for i in 0..=PROBES {
         let t = i as f64 / PROBES as f64;
         let s = s_a + (s_b - s_a) * t;
-        let tan = curve.evaluate(s).tangent;
+        let tan = curve.evaluate_checked(s)?.tangent;
         if let Some(prev) = prev_tan {
             let cos_a = prev.dot(&tan).clamp(-1.0, 1.0);
             total_angle += cos_a.acos();
@@ -294,7 +294,7 @@ fn subdivisions(
     // (higher quality → finer steps → more subdivisions). Medium reproduces
     // the historical `n.max(1).min(MAX_SUBDIVISIONS)` exactly.
     let n_base = (total_angle / MAX_ANGLE_STEP_RAD).ceil() as usize;
-    scale_segments(n_base, 1, MAX_SUBDIVISIONS, quality)
+    Ok(scale_segments(n_base, 1, MAX_SUBDIVISIONS, quality))
 }
 
 fn lerp_position(

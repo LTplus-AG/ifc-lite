@@ -12,6 +12,9 @@ use crate::alignment::AlignmentCurve;
 pub(crate) struct ArcLengthMap {
     stations: Vec<f64>,
     lengths: Vec<f64>,
+    /// Exact authored 3D arc length when the underlying alignment was
+    /// chord-tessellated (`>= lengths.last()`), used to admit endpoint stations.
+    domain_length: f64,
     /// The intervals near a vertical station, in sample order (see [`Warp`]).
     warps: Vec<Warp>,
 }
@@ -101,7 +104,42 @@ impl ArcLengthMap {
                 lengths.push(lengths.last().copied().unwrap_or(0.0) + delta);
             }
         }
-        Self { stations, lengths, warps }
+        let eval_len = lengths.last().copied().unwrap_or(0.0);
+        let h_eval = alignment.horizontal_length();
+        let h_domain = alignment.domain_length();
+        let domain_length = if let Some(authored_3d) = alignment.authored_3d_length() {
+            authored_3d.max(eval_len)
+        } else if h_domain > h_eval {
+            let extra_pole = (speed(h_domain) >= 1e12).then_some(h_domain);
+            if let Some(warp) = extra_pole.and_then(|pole| Warp::near(0, h_eval, h_domain, pole)) {
+                let mut extra_stations = vec![h_eval];
+                let mut extra_lengths = vec![eval_len];
+                toward_vertical(alignment, &warp, &mut extra_stations, &mut extra_lengths);
+                extra_lengths.last().copied().unwrap_or(eval_len)
+            } else {
+                let span = h_domain - h_eval;
+                let middle = 0.5 * (h_eval + h_domain);
+                let epsilon = span * 1e-6;
+                let delta = span
+                    * (speed(h_eval + epsilon) + 4.0 * speed(middle) + speed(h_domain - epsilon))
+                    / 6.0;
+                eval_len + delta
+            }
+        } else {
+            eval_len
+        };
+        Self { stations, lengths, domain_length, warps }
+    }
+
+    pub(crate) fn total_length(&self) -> f64 {
+        self.lengths.last().copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn horizontal_station_checked(&self, distance: f64) -> crate::Result<f64> {
+        let eval_len = self.total_length();
+        let admitted =
+            crate::alignment::station::admit_station(distance, self.domain_length, eval_len)?;
+        Ok(self.horizontal_station(admitted))
     }
 
     pub(crate) fn horizontal_station(&self, distance: f64) -> f64 {

@@ -88,14 +88,58 @@ fn read_parent(parent: &DecodedEntity) -> Option<Parent> {
         IfcType::IfcLine => Some(Parent::Line),
         IfcType::IfcCircle => parent
             .real_at(slot::IfcCircle::RADIUS)
-            .filter(|r| *r > 1e-12)
+            .filter(|r| r.is_finite() && *r > 1e-12)
             .map(|radius| Parent::Circle { radius }),
         IfcType::IfcClothoid => parent
             .real_at(slot::IfcClothoid::CLOTHOID_CONSTANT)
-            .filter(|a| a.abs() > 1e-12)
+            .filter(|a| a.is_finite() && a.abs() > 1e-12)
             .map(|a| Parent::Clothoid { a }),
         _ => None,
     }
+}
+
+/// Exact authored length of a length-measured `IfcCurveSegment` when
+/// [`sample_curve_segment`] densely samples it (or it is a zero-length
+/// closing marker). Returns `None` for `IfcParameterValue` / unsupported
+/// typed measures, invalid/missing placements, or parents that fall back to
+/// sparse sampling so callers never inflate a curve's domain past its sampled
+/// geometry or turn lenient dangling-reference fallback into a hard error.
+pub(crate) fn authored_segment_length(
+    segment: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<f64> {
+    if segment.ifc_type != IfcType::IfcCurveSegment {
+        return None;
+    }
+    let len_attr = segment.attr(slot::IfcCurveSegment::SEGMENT_LENGTH)?;
+    if matches!(
+        len_attr.as_typed(),
+        Some((name, _))
+            if !(name.eq_ignore_ascii_case("IFCLENGTHMEASURE")
+                || name.eq_ignore_ascii_case("IFCNONNEGATIVELENGTHMEASURE"))
+    ) {
+        return None;
+    }
+    let len = len_attr.as_float().filter(|v| v.is_finite())?;
+    if len == 0.0 {
+        return Some(0.0);
+    }
+    if !segment
+        .real_at(slot::IfcCurveSegment::SEGMENT_START)
+        .unwrap_or(0.0)
+        .is_finite()
+    {
+        return None;
+    }
+    let placement = decoder
+        .decode_by_id(segment.ref_at(slot::IfcCurveSegment::PLACEMENT)?)
+        .ok()?;
+    SegmentPlacement::read(&placement)?.origin_and_heading(decoder)?;
+    let parent = decoder
+        .decode_by_id(segment.ref_at(slot::IfcCurveSegment::PARENT_CURVE)?)
+        .ok()?;
+    read_parent(&parent)?;
+    Some(len.abs())
 }
 
 /// World-space samples of an `IfcCurveSegment`, start and end included.

@@ -13,6 +13,10 @@ export interface RoomSymbolicSource {
   seededIds: ReadonlySet<number>;
   /** Portable STEP owner expressId → reconstructed room expressId. */
   ownerIds: ReadonlyMap<number, number>;
+  /** The same for records without a GlobalId that the room holds as the file does (#14903). */
+  sharedRecords?: ReadonlyMap<number, number>;
+  /** The elements that refer to another placement record in the room than in the file, by their id in the file (#14903). */
+  otherPlacements?: ReadonlySet<number>;
   /** Current room placements, keyed in portable STEP id space. */
   placements: ReadonlyMap<number, LocalPlacement>;
   /** Mesh-bake placements used as the origin for room move/rotation deltas. */

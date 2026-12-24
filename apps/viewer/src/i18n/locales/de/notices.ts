@@ -45,6 +45,7 @@ export const noticesDe = {
   'notices.edit.planeSection': 'Arbeitsebenen auf einem Schnitt sind noch nicht möglich.',
   'notices.edit.reopenForGeometry': 'Diese IFC-Datei bei eingeschaltetem Bearbeitungsmodus erneut öffnen, um bearbeitbare Geometrie zu laden.',
   'notices.edit.hostedSchema': 'Öffnungen, Türen und Fenster sind nur in Modellen mit IFC2X3, IFC4 und IFC4X3 möglich',
+  'notices.edit.sharedWithoutRecords': 'Diesem geteilten Modell fehlen die Datensätze seiner Datei, die ein neues Element auf diesem Geschoss braucht. Es muss von seinem Besitzer neu geteilt werden.',
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Drehung um Z nicht möglich: Die RefDirection der Platzierung ist senkrecht, daher würde die Drehung nichts ändern',

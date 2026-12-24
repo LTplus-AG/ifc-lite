@@ -10,23 +10,25 @@ import {
   type SchemaRegistry,
   type SchemaVersionWithRegistry,
 } from '@ifc-lite/parser';
+import { recordSchemaOf } from '@ifc-lite/data';
 
 /** One answer per schema and class: undoing or publishing an element asks for each of its records (#14700), and
  * finding a class goes through the whole schema. */
 function perClass<T>(find: (store: IfcDataStore, type: string) => T): (store: IfcDataStore, type: string) => T {
   const found = new Map<string, T>();
   return (store, type) => {
-    const key = `${store.schemaVersion}:${type}`;
+    const key = `${recordSchemaOf(store)}:${type}`;
     let answer = found.get(key);
     if (answer === undefined) found.set(key, answer = find(store, type));
     return answer;
   };
 }
 
-/** Resolve positional attributes against the model's actual IFC schema. */
+/** Resolve positional attributes against the schema of the model's file, also where it was rebuilt from a room. */
 export const attributeNamesForStore = perClass((store, type): readonly string[] => {
-  if (store.schemaVersion === 'IFC5') return getAttributeNamesAcrossSchemas(type);
-  const registry = getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry);
+  const schema = recordSchemaOf(store);
+  if (schema === 'IFC5') return getAttributeNamesAcrossSchemas(type);
+  const registry = getSchemaRegistryForVersion(schema as SchemaVersionWithRegistry);
   const upper = type.toUpperCase();
   const entity = Object.values(registry.entities).find(candidate => candidate.name.toUpperCase() === upper);
   return entity?.allAttributes?.map(attribute => attribute.name) ?? getAttributeNamesAcrossSchemas(type);
@@ -61,10 +63,10 @@ function referenceSlots(registry: SchemaRegistry, type: string, names: readonly 
  * bundled schema, so its reference metadata must come from the same schemas —
  * never an all-false row that would serialize `#123` as plain data. */
 export const referenceAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {
-  const names = attributeNamesForStore(store, type);
-  const own = store.schemaVersion === 'IFC5'
+  const names = attributeNamesForStore(store, type), schema = recordSchemaOf(store);
+  const own = schema === 'IFC5'
     ? null
-    : referenceSlots(getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry), type, names);
+    : referenceSlots(getSchemaRegistryForVersion(schema as SchemaVersionWithRegistry), type, names);
   if (own) return own;
   const perRegistry = REGISTRY_VERSIONS
     .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names))

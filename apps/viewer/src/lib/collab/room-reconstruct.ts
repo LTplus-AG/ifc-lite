@@ -197,7 +197,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     // slot-qualified. Without this, recipient edits don't sync.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath, slot.schemaVersion);
       for (const diagnostic of diagnostics) deps.notify(`Room attribute ${diagnostic}`);
     }
     applyRoomSpatialContext(payload, slot, deps.notify);

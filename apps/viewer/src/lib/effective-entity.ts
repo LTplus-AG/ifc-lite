@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 
@@ -12,7 +13,7 @@ export interface EffectiveEntity {
 
 /** One entity as the current session holds it: deleted reads as null, edits applied. */
 export function readEffectiveEntity(
-  source: Pick<IfcDataStore, 'getEntity'> & Partial<Pick<IfcDataStore, 'schemaVersion'>>,
+  source: Pick<IfcDataStore, 'getEntity'> & Partial<Pick<IfcDataStore, 'schemaVersion' | 'sharedFile'>>,
   entityId: number,
   view?: MutablePropertyView | null,
 ): EffectiveEntity | null {
@@ -34,7 +35,7 @@ export function readEffectiveEntity(
       named: named.map(({ name, value }) => [name, value] as const),
       positional: positional ?? [],
     },
-    source.schemaVersion,
+    recordSchemaOf(source),
   );
   return { type: resolved.type, attributes: resolved.attributes };
 }

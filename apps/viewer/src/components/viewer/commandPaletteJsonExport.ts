@@ -24,7 +24,7 @@
  * edits.
  */
 
-import { exactTypeName } from '@ifc-lite/data';
+import { exactTypeName, recordSchemaOf } from '@ifc-lite/data';
 import { normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 
@@ -62,7 +62,7 @@ export function buildCommandPaletteJsonEntities(
         retype: view.getEntityTypeMutation(id)?.newType,
         named: view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
         positional: view.getPositionalMutationsForEntity(id) ?? [],
-      }, d.schemaVersion);
+      }, recordSchemaOf(d));
       const field = (name: string) => stepText(record.attributes[record.names.indexOf(name)]);
       out.push({ expressId: id, globalId: field('GlobalId'), name: field('Name'), type: record.type, properties });
       continue;

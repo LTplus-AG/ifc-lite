@@ -308,6 +308,8 @@ export function readEntity(
   if (ref && ref.byteLength > 0 && ref.byteOffset >= 0) {
     entity = extractor.extractEntity(ref);
   }
+  // A model rebuilt from a shared room has no STEP bytes, only the records everyone there was given (#14903).
+  entity ??= store.sharedFile?.records.get(expressId) ?? null;
   // Overlay-only entity: fall back to the overlay reader.
   if (!entity && overlay) {
     if (overlay.readNewEntity) entity = overlay.readNewEntity(expressId);

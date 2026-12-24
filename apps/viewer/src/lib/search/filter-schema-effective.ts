@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import { IFC_ENTITY_NAMES, recordSchemaOf } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 
@@ -59,7 +59,7 @@ export function effectiveStoreyOption(
     retype,
     named: named.map(({ name, value }) => [name, value] as const),
     positional: positional ?? [],
-  }, store.schemaVersion);
+  }, recordSchemaOf(store));
   const name = record.attributes[2];
   if (typeof name !== 'string' || !name.trim()) return null;
   // IfcBuildingStorey.Elevation is slot 9 in IFC2X3 and IFC4.

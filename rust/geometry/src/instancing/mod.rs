@@ -166,7 +166,7 @@ mod wire_decode;
 mod tests;
 
 pub use collate::{
-    bake_source_at_world, collate_instances, compose_instance_world_row_major,
+    bake_mesh_from_twin, bake_source_at_world, collate_instances, compose_instance_world_row_major,
     instance_rel_row_major_f32, recomposes, verify_recomposition, Collated, InstanceMeshRef,
     InstanceOccurrence, InstanceTemplate,
 };

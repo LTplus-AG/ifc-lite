@@ -272,6 +272,7 @@
     "WorstHost": "struct { bbox: Option<HostBbox>; csg_failures: u64; first_failure_label: Option<String>; ifc_type: String; openings: u64; product_id: u32; triangle_count: Option<u64> }",
     "aggregate_diagnostics": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "append_own_order_mark": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "bake_mesh_from_twin": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "bake_source_at_world": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "binary_textures_refused": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "boolean_2d": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

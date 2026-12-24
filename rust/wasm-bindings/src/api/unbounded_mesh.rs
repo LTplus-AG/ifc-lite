@@ -321,7 +321,8 @@ fn pack_tile_instances(
         .map(|p| u64::from(p[0]) | (u64::from(p[1]) << 32))
         .collect();
     let (mut new_protos, mut group_bounds, mut inst_groups) = (Vec::new(), Vec::new(), Vec::new());
-    let mut rep_to_group: FxHashMap<u32, u32> = FxHashMap::default();
+    // A mirrored copy needs a prototype with reversed triangles (#14582).
+    let mut rep_to_group: FxHashMap<(u32, bool), u32> = FxHashMap::default();
     let mut instance_count: u32 = 0;
 
     let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -329,10 +330,14 @@ fn pack_tile_instances(
         let rep_id = occ.rep_identity as u32;
         let Some(src_mesh) = guard.get(&rep_id) else { continue; };
         if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() { continue; }
-        let grp_idx = match rep_to_group.get(&rep_id) {
+        let world = ifc_lite_geometry::Matrix4::from_row_slice(&occ.world_transform);
+        let side = (rep_id, ifc_lite_geometry::is_mirroring(&world));
+        let grp_idx = match rep_to_group.get(&side) {
             Some(&idx) => idx as usize,
             None => {
-                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices);
+                let mut indices = src_mesh.indices.clone();
+                ifc_lite_geometry::rewind_if_mirrored(&mut indices, &world);
+                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &indices);
                 let hash64 = u64::from(packed.content_hash_lo) | (u64::from(packed.content_hash_hi) << 32);
                 let idx = inst_groups.len();
                 group_bounds.push((packed.local_min, packed.local_max));
@@ -340,7 +345,7 @@ fn pack_tile_instances(
                     rep_map_id: rep_id, content_hash_lo: packed.content_hash_lo,
                     content_hash_hi: packed.content_hash_hi, instances: Vec::new(),
                 });
-                rep_to_group.insert(rep_id, idx as u32);
+                rep_to_group.insert(side, idx as u32);
                 if seen_hashes.insert(hash64) { new_protos.push(packed); }
                 idx
             }
@@ -357,3 +362,7 @@ fn pack_tile_instances(
 #[cfg(test)]
 #[path = "unbounded_mesh_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unbounded_mirrored_tests.rs"]
+mod mirrored_tests;

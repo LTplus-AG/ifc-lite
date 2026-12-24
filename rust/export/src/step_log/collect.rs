@@ -22,6 +22,7 @@ use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
+use super::set_text::source_set_text;
 use super::values::Unwritable;
 
 /// What the generation phase consumes.
@@ -162,6 +163,8 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         refuse_unwritable_members(pass, entity, &regenerated, unwritable)?;
         let mut reuse = ReuseByName::default();
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
+            // An unwritable member edit is refused above, where the set still needs it, so its text is only left out here.
+            reuse.note_text(name, source_set_text(pass, *set, false).unwrap_or_default());
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }
         if !relevant.is_empty() {
@@ -191,6 +194,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 detachments.detach(rel, set, entity);
                 if replaced && keeps_global_ids {
                     let _ = replaces.note(&name, set, Some(rel));
+                    replaces.note_text(&name, source_set_text(pass, set, true)?);
                 }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);
             }

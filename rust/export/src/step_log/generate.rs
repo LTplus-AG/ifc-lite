@@ -47,13 +47,13 @@ fn defines_by_properties(rel: u32, guid: &str, owner: &str, host: u32, set: u32)
 }
 
 #[inline(never)]
-fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity: bool) -> Line {
-    let (class, separator) = if quantity {
-        ("IFCELEMENTQUANTITY", "$,$,")
+fn set_record(id: u32, guid: &str, owner: &str, name: &str, text: Option<&str>, refs: &str, quantity: bool) -> Line {
+    let (class, unset) = if quantity {
+        ("IFCELEMENTQUANTITY", "$,$")
     } else {
-        ("IFCPROPERTYSET", "$,")
+        ("IFCPROPERTYSET", "$")
     };
-    (id, format!("#{id}={class}('{guid}',{owner},{},{separator}({refs}));", quoted(name)))
+    (id, format!("#{id}={class}('{guid}',{owner},{},{},({refs}));", quoted(name), text.unwrap_or(unset)))
 }
 
 /// The generated property-set lines, and the ids of the sets written for a
@@ -223,7 +223,7 @@ fn pset_lines(
         let set_id = pass.allocate()?;
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
+        lines.push(set_record(set_id, &guid, &owner, &pset.name, reuse.text(&pset.name), &refs, false));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -275,7 +275,7 @@ fn qset_lines(
         let source = replaces.get(&qset.name);
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
+        lines.push(set_record(set_id, &guid, &owner, &qset.name, replaces.text(&qset.name), &refs, true));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));

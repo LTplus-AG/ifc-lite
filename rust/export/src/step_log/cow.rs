@@ -63,6 +63,8 @@ pub(crate) struct SourceSets<M> {
     // the per-name state so there is only one index for a set and its members.
     by_name: HashMap<String, usize>,
     records: Vec<Option<SourceSet<M>>>,
+    /// Regenerated name -> what its source sets say about themselves (`set_text`).
+    pub(super) texts: HashMap<String, Option<String>>,
 }
 
 pub(crate) struct SourceSet<M> {

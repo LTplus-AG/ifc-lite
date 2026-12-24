@@ -123,7 +123,7 @@ Corrections to the design note's inventory table:
 Readers the note missed that run during plain viewing:
 
 - `PropertiesPanel.tsx`: on every selection, scans all meshes and folds the selected entity's positions into a centre. Empty arrays give Infinity or NaN, with no guard.
-- `useMouseControls.ts` (orbit press with a selection and no hit), `GizmoOverlay.tsx` (selection with editing allowed), keyboard and space-mouse framing: these fall back to null or to scene boxes.
+- `useMouseControls.ts` (orbit press with a selection and no hit), keyboard and space-mouse framing: these fall back to null or to scene boxes.
 - `useGeometryStreaming.ts`: a `geometryContentVersion` bump re-uploads the whole scene from the CPU arrays. Bumps come from federation realign, RTC rebase, model rotation, collab apply and federation adds. With empty arrays the model disappears.
 - `robustFitBoundsAccumulator.ts`: reads the positions of every streamed mesh, and rescans everything when the list object changes.
 

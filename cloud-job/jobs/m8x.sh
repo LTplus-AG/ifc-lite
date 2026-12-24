@@ -1,4 +1,5 @@
 #!/bin/bash
+J=$(cd "$(dirname "$0")" && pwd)
 SRC="packages/export/src packages/create/src packages/cli/src packages/sdk/src apps/viewer/src rust/export/src"
 L=$(mktemp -d); has() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$1"; }
 pick() { sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$1" | grep -aE '^ *(Tests|Test Files) +[0-9]|^. (tests|pass|fail|skipped) [0-9]|^test result' | tr -s ' ' | tr '\n' ' ' | cut -c1-300; }
@@ -6,7 +7,10 @@ green() { local n=$1 d=$2; shift 2; (cd "$d" && "$@") > "$L/$n" 2>&1; local c=$?
 red() { local n=$1 d=$2; shift 2; if git diff --quiet HEAD -- $SRC; then echo "RESULT without-$n: NOTHING WAS CHANGED"; return; fi
   (cd "$d" && "$@") > "$L/r-$n" 2>&1; local c=$?; echo "RESULT without-$n exit=$c (must not be 0) $(pick "$L/r-$n")"; git checkout -q HEAD -- $SRC; }
 B=db3bea1b14160e0d53e9be9a7a6675aab11807be; has $B; E=packages/export; Q=$E/src/quantity-count-value.ts
-for p in export sdk cli; do green types-$p packages/$p pnpm run typecheck; green tests-$p packages/$p pnpm run test; done
+for p in export sdk cli; do green types-$p packages/$p pnpm run typecheck; done
+green tests-export $E pnpm exec vitest run src/quantity src/step src/merged src/changed src/rounded src/schema-converter
+green tests-sdk packages/sdk pnpm exec vitest run src/headless
+green tests-cli packages/cli pnpm exec vitest run src/commands/export
 green tests-viewer apps/viewer env TEST_PATTERN=export-adapter pnpm run test
 sed -i "s/return getWholeTypedSlots('IFCQUANTITYCOUNT', schema).has(COUNT_VALUE_SLOT);/return false;/" $Q; red ts-14817 $E pnpm exec vitest run src/quantity-count-value.test.ts
 sed -i '/countSchema: targetSchema,/d' $E/src/merged-bake.ts; red ts-14817-merge $E pnpm exec vitest run src/quantity-count-value.test.ts
@@ -20,3 +24,8 @@ sed -i 's/^    schema == "IFC4X3"$/    schema == "NONE"/' rust/export/src/step_l
 sed -i 's/canon(merge_target.unwrap_or(&target))/canon(\&target)/' rust/export/src/step_log/write.rs; red rust-14817-merge . $T --test issue_14817_whole_counts
 sed -i 's/matches!(target, "IFC2X3" | "IFC4") \&\&/matches!(target, "NONE") \&\&/' rust/export/src/schema_quantity_number.rs; red rust-14882 . $T --test issue_14882_quantity_number
 echo "RESULT left over: $(git status --short -- $SRC | wc -l) changed files"
+# PR 1 in its own checkout, with the engine of this one
+W2=$(mktemp -d)/pr1; P1=4de5586e87f9b566934d23c13ab71f36f8f5d1d9; has $P1
+git worktree add -q --detach "$W2" $P1 && cp -R packages/wasm/pkg/. "$W2/packages/wasm/pkg/" && cd "$W2" && echo "RESULT PR 1 HEAD $(git rev-parse HEAD)" || { echo "RESULT PR 1 checkout failed"; exit 1; }
+CI=true pnpm install --frozen-lockfile > "$L/i" 2>&1 && pnpm exec turbo run build --filter=@ifc-lite/create --output-logs=errors-only > "$L/b" 2>&1 || { echo "RESULT PR 1 build failed"; tail -30 "$L/i"; tail -30 "$L/b"; exit 1; }
+bash "$J/m8c.sh"

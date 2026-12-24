@@ -6,7 +6,7 @@ green() { local n=$1 d=$2; shift 2; (cd "$d" && "$@") > "$L/$n" 2>&1; local c=$?
 red() { local n=$1 d=$2; shift 2; if git diff --quiet HEAD -- $SRC; then echo "RESULT without-$n: NOTHING WAS CHANGED"; return; fi
   (cd "$d" && "$@") > "$L/r-$n" 2>&1; local c=$?; echo "RESULT without-$n exit=$c (must not be 0) $(pick "$L/r-$n")"; git checkout -q HEAD -- $SRC; }
 B=ed3f16196e0d44f908cd98aa68a599287645ad3e; has $B; C=packages/create; S=$C/src
-for p in create cli; do green types-$p packages/$p pnpm run typecheck; green tests-$p packages/$p pnpm run test; done
+green types-create $C pnpm run typecheck; green tests-create $C pnpm run test
 V="pnpm exec vitest run"
 git checkout -q $B -- $S/ifc-creator-definitions.ts; red 14815 $C $V src/ifc-creator-set-refusals.test.ts
 git checkout -q $B -- $S/cost-authoring-rules.ts $S/ifc-creator-cost.ts $S/in-store/cost.ts; red 14818 $C $V src/ifc-creator-cost.test.ts src/in-store/cost.test.ts

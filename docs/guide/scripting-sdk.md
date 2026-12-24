@@ -394,7 +394,7 @@ An export can leave out or change a value that the target schema cannot hold. Pa
 ```ts
 bim.export.ifc(undefined, {
   schema: 'IFC4',
-  onWarnings: (warnings) => report.push(...warnings),
+  onWarnings: (warnings) => console.log(warnings.join('\n')),
 });
 ```
 

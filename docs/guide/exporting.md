@@ -733,6 +733,9 @@ record and the attribute instead. Text is compared by the number it states: `"5.
 written as `5` is no change, `"1.00000000000000001"` written as `1` is one:
 
 ```typescript
+import { StepExporter } from '@ifc-lite/export';
+
+const edited = new StepExporter(dataStore, mutationView).export({ schema: 'IFC4' });
 for (const { entityId, message } of edited.stats.changedValues ?? []) console.warn(entityId, message);
 // 10 Property 'Layers' in 'Pset_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 2.5 was written as 3, because this property holds whole numbers only.
 ```

@@ -54,6 +54,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   // Positions of `inserted`, on the same scale as those of the base.
   const draftOrder = () => baseEntities ? new EntityOrder(baseEntities.creationOrderEnd()) : undefined;
   let order = draftOrder();
+  let retyped = false; // A present record got another class, so a class can list it out of order.
   const positionOf = (id: number): number => inserted.has(id as K) ? order!.positionOf(id)
     : removed.has(id as K) ? Infinity : baseEntities!.positionOf(id);
   let size = base.size;
@@ -130,6 +131,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'has') return has;
     if (name === 'set') return (key: K, next: V, position?: number) => {
       if (!has(key)) { size++; keyOrder?.append(key); inserted.add(key); order?.add(key as number, position); }
+      else if (localEntities && (peek(key) as NewEntity).type.toUpperCase() !== (next as NewEntity).type.toUpperCase()) retyped = true;
       reads.set(key, next); localEntities?.set(key as number, next as NewEntity); return value;
     };
     if (name === 'delete') return (key: K) => {
@@ -168,7 +170,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
         const local = kind === 'ofType' ? localEntities!.ofType(String(query)) : localEntities!.referencing(Number(query));
         for (const entity of local) if (!seen.has(entity.expressId) && has(entity.expressId as K)) yield entity;
       };
-      yield* order?.displaced ? [...matches()].sort((a, b) => positionOf(a.expressId) - positionOf(b.expressId)) : matches();
+      yield* order?.displaced || (retyped && kind === 'ofType') ? [...matches()].sort((a, b) => positionOf(a.expressId) - positionOf(b.expressId)) : matches();
     };
     return Reflect.get(_target, name, _target);
   } }) as T;

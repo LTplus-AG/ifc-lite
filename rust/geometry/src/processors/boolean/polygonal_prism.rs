@@ -16,12 +16,22 @@ impl BooleanClippingProcessor {
         base: &Mesh,
         cutter: &Mesh,
     ) -> Option<Mesh> {
+        Self::subtract_or_empty(clipper, base, cutter).filter(|m| !m.is_empty())
+    }
+
+    /// [`Self::subtract_checked`], but a cut that leaves nothing of `base` is
+    /// an empty mesh, so the caller can tell it from a cut that failed.
+    pub(super) fn subtract_or_empty(
+        clipper: &ClippingProcessor,
+        base: &Mesh,
+        cutter: &Mesh,
+    ) -> Option<Mesh> {
         let m = match clipper.subtract_operand(base, cutter) {
             GroupCut::Rejected(GroupReject::GateRejected) => return None,
             outcome => outcome.into_mesh(),
         };
         let checked = m.as_ref().unwrap_or(base);
-        (!checked.is_empty() && !ClippingProcessor::difference_result_looks_degenerate(base, checked))
+        (!ClippingProcessor::difference_result_looks_degenerate(base, checked))
             .then(|| m.unwrap_or_else(|| base.clone()))
     }
 }
@@ -49,3 +59,36 @@ pub(crate) fn host_stays_on_kept_side(
             v.dot(&removed) <= eps
         })
 }
+
+/// True when no triangle of the host reaches above the plane on the kept side
+/// by more than f32 rounding can explain, so the half-space covers all of it.
+/// The slack is half the gap to the neighbouring f32 towards the plane, per
+/// coordinate. That gap halves below a power of two, so the direction counts.
+/// [`host_stays_on_kept_side`] is wider: at a 4 m wall it would pass a layer of
+/// 5 micrometres, which is real and has to stay.
+pub(crate) fn half_space_covers_host(
+    mesh: &Mesh,
+    plane_point: Point3<f64>,
+    plane_normal: Vector3<f64>,
+    agreement: bool,
+) -> bool {
+    let Some(normal) = plane_normal.try_normalize(1e-12) else { return false };
+    let kept = if agreement { normal } else { -normal };
+    mesh.indices.iter().all(|&i| {
+        let at = i as usize * 3;
+        let Some(p) = mesh.positions.get(at..at + 3) else { return false };
+        let (mut height, mut slack) = (0.0, 0.0);
+        for axis in 0..3 {
+            let (c, n) = (f64::from(p[axis]), kept[axis]);
+            let neighbour = if n > 0.0 { p[axis].next_down() } else { p[axis].next_up() };
+            height += (c - plane_point[axis]) * n;
+            // The second term is the rounding of this sum itself.
+            slack += (0.5 * (c - f64::from(neighbour)).abs() + 4.0 * f64::EPSILON * c.abs()) * n.abs();
+        }
+        height <= slack
+    })
+}
+
+#[cfg(test)]
+#[path = "half_space_covers_host_tests.rs"]
+mod tests;

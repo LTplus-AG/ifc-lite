@@ -26,6 +26,9 @@ use ifc_lite_core::{
     Token,
 };
 
+#[path = "scan_reference.rs"]
+pub mod scan_reference;
+
 /// Every property over `data`, as given and wrapped into the record shapes the
 /// fast readers serve. This is the whole oracle: the fuzz target body and the
 /// replay test both call it.
@@ -95,9 +98,26 @@ pub fn decode_string(data: &[u8]) {
     let _ = decode_step_binary(data);
 }
 
-/// The scanner and the index builder: total, and every span lies inside the
+/// What `scanner` still reports, in the reference scan's shape.
+pub fn engine_scan(mut scanner: EntityScanner<'_>) -> scan_reference::Scan {
+    let mut records = Vec::new();
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        records.push((id, keyword.to_string(), start, end));
+    }
+    scan_reference::Scan {
+        records,
+        oversized: scanner.skipped_oversized_id_starts().to_vec(),
+        malformed: scanner.malformed_record_starts().to_vec(),
+    }
+}
+
+/// The scanner and the index builder: total, the same records, order and
+/// refusals as the byte-by-byte reference, and every span lies inside the
 /// input and starts at its `#`.
 pub fn scan(data: &[u8]) {
+    let whole = EntityScanner::new(data);
+    let from = whole.position();
+    assert_eq!(engine_scan(whole), scan_reference::scan(data, from), "{:?}", lossy(data));
     let mut scanner = EntityScanner::new(data);
     let mut decoder = EntityDecoder::new(data);
     while let Some((id, _keyword, start, end)) = scanner.next_entity() {

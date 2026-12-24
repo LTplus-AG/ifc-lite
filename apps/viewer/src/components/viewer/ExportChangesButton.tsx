@@ -30,7 +30,7 @@ import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { collectChangedModels, exportableChangeCount, totalChangeCount, buildChangedArtifacts, type ChangedModelsResult } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
-import { toastExportWarnings } from './export-step-result';
+import { reportChangesExport } from './ExportChangesWarnings';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -272,22 +272,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const leftOut = leftOutNote(files, skipped);
-      const exported = files.length === 1
-        ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
-        : t('notices.export.models', { models: files.length, count: exportedChanges });
-      if (skipped.length > 0) {
-        // The note rides along: a skipped model must not hide it (#5201).
-        toast.info(
-          t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipReason(skipped),
-          }) + leftOut,
-        );
-      } else {
-        // Not a plain success when part of the edits could not be written (#5201).
-        toast[leftOut ? 'info' : 'success'](exported + leftOut);
-      }
-      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
+      reportChangesExport(files, skipped, exportedChanges, t);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);

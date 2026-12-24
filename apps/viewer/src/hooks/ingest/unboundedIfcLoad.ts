@@ -99,7 +99,12 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     // A remount restores orthoSize only in orthographic mode; in perspective it has no effect on the view.
     return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
   };
-  const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
+  /** The stores this session has published: a rebuilt index gets a new one. Another model can take over the ID. */
+  const stores = new WeakSet<object>();
+  const owns = () => {
+    const model = useViewerStore.getState().models.get(modelId);
+    return model?.isUnboundedStreaming === true && (!published || (model.ifcDataStore !== null && stores.has(model.ifcDataStore)));
+  };
   const session = new UnboundedSessionCoordinator(
     file,
     renderer,
@@ -154,6 +159,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         const geometryResult: GeometryResult = {
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
+        stores.add(dataStore);
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
         state.updateCoordinateInfo(coordinateInfo);

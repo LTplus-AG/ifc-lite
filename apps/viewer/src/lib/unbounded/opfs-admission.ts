@@ -11,9 +11,16 @@ import {
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { folderOf, UNBOUNDED_OPFS_ROOT_DIR } from './opfs-storage-host.js';
 
-export async function checkStorageAndMakeRoom(
-  opfs: Pick<OpfsStorageClient, 'probeSyncAccessHandle' | 'makeRoom'>, key: string, fileBytes: number,
-): Promise<UnboundedStorageCheckResult> {
+type CheckedClient = Pick<OpfsStorageClient, 'probeSyncAccessHandle' | 'makeRoom' | 'missingScript'>;
+
+export async function checkStorageAndMakeRoom(opfs: CheckedClient, key: string, fileBytes: number): Promise<UnboundedStorageCheckResult> {
+  const result = await checkAndMakeRoom(opfs, key, fileBytes);
+  // The check can end before it asks the worker. Then nobody else tells that a file of the viewer is missing (#14928).
+  if (!result.supported && opfs.missingScript) throw opfs.missingScript;
+  return result;
+}
+
+async function checkAndMakeRoom(opfs: CheckedClient, key: string, fileBytes: number): Promise<UnboundedStorageCheckResult> {
   const required = estimateRequiredOpfsBytes(fileBytes);
   const env = browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported);
   const first = await checkUnboundedStorageSupport(fileBytes, env);

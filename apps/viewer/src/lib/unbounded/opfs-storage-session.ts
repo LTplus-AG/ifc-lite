@@ -123,11 +123,11 @@ export class OpfsStorageController {
     replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 
-  async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
+  async checkWarm(msg: { key: string; fileSize: number; lastModified: number; folder?: string }): Promise<WarmCheckResult> {
     this.close();
     let dir: OpfsDirLike;
     try {
-      dir = await this.host.getKeyDir(msg.key, false);
+      dir = await this.host.getKeyDir(msg.key, false, msg.folder);
     } catch {
       // swallow-ok: cold cache miss when directory does not exist yet
       return { hit: false };
@@ -196,9 +196,8 @@ export class OpfsStorageController {
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ quotaBytes: number; usageBytes: number }> {
+  async beginCold(msg: { key: string }): Promise<void> {
     this.close();
-    const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
     // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
     await dir.removeEntry('manifest.json');
@@ -210,7 +209,6 @@ export class OpfsStorageController {
       dir.removeEntry('spatial_tree.bin'),
     ]);
     this.session = await this.openTables(msg.key, dir, true);
-    return est;
   }
 
   appendScan(msg: AppendScanPayload): void {

@@ -44,11 +44,13 @@ export interface OpfsStorageHost {
   markUsed(key: string): Promise<void>;
   /**
    * From the first call on, no tab removes this folder until the worker ends. While another tab is removing it, this is
-   * an empty folder of its own instead, so the file is read from its source.
+   * an empty folder of its own instead, so the file is read from its source. `folder` is the one that an earlier worker
+   * of this tab used.
    */
-  getKeyDir(key: string, create: boolean): Promise<OpfsDirLike>;
+  getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike>;
+  /** The name of the folder that this worker uses for `key`. */
+  folderFor(key: string): string;
   probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }>;
-  estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }>;
 }
 
 export interface PairFenceMeta {
@@ -216,8 +218,12 @@ const DAY_MS = 86_400_000;
 async function removeOldProbeFiles(root: FileSystemDirectoryHandle): Promise<void> {
   for await (const [name, entry] of root.entries()) {
     if (entry.kind !== 'file' || !PROBE_FILE.test(name)) continue;
-    const { lastModified } = await (entry as FileSystemFileHandle).getFile();
-    if (Date.now() - lastModified > DAY_MS) await root.removeEntry(name);
+    try {
+      const { lastModified } = await (entry as FileSystemFileHandle).getFile();
+      if (Date.now() - lastModified > DAY_MS) await root.removeEntry(name);
+    } catch (error) {
+      if (!isOpfsNotFoundError(error)) throw error; // Another tab has removed it.
+    }
   }
 }
 
@@ -235,8 +241,9 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
     makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
     trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
     async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
-    async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
-      let name = nameOf(key);
+    folderFor: nameOf,
+    async getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike> {
+      let name = names.get(key) ?? folder ?? folderOf(key);
       alive();
       if (!names.has(key)) {
         if (!(await holdFolder(env.locks, name))) {
@@ -269,7 +276,8 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
         const h = reportSteps(await fh.createSyncAccessHandle(), step);
         try {
           h.truncate(0);
-          h.write(new Uint8Array([1]), { at: 0 });
+          const written = h.write(new Uint8Array([1]), { at: 0 });
+          if (written !== 1) throw shortWrite('OPFS short write in the storage test', written, 1);
           h.flush();
         } finally {
           h.close();
@@ -285,15 +293,6 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
         alive();
         // Nothing waits for this: a load must not fail or stop over old files.
         if (root) void removeOldProbeFiles(root).catch(error => console.debug('[opfs-storage] old test files stay:', error));
-      }
-    },
-    async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
-      try {
-        const est = await env.storage.estimate();
-        return { quotaBytes: est.quota ?? 0, usageBytes: est.usage ?? 0 };
-      } catch {
-        // swallow-ok: navigator.storage.estimate optional
-        return { quotaBytes: 0, usageBytes: 0 };
       }
     },
   };

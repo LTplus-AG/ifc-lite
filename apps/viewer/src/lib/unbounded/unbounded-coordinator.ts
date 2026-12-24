@@ -358,7 +358,7 @@ export class UnboundedSessionCoordinator {
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));
-    opfs.onFailure = error => this.track(Promise.reject(error), cb);
+    opfs.onFailure = store.onStorageLost = error => this.track(Promise.reject(error), cb);
     store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     const indexState: BoundIndexState<SessionCallbacks> = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb };
     this.boundIndex = indexState;

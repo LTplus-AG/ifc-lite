@@ -255,7 +255,10 @@ export const makeRoomAfterScan = (env: StorageEnv, rootDir: string, own: string,
     await alone(env, late, () => carryOut(env, base, { missing: now => now - goal, choose: idle => idle }, late));
   });
 
-/** Keep all folders together below `STORED_FOLDERS_TARGET_BYTES`, as far as the ones in use allow. No load waits for this. */
+/**
+ * Bring all folders together below `STORED_FOLDERS_TARGET_BYTES`. When the idle folders other than `own` are too small
+ * for that, none is removed: the total then stays above the target. No load waits for this.
+ */
 export async function trimFolders(env: StorageEnv, rootDir: string, own: string): Promise<void> {
   await env.locks?.request(CLEANUP_LOCK, async () => {
     const base = await openBase(env, rootDir);

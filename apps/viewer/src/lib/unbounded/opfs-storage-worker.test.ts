@@ -338,6 +338,29 @@ describe('storage worker while tiles load (#14653)', () => {
       assert.deepEqual([...opfs.files.keys()].sort(), ['_ifc_lite_sync_probe.other-tab.tmp', 'somebody-elses.tmp']);
     });
 
+    it('goes on removing old test files when another tab was faster with one of them (#14797)', async () => {
+      for (const gone of ['getFile', 'removeEntry']) {
+        const opfs = new MemoryOpfs(), first = '_ifc_lite_sync_probe.1.tmp', second = '_ifc_lite_sync_probe.2.tmp';
+        for (const name of [first, second]) { opfs.files.set(name, Uint8Array.of(1)); opfs.changedAt.set(name, 0); }
+        const folder = opfs.folder({}), remove = folder.removeEntry;
+        if (gone === 'getFile') opfs.onRead = name => { if (name === first) opfs.files.delete(name); };
+        else folder.removeEntry = async name => { if (name === first) opfs.files.delete(name); await remove(name); };
+        serve(async () => folder);
+        await createBrowserOpfsHost().probeSyncAccessHandle();
+        await settled();
+        assert.deepEqual([...opfs.files.keys()], [], gone);
+      }
+    });
+
+    it('fails the first test of the storage when its write is cut short (#14797)', async () => {
+      for (const [reported, name] of [[0, 'QuotaExceededError'], [-4, 'NotReadableError']] as const) {
+        const opfs = new MemoryOpfs();
+        opfs.onWrite = () => reported;
+        serve(async () => opfs.folder({}));
+        await assert.rejects(createBrowserOpfsHost().probeSyncAccessHandle(), { name });
+      }
+    });
+
     it('lacks direct file access only when the browser says so', async () => {
       const opfs = new MemoryOpfs(), probe = () => createBrowserOpfsHost().probeSyncAccessHandle();
       serve(async () => opfs.folder({}));

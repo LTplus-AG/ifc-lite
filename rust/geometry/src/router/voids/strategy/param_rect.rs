@@ -32,7 +32,7 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> 
 
 #[path = "param_rect_tilt.rs"]
 mod tilt;
-use tilt::{settle_tilt, Faces, Opening, Settled};
+use tilt::{settle_tilt, touch, Faces, Opening, Settled};
 
 /// Two authored coordinates this close are the same one.
 const TOUCH: f64 = 1.0e-6;
@@ -68,18 +68,17 @@ fn host_faces(mesh: (f64, f64), half: f64, rounding: f64) -> (f64, f64) {
     (face(mesh.0, -half), face(mesh.1, half))
 }
 
+/// Whether two boxes overlap by more than rounding can do.
+fn overlap(a: &Faces, b: &Faces) -> bool {
+    (0..3).all(|i| a.0[i] < b.1[i] - 1.0e-4 && b.0[i] < a.1[i] - 1.0e-4)
+}
+
 /// Cut `boxes` out of the host, both in the host's frame, and turn the result
 /// back into the world.
 fn cut_boxes(host_f: &Mesh, host: &RectParam, boxes: &[Faces]) -> Option<(Mesh, RectFastStats)> {
     // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
-    for a in 0..boxes.len() {
-        for b in (a + 1)..boxes.len() {
-            let (amn, amx) = boxes[a];
-            let (bmn, bmx) = boxes[b];
-            if (0..3).all(|i| amn[i] < bmx[i] - 1.0e-4 && bmn[i] < amx[i] - 1.0e-4) {
-                return None;
-            }
-        }
+    if (0..boxes.len()).any(|a| (0..a).any(|b| overlap(&boxes[a], &boxes[b]))) {
+        return None;
     }
 
     let mut stats = RectFastStats::default();
@@ -207,6 +206,12 @@ impl Execution {
             // full-thickness override over-cut multi-prism openings (each authored box is
             // a thin slice; extending each to the full thickness removes too much).
             openings.push(Opening::new(cf, half_f, &turn, &map, pen));
+        }
+
+        // An opening drawn as two boxes, one behind the other. The later stages cut
+        // it as one and leave the wall's faces off the grid, where the file has them.
+        if touch(&openings) {
+            return None;
         }
 
         let faces: [(f64, f64); 3] = std::array::from_fn(|k| host_faces((hmn[k], hmx[k]), host.half[k], rounding));

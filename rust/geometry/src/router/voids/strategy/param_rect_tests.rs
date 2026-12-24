@@ -5,7 +5,8 @@
 //! Where the box cut puts the floor of a niche. Each end of an opening was once
 //! moved by 0.1 mm, also an end inside the wall, so every niche was too deep.
 
-use super::super::super::{GeometryRouter, ParamRectCut, RectParam};
+use super::super::super::geom::point_inside_mesh_agreed;
+use super::super::super::{CutterKind, GeometryRouter, ParamRectCut, RectParam};
 use super::super::VoidContext;
 use super::*;
 use nalgebra::{Matrix3, Rotation3, Vector3};
@@ -111,6 +112,39 @@ fn cut_boxes(turn: &Matrix3<f64>, at: [f64; 3], half: [f64; 3], boxes: &[Niche])
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() < 1.0e-6);
     Some(Outcome { removed: 8.0 * half.iter().product::<f64>() - volume, levels, mesh: out })
+}
+
+/// Whether there is air at `p` in the closed mesh `mesh`, or the wall.
+fn air(mesh: &Mesh, p: [f64; 3]) -> bool {
+    let o = mesh.origin;
+    let local = Point3::new(p[0] - o[0], p[1] - o[1], p[2] - o[2]);
+    !point_inside_mesh_agreed(mesh, local).expect("a closed wall")
+}
+
+/// Run all cutting stages, with the boxes around the tilted openings that they
+/// would get.
+fn run_all_stages(half: [f64; 3], boxes: &[Niche]) -> Mesh {
+    let (wall, mut ctx) = wall_with(&Matrix3::identity(), [0.0; 3], half, boxes);
+    let param = ctx.param.as_ref().expect("boxes");
+    ctx.openings = param.openings.iter()
+        .map(|o| {
+            let half = o.r.abs() * Vector3::from(o.half);
+            CutterKind::Rectangular(o.center - half, o.center + half, Some(Vector3::z()))
+        })
+        .collect();
+    ctx.merged_openings = ctx.openings.clone();
+    GeometryRouter::new().apply_void_context(wall, &ctx, 1)
+}
+
+/// The wall after all stages, which must be closed, and the volume they took.
+fn finished(boxes: &[Niche]) -> (Mesh, f64) {
+    let out = run_all_stages(HALF, boxes);
+    assert!(crate::exact_topology::strict_closed_mesh(&out));
+    let corner = |i: u32| Vector3::from_fn(|k, _| f64::from(out.positions[3 * i as usize + k]));
+    let volume: f64 = out.indices.chunks_exact(3)
+        .map(|t| corner(t[0]).cross(&corner(t[1])).dot(&corner(t[2])) / 6.0)
+        .sum();
+    (out, 8.0 * HALF.iter().product::<f64>() - volume)
 }
 
 /// Cut the wall as it stands and turned, near the origin and far from it, with
@@ -223,9 +257,42 @@ fn a_skin_over_the_flush_band_stays() {
     }
 }
 
+/// Two boxes of [`MOUTH`] m², the second one `aside` along x.
+fn boxes_at(depths: [(f64, f64); 2], aside: f64) -> [Niche; 2] {
+    [(0.0, depths[0]), (aside, depths[1])].map(|(x, (from, to))| Niche {
+        tilt: Matrix3::identity(),
+        center: [x - 0.5, 0.0, 0.5 * (from + to)],
+        half: [0.5, 0.6, 0.5 * (to - from)],
+    })
+}
+
+/// Nothing is left between them, also where only the grid closes the gap. This
+/// stage leaves them to the later ones, which open the wall.
 #[test]
 fn niches_that_meet_open_the_wall() {
-    check(&[(-0.1, 0.13), (0.13, 0.4)], &[0.0, BACK], BACK);
+    for gap in [0.0, 5.0e-6, -5.0e-6, -5.0e-5] {
+        let [front, back] = boxes_at([(-0.1, 0.13), (0.13 + gap, 0.4)], 0.2);
+        for pair in [[front, back], [back, front]] {
+            assert!(cut_boxes(&Matrix3::identity(), [0.0; 3], HALF, &pair).is_none(), "{gap}");
+            let (out, removed) = finished(&pair);
+            assert!(air(&out, [-0.4, 0.0, 0.13]), "where they meet, {gap}");
+            // 0.8 m wide through the wall, and 0.2 m of each niche beside that.
+            let want = MOUTH * (0.8 * BACK + 0.2 * 0.13 + 0.2 * (BACK - 0.13 - gap));
+            assert!((removed - want).abs() <= SURFACE * GRID, "{gap}: took {removed} m³ instead of {want}");
+        }
+    }
+}
+
+/// Beside each other, or with an edge in common, two boxes do not touch in depth.
+#[test]
+fn boxes_that_meet_beside_each_other_stay_with_this_stage() {
+    for (depths, taken) in [([(-0.1, 0.4), (-0.1, 0.4)], 2.0), ([(-0.3, 0.0), (0.0, 0.4)], 1.0)] {
+        let [a, b] = boxes_at(depths, 1.0);
+        for pair in [[a, b], [b, a]] {
+            let out = cut_boxes(&Matrix3::identity(), [0.0; 3], HALF, &pair).expect("cut");
+            compare(&out, [0.0; 3], &[0.0, BACK], taken * BACK);
+        }
+    }
 }
 
 #[test]

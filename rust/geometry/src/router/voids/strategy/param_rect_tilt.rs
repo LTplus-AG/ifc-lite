@@ -5,7 +5,7 @@
 //! Openings up to 1 mrad off the host's axes, which the box cut takes upright.
 //! Where that tilt decides between a hole and a skin, the ends it needs are moved.
 
-use super::TOUCH;
+use super::{overlap, TOUCH};
 use crate::kernel::mesh_bridge::{snap, SNAP_GRID};
 use crate::math::v3::{dot, V3};
 use crate::rect_fast::near_eps;
@@ -63,6 +63,19 @@ impl Opening {
 /// How far two boxes are apart across each axis; negative where they overlap.
 fn gaps(a: &Faces, b: &Faces) -> V3 {
     std::array::from_fn(|k| (a.0[k] - b.1[k]).max(b.0[k] - a.1[k]))
+}
+
+/// Whether two openings lie one behind the other with nothing between them on the
+/// grid of the cut. Each [`MARGIN`] longer, as this stage once cut them, they
+/// overlap. Two that meet beside each other, or only at an edge, do not touch.
+pub(super) fn touch(openings: &[Opening]) -> bool {
+    let on_grid = |o: &Opening| (o.upright.0.map(snap), o.upright.1.map(snap));
+    openings.iter().enumerate().any(|(n, a)| {
+        openings[..n].iter().any(|b| {
+            overlap(&a.lengthened(), &b.lengthened())
+                && gaps(&on_grid(a), &on_grid(b)).iter().all(|&gap| gap <= 0.0)
+        })
+    })
 }
 
 /// The four corners that two boxes have in common, seen along `k`.

@@ -6,16 +6,7 @@
 //! the tilt it drops can be what decides between a hole and a skin. It acts on
 //! that for gaps of up to 0.1 mm at each end, and leaves wider ones closed.
 
-use super::super::super::super::geom::point_inside_mesh_agreed;
-use super::super::super::super::CutterKind;
 use super::*;
-
-/// Whether there is air at `p` in the closed mesh `mesh`, or the wall.
-fn air(mesh: &Mesh, p: [f64; 3]) -> bool {
-    let o = mesh.origin;
-    let local = Point3::new(p[0] - o[0], p[1] - o[1], p[2] - o[2]);
-    !point_inside_mesh_agreed(mesh, local).expect("a closed wall")
-}
 
 const TILT: f64 = 8.0e-4;
 
@@ -73,21 +64,6 @@ fn niches_that_meet_through_their_tilt_and_the_grid_open_the_wall() {
     }
 }
 
-/// Run all cutting stages, with the boxes around the tilted openings that they
-/// would get.
-fn run_all_stages(half: [f64; 3], boxes: &[Niche]) -> Mesh {
-    let (wall, mut ctx) = wall_with(&Matrix3::identity(), [0.0; 3], half, boxes);
-    let param = ctx.param.as_ref().expect("boxes");
-    ctx.openings = param.openings.iter()
-        .map(|o| {
-            let half = o.r.abs() * Vector3::from(o.half);
-            CutterKind::Rectangular(o.center - half, o.center + half, Some(Vector3::z()))
-        })
-        .collect();
-    ctx.merged_openings = ctx.openings.clone();
-    GeometryRouter::new().apply_void_context(wall, &ctx, 1)
-}
-
 /// The pair at the bottom meets, the pair at the top keeps 0.36 mm of wall. In
 /// both, the boxes around the openings overlap.
 #[test]
@@ -105,17 +81,6 @@ fn a_pair_that_meets_does_not_open_another_pair_in_the_same_wall() {
         assert!(air(&out, [0.0, -0.8, 0.5 * BACK]), "the pair that meets, order {a} {b} {c}");
         assert!(!air(&out, [0.0, 0.8, 0.5 * BACK]), "the pair that does not, order {a} {b} {c}");
     }
-}
-
-/// The wall after all stages, which must be closed, and the volume they took.
-fn finished(boxes: &[Niche]) -> (Mesh, f64) {
-    let out = run_all_stages(HALF, boxes);
-    assert!(crate::exact_topology::strict_closed_mesh(&out));
-    let corner = |i: u32| Vector3::from_fn(|k, _| f64::from(out.positions[3 * i as usize + k]));
-    let volume: f64 = out.indices.chunks_exact(3)
-        .map(|t| corner(t[0]).cross(&corner(t[1])).dot(&corner(t[2])) / 6.0)
-        .sum();
-    (out, 8.0 * HALF.iter().product::<f64>() - volume)
 }
 
 /// One niche from the front meets two from the back, 0.14 and 0.11 mm away. In the

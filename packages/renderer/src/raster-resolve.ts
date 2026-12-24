@@ -250,13 +250,18 @@ export class RasterResolve {
     return view;
   }
 
-  /** Advance jitter only after GPU submission, so abandoned frames never become history. */
-  submitted(): boolean {
+  /**
+   * Advance jitter only after GPU submission, so abandoned frames never become
+   * history. Nor does a frame that is not `complete` (`Renderer.pendingFrameTables`):
+   * the next one shows the same view under the same keys, but not the same picture (#14772).
+   */
+  submitted(complete = true): boolean {
     if (!this.temporal || !this.pendingTemporal) return false;
     const continueAccumulating = this.temporal.submitted(this.pendingTemporal);
     this.pendingTemporal = null;
     this.temporalIndex++;
-    return continueAccumulating;
+    if (!complete) this.temporal.reset();
+    return complete && continueAccumulating;
   }
 
   renderTargets(): GPUTexture[] {

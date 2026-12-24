@@ -91,7 +91,7 @@ impl ProjectUnits {
         for unit_ref in refs {
             if let Some((unit_type, resolved, monetary)) = resolve_declared_unit(decoder, unit_ref) {
                 if monetary {
-                    units.monetary = resolved;
+                    units.monetary = units.monetary.take().or(resolved);
                 } else if let Some(t) = unit_type {
                     // First declaration of a unit-type wins (IFC allows only one
                     // per type anyway); don't let a later duplicate clobber it.
@@ -158,12 +158,11 @@ type DeclaredUnit = (Option<String>, Option<ResolvedUnit>, bool);
 fn resolve_declared_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> Option<DeclaredUnit> {
     let mut walk = UnitWalk::default();
     let out = resolve_unit_by_ref_walk(decoder, unit_ref, &mut walk);
-    // A budget trip stops the walk part-way through some element list, so
-    // whatever was composed depends on where it stopped. Refuse the unit
-    // rather than hand back a symbol that is missing the elements it never
-    // reached.
+    // A refused walk stopped part-way, so whatever it composed depends on
+    // where. The unit stays declared but unresolved: never a truncated
+    // symbol, nor the SI default of a unit the file omits.
     if walk.was_refused() {
-        return None;
+        return out.map(|(unit_type, _, monetary)| (unit_type, None, monetary));
     }
     out
 }
@@ -283,26 +282,34 @@ fn resolve_unit_entity(
         "IFCDERIVEDUNIT" => {
             // [0]=Elements (list of IFCDERIVEDUNITELEMENT), [1]=UnitType
             let unit_type = entity.enum_at(slot::IfcDerivedUnit::UNIT_TYPE).map(str_token);
-            let elem_refs: Vec<u32> = entity
+            let elem_refs: Vec<Option<u32>> = entity
                 .attr(slot::IfcDerivedUnit::ELEMENTS)
                 .and_then(|a| a.as_list())
-                .map(|l| l.iter().filter_map(|a| a.as_entity_ref()).collect())
+                .map(|l| l.iter().map(|a| a.as_entity_ref()).collect())
                 .unwrap_or_default();
             let mut parts: Vec<(String, i32)> = Vec::new();
             let mut scale = 1.0f64;
             for er in elem_refs {
-                if let Some((sym, unit_scale, exponent)) =
-                    resolve_derived_element(decoder, er, walk)
-                {
-                    scale *= unit_scale.powi(exponent);
-                    parts.push((sym, exponent));
-                }
+                // Without a factor we cannot read, the product of the rest is
+                // not this unit's symbol or scale (#4833 in the TS twin).
+                let Some((sym, unit_scale, exponent)) =
+                    er.and_then(|er| resolve_derived_element(decoder, er, walk))
+                else {
+                    return Some((unit_type, None, false));
+                };
+                scale *= unit_scale.powi(exponent);
+                parts.push((sym, exponent));
             }
             let symbol = compose_derived(&parts);
             if symbol.is_empty() {
                 return None;
             }
             Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
+        }
+        // No SI conversion, or one with an offset `ResolvedUnit` cannot carry.
+        "IFCCONTEXTDEPENDENTUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => {
+            let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
+            Some((unit_type, None, false))
         }
         "IFCMONETARYUNIT" => {
             // [0]=Currency (IfcLabel string in IFC4+, IfcCurrencyEnum in IFC2x3).
@@ -366,9 +373,9 @@ fn conversion_factor_scale(
     if !(value.is_finite() && value > 0.0) {
         return None;
     }
-    // An unresolved UnitComponent leaves the factor unknown, not SI (#4690).
+    // An unresolved UnitComponent (#4690) or a product out of range (#14048) leaves the factor unknown.
     let component = resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?.1?;
-    Some(value * component.si_scale)
+    Some(value * component.si_scale).filter(|scale| scale.is_finite() && *scale > 0.0)
 }
 
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.

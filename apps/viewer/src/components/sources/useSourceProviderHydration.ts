@@ -23,7 +23,7 @@ export function useSourceProviderHydration(host: SourceHost) {
         setSettled({ host, attempt, state: 'failed' });
         console.warn('[sources] Could not load built-in providers', error);
         if (isChunkLoadError(error)) {
-          recoverChunkLoad();
+          recoverChunkLoad(error, true); // The panel and the dialog show `failed`.
           captureUnavailableChunk(error);
         }
       },

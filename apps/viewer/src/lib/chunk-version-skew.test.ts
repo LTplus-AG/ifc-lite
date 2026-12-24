@@ -122,6 +122,9 @@ describe('isChunkLoadError', () => {
       // A host that answers a missing asset with its SPA fallback instead of a
       // 404: the browser gets index.html and rejects the MIME type.
       'Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of text/html.',
+      // The same answer in WebKit 27.2, and as older versions word it.
+      "'text/html' is not a valid JavaScript MIME type for module script '/assets/x.js'.",
+      "'text/html' is not a valid JavaScript MIME type.",
       // Vite's own CSS arm
       'Unable to preload CSS for /assets/panel.css',
     ]) {
@@ -139,6 +142,15 @@ describe('isChunkLoadError', () => {
       'Failed to fetch',
       'Cannot access module before initialization',
       'Objects are not valid as a React child',
+      // What `import()` rejects with when the module arrived and then failed: Chromium 159, Firefox 159, WebKit 27.2.
+      'nope is not defined',
+      "Can't find variable: nope",
+      "can't access lexical declaration 'a' before initialization",
+      "Unexpected token '<'",
+      "expected expression, got '<'",
+      "The requested module './ok.js' does not provide an export named 'q'",
+      "The requested module '/ok.js' doesn't provide an export named: 'q'",
+      "Importing binding name 'q' is not found.",
     ]) {
       assert.equal(isChunkLoadError(new Error(message)), false, message);
     }
@@ -173,15 +185,6 @@ describe('handlePreloadError', () => {
     assert.equal(handlePreloadError(event, h.deps), 'reloaded');
     assert.equal(event.defaultPrevented, true);
     assert.equal(h.reloads, 1);
-  });
-
-  it('recovers from a Vite preload rejection with unrecognized wording (#10684)', () => {
-    const h = makeDeps();
-    const event = makeEvent(new Error('Module load rejected'));
-    assert.equal(handlePreloadError(event, h.deps), 'reloaded');
-    assert.equal(event.defaultPrevented, false);
-    assert.equal(h.reloads, 1);
-    assert.equal(h.refused, 0);
   });
 
   it('never spends two reloads on one skew', () => {

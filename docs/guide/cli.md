@@ -651,7 +651,7 @@ ifc-lite extract-entities model.ifc --detect --report --json
 ifc-lite extract-entities model.ifc --type IfcStair --out stairs.ifc --view
 ```
 
-Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
+Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers, projections and surface features. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
 
 > **Review the file before sharing.** Extraction can retain identifying information in shared definitions, spatial ancestors, hosted elements, owner histories and the STEP header. Use `ifc-lite anonymize` to remove identifying data and inspect the result.
 
@@ -1059,6 +1059,8 @@ ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=tru
 Supply at least one `--rename` or `--set`. Renames run in order before value edits. The first dot separates the set name from the member name. Spaces around each name are trimmed. Select the type object itself to edit its directly owned sets. Other owners of a shared set keep their original data.
 
 A move creates a missing destination set and removes an emptied source set. With `--type`, each rename skips owners missing its source set or property. The command reports each skip on stderr or in the JSON `skipped` array with the express ID and reason. The JSON `mutated` count includes each changed owner once. Later edits still apply to the full selection.
+
+Warnings of the export go to stderr, or to `stats.warnings` with `--json`. One of them names a value that was not written as given: a whole number from 1e21 cannot be written, so its property has no value in the file.
 
 With `--id`, a missing source is an error. Ambiguous sources, predefined sets and occupied destinations still stop the command before it writes output.
 

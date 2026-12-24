@@ -52,13 +52,17 @@ export function PadCutFailure({ failure: { several, refused, error } }: { failur
   /** Models that share a name are numbered, and no label is the name of another model. */
   const labels = modelLabels(models.keys(), id => models.get(id)?.name ?? id);
   const nameOf = (id: string) => labels.get(id) ?? id;
-  const reasons = error === undefined ? left.map(({ modelId, reason }) => (several ? `${nameOf(modelId)}: ${reason}` : reason)) : [error];
+  const missing = left.find(({ missingFile }) => missingFile)?.reason;
+  // The message above already gives the reason of a terrain that lacks a file of the app.
+  const lineOf = ({ modelId, reason, missingFile }: CutFailure['refused'][number]) =>
+    (!several ? (missingFile ? [] : [reason]) : [missingFile ? nameOf(modelId) : `${nameOf(modelId)}: ${reason}`]);
+  const reasons = error === undefined ? left.flatMap(lineOf) : [error];
   return (
     <div className="text-2xs">
       <p role="alert" className="text-xs text-error break-words">
-        {several && left.length > 0
+        {missing ?? (several && left.length > 0
           ? t('siteContext.worldwide.cutPadIncomplete', { terrains: left.map(({ modelId }) => nameOf(modelId)).join(', ') })
-          : t('siteContext.worldwide.cutPadFailed')}
+          : t('siteContext.worldwide.cutPadFailed'))}
       </p>
       {reasons.length > 0 && (
         <details className="text-muted-foreground break-words">

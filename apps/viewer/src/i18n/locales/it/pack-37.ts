@@ -319,7 +319,7 @@ export const pack37It = {
     other: "{countDisplay} locali selezionati sono stati lasciati com'erano: non sono estrusioni in pianta su un piano, oppure nessun muro li racchiude",
     many: "{countDisplay} locali selezionati sono stati lasciati com'erano: non sono estrusioni in pianta su un piano, oppure nessun muro li racchiude",
   },
-  "roomTool.wasmFailed": "Il motore dei locali non è stato caricato, quindi non è possibile ricavare i locali: ricarica la pagina e riprova",
+  "roomTool.wasmFailed": "Il motore dei locali non è stato caricato, quindi al momento non è possibile ricavare i locali. Riprova più tardi",
   "roomTool.palette": "Crea locali",
   "roomTool.loading": "Lettura dei muri… riprova tra un momento",
   "roomTool.noWalls": "Nessun muro di questo piano racchiude un locale: disegna i muri oppure passa a Disegna",

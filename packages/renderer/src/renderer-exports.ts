@@ -45,6 +45,7 @@ export { Raycaster } from './raycaster.js';
 export { SnapDetector, SnapType } from './snap-detector.js';
 export { BVH } from './bvh.js';
 export { hostsOtherEntities } from './mesh-entity-hosting.js';
+export { instanceNormalMatrix } from './instance-normal-matrix.js';
 export { materializeShardOccurrences } from './scene-instance-materialization.js';
 export { OverlayIdSpaceExhaustedError } from './overlay-id-space-exhausted-error.js';
 export { FederationRegistry, federationRegistry, ModelRangeExtensionRefusedError } from './federation-registry.js';

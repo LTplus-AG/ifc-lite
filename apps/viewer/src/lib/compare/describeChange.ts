@@ -32,7 +32,7 @@ import {
   fromEntityAabb,
   meshBounds,
   placementMoveSummary,
-  summarizeGeometryChange,
+  summarizeElementChange,
   type GeometrySummary,
   type WorldAabb,
 } from './geometrySummary.js';
@@ -283,10 +283,7 @@ function geometrySummary(
   // summary checks `ref.meshed` — missing boxes alone also describe a
   // GPU-instanced entity, which must stay on the box path), the geometry
   // signal came from the composed world placement (`buildFingerprints.ts`).
-  // Describe THAT, rather than falling through to
-  // `summarizeGeometryChange(null, null)` — which answers "reshaped", and a
-  // product with no representation cannot reshape. That is the same false
-  // "Reshaped" the field report flagged, arriving from the other direction.
+  // Describe THAT, rather than falling through to the box comparison, which has nothing to compare.
   if (!ba && !bb) {
     const placement = placementMoveSummary(a, aRef, b, bRef);
     if (placement) return placement;
@@ -294,12 +291,10 @@ function geometrySummary(
     // (`ref.meshed === false` on BOTH — `placementMoveSummary` re-checks this
     // itself) and the placement composition abstained (unreadable chain,
     // cycle, missing store). There is no box AND no trustworthy placement
-    // delta, so answering `summarizeGeometryChange(null, null)`'s "Reshaped"
-    // would be the exact false positive this function exists to avoid,
-    // arriving from the abstention path instead of the meshed-mismatch path.
+    // delta, so there is no summary at all.
     if (aRef.meshed === false && bRef.meshed === false) return null;
   }
-  return summarizeGeometryChange(ba, bb);
+  return summarizeElementChange(ba, aRef, bb, bRef);
 }
 
 

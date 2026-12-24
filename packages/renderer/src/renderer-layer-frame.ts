@@ -28,6 +28,7 @@ import {
 } from './renderer-color-readback.js';
 import { flushDeferredQuantizedProbe } from './quantized-lifecycle.js';
 import { RendererContent } from './renderer-layer-content.js';
+import { sectionExclusions } from './section-exclusions.js';
 
 export abstract class RendererFrame extends RendererContent {
     /** The batched occluders the sun shadow pass casts (shadow-occluder-batches.ts). */
@@ -72,6 +73,18 @@ export abstract class RendererFrame extends RendererContent {
      * load-complete telemetry snapshot (issue #1682 observability).
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
+
+    /**
+     * Null when the last frame could tell apart every entity it had to hide or
+     * fade. Otherwise a table of entity ids was still growing on the GPU, and
+     * the frame left partly hidden batches out or drew X-Rayed ones too faint:
+     * settles true once a new frame can do better, false when none will (#14772).
+     * A capture must not keep such a frame.
+     */
+    pendingFrameTables(): Promise<boolean> | null {
+        if (this._gpuVisibility) return this.entityLayers.missing;
+        return sectionExclusions(this.device.getDevice()).visibilityPending ?? Promise.resolve(false);
+    }
 
     /** Draw a frame through the shared submission path, preserving the void API. */
     render(options: RenderOptions = {}): void { this.renderWithResult(options); }
@@ -223,7 +236,7 @@ export abstract class RendererFrame extends RendererContent {
 
             const { selectedMeshesForMask, stream: frameStream } = encodeGeometryPasses({
                 device, pipeline: this.pipeline, scene: this.scene, camera: this.camera, canvasHeight: this.canvas.height, pixelRatio: this.pixelRatio,
-                options, main, counters, drawStream: this.drawStream, fullDetail: this.fullDetail, batchVisibility: this._batchVisibility,
+                options, main, counters, drawStream: this.drawStream, fullDetail: this.fullDetail, entityLayers: this.entityLayers, batchVisibility: this._batchVisibility,
                 tpl: this.uniformScratch, tplFlags: this.uniformScratchU32, overrideU32: this.uniformOverrideU32,
                 frustum: rteCullFrustum, rteCullCamera, viewProj, relativeToEyeFrame, sectionPlaneData, extraClipPlanes,
                 shadowsThisFrame, needsObjectIdPass, deferPost, interacting, xray, alphaForMesh, alphaForBatch, colorOverrides, colorOverrideGen,
@@ -242,7 +255,7 @@ export abstract class RendererFrame extends RendererContent {
             recordCaptureDiagnostics(this._frameEncodeHost, frameInput, framePasses, opened);
             colorReadback = colorCapture && encodeRendererColorFrameCapture(device, encoder, colorCapture);
             flushMeshUniforms(device); // every batch uniform staged this frame, one write per arena page
-            submitRendererGpuTiming(this, device, encoder); if (this.rasterResolve?.submitted()) this.requestRender();
+            submitRendererGpuTiming(this, device, encoder); if (this.rasterResolve?.submitted(this.pendingFrameTables() === null)) this.requestRender();
             if (depthSnapshot) this.depthProbe?.frameSubmitted(depthSnapshot, this.canvasCssSize.read());
             if (main.glass) this.gaussianLayer.submitted();
             if (colorReadback && colorCapture) {

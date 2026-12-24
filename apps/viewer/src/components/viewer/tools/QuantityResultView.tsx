@@ -26,6 +26,7 @@ export function QuantityResultView({ quantities, children, evidence }: {
       ? t('measure.quantities.singleModelSource') : t('measure.quantities.unavailableModel', { id })) }));
   const incomplete = summary ? [
     ...(summary.withoutStore ? [t('measure.quantities.unresolvedElements', { count: summary.withoutStore })] : []),
+    ...(summary.unreadableUnits ? [t('measure.quantities.unreadableUnit', { count: summary.unreadableUnits })] : []),
     ...(summary.geometry.unproved ? [t('measure.quantities.unprovedVolume', { count: summary.geometry.unproved })] : []),
     ...(summary.rescaled ? [t('measure.quantities.rescaledVolume', { count: summary.rescaled })] : []),
     ...(summary.meshArea.withoutMesh ? [t('measure.quantities.noMeshToMeasure', { count: summary.meshArea.withoutMesh })] : []),

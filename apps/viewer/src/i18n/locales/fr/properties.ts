@@ -282,7 +282,7 @@ export const propertiesFr = {
   "properties.locationMap.searchPlaceholder": "Rechercher un lieu…",
   "properties.locationMap.resolvingCoordinates": "Résolution des coordonnées…",
   "properties.locationMap.unavailableOnDevice": "Aperçu de la carte indisponible sur cet appareil",
-  "properties.locationMap.mapLoadFailed": "Impossible de charger le composant cartographique. Vérifiez votre connexion et rechargez la page.",
+  "properties.locationMap.mapLoadFailed": "Impossible de charger le composant cartographique. Vérifiez votre connexion et réessayez plus tard.",
   "properties.locationMap.graphicsUnavailable": "Votre navigateur n’a pas pu fournir l’affichage graphique de la carte. Les coordonnées, la recherche et les liens ci-dessous fonctionnent toujours ; recharger la page peut rétablir la carte.",
   "properties.locationMap.clickToPlacePin": "Cliquer sur la carte pour définir l’origine",
   "properties.locationMap.newPosition": "Nouvelle origine",

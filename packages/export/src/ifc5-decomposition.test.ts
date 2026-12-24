@@ -328,6 +328,13 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     expect(reachablePaths(file).has(beam?.path as string)).toBe(true);
   });
 
+  /** An element without a relation is still in the model: it hangs at the top, and under nothing else (#14869). */
+  function expectAtTop(file: IfcxFileLike, name: string): void {
+    const path = nodeNamed(file, name)?.path;
+    expect(path, name).toBeDefined();
+    expect(file.data.filter((node) => Object.values(node.children ?? {}).includes(path as string)).map((node) => node.path)).toEqual([DOCUMENT_ROOT_PATH]);
+  }
+
   it('uses an overlay-retargeted RelatedObjects endpoint for filtering and hierarchy', async () => {
     // Review regression: the parsed RelationshipGraph is immutable. Reading it
     // after this edit retained the old slab, dropped the new slab and its mesh,
@@ -340,13 +347,12 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     const result = new Ifc5Exporter(store, geometryOf(60, 61), view).export({});
     const file: IfcxFileLike = JSON.parse(result.content);
 
-    const oldSlab = nodeNamed(file, 'Roof Slab A');
     const newSlab = nodeNamed(file, 'Roof Slab B');
-    expect(oldSlab).toBeUndefined();
+    expectAtTop(file, 'Roof Slab A');
     expect(newSlab).toBeDefined();
     expect(Object.values(nodeNamed(file, 'Roof')?.children ?? {})).toContain(newSlab?.path);
     expect(reachablePaths(file).has(newSlab?.path as string)).toBe(true);
-    expect(result.stats.meshCount).toBe(1);
+    expect(result.stats.meshCount).toBe(2);
   });
 
   it('applies relationship overlays to a sourceless store graph', async () => {
@@ -359,7 +365,7 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     );
 
     const slab = nodeNamed(file, 'Roof Slab B');
-    expect(nodeNamed(file, 'Roof')).toBeUndefined();
+    expectAtTop(file, 'Roof');
     expect(Object.values(nodeNamed(file, 'Storey')?.children ?? {})).toContain(slab?.path);
 
     const deleted = new MutablePropertyView(null, 'ifc5-sourceless-delete');
@@ -367,8 +373,8 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     const withoutContainment: IfcxFileLike = JSON.parse(
       new Ifc5Exporter(store, null, deleted).export({ includeGeometry: false }).content,
     );
-    expect(nodeNamed(withoutContainment, 'Roof')).toBeUndefined();
-    expect(nodeNamed(withoutContainment, 'Wall')).toBeUndefined();
+    expectAtTop(withoutContainment, 'Roof');
+    expectAtTop(withoutContainment, 'Wall');
   });
 
   it('skips a first-declared back-edge when a valid aggregate parent exists', async () => {
@@ -401,7 +407,7 @@ describe('IFC5 export follows decomposition (#4841)', () => {
       new Ifc5Exporter(store, null, view).export({ includeGeometry: false }).content,
     );
 
-    expect(nodeNamed(file, 'Old Slab')).toBeUndefined();
+    expectAtTop(file, 'Old Slab');
     const newSlab = nodeNamed(file, 'New Slab');
     expect(Object.values(nodeNamed(file, 'Storey')?.children ?? {})).toContain(newSlab?.path);
     expect(reachablePaths(file).has(newSlab?.path as string)).toBe(true);
@@ -411,8 +417,8 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     const withoutRelationship: IfcxFileLike = JSON.parse(
       new Ifc5Exporter(store, null, deletedView).export({ includeGeometry: false }).content,
     );
-    expect(nodeNamed(withoutRelationship, 'Old Slab')).toBeUndefined();
-    expect(nodeNamed(withoutRelationship, 'New Slab')).toBeUndefined();
+    expectAtTop(withoutRelationship, 'Old Slab');
+    expectAtTop(withoutRelationship, 'New Slab');
   });
 
   it('keeps descendants of a tombstoned spatial container reachable', async () => {
@@ -440,7 +446,7 @@ describe('IFC5 export follows decomposition (#4841)', () => {
     const file: IfcxFileLike = JSON.parse(new Ifc5Exporter(store).export({ includeGeometry: false }).content);
 
     const slab = nodeNamed(file, 'Roof Slab');
-    expect(nodeNamed(file, 'Disconnected')).toBeUndefined();
+    expectAtTop(file, 'Disconnected');
     expect(Object.values(nodeNamed(file, 'Roof')?.children ?? {})).toContain(slab?.path);
     expect(reachablePaths(file).has(slab?.path as string)).toBe(true);
   });

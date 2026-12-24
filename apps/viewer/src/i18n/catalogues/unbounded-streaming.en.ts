@@ -13,8 +13,9 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.chip.aria': 'Read-only large-file streaming mode',
   'unboundedStreaming.chip.ariaWithSize': 'Read-only large-file streaming mode ({size})',
   'unboundedStreaming.schedule.reason': 'Generating a schedule from this model is not available in read-only streaming mode',
+  'unboundedStreaming.schedule.importReason': 'Importing a schedule is not available in read-only streaming mode, because it could not be saved into the file',
   'unboundedStreaming.schedule.title': 'Schedule not read',
-  'unboundedStreaming.schedule.message': 'The viewer does not read schedules from files in read-only streaming mode, which it uses for large files. This file may contain {task} records that are not shown here. Generating a schedule from this model is switched off for the same reason.',
+  'unboundedStreaming.schedule.message': 'The viewer does not read schedules from files in read-only streaming mode, which it uses for large files. This file may contain {task} records that are not shown here. Generating a schedule from this model is switched off for the same reason. Importing one is switched off too, because it could not be saved into the file.',
   'unboundedStreaming.error.webgpu': 'Streaming large IFC models needs the WebGPU 3D view, which is not available in this browser. The model was not opened.',
   'unboundedStreaming.error.rendererUnavailable': 'The WebGPU 3D view could not start, so this large IFC model could not be streamed. The model was not opened.',
   'unboundedStreaming.error.storageUnsupported': 'This browser cannot store the working files that streaming a large IFC model needs. Open the file in a normal window of a current Chrome, Edge, Firefox or Safari. The model was not opened.',
@@ -27,4 +28,5 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.frame.noGeometry': 'The selection has no geometry of its own, so there is nothing to zoom to',
   'unboundedStreaming.frame.incomplete': 'Not every selected element could be measured, so some may be outside the view',
   'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
+  'unboundedStreaming.frame.ended': 'This model can no longer be read. Load the file again to zoom to elements',
 } as const;

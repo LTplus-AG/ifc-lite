@@ -10,6 +10,7 @@
  * map-absolute guard); that is the only deliberate change to the maths.
  */
 
+import { atLoadedHeight, copyLiftedPositions, replacePositions } from '@/lib/held-lift';
 import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
@@ -94,7 +95,7 @@ function applyAlignmentTransformAndUpdateBounds(
   // Same-CRS alignment is just as destructive as a proj4 hop.  Stage the
   // entire result before publishing it: a NaN, f32 overflow, or an exception
   // while updating dependent bounds must never leave half a model aligned.
-  const originalPositions = geometry.meshes.map((mesh) => new Float32Array(mesh.positions));
+  const originalPositions = geometry.meshes.map((mesh) => copyLiftedPositions(mesh.positions));
   const originalOrigins = geometry.meshes.map((mesh) => mesh.origin ? [...mesh.origin] as [number, number, number] : undefined);
   const originalNormals: Array<Float32Array<ArrayBufferLike>> = geometry.meshes
     .map((mesh) => new Float32Array(mesh.normals));
@@ -108,7 +109,7 @@ function applyAlignmentTransformAndUpdateBounds(
     restoreInlineClouds(geometry.pointClouds, originalClouds);
     for (let index = 0; index < geometry.meshes.length; index++) {
       const mesh = geometry.meshes[index];
-      mesh.positions = originalPositions[index];
+      replacePositions(mesh, originalPositions[index]);
       mesh.origin = originalOrigins[index];
       mesh.normals = originalNormals[index]!;
       if (originalAabbs[index]) mesh.geometryAabb = structuredClone(originalAabbs[index]);
@@ -133,7 +134,8 @@ function applyAlignmentTransformAndUpdateBounds(
     normals: Float32Array<ArrayBufferLike>;
   }> = [];
   for (const mesh of geometry.meshes) {
-    const positions = mesh.positions;
+    // Without the Exploded lift, which a vertical scale would stretch; the next upload adds it (#14935).
+    const { positions } = atLoadedHeight(mesh);
     // Keep each mesh's local frame local.  Folding a million-metre origin into
     // f32 positions destroys centimetre detail; affine linear terms apply to
     // residual positions while the translated origin stays a f64 tuple.
@@ -219,7 +221,7 @@ function applyAlignmentTransformAndUpdateBounds(
   try {
     for (const [index, mesh] of geometry.meshes.entries()) {
       const staged = stagedMeshes[index];
-      mesh.positions = staged.positions;
+      replacePositions(mesh, staged.positions);
       mesh.origin = staged.origin;
       mesh.normals = staged.normals;
     }

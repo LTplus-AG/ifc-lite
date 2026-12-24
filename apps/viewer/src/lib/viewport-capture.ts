@@ -111,21 +111,30 @@ function presentation(signal: AbortSignal): Promise<boolean> {
   });
 }
 
-async function completion(work: Promise<void>, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return false;
+/** What `work` settles to, or false as soon as one of `signals` aborts. */
+async function completion(work: Promise<boolean>, ...signals: AbortSignal[]): Promise<boolean> {
+  if (signals.some(signal => signal.aborted)) return false;
   let abort = () => {};
   const cancelled = new Promise<boolean>(resolve => {
     abort = () => resolve(false);
-    signal.addEventListener('abort', abort, { once: true });
+    for (const signal of signals) signal.addEventListener('abort', abort, { once: true });
   });
-  try { return await Promise.race([work.then(() => true), cancelled]); }
-  finally { signal.removeEventListener('abort', abort); }
+  try { return await Promise.race([work, cancelled]); }
+  finally { for (const signal of signals) signal.removeEventListener('abort', abort); }
 }
+
+/** How long one capture waits, in all, for the GPU tables a complete frame needs (#14772). */
+export const FRAME_TABLE_WAIT_MS = 5_000;
 
 /**
  * Serialize prepare → canonical full render → synchronous pixel copy → GPU
  * completion → presentation. The live loop parks before updating camera or uploading while this
  * interval owns its frame. No persistent preferences are changed (#6709).
+ *
+ * A frame that could not yet tell its hidden or faded entities apart is not
+ * read: the capture waits for the GPU table and renders again, and resolves
+ * null when it does not come in time, which callers report as a missing
+ * picture rather than keep a wrong one (#14772).
  */
 export function captureViewportFrame<T>(renderer: Renderer, request: SynchronousRequest<T>): Promise<T | null> {
   const session = sessions.get(renderer);
@@ -159,11 +168,26 @@ export function captureViewportFrame<T>(renderer: Renderer, request: Synchronous
     session.owned = true;
     awaitingLiveFrame.set(renderer, ++captures);
     let restore: void | (() => void) = undefined;
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      restore = request.prepare?.();
-      if (!renderer.renderWithResult(options)) {
-        console.warn('[capture] Viewport render did not submit an owned frame');
-        return null;
+      for (;;) {
+        restore = request.prepare?.();
+        if (!renderer.renderWithResult(options)) {
+          console.warn('[capture] Viewport render did not submit an owned frame');
+          return null;
+        }
+        const tables = renderer.pendingFrameTables();
+        if (!tables) break;
+        timer ??= setTimeout(() => limit.abort(), FRAME_TABLE_WAIT_MS);
+        if (!await completion(tables, signal, limit.signal, ...(request.signal ? [request.signal] : []))) {
+          console.warn('[capture] No picture: the GPU table that hides or fades single elements was not ready');
+          return null;
+        }
+        // Input may have moved the camera meanwhile: put it back, then set the shot up afresh.
+        const undo = restore;
+        restore = undefined;
+        undo?.();
       }
       request.afterRender?.();
       // Canvas serialization synchronizes the submitted GPU work. Copy before
@@ -176,14 +200,17 @@ export function captureViewportFrame<T>(renderer: Renderer, request: Synchronous
         return null;
       }
       const device = renderer.getGPUDevice();
-      if (device && !await completion(device.queue.onSubmittedWorkDone(), signal)) return null;
+      if (device && !await completion(device.queue.onSubmittedWorkDone().then(() => true), signal)) return null;
       if (signal.aborted || !await presentation(signal)) return null;
       return signal.aborted ? null : value;
     } catch (error) {
       console.error('[capture] Viewport capture failed:', error);
       return null;
     } finally {
-      try { if (!signal.aborted) restore?.(); }
+      clearTimeout(timer);
+      // Also when the session was replaced meanwhile: the camera is the renderer's, not
+      // the session's, and a restoration leaves a camera the user has moved since alone.
+      try { restore?.(); }
       finally {
         session.owned = false;
         // The live loop, this session's or the one that replaced it, draws the

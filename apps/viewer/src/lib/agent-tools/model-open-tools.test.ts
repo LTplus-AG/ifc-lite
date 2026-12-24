@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { useViewerStore } from '@/store';
 import { fixtureDataStore } from '@/test/store-fixture';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
+import { endRefreshSession, offerRefreshRetry } from '@/lib/refresh-retry';
 import { registerAgentModelLoader } from '@/lib/agent-bridge/model-loader-host';
 import { modelOpenTools, MODEL_OPEN_SPECS, OPEN_MODEL_WAIT_MS } from './model-open-tools';
 import { VIEWER_COMMAND_SPECS } from './viewer-command-tools';
@@ -155,6 +156,18 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     });
     await assert.rejects(run({ sample: 'demo', mode: 'replace' }), { code: 'STATE_CHANGED', message: /1 unexported change/ });
     assert.deepEqual(calls, []);
+  });
+
+  it('refuses to replace models while the edits of another one wait for Retry (#14927)', async () => {
+    useViewerStore.setState({
+      models: new Map([['old', model('old', 'a.ifc')]]) as never,
+      georefMutations: new Map([['failed', { projectedCRS: { Name: 'EPSG:2056' } }]]) as never,
+    });
+    offerRefreshRetry('could not load', 'Retry', ['failed'], () => {}, () => {});
+    try {
+      await assert.rejects(run({ sample: 'demo', mode: 'replace' }), { code: 'STATE_CHANGED', message: /1 unexported change/ });
+      assert.deepEqual(calls, []);
+    } finally { endRefreshSession(); }
   });
 
   it('refuses to discard edits made during native load preflight (#10596)', async () => {

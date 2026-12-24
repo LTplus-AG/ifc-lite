@@ -209,6 +209,7 @@ export function parseGridAxesViaBridge(
           gridId: a.gridId,
           axisId: a.axisId,
           tag: a.tag,
+          points: a.points,
           start: [start[0], start[1], start[2]],
           end: [end[0], end[1], end[2]],
         });

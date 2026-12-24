@@ -1,0 +1,225 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #14955: an IFCX export left out every quantity and did not say so. */
+
+import { describe, expect, it } from 'vitest';
+import { QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { buildIfcxDataStore, extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { Ifc5Exporter } from './ifc5-exporter.js';
+
+const guid = (n: number): string => `0${String(n).padStart(21, '0')}`;
+const bytesOf = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer;
+const readIfcx = async (text: string): Promise<IfcDataStore> => buildIfcxDataStore(await parseIfcx(bytesOf(text)), bytesOf(text));
+
+const MM = '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);';
+const SQUARE_AND_CUBIC_METRES = `#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#5=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);`;
+/** One wall with a standard and a custom quantity set, in a model whose length unit is #2. */
+async function model(length = MM, more = '', others = SQUARE_AND_CUBIC_METRES, assigned = '#2,#4,#5'): Promise<IfcDataStore> {
+  return new IfcParser().parseColumnar(bytesOf(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('q','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,#3);
+${length}
+#3=IFCUNITASSIGNMENT((${assigned}));
+${others}
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#20=IFCWALL('${guid(20)}',$,'wall',$,$,$,$,$,$);
+#30=IFCQUANTITYLENGTH('Length',$,$,2700.1,$);
+#31=IFCQUANTITYLENGTH('Width',$,#6,57.,$);
+#32=IFCQUANTITYAREA('NetSideArea',$,$,7.25,$);
+#33=IFCQUANTITYVOLUME('GrossVolume',$,$,1.5,$);
+#34=IFCQUANTITYWEIGHT('GrossWeight',$,$,2400.,$);
+#35=IFCELEMENTQUANTITY('${guid(35)}',$,'Qto_WallBaseQuantities',$,$,(#30,#31,#32,#33,#34));
+#36=IFCRELDEFINESBYPROPERTIES('${guid(36)}',$,$,$,(#20),#35);
+#40=IFCQUANTITYTIME('Curing',$,$,3600.,$);
+#41=IFCQUANTITYCOUNT('Bricks',$,$,812.,$);
+#42=IFCELEMENTQUANTITY('${guid(42)}',$,'Site data',$,$,(#40,#41));
+#43=IFCRELDEFINESBYPROPERTIES('${guid(43)}',$,$,$,(#20),#42);
+${more}
+ENDSEC;
+END-ISO-10303-21;`), { disableWorkerScan: true });
+}
+
+const viewOf = (store: IfcDataStore): MutablePropertyView => {
+  const view = new MutablePropertyView(store.properties, 'm');
+  view.setQuantityExtractor((id) => extractQuantitiesOnDemand(store, id));
+  return view;
+};
+/** The quantities of the wall, as `set.name = value unit (type)`. */
+const quantities = ({ entities, quantities: table }: IfcDataStore): string[] => {
+  const wall = Array.from(entities.expressId).find((id) => entities.getName(id) === 'wall')!;
+  return table!.getForEntity(wall).flatMap(({ name, quantities: rows }) => rows.map((q) => `${name}.${q.name} = ${q.value}${q.unit ? ` ${q.unit}` : ''} (${QuantityType[q.type]})`)).sort();
+};
+const wallAttributes = (content: string): Record<string, unknown> =>
+  (JSON.parse(content) as { data: { attributes?: Record<string, unknown> }[] }).data.find(({ attributes }) => attributes?.['bsi::ifc::prop::Name'] === 'wall')!.attributes!;
+const all = { onlyKnownProperties: false, onlyTreeEntities: false } as const;
+const known = { onlyTreeEntities: false } as const;
+const ALL = [
+  'Qto_WallBaseQuantities.GrossVolume = 1.5 m³ (Volume)', 'Qto_WallBaseQuantities.GrossWeight = 2400 kg (Weight)', 'Qto_WallBaseQuantities.Length = 2.7001 m (Length)',
+  'Qto_WallBaseQuantities.NetSideArea = 7.25 m² (Area)', 'Qto_WallBaseQuantities.Width = 0.57 m (Length)', 'Site data.Bricks = 812 (Count)', 'Site data.Curing = 3600 s (Time)',
+];
+
+describe('quantities in an IFCX export (#14955)', () => {
+  it('all of them are there again with their set, type and unit, also after a second export', async () => {
+    const { content, stats } = new Ifc5Exporter(await model()).export(all);
+    expect(stats.quantitiesLeftOut).toEqual([]);
+    const opened = await readIfcx(content);
+    expect(quantities(opened)).toEqual(ALL);
+    const again = new Ifc5Exporter(opened).export(all);
+    expect(again.stats.quantitiesLeftOut).toEqual([]);
+    expect(quantities(await readIfcx(again.content))).toEqual(ALL);
+  });
+
+  it('only official names: those are written in SI units, and the others are named', async () => {
+    const { content, stats } = new Ifc5Exporter(await model()).export(known);
+    expect(wallAttributes(content)).toMatchObject({ 'bsi::ifc::prop::Length': 2.7001, 'bsi::ifc::prop::Width': 0.57, 'bsi::ifc::prop::NetSideArea': 7.25 });
+    expect(Object.keys(wallAttributes(content)).filter((key) => key.startsWith('bsi::ifc::v5a::'))).toEqual([]);
+    expect(quantities(await readIfcx(content)).map((line) => line.split(' (')[0])).toEqual(
+      ['Qto_WallBaseQuantities.Length = 2.7001', 'Qto_WallBaseQuantities.NetSideArea = 7.25', 'Qto_WallBaseQuantities.Width = 0.57']);
+    expect(stats.quantitiesLeftOut).toEqual(['GrossVolume', 'GrossWeight', 'Curing', 'Bricks'].map((quantityName, i) => (
+      { entityId: 20, setName: i < 2 ? 'Qto_WallBaseQuantities' : 'Site data', quantityName, reason: 'no-official-name' })));
+  });
+
+  it('edits count, and only when they are asked for', async () => {
+    const store = await model();
+    const view = viewOf(store);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'Length', 5000, QuantityType.Length);
+    view.setQuantity(20, 'Mine', 'Span', 1500, QuantityType.Length, 'mm');
+    view.deleteQuantity(20, 'Site data', 'Bricks');
+    const edited = new Ifc5Exporter(store, null, view).export(all);
+    expect(edited.stats.quantitiesLeftOut).toEqual([]);
+    expect(quantities(await readIfcx(edited.content))).toEqual(
+      ['Mine.Span = 1500 mm (Length)', ...ALL.filter((line) => !line.includes('Bricks'))].map((line) => line.replace('2.7001 m', '5 m')));
+    expect(quantities(await readIfcx(new Ifc5Exporter(store, null, view).export({ ...all, applyMutations: false }).content))).toEqual(ALL);
+  });
+
+  it('a quantity whose unit cannot be read is left out and named, not written with a wrong size', async () => {
+    const store = await model("#2=IFCCONVERSIONBASEDUNIT(#90,.LENGTHUNIT.,'ELL',#91);", '#90=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);');
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(stats.quantitiesLeftOut).toEqual([{ entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'Length', reason: 'unknown-unit' }]);
+    expect(quantities(await readIfcx(content))).toEqual(ALL.filter((line) => !line.includes('.Length')));
+  });
+
+  it('the same for areas and volumes that the file gives no unit, since they follow the length unit', async () => {
+    const store = await model("#2=IFCCONVERSIONBASEDUNIT(#90,.LENGTHUNIT.,'ELL',#91);", '#90=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);', '', '#2');
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(stats.quantitiesLeftOut.map(({ quantityName, reason }) => [quantityName, reason])).toEqual(
+      ['Length', 'NetSideArea', 'GrossVolume'].map((name) => [name, 'unknown-unit']));
+    expect(quantities(await readIfcx(content))).toEqual(ALL.filter((line) => !/\.(Length|NetSideArea|GrossVolume) /.test(line)));
+  });
+
+  it('an official name is used only for what it stands for: an area called Length is no length', async () => {
+    const more = `#80=IFCQUANTITYAREA('Length',$,$,12.5,$);
+#81=IFCQUANTITYCOUNT('Height',$,$,3.,$);
+#82=IFCELEMENTQUANTITY('${guid(82)}',$,'Mine',$,$,(#80,#81));
+#83=IFCRELDEFINESBYPROPERTIES('${guid(83)}',$,$,$,(#21),#82);
+#21=IFCWALL('${guid(21)}',$,'other',$,$,$,$,$,$);`;
+    const attributes = (content: string): Record<string, unknown> =>
+      (JSON.parse(content) as { data: { attributes?: Record<string, unknown> }[] }).data.find((node) => node.attributes?.['bsi::ifc::prop::Name'] === 'other')!.attributes!;
+    const store = await model(MM, more);
+    const short = new Ifc5Exporter(store).export(known);
+    expect(attributes(short.content)).not.toHaveProperty(['bsi::ifc::prop::Length']);
+    expect(attributes(short.content)).not.toHaveProperty(['bsi::ifc::prop::Height']);
+    expect(short.stats.quantitiesLeftOut.filter(({ entityId }) => entityId === 21).map(({ quantityName, reason }) => [quantityName, reason])).toEqual(
+      [['Length', 'no-official-name'], ['Height', 'no-official-name']]);
+    const full = attributes(new Ifc5Exporter(store).export(all).content);
+    expect(full).not.toHaveProperty(['bsi::ifc::prop::Length']);
+    expect(full['bsi::ifc::v5a::Mine::Length']).toEqual({ type: 'IfcQuantityArea', value: 12.5, unit: 'm²' });
+  });
+
+  it('a value that is too large in SI units is named, not written as null', async () => {
+    const more = `#80=IFCQUANTITYLENGTH('Far',$,#81,1.E308,$);
+#81=IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);
+#82=IFCELEMENTQUANTITY('${guid(82)}',$,'Mine',$,$,(#80));
+#83=IFCRELDEFINESBYPROPERTIES('${guid(83)}',$,$,$,(#20),#82);`;
+    const { content, stats } = new Ifc5Exporter(await model(MM, more)).export(all);
+    expect(stats.quantitiesLeftOut).toEqual([{ entityId: 20, setName: 'Mine', quantityName: 'Far', reason: 'not-writable' }]);
+    expect(wallAttributes(content)).not.toHaveProperty(['bsi::ifc::v5a::Mine::Far']);
+  });
+
+  it('3000 mm in the STEP file are 3 m after export and import', async () => {
+    const more = `#80=IFCQUANTITYLENGTH('Height',$,$,3000.,$);
+#82=IFCELEMENTQUANTITY('${guid(82)}',$,'Mine',$,$,(#80));
+#83=IFCRELDEFINESBYPROPERTIES('${guid(83)}',$,$,$,(#20),#82);`;
+    const opened = await readIfcx(new Ifc5Exporter(await model(MM, more)).export(all).content);
+    expect(opened.lengthUnitScale).toBe(1);
+    expect(quantities(opened)).toContain('Mine.Height = 3 m (Length)');
+  });
+
+  it('areas and volumes in millimetres become square and cubic metres, whether the file names those units or only the length', async () => {
+    const big = `#80=IFCQUANTITYAREA('Area',$,$,7250000.,$);
+#81=IFCQUANTITYVOLUME('Volume',$,$,1500000000.,$);
+#82=IFCELEMENTQUANTITY('${guid(82)}',$,'Big',$,$,(#80,#81));
+#83=IFCRELDEFINESBYPROPERTIES('${guid(83)}',$,$,$,(#20),#82);`;
+    const declared = `#4=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);
+#5=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);`;
+    for (const store of [await model(MM, big, declared), await model(MM, big, '', '#2')]) {
+      const { content, stats } = new Ifc5Exporter(store).export(all);
+      expect(stats.quantitiesLeftOut).toEqual([]);
+      expect(quantities(await readIfcx(content)).filter((line) => line.startsWith('Big.'))).toEqual(['Big.Area = 7.25 m² (Area)', 'Big.Volume = 1.5 m³ (Volume)']);
+    }
+  });
+
+  it('a file in feet and pounds is written in SI units', async () => {
+    const imperial = (id: number, type: string, name: string, measure: string, factor: number, si: string): string =>
+      `#${id}=IFCCONVERSIONBASEDUNIT(#90,.${type}.,'${name}',#${id + 100});
+#${id + 100}=IFCMEASUREWITHUNIT(${measure}(${factor}),#${id + 200});
+#${id + 200}=IFCSIUNIT(*,.${type}.,${si});`;
+    const store = await model(imperial(2, 'LENGTHUNIT', 'FOOT', 'IFCLENGTHMEASURE', 0.3048, '$,.METRE.'), '#90=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);', [
+      imperial(4, 'AREAUNIT', 'SQUARE FOOT', 'IFCAREAMEASURE', 0.09290304, '$,.SQUARE_METRE.'),
+      imperial(5, 'VOLUMEUNIT', 'CUBIC FOOT', 'IFCVOLUMEMEASURE', 0.028316846592, '$,.CUBIC_METRE.'),
+      imperial(7, 'MASSUNIT', 'POUND', 'IFCMASSMEASURE', 0.45359237, '.KILO.,.GRAM.'),
+    ].join('\n'), '#2,#4,#5,#7');
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(stats.quantitiesLeftOut).toEqual([]);
+    // The width names centimetres itself, so the units of the file do not count for it.
+    expect(quantities(await readIfcx(content))).toEqual([
+      'Qto_WallBaseQuantities.GrossVolume = 0.042475269888 m³ (Volume)', 'Qto_WallBaseQuantities.GrossWeight = 1088.621688 kg (Weight)', 'Qto_WallBaseQuantities.Length = 822.99048 m (Length)',
+      'Qto_WallBaseQuantities.NetSideArea = 0.67354704 m² (Area)', 'Qto_WallBaseQuantities.Width = 0.57 m (Length)', 'Site data.Bricks = 812 (Count)', 'Site data.Curing = 3600 s (Time)',
+    ]);
+  });
+
+  it('two values under one key: the first is written, the other one named', async () => {
+    const second = `#50=IFCQUANTITYLENGTH('Length',$,$,9000.,$);
+#51=IFCELEMENTQUANTITY('${guid(51)}',$,'Qto_WallBaseQuantities',$,$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('${guid(52)}',$,$,$,(#20),#51);`;
+    for (const options of [all, known]) {
+      const { content, stats } = new Ifc5Exporter(await model(MM, second)).export(options);
+      expect(quantities(await readIfcx(content)).filter((line) => line.includes('.Length'))[0]).toContain('= 2.7001');
+      expect(stats.quantitiesLeftOut.filter(({ reason }) => reason === 'name-taken')).toEqual([{ entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'Length', reason: 'name-taken' }]);
+    }
+  });
+
+  it('a property keeps its key, and a name that would break the key is named', async () => {
+    const more = `#60=IFCPROPERTYSINGLEVALUE('Length',$,IFCLABEL('long'),$);
+#61=IFCPROPERTYSET('${guid(61)}',$,'Qto_WallBaseQuantities',$,(#60));
+#62=IFCRELDEFINESBYPROPERTIES('${guid(62)}',$,$,$,(#20),#61);
+#70=IFCQUANTITYLENGTH('Depth',$,$,1.,$);
+#71=IFCELEMENTQUANTITY('${guid(71)}',$,'a::b',$,$,(#70));
+#72=IFCRELDEFINESBYPROPERTIES('${guid(72)}',$,$,$,(#20),#71);`;
+    const { content, stats } = new Ifc5Exporter(await model(MM, more)).export(all);
+    expect(wallAttributes(content)['bsi::ifc::v5a::Qto_WallBaseQuantities::Length']).toEqual({ type: 'IfcText', value: 'long' });
+    expect(stats.quantitiesLeftOut.map(({ setName, quantityName, reason }) => [setName, quantityName, reason])).toEqual(
+      [['Qto_WallBaseQuantities', 'Length', 'name-taken'], ['a::b', 'Depth', 'not-writable']]);
+  });
+
+  it('without properties there are no quantities either, and nothing is reported', async () => {
+    const { content, stats } = new Ifc5Exporter(await model()).export({ ...all, includeProperties: false });
+    expect(quantities(await readIfcx(content))).toEqual([]);
+    expect(stats.quantitiesLeftOut).toEqual([]);
+  });
+
+  it('IFCX: a value without a unit gets none', async () => {
+    const node = { path: 'w', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: '' }, 'bsi::ifc::prop::Name': 'wall', 'bsi::ifc::prop::Volume': 2.5 } };
+    const store = await readIfcx(JSON.stringify({ header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {}, data: [node] }));
+    for (const options of [all, known]) expect(quantities(await readIfcx(new Ifc5Exporter(store).export(options).content))).toEqual(['Qto_WallBaseQuantities.Volume = 2.5 (Volume)']);
+  });
+});

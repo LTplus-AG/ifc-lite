@@ -19,7 +19,12 @@ import type { EntityTable } from '@ifc-lite/data';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { iterateEffectiveEntityIds } from './effective-entity-enumeration.js';
-import { createdEntityStringAttribute } from './created-entity-attributes.js';
+import {
+  createdEntityStringAttribute,
+  resolveSourceTypeName,
+  sourceEntityStringAttribute,
+} from './created-entity-attributes.js';
+import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 
@@ -106,17 +111,34 @@ function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): st
 }
 
 /**
- * Effective `Tag` attribute for an entity: a pending `UPDATE_ATTRIBUTE`
- * overlay edit wins over the base value, the same overlay-first rule every
- * other read in this package follows (`getForEntity`, `getPropertyValue`).
- * `EntityTable.getTag` is optional (server-parsed stores only, #1765); when
- * absent, only an overlay edit can supply a Tag match.
+ * Effective root attribute (`GlobalId`, `Name`, or `Tag`) for a source entity
+ * in export precedence (retype, positional override including `null` clear,
+ * queued named edit, else base column). `EntityTable.getTag` is optional
+ * (server-parsed stores only, #1765); when absent, only an overlay edit can
+ * supply a Tag match.
  */
-function resolveTag(entities: EntityTable, mutationView: MutablePropertyView, expressId: number): string {
-  for (const { name, value } of mutationView.getAttributeMutationsForEntity(expressId)) {
-    if (name === 'Tag') return value;
-  }
-  return entities.getTag?.(expressId) ?? '';
+function resolveSourceAttribute(
+  entities: EntityTable,
+  mutationView: MutablePropertyView,
+  strings: StringLookup,
+  row: number,
+  expressId: number,
+  attribute: 'GlobalId' | 'Name' | 'Tag',
+  schemaVersion?: ModelSchema,
+): string {
+  const baseValue = attribute === 'GlobalId'
+    ? (strings?.get(entities.globalId[row]) || '')
+    : attribute === 'Name'
+      ? (strings?.get(entities.name[row]) || '')
+      : (entities.getTag?.(expressId) ?? '');
+  return sourceEntityStringAttribute(
+    mutationView,
+    expressId,
+    () => resolveSourceTypeName(entities, row, expressId),
+    attribute,
+    baseValue,
+    schemaVersion,
+  );
 }
 
 /** No parsed index here: `CsvConnector` holds only the `EntityTable`. */
@@ -149,7 +171,8 @@ function buildSimpleIndex(
   entities: EntityTable,
   mutationView: MutablePropertyView,
   strings: StringLookup,
-  strategy: Extract<MatchStrategy, { type: 'globalId' | 'expressId' | 'name' | 'tag' }>
+  strategy: Extract<MatchStrategy, { type: 'globalId' | 'expressId' | 'name' | 'tag' }>,
+  schemaVersion?: ModelSchema,
 ): Map<string, number[]> {
   const index = new Map<string, number[]>();
   const { ids, rowOf } = effectiveCandidates(entities, mutationView);
@@ -162,21 +185,21 @@ function buildSimpleIndex(
     switch (strategy.type) {
       case 'globalId':
         key = created
-          ? createdEntityStringAttribute(mutationView, created, 'GlobalId')
-          : strings?.get(entities.globalId[row!]) || '';
+          ? createdEntityStringAttribute(mutationView, created, 'GlobalId', schemaVersion)
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'GlobalId', schemaVersion);
         break;
       case 'expressId':
         key = String(expressId);
         break;
       case 'name':
         key = (created
-          ? createdEntityStringAttribute(mutationView, created, 'Name')
-          : strings?.get(entities.name[row!]) || '').toLowerCase();
+          ? createdEntityStringAttribute(mutationView, created, 'Name', schemaVersion)
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Name', schemaVersion)).toLowerCase();
         break;
       case 'tag':
         key = created
-          ? createdEntityStringAttribute(mutationView, created, 'Tag')
-          : resolveTag(entities, mutationView, expressId);
+          ? createdEntityStringAttribute(mutationView, created, 'Tag', schemaVersion)
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Tag', schemaVersion);
         break;
     }
     if (key) addToIndex(index, key, expressId);
@@ -256,7 +279,8 @@ export function buildMatchContext(
   mutationView: MutablePropertyView,
   strings: StringLookup,
   strategy: MatchStrategy,
-  rows: CsvRow[]
+  rows: CsvRow[],
+  schemaVersion?: ModelSchema,
 ): MatchContext {
   const columnMissing =
     rows.length > 0 && !rows.some((row) => Object.prototype.hasOwnProperty.call(row, strategy.column));
@@ -267,7 +291,7 @@ export function buildMatchContext(
   }
 
   return {
-    index: buildSimpleIndex(entities, mutationView, strings, strategy),
+    index: buildSimpleIndex(entities, mutationView, strings, strategy, schemaVersion),
     valueTypes: [PropertyValueType.String],
     columnMissing,
   };

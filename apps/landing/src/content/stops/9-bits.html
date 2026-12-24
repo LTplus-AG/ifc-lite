@@ -1,0 +1,31 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Columns, not objects.</title>
+<lead>
+  <p>Ids, types and names are stored as flat arrays. Small in memory, quick to scan, cheap to pass between workers.</p>
+</lead>
+<acts>
+  <div class="out" data-own></div>
+  <p class="acts"><a class="btn" href="#site" data-deeper>Back to the landscape</a></p>
+</acts>
+<what>
+  <p>Take the parser alone, or all {{packages.count}} packages. Scripts and agents get the same engine.</p>
+  <dl class="nums two">
+    <div><dt>{{cli.commands}}</dt><dd>commands in the CLI</dd></div>
+    <div><dt>{{mcp.tools}}</dt><dd>tools for agents, over MCP</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="sh" title="Terminal">
+npm install -g @ifc-lite/cli
+ifc-lite query model.ifc --type IfcDoor --json
+ifc-lite export model.ifc --format csv --type IfcWall
+  </x-code>
+  <x-code lang="sh" title="For an agent, over MCP">
+npx @ifc-lite/mcp ./model.ifc
+npx @ifc-lite/mcp ./model.ifc --read-only
+  </x-code>
+</how>
+<proof>
+  <p>Every change is checked in public: types, unit tests, geometry parity and size limits.</p>
+  <p class="more"><a href="/docs/guide/cli/">CLI</a> <a href="/docs/guide/mcp/">MCP</a> <a href="/docs/api/typescript/">TypeScript API</a> <a href="/docs/architecture/overview/">Architecture</a> <a href="#index">Sheet index</a></p>
+</proof>

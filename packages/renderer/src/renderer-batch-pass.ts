@@ -12,6 +12,7 @@ import type { Camera } from './camera.js';
 import { packClipBox } from './clip-box.js';
 import { projectedAabbRadiusPx, type CullCameraState } from './contribution-cull.js';
 import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from './entity-color-table.js';
+import type { EntityLayer, EntityLayers } from './entity-layers.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import { computeNativeTransparentSplitDepth, type NativeTransparentDepthSource } from './external-tile-layer.js';
 import { fullDetailParts, type FullDetailBatches } from './full-detail-batches.js';
@@ -65,6 +66,9 @@ export interface ClassifyFrameBatchesInput {
   xray: XRayAlpha;
   scene: Scene;
   gpuVisibility: boolean;
+  entityLayers: Pick<EntityLayers, 'split'>;
+  /** Upload the layers' tables; false when this frame must draw without layers. */
+  commitLayers(): boolean;
   device: GPUDevice;
   pipeline: RenderPipeline;
   partialEpochChanged: boolean;
@@ -76,7 +80,8 @@ export interface ClassifyFrameBatchesResult {
   transparentBatches: BatchedMesh[];
   filtered: Map<BatchedMesh, AlphaBatchLike>;
   lodBatches: Set<number>;
-  partiallyVisibleBatches: PartialBatchRequest[];
+  /** The subsets of split batches in batch order, which is their blend order: a sub-batch to cut, or a layer of a batch without CPU pieces (#14772). */
+  partiallyVisibleBatches: (PartialBatchRequest | EntityLayer)[];
   frustumCulled: number;
   contributionCulled: number;
   notResident: number;
@@ -122,11 +127,13 @@ export interface EncodeBatchedMeshDrawContext {
   lodBatches: ReadonlySet<number>;
   fullDetail: FullDetailBatches | undefined;
   choosePart(part: LodPart): PartDraw;
+  /** The group 3 a layer draws with, and the shared one every other draw expects. */
+  entityTables: { layerBindGroup(table: EntityLayer['table']): GPUBindGroup; readonly bindGroup: GPUBindGroup };
 }
 
 /** Context for building and drawing X-Ray / colour-override partial sub-batches. */
 export interface DrawPartialSubBatchesContext {
-  partiallyVisibleBatches: readonly PartialBatchRequest[];
+  partiallyVisibleBatches: ClassifyFrameBatchesResult['partiallyVisibleBatches'];
   scene: Scene;
   device: GPUDevice;
   pipeline: RenderPipeline;
@@ -135,8 +142,8 @@ export interface DrawPartialSubBatchesContext {
   colorOverrides: RGBAOverrideMap | null;
   xrayFades: ((expressId: number) => boolean) | undefined;
   bindPipeline(pipeline: GPURenderPipeline): void;
-  pipeFor(batch: BatchedMesh, kind: 'opaque' | 'transparent'): GPURenderPipeline;
-  drawBatch(batch: BatchedMesh, transparent: boolean): void;
+  pipeFor(batch: BatchedMesh, kind: 'opaque' | 'transparent', layer?: EntityLayer): GPURenderPipeline;
+  drawBatch(batch: BatchedMesh, transparent: boolean, layer?: EntityLayer): void;
   holdGlass(transparent: boolean, splitDepth?: number): void;
   relativeToEyeFrame: RelativeToEyeFrame;
   transparentBatches: readonly NativeTransparentDepthSource[];
@@ -185,6 +192,8 @@ export function classifyFrameBatches(input: ClassifyFrameBatchesInput): Classify
       : opaqueBatches).push(b);
   };
 
+  /** `at`: how many sub-batches are drawn before the layers. */
+  const layered: { whole: BatchedMesh; part: AlphaBatchLike | null; layers: readonly EntityLayer[]; at: number }[] = [];
   for (const batch of input.loopBatches) {
     if (batch.bounds) {
       if (!isRteAabbVisible(input.frustum, batch.bounds, input.rteCullCamera)) { frustumCulled++; continue; }
@@ -216,15 +225,27 @@ export function classifyFrameBatches(input: ClassifyFrameBatchesInput): Classify
       for (const sub of input.scene.subsetStandIns(batch)) route(sub, part);
       continue;
     }
+    const layers = input.entityLayers.split(whole, part, partialRequests, nativelyTransparent, input.pipeline);
+    if (layers) { layered.push({ whole, part, layers, at: partialRequests.items.length }); continue; }
     route(whole, part);
   }
+  const layersReady = layered.length > 0 && input.commitLayers();
+  const partiallyVisibleBatches: ClassifyFrameBatchesResult['partiallyVisibleBatches'] = [];
+  let taken = 0;
+  const takeUntil = (at: number): void => { while (taken < at) partiallyVisibleBatches.push(partialRequests.items[taken++]!); };
+  for (const { whole, part, layers, at } of layered) {
+    if (!layersReady) { route(whole, part); continue; }
+    takeUntil(at);
+    for (const layer of layers) partiallyVisibleBatches.push(layer);
+  }
+  takeUntil(partialRequests.items.length);
 
   // Only retire on epoch changes (#4129): steady-state frames keep the exact same split shape.
   if (input.partialEpochChanged) input.scene.retireUnusedAlphaSlots(partialRequests.requestedKeys());
 
   return {
     opaqueBatches, transparentBatches, filtered, lodBatches,
-    partiallyVisibleBatches: partialRequests.items,
+    partiallyVisibleBatches,
     frustumCulled, contributionCulled, notResident,
   };
 }
@@ -258,15 +279,16 @@ export function resolveBatchPipeline(
   batch: BatchedMesh,
   kind: 'opaque' | 'transparent',
   ctx: ResolveBatchPipelineContext,
+  layer?: EntityLayer,
 ): GPURenderPipeline {
   if (kind === 'opaque') {
     return pipeline.opaquePipeline(
       batch.quantized ? 'quantized' : 'flat',
-      ctx.filtered.has(batch) ? ctx.filteredMode : ctx.flatMode,
+      layer || ctx.filtered.has(batch) ? ctx.filteredMode : ctx.flatMode,
       !ctx.deferPost,
     );
   }
-  const ghost = ctx.xray.isGhostBatch(ctx.drawnPart(batch))
+  const ghost = ctx.xray.isGhostBatch(layer?.part ?? ctx.drawnPart(batch))
     ? pipeline.getGhostPipeline(!!batch.quantized, ctx.requestRender)
     : null;
   return ghost ?? (batch.quantized ? pipeline.getQuantizedPipelineVariant('transparent') : null) ?? pipeline.getTransparentPipeline();
@@ -278,11 +300,13 @@ export function encodeBatchedMeshDraw(
   transparent: boolean,
   ctx: EncodeBatchedMeshDrawContext,
   stats: BatchDrawCounters,
+  layer?: EntityLayer,
 ): void {
-  if (!batch.bindGroup || !batch.uniformSlot) return;
+  const { bindGroup, uniformSlot } = layer ? { bindGroup: layer.bindGroup, uniformSlot: layer.slot } : batch;
+  if (!bindGroup || !uniformSlot) return;
 
   const { tpl, tplFlags, overrideU32, relativeToEyeFrame, filtered, drawnPart, lodBatches, fullDetail, choosePart } = ctx;
-  const part = drawnPart(batch);
+  const part = layer?.part ?? drawnPart(batch);
   tpl[32] = batch.color[0];
   tpl[33] = batch.color[1];
   tpl[34] = batch.color[2];
@@ -294,7 +318,7 @@ export function encodeBatchedMeshDraw(
   tpl[29] = o ? o[1] : 0;
   tpl[30] = o ? o[2] : 0;
   if (!relativeToEyeFrame.tryPackDrawableOrigin(o ?? DEFAULT_BATCH_ORIGIN, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) return;
-  tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY | (filtered.has(batch) ? MESH_FLAG_ENTITY_VISIBILITY : 0);
+  tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY | (layer || filtered.has(batch) ? MESH_FLAG_ENTITY_VISIBILITY : 0);
 
   const qz = batch.quantized;
   tpl[56] = qz ? qz.min[0] : 0;
@@ -303,53 +327,61 @@ export function encodeBatchedMeshDraw(
   tpl[59] = qz ? qz.step : 0;
 
   // Transparent draws holding user-faded ids keep their fade alongside override paint (#13179).
-  const painted = batchHasColorOverride(batch, ctx.colorOverrides, ctx.colorOverrideGen)
+  const painted = batchHasColorOverride(layer?.part ?? batch, ctx.colorOverrides, ctx.colorOverrideGen)
     && (!transparent || ctx.xray.holdsFade(part));
   packOverrideParams(overrideU32, batchEntityIdAnchor(batch), painted, ctx.emphasizeOverrides, transparent);
   overrideU32[0] = batchEntityIdAnchor(batch) ?? 0xFFFFFFFF;
-  stageMeshUniforms(batch.uniformSlot, tpl);
+  stageMeshUniforms(uniformSlot, tpl);
   overrideU32.fill(0);
 
   const useLod1 = batch.lod1IndexBuffer && batch.lod1IndexCount && lodBatches.has(batch.id);
   const pass = ctx.getPass();
-  pass.setBindGroup(0, batch.bindGroup);
+  pass.setBindGroup(0, bindGroup);
+  if (layer) pass.setBindGroup(3, ctx.entityTables.layerBindGroup(layer.table));
   pass.setVertexBuffer(0, batch.vertexBuffer);
   const drawn = drawBatchIndices(pass, batch, !!useLod1, fullDetail?.has(batch) ? fullDetailParts(choosePart) : choosePart);
+  if (layer) pass.setBindGroup(3, ctx.entityTables.bindGroup);
   if (drawn & 1) stats.batchesAtLod1++;
   stats.drawCalls += drawn >> 1;
   if (drawn > 0) stats.batchesDrawn++; else if (batch.lodParts) stats.batchesContributionCulled++;
 }
 
-/** Resolve cached partial sub-batches and draw opaque subsets before holding glass and drawing transparent subsets. */
+/** Draw the subsets of split batches, as cached sub-batches or as layers: opaque ones first, then hold glass and draw the transparent ones. */
 export function drawPartialSubBatches(ctx: DrawPartialSubBatchesContext): void {
   if (ctx.partiallyVisibleBatches.length === 0) return;
 
   // Transparent subsets wait until after all opaque subsets so X-Rayed opaque groups keep full depth.
-  const transparentSubBatches: BatchedMesh[] = [];
-  for (const { sourceBatch, sourceBatchKey, colorKey, visibleIds, color } of ctx.partiallyVisibleBatches) {
+  const transparentSubsets: { batch: BatchedMesh; layer?: EntityLayer }[] = [];
+  const draw = (batch: BatchedMesh, alpha: number, layer?: EntityLayer): void => {
+    const part = layer?.part ?? batch;
+    if (shouldRouteBatchTransparent(ctx.alphaForBatch(part, alpha), batchEntities(part), ctx.colorOverrides, ctx.xrayFades)) {
+      transparentSubsets.push({ batch, layer });
+      return;
+    }
+    ctx.bindPipeline(ctx.pipeFor(batch, 'opaque', layer));
+    ctx.drawBatch(batch, false, layer);
+  };
+  for (const item of ctx.partiallyVisibleBatches) {
+    if ('part' in item) { draw(item.batch, item.batch.color[3], item); continue; }
+    const { sourceBatch, sourceBatchKey, colorKey, visibleIds, color } = item;
     const subBatch = ctx.scene.getOrCreatePartialBatch(
       sourceBatchKey, colorKey, visibleIds, ctx.device, ctx.pipeline, ctx.partialBatchEpoch,
     );
     if (!subBatch) continue;
 
     ctx.scene.recordBatchSubsetDrawn(sourceBatch, true, sourceBatchKey);
-    const isTransparent = shouldRouteBatchTransparent(
-      ctx.alphaForBatch(subBatch, color[3]), batchEntities(subBatch), ctx.colorOverrides, ctx.xrayFades,
-    );
-    if (isTransparent) { transparentSubBatches.push(subBatch); continue; }
-    ctx.bindPipeline(ctx.pipeFor(subBatch, 'opaque'));
-    ctx.drawBatch(subBatch, false);
+    draw(subBatch, color[3]);
   }
-  if (transparentSubBatches.length > 0) {
+  if (transparentSubsets.length > 0) {
     ctx.holdGlass(
       true,
       computeNativeTransparentSplitDepth(
-        ctx.relativeToEyeFrame, transparentSubBatches, ctx.transparentBatches, ctx.transparentMeshes, ctx.transparentInstances,
+        ctx.relativeToEyeFrame, transparentSubsets.map((s) => s.batch), ctx.transparentBatches, ctx.transparentMeshes, ctx.transparentInstances,
       ),
     );
   }
-  for (const subBatch of transparentSubBatches) {
-    ctx.bindPipeline(ctx.pipeFor(subBatch, 'transparent'));
-    ctx.drawBatch(subBatch, true);
+  for (const { batch, layer } of transparentSubsets) {
+    ctx.bindPipeline(ctx.pipeFor(batch, 'transparent', layer));
+    ctx.drawBatch(batch, true, layer);
   }
 }

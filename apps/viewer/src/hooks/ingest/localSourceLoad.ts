@@ -6,24 +6,22 @@
  * `loadFile` for a local file once it is admitted: unbounded streaming, the
  * OPFS fast reopen, preflight and Gaussian admission, LandXML, the source read
  * and identity, and the per-format branches. A STEP/IFC source continues in
- * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget);
- * behaviour is unchanged.
+ * `wasmModelLoad.ts`. Moved out of `useIfcLoader.ts` (module-size budget).
  */
 
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
 import { classifyLoadError, errorCaptureProps } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
 import { serverUploadsEnabled } from '../../lib/processing-server.js';
 import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../../utils/acquireFileBuffer.js';
@@ -43,7 +41,7 @@ import { inspectGaussianAdmission } from './gaussianAdmission.js';
 import { loadGaussianCapture } from './gaussianLoad.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
@@ -75,7 +73,7 @@ export interface LoadBindings {
   readonly serverAttempted: boolean;
 }
 
-export interface LocalLoadContext {
+export interface LocalLoadContext extends ModelDataWriters {
   file: File;
   modelId: string;
   target: LoadTarget;
@@ -120,13 +118,9 @@ export interface LocalLoadContext {
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   setProgress: ViewerState['setProgress'];
   setError: ViewerState['setError'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
   updateModel: ViewerState['updateModel'];
   setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
 }
 
 export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
@@ -169,7 +163,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
-      if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
+      if (opfsOutcome === 'served') { initializeModel(); return; } // already initialized: this releases the adds that waited for its ids
+      if (opfsOutcome === 'stale') { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
     } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
     if (opfsBeginThrew) throw opfsBeginErr;
   }
@@ -357,8 +352,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
     loadState: 'error',
     loadError: friendly,
   });
-  if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
-  else showLoadError(friendly, kind);
+  if (!await announceOrShowFailure(err, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(friendly, kind))) return;
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of
   // ours, so `load_stage` + `error_type` + `online` are all the triage

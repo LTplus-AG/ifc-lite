@@ -311,7 +311,7 @@ export const pack30Fr = {
   "roomTool.update.noSelection": "Sélectionnez d'abord les pièces à mettre à jour",
   "roomTool.update.none": "Aucune des pièces sélectionnées n'a pu être mise à jour : chacune doit être une extrusion en plan sur un étage, à l'intérieur de murs",
   "roomTool.update.skipped": { one: "{countDisplay} pièce sélectionnée a été laissée telle quelle : ce n'est pas une extrusion en plan sur un étage, ou aucun mur ne l'entoure", other: "{countDisplay} pièces sélectionnées ont été laissées telles quelles : ce ne sont pas des extrusions en plan sur un étage, ou aucun mur ne les entoure", many: "{countDisplay} de pièces sélectionnées ont été laissées telles quelles : ce ne sont pas des extrusions en plan sur un étage, ou aucun mur ne les entoure" },
-  "roomTool.wasmFailed": "Le moteur des pièces n'a pas été chargé ; les pièces ne peuvent donc pas être calculées : rechargez la page et réessayez",
+  "roomTool.wasmFailed": "Le moteur des pièces n'a pas été chargé ; les pièces ne peuvent donc pas être calculées pour le moment. Réessayez plus tard",
   "roomTool.palette": "Créer des pièces",
   "roomTool.loading": "Lecture des murs… réessayez dans un instant",
   "roomTool.noWalls": "Aucun mur de cet étage n'entoure une pièce : dessinez les murs, ou passez à Dessiner",

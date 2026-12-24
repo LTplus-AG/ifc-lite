@@ -22,9 +22,15 @@ const CSS_PRELOAD_FAILURE = /unable to preload css for /i;
  * Expected a JavaScript module script but the server responded with a MIME type
  * of text/html". Same skew, no 404 anywhere. ifclite.com does return a real 404
  * for `/assets/*`, but the recovery should not depend on that staying true.
+ * WebKit words that one "'text/html' is not a valid JavaScript MIME type".
+ *
+ * Checked against `import()` itself in Chromium 159, Firefox 159 and WebKit 27.2:
+ * an HTTP error, a cut connection and a wrong MIME type, on the module or on one
+ * it imports, always read like this. A module that arrived and then threw, did
+ * not parse or lacks an export rejects with its own error instead (#14702).
  */
 const MODULE_LOAD_FAILURE =
-  /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|failed to load module script/i;
+  /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|failed to load module script|is not a valid javascript mime type/i;
 
 /** Pull a message out of whatever was thrown, without assuming an Error. */
 function messageOf(err: unknown): string {

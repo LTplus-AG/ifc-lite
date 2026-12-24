@@ -49,10 +49,11 @@ describe('reloadActiveModelInPlace', () => {
     activate({ sourceFile: file });
     useViewerStore.setState({ mergeLayersPendingReload: true, geometryModePendingReload: true });
 
-    await reloadActiveModelInPlace(async (source) => {
+    await reloadActiveModelInPlace(async (source, onReplaced) => {
       assert.equal(useViewerStore.getState().mergeLayersPendingReload, false);
       assert.equal(useViewerStore.getState().geometryModePendingReload, false);
       loads.push(source);
+      onReplaced();
 
       // A setting changed while the replacement is loading needs its own reload.
       const state = useViewerStore.getState();
@@ -64,6 +65,14 @@ describe('reloadActiveModelInPlace', () => {
     assert.equal(useViewerStore.getState().geometryModePendingReload, false);
   });
 
+  it('offers the reload again when the load did not replace the model (#14927)', async () => {
+    activate({ sourceFile: new File(['ISO-10303-21;'], 'local.ifc') });
+    useViewerStore.setState({ geometryModePendingReload: true });
+    await reloadActiveModelInPlace(loadFile, () => { notices++; });
+    assert.equal(useViewerStore.getState().geometryModePendingReload, true);
+    assert.equal(useViewerStore.getState().mergeLayersPendingReload, false);
+  });
+
   it('tells the user a server-processed model is unchanged, and loads nothing', async () => {
     activate({ processedModel: { sha256: 'a'.repeat(64), bytes: 1000 } });
     await reloadActiveModelInPlace(loadFile, () => { notices++; });
@@ -72,10 +81,12 @@ describe('reloadActiveModelInPlace', () => {
     assert.equal(pageReloads, 0, 'a page reload would drop a model opened in code');
   });
 
-  it('falls back to a page reload for a model with no source of either kind', async () => {
+  it('falls back to a page reload for a model with no source of either kind, and whoever stays keeps the offer', async () => {
     activate({});
+    useViewerStore.setState({ geometryModePendingReload: true });
     await reloadActiveModelInPlace(loadFile, () => { notices++; });
     assert.deepEqual(loads, []);
     assert.equal(pageReloads, 1);
+    assert.equal(useViewerStore.getState().geometryModePendingReload, true);
   });
 });

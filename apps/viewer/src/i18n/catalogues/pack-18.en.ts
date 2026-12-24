@@ -12,6 +12,9 @@ export const pack18En = {
   'hierarchy.layerGrouping.none': 'None',
   'hierarchy.layerGrouping.unavailable': 'Classification unavailable',
   'hierarchy.layerGrouping.unclassified': 'Unclassified',
+  'hierarchy.classification.noSystem': 'No classification source',
+  'hierarchy.classification.editionNotSpecified': 'not specified',
+  'hierarchy.classification.editions': { one: '{name} ({count} edition)', other: '{name} ({count} editions)' },
   // HierarchyNode: model-header row
   'hierarchy.node.repositionAriaLabel': 'Reposition model {name}',
   'hierarchy.node.repositionTooltip': 'Reposition model',
@@ -149,6 +152,7 @@ export const pack18En = {
   // HierarchyPanel: Groups-tab sub-filter chips
   'hierarchy.panel.groupFilter.systems': 'Systems',
   'hierarchy.panel.groupFilter.zones': 'Zones',
+  'hierarchy.panel.groupFilter.classifications': 'Classifications',
   'hierarchy.panel.groupFilter.other': 'Other',
   // HierarchyPanel: section headers per grouping mode
   'hierarchy.panel.sectionTitle.spatial': 'Hierarchy',

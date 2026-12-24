@@ -215,7 +215,8 @@ export function collectModifications(
   }
 
   if (pass.schema === 'IFC2X3' && (definedRelations || pass.converting)) {
-    const setContext = ctx.propertySetContext();
+    // Without `applyMutations` the file is written as opened, so the session's edits must not be read here.
+    const setContext = pass.overlayActive ? ctx.propertySetContext() : { ...ctx.propertySetContext(), mutationView: null };
     splitRelationsForIfc2x3(pass, options, setContext,
       definedRelations ?? buildRelDefinesByPropertiesIndex(setContext, pass.effective).relations,
       id => !isOmittedFromPassOutput(pass, id));

@@ -17,6 +17,7 @@ import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import { createCompactRuleCoverage, type SharedCoverageTable } from './clash-catalog-geom';
 import { ChunkBufferPool, packChunkBuffers, packPrototypes, partitionPageIntoChunks, type ChunkBufferPools } from './clash-chunk-pack';
 import { appendChunkFindings, catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, resolveRuleCap, resolveRuleThresholds, sliceBroadPageForCap, withoutMembership, type RawFinding } from './clash-page-reduce';
+import { readAgainWhenReleased, refuseReleasedShapes } from './clash-released-shapes';
 import { ClashWorkerPool, pickClashWorkerCount, prototypeTableBytes, schedulePageChunks, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
@@ -29,12 +30,19 @@ export interface WorkerClashRunOutput {
   readonly buildElementTypes: () => Array<{ model: string; key: string; tag: string }>;
 }
 
-/** Run clash detection end-to-end across the multi-worker Rust/WASM pool, releasing all resources in `finally`. */
-export async function runClashWithWorkers(opts: {
+interface WorkerClashRunOptions {
   rulesOrBuild: ClashRule[] | ((elements: ReadonlyArray<{ model: string; key: string; ref: number; tag: string }>) => ClashRule[]);
   tolerance: number; excludeVoidsAndHosts?: boolean; maxCandidatePairs?: number;
   signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
-}): Promise<WorkerClashRunOutput | null> {
+}
+
+/** Run clash detection across the multi-worker Rust/WASM pool, again when shapes were released from memory during it (#14887). */
+export function runClashWithWorkers(opts: WorkerClashRunOptions): Promise<WorkerClashRunOutput | null> {
+  return readAgainWhenReleased(opts.signal, () => detectWithWorkers(opts), refuseReleasedShapes);
+}
+
+/** One end-to-end read and detection, releasing all resources in `finally`. */
+async function detectWithWorkers(opts: WorkerClashRunOptions): Promise<WorkerClashRunOutput | null> {
   const { rulesOrBuild, tolerance, signal, onProgress } = opts;
   if (!Number.isFinite(tolerance)) throw new NonFiniteToleranceError('settings.tolerance', tolerance);
   const excludeVoidsAndHosts = opts.excludeVoidsAndHosts ?? DEFAULT_CLASH_SETTINGS.excludeVoidsAndHosts;

@@ -11,6 +11,7 @@
  */
 
 import { useViewerStore } from '@/store';
+import { sceneHoldsReleasedShapes } from '@/lib/geometry-backing/scene-released';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 
 export type ReadbackKind = 'hover' | 'drag' | 'place' | 'finish';
@@ -38,8 +39,7 @@ function loadGate(): Promise<Gate> {
  * read it finished) returns false: act now. The scope a placement is dropped by is captured here, now.
  */
 export function viaReadback(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => void, x = 0, y = 0): boolean {
-  const scene = ctx.renderer.getScene() as { isGeometryDataReleased?: () => boolean };
-  if (acting || scene.isGeometryDataReleased?.() !== true) return false;
+  if (acting || !sceneHoldsReleasedShapes(ctx.renderer)) return false;
   // A placement's (x, y) names a surface only under the view and the visibility it was clicked in: keep both.
   const place = kind === 'place';
   const scope = { tool: ctx.activeToolRef.current, gesture: useViewerStore.getState().measureGestureEpoch,

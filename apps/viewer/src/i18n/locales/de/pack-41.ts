@@ -308,6 +308,9 @@ export const pack41De = {
   "viewerShell.staleDeployment.notice": "Eine neue Viewer-Version ist verfügbar — zum Fortfahren neu laden.",
   "viewerShell.staleDeployment.offline": "Offline. Verbindung wiederherstellen, um fortzufahren.",
   "viewerShell.staleDeployment.reconnected": "Die Verbindung ist wiederhergestellt. Seite neu laden, um fortzufahren.",
+  "viewerShell.staleDeployment.unsaved": "Nicht gespeicherte Änderungen gehen dabei verloren.",
+  "viewerShell.staleDeployment.unsavedEntries": "Noch nicht gespeicherte Eingaben gehen dabei verloren.",
+  "viewerShell.missingFile.message": "Diese Funktion ist im Moment nicht verfügbar: Eine benötigte Datei konnte nicht geladen werden. Alles Geöffnete bleibt offen. Bitte später erneut versuchen.",
   "viewerShell.staleDeployment.reopenPrompt": "Der Viewer wurde aktualisiert und neu geladen. {files} erneut öffnen, um fortzufahren.",
   "viewerShell.staleDeployment.reopenAction": "Datei öffnen…",
   "viewerShell.hostConfig.errorTitle": "Der Viewer konnte nicht gestartet werden",
@@ -336,6 +339,7 @@ export const pack41De = {
     other: "Das offene Modell hat {count} nicht exportierte Änderungen. Wenn „{name}“ als Ebene hinzugefügt wird, wird das Modell neu geladen und die Änderungen werden verworfen. Um sie zu behalten, abbrechen und zuerst exportieren.",
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Hinzufügen und Änderungen verwerfen",
-  "viewerShell.file.ifcxLayerEditedMeanwhile": "Das offene Modell wurde bearbeitet, während „{name}“ hinzugefügt wurde. Die Datei wurde deshalb nicht hinzugefügt. Exportiere die Änderungen und füge die Datei dann erneut hinzu.",
+  "viewerShell.file.ifcxLayerEditedMeanwhile": "Das offene Modell wurde bearbeitet, während „{name}“ hinzugefügt wurde. Die Datei wurde deshalb nicht hinzugefügt. Zuerst die Änderungen exportieren, dann die Datei erneut hinzufügen.",
+  "viewerShell.file.openEditedMeanwhile": "Die offenen Modelle wurden bearbeitet, während „{name}“ geöffnet wurde, und bleiben deshalb geöffnet. Zuerst die Änderungen exportieren, dann die Datei erneut öffnen.",
   "viewerShell.toast.dismiss": "Benachrichtigung schließen",
 } satisfies Catalogue;

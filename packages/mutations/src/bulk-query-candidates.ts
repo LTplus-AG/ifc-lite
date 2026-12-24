@@ -24,7 +24,12 @@
 import { IfcTypeEnum, type EntityTable } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { iterateEffectiveEntityIds } from './effective-entity-enumeration.js';
-import { createdEntityStringAttribute } from './created-entity-attributes.js';
+import {
+  createdEntityStringAttribute,
+  resolveSourceTypeName,
+  sourceEntityStringAttribute,
+} from './created-entity-attributes.js';
+import type { ModelSchema } from './schema-attribute-names.js';
 
 /** Placeholder class for a row whose enum has no name. It is never matched by name. */
 const UNNAMED_ROW = 'IFC-LITE-UNNAMED-ROW';
@@ -79,12 +84,18 @@ export function effectiveRootAttribute(
   row: number | undefined,
   expressId: number,
   attribute: 'GlobalId' | 'Name',
+  schema?: ModelSchema,
 ): string {
   const created = row === undefined ? view.getNewEntity(expressId) : null;
-  if (created) return createdEntityStringAttribute(view, created, attribute);
+  if (created) return createdEntityStringAttribute(view, created, attribute, schema);
   if (row === undefined) return '';
-  for (const edit of view.getAttributeMutationsForEntity(expressId)) {
-    if (edit.name === attribute) return edit.value;
-  }
-  return strings.get(attribute === 'GlobalId' ? entities.globalId[row] : entities.name[row]);
+  const baseValue = strings.get(attribute === 'GlobalId' ? entities.globalId[row] : entities.name[row]);
+  return sourceEntityStringAttribute(
+    view,
+    expressId,
+    () => resolveSourceTypeName(entities, row, expressId),
+    attribute,
+    baseValue,
+    schema,
+  );
 }

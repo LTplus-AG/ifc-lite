@@ -182,6 +182,9 @@ test('EVERY wasm-pack out-dir under a scan root is excluded, not just the defaul
   assert.equal(licenseHeaderFor('packages/wasm/pkg-core/ifc-lite.js'), null);
   assert.equal(licenseHeaderFor('packages/wasm/pkg-diff/ifc-lite-diff.d.ts'), null);
   assert.notEqual(licenseHeaderFor('packages/wasm/pkg-diff-source/owned.ts'), null);
+  // Copied there by apps/landing/build-docs.sh.
+  assert.equal(licenseHeaderFor('apps/landing/public/wasm/ifc-lite.js'), null);
+  assert.notEqual(licenseHeaderFor('apps/landing/public/theme.js'), null);
   // rust/csg-thread-bench/build.sh:20-21, relative to the script's own dir.
   assert.equal(licenseHeaderFor('rust/csg-thread-bench/web/pkg-plain/csgbench.js'), null);
   assert.equal(licenseHeaderFor('rust/csg-thread-bench/web/pkg-threaded/csgbench.js'), null);

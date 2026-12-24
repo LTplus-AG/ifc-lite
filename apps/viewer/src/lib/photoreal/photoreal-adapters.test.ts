@@ -482,6 +482,17 @@ describe('collectPhotorealScene', () => {
     assert.deepEqual(fresh(alphaScene).map((g) => g.material.color[3]).sort(), [0.9498, 0.9502]);
   });
 
+  it('keeps the normal of a sloped repeated part square to its face when plan and height scale differently (#14909)', () => {
+    const piece = { expressId: 2, modelIndex: 0, templateIndex: 0, byteOffset: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1]),
+      normals: new Float32Array([0, -1, 1, 0, -1, 1, 0, -1, 1].map((v) => v * Math.SQRT1_2)), indices: new Uint32Array([0, 1, 2]),
+      linear: [1, 0, 0, 0, 3, 0, 0, 0, 1] as const, origin: [0, 0, 0] as const, color: red, occurrenceKey: '2:inst:0:0', appearanceStyleId: 37 };
+    const scene = collectPhotorealScene({ iterateMeshData() { throw new Error('the direct walk is used'); }, *iterateFlatMeshData() { /* none */ }, *iterateInstancedPieces() { yield piece; } });
+    const [group] = fresh(scene), n = Math.hypot(1, 3); // the face now runs along (0, 3, 1)
+    for (let v = 0; v < 3; v++) {
+      assert.ok(Math.abs(group.normals[v * 3 + 1] + 1 / n) < 1e-5 && Math.abs(group.normals[v * 3 + 2] - 3 / n) < 1e-5, `normal ${[...group.normals.slice(0, 3)]}`);
+    }
+  });
+
   it('consumes iterateFlatMeshData + iterateInstancedPieces without materializing via iterateMeshData (#12881)', async () => {
     const flat = triangle(1, [0, 0, 0], grey);
     const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);

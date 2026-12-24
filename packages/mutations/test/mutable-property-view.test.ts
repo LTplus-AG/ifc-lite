@@ -568,13 +568,25 @@ describe('deleteQuantitySet (#2508)', () => {
     replayed.setQuantityExtractor(quantities);
 
     expect(replayed.getQuantitiesForEntity(7)[0]?.quantities.map(quantity => quantity.name)).toEqual(['Count']);
-    expect(replayed.getMutations()).toEqual([deletion]);
+    // As a deletion made here, the record also holds both states of the set, for undo and redo (#14739).
+    const side = { kind: 'quantity', entityId: 7, setName: 'Qto_Base', detachedGlobalIds: [], masked: false, created: null };
+    expect(replayed.getMutations()).toEqual([{ ...deletion, setOverlay: {
+      before: { ...side, entries: [] },
+      after: { ...side, entries: [['7:Qto_Base:Length', { operation: 'DELETE' }]] },
+    } }]);
+    expect(deletion).not.toHaveProperty('setOverlay');
 
     const secondHop = new MutablePropertyView(null, 'model-1');
     secondHop.setQuantityExtractor(quantities);
     secondHop.applyMutations(replayed.getMutations());
     expect(secondHop.getQuantitiesForEntity(7)[0]?.quantities.map(quantity => quantity.name)).toEqual(['Count']);
     expect(secondHop.getMutations()).toHaveLength(1);
+    // Also through an exported journal, into a view without a reader.
+    const imported = new MutablePropertyView(null, 'model-1');
+    imported.importMutations(replayed.exportMutations());
+    imported.setQuantityExtractor(quantities);
+    expect(imported.getQuantitiesForEntity(7)[0]?.quantities.map(quantity => quantity.name)).toEqual(['Count']);
+    expect(imported.getMutations()).toEqual(replayed.getMutations());
   });
 
   it('keeps a delayed-base quantity deleted after replaying an update followed by delete', () => {

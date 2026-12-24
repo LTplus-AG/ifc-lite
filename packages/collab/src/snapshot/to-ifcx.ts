@@ -88,8 +88,7 @@ export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: Chi
       ? Object.keys(json.inherits).sort()
       : Object.keys(json.inherits);
     if (inheritsKeys.length > 0) {
-      node.inherits = {};
-      for (const k of inheritsKeys) node.inherits[k] = json.inherits[k];
+      node.inherits = Object.fromEntries(inheritsKeys.map(k => [k, json.inherits[k]]));
     }
 
     // `seedFromIfcx` treats a literal `null` attribute value as an IFCX

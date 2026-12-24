@@ -99,7 +99,7 @@ export const noticesDe = {
   'notices.export.quantityReason.unreadable': 'das Modell hat dafür keinen lesbaren Wert',
   'notices.export.quantityReason.notWritable': 'Name oder Wert lassen sich in IFCX nicht speichern',
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
-  'notices.export.openingsLeftOut': { one: '{count} Öffnung ist nicht als Bauteil in der Datei, weil die geschnittene Form das Loch schon hat: {names}', other: '{count} Öffnungen sind nicht als Bauteile in der Datei, weil die geschnittenen Formen die Löcher schon haben: {names}' },
+  'notices.export.openingsLeftOut': { one: '{count} Öffnung ist nicht als eigenes Bauteil in der Datei: {names}', other: '{count} Öffnungen sind nicht als eigene Bauteile in der Datei: {names}' },
   'notices.export.typesLeftOut': { one: '{count} geänderter Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} geänderte Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },
   'notices.export.typesNotWritten': { one: '{count} Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },
   'notices.export.parametricLeftOut': { one: '{count} Bauteil ist ohne seine parametrischen Daten in der Datei: {names}', other: '{count} Bauteile sind ohne ihre parametrischen Daten in der Datei: {names}' },

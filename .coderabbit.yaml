@@ -48,6 +48,12 @@ reviews:
   fail_commit_status: true
   commit_status: true
 
+  # Off: CodeRabbit writes this summary into the PR description, and every edit of
+  # the description starts another Test run on the same commit, 50 to 90 a day in
+  # December 2026. Each waits behind the first run, and one that was cancelled
+  # there turned a green "PR viewer selection" red (#15021).
+  high_level_summary: false
+
   assess_linked_issues: true
   related_issues: true
   related_prs: true

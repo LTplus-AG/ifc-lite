@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the viewport is not asked to draw released shapes again, they stay at their old height when Exploded is switched (#14942).",
+  "key": "apps/viewer/src/lib/geometry-backing/released-redraw.ts",
+  "mutation": "tests/evidence/viewer-14942-released-redraw/viewer-14942-released-redraw.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/released-storey-switch.test.tsx"
+}

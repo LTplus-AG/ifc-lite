@@ -15,6 +15,8 @@ interface OverlayAccess {
   capture(): OverlaySnapshot;
   hasGlobalId(id: number): boolean;
   rebuild(snapshot: OverlaySnapshot): OverlaySnapshot;
+  /** Derive the reference candidates of these elements from their current edits. */
+  reindex(ids: readonly number[]): void;
   matches(snapshot: OverlaySnapshot): boolean;
   /** `minNextExpressId` keeps a clear in the draft from handing out lower ids again. */
   draft(snapshot: OverlaySnapshot, purpose: DraftPurpose, minNextExpressId?: number): MutablePropertyView;

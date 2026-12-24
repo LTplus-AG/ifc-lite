@@ -285,6 +285,8 @@ exportJson(content, pretty, includeProperties, includeQuantities): Uint8Array;
 exportJsonld(content, context, includeProperties, includeQuantities, pretty, included?): Uint8Array;
 exportIfcx(content, onlyKnownProperties, pretty): Uint8Array;
 exportStep(content, schema, included, mutationsJson): Uint8Array;  // `included` accepts undefined
+// The same export with its warnings, one text per value the file holds otherwise than given.
+exportStepWithWarnings(content, schema, included, mutationsJson): { content: Uint8Array; warnings: string[] };
 exportMerged(concatenated, lengths, schema): Uint8Array;
 exportHbjson(content, name): Uint8Array;
 exportDfjson(content, name): string;  // Dragonfly DFJSON text, not bytes

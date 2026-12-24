@@ -1638,6 +1638,60 @@ describe('CsvConnector.match: created entities follow the model schema (#14984)'
     expect(view.getPropertyValue(created, 'Pset_Review', 'Status')).toBe('ApprovalOnly');
     expect(view.getPropertyValue(1, 'Pset_Review', 'Status')).toBeNull();
   });
+
+  it('positional overrides (including null clears) and retypes win over named edits on parsed source entities', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall-1', name: 'OriginalWall' },
+    ]);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC2X3');
+
+    // IfcWall Name is slot 2: positional edit wins over a subsequent named rename.
+    view.setPositionalAttribute(1, 2, 'PositionalWall');
+    view.setAttribute(1, 'Name', 'NamedWall');
+    expect(matchByName(connector, 'PositionalWall')).toEqual([1]);
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    expect(matchByName(connector, 'OriginalWall')).toEqual([]);
+
+    // Explicit positional null clear wins over the named rename too.
+    view.setPositionalAttribute(1, 2, null);
+    expect(matchByName(connector, 'PositionalWall')).toEqual([]);
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    expect(matchByName(connector, 'OriginalWall')).toEqual([]);
+
+    // Undo positional edit falls back to the pending named rename.
+    view.removePositionalMutation(1, 2);
+    expect(matchByName(connector, 'NamedWall')).toEqual([1]);
+
+    // Retyping to an IFC2X3 class without Name drops the key; undo restores it.
+    view.setEntityType(1, 'IfcMaterialLayer');
+    expect(matchByName(connector, 'NamedWall')).toEqual([]);
+    view.removeTypeMutation(1);
+    expect(matchByName(connector, 'NamedWall')).toEqual([1]);
+  });
+
+  it('unedited source entities never ask for their class and keep table values even for classes without Name in schema tables', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-layer-1', name: 'Layer-1' },
+    ]);
+    entities.getTypeName = () => 'IfcMaterialLayer';
+    const getExactTypeName = vi.fn(() => 'IfcMaterialLayer');
+    entities.getExactTypeName = getExactTypeName;
+
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC2X3');
+
+    // No retype and no positional edit: getExactTypeName is never called and table Name is kept.
+    expect(matchByName(connector, 'Layer-1')).toEqual([1]);
+    expect(getExactTypeName).not.toHaveBeenCalled();
+
+    // Named-only edit also skips class lookup.
+    view.setAttribute(1, 'Name', 'Layer-2');
+    expect(matchByName(connector, 'Layer-2')).toEqual([1]);
+    expect(getExactTypeName).not.toHaveBeenCalled();
+  });
 });
 
 /**

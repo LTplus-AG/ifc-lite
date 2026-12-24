@@ -160,6 +160,7 @@ export const noticesDe = {
   'notices.load.storedShapeKept': 'Die parametrische Geometrie behält ihre gespeicherte Form: {reason}',
   'notices.load.storedShapesKept': 'Die parametrische Geometrie behält ihre gespeicherte Form: {reason} (+{more} weitere, siehe Browserkonsole)',
   'notices.load.partialIndex': 'Unvollständiger IFC-Index. Zu große IDs: {oversized}, Stellen mit fehlenden oder unvollständigen Datensätzen: {incomplete}.',
+  'notices.load.unreadStoreys': 'Geschosse, deren Höhe nicht gelesen werden konnte: {count}. Die IDs dieser Datei sagen zu wenig darüber, wo ein Datensatz steht.',
   'notices.load.rasterOrphans': '{files}: Dazu wurde kein gleichnamiges Bild ausgewählt.',
   // DXF
   'notices.dxf.unreadable': '„{file}“ konnte nicht gelesen werden.',

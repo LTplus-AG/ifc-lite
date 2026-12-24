@@ -33,6 +33,7 @@ export const noticesFr = {
   'notices.edit.undoNotWhole': 'Impossible d’annuler cette modification, et une partie n’a pas pu être remise en place dans la salle partagée. Rechargez la salle pour voir ce que voient les autres.',
   'notices.edit.redoNotWhole': 'Impossible de rétablir cette modification, et une partie n’a pas pu être remise en place dans la salle partagée. Rechargez la salle pour voir ce que voient les autres.',
   'notices.collab.editsNotShared': 'Certaines de vos modifications se trouvent uniquement sur cet appareil et n’ont pas été envoyées à la salle.',
+  'notices.collab.placementNotInFile': 'Quelqu’un d’autre a déplacé ou tourné « {name} ». C’est visible ici, mais n’a pas pu être écrit dans votre fichier : l’élément y reste à son ancienne place.',
   'notices.collab.editsDropped': { one: '{count} modification non partagée n’a pas pu être conservée après un changement dans la salle : {edits}', many: '{count} modifications non partagées n’ont pas pu être conservées après un changement dans la salle : {edits}', other: '{count} modifications non partagées n’ont pas pu être conservées après un changement dans la salle : {edits}' },
   'notices.collab.changesNotShown': 'Les dernières modifications de cette salle n’ont pas pu être affichées : {reason}. Une nouvelle tentative aura lieu à la prochaine modification.',
   'notices.collab.modelNotShown': 'Le modèle de cette salle n’a pas pu être affiché : {reason}. Une nouvelle tentative aura lieu à la prochaine modification dans la salle.',

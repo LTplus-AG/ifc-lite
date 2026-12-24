@@ -72,6 +72,11 @@ export interface ModelSlotRecord {
   spatialContext?: Record<string, unknown>;
   /** The file's units. Empty: it has none that are clear. Absent: shared by a version that did not say. */
   units?: SlotUnits;
+  /**
+   * `model`: every move in this slot is along the model's axes. Absent: shared by a version that sent the moves of the
+   * person who shared it along the axes of the element's parent placement, which may be turned.
+   */
+  movesAlong?: 'model';
 }
 
 export interface ModelSlot extends ModelSlotRef, ModelSlotRecord {
@@ -148,6 +153,7 @@ export function createModelSlot(doc: Y.Doc, slotId: string, record: ModelSlotRec
   if (record.stepSourceFormat !== undefined) stored.stepSourceFormat = record.stepSourceFormat;
   if (record.spatialContext !== undefined) stored.spatialContext = record.spatialContext;
   if (record.units !== undefined) stored.units = record.units;
+  if (record.movesAlong !== undefined) stored.movesAlong = record.movesAlong;
   models.set(slotId, stored);
   return { ...ref, ...stored, legacy: false };
 }
@@ -203,5 +209,6 @@ function readRecord(raw: unknown): ModelSlotRecord | null {
   }
   const units = readSlotUnits(r.units);
   if (units) record.units = units;
+  if (r.movesAlong === 'model') record.movesAlong = r.movesAlong;
   return record;
 }

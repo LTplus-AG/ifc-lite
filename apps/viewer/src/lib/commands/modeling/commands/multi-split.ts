@@ -23,6 +23,7 @@
  * points fix the line and it runs on through everything.
  */
 
+import { editRefusal, quotedRefusalError } from '@/lib/edit-refusals';
 import { toast } from '@/components/ui/toast';
 import { MultiSplitBar } from '@/components/viewer/tools/command/MultiSplitBar';
 import { MultiSplitPlanLayer } from '@/components/viewer/plan/MultiSplitPlanLayer';
@@ -153,7 +154,7 @@ function commit(g: MultiSplitGesture, tx: AuthoringTransaction): CommitResult {
     const { expressId } = split;
     const result = cutOne(tx.store, split);
     // Refused after planning: reverting the commit is the atomic answer, never half a cut.
-    if (!result.ok) throw new Error(translate('splitTool.failed', { reason: `${split.label}: ${result.reason}` }));
+    if (!result.ok) throw quotedRefusalError('splitTool.failed', editRefusal('editRefusal.element', { id: split.label, reason: result }));
     skippedOpenings += result.skippedOpenings;
     // The larger piece IS the source (`lib/split-guid.ts`); exactly one element is new.
     const added = result.left.expressId === expressId ? result.right.expressId : result.left.expressId;

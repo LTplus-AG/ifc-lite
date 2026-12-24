@@ -8,7 +8,7 @@ import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } 
 import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
-import { BoundsProbe, type ProductBounds } from './unbounded-bounds-probe.js';
+import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
@@ -129,6 +129,11 @@ export class TileDemand {
   /** The box of one product, which must have geometry. */
   probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
     return this.bounds.ofProduct(tile, id, signal);
+  }
+
+  /** The box around several products, also before their tiles are loaded (#14750). */
+  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
+    return this.bounds.ofProducts(productIds, originYup, signal);
   }
 
   private buildTargets(): UnboundedTileMeta[] {

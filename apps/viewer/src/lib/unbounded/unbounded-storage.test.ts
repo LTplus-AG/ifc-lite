@@ -21,6 +21,7 @@ import {
 } from './tile-codec.js';
 import {
   checkUnboundedStorageSupport,
+  requestPersistentStorage,
   estimateRequiredOpfsBytes,
 } from './opfs-quota-guard.js';
 import {
@@ -476,23 +477,25 @@ describe('unbounded external storage primitives', () => {
     assert.equal(tbl.findFirstKeyForValue(0x1_0000_0000), null);
   });
 
-  it('requires confirmed persistence for automatic loads even with ample origin quota (#13165)', async () => {
-    const env = {
-      hasOpfsDirectory: () => true,
-      estimateStorage: async () => ({ quota: 80 * 2 ** 30, usage: 0 }),
-      probeSyncAccessHandle: async () => true,
-    };
-    const limit = 2 ** 31;
-    assert.equal((await checkUnboundedStorageSupport(limit - 1, env)).supported, true);
-    for (const ensurePersistent of [undefined, async () => false, async () => { throw new Error('blocked'); }]) {
-      const result = await checkUnboundedStorageSupport(limit, { ...env, ensurePersistent });
-      assert.equal(result.supported, false);
-      assert.equal(result.reason, 'persistence-unavailable');
-      assert.match(result.message!, /Incognito/);
+  it('asks for persistent storage only for files that can only be streamed, and never waits for or fails on the answer (#14704)', async () => {
+    const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    let asked = 0;
+    const answer = (persist?: () => Promise<boolean>) => Object.defineProperty(navigator, 'storage', { configurable: true, value: { persist: persist && (() => { asked++; return persist(); }) } });
+    try {
+      for (const persist of [async () => false, () => new Promise<boolean>(() => {}), async () => { throw new Error('blocked'); }]) {
+        answer(persist);
+        requestPersistentStorage(2 ** 31);
+      }
+      assert.equal(asked, 3);
+      requestPersistentStorage(2 ** 31 - 1);
+      assert.equal(asked, 3);
+      answer(undefined);
+      requestPersistentStorage(2 ** 31);
+      await new Promise(resolve => setTimeout(resolve, 0)); // an unhandled rejection would fail this test
+    } finally {
+      if (storage) Object.defineProperty(navigator, 'storage', storage);
+      else Reflect.deleteProperty(navigator, 'storage');
     }
-    assert.equal((await checkUnboundedStorageSupport(limit, {
-      ...env, ensurePersistent: async () => true,
-    })).supported, true);
   });
 
   it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {
@@ -549,7 +552,6 @@ describe('unbounded external storage primitives', () => {
     assert.equal(noSyncHandle.reason, 'sync-access-unsupported');
 
     const ok = await checkUnboundedStorageSupport(10 * GiB, {
-      ensurePersistent: async () => true,
       hasOpfsDirectory: () => true,
       estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
       probeSyncAccessHandle: async () => true,

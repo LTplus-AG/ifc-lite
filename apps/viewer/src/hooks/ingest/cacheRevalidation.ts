@@ -14,6 +14,7 @@
  * blocks the instant hit it follows.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { toast } from '../../components/ui/toast.js';
 import { useViewerStore } from '../../store/index.js';
 import { deleteCached } from '../useIfcCache.js';
@@ -56,12 +57,12 @@ export async function revalidateServedCache(hit: ServedCacheHit, host: CacheReva
     // shown (a newer federated add left it in place), say so instead.
     if (hit.supersession.signal.aborted) {
       if (useViewerStore.getState().models.has(hit.modelId)) {
-        toast.info(`"${hit.file.name}" changed since it was cached — reopen it to see the current file.`);
+        toast.info(translate('notices.load.staleCacheReopen', { file: hit.file.name }));
       }
       return;
     }
     hit.supersession.stop(); // the reload is this hit's own load
-    toast.info(`"${hit.file.name}" changed since it was cached — reloading with the current file.`);
+    toast.info(translate('notices.load.staleCacheReload', { file: hit.file.name }));
     await host.reload(hit.file, hit.target);
   } catch (err) {
     console.warn('[useIfc] background cache revalidation failed', err);

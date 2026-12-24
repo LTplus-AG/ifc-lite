@@ -259,6 +259,12 @@ describe('serializeScheduleToStep', () => {
     expect(result.stats.lagTimes).toBe(1);
   });
 
+  it('counts a lag it cannot write', () => {
+    const data = makeExtraction();
+    data.sequences = [{ ...data.sequences[0]!, timeLagDuration: undefined, timeLagSeconds: undefined, timeLagUnsupported: true }];
+    expect(serializeScheduleToStep(data, { nextId: 1 }).stats).toMatchObject({ sequences: 1, lagTimes: 0, lagsNotWritten: 1 });
+  });
+
   it('emits IFCLAGTIME for an explicit timeLagSeconds: 0 (item 5, #1963 second round)', () => {
     // schedule-serializer.ts:229 used `seq.timeLagSeconds ? ... : undefined`,
     // truthiness, so an explicit 0 was treated the same as "absent" and

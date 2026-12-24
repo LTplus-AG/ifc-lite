@@ -154,6 +154,7 @@ export const propertiesIt = {
   "properties.rawStepRow.saveTooltip": "Salva (Invio)",
   "properties.rawStepRow.cancelTooltip": "Annulla (Esc)",
   "properties.rawStepRow.editTooltip": "Modifica",
+  'properties.rawStepRow.listOrTyped': 'Gli elenchi e i valori tipizzati si modificano nel pannello degli script',
   "properties.precisionGrid.loadedBadge": "griglia",
   "properties.precisionGrid.loadedTooltip": "Griglia di precisione NTv2/GeoTIFF caricata per {region}.",
   "properties.precisionGrid.loadedDetail": "Precisione subdecimetrica nella trasformazione del datum tramite {filename}.",

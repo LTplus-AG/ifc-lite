@@ -9,14 +9,16 @@ import { center, hasProductGeometry } from './unbounded-tile-mesh.js';
 
 type Point = readonly [number, number, number];
 export interface ProductBounds { min: Point; max: Point }
+/** `box` is null when none of the elements read has geometry. */
+export interface MeasuredBounds { box: ProductBounds | null; unread: number }
 interface ProbeJob {
   signal: AbortSignal;
   run(): Promise<void>;
   cancel(): void;
 }
 
-/** Meshes elements only to learn where they are, and never uploads or caches these meshes. One job at a time, in a
- * place that it takes from the tiles. */
+/** Meshes elements only to learn where they are, and never uploads or caches these meshes. One job runs at a time, in
+ * a place that it takes from the tiles, and one more can wait. */
 export class BoundsProbe {
   private queued?: ProbeJob;
   private busy = false;
@@ -50,10 +52,24 @@ export class BoundsProbe {
     });
   }
 
+  /** The box around several products, and how many of them could not be read. Works before their
+   * tiles are loaded (#14750). */
+  ofProducts(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
+    const task = { tileId: 0, originYup: [...originYup] as [number, number, number], productIds };
+    return this.queue(task, signal, result => {
+      const payload = decodeTilePayload(result.buffer);
+      if (!payload) throw new Error('Invalid IFC mesh response for product bounds');
+      // With a reference to a record the file does not have, any of them can lack a part or all of its geometry.
+      const unread = result.missingDependencies ? productIds.length : result.missingProducts.length + result.failedProducts.length;
+      const hasGeometry = payload.flatTriangles > 0 || payload.instanceCount > 0;
+      return { box: hasGeometry ? { min: payload.boundsMin, max: payload.boundsMax } : null, unread };
+    });
+  }
+
   private queue<T>(task: TileTask, signal: AbortSignal, read: (result: EncodedTile) => T): Promise<T> {
     const abort = AbortSignal.any([signal, this.session]);
     if (abort.aborted) return Promise.reject(abort.reason);
-    if (this.queued || this.busy) return Promise.reject(new Error('A streaming bounds probe is active'));
+    if (this.queued) return Promise.reject(new Error('A streaming bounds probe is waiting'));
     return new Promise((resolve, reject) => {
       const job: ProbeJob = {
         signal: abort,

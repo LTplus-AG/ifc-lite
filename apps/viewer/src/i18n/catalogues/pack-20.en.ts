@@ -344,6 +344,8 @@ export const pack20En = {
   'siteContext.source.buildingsMeasured': 'Detailed buildings of this region',
   'siteContext.source.buildingsWorldwide': 'Worldwide building footprints, approximate',
   'siteContext.worldwide.cutPad': 'Cut building pad',
+  'siteContext.worldwide.cutPadFailed': 'The building pad could not be cut into this terrain. Load the site context again, with a smaller radius if you can, then cut again.',
+  'siteContext.worldwide.cutPadIncomplete': 'The building pad could not be cut into every terrain. Not cut: {terrains}. Load the site context again, with a smaller radius if you can, then cut again.',
   'siteContext.worldwide.caveat': 'Read straight from public map data. Terrain is 30 m worldwide and finer where national models are open; heights can differ from the project datum by a metre or more. Missing building heights are estimated. Not survey data.',
   'siteContext.style.label': 'Style',
   'siteContext.style.clay': 'Clay',

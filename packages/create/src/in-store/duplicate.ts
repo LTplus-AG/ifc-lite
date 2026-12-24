@@ -67,8 +67,9 @@ export interface SourceAssociation {
    * Every definition when `RelatingPropertyDefinition` is an
    * `IfcPropertySetDefinitionSet` (`(#a,#b)` or the typed
    * `IFCPROPERTYSETDEFINITIONSET((#a,#b))`), first member first. Omitted for a
-   * single reference. The replayed rel writes `#N` for one member and
-   * `(#a,#b)` for several.
+   * single reference. The replayed rel holds `#N` for one member and a plain
+   * list for several, which STEP export writes as the typed set, or as one
+   * relation per set in IFC2X3 (#14588).
    */
   relatingExpressIds?: readonly number[];
   /**
@@ -81,7 +82,7 @@ export interface SourceAssociation {
   relatedIds?: readonly number[];
 }
 
-/** `#N` for one relating entity, `['#a','#b']` for an IfcPropertySetDefinitionSet. */
+/** `#N` for one relating entity, `['#a','#b']` for an IfcPropertySetDefinitionSet; STEP export spells its type (#14588). */
 function relatingReference(assoc: SourceAssociation): string | string[] {
   const ids = assoc.relatingExpressIds && assoc.relatingExpressIds.length > 0
     ? assoc.relatingExpressIds

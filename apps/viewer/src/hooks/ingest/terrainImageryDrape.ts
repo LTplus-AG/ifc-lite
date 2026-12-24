@@ -26,7 +26,8 @@ import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import { modelIndices } from '@/lib/model-placement/model-indices.js';
 import { drapeProjection, groundSampleDistance, type PlanTransform } from '@/lib/terrain-imagery/drape-projection.js';
 import { coveredFraction, type TerrainImageryDrape } from '@/lib/terrain-imagery/drape-state.js';
-import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
+import { NO_CRS_SOURCE, type GeoRasterPlacement } from '@/lib/terrain-imagery/georaster.js';
+import { projectionRefusalText, type ProjectionRefusal } from '@/lib/terrain-imagery/projection-refusal.js';
 import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
@@ -55,8 +56,12 @@ export interface DrapeRaster {
 export interface DrapeOutcome {
   modelId: string;
   modelName: string;
-  result: Parsed<TerrainImageryDrape>;
+  result: { ok: true; value: TerrainImageryDrape } | Refusal;
 }
+
+/** `message` is the whole sentence for the user. It is made in one step with its reason, so both are in one language (#14786). */
+interface Refusal { ok: false; message: string }
+type Refuse = (reason: string) => Refusal;
 
 // Renderer cache keys for drape textures. Negative, like the appearance
 // preview's, and in their own range so the two never share a GPU texture.
@@ -70,13 +75,11 @@ function flatColour(model: FederatedModel, plan: TerrainDrapePlan): [number, num
   return [r, g, b];
 }
 
-async function toTerrainCrs(imageCrs: string, terrainCrs: string): Promise<Parsed<PlanTransform | undefined>> {
+async function toTerrainCrs(imageCrs: string, terrainCrs: string, refused: Refuse): Promise<{ ok: true; value: PlanTransform | undefined } | Refusal> {
   if (imageCrs.toUpperCase() === terrainCrs.toUpperCase()) return { ok: true, value: undefined };
   const [from, to] = await Promise.all([resolveProjectionOperation(imageCrs), resolveProjectionOperation(terrainCrs)]);
-  const refuse = (id: string, reason: string): Parsed<never> => ({
-    ok: false,
-    reason: translate('terrainImagery.failure.noReprojection', { imageCrs, terrainCrs, crs: id, reason: reason.replace(/-/g, ' ') }),
-  });
+  const refuse = (id: string, reason: ProjectionRefusal) =>
+    refused(translate('terrainImagery.failure.noReprojection', { imageCrs, terrainCrs, crs: id, reason: projectionRefusalText(reason) }));
   if (from.kind === 'refused') return refuse(imageCrs, from.reason);
   if (to.kind === 'refused') return refuse(terrainCrs, to.reason);
   const converter = proj4(from.definition, to.definition);
@@ -107,24 +110,22 @@ export function terrainModels(modelIds?: readonly string[]): FederatedModel[] {
 /** Plan one terrain; nothing is touched until every step has succeeded. */
 async function planModel(
   model: FederatedModel, raster: DrapeRaster,
-): Promise<Parsed<{ plan: TerrainDrapePlan; drape: Omit<TerrainImageryDrape, 'textureId' | 'displayedGsd' | 'flatColour'> }>> {
+): Promise<{ ok: true; value: { plan: TerrainDrapePlan; drape: Omit<TerrainImageryDrape, 'textureId' | 'displayedGsd' | 'flatColour'> } } | Refusal> {
+  const refused: Refuse = (reason) => ({ ok: false, message: translate('terrainImagery.report.notDraped', { model: model.name, reason }) });
   const document = model.landXmlDocument;
   const terrainCrs = document ? terrainCrsOf(document) : siteContextTerrainCrs(model.spatialReference);
-  if (!terrainCrs.ok) return terrainCrs;
+  if (!terrainCrs.ok) return refused(terrainCrs.reason);
   const imageCrs = raster.placement.crs;
   if (!imageCrs) {
-    return {
-      ok: false,
-      reason: translate('terrainImagery.failure.imageWithoutCrs', { image: raster.name, source: raster.placement.crsSource }),
-    };
+    return refused(translate('terrainImagery.failure.imageWithoutCrs', { image: raster.name, source: raster.placement.crsSource === NO_CRS_SOURCE ? translate('terrainImagery.crsSource.none') : raster.placement.crsSource }));
   }
-  const transform = await toTerrainCrs(imageCrs, terrainCrs.value);
+  const transform = await toTerrainCrs(imageCrs, terrainCrs.value, refused);
   if (!transform.ok) return transform;
   const projection = drapeProjection(raster.placement, terrainCrs.value, transform.value);
-  if (!projection.ok) return projection;
+  if (!projection.ok) return refused(projection.reason);
   const geometry = model.geometryResult!;
   if (geometry.meshes.some((mesh) => mesh.positions.length === 0 && mesh.indices.length > 0)) {
-    return { ok: false, reason: translate('terrainImagery.failure.geometryReleased') };
+    return refused(translate('terrainImagery.failure.geometryReleased'));
   }
   const plan = document
     ? planTerrainDrape({
@@ -135,7 +136,7 @@ async function planModel(
         spatialReference: model.spatialReference, meshes: geometry.meshes, coordinateInfo: geometry.coordinateInfo,
         ...(model.preAlignment ? { preAlignment: model.preAlignment } : {}),
       }, projection.value);
-  if (!plan.ok) return plan;
+  if (!plan.ok) return refused(plan.reason);
   return {
     ok: true,
     value: {
@@ -189,9 +190,8 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
   }
   const planned = await Promise.all(models.map(async (model) => ({ model, planned: await planModel(model, raster) })));
   const accepted = planned.filter((entry) => entry.planned.ok);
-  const outcomes: DrapeOutcome[] = planned
-    .filter((entry) => !entry.planned.ok)
-    .map(({ model, planned: result }) => ({ modelId: model.id, modelName: model.name, result: result as { ok: false; reason: string } }));
+  const outcomes: DrapeOutcome[] = planned.flatMap(({ model, planned: result }) => (
+    result.ok ? [] : [{ modelId: model.id, modelName: model.name, result }]));
   if (accepted.length === 0) return outcomes;
   // Before the decode: an image the viewport cannot show is not worth decoding.
   if (!getGlobalRenderer()?.isReady()) throw new Error(translate('terrainImagery.failure.notReady'));
@@ -225,7 +225,7 @@ export function reportDrapeOutcomes(outcomes: readonly DrapeOutcome[]): void {
       const percent = formatLocaleNumber(getLocale(), coveredFraction(result.value) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
       toast.success(translate('terrainImagery.report.draped', { source: result.value.sourceName, model: modelName, percent }));
     } else {
-      toast.error(translate('terrainImagery.report.notDraped', { model: modelName, reason: result.reason }));
+      toast.error(result.message);
     }
   }
 }

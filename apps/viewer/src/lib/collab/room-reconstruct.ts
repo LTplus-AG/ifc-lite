@@ -36,6 +36,7 @@ import { applyRoomSpatialContext } from './room-spatial-context';
 import { attachRoomStepSource } from './room-step-attach';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
+import { droppedEditsNotice } from './dropped-edits-notice';
 import { createCoalescingRunner } from './coalescing-runner';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
@@ -44,7 +45,7 @@ export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView'
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
 > &
   Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0];
 export interface RoomReconstructDeps {
@@ -229,13 +230,12 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // through the bare active-model setter: the recipient may have their
       // own model active (see `applyRoomModelData`), and writing there would
       // replace their file's store with the room's.
-      // The room document already contains both local and remote edits, so the
-      // replacement snapshot is the new base: any old view state (properties,
-      // positional attrs, types, creates, tombstones) would lay an older value
-      // over it. Cleared before the swap.
-      // Model-keyed georeference edits must survive changes to the entity ids.
-      deps.get().clearMutationView(modelId, { keepGeoref: true });
-      applyRoomModelData(deps.get(), modelId, { ifcDataStore: payload.dataStore });
+      // The snapshot has every edit the document holds, so the old view goes
+      // before the swap: it would lay an older value over the snapshot's. The
+      // edits the document does not hold are applied again to the new view.
+      const lost = deps.get().rebuildRoomModel(modelId,
+        () => applyRoomModelData(deps.get(), modelId, { ifcDataStore: payload.dataStore }));
+      if (lost.length > 0) deps.notify(droppedEditsNotice(lost));
       // `applyRoomModelData`'s ifcDataStore write leaves `maxExpressId` at
       // whatever the FIRST reconstruct captured (#2719). A peer's newly
       // created entity gets a number ABOVE that frozen bound, and `globalId.ts`

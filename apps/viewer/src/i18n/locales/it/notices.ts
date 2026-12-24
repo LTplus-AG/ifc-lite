@@ -33,6 +33,7 @@ export const noticesIt = {
   'notices.edit.undoNotWhole': 'Impossibile annullare questa modifica, e una parte non è stata rimessa a posto nella stanza condivisa. Ricarica la stanza per vedere ciò che vedono gli altri.',
   'notices.edit.redoNotWhole': 'Impossibile ripristinare questa modifica, e una parte non è stata rimessa a posto nella stanza condivisa. Ricarica la stanza per vedere ciò che vedono gli altri.',
   'notices.collab.editsNotShared': 'Alcune delle tue modifiche sono solo su questo dispositivo e non sono state inviate alla stanza.',
+  'notices.collab.editsDropped': { one: '{count} modifica non condivisa non è stata mantenuta dopo un cambiamento nella stanza: {edits}', many: '{count} modifiche non condivise non sono state mantenute dopo un cambiamento nella stanza: {edits}', other: '{count} modifiche non condivise non sono state mantenute dopo un cambiamento nella stanza: {edits}' },
   'notices.edit.toolsLoading': 'Gli strumenti di modifica sono ancora in caricamento. Riprovare tra un momento.',
   'notices.edit.noPlacementToCopy': 'L’elemento selezionato non ha un posizionamento da cui copiare',
   'notices.edit.planeReprojected': 'Questo modello è stato riproiettato in un altro SR; disegnare invece nel modello di ancoraggio.',

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #14866, #14867: which edits a shared room holds, and what its people are told about the others.
+ * #14866, #14867: which edits a shared room holds, what its people are told about the others, and that a rebuild of
+ * the model keeps those.
  *
  * Real parts throughout: the viewer store joins through its own `startCollab`, edits through its own actions, and
  * rebuilds its model when the document changes. Only the transport is replaced.
@@ -26,9 +27,10 @@ import { recordRun } from '@/lib/model-placement/history.js';
 import { useViewerStore } from '@/store';
 import { revertedMutationIds } from '@/store/slices/mutation-inverse-registry.js';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
-import { joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { joiner, type RoomTestState, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
+import { droppedEditsNotice } from './dropped-edits-notice.js';
 import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
 import { unsentEdits } from './sent-edits.js';
@@ -121,19 +123,159 @@ afterEach(() => {
   useViewerStore.setState(initial, true);
 });
 
+const quantity = (room: Room, guid = WALL) => room.view().getQuantitiesForEntity(room.id(guid))
+  .find(({ name }) => name === 'Qto')?.quantities.find(({ name }) => name === 'Length')?.value;
 const property = (room: Room, set: string, name: string, guid = WALL) => room.view().getPropertyValue(room.id(guid), set, name);
 const settled = () => new Promise((next) => setTimeout(next, 0));
 
-/** Every kind of edit that nobody sends. */
-const UNSENT: Array<{ kind: string; edit: (room: Room) => unknown }> = [
-  { kind: 'a quantity', edit: ({ modelId, id }) => state().setQuantity(modelId, id(WALL), 'Qto', 'Length', 12.5, QuantityType.Length) },
-  { kind: 'a quantity set', edit: ({ modelId, id }) =>
-    state().createQuantitySet(modelId, id(WALL), 'Qto', [{ name: 'Length', value: 7, quantityType: QuantityType.Length }]) },
-  { kind: 'another class', edit: ({ modelId, id }) => state().setEntityType(modelId, id(WALL), 'IfcBeam') },
-  { kind: 'a raw value', edit: ({ modelId, id }) => state().setPositionalAttribute(modelId, id(WALL), 4, 'raw') },
-  { kind: 'a bulk edit', edit: ({ modelId, id, view }) =>
-    recordRun(state, modelId)([view().setProperty(id(WALL), 'Bulk', 'b', 'x')] as Mutation[]) },
+/** Every kind of edit that nobody sends. `shown` reads it back; before the edit it gives `undefined` or null. */
+const UNSENT: Array<{ kind: string; edit: (room: Room) => unknown; shown: (room: Room) => unknown; value: unknown }> = [
+  { kind: 'a quantity', value: 12.5, shown: (room) => quantity(room, OTHER),
+    edit: ({ modelId, id }) => state().setQuantity(modelId, id(OTHER), 'Qto', 'Length', 12.5, QuantityType.Length) },
+  { kind: 'a quantity set', value: 7, shown: (room) => quantity(room, OTHER),
+    edit: ({ modelId, id }) => state().createQuantitySet(modelId, id(OTHER), 'Qto', [{ name: 'Length', value: 7, quantityType: QuantityType.Length }]) },
+  { kind: 'another class', value: 'IfcBeam', shown: ({ view, id }) => view().getEntityTypeMutation(id(OTHER))?.newType,
+    edit: ({ modelId, id }) => state().setEntityType(modelId, id(OTHER), 'IfcBeam') },
+  { kind: 'a raw value', value: 'raw', shown: ({ view, id }) => view().getPositionalMutationsForEntity(id(OTHER))?.get(4),
+    edit: ({ modelId, id }) => state().setPositionalAttribute(modelId, id(OTHER), 4, 'raw') },
+  { kind: 'a bulk edit', value: 'x', shown: (room) => property(room, 'Bulk', 'b', OTHER),
+    edit: ({ modelId, id, view }) => recordRun(state, modelId)([view().setProperty(id(OTHER), 'Bulk', 'b', 'x')] as Mutation[]) },
 ];
+
+describe('an edit the room does not hold survives a change by someone else (#14866)', () => {
+  for (const { kind, edit, shown, value } of UNSENT) {
+    it(`${kind}: value, undo and redo`, async (t) => {
+      const room = await join(t);
+      edit(room);
+      assert.deepEqual(shown(room), value);
+      const steps = room.undoSteps().length;
+      assert.ok(steps > 0);
+      await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(WALL)); });
+      assert.deepEqual(shown(room), value);
+      assert.equal(room.undoSteps().length, steps);
+      assert.ok(state().dirtyModels.has(room.modelId), 'still unsaved');
+      state().undo(room.modelId);
+      assert.notDeepEqual(shown(room), value);
+      await room.rebuild();
+      assert.notDeepEqual(shown(room), value, 'an undone edit stays undone');
+      state().redo(room.modelId);
+      assert.deepEqual(shown(room), value);
+    });
+  }
+});
+
+describe('what a rebuild carries over (#14866)', () => {
+  it('leaves an edit the room holds to the room', async (t) => {
+    const room = await join(t);
+    state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'Mine', PropertyValueType.Label);
+    await room.rebuild((doc) => collab.setPropertyValue(doc, room.path(WALL), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Theirs' }));
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'Theirs');
+    assert.deepEqual(room.view().getMutations(), []);
+  });
+
+  it('does not bring an unsent value back over a newer one that was sent', async (t) => {
+    const room = await join(t);
+    recordRun(state, room.modelId)([room.view().setProperty(room.id(WALL), 'Pset_Own', 'Status', 'Bulk')] as Mutation[]);
+    state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'Sent', PropertyValueType.Label);
+    await room.rebuild();
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'Sent');
+    await room.rebuild((doc) => collab.setPropertyValue(doc, room.path(WALL), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Theirs' }));
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'Theirs', 'the last one sent is not local any more');
+  });
+
+  it('keeps an unsent value in sight when someone else changes the same one', async (t) => {
+    const room = await join(t);
+    recordRun(state, room.modelId)([room.view().setProperty(room.id(WALL), 'Pset_Own', 'Status', 'Bulk')] as Mutation[]);
+    await room.rebuild((doc) => collab.setPropertyValue(doc, room.path(WALL), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Theirs' }));
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'Bulk');
+    assert.ok(state().dirtyModels.has(room.modelId));
+  });
+
+  it('never undoes something else in place of a step that is gone', async (t) => {
+    const room = await join(t);
+    state().setQuantity(room.modelId, room.id(WALL), 'Qto', 'Length', 12.5, QuantityType.Length);
+    // Newer, and sent: a rebuild takes its undo step.
+    state().setProperty(room.modelId, room.id(OTHER), 'Pset_Own', 'Status', 'Sent', PropertyValueType.Label);
+    await room.rebuild();
+    state().undo(room.modelId);
+    assert.equal(quantity(room), 12.5, 'the older quantity is not undone in its place');
+    // A step made since is undone, and only that one.
+    state().setQuantity(room.modelId, room.id(WALL), 'Qto', 'Length', 13, QuantityType.Length);
+    state().undo(room.modelId);
+    assert.equal(quantity(room), 12.5);
+    state().undo(room.modelId);
+    assert.equal(quantity(room), 12.5);
+  });
+
+  it('drops an edit whose element someone else removed, says so, and keeps the others', async (t) => {
+    const room = await join(t);
+    for (const guid of [WALL, OTHER]) state().setQuantity(room.modelId, room.id(guid), 'Qto', 'Length', 3, QuantityType.Length);
+    await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(OTHER)); });
+    assert.equal(quantity(room), 3);
+    assert.equal(room.undoSteps().length, 1);
+    assert.match(String(state().collabGeometryNotice), /could not be kept after the room changed: Other wall \(Qto\.Length\)$/);
+  });
+
+  it('keeps what a value refers to, and drops the edit when that is gone', async (t) => {
+    const room = await join(t);
+    const PLACEMENT = 5;
+    const edit = (guid: string) => state().setPositionalAttribute(room.modelId, room.id(guid), PLACEMENT, `#${room.id(OTHER)}`);
+    const value = (guid: string) => room.view().getPositionalMutationsForEntity(room.id(guid))?.get(PLACEMENT);
+    edit(OTHER);
+    await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(WALL)); });
+    assert.equal(value(OTHER), `#${room.id(OTHER)}`);
+
+    const second = await join(t);
+    state().setPositionalAttribute(second.modelId, second.id(WALL), PLACEMENT, `#${second.id(OTHER)}`);
+    await second.rebuild((doc) => { collab.deleteEntity(doc, second.path(OTHER)); });
+    assert.equal(second.view().getPositionalMutationsForEntity(second.id(WALL)) ?? null, null);
+    assert.match(String(state().collabGeometryNotice), /could not be kept after the room changed: Wall \(ObjectPlacement\)$/);
+  });
+
+  it('keeps an edit written straight into the view, and one whose send did not go through', async (t) => {
+    const room = await join(t);
+    room.view().createQuantitySet(room.id(WALL), 'Qto', [{ name: 'Length', value: 4, quantityType: QuantityType.Length }]);
+    state().markModelsDirty([room.modelId]);
+    useViewerStore.setState({ mirrorAttributeEdit: () => {} });
+    state().setAttribute(room.modelId, room.id(WALL), 'Name', 'Not sent', 'Wall');
+    await settled();
+    assert.equal(room.said.length, 1);
+    await room.rebuild();
+    assert.equal(quantity(room), 4);
+    assert.deepEqual(room.view().getAttributeMutationsForEntity(room.id(WALL)), [{ name: 'Name', value: 'Not sent' }]);
+    assert.equal(room.undoSteps().length, 1);
+  });
+
+  it('keeps a new element the room did not get, with the edits made on it', async (t) => {
+    const room = await join(t);
+    const { editor, view } = modelEditTarget(state(), room.modelId)!;
+    const from = view.getMutationCount();
+    const { expressId } = editor.addEntity('IfcWall', ['0mine0000000000000000', null, 'Mine', null, null, `#${room.id(OTHER)}`, null, null, null]);
+    view.setProperty(expressId, 'Pset_Mine', 'x', 1, PropertyValueType.Real);
+    state().recordMutationBatch(room.modelId, view.getMutations(from));
+    await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(WALL)); });
+    const [mine, ...more] = room.view().getNewEntities();
+    assert.equal(more.length, 0);
+    assert.equal(mine.attributes[2], 'Mine');
+    assert.equal(mine.attributes[5], `#${room.id(OTHER)}`);
+    assert.equal(room.view().getPropertyValue(mine.expressId, 'Pset_Mine', 'x'), 1);
+    state().undo(room.modelId);
+    assert.deepEqual(room.view().getNewEntities(), []);
+  });
+
+  it('keeps an edit through several rebuilds', async (t) => {
+    const room = await join(t);
+    state().setQuantity(room.modelId, room.id(WALL), 'Qto', 'Length', 12.5, QuantityType.Length);
+    for (let count = 0; count < 3; count++) await room.rebuild();
+    assert.equal(quantity(room), 12.5);
+    assert.equal(room.undoSteps().length, 1);
+  });
+});
+
+it('the message about dropped edits names five and gives the full number (#14866)', () => {
+  assert.match(droppedEditsNotice(['a', 'b', 'c', 'd', 'e', 'f', 'g']), /^7 changes .*: a, b, c, d, e, …$/);
+  assert.match(droppedEditsNotice(['a']), /^1 change .*: a$/);
+});
 
 describe('a whole property set in a room (#14867)', () => {
   const shared = (room: Room, set: string, name: string) => collab.getPropertyValue(room.doc, room.path(WALL), set, name)?.value;
@@ -199,6 +341,69 @@ describe('the message about edits the others do not see (#14866)', () => {
   });
 });
 
+describe('a rebuild that fails or is overtaken (#14866)', () => {
+  /** The viewer store rebuilding from a room document, with a parse the test controls. */
+  async function controlled(parse: { next: () => Promise<void> }) {
+    const doc = await ownersRoom();
+    useViewerStore.setState({ collabRoomId: 'controlled', editEnabled: true });
+    const { reconstructor } = joiner(doc, new collab.MemoryBlobStore(), 'controlled', {
+      beforeParse: () => parse.next(),
+      store: { get: () => state() as unknown as RoomTestState },
+    });
+    return { reconstructor, doc };
+  }
+  const modelId = () => [...state().models.keys()].find((id) => id.includes('controlled'))!;
+  const wall = () => entityForPath(state().models.get(modelId())!.ifcDataStore!, roomSlotPath(SLOT, WALL))!;
+  const edit = (name: string, value: number) => state().setQuantity(modelId(), wall(), 'Qto', name, value, QuantityType.Length);
+  const values = () => state().getMutationView(modelId())!.getQuantitiesForEntity(wall())
+    .flatMap(({ quantities }) => quantities.map(({ name, value }) => [name, value]));
+
+  it('keeps the edits when a rebuild fails, and has each once after the next', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const parse = { next: async () => {} };
+    const { reconstructor, doc } = await controlled(parse);
+    // The first build fails, as in #14858; the next one gives the model.
+    parse.next = () => Promise.reject(new Error('unreadable'));
+    await reconstructor.reconstruct().catch(() => {});
+    parse.next = async () => {};
+    await reconstructor.reconstruct();
+    modelEditTarget(state(), modelId());
+    edit('Length', 5);
+    collab.deleteEntity(doc, roomSlotPath(SLOT, OTHER));
+    parse.next = () => Promise.reject(new Error('unreadable'));
+    await reconstructor.reconstruct().catch(() => {});
+    assert.deepEqual(values(), [['Length', 5]]);
+    parse.next = async () => {};
+    await reconstructor.reconstruct();
+    assert.deepEqual(values(), [['Length', 5]]);
+    assert.equal(state().getMutationView(modelId())!.getMutationCount(), 1);
+    assert.equal(state().undoStacks.get(modelId())?.length, 1);
+    reconstructor.teardown();
+  });
+
+  it('keeps an edit made while a rebuild runs, also when another one follows at once', async () => {
+    const parse = { next: async () => {} };
+    const { reconstructor } = await controlled(parse);
+    await reconstructor.reconstruct();
+    modelEditTarget(state(), modelId());
+    edit('Length', 5);
+    let go = () => {}, reached = () => {};
+    const parsing = new Promise<void>((resolve) => { reached = resolve; });
+    parse.next = () => { reached(); return new Promise<void>((resolve) => { go = resolve; }); };
+    const first = reconstructor.reconstruct();
+    await parsing;
+    edit('Height', 3);
+    const second = reconstructor.reconstruct();
+    parse.next = async () => {};
+    go();
+    await Promise.all([first, second]);
+    assert.deepEqual(values(), [['Length', 5], ['Height', 3]]);
+    assert.equal(state().getMutationView(modelId())!.getMutationCount(), 2);
+    assert.equal(state().undoStacks.get(modelId())?.length, 2);
+    reconstructor.teardown();
+  });
+});
+
 describe('what the other tools write in a room (#14866)', () => {
   let mesher: ReturnType<typeof installScriptedMesher>;
   beforeEach(() => { mesher = installScriptedMesher(); });
@@ -232,12 +437,25 @@ describe('what the other tools write in a room (#14866)', () => {
     assert.deepEqual(left(), ['UPDATE_ENTITY_TYPE']);
   });
 
-  it('a modelling command that also measures: its quantities are not sent, its other edits are', async (t) => {
+  it('zones write sets straight into the view: both are kept', async (t) => {
+    const room = await join(t);
+    room.view().createPropertySet(room.id(WALL), 'Zones', [{ name: 'Zone', value: 'A', type: PropertyValueType.Label }]);
+    room.view().createQuantitySet(room.id(WALL), 'Qto', [{ name: 'Length', value: 4, quantityType: QuantityType.Length }]);
+    state().markModelsDirty([room.modelId]);
+    await room.rebuild();
+    assert.equal(property(room, 'Zones', 'Zone'), 'A');
+    assert.equal(quantity(room), 4);
+  });
+
+  it('a modelling command that also measures: its quantities are kept, its other edits are the room\'s', async (t) => {
     const room = await join(t);
     recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
       draft.setPositionalAttribute(room.id(WALL), 3, 'Measured');
       draft.getMutationView().setQuantity(room.id(WALL), 'Qto', 'Length', 9, QuantityType.Length);
     });
     assert.deepEqual(unsent(room), ['Qto']);
+    await room.rebuild();
+    assert.equal(quantity(room), 9);
+    assert.equal(room.view().getMutationCount(), 1);
   });
 });

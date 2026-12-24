@@ -109,6 +109,7 @@ export type RoomTestState = ModelSlice &
     collabRoomModels: ReadonlyMap<string, ModelSlotRef>;
     mutationViews: Map<string, MutablePropertyView>;
     clearMutationView: (modelId: string) => void;
+    rebuildRoomModel: (modelId: string, install: () => void) => string[];
   };
 
 /** A recipient's store: the real model + data slices, nothing loaded. */
@@ -143,6 +144,12 @@ export function recipientState(roomId: string): { get: () => RoomTestState; stat
       next.delete(modelId);
       state = { ...state, mutationViews: next };
     },
+    // This store edits nothing; what a rebuild keeps is tested with the viewer's own (room-unsent-edits.test.ts).
+    rebuildRoomModel: (modelId: string, install: () => void) => {
+      state.clearMutationView(modelId);
+      install();
+      return [];
+    },
     selectedEntityId: null,
     selectedEntityIds: new Set(),
     selectedStoreys: new Set(),
@@ -160,9 +167,12 @@ export function joiner(
   doc: RoomDoc,
   blobStore: collab.BlobStore,
   roomId: string,
-  options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'] } = {},
+  /** `store`: rebuild into this one, as the viewer's own, in place of a small one of the test's. */
+  options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'];
+    store?: { get: () => RoomTestState } } = {},
 ) {
-  const store = recipientState(roomId);
+  const { get } = options.store ?? recipientState(roomId);
+  const store = { get, state: get };
   const notices: string[] = [];
   /** How many times the reconstruct published `collabRoomModels`. */
   const publishes = { count: 0 };

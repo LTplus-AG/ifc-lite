@@ -115,6 +115,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   /** Clear one model or a batch of models in one store commit. */
   /** Drop the views and their history. `keepGeoref` keeps georeference edits (outside the view) unsaved and undoable. */
   clearMutationView: (modelId: string | readonly string[], options?: { keepGeoref?: boolean }) => void;
+  /** Exchange a room model's data through `install`, keeping the edits the room does not hold. Names those that went. */
+  rebuildRoomModel: (modelId: string, install: () => void) => string[];
 
   // Actions - Property Mutations
   /** Set a property value */

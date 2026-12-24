@@ -5,8 +5,9 @@
 /**
  * Which edits of a shared model the room document holds.
  *
+ * Someone who joined a room rebuilds the model from the document, and only what the document holds comes back that way.
  * Whether it holds an edit is noted where a send succeeds, never decided by the kind of edit: an edit without a note
- * counts as not sent, so a kind nobody thought of, or a send that was refused, is told to its author and not passed over.
+ * counts as not sent, so a kind nobody thought of, or a send that was refused, is carried over a rebuild and not lost.
  */
 
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
@@ -137,8 +138,51 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
   };
 }
 
+/** Whether the document took this edit, or it came from there. */
+export const wasSent = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.has(id) ?? false;
+
 /** The edits in effect, from record `since` on, that the document does not hold. A Room layout step writes no IFC data. */
 export function unsentEdits(view: MutablePropertyView, reverted: ReadonlySet<string>, since = 0): Mutation[] {
   const notes = origins.get(view);
   return view.getMutations(since).filter(({ id, type }) => type !== 'SESSION_EDIT' && !notes?.has(id) && !reverted.has(id));
+}
+
+interface EditPlace { group: string; set?: string; name?: string }
+
+function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): EditPlace {
+  const { type, psetName: set, propName: name } = mutation;
+  if (type.includes('QUANTITY')) return { group: 'quantity', set, name };
+  if (type.includes('PROPERTY')) return { group: 'property', set, name };
+  if (type.includes('ATTRIBUTE')) return { group: 'attribute', name: editedAttribute(mutation, view, store) };
+  return { group: type };
+}
+
+const overlap = (a: EditPlace, b: EditPlace): boolean => a.group === b.group && a.set === b.set
+  && (a.name === undefined || b.name === undefined || a.name === b.name);
+
+export interface CarriedEdit { mutation: Mutation; origin?: EditOrigin }
+
+/**
+ * What a rebuild must apply again, in order: every edit the document does not hold, and the later writes to the same
+ * place, or an unsent edit would come back over a newer one. A change by someone else does not hide an unsent edit.
+ */
+export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, reverted: ReadonlySet<string>): CarriedEdit[] {
+  const unsent = new Set(unsentEdits(view, reverted).map(({ id }) => id));
+  if (unsent.size === 0) return [];
+  const notes = origins.get(view);
+  const carried: CarriedEdit[] = [], places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean }>>();
+  for (const mutation of view.getMutations()) {
+    if (reverted.has(mutation.id)) continue;
+    const origin = notes?.get(mutation.id), own = places.get(mutation.entityId) ?? [];
+    if (origin === undefined && !unsent.has(mutation.id)) continue;
+    const place = placeOf(mutation, view, store);
+    if (origin !== undefined) {
+      const earlier = own.filter((each) => overlap(each.place, place));
+      if (earlier.length === 0 || (origin === 'theirs' && earlier.filter((each) => each.local).at(-1)?.unsent)) continue;
+    }
+    own.push({ place, local: origin !== 'theirs', unsent: origin === undefined });
+    places.set(mutation.entityId, own);
+    carried.push({ mutation, origin });
+  }
+  return carried;
 }

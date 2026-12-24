@@ -42,7 +42,7 @@ The dialog previews the task range before you generate. Generating fills the pan
 - Undo and redo apply to schedule edits only (Ctrl/Cmd+Z while the panel is active, or the toolbar buttons).
 - Selecting tasks highlights their products in 3D.
 
-Edits stay in the viewer until you export the model to IFC, which writes them into the file. Dependencies keep their lags, also a lag given as a ratio or in elapsed time. A lag that does not say whether it runs in working time or in elapsed time is written as working time. If a lag in the source file cannot be read, a message after the export gives the number of dependencies written without one.
+Edits stay in the viewer until you export the model to IFC, which writes them into the file. Dependencies keep their lags, also a lag given as a ratio or in elapsed time. A lag that does not say whether it runs in working time or in elapsed time is written as working time. If a lag has no value the viewer can use, for example the plain number of an IFC2X3 file, a message during the export gives the number of dependencies written without one. A duration whose text is not valid is written unchanged and is not counted.
 
 IFClite cannot write a schedule to an IFC2X3 file. When you export to IFC2X3, your generated, imported or edited schedule is left out, the schedule in the source file stays as it is, and everything else is exported. The same applies when you edit the schedule of an IFC2X3 file and export it to IFC4 or IFC4X3, because its dates would be lost. The export dialog says so before the export, and a message appears after it. When the schedule is the only change, **Export modified IFC** writes no file and gives the reason.
 

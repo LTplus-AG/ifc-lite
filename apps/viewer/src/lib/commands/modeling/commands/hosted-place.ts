@@ -20,6 +20,7 @@
  * undo step.
  */
 
+import { RefusalError } from '@/lib/refusal';
 import { slabCutFits, shaftOutline } from './hosted-slab-fit.js';
 import { ShaftOpeningScene } from '@/components/viewer/tools/command/ShaftOpeningScene';
 import type { TranslationKey } from '@/i18n';
@@ -162,7 +163,7 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
       if (!g.host || g.offset === null) throw new Error('Point at a supported host on this storey');
       const ctx = { get: () => tx.store };
       const placed = tx.store.addHostedFill(tx.modelId, g.host.expressId, specOf(kind, g, ctx), tx.batchId);
-      if ('error' in placed) throw new Error(placed.error);
+      if ('error' in placed) throw new RefusalError(placed);
       const created = [...new Set([placed.expressId, placed.openingId])];
       return {
         created,

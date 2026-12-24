@@ -5,7 +5,7 @@
 /** The streaming storage worker without a browser: real dispatcher and session on files in memory. */
 
 import { OpfsStorageClient } from '../lib/unbounded/opfs-storage-client.js';
-import type { OpfsDirLike, OpfsStorageHost } from '../lib/unbounded/opfs-storage-host.js';
+import { signsOfLife, wrapBrowserDir, type OpfsStorageHost, type SignOfLife } from '../lib/unbounded/opfs-storage-host.js';
 import { OpfsStorageController, type UnboundedManifest } from '../lib/unbounded/opfs-storage-session.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from '../lib/unbounded/opfs-worker-dispatch.js';
 import type { SyncAccessHandleLike } from '../lib/unbounded/sorted-run-table.js';
@@ -20,8 +20,17 @@ export class MemoryOpfs {
   private readonly locks = new Map<string, object>();
   /** Called with each open; a returned promise delays it, for ever if it never settles. */
   onOpen?: (name: string) => Promise<void> | void;
+  /** The same for each file read without opening it. */
+  onRead?: (name: string) => Promise<void> | void;
   /** Size at which a tile segment is out of space. */
   segmentQuota = Infinity;
+  /**
+   * The browser dropped the site's files, as measured in Chrome 159 (#14704). `normal`: open files go on being read
+   * and written, but `close()` never returns. `private`: open files fail. New files fail in both.
+   */
+  dropped?: 'normal' | 'private';
+  /** Called when `close()` does not return: that worker is stuck. */
+  onStuck?: (owner: object) => void;
   /** Called after each step that changed a file. */
   onChange?: (name: string) => void;
 
@@ -29,12 +38,20 @@ export class MemoryOpfs {
     for (const [name, holder] of this.locks) if (holder === owner) this.locks.delete(name);
   }
 
+  private requireFolder(): void {
+    if (this.dropped) throw named('NotFoundError', 'A requested file or directory could not be found at the time an operation was processed.');
+  }
+
   private async open(owner: object, name: string): Promise<SyncAccessHandleLike> {
     await this.onOpen?.(name);
+    this.requireFolder();
     if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
     this.locks.set(name, owner);
     if (!this.files.has(name)) this.files.set(name, new Uint8Array());
-    const read = () => this.files.get(name) ?? new Uint8Array();
+    const read = () => {
+      if (this.dropped === 'private') throw named('InvalidStateError', 'getSize failed');
+      return this.files.get(name) ?? new Uint8Array();
+    };
     const store = (next: Uint8Array) => { this.files.set(name, next); this.onChange?.(name); };
     return {
       getSize: () => read().byteLength,
@@ -61,23 +78,39 @@ export class MemoryOpfs {
         store(next);
       },
       flush: () => {},
-      close: () => { if (this.locks.get(name) === owner) this.locks.delete(name); },
+      close: () => { if (this.dropped === 'normal') this.onStuck?.(owner); if (this.locks.get(name) === owner) this.locks.delete(name); },
     };
   }
 
-  host(owner: object): OpfsStorageHost {
-    const dir: OpfsDirLike = {
-      openSync: (name) => this.open(owner, name),
-      readSmallFile: async (name) => this.files.get(name)?.slice().buffer ?? null,
-      writeSmallFile: async (name, data) => {
-        const h = await this.open(owner, name);
-        try { h.truncate(0); h.write(data, { at: 0 }); h.flush(); } finally { h.close(); }
+  /** The part of the browser's folder that the storage worker uses. */
+  folder(owner: object): FileSystemDirectoryHandle {
+    const require = (name: string) => {
+      this.requireFolder();
+      if (!this.files.has(name)) throw named('NotFoundError', `${name} does not exist`);
+    };
+    return {
+      getDirectoryHandle: async () => this.folder(owner),
+      getFileHandle: async (name: string, options?: { create?: boolean }) => {
+        if (!options?.create) require(name);
+        return {
+          createSyncAccessHandle: () => this.open(owner, name),
+          getFile: async () => {
+            await this.onRead?.(name);
+            require(name);
+            return { arrayBuffer: async () => this.files.get(name)!.slice().buffer };
+          },
+        };
       },
-      removeEntry: async (name) => {
+      removeEntry: async (name: string) => {
+        require(name);
         if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
         this.files.delete(name);
       },
-    };
+    } as unknown as FileSystemDirectoryHandle;
+  }
+
+  host(owner: object, alive?: SignOfLife): OpfsStorageHost {
+    const dir = wrapBrowserDir(this.folder(owner), alive);
     return {
       getKeyDir: async () => dir,
       probeSyncAccessHandle: async () => ({ supported: true }),
@@ -101,12 +134,19 @@ export class MemoryStorageWorker implements StorageWorker {
   unreadable?: (request: OpfsWorkerRequest) => boolean;
   private readonly kinds = new Map<unknown, OpfsWorkerRequest['kind']>();
   private readonly dispatch;
+  /** Set by a `close()` that does not return, or by a test: nothing comes from this worker any more. */
+  stuck = false;
 
   constructor(readonly opfs: MemoryOpfs) {
-    this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this)), (reply, transfer) => {
+    const outer = opfs.onStuck;
+    opfs.onStuck = owner => { if (owner === this) this.stuck = true; else outer?.(owner); };
+    const alive = signsOfLife(limitMs => {
+      if (!this.terminated && !this.stuck) this.onmessage?.(new MessageEvent('message', { data: { alive: limitMs } }));
+    }, () => Date.now());
+    this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this, alive)), (reply, transfer) => {
       const data = structuredClone(reply, { transfer });
       const kind = this.kinds.get(reply.id);
-      if (this.terminated || (kind && this.dropReply?.(kind))) return;
+      if (this.terminated || this.stuck || (kind && this.dropReply?.(kind))) return;
       this.onmessage?.(new MessageEvent('message', { data }));
     });
   }

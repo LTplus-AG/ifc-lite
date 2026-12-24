@@ -7,14 +7,18 @@ import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import { changeOperations } from '@/lib/changes/change-operations.js';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
+import { pendingGeorefFields } from '@/lib/geo/pending-georef-fields';
 import { isLegacySourceRef } from '@/sdk/adapters/model-compat';
 import { inverseMutationTargets, revertedMutationIds } from '@/store/slices/mutation-inverse-registry';
+
+const sourceOf = (state: ViewerState, modelId: string) =>
+  isLegacySourceRef(state, modelId) ? state.ifcDataStore : state.models.get(modelId)?.ifcDataStore;
 
 /** Whether a deletion changes nothing: the element is back, or the session had added it. An element that was added and
  * deleted never was in the file, so leaving out both is right, on every way to that state. */
 function voidDeletions(modelId: string, state: ViewerState): (mutation: Mutation) => boolean {
   const view = state.getMutationView(modelId);
-  const source = isLegacySourceRef(state, modelId) ? state.ifcDataStore : state.models.get(modelId)?.ifcDataStore;
+  const source = sourceOf(state, modelId);
   if (!view) return () => false;
   const firstAdded = view.getCreatedExpressIdBounds().lowest || Infinity;
   // @raw-entity-enumeration-ok membership of the file itself: a deleted element of the file must never be dropped
@@ -48,7 +52,7 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   return { visible, records: records.filter(({ type, entityId, id }) => type !== 'DELETE_ENTITY' || lastDeletion.get(entityId) === id) };
 }
 
-/** The records of the JSON delta: the view's active records and the active georeference edits. */
+/** The records of the JSON delta: the view's active records and the georeference edits in effect. */
 export function activeChangesJsonMutations(
   modelId: string,
   raw: Mutation[],
@@ -57,11 +61,19 @@ export function activeChangesJsonMutations(
   const { records, visible } = activeViewRecords(modelId, raw, store);
   // Georeference commands are model-level history records, not entries in a
   // MutablePropertyView. The drawer still presents them as exportable edits.
-  const included = new Set(records.map(mutation => mutation.id));
-  const georefRecords = (store.getState().undoStacks.get(modelId) ?? []).filter(mutation =>
+  const included = new Set(records.map(mutation => mutation.id)), state = store.getState();
+  const georefRecords = (state.undoStacks.get(modelId) ?? []).filter(mutation =>
     mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName?.startsWith('georef.')
     && visible.has(mutation.id) && !included.has(mutation.id));
-  return [...records, ...georefRecords];
+  // Some edits clear the history. A georeference value whose edit is no longer there gets a record from the value (#14814).
+  const latest = new Map(georefRecords.map(({ attributeName, newValue }) => [attributeName, newValue]));
+  const unrecorded = pendingGeorefFields(sourceOf(state, modelId), state.georefMutations.get(modelId))
+    .filter(({ entity, field, value }) => latest.get(`georef.${entity}.${field}`) !== value)
+    .map(({ entity, field, value, fileValue }): Mutation => ({
+      id: `mut_georef_${entity}_${field}`, type: 'UPDATE_ATTRIBUTE', timestamp: Date.now(), modelId, entityId: 0,
+      attributeName: `georef.${entity}.${field}`, oldValue: fileValue, newValue: value, propName: field, psetName: entity,
+    }));
+  return [...records, ...georefRecords, ...unrecorded];
 }
 
 /** The elements a changes-only IFCX file holds: those with an edit still in effect (#14717).
@@ -78,10 +90,11 @@ export type ExportedMutation = unknown;
 /**
  * The "Changes only (JSON delta)" export: the session's queued edits as a JSON delta.
  *
- * Source-independent by construction — it is built from the mutation view
- * alone and never touches the model's `IfcDataStore`. That is what keeps it
- * available for a LandXML model, which has no data store at all (#4937), and
- * it is why the dialog's data-store guard must not cover this branch.
+ * It needs no `IfcDataStore`: it writes the records it is given. That is what
+ * keeps it available for a LandXML model, which has no data store at all
+ * (#4937), and it is why the dialog's data-store guard must not cover this
+ * branch. `activeChangesJsonMutations` reads the store of a model that has one,
+ * to tell what an edit changed.
  */
 export function buildChangesJson(
   modelId: string, modelName: string, mutations: ExportedMutation[],

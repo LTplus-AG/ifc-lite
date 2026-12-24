@@ -14,6 +14,7 @@
  * the railing re-meshed (#6391).
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { useViewerStore } from '@/store';
 import { addRailingIn } from '@/store/slices/mutation-stair-railing';
 import { RailingPlaceBar } from '@/components/viewer/tools/command/StairRailingBars';
@@ -100,7 +101,7 @@ export const RAILING_PLACE: ModelingCommand<RailingPlaceGesture> = {
       Height,
       PostSpacing,
     }, { batchId: tx.batchId });
-    if ('error' in placed) throw new Error(`Couldn't add the railing: ${placed.error}`);
+    if ('error' in placed) throw quotedRefusalError('editRefusal.add.railing', placed);
     return { created: [placed.expressId], deleted: [], remesh: [placed.expressId], select: [placed.expressId] };
   },
   afterCommit: () => initRailingGesture(),

@@ -21,6 +21,7 @@ import {
   type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -68,12 +69,21 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
   }
 }
 
+/** Wait for any in-flight early-draw stored-scene read and refresh zone assignments if we waited. */
+export async function awaitZoneSceneReady(refreshAssignments?: () => void): Promise<void> {
+  const pending = storedSceneRead();
+  if (!pending) return;
+  await pending;
+  refreshAssignments?.();
+}
+
 /**
  * Bind and read stored flat meshes for every reopened model owning any element
  * in `globalIds`. Refuses immediately if any loaded reopened model is displaced.
  * Returns `null` when none of the targeted models keep flat meshes in OPFS.
  */
 export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise<ZoneStoredPieces | null> {
+  await awaitZoneSceneReady();
   const initial = useViewerStore.getState();
   assertNoDisplacedStoredModels(initial);
   const modelIds = zoneModelIdsForElements(initial, globalIds);

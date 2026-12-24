@@ -68,9 +68,12 @@ export const zoneWriteOperations = [
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, model_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 100, uniqueItems: true },
       basis: { type: 'string', enum: ['mesh', 'net', 'gross', 'unqualified'] }, action: { type: 'string', enum: ['write', 'remove'] } }, required: ['set_id', 'model_ids', 'basis', 'action'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }] = await Promise.all([
+    const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/useZoneWriteBack'), import('@/hooks/zoneFacts'),
+      import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
+    assertToolActive(c);
+    await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
     assertToolActive(c);
     const before = useViewerStore.getState();
     const currentModels = (s: ViewerState) => [...s.models].filter(([, model]) => model.ifcDataStore).map(([id]) => id).sort();

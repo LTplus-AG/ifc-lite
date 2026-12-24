@@ -18,6 +18,7 @@ import {
   type StoredBinding,
   type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { awaitStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
@@ -48,6 +49,8 @@ export async function readDrawingStoredMeshes(
   residentMeshes: readonly MeshData[],
   isCurrent: () => boolean,
 ): Promise<DrawingStoredMeshes | null> {
+  await awaitStoredSceneRead();
+  if (!isCurrent()) return null;
   const initial = useViewerStore.getState();
   const visibleIds = [...initial.models].filter(([, model]) => model.visible !== false).map(([id]) => id);
   const bound = bindStoredModels(visibleIds);

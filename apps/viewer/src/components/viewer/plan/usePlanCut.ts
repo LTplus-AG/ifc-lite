@@ -25,7 +25,8 @@ import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { resolvePlanCutMeshes, verifyPlanCutStored } from './plan-cut-stored';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { createSectionConfig, type Drawing2D, type Drawing2DGenerator, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
@@ -353,7 +354,9 @@ export function usePlanCut(modelId: string | null, storeyId: number | null, plan
   const contentVersion = useViewerStore((s) => s.geometryContentVersion);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placements = useViewerStore((s) => s.modelPlacement);
+  const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
   const offset = plane?.spec.kind === 'storey' ? plane.spec.offset : 0;
+  const waitingSceneRead = Boolean(modelId && storeyId !== null && plane && !geometry?.meshes && storedSceneRead());
 
   const request = useMemo<PlanCutRequest | null>(() => {
     if (!modelId || storeyId === null || !plane || !geometry?.meshes) return null;
@@ -365,13 +368,14 @@ export function usePlanCut(modelId: string | null, storeyId: number | null, plan
       scope: `${modelId}:${storeyId}`,
       modelId,
       hasStoredMeshes,
-      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${placements.revision}:${meshes.length}:${hasStoredMeshes ? 1 : 0}:${cutY.toFixed(4)}`,
+      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${placements.revision}:${sceneReadRev}:${meshes.length}:${hasStoredMeshes ? 1 : 0}:${cutY.toFixed(4)}`,
       meshes,
       cutY,
       map,
       meshLimit: PLAN_CUT_MESH_LIMIT,
     };
-  }, [modelId, storeyId, plane, model, geometry, contentVersion, mutationVersion, placements, offset]);
+  }, [modelId, storeyId, plane, model, geometry, contentVersion, mutationVersion, placements, sceneReadRev, offset]);
 
-  return usePlanCutDrawing(request);
+  const result = usePlanCutDrawing(request);
+  return waitingSceneRead ? { ...EMPTY, loading: true, settled: false } : result;
 }

@@ -1259,16 +1259,6 @@ since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
 `result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
 with the reason.
 
-When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
-provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
-concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
-materials, property sets, and georeferencing) plus a compact
-`IfcLite_IfcxDocument` property set on `IfcProject` referencing the native
-`IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
-`Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
-restores the exact IFCX document while reconciling pending `MutablePropertyView`
-attribute, property, property-set, and entity-deletion edits.
-
 An element in one colour is written as one mesh on its own node. An element whose
 pieces have different colours or opacities gets one child mesh node per colour
 (and a textured one gets a node per piece), so a fully transparent piece does
@@ -1302,6 +1292,16 @@ says what is missing, with a `reason` and the IFC attributes:
   reference system have no place in IFCX. They are listed only when they were
   edited, and a well-known text whenever the source has one.
 - The latitude and longitude of `IfcSite` are not written, and not listed.
+
+When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
+provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
+concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
+materials, property sets, and georeferencing) plus a compact
+`IfcLite_IfcxDocument` property set on `IfcProject` referencing the native
+`IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
+`Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
+restores the exact IFCX document while reconciling pending `MutablePropertyView`
+attribute, property, property-set, and entity-deletion edits.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
 digit; a bounded value is written as `null`. Under a pset-qualified key

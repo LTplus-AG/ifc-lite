@@ -153,8 +153,8 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         </Button>
       </div>
 
-      <div className="flex items-center gap-1.5 border-b p-2">
-        <Button variant="outline" size="sm" className="h-7 flex-1" onClick={handleGenerateFromStoreys}>
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
+        <Button variant="outline" size="sm" className="h-auto min-h-7 flex-auto whitespace-normal py-1" onClick={handleGenerateFromStoreys}>
           <Layers3 className="h-3.5 w-3.5" /> {t('zonesPanel.header.generateFromStoreysButton')}
         </Button>
         <IconButton label={t('zonesPanel.header.exportSetsTitle')} className="h-7 w-7" onClick={handleExport}>

@@ -69,7 +69,7 @@ fn plane_angle_unit_depth(decoder: &mut EntityDecoder, unit_ref: u32, depth: usi
                 return None;
             }
             let multiplier = match unit.enum_at(slot::IfcSIUnit::PREFIX) {
-                Some(prefix) => crate::units::try_si_prefix_multiplier(prefix)?,
+                Some(prefix) => crate::unit_labels::si_prefix_ignore_ascii_case(prefix)?.factor,
                 None => 1.0,
             };
             Some(multiplier * DEGREES_PER_RADIAN)

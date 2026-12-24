@@ -505,7 +505,8 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
       modelName: parsedDelta.modelName,
       mutations: parsedDelta.mutations.map(({ id: _id, timestamp: _ts, ...rest }) => rest),
     };
-    const raw = typeof artifacts.files[0]?.content === 'string' ? artifacts.files[0].content : '';
+    const content = artifacts.files[0]?.content;
+    const raw = typeof content === 'string' ? content : content instanceof Uint8Array ? new TextDecoder().decode(content) : '';
     const dataSection = raw
       .slice(raw.indexOf('DATA;'))
       .replace(/(IFCPROPERTYSET|IFCRELDEFINESBYPROPERTIES)\('[^']+'/g, "$1('<guid>'");

@@ -16,7 +16,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { useState, useCallback, useMemo } from 'react';
 import { Globe, Search } from 'lucide-react';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
-import { computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { computeAngleToGridNorth, mapAxisPair, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
@@ -242,12 +242,13 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
     if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
+    const [abscissa, ordinate] = mapAxisPair(mergedConversion?.xAxisAbscissa, mergedConversion?.xAxisOrdinate);
     setGeorefFields(modelId, 'mapConversion', [
       { field: 'eastings', value: mergedConversion?.eastings ?? 0, oldValue: mergedConversion?.eastings },
       { field: 'northings', value: mergedConversion?.northings ?? 0, oldValue: mergedConversion?.northings },
       { field: 'orthogonalHeight', value: mergedConversion?.orthogonalHeight ?? 0, oldValue: mergedConversion?.orthogonalHeight },
-      { field: 'xAxisAbscissa', value: mergedConversion?.xAxisAbscissa ?? 1, oldValue: mergedConversion?.xAxisAbscissa },
-      { field: 'xAxisOrdinate', value: mergedConversion?.xAxisOrdinate ?? 0, oldValue: mergedConversion?.xAxisOrdinate },
+      { field: 'xAxisAbscissa', value: abscissa, oldValue: mergedConversion?.xAxisAbscissa },
+      { field: 'xAxisOrdinate', value: ordinate, oldValue: mergedConversion?.xAxisOrdinate },
       // Unset, the store writes the Scale that bridges the project and map units (georefCompletion).
       ...(mergedConversion?.scale === undefined ? [] : [{ field: 'scale', value: mergedConversion.scale, oldValue: mergedConversion.scale }]),
     ], batch);

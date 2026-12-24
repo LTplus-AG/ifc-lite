@@ -15,7 +15,7 @@ import { act } from 'react';
 import { getToasts } from '@/components/ui/toast-store';
 import { cancelActivity, useActivityJournal } from '@/lib/activity/activity-journal';
 import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
-import { restoreWorkspacePlacements } from '@/lib/model-placement/persistence';
+import { placementFrameKey, restoreWorkspacePlacements } from '@/lib/model-placement/persistence';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
@@ -227,3 +227,36 @@ it('#14787 a turn asked for while the saved place waits is about the point it wa
     assert.deepEqual([translation, rotation], [[5 + pending, 0, 0], { angle: 1, pivot: [4, 0, 0] }]);
   }
 });
+
+/** Another model whose offset makes the workspace frame a different one, with its own saved places. */
+const changeFrame = () => act(() => {
+  const before = placementFrameKey(state()), model = { ...fixtureModel('far'), loadedAt: 1 }, box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  state().addModel({ ...model, idOffset: 100, geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0,
+    coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: true, wasmRtcOffset: { x: 2_600_000, y: 1_200_000, z: 0 } } } });
+  assert.notEqual(placementFrameKey(state()), before);
+});
+for (const end of ['read', 'cancelled'] as const) {
+  it(`#14787 a move saved for another frame is applied once when that frame comes while the saved heading waits (${end})`, async () => {
+    await open(firstOpening);
+    changeFrame();
+    identify();
+    applyMove();
+    assert.deepEqual(savedPlacement()?.translation, [5, 0, 0]);
+    await saveHeading(); // in the model's own frame
+    await open(reopen);
+    const read = holdReads(MODEL);
+    identify();
+    assert.equal(savedHeading(), QUARTER.angle);
+    changeFrame();
+    const place = () => { const { translation, rotation } = placementFor(state().modelPlacement, MODEL); return [translation, rotation.angle]; };
+    const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
+    assert.ok(job);
+    await act(async () => { if (end === 'cancelled') cancelActivity(job.id); read.release(); });
+    await settled(() => useActivityJournal.getState().jobs.every((entry) => entry.outcome !== 'running') && state().modelPlacement.placements.has(MODEL));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.deepEqual(place(), [[5, 0, 0], 0]);
+    assert.deepEqual(savedPlacement()?.translation, [5, 0, 0], 'and it is still saved like that');
+    applyMove();
+    assert.deepEqual([place()[0], savedPlacement()?.translation], [[10, 0, 0], [10, 0, 0]], 'a move of the user is added');
+  });
+}

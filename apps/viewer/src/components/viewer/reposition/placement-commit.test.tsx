@@ -13,7 +13,7 @@ import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render, type } from '@/test/render';
-import { holdReads, turnInstancedShapes } from '@/test/reopened-model-control';
+import { holdReads, modelNamed, turnInstancedShapes } from '@/test/reopened-model-control';
 import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { RotationControls } from './RotationControls';
@@ -134,7 +134,7 @@ it('#14787 closing the panel during the read of an align refuses it, and the use
 });
 
 it('#14787 an align whose reference model was replaced under its id is refused, and the points have to be picked again', async () => {
-  for (const [how, applied] of [['reopened', true], ['exchanged', true], ['reopened', false]] as const) {
+  for (const [how, applied] of [['reopened', true], ['refreshed', true], ['reopened', false], ['refreshed', false]] as const) {
     cleanup();
     errors = [];
     useViewerStore.setState({ modelPlacement: emptyPlacementState() });
@@ -148,9 +148,9 @@ it('#14787 an align whose reference model was replaced under its id is refused, 
     const read = holdReads(MODEL);
     if (applied) act(() => align?.apply());
     act(() => {
-      const successor = { ...fixtureModel('other'), idOffset: 100, loadedAt: 7 };
-      if (how === 'reopened') { state().removeModel('other'); state().addModel(successor); }
-      else useViewerStore.setState(({ models }) => ({ models: new Map(models).set('other', successor) }));
+      const other = modelNamed('other');
+      if (how === 'reopened') { state().removeModel('other'); state().addModel(other); } // the same file and the same time
+      else state().upsertModel({ ...other, sourceFile: new File(['anew'], 'other.ifc') });
     });
     if (!applied) act(() => align?.apply());
     read.release();
@@ -163,4 +163,29 @@ it('#14787 an align whose reference model was replaced under its id is refused, 
     await settle();
     assert.ok(Math.abs(placementFor(state().modelPlacement, MODEL).rotation.angle - Math.PI / 2) < 1e-9);
   }
+});
+
+it('#14787 points picked on a server model stay when its properties arrive or are read anew, and an align that waits is carried out', async () => {
+  if (state().models.has('other')) state().removeModel('other');
+  await reopen();
+  turnInstancedShapes();
+  const processedModel = { sha256: 'a'.repeat(64), bytes: 1 };
+  state().addModel({ ...fixtureModel('other'), idOffset: 100, ifcDataStore: null, processedModel });
+  render(<Align reference="other" />);
+  act(() => align?.start());
+  pickAll();
+  const read = holdReads(MODEL);
+  act(() => align?.apply());
+  for (const time of ['arrive', 'are read anew']) {
+    act(() => state().updateModel('other', { ifcDataStore: fixtureModel('other').ifcDataStore }));
+    assert.deepEqual([align?.cleared, align?.step], [false, null], time);
+  }
+  read.release();
+  await settle();
+  assert.ok(Math.abs(placementFor(state().modelPlacement, MODEL).rotation.angle - Math.PI / 2) < 1e-9);
+
+  act(() => align?.start());
+  pickAll();
+  act(() => state().addModel({ ...modelNamed('other'), processedModel: { ...processedModel, sha256: 'b'.repeat(64) } }));
+  assert.deepEqual([align?.cleared, align?.step], [true, 'a'], 'another result under the same id');
 });

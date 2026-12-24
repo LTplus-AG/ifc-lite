@@ -27,7 +27,7 @@ import type { TwoPointAlignment } from '../lib/model-placement/two-point-align.j
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { collectSources } from '../lib/solar-analysis/geometry.js';
-import { useViewerStore } from '../store/index.js';
+import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { ensureMutationAuthoringRuntime } from '../store/slices/mutationSlice.lazy.js';
 import { holdReads, modelNamed, rebuildScene, shapes, turnInstancedShapes } from '../test/reopened-model-control.js';
@@ -348,6 +348,38 @@ it('#14787 after one of two waiting turns was withdrawn, the other still ends as
   await assert.rejects(soon(Promise.resolve(second)), refusedAs('closed', /“house”/));
   read.release();
 });
+
+it('#14787 a turn together with a server model whose properties arrive during the read is carried out', async () => {
+  await firstOpening();
+  await reopened();
+  state().addModel({ ...fixtureModel('other'), idOffset: 100, ifcDataStore: null });
+  const read = holdReads(MODEL);
+  const turning = state().setModelRotation([MODEL, 'other'], QUARTER);
+  state().updateModel('other', { ifcDataStore: fixtureModel('other').ifcDataStore });
+  read.release();
+  await turning;
+  assert.deepEqual([heading(), placementFor(state().modelPlacement, 'other').rotation.angle], [QUARTER.angle, QUARTER.angle]);
+});
+
+for (const [how, replace] of [
+  ['the same file is opened again', (other: FederatedModel) => { state().removeModel('other'); state().addModel(other); }],
+  ['it is refreshed', (other: FederatedModel) => state().upsertModel({ ...other, sourceFile: new File(['anew'], 'other.ifc') })],
+] as const) {
+  it(`#14787 waiting turns are refused as closed when ${how} under the id of one of their models`, async () => {
+    await firstOpening();
+    await reopened();
+    const other = { ...fixtureModel('other'), idOffset: 100 };
+    state().addModel(other);
+    const read = holdReads(MODEL);
+    const first = turn(EIGHTH);
+    const both = [1, 2].map(() => assert.rejects(soon(Promise.resolve(state().setModelRotation([MODEL, 'other'], QUARTER))), refusedAs('closed', /“other”/)));
+    replace(other);
+    await Promise.all(both); // also behind the first turn, which still waits
+    read.release();
+    await first;
+    assert.deepEqual([heading(), placementFor(state().modelPlacement, 'other').rotation.angle], [EIGHTH.angle, 0]);
+  });
+}
 
 it('#14787 cancelling the real read stops it and leaves the stored copy on disk', async () => {
   await firstOpening();

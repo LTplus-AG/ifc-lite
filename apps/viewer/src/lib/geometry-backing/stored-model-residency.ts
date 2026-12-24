@@ -22,6 +22,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { resolve as t } from '@/i18n/registry';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
+import { sameOpening } from '@/lib/same-opening';
 import { deleteOpfsAnalysisBacking, getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import {
@@ -76,8 +77,8 @@ interface WaitingChange {
   api: ViewerStoreAccess;
   /** Ends the watch for a model of this change being closed, and for its withdrawal. */
   unwatch: () => void;
-  /** Every model of the change with the store it had when the change was asked for. */
-  models: ReadonlyMap<string, { name: string; store: FederatedModel['ifcDataStore'] }>;
+  /** Every model of the change as it was when the change was asked for. */
+  models: ReadonlyMap<string, FederatedModel>;
   rewrites: readonly string[];
   change: ModelChange;
   resolve: () => void;
@@ -115,7 +116,7 @@ export function withStoredModelsInMemory(api: ViewerStoreAccess, change: ModelCh
     const withdraw = () => { leave(entry); reject(reasonOf(signal)); commitReady(); };
     const entry: WaitingChange = {
       api, rewrites, change, resolve, reject, unwatch: () => { unsubscribe(); signal?.removeEventListener('abort', withdraw); },
-      models: new Map([...ids, ...rewrites].flatMap((id) => { const model = models.get(id); return model ? [[id, { name: model.name, store: model.ifcDataStore }]] : []; })),
+      models: new Map([...ids, ...rewrites].flatMap((id) => { const model = models.get(id); return model ? [[id, model]] : []; })),
     };
     signal?.addEventListener('abort', withdraw, { once: true });
     waiting.push(entry);
@@ -164,25 +165,37 @@ function commitReady(): void {
 function commitRound(): void {
   for (let index = 0; index < waiting.length;) {
     const next = waiting[index];
-    const earlier = waiting.slice(0, index);
-    if (earlier.some((other) => [...next.models.keys()].some((id) => other.models.has(id))) || !settle(next)) index++;
-    else index = 0; // the queue changed, and an earlier entry may have waited for this one
+    const blocked = waiting.slice(0, index).some((other) => [...next.models.keys()].some((id) => other.models.has(id)));
+    // Closing is looked for behind an earlier entry too: the same file opened again would look like the closed model later.
+    if (refuseClosed(next) || (!blocked && settle(next))) index = 0; // the queue changed: start over
+    else index++;
   }
   for (const [store, read] of reads) {
-    if (waiting.some((change) => [...change.models.values()].some((model) => model.store === store))) continue;
+    if (waiting.some((change) => [...change.models.values()].some((model) => model.ifcDataStore === store))) continue;
     reads.delete(store);
     read.controller.abort(new DOMException('No change waits for these shapes any more', 'AbortError'));
   }
   for (const look of [...onRound]) look();
 }
 
-/** Whether `next` is done with: committed, or refused. */
+/** Refuse `next` when one of its models was closed, or closed and opened again, since it was asked for. */
+function refuseClosed(next: WaitingChange): boolean {
+  const { models } = next.api.getState();
+  for (const [id, then] of next.models) {
+    const now = models.get(id);
+    // The stored shapes belong to one store; any other model may get its properties while this waits.
+    if (sameOpening(then, now) && (!keepsFlatMeshesStored(then) || now?.ifcDataStore === then.ifcDataStore)) continue;
+    leave(next);
+    next.reject(refused('storedClosed', then.name));
+    return true;
+  }
+  return false;
+}
+
+/** Whether `next`, whose models are all still open, is done with: committed, or refused. */
 function settle(next: WaitingChange): boolean {
   try {
     const state = next.api.getState();
-    for (const [id, { name, store }] of next.models) {
-      if (state.models.get(id)?.ifcDataStore !== store) throw refused('storedClosed', name);
-    }
     const stored = next.rewrites.map((id) => state.models.get(id)).filter((model) => model !== undefined).filter(keepsFlatMeshesStored);
     const ready = stored.map((model) => ({ model, read: readOf(model) }));
     for (const { read } of ready) if (read.error) throw read.error;

@@ -102,7 +102,7 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         if rebuilt.multiplicity_defects().over_used != 0 {
             // A rebuild can leave a sub-grid triangle on a seam. Use the
             // common void cleanup to repair the seam before deciding.
-            super::hygiene::clean_void_output(&mut candidate);
+            super::hygiene::clean_cut_candidate(&mut candidate);
             rebuilt = exact_edges(&candidate);
         }
         if rebuilt.multiplicity_defects().over_used == 0 {

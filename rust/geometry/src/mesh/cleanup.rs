@@ -258,4 +258,12 @@ impl Mesh {
     pub fn clean_degenerate_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
     }
+
+    /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight), but
+    /// every sliver goes. The steps of a cut use it: they judge a candidate by
+    /// the hole its cleanup leaves and then take another way. A sliver that
+    /// stays would hide that hole from them (#14343).
+    pub(crate) fn clean_degenerate_by_splits(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
 }

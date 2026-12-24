@@ -27,7 +27,7 @@ mod plan;
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Split, Watertight, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions

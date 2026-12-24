@@ -41,6 +41,12 @@ import {
   instancedEpoch,
   useInstancedDrawingRevision,
 } from '@/lib/drawing/drawing-instanced-presence';
+import {
+  readDrawingStoredMeshes,
+  verifyDrawingStoredMeshes,
+  type DrawingStoredMeshes,
+} from '@/lib/drawing/drawing-stored-meshes';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import {
   resolveCachedSymbolicLines,
@@ -85,6 +91,8 @@ export function useDrawingGeneration({
   setDrawingError,
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const retypedClasses = useRetypedClasses();
   const materialMutationKey = useMaterialJoinMutationKey((ifcDataStore as IfcDataStore | null) ?? null);
   const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
@@ -131,19 +139,33 @@ export function useDrawingGeneration({
 
     const recordTrueNorth = captureDrawingTrueNorth();
 
-    // Type-library geometry is dropped (issue #2058) by `drawingMeshFilter` and,
-    // for floor scoping, by the same `modelMeshGate`.
-    const modelMesh = modelMeshGate(geometryResult.meshes);
-
-    // Mirror of the same gate, keyed by express id, for construction-projection
-    // profiles (issue #2070 review).
-    const isModelViewExpressId = buildModelViewIdFilter(geometryResult.meshes);
-
     // Only show full loading overlay for initial generation, not regeneration
     if (!isRegenerate) {
       setDrawingStatus('generating');
       setDrawingProgress(0, 'Initializing...');
     }
+
+    let storedMeshes: DrawingStoredMeshes | null = null;
+    try {
+      storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent);
+    } catch (error) {
+      console.error('Drawing generation failed:', error);
+      if (isCurrent()) {
+        if (error instanceof ModelShapesUnreadableError) setDrawing(null);
+        setDrawingError(error instanceof Error ? error.message : 'Generation failed');
+      }
+      return;
+    }
+    if (!isCurrent()) return;
+    const cutMeshes = storedMeshes ? storedMeshes.meshes : geometryResult.meshes;
+
+    // Type-library geometry is dropped (issue #2058) by `drawingMeshFilter` and,
+    // for floor scoping, by the same `modelMeshGate`.
+    const modelMesh = modelMeshGate(cutMeshes);
+
+    // Mirror of the same gate, keyed by express id, for construction-projection
+    // profiles (issue #2070 review).
+    const isModelViewExpressId = buildModelViewIdFilter(cutMeshes);
 
     // Cache by source identity plus the exact parse frame. Equal byte lengths
     // and sibling federation models are intentionally not interchangeable.
@@ -221,7 +243,7 @@ export function useDrawingGeneration({
       const instancedAtStart = instancedEpoch(), drawingSource = await import('@/lib/drawing/drawing-geometry-context');
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer()); // every instanced occurrence is visible to it
-      const geometry = await drawingSource.liveDrawingGeometry(geometryResult.meshes, isCurrent);
+      const geometry = await drawingSource.liveDrawingGeometry(cutMeshes, isCurrent);
       if (!isCurrent()) return;
 
       const { axis, position, config } = await resolveDrawingSectionConfig({
@@ -240,7 +262,7 @@ export function useDrawingGeneration({
       };
 
       const { keep, inAnnotationSlab, toGlobal, annotationInPlan } = buildDrawingCutFilters({
-        drawingMeshFilter: drawingSource.drawingMeshFilter, meshes: geometryResult.meshes,
+        drawingMeshFilter: drawingSource.drawingMeshFilter, meshes: cutMeshes as GeometryResult['meshes'],
         typeVisibility, structuralViewMode, retypedClasses, combinedHiddenIds, combinedIsolatedIds,
         computedIsolatedIds, sectionPlane, axis, position, annotationViewDepth: ANNOTATION_VIEW_DEPTH,
         symbolicStore,
@@ -266,6 +288,7 @@ export function useDrawingGeneration({
       });
       if (!generated || !isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart);
+      if (storedMeshes) verifyDrawingStoredMeshes(storedMeshes);
       publishDrawingWithPlanSymbols(
         generated.drawing, generated.planSymbols,
         { store: symbolicStore, entities: generated.authoredSymbols }, sectionPlane, recordTrueNorth,
@@ -285,7 +308,10 @@ export function useDrawingGeneration({
         throw error;
       }
       console.error('Drawing generation failed:', error);
-      if (isCurrent()) setDrawingError(error instanceof Error ? error.message : 'Generation failed');
+      if (isCurrent()) {
+        if (error instanceof ModelShapesUnreadableError) setDrawing(null);
+        setDrawingError(error instanceof Error ? error.message : 'Generation failed');
+      }
     } finally {
       // Always cleanup generator to prevent resource leaks
       generator?.dispose();
@@ -335,7 +361,7 @@ export function useDrawingGeneration({
       sectionPlane.custom]);
     const inputs = [geometryResult, geometryResult?.meshes.length, ifcDataStore,
       displayOptions, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, combinedHiddenIds, combinedIsolatedIds,
-      computedIsolatedIds, models, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
+      computedIsolatedIds, models, drawingRtcContextKey, modelPlacement, geometryContentVersion, isGeometryHeld(useViewerStore.getState()), instancedRevision];
     const changed = inputs.some((value, index) => value !== previousInputs.current[index]);
     const planeChanged = plane !== previousPlane.current;
     const activated = drawingActive && !wasActive.current;

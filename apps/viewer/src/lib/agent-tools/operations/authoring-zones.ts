@@ -159,10 +159,15 @@ export const zoneOperations = [
     // Selecting clears the user's selection first, so an unknown zone must be refused, not selected as empty (#10793).
     if (i.zone_id) zoneOf(i.set_id, i.zone_id); else set(i.set_id); return out(c.commit(() => ({ selected: selectElementsInZone(i.set_id, i.zone_id || null) }))); }),
   operation<{ set_id: string }>(meta('zones.apportion', 'Run native proved-solid volume apportionment for a current zone set. Returns apportioned_count, refused_count, refusals by reason (no-geometry, unproved-solid, ...) and timing; the per-element rows are stored and read through zones.read as apportioned and refused rows.', 'configuration'), idInput, async (i, c) => {
-    const [{ computeZoneApportionmentNow }, { getGlobalRenderer }] = await Promise.all([import('@/hooks/useZoneApportionment'), import('@/hooks/useBCF')]); assertToolActive(c);
+    const [{ computeZoneApportionmentNow, straddlerIdsFor }, { getGlobalRenderer }, { readZoneStoredPieces, verifyZoneStoredPieces }] = await Promise.all([
+      import('@/hooks/useZoneApportionment'), import('@/hooks/useBCF'), import('@/lib/zones/zone-stored-meshes'),
+    ]); assertToolActive(c);
     if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for apportionment.');
+    const targetSet = set(i.set_id);
+    const loaded = await readZoneStoredPieces(straddlerIdsFor(targetSet.id)); assertToolActive(c);
+    if (loaded) verifyZoneStoredPieces(loaded);
     // One record per element would pass the result limit on a large set after the entry was stored (#10794).
-    const entry = c.commit(() => computeZoneApportionmentNow(set(i.set_id))), refusals: Record<string, number> = {};
+    const entry = c.commit(() => computeZoneApportionmentNow(set(i.set_id), loaded)), refusals: Record<string, number> = {};
     for (const reason of entry.refused.values()) refusals[reason] = (refusals[reason] ?? 0) + 1;
     return out({ set_id: i.set_id, apportioned_count: entry.byElement.size, refused_count: entry.refused.size, refusals, computed_at: entry.computedAt, elapsed_ms: entry.elapsedMs });
   }),
@@ -172,14 +177,15 @@ export const zoneOperations = [
   operation<{ set_id: string; basis: VolumeBasis; format: 'csv' | 'parquet' }>({ ...meta('zones.table.export', 'Export the canonical native per-element zone table as CSV or Parquet through the existing safe exporter.', 'artifact'), outputSchema: jsonOutput }, {
     type: 'object', properties: { ...idInput.properties, basis, format: { type: 'string', enum: ['csv', 'parquet'] } }, required: ['set_id', 'basis', 'format'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ exportZoneTable }, { ensureZoneApportionment }] = await Promise.all([
+    const [{ exportZoneTable }, { ensureZoneApportionmentAsync }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'),
     ]);
     assertToolActive(c);
     const zoneSet = set(i.set_id), { current, release } = captureZoneExportInputs(zoneSet);
     try {
       // The table normally fills a cold cache itself. Capture the exact entry it will read.
-      const apportionment = ensureZoneApportionment(zoneSet);
+      const apportionment = await ensureZoneApportionmentAsync(zoneSet);
+      assertToolActive(c);
       let captured: { bytes: Uint8Array; filename: string; mime: string } | undefined;
       const result = await exportZoneTable(zoneSet, i.basis, i.format, (bytes, filename, mime) => { captured = { bytes, filename, mime }; });
       assertToolActive(c);

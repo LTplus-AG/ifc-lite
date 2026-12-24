@@ -26,6 +26,8 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { MeshLease } from './backing-reader';
+import { ShapesMovedError } from './shapes-moved';
+import { stillInPlace, type StoredHeight } from './stored-placement';
 import { type BackingSource, GeometryUnavailableError } from './geometry-readback';
 import { type GeometryOwnerScene, modelInstancesReleased } from './geometry-owner-residency';
 import { readInstancedOccurrences } from './instanced-readback';
@@ -42,6 +44,8 @@ export interface ReadbackRaycastHost {
 
 export type FeedOutcome = 'resident' | 'fed' | 'no-hit' | 'unavailable' | 'cancelled';
 
+/** The pointer meets what is on screen, not where the shape would stand if it had not been released (#14895). */
+const ON_SCREEN: { height: StoredHeight } = { height: 'drawn' };
 /** World half-size of the neighbourhood leased around a hit (snap reaches edges nearby). */
 const NEIGHBOURHOOD_METRES = 1;
 export const DEFAULT_FEED_BYTES = 64 * 1024 * 1024;
@@ -139,10 +143,10 @@ export class ReadbackRaycastFeeder {
       if (placementRotated(scene, modelIndex)) {
         throw new GeometryUnavailableError(`Model ${modelId} is rotated; readback of rotated placements is not available yet`);
       }
-      const leases: MeshLease[] = [];
+      const leases: MeshLease[] = [], inPlace = stillInPlace([backing.placement], ON_SCREEN.height);
       let instanced: MeshData[] = [];
       try {
-        const own = await backing.reader.leaseEntity(hit.expressId, { signal });
+        const own = await backing.reader.leaseEntity(hit.expressId, { signal, ...ON_SCREEN });
         leases.push(own);
         const instancedIds = new Set<number>();
         if (backing.directory.shardsOf(hit.expressId).length > 0) instancedIds.add(hit.expressId);
@@ -170,7 +174,7 @@ export class ReadbackRaycastFeeder {
           // The hit is in the placed scene frame; directory bounds are model-local sources.
           const [dx, dy, dz] = modelOffset(scene, modelIndex);
           const lx = p.x - dx, ly = p.y - dy, lz = p.z - dz;
-          const chunks = backing.directory.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r]);
+          const chunks = backing.reader.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r], ON_SCREEN);
           // Greedy within the budget: a chunk that does not fit is skipped, never charged.
           let bytes = 0;
           const within = chunks.filter((index) => {
@@ -179,7 +183,7 @@ export class ReadbackRaycastFeeder {
             bytes += size;
             return true;
           });
-          leases.push(await backing.reader.leaseChunks(within, { signal }));
+          leases.push(await backing.reader.leaseChunks(within, { signal, ...ON_SCREEN }));
         }
         if (flatOnly && (!p || instancedIds.size > 0 || scene.getInstancedEntityBounds(hit.expressId))) {
           throw new GeometryUnavailableError(`Entity ${hit.expressId}'s neighbourhood holds instanced occurrences whose backing was lost`);
@@ -189,11 +193,12 @@ export class ReadbackRaycastFeeder {
         if (instancedIds.size > 0 && modelIndex === undefined) {
           throw new GeometryUnavailableError(`Instanced hit ${hit.expressId} carries no model index`);
         }
-        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, modelIndex!, { signal });
+        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, modelIndex!, { signal, ...ON_SCREEN });
         if (own.meshes.length === 0 && !instanced.some((mesh) => mesh.expressId === hit.expressId)) {
           throw new GeometryUnavailableError(`Instanced entity ${hit.expressId} has no backed opaque occurrence`);
         }
         signal.throwIfAborted();
+        if (!inPlace()) throw new ShapesMovedError();
       } catch (error) {
         for (const lease of leases) lease.release();
         throw error;
@@ -225,7 +230,7 @@ export class ReadbackRaycastFeeder {
       this.swap(leases, meshes, { x, y });
       return this.finish('fed');
     } catch (error) {
-      if (signal.aborted) return this.finish('cancelled');
+      if (signal.aborted || error instanceof ShapesMovedError) return this.finish('cancelled');
       this.swap([], []);
       this.lastError = error instanceof Error ? error : new Error(String(error));
       return this.finish('unavailable');

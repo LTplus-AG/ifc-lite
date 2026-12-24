@@ -15,6 +15,8 @@
  * scope transiently. It is bounded: above `budgetBytes` of backed geometry it
  * fails with `GeometryUnavailableError` rather than recreating the allocation
  * the release avoided. A streaming producer interface removes that bound.
+ *
+ * All of it is one state, at the current height: a move while it is read starts the reading again (#14895).
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -23,13 +25,16 @@ import type { ViewerState } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { GeometryNotBackedError } from './backing-reader';
-import { GeometryUnavailableError, meshIsResident } from './geometry-readback';
+import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
 import { readInstancedOccurrences } from './instanced-readback';
+import { readWhileInPlace } from './shapes-moved';
 import { leaseStoreMeshes } from './store-mesh-readback';
-import { storeGeometryOwners } from './store-geometry-owners';
+import { storeGeometryOwners, type StoreGeometryOwner } from './store-geometry-owners';
 import { geometryOwnerNeedsReadback, type GeometryOwnerScene } from './geometry-owner-residency';
 
 export const DEFAULT_EXPORT_READBACK_BYTES = 1024 * 1024 * 1024;
+
+type ExportScene = Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene;
 
 export interface ReleasedExportGeometry {
   /** Released store mesh → its read-back copy (same fields, live arrays). */
@@ -46,7 +51,7 @@ export interface ReleasedExportGeometry {
 
 export async function prepareReleasedExport(
   state: ViewerState,
-  scene: (Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene) | undefined,
+  scene: ExportScene | undefined,
   modelIds?: Iterable<string>, budgetBytes = DEFAULT_EXPORT_READBACK_BYTES,
   /** Called in the tick a model's occurrences were placed; throws when that is not where the export needs them (#14770). */
   assertInPlace: (modelId: string) => void = () => {},
@@ -56,8 +61,16 @@ export async function prepareReleasedExport(
   // Such an entry contributes nothing to the view and needs no backing yet.
   // Preserve shard-only geometry and reject explicitly missing model owners.
   const sources = new Map(storeGeometryOwners(state).map((owner) => [owner.modelId, owner]));
-  const indices = modelIndices(state.models);
   const requested = [...(modelIds ?? sources.keys())];
+  return readWhileInPlace(() => requested.map((modelId) => tap?.backing(modelId)?.placement), 'current',
+    () => readScope(state, scene, tap, sources, requested, budgetBytes, assertInPlace));
+}
+
+async function readScope(
+  state: ViewerState, scene: ExportScene | undefined, tap: BackingSource | undefined, sources: ReadonlyMap<string, StoreGeometryOwner>,
+  requested: readonly string[], budgetBytes: number, assertInPlace: (modelId: string) => void,
+): Promise<ReleasedExportGeometry> {
+  const indices = modelIndices(state.models);
   const scopeModelIndices = new Set(requested.map((id) => indices.get(id) ?? 0));
   const needsReading = (modelId: string) => {
     const model = sources.get(modelId);

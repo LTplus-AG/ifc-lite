@@ -8,29 +8,27 @@
  *
  * - A flat mesh is moved by writing into its arrays, so its model is stored again before it can be released
  *   (`Tracked.rewritten`). A release empties the arrays, and from then on the scene cannot move the mesh either.
+ *   Each stored mesh keeps the storey lift it holds as a number, and is read at the lift that counts then.
  * - A GPU instance is moved in the scene alone, before and after a release. Its shard is stored as it came, and the
- *   moves are kept beside it (`Tracked.instanceMoves`) and applied when it is read.
- *
- * A released mesh that is drawn again gets the current storey lift (`placedReleasedBatches`), so the lift that is
- * already in its stored arrays is remembered here and taken off first.
+ *   moves are kept beside it (`StoredPlacement.instanceMoves`) and applied when it is read.
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { heldLift } from '@/lib/held-lift';
-import { translatedMesh } from '@/lib/model-placement/placed-geometry';
-import { releasedAncestry } from '@/lib/released-mesh-provenance';
+import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
 
 export type Move = readonly [number, number, number];
 /** Per global id, how far its instances stand from where they were stored, in the render frame (Y up). */
 export type InstanceMoves = ReadonlyMap<number, Move>;
 
 export interface ShapeMoveListener {
-  /** These position arrays of flat meshes were written in place. */
-  rewritten(positions: ReadonlySet<Float32Array>): void;
+  /** The position arrays of these flat meshes were written in place: each array with the element it was written for. */
+  rewritten(positions: ReadonlyMap<Float32Array, number>): void;
   /** The scene moved the instances of these elements by these amounts. */
   instancesMoved(moves: InstanceMoves): void;
   /** Instances of a model were uploaded at a storey lift that is not in their shard. */
   instancesLifted(modelId: string, lifts: ReadonlyMap<number, number>): void;
+  /** How far the scene has moved the instances of this model. */
+  movesOf(modelId: string): InstanceMoves | undefined;
 }
 
 const listeners = new Set<ShapeMoveListener>();
@@ -39,16 +37,13 @@ export function subscribeShapeMoves(listener: ShapeMoveListener): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Released mesh → the storey lift its stored arrays hold. */
-const liftWhenReleased = new WeakMap<MeshData, number>();
-
 /** Let `apply` write flat meshes in place and tell the stored copy which arrays. `beforeWrite` is asked for each mesh first. */
 export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (beforeWrite: (mesh: MeshData) => void) => T): T {
-  const written = new Set<Float32Array>();
+  const written = new Map<Float32Array, number>();
   try {
     return apply((mesh) => {
       beforeWrite(mesh);
-      written.add(mesh.positions);
+      written.set(mesh.positions, mesh.expressId);
     });
   } finally {
     if (written.size > 0) for (const listener of listeners) listener.rewritten(written);
@@ -86,38 +81,25 @@ export function noteInstancesLifted(modelId: string, ids: Iterable<number>, curr
   if (lifts.size > 0) for (const listener of listeners) listener.instancesLifted(modelId, lifts);
 }
 
-/** `shard` with its instances where the scene has them. IFNS transforms are row-major and Z up. The shard is left alone. */
+/**
+ * Put a newly decoded `shard` where its elements are: at their storey lift, and a later part of an element that was
+ * moved before at the place of the other parts. The stored copy has one move per element, so both must agree.
+ */
+export function placeArrivingShard(modelId: string, shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number>): DecodedInstancedShard {
+  const moves = [...listeners].map((listener) => listener.movesOf(modelId)).find(Boolean) ?? new Map<number, Move>();
+  liftNewInstancedOccurrences(shard, moves.size === 0 ? currentLevelY : new Map([...currentLevelY].filter(([id]) => !moves.has(id))));
+  return movedShard(shard, moves);
+}
+
+/**
+ * `shard` with its instances where the scene has them. The shard is left alone. The move is kept apart from the f32
+ * transform (Z up), as the scene keeps it in f64: at national-grid coordinates f32 has no room for a centimetre.
+ */
 export function movedShard(shard: DecodedInstancedShard, moves: InstanceMoves): DecodedInstancedShard {
   if (moves.size === 0 || !shard.instances.some(({ entityId }) => moves.has(entityId))) return shard;
   return { ...shard, instances: shard.instances.map((instance) => {
     const move = moves.get(instance.entityId);
     if (!move) return instance;
-    const transform = instance.transform.slice();
-    transform[3] += move[0];
-    transform[7] -= move[2];
-    transform[11] += move[1];
-    return { ...instance, transform };
+    return { ...instance, offset: [move[0], -move[2], move[1]] };
   }) };
 }
-
-/** Remember which lift the arrays of `meshes` hold, right before they are released: the record is per array. */
-export function rememberReleasedLift(meshes: readonly MeshData[]): void {
-  for (const mesh of meshes) {
-    const y = heldLift(mesh);
-    if (y) liftWhenReleased.set(mesh, y);
-  }
-}
-
-/** The storey lift the stored copy of the released `mesh` holds. */
-export function releasedLiftOf(mesh: MeshData): number {
-  const own = liftWhenReleased.get(mesh);
-  if (own !== undefined) return own;
-  for (const source of releasedAncestry(mesh)) {
-    const y = liftWhenReleased.get(source);
-    if (y !== undefined) return y;
-  }
-  return 0;
-}
-
-/** `readBack`, the stored shape of the released `mesh`, without the storey lift that was stored with it. */
-export const withoutReleasedLift = (mesh: MeshData, readBack: MeshData): MeshData => translatedMesh(readBack, [0, -releasedLiftOf(mesh), 0]);

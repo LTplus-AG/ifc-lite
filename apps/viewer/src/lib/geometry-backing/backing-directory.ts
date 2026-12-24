@@ -14,6 +14,8 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { heldLift } from '@/lib/held-lift';
 
 export type Vec3 = [number, number, number];
 export type RecordState = 'pending' | 'durable' | 'failed';
@@ -42,7 +44,7 @@ export interface EntityGeometrySummary {
 }
 
 /** Growing f64 columns: one slot per entity rather than one object per entity. */
-const COLUMNS = 9; // minX minY minZ maxX maxY maxZ meshes triangles vertices
+const COLUMNS = 10; // minX minY minZ maxX maxY maxZ meshes triangles vertices lift (NaN: with other elements in it, never lifted)
 
 function addMembership(map: Map<number, number | number[]>, id: number, index: number): void {
   const prior = map.get(id);
@@ -99,6 +101,10 @@ export class BackingDirectory {
   private readonly entityShards = new Map<number, number | number[]>();
   private readonly slots = new Map<number, number>();
   private columns = new Float64Array(COLUMNS * 64);
+  /** Flat meshes noted so far, sealed or not. */
+  meshCount = 0;
+  private lifted = false;
+  private readonly shifts = new WeakMap<ReadonlyMap<number, number>, { min: number; max: number }[]>();
 
   private slotOf(id: number): number {
     let slot = this.slots.get(id);
@@ -112,7 +118,7 @@ export class BackingDirectory {
     const base = slot * COLUMNS;
     this.columns.fill(Infinity, base, base + 3);
     this.columns.fill(-Infinity, base + 3, base + 6);
-    this.columns.fill(0, base + 6, base + 9);
+    this.columns.fill(0, base + 6, base + COLUMNS);
     this.slots.set(id, slot);
     return slot;
   }
@@ -125,6 +131,9 @@ export class BackingDirectory {
     const base = this.slotOf(mesh.expressId) * COLUMNS;
     const c = this.columns;
     c[base + 6] += 1;
+    this.meshCount++;
+    c[base + 9] = hostsOtherEntities(mesh) ? NaN : heldLift(mesh);
+    if (c[base + 9]) this.lifted = true;
     c[base + 7] += Math.floor(mesh.indices.length / 3);
     c[base + 8] += Math.floor(mesh.positions.length / 3);
     if (!bounds) return;
@@ -157,7 +166,30 @@ export class BackingDirectory {
   shardsOf(id: number): readonly number[] { return membership(this.entityShards, id); }
   has(id: number): boolean { return this.entityChunks.has(id) || this.entityShards.has(id); }
 
-  /** Flat-mesh summary of an entity it owns; undefined if it owns no flat mesh. */
+  /** How far the flat shapes of `id` stand above their stored place when the storeys are at `level`. */
+  shiftOf(id: number, level: ReadonlyMap<number, number>): number {
+    const slot = this.slots.get(id), lift = slot === undefined ? NaN : this.columns[slot * COLUMNS + 9];
+    return Number.isNaN(lift) ? 0 : (level.get(id) ?? 0) - lift;
+  }
+
+  /** The box of chunk `index` with its shapes at `level` (none: as stored); may be too large, never too small. */
+  chunkBounds(index: number, level?: ReadonlyMap<number, number>): { min: Vec3; max: Vec3 } {
+    const { min, max, entities } = this.chunks[index];
+    if (!level || (level.size === 0 && !this.lifted)) return { min, max };
+    let shifts = this.shifts.get(level);
+    if (!shifts) this.shifts.set(level, (shifts = []));
+    let shift = shifts[index];
+    if (!shift) {
+      shift = shifts[index] = { min: 0, max: 0 };
+      for (const id of entities) {
+        const y = this.shiftOf(id, level);
+        if (y < shift.min) shift.min = y; else if (y > shift.max) shift.max = y;
+      }
+    }
+    return { min: [min[0], min[1] + shift.min, min[2]], max: [max[0], max[1] + shift.max, max[2]] };
+  }
+
+  /** Flat-mesh summary of an entity it owns, with its bounds at the stored place; undefined if it owns no flat mesh. */
   summary(id: number): EntityGeometrySummary | undefined {
     const slot = this.slots.get(id);
     if (slot === undefined) return undefined;
@@ -169,11 +201,11 @@ export class BackingDirectory {
     return summary;
   }
 
-  chunksIntersecting(min: Vec3, max: Vec3): number[] {
+  chunksIntersecting(min: Vec3, max: Vec3, level?: ReadonlyMap<number, number>): number[] {
     const out: number[] = [];
     for (const chunk of this.chunks) {
-      if (chunk.min[0] <= max[0] && chunk.max[0] >= min[0] && chunk.min[1] <= max[1] && chunk.max[1] >= min[1]
-        && chunk.min[2] <= max[2] && chunk.max[2] >= min[2]) out.push(chunk.index);
+      const box = this.chunkBounds(chunk.index, level);
+      if ([0, 1, 2].every((axis) => box.min[axis] <= max[axis] && box.max[axis] >= min[axis])) out.push(chunk.index);
     }
     return out;
   }

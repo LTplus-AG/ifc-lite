@@ -13,17 +13,17 @@ import { assertNoShapeHidden } from './clash-previewed-shapes';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 import { assertUnchanged, ClashRunInterruptedError } from './one-storey-height';
-import { withPendingInstanceMoves, withPendingMoves } from './pending-moves';
+import { withAppliedLift, withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 
 /**
  * Canonical live geometry collection shared by panel orchestration and agent analysis. `begun`: the state before
- * `context` was read back. Its instanced shapes stand where the models were then and the flat ones are placed here, so
+ * `prepared` was read back. Its instanced shapes stand where the models were then and the flat ones are placed here, so
  * a move in between would put the two kinds at different places in one run (#14850).
  */
-export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext, begun?: ViewerState): Promise<{
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepared?: ReleasedExportContext, begun?: ViewerState): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
-    const state = useViewerStore.getState();
+    const state = useViewerStore.getState(), context = withAppliedLift(prepared, state);
     if (begun) assertUnchanged(begun, state);
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();
@@ -110,6 +110,6 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       recordGatheredModel(federationIdentity, modelId, model);
     }
     rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-    rememberDetectedLift(federationIdentity, state, context?.prepared?.flat.keys());
+    rememberDetectedLift(federationIdentity, state);
     return { elements, exclusions, federationIdentity };
 }

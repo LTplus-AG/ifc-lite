@@ -20,6 +20,7 @@ import type { MeshLease, ReadOptions } from './backing-reader';
 import type { Vec3 } from './backing-directory';
 import { releasedAncestry } from '@/lib/released-mesh-provenance';
 import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
+import { readWhileInPlace } from './shapes-moved';
 
 /** Points with `min <= dot(p, normal) <= max`, in the mesh frame (`origin + positions`). */
 export interface Slab { normal: Vec3; min: number; max: number }
@@ -73,18 +74,27 @@ export function releasedCopyFrom(readBack: ReadonlyMap<MeshData, MeshData>, mesh
 }
 
 export const DEFAULT_STORE_READBACK_BYTES = 256 * 1024 * 1024;
+type StoreReadOptions = ReadOptions & { slab?: Slab; budgetBytes?: number };
 
 /**
  * `wanted`, with every released member (store mesh or copy) replaced by its
  * backed record under its own scalars, dropped when `slab` is given and its
  * chunk does not meet it, in `wanted` order. Bounded by `budgetBytes` of
- * leased chunks; above it this fails rather than pin the model.
+ * leased chunks; above it this fails rather than pin the model. All of them come from one state: at the
+ * current height (`options.height`), and none before and others after a move.
  */
 export async function leaseStoreMeshes(
-  source: BackingSource | undefined, models: Iterable<StoreModelMeshes>, wanted: readonly MeshData[],
-  options: ReadOptions & { slab?: Slab; budgetBytes?: number } = {},
+  source: BackingSource | undefined, models: Iterable<StoreModelMeshes>, wanted: readonly MeshData[], options: StoreReadOptions = {},
 ): Promise<MeshLease> {
   if (wanted.every(meshIsResident)) return { meshes: wanted, release: () => undefined };
+  const lists = [...models];
+  return readWhileInPlace(() => lists.map(({ modelId }) => source?.backing(modelId)?.placement), options.height ?? 'current',
+    () => leaseOnce(source, lists, wanted, options), (lease) => lease.release());
+}
+
+async function leaseOnce(
+  source: BackingSource | undefined, models: Iterable<StoreModelMeshes>, wanted: readonly MeshData[], options: StoreReadOptions,
+): Promise<MeshLease> {
   const owner = new Map<MeshData, { modelId: string; index: number }>();
   const lists = new Map<string, readonly MeshData[]>();
   for (const model of models) {
@@ -131,13 +141,14 @@ export async function leaseStoreMeshes(
       for (const chunk of chunks) {
         const end = start + chunk.meshCount;
         let hit = false;
+        const box = options.slab ? backing.reader.chunkBounds(chunk.index, options) : chunk;
         for (const [index, copies] of byIndex) {
           if (index < start || index >= end) continue;
           hit = copies.some((copy) => {
             if (!options.slab) return true;
             const { normal, min, max } = options.slab, delta = offsets.get(copy)!;
             const shift = normal[0] * delta[0] + normal[1] * delta[1] + normal[2] * delta[2];
-            return boxMeetsSlab(chunk.min, chunk.max, { normal, min: min - shift, max: max - shift });
+            return boxMeetsSlab(box.min, box.max, { normal, min: min - shift, max: max - shift });
           });
           if (hit) break;
         }

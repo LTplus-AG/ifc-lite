@@ -14,10 +14,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import type { MeshData } from '@ifc-lite/geometry';
-import { bringToLevel } from '@/lib/held-lift';
+import { bringToLevel, heldLift } from '@/lib/held-lift';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
-import { releasedLiftOf, rememberReleasedLift, writeShapes } from './moved-shapes';
+import { writeShapes } from './moved-shapes';
 import { StoreGeometryBackingTap, type TapState } from './store-backing-tap';
 import { drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
@@ -53,27 +53,25 @@ function setup(id: string, meshes: MeshData[]) {
 
 async function readAll(tap: StoreGeometryBackingTap, id: string): Promise<MeshData[]> {
   const out: MeshData[] = [];
-  for await (const batch of tap.backing(id)!.reader.meshes()) out.push(...batch);
+  for await (const batch of tap.backing(id)!.carryReader.meshes()) out.push(...batch); // as stored
   return out;
 }
 
 describe('a mesh that Exploded has lifted (#14935)', () => {
-  it('is stored where it is shown, on its own and in a list with released ones; its lift is known at the release (#14895)', async () => {
+  it('is stored where it is shown, on its own and in a list with released ones; its lift stays known in every copy after it (#14895)', async () => {
     const list = [mesh(1, 4), mesh(2, 4)], store = setup('lifted', list);
     bringToLevel([list[0]], new Map([[1, 7]]));
     const tap = await StoreGeometryBackingTap.start(store, { database: database() });
-    const stored = async () => (await readAll(tap, 'lifted')).map((m) => [m.expressId, m.positions[1]]);
+    const stored = async () => (await readAll(tap, 'lifted')).map((m) => [m.expressId, m.positions[1], heldLift(m)]);
     try {
       await tap.seal();
-      assert.deepEqual(await stored(), [[1, 7], [2, 0]]);
-      rememberReleasedLift(list);
+      assert.deepEqual(await stored(), [[1, 7, 7], [2, 0, 0]]);
       releaseCpuMeshBuffers(list);
       const late = mesh(3, 4);
       bringToLevel([late], new Map([[3, 7]]));
       store.setState({ models: new Map([['lifted', { geometryResult: { meshes: [...list, late] }, idOffset: 0 }]]) });
       await tap.seal();
-      assert.deepEqual(await stored(), [[1, 7], [2, 0], [3, 7]]);
-      assert.deepEqual(list.map(releasedLiftOf), [7, 0]);
+      assert.deepEqual(await stored(), [[1, 7, 7], [2, 0, 0], [3, 7, 7]]);
     } finally {
       await tap.stop();
     }
@@ -88,9 +86,7 @@ describe('meshes that Exploded lifts while they are being stored (#14895)', () =
     const tap = await StoreGeometryBackingTap.start(store, { database: database() });
     try {
       await tap.seal();
-      assert.deepEqual((await readAll(tap, 'meanwhile')).map((m) => m.positions[1]), [7, 7]);
-      rememberReleasedLift(list);
-      assert.deepEqual(list.map(releasedLiftOf), [7, 7]);
+      assert.deepEqual((await readAll(tap, 'meanwhile')).map((m) => [m.positions[1], heldLift(m)]), [[7, 7], [7, 7]]);
     } finally {
       await tap.stop();
     }

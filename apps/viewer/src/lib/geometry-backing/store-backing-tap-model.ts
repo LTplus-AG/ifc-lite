@@ -10,6 +10,7 @@ import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
 import type { ResupplyState } from './instanced-resupply';
 import type { Move, ShapeMoveListener } from './moved-shapes';
+import { newPlacement, type StoredPlacement } from './stored-placement';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 /** The store fields the tap reads. */
@@ -51,8 +52,8 @@ export interface Tracked extends ResupplyState {
   sealing?: boolean;
   /** Flat arrays were moved in place since: nothing is released against it, and a seal stores the model again (#14895). */
   rewritten?: boolean;
-  /** `ModelGeometryBacking.instanceMoves`, passed on with the shards. */
-  instanceMoves: Map<number, Move>;
+  /** `ModelGeometryBacking.placement`, one for all generations of the model. */
+  placement: StoredPlacement;
   revision: number; // the model's shard revision (`holdsDrawnShards`) whose set this generation holds
 }
 
@@ -70,9 +71,12 @@ export interface ModelBackingStatus {
 }
 
 /** A generation record with nothing in it yet. */
-export function blankGeneration(key: string, meshes: MeshData[] | undefined, revision: number, previous?: Tracked): Tracked {
+export function blankGeneration(
+  key: string, meshes: MeshData[] | undefined, revision: number, previous?: Tracked,
+  members: () => readonly MeshData[] = () => [], placement = previous?.placement,
+): Tracked {
   return { key, number: (previous?.number ?? 0) + 1, meshes, members: [], consumed: 0, chain: Promise.resolve(),
-    instancedLost: false, shards: 0, occurrences: 0, sources: [], areas: new Map(), instanceMoves: new Map(),
+    instancedLost: false, shards: 0, occurrences: 0, sources: [], areas: new Map(), placement: placement ?? newPlacement(members),
     retained: previous ? [...previous.retained, previous.key] : [], registered: previous?.registered, revision };
 }
 
@@ -126,26 +130,34 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
   const shared = (x: number, y: number, z: number): Move => (last[0] === x && last[1] === y && last[2] === z ? last : (last = [x, y, z]));
   return {
     rewritten(positions) {
-      // A compact mesh was decoded before it was written.
-      for (const entry of tracked.values()) entry.rewritten ||= entry.members.some((mesh) => !mesh.compact && positions.has(mesh.positions));
+      const ids = new Set(positions.values());
+      for (const entry of tracked.values()) {
+        const directory = entry.backing?.directory;
+        // Asked on every step of a drag: a model without the element is not searched. One that is still being stored may not know it yet.
+        if (entry.rewritten || (directory && directory.meshCount >= entry.consumed && ![...ids].some((id) => directory.has(id)))) continue;
+        // A compact mesh was decoded before it was written.
+        entry.rewritten = entry.members.some((mesh) => !mesh.compact && positions.has(mesh.positions));
+      }
     },
     instancesMoved(moves) {
       const now = models();
-      for (const [modelId, { instanceMoves }] of tracked) {
+      for (const [modelId, { placement }] of tracked) {
         const model = now.get(modelId);
         if (!model) continue;
         const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
         for (const [id, [x, y, z]] of moves) {
           if (id < from || id > to) continue;
-          const [dx, dy, dz] = instanceMoves.get(id) ?? [0, 0, 0];
-          instanceMoves.set(id, shared(x + dx, y + dy, z + dz));
+          const [dx, dy, dz] = placement.instanceMoves.get(id) ?? [0, 0, 0];
+          placement.instanceMoves.set(id, shared(x + dx, y + dy, z + dz));
+          placement.revision++;
         }
       }
     },
     // An element that has moved already stands at its lift: a later part of it joins it there.
     instancesLifted(modelId, lifts) {
-      const moves = tracked.get(modelId)?.instanceMoves;
-      if (moves) for (const [id, y] of lifts) if (!moves.has(id)) moves.set(id, shared(0, y, 0));
+      const placement = tracked.get(modelId)?.placement;
+      if (placement) for (const [id, y] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(0, y, 0)); placement.revision++; }
     },
+    movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
   };
 }

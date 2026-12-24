@@ -13,7 +13,7 @@
  *   backing, in bounded batches through `replayReleasedGeometry`, each placed
  *   at the current Exploded lift as an arriving mesh would be;
  * - instanced: every model's backed shards (ids already in the federated id
- *   space), lifted the same way, uploaded with `Scene.addInstancedShard` under
+ *   space), at the lift the scene held, uploaded with `Scene.addInstancedShard` under
  *   the model's current index.
  *
  * Fail closed: a model whose instancing is lost (its occurrences may have moved
@@ -25,7 +25,7 @@
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { MeshData } from '@ifc-lite/geometry';
 import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer/core';
-import { captureLevelLift } from '@/lib/level-lift-fence';
+import { captureLevelLift, captureSceneLift } from '@/lib/level-lift-fence';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { hasInstancedShards } from '@/store/instancedShardModels';
@@ -71,13 +71,15 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     if (!deviceCurrent()) return false;
     for (const [modelId, revision] of attested) if (tap.drawnShardRevision(modelId) !== revision || !tap.holdsDrawnShards(modelId)) return false;
     const live = getViewerState(), now = viewerSource(live);
-    if (!level.current(live)) return false;
+    if (!level.current(live) || !sceneLevel.current(live)) return false;
     if (now.length !== source.length || !now.every((value, i) => value === source[i]) || !sameMembers(currentSceneGeometry(), drawnAt)) return false;
     return [...live.models].every(([id, model]) => sameMembers(model.geometryResult?.meshes, membersAt.get(id)));
   };
   // Captured once for every replayed and restaged piece; the offset Maps may be mutated in place, so the
   // fence compares the recomputed lift entry by entry, never their identity.
-  const level = captureLevelLift(state), lift = level.lift;
+  // A switch made while the device was away waits as a move. It reaches instances and resident meshes after this, so
+  // they go back to the height the scene held; it cannot reach released meshes, so they go to the new one.
+  const level = captureLevelLift(state), sceneLevel = captureSceneLift(state);
   const statuses = new Map(tap.status().map((row) => [row.modelId, row]));
   for (const [modelId, model] of state.models) {
     const flatEvidence = model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore)?.flatEvidence;
@@ -97,7 +99,7 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     console.warn('[GeometryBacking] no drawn list was recorded for a scene with flat geometry; refusing a released device recovery');
     return false;
   }
-  const placed = placedReleasedBatches((drawn ?? []).slice(), lift); // the captured membership, never the live list
+  const placed = placedReleasedBatches((drawn ?? []).slice(), level.lift, sceneLevel.lift); // the captured membership, never the live list
   const replayed = await replayReleasedGeometry({ getScene: () => scene, getGPUDevice: () => (isCurrent() ? device : null),
     getPipeline: () => pipeline, requestRender }, placed, { isCurrent });
   if (replayed.status !== 'complete') return false;
@@ -116,7 +118,7 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     if (!source?.backing?.isCurrent || !source.backing.isComplete || !tap.holdsDrawnShards(modelId)) return false;
     attested.set(modelId, tap.drawnShardRevision(modelId));
     // The reader puts moved instances where the scene had them, lift included; only the others still need it.
-    const { instanceMoves } = source.backing, unmoved = new Map([...lift].filter(([id]) => !instanceMoves.has(id)));
+    const moves = source.backing.placement?.instanceMoves, unmoved = new Map([...sceneLevel.lift].filter(([id]) => !moves?.has(id)));
     const uploaded = new Set<number>();
     try {
       for await (const shard of source.backing.reader.instancedShards()) {

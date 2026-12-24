@@ -32,7 +32,7 @@ import { GeometryUnavailableError } from './geometry-readback';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { liftNewInstancedOccurrences, placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
-import { withoutReleasedLift } from './moved-shapes';
+import { noteUploaded, type LevelY } from './stored-placement';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 
 const SLICE = 256;
@@ -105,10 +105,10 @@ export async function replay(renderer: Renderer, released: readonly MeshData[], 
  * `meshes` (released or resident, in any order) as bounded batches: resident ones as they are,
  * released ones (or copies of them) from their model's ACKNOWLEDGED backing generation, one chunk
  * lease at a time. A reload follows a content bump, so the CURRENT generation may still be
- * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged. A storey lift that was
- * stored with a released mesh is taken off, as `placedReleasedBatches` adds the current one (#14895).
+ * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged. They come at the height
+ * they were stored at. With `lift`, their models are told once all were taken that they were uploaded there.
  */
-export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<MeshData[]> {
+export function releasedBatches(meshes: readonly MeshData[], lift?: LevelY): AsyncGenerator<MeshData[]> {
   const tap = activeGeometryBackingTap();
   const owner = new Map<MeshData, string>();
   for (const [modelId, model] of getViewerState().models) for (const mesh of model.geometryResult?.meshes ?? []) owner.set(mesh, modelId);
@@ -127,15 +127,19 @@ export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<Mes
     for (const [modelId, list] of byModel) {
       const source = tap?.replaySource(modelId);
       if (!source) throw new GeometryUnavailableError(`Model ${modelId} has no acknowledged backing to replay from`);
-      let at = 0;
-      for await (const batch of replayStoreList(list, source, SLICE)) yield batch.map((mesh) => withoutReleasedLift(list[at++], mesh));
+      yield* replayStoreList(list, source, SLICE);
+      if (lift && source.backing?.placement) noteUploaded(source.backing.placement, list, lift);
     }
   })();
 }
 
-/** `releasedBatches` placed at `lift`, as a resident upload arrives (`placeNewMeshesAtCurrentLevel`). */
-export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: ReadonlyMap<number, number>): AsyncGenerator<MeshData[]> {
-  for await (const batch of releasedBatches(meshes)) yield placeNewMeshesAtCurrentLevel(batch, lift);
+/**
+ * `releasedBatches`, placed as a resident upload arrives (`placeNewMeshesAtCurrentLevel`). Released meshes go to the
+ * applied `lift`, as no waiting move reaches them. Resident ones go to `sceneLift`: a waiting move does the rest (#14895).
+ */
+export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: LevelY, sceneLift = lift): AsyncGenerator<MeshData[]> {
+  for await (const batch of releasedBatches(meshes.filter((mesh) => !isReleasedMesh(mesh)))) yield placeNewMeshesAtCurrentLevel(batch, sceneLift);
+  for await (const batch of releasedBatches(meshes.filter(isReleasedMesh), lift)) yield placeNewMeshesAtCurrentLevel(batch, lift);
 }
 
 /** A private copy: the lift moves transforms, and the reader may hand the same decode out again. */

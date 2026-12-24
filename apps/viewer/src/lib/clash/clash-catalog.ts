@@ -30,7 +30,7 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 import { assertUnchanged, ClashRunInterruptedError, sameShapes } from './one-storey-height';
-import { withPendingInstanceMoves, withPendingMoves } from './pending-moves';
+import { withAppliedLift, withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -96,13 +96,13 @@ async function readStoredModels(reopened: readonly FederatedModel[]): Promise<St
 async function buildClashCatalogInner(
   signal: AbortSignal | undefined,
   modelIds: ReadonlySet<string> | undefined,
-  releasedContext: ReleasedExportContext | undefined,
+  preparedContext: ReleasedExportContext | undefined,
   storedModels: StoredModels,
   begun: ViewerState,
   read: ReadonlySet<string>,
   hidden: ReadonlySet<number>,
 ): Promise<ClashCatalog> {
-  const state = useViewerStore.getState();
+  const state = useViewerStore.getState(), releasedContext = withAppliedLift(preparedContext, state);
   assertUnchanged(begun, state);
   const startPlacementRev = state.modelPlacement.revision;
   const { models: startModels, pendingMeshTranslations: pending } = state;
@@ -334,7 +334,7 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-  rememberDetectedLift(federationIdentity, state, releasedContext?.prepared?.flat.keys());
+  rememberDetectedLift(federationIdentity, state);
   const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
   checkFrameCurrent();
   return catalog;

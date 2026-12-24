@@ -24,8 +24,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
-import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
-import { noteInstancesLifted } from '@/lib/geometry-backing/moved-shapes';
+import { noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
@@ -122,8 +121,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           let outcome: 'uploaded' | 'dropped' = 'dropped';
           try {
             applyFederationOffsetToShard(shard, idOffset);
-            liftNewInstancedOccurrences(shard, p.currentLevelY ?? new Map());
-            trace.span('instanced.upload', () => scene.addInstancedShard(device, shard, modelIndex));
+            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map());
+            trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
             noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
             uploaded++;
             outcome = 'uploaded';

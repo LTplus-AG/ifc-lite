@@ -42,11 +42,11 @@ import {
 } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
-import { pathForEntity, registerEntityMaps } from './entity-paths';
+import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
-import { registerLiveSeedStore } from './owner-seed-paths';
+import { registerIfcxSeedStore, registerLiveSeedStore } from './owner-seed-paths';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -249,6 +249,10 @@ async function seedModel(
     }
   }
 
+  // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).
+  const pathInRoom = (path: string): string => collab.prefixPathForSlot(slot, path);
+  if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom);
+
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {
     onProgress: (uploaded: number, total: number) =>
@@ -262,16 +266,6 @@ async function seedModel(
     // seeding, plan Fix 2.) The file's paths are re-homed under the slot by
     // the runtime's own rule, exactly as `seedFromIfcx` re-homed the entities.
     const parsed = await deps.parseIfcx(toArrayBuffer(store.source.materialize()));
-    const idToPath = new Map<number, string>();
-    const pathToId = new Map<string, number>();
-    if (parsed.idToPath) {
-      for (const [id, path] of parsed.idToPath) {
-        const qualified = collab.prefixPathForSlot(slot, path);
-        idToPath.set(id, qualified);
-        pathToId.set(qualified, id);
-      }
-      registerEntityMaps(store, idToPath, pathToId);
-    }
     const meshes = parsed.geometryResult.meshes;
     if (meshes.length === 0) return { report: null, wrote };
     deps.onPhase('geometry');
@@ -280,7 +274,10 @@ async function seedModel(
       session,
       await blobs(),
       meshes,
-      (id) => deps.stampBaseline(idToPath.get(id) ?? null),
+      (id) => {
+        const path = parsed.idToPath?.get(id);
+        return deps.stampBaseline(path === undefined ? null : pathInRoom(path));
+      },
       opts,
     );
     return { report, wrote: true };

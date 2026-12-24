@@ -174,7 +174,8 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
       'IFC2X3 lets only one relation name a set, so #21 was joined with another relation. Its edited Name "mine" was not written.',
       'IFC2X3 lets only one relation name a set, so #22 was joined with another relation. Its edited Name "x" and Description "y" were not written.',
     ]);
-    expect(save(s)).toContain(`#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,'kept',$,`);
+    // IFC2X3 requires an OwnerHistory, so the export fills in the one of the file.
+    expect(save(s)).toContain(`#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',#94,'kept',$,`);
     // An edit that clears the value loses nothing, and neither does one taken back.
     s.view.removeAttributeMutation(21, 'Name');
     s.editor.setPositionalAttribute(22, 2, null);

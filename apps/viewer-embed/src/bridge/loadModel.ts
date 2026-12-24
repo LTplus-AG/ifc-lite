@@ -21,12 +21,13 @@ export interface ModelStats {
   vertices: number;
 }
 
-/** The counts of a load that ended well. Throws `noModel` when it left no model, or the reason a model it left has failed. */
-function statsOf(modelId: string, noModel: string): ModelStats {
+/** The counts of a load that ended well. Throws `notLoaded` when it left no finished model, or the reason a model it left has failed. */
+function statsOf(modelId: string, notLoaded: string): ModelStats {
   const model = useViewerStore.getState().models.get(modelId);
-  if (!model) throw new Error(noModel);
   // Its geometry may be on screen, but without its data; the loader keeps the reason on the model only.
-  if (model.loadState === 'error') throw new Error(model.loadError ?? `"${model.name}" was not loaded completely`);
+  if (model?.loadState === 'error') throw new Error(model.loadError ?? notLoaded);
+  // A load that was stopped can leave the row it had begun, still streaming and empty.
+  if (!model || (model.loadState !== undefined && model.loadState !== 'complete')) throw new Error(notLoaded);
   return {
     entities: model.ifcDataStore?.entities?.count ?? 0,
     triangles: model.geometryResult?.totalTriangles ?? 0,
@@ -40,8 +41,8 @@ export async function loadPrimaryModel(loadFile: Loader['loadFile'], file: File)
   let failure: string | undefined;
   await loadFile(file, { kind: 'primary', modelId }, { onLoadError: (message) => { failure = message; } });
   if (failure !== undefined) throw new Error(failure);
-  // No model and no reported failure: cancelled, or replaced by a newer load.
-  return statsOf(modelId, `"${file.name}" was not loaded: the load ended without a model`);
+  // Without a reported failure: cancelled, or replaced by a newer load.
+  return statsOf(modelId, `"${file.name}" was not loaded: the load ended before the model was complete`);
 }
 
 /** Add `file` beside the open models. Rejects with the reason when it was not added. */

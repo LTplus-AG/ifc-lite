@@ -114,3 +114,12 @@ it('#14899 a model whose geometry is there but whose data failed is refused with
   }, new File([STEP], 'house.ifc'));
   await assert.rejects(load, { message: reason });
 });
+
+it('#14899 a load that was stopped after its row was made does not answer with the counts of an empty model', async () => {
+  // As after a refused memory prompt: the load ends without a report and its row still says it is streaming.
+  const load = loadPrimaryModel(async (_file, target) => {
+    assert.ok(target?.kind === 'primary' && target.modelId);
+    useViewerStore.setState(fixtureModels({ ...fixtureModel(target.modelId), loadState: 'streaming-geometry' }));
+  }, new File([STEP], 'house.ifc'));
+  await assert.rejects(load, /"house\.ifc" was not loaded: the load ended before the model was complete/);
+});

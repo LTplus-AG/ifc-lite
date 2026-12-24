@@ -21,7 +21,7 @@ import type { ContextSnapshot, SiteContextLayer } from '@ifc-lite/site-context';
 import { dismiss, getToasts } from '../components/ui/toast-store.js';
 import { activeChangesJsonMutations, buildChangesJson } from '../components/viewer/export-changes-json.js';
 import { resetFitForNewGeometry } from '../components/viewer/sceneSnapshotOwnership.js';
-import { SiteContextSection } from '../components/viewer/site-context/SiteContextSection.js';
+import { useSiteContextAnchor } from '../components/viewer/site-context/SiteContextSection.js';
 import { canonicalRendererPlacement } from '../hooks/ingest/federationCanonicalReference.js';
 import { ensureExactSourceGeometry } from '../lib/appearance/exact-source-geometry.js';
 import { appearanceOwners } from '../lib/appearance/scope.js';
@@ -38,7 +38,8 @@ import { markWorldwideSubject } from '../lib/site-context/worldwide-context-subj
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { cleanup, render, waitFor } from '../test/render.js';
+import { cleanup, renderCommits, waitFor } from '../test/render.js';
+import { fixtureModel } from '../test/store-fixture.js';
 import {
   disk,
   editable,
@@ -103,6 +104,24 @@ function georeferenceSwiss() {
     model: updated,
     frame: canonicalRendererPlacement({ spatialReference, coordinateInfo: current.geometryResult.coordinateInfo }),
   };
+}
+
+function translateModel(dx: number): void {
+  useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, {
+      translation: [dx, 0, 0], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false,
+    }]])),
+  });
+}
+
+function AnchorProbe({ modelId }: { modelId: string }) {
+  const anchor = useSiteContextAnchor(modelId);
+  return createElement('span', { 'data-anchor': JSON.stringify(anchor) });
+}
+
+function readProbeAnchor(container: HTMLElement) {
+  const raw = container.querySelector('[data-anchor]')?.getAttribute('data-anchor');
+  return raw ? JSON.parse(raw) as Awaited<ReturnType<typeof resolveSiteContextAnchor>> | null : null;
 }
 
 function rotateModel(angle: number): void {
@@ -205,7 +224,7 @@ it('#14770 site-context outline refuses cleanly when stored shapes are unreadabl
   }
 });
 
-it('#14770 site-context anchor serializes repeated placement changes and coalesces concurrent stored reads', async () => {
+it('#14770 site-context anchor coalesces repeated moves into one stored read and does not block switching models', async () => {
   await firstOpening();
   await reopen();
   const ref = georeferenceSwiss();
@@ -224,23 +243,66 @@ it('#14770 site-context anchor serializes repeated placement changes and coalesc
     },
   });
 
-  const ui = render(createElement(SiteContextSection, { modelId: MODEL }));
+  const ui = renderCommits(createElement(AnchorProbe, { modelId: MODEL }), () => null);
   await waitFor(() => readCalls === 1, 'initial anchor resolution starts one stored read');
 
-  // Repeated placement updates while the read is blocked must not launch extra disk reads.
-  act(() => { rotateModel(Math.PI / 8); });
-  act(() => { rotateModel(Math.PI / 6); });
-  act(() => { rotateModel(Math.PI / 4); });
+  // Repeated translation updates during a drag join the single in-flight read without starting new disk reads.
+  act(() => { translateModel(1); });
+  act(() => { translateModel(2); });
+  act(() => { translateModel(3); });
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(readCalls, 1, 'repeated placement updates wait on the in-flight read without starting new disk reads');
+  assert.equal(readCalls, 1, 'repeated moves join the in-flight stored read');
 
   releaseRead();
-  await waitFor(
-    () => ui.querySelector('[data-testid="site-context-refusal"][data-reason="shapes-unreadable"]') !== null,
-    'latest rotated placement is processed once the blocked read settles',
-  );
-  assert.match(ui.textContent ?? '', DISPLACED);
-  assert.equal(readCalls, 1, 'displaced latest placement refuses without a second whole-model disk read');
+  await waitFor(() => {
+    const anchor = readProbeAnchor(ui.container);
+    return Boolean(anchor?.ok && anchor.subject?.footprint);
+  }, 'anchor resolves for the latest translated position once the shared read finishes');
+  assert.equal(readCalls, 1, 'all moves during the blocked read complete with one stored read in total');
+  cleanup();
+
+  // Blocking model A's stored read must never block resolving model B when the user switches models.
+  await firstOpening();
+  await reopen();
+  const modelA = georeferenceSwiss().model;
+  const backingA = getOpfsAnalysisBacking(modelA.ifcDataStore);
+  assert.ok(backingA);
+  let blockedA = false;
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((resolve) => { releaseA = resolve; });
+  setOpfsAnalysisBacking(modelA.ifcDataStore, {
+    ...backingA,
+    async readMeshes() {
+      blockedA = true;
+      await gateA;
+      return backingA.readMeshes();
+    },
+  });
+  const otherConversion: MapConversion = { ...SWISS_CONVERSION, eastings: 2_650_000, northings: 1_250_000 };
+  const otherCoords = modelA.geometryResult.coordinateInfo;
+  // Model B keeps its own geometry in memory (not OPFS-backed), while A is blocked reading from disk.
+  const modelBResident = {
+    ...fixtureModel('other'),
+    spatialReference: spatialReferenceFromIfc({
+      mapConversion: otherConversion,
+      projectedCRS: { id: 3, name: 'EPSG:2056', mapUnitScale: 1, verticalDatum: 'LN02' },
+      lengthUnitScale: 1,
+      coordinateInfo: otherCoords,
+    }),
+    geometryResult: { meshes: [wall(1, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: otherCoords },
+  };
+  useViewerStore.setState({ models: new Map([[MODEL, modelA], ['other', modelBResident]]) });
+
+  const switchUi = renderCommits(createElement(AnchorProbe, { modelId: MODEL }), () => null);
+  await waitFor(() => blockedA, 'model A is blocked on its stored read');
+
+  switchUi.rerender(createElement(AnchorProbe, { modelId: 'other' }));
+  await waitFor(() => {
+    const anchor = readProbeAnchor(switchUi.container);
+    return Boolean(anchor?.ok && anchor.centre.x >= 2_650_000);
+  }, 'switching to model B resolves B immediately while model A is still blocked');
+
+  releaseA();
   cleanup();
 
   // Direct concurrent modelFootprint calls on the same reopened model share one stored read.
@@ -329,7 +391,8 @@ it('#14770 re-meshing returns stale without posting a toast if the model is remo
   await firstOpening();
   await reopen();
   attachWasmRtcFrame();
-  const current = model();
+  const current = { ...model(), name: 'removed-house' };
+  useViewerStore.setState({ models: new Map([[MODEL, current]]) });
   const backing = getOpfsAnalysisBacking(current.ifcDataStore);
   assert.ok(backing);
 

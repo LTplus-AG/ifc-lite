@@ -348,7 +348,7 @@ export const propertiesEn = {
   'properties.locationMap.searchPlaceholder': 'Search for a place...',
   'properties.locationMap.resolvingCoordinates': 'Resolving coordinates...',
   'properties.locationMap.unavailableOnDevice': 'Map preview unavailable on this device',
-  'properties.locationMap.mapLoadFailed': 'The map component could not be loaded. Check your connection and reload the page.',
+  'properties.locationMap.mapLoadFailed': 'The map component could not be loaded. Check your connection and try again later.',
   'properties.locationMap.graphicsUnavailable':
     'Your browser could not provide graphics for the map. Coordinates, search and the links below still work; reloading the page may restore it.',
   'properties.locationMap.clickToPlacePin': 'Click map to set origin',

@@ -3,8 +3,8 @@
   "repin": "IFC_LITE_REPIN_GOLDEN=1 cargo test -p ifc-lite-export --features parquet-bos --test export_golden -- --exact glb_from_meshes",
   "cases": {
     "AC20-FZK-Haus": {
-      "fnv1a64": "21f85467412b281a",
-      "bytes": 1237816
+      "fnv1a64": "93b69d2956469599",
+      "bytes": 1248184
     },
     "IfcOpenHouse_IFC4": {
       "fnv1a64": "85147079a3cd9c61",
@@ -23,8 +23,8 @@
       "bytes": 2000
     },
     "duplex": {
-      "fnv1a64": "1f686520fa75fb28",
-      "bytes": 1772460
+      "fnv1a64": "8f004ea3f1545aa0",
+      "bytes": 1772496
     },
     "mapped_instances_synthetic": {
       "fnv1a64": "c4853eea8f52eebc",

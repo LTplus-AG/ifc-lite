@@ -19,11 +19,11 @@
       "bytes": 4872
     },
     "duplex/blob": {
-      "fnv1a64": "47f1e20e62fa6eca",
-      "bytes": 1441056
+      "fnv1a64": "b2f301bf79af3412",
+      "bytes": 1441088
     },
     "duplex/manifest": {
-      "fnv1a64": "19ee4ce53e492572",
+      "fnv1a64": "b341adc46ea5f448",
       "bytes": 1104048
     },
     "mapped_instances_multi_item/blob": {

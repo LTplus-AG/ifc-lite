@@ -17,7 +17,7 @@
 //! order), no extra pass.
 
 use crate::express_id::parse_express_id;
-use crate::parser::find_keyword;
+use crate::parser::{find_keyword, skip_step_trivia};
 
 /// Every `IFCPROJECT` express id in file order.
 ///
@@ -29,34 +29,44 @@ use crate::parser::find_keyword;
 /// refusing to index the record at all. Left unreported, it would default the
 /// file's unit scales with the silent-1000×-oversized symptom issue #1367
 /// already fixed for the "not found at all" case.
+///
+/// Names the same projects as an entity scan of the file: where the byte search
+/// meets a project it cannot read, such a scan decides (#14634).
 pub fn find_project_ids(content: &[u8]) -> Vec<u32> {
     let mut ids = Vec::new();
-    let refused = scan_records(content, b"IFCPROJECT(", &mut |id| {
+    let search = scan_records(content, b"IFCPROJECT", &mut |id| {
         ids.push(id);
         true
     });
-    crate::parser::report_oversized_ids(refused);
+    crate::parser::report_oversized_ids(search.refused);
+    if search.unread {
+        ids = scan_for_ids(content, "IFCPROJECT");
+    }
     ids
 }
 
 /// The model's project: the first `IFCPROJECT` in file order, or `None` when
 /// the file has none. Stops at the first hit, so it costs no more than the
-/// distance to it. Reports a refused id like [`find_project_ids`].
+/// distance to it. Reports a refused id, and leaves what it cannot read to an
+/// entity scan, like [`find_project_ids`].
 pub fn find_project_id(content: &[u8]) -> Option<u32> {
     let mut first = None;
-    let refused = scan_records(content, b"IFCPROJECT(", &mut |id| {
+    let search = scan_records(content, b"IFCPROJECT", &mut |id| {
         first = Some(id);
         false
     });
-    crate::parser::report_oversized_ids(refused);
+    crate::parser::report_oversized_ids(search.refused);
+    if search.unread {
+        first = scan_for_project_id(content);
+    }
     first
 }
 
-/// The first `IFCPROJECT` an entity scan meets: the fallback of
-/// [`crate::EntityDecoder::project_id`] for what the byte search cannot see
-/// (trivia between the keyword and `(`, a comment around `=`) or accepts
-/// wrongly (a record-shaped decoy inside a string). Runs only when the search
-/// finds no confirmed project, so the common path never pays for it.
+/// The first `IFCPROJECT` an entity scan meets: the fallback for what the byte
+/// search cannot read (a comment around `=`) or accepts wrongly (a
+/// record-shaped decoy inside a string). Runs only when the search met such a
+/// project or [`crate::EntityDecoder::project_id`] confirms none, so the
+/// common path never pays for it.
 pub(crate) fn scan_for_project_id(content: &[u8]) -> Option<u32> {
     let mut scanner = crate::parser::EntityScanner::new(content);
     while let Some((id, kind, _, _)) = scanner.next_entity() {
@@ -67,7 +77,7 @@ pub(crate) fn scan_for_project_id(content: &[u8]) -> Option<u32> {
     None
 }
 
-/// The first `keyword` (uppercase, with its `(`) at or after `from`,
+/// The first `keyword` (uppercase) at or after `from`,
 /// case-insensitively. The `from` cut matters because [`scan_records`]
 /// resumes at `previous_hit + 1`, so a hit behind it would be returned forever.
 pub(crate) fn find_record_keyword(content: &[u8], from: usize, keyword: &[u8]) -> Option<usize> {
@@ -80,7 +90,7 @@ pub(crate) fn find_record_keyword(content: &[u8], from: usize, keyword: &[u8]) -
 /// that record already, and this runs once per decoder.
 pub(crate) fn find_site_ids(content: &[u8]) -> Vec<u32> {
     let mut ids = Vec::new();
-    scan_records(content, b"IFCSITE(", &mut |id| {
+    scan_records(content, b"IFCSITE", &mut |id| {
         ids.push(id);
         true
     });
@@ -89,38 +99,59 @@ pub(crate) fn find_site_ids(content: &[u8]) -> Vec<u32> {
 
 /// Every `IFCSITE` an entity scan meets: the fallback of
 /// [`crate::EntityDecoder::is_site_placement`] when the byte search confirms
-/// none, as [`scan_for_project_id`] is for the project. The scan sees
-/// `IFCSITE (` and comments around `=`, which the byte search cannot; a file
-/// without the keyword at all skips it.
+/// none, as [`scan_for_project_id`] is for the project. The scan sees comments
+/// around `=`, which the byte search cannot; a file without the keyword at all
+/// skips it.
 pub(crate) fn scan_for_site_ids(content: &[u8]) -> Vec<u32> {
     if find_keyword(content, b"IFCSITE").is_none() {
         return Vec::new();
     }
+    scan_for_ids(content, "IFCSITE")
+}
+
+/// Every `keyword` record an entity scan meets, in file order.
+fn scan_for_ids(content: &[u8], keyword: &str) -> Vec<u32> {
     let mut scanner = crate::parser::EntityScanner::new(content);
     let mut ids = Vec::new();
     while let Some((id, kind, _, _)) = scanner.next_entity() {
-        if crate::parser::keyword_eq(kind, "IFCSITE") {
+        if crate::parser::keyword_eq(kind, keyword) {
             ids.push(id);
         }
     }
     ids
 }
 
-/// Visit each id of a `keyword` record (the uppercase keyword with its `(`)
-/// in file order until `visit` returns `false`. Returns how many ids were
-/// refused as oversized. The search is case-insensitive (issue #4497: STEP
-/// keyword case is not significant) and resumes past each hit.
-fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bool) -> usize {
-    let mut refused = 0usize;
+/// What [`scan_records`] met besides the ids it visited.
+#[derive(Default)]
+struct Search {
+    /// Ids refused as oversized.
+    refused: usize,
+    /// Whether the keyword and its `(` stood somewhere the search cannot tell a
+    /// record from text: behind a comment, or inside a string.
+    unread: bool,
+}
+
+/// Visit each id of a `keyword` record (the uppercase keyword) in file order
+/// until `visit` returns `false`. The search is case-insensitive (issue #4497:
+/// STEP keyword case is not significant) and resumes past each hit.
+fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bool) -> Search {
+    let mut search = Search::default();
     let mut from = 0usize;
-    // Search for the keyword+paren only; the `=` and `#<id>` are reconstructed by
+    // Search for the keyword only; the `=` and `#<id>` are reconstructed by
     // backtracking. Exporters vary the whitespace around `=` — Revit/EDM emits
     // `#1593796= IFCPROJECT(` with a SPACE, so the old `=IFCPROJECT(` literal
     // never matched and the whole unit chain silently defaulted (length → metres
     // on a mm model, plane-angle → radians on a degree model, making arched
-    // openings render as full circles — issue #1367). The `(` must immediately
-    // follow, so `IFCPROJECT(` cannot collide with `IFCPROJECTEDCRS(`.
+    // openings render as full circles — issue #1367). The `(` must follow, with
+    // nothing but trivia between (#14634: `IFCPROJECT (` is legal), so the search
+    // cannot collide with `IFCPROJECTEDCRS(`.
     while let Some(kw) = find_record_keyword(content, from, keyword) {
+        from = kw + 1;
+        let open = skip_step_trivia(content, kw + keyword.len());
+        if open.and_then(|open| content.get(open)) != Some(&b'(') {
+            continue;
+        }
+        let mut read = false;
         // Backtrack over optional whitespace, then require '='.
         let mut i = kw;
         while i > 0 && content[i - 1].is_ascii_whitespace() {
@@ -139,6 +170,7 @@ fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bo
             }
             if i > 0 && content[i - 1] == b'#' && i < digits_end && starts_a_record(content, i - 1)
             {
+                read = true;
                 // Refuse (not wrap) above u32::MAX (#3421); a refused id just
                 // keeps searching. Counted (issue #3752) so the caller can
                 // report it via the scanner's own oversized-id sink instead
@@ -146,18 +178,18 @@ fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bo
                 match parse_express_id(&content[i..digits_end]) {
                     Some(id) => {
                         if !visit(id) {
-                            return refused;
+                            return search;
                         }
                     }
-                    None => refused += 1,
+                    None => search.refused += 1,
                 }
             }
         }
         // `IFCPROJECT(` not preceded by a record-starting `#<digits>=` (e.g.
         // the whole thing quoted inside a string) — keep searching.
-        from = kw + 1;
+        search.unread |= !read;
     }
-    refused
+    search
 }
 
 /// Does the `#` at `hash` begin a record, rather than sit inside a quoted

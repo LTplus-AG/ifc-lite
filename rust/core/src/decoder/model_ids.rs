@@ -97,7 +97,7 @@ impl EntityDecoder<'_> {
 
     /// Whether the index holds `id` as a `keyword` record: the check that
     /// confirms a byte-search hit.
-    fn record_is(&mut self, id: u32, keyword: &str) -> bool {
+    pub(crate) fn record_is(&mut self, id: u32, keyword: &str) -> bool {
         self.get_raw_bytes(id)
             .and_then(|raw| EntityScanner::new(raw).next_entity())
             .is_some_and(|(_, kind, _, _)| keyword_eq(kind, keyword))

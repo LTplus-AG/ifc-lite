@@ -141,10 +141,10 @@ impl GeometryRouter {
     }
 
     /// [`Self::detect_rtc_offset_for_file`] with the `units` of a file whose
-    /// projects differ in them (#14634): the same window and the same vote, with
-    /// every sample read in the units of its own project. A millimetre project
-    /// read in metres would vote for an origin a thousand times too far out, and
-    /// every mesh of the file would lose its precision to it.
+    /// projects differ in them (#14634): the same window, vote and fallback, with
+    /// every sample and point read in the units of its own project. A millimetre
+    /// project read in metres would vote for an origin a thousand times too far
+    /// out, and every mesh of the file would lose its precision to it.
     pub fn detect_rtc_offset_for_projects(
         &self,
         content: &[u8],
@@ -154,7 +154,13 @@ impl GeometryRouter {
         let scale = self.unit_scale();
         self.sample_rtc_offset(content, units, decoder)
             .map(RtcVerdict::of_anchor)
-            .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
+            .or_else(|| match units {
+                Some(units) => {
+                    let own_scale = (!self.length_unit_refused()).then_some(scale);
+                    units.placement_bounds(content, own_scale, decoder).rtc_offset(1.0)
+                }
+                None => ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale),
+            })
     }
 }
 

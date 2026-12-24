@@ -51,6 +51,8 @@ export function createPoolDispatch(host: DispatchHost) {
   /** The meta the workers were started with, as one comparable string; `null` before the first. */
   let startedWith: string | null = null;
   let jobsPosted = false;
+  /** Whether the latest meta refuses the length unit; reported once no later meta can change it. */
+  let unitRefused = false;
   /**
    * Chunks held until BOTH `meta` (workers spawned + initialised) AND
    * `styles` (resolved colours from the pre-pass) have arrived. Workers
@@ -111,8 +113,8 @@ export function createPoolDispatch(host: DispatchHost) {
     const meta = [prepassMeta.unitScale, prepassMeta.planeAngleToRadians, ...prepassMeta.rtcOffset, prepassMeta.needsShift,
       prepassMeta.unitRefused, prepassMeta.buildingRotation, ...(prepassMeta.siteOrigin ?? [])].join();
     if (jobsPosted || startedWith === meta) return;
-    const first = startedWith === null;
     startedWith = meta;
+    unitRefused = prepassMeta.unitRefused === true;
 
     // The federation-override rule (shared offset wins, and forces needsShift)
     // is shared with the sync and streaming paths in index.ts — see rtc-frame.ts.
@@ -129,7 +131,6 @@ export function createPoolDispatch(host: DispatchHost) {
     wasmFrameResolved = true;
 
     eventQueue.push({ type: 'rtcOffset', rtcOffset: { x: rtcX, y: rtcY, z: rtcZ }, hasRtc: effectiveNeedsShift });
-    if (first && prepassMeta.unitRefused) eventQueue.push({ type: 'unitRefused' });
     wake();
 
     const emptyU32 = new Uint32Array(0);
@@ -157,6 +158,14 @@ export function createPoolDispatch(host: DispatchHost) {
     // Don't drain queued chunks here — wait for the `styles` event so
     // every chunk gets processed with resolved colours. The styles
     // handler does the drain after posting set-styles.
+  };
+
+  /** The meta the load works with is final at its first job, or at the end of a pre-pass without jobs. */
+  const reportRefusedUnit = () => {
+    if (!unitRefused) return;
+    unitRefused = false;
+    eventQueue.push({ type: 'unitRefused' });
+    wake();
   };
 
   /**
@@ -213,6 +222,7 @@ export function createPoolDispatch(host: DispatchHost) {
   /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */
   function postChunk(i: number, jobs: Uint32Array, maxBatchJobs?: number): void {
     jobsPosted = true;
+    reportRefusedUnit();
     const seq = ledger.recordDispatch(i, jobs, maxBatchJobs);
     workers[i].postMessage(
       { type: 'stream-chunk' as const, jobsFlat: jobs, seq, ...(maxBatchJobs !== undefined ? { maxBatchJobs } : {}) },
@@ -353,6 +363,7 @@ export function createPoolDispatch(host: DispatchHost) {
     // needed. The dedicated zero-jobs branch in the outer loop
     // handles their teardown.
     if (startedWith !== null) {
+      reportRefusedUnit();
       if (queuedChunks.length > 0 || (shardActive && !stylesReceived) || sparse?.ready === false) {
         streamEndPendingQueueDrain = true;
       } else {

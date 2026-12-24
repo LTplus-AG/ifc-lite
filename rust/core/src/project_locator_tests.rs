@@ -232,11 +232,28 @@ fn find_project_ids_is_empty_without_a_project_and_skips_oversized_ids() {
     assert_eq!(find_project_ids(ifc), vec![8], "an oversized id is refused, not wrapped, and the search goes on");
 }
 
+/// #14634: the byte search and an entity scan name the same projects, however
+/// STEP allows a record to be written. A project the search passed over kept its
+/// file from being read in several units.
+#[test]
+fn find_project_ids_agrees_with_the_entity_scan() {
+    for spelling in [
+        "=IFCPROJECT(", "=IFCPROJECT (", " = ifcproject\n(", "=IFCPROJECT/* ( */(", " /* = */ =IFCPROJECT(",
+        "= /* a /* b */ IFCPROJECT(", "\x0b=IFCPROJECT(",
+    ] {
+        let file = format!(
+            "DATA;\n#4=IFCPROJECTEDCRS('n',$);\n#5=IFCWALL('x',$);\n#1{spelling}'a',$);\n#2=IFCPROJECT('b',$);\n"
+        );
+        assert_eq!(find_project_ids(file.as_bytes()), vec![1, 2], "{spelling:?}");
+        assert_eq!(find_project_id(file.as_bytes()), Some(1), "{spelling:?}");
+    }
+}
+
 /// F3a review (#7775): `EntityDecoder::project_id` replaced the entity scan the
 /// unit resolvers, the router and alignment sampling used. The byte search
-/// misses legal layouts the scan reads (trivia between the keyword and `(`, a
-/// comment around `=`) and stops on a decoy inside a string, which turned a
-/// millimetre model into metres (1000x). The scan stays as the fallback.
+/// cannot read every legal layout the scan reads (a comment around `=`) and
+/// stops on a decoy inside a string, which turned a millimetre model into
+/// metres (1000x). The scan stays as the fallback.
 #[test]
 fn decoder_project_id_falls_back_to_the_entity_scan() {
     let units = "#2=IFCUNITASSIGNMENT((#3));\n#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n";
@@ -266,8 +283,8 @@ fn find_site_ids_finds_every_site_and_skips_a_decoy() {
     assert!(find_site_ids(b"#1=IFCPROJECT('g',$);\n").is_empty());
 }
 
-/// A site's placement counts, one written as `IFCSITE (` that only the entity
-/// scan sees counts too, and a site without a placement adds nothing.
+/// A site's placement counts, also one written as `IFCSITE (` or behind a comment
+/// that only the entity scan reads, and a site without a placement adds nothing.
 #[test]
 fn is_site_placement_reads_each_sites_placement() {
     use crate::EntityDecoder;
@@ -277,7 +294,9 @@ fn is_site_placement_reads_each_sites_placement() {
     let mut decoder = EntityDecoder::new(file);
     assert!(decoder.is_site_placement(31));
     assert!(!decoder.is_site_placement(50));
-    let spaced = file.replace("#30=IFCSITE(", "#30=IFCSITE (").replace("#40=IFCSITE(", "#40=IFCSITE (");
-    let mut decoder = EntityDecoder::new(&spaced);
-    assert!(decoder.is_site_placement(31), "the entity scan finds a site the byte search cannot see");
+    for spelling in ["=IFCSITE (", "= /* c */ IFCSITE("] {
+        let other = file.replace("#30=IFCSITE(", &format!("#30{spelling}")).replace("#40=IFCSITE(", &format!("#40{spelling}"));
+        let mut decoder = EntityDecoder::new(&other);
+        assert!(decoder.is_site_placement(31), "{spelling}");
+    }
 }

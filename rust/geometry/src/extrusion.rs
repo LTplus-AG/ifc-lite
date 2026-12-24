@@ -19,6 +19,12 @@ use nalgebra::{Matrix4, Point2, Vector3};
 
 pub use crate::extrusion_loft::extrude_profile_lofted;
 
+/// Minimum squared 2D edge length (in profile file units) emitted as an
+/// extrusion side wall. Shared by `create_side_walls` and composite-curve
+/// profile walking so sub-`1e-10` segment joins never split cap vertices across
+/// `+0.0`/`-0.0` while side walls skip the degenerate edge (#14671).
+pub(crate) const SIDE_WALL_MIN_EDGE_LEN_SQ: f64 = 1e-20;
+
 /// Refuse an extrusion the f32 mesh cannot hold: a depth that is not positive
 /// (NaN included) or past `f32::MAX`, or a profile point with a NaN or out-of-
 /// range coordinate. Unchecked, a unit square at depth 1e39 came back `Ok`

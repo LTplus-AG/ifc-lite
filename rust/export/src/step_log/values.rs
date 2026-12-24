@@ -15,8 +15,10 @@ use serde_json::Value;
 use crate::generated::step_log_tables::{DEFINED_TYPE_BASES, SELECT_LEAVES, SELECT_SLOTS};
 use crate::step_text::quoted;
 
-use super::attrs::is_real_slot;
+use super::attrs::{is_real_slot, is_step_number};
+use super::counts::{integer_digits, whole_slot};
 use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
+use super::rounded::{note, Notes};
 
 /// A value no STEP spelling exists for: a non-finite number where `$` is not a
 /// legal reading, or an INTEGER of 1e21 or more.
@@ -69,7 +71,8 @@ pub(crate) fn large_integer_digits(value: &Value) -> Option<String> {
 /// `serializeTypedMarker`: `IFC<TYPE>(<inner>)`, the inner value written for
 /// the type's EXPRESS base.
 pub(crate) fn typed_marker(type_name: &str, value: &Value) -> Result<String, Unwritable> {
-    typed_marker_in(type_name, value, "IFC4")
+    // A property's value: `counts::property_token` names a rounded one.
+    typed_marker_in(type_name, value, "IFC4", &mut Notes::new())
 }
 
 /// The `IFC…` token a `{ typed }` marker's type is written as.
@@ -79,7 +82,7 @@ pub(crate) fn typed_token(type_name: &str) -> String {
 }
 
 /// [`typed_marker`] with the type read in `schema`.
-fn typed_marker_in(type_name: &str, value: &Value, schema: &str) -> Result<String, Unwritable> {
+fn typed_marker_in(type_name: &str, value: &Value, schema: &str, notes: &mut Notes) -> Result<String, Unwritable> {
     let token = typed_token(type_name);
     // The token is written bare, outside any string quotes: a `(`, `;` or
     // newline in an untrusted `typed.type` would close the attribute list and
@@ -93,8 +96,7 @@ fn typed_marker_in(type_name: &str, value: &Value, schema: &str) -> Result<Strin
             Some(digits) => digits,
             None => to_step_real(js_to_number(value))?,
         },
-        // Rounded as the TypeScript writer does (#14819); `counts::note_records` names it.
-        Some("INTEGER") => super::counts::integer_digits(value)?,
+        Some("INTEGER") => whole_token(value, notes)?,
         Some("BOOLEAN") => if coerce_logical(value) == Some(true) { ".T." } else { ".F." }.to_string(),
         Some("LOGICAL") => match coerce_logical(value) {
             Some(true) => ".T.".to_string(),
@@ -128,12 +130,32 @@ fn as_number(value: &Value, top: bool) -> Option<f64> {
     }
 }
 
-/// `serializeStepValue(value, forceReal)`.
-pub(crate) fn step_value(value: &Value, force_real: bool, schema: &str) -> Result<String, Unwritable> {
-    step_value_at(value, force_real, schema, false, true)
+/// A value written as a whole number, rounded as the TypeScript writer does (#14819).
+fn whole_token(value: &Value, notes: &mut Notes) -> Result<String, Unwritable> {
+    let digits = integer_digits(value)?;
+    note(notes, value, &digits);
+    Ok(digits)
 }
 
-fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, top: bool) -> Result<String, Unwritable> {
+/// How a slot writes its numbers (`SlotForm`): as each one is, as REAL
+/// literals only, or as whole numbers only.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    AsGiven,
+    Real,
+    Whole,
+}
+
+fn slot_form(real: bool, whole: bool) -> Form {
+    if whole { Form::Whole } else if real { Form::Real } else { Form::AsGiven }
+}
+
+/// `serializeSlotValue(value, form)`.
+fn step_value(value: &Value, form: Form, schema: &str, notes: &mut Notes) -> Result<String, Unwritable> {
+    step_value_at(value, form, schema, notes, false, true)
+}
+
+fn step_value_at(value: &Value, form: Form, schema: &str, notes: &mut Notes, in_list: bool, top: bool) -> Result<String, Unwritable> {
     if value.is_null() {
         return Ok("$".to_string());
     }
@@ -150,14 +172,16 @@ fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, t
             }
             return Ok("$".to_string());
         }
-        if force_real {
-            return to_step_real(n);
+        match form {
+            Form::Real => return to_step_real(n),
+            Form::Whole => return whole_token(value, notes),
+            Form::AsGiven => {}
         }
         return if n.fract() == 0.0 { Ok(integral_token(n)) } else { to_step_real(n) };
     }
     if let Value::Array(items) = value {
         let parts: Result<Vec<String>, Unwritable> =
-            items.iter().map(|v| step_value_at(v, force_real, schema, true, false)).collect();
+            items.iter().map(|v| step_value_at(v, form, schema, notes, true, false)).collect();
         return Ok(format!("({})", parts?.join(",")));
     }
     if let Value::Object(m) = value {
@@ -167,12 +191,15 @@ fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, t
         if let Some(typed) = m.get("typed") {
             let ty = typed.get("type").map(json_to_js_string).unwrap_or_default();
             let inner = typed.get("value").cloned().unwrap_or(Value::Null);
-            return typed_marker_in(&ty, &inner, schema);
+            return typed_marker_in(&ty, &inner, schema, notes);
         }
         return Ok("'[object Object]'".to_string());
     }
     let text = json_to_js_string(value);
     let trimmed = text.trim();
+    if form == Form::Whole && is_step_number(trimmed) {
+        return whole_token(&Value::from(trimmed), notes);
+    }
     if trimmed == "$" || trimmed == "*" {
         return Ok(trimmed.to_string());
     }
@@ -191,7 +218,7 @@ fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, t
 
 /// `serializeQualifiedSelectSlot`: a scalar in a SELECT slot written as the
 /// one defined-type member of its value's family, when there is exactly one.
-fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str) -> Result<Option<String>, Unwritable> {
+fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str, notes: &mut Notes) -> Result<Option<String>, Unwritable> {
     let Some(select) = SELECT_SLOTS.iter().find(|r| r.0 == upper && usize::from(r.1) == index).map(|r| r.2) else {
         return Ok(None);
     };
@@ -216,7 +243,7 @@ fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str) -> R
     for family in families {
         let matches: Vec<&str> = leaves.iter().filter(|(_, b)| b == family).map(|(m, _)| *m).collect();
         match matches.as_slice() {
-            [one] => return typed_marker_in(one, value, schema).map(Some),
+            [one] => return typed_marker_in(one, value, schema, notes).map(Some),
             [] => continue,
             _ => return Ok(None),
         }
@@ -245,32 +272,26 @@ fn token_is_real_literal(token: &str) -> bool {
     ok_int && ok_frac && ok_exp && (frac.is_some() || exp.is_some())
 }
 
-/// `serializePositionalOverride`.
-pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, schema: &str) -> Result<String, Unwritable> {
+/// `serializePositionalOverride`. A number written as another, whole one is in `notes`.
+pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, schema: &str, notes: &mut Notes) -> Result<String, Unwritable> {
     if is_marker(value) {
-        return step_value(value, false, schema);
+        return step_value(value, Form::AsGiven, schema, notes);
     }
-    if let Some(q) = qualified_select(upper, index, value, schema)? {
+    if let Some(q) = qualified_select(upper, index, value, schema, notes)? {
         return Ok(q);
     }
-    if let Some(digits) = super::counts::slot_digits(upper, index, value, schema)? {
-        return Ok(digits);
-    }
-    let force_real = is_real_slot(upper, index, schema) || token_is_real_literal(current);
-    step_value(value, force_real, schema)
+    let real = is_real_slot(upper, index, schema) || token_is_real_literal(current);
+    step_value(value, slot_form(real, whole_slot(upper, index, schema).is_some()), schema, notes)
 }
 
 /// `serializeAttributeSlot`: one authored attribute of a created entity.
-pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, schema: &str) -> Result<String, Unwritable> {
+pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, schema: &str, notes: &mut Notes) -> Result<String, Unwritable> {
     if is_marker(value) {
-        return step_value(value, false, schema);
+        return step_value(value, Form::AsGiven, schema, notes);
     }
-    if let Some(q) = qualified_select(upper, index, value, schema)? {
+    if let Some(q) = qualified_select(upper, index, value, schema, notes)? {
         return Ok(q);
     }
-    let named = |e: Unwritable| Unwritable(format!("{upper} attribute {index}: {}", e.0));
-    if let Some(digits) = super::counts::slot_digits(upper, index, value, schema).map_err(named)? {
-        return Ok(digits);
-    }
-    step_value(value, is_real_slot(upper, index, schema), schema).map_err(named)
+    let form = slot_form(is_real_slot(upper, index, schema), whole_slot(upper, index, schema).is_some());
+    step_value(value, form, schema, notes).map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))
 }

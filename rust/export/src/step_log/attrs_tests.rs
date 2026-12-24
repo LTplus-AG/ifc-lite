@@ -23,6 +23,6 @@ fn attribute_value_reads_numbers_by_the_core_grammar() {
         ("5", "'x'", "'5'"),
         ("5", "$", "'5'"),
     ] {
-        assert_eq!(attribute_value(value, current), expected, "{value} over {current}");
+        assert_eq!(attribute_value(value, current, &mut Notes::new()), expected, "{value} over {current}");
     }
 }

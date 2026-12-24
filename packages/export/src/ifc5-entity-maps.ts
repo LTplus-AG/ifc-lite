@@ -23,6 +23,8 @@ export interface Ifc5EntityMaps {
   rootIds: Set<number>;
   /** Unique child name per entity (with _<id> suffix when siblings collide) */
   childNames: Map<number, string>;
+  /** Path of the document root node, which is no entity's. */
+  rootPath: string;
 }
 
 /**
@@ -39,6 +41,7 @@ export interface Ifc5EntityMaps {
  *   tree). Every step below is driven by it rather than by the deletion
  *   check alone, so the maps can never describe a node `export` never wrote.
  * @param stripPathPrefix see {@link Ifc5ExportOptions.stripPathPrefix}.
+ * @param sourceIds every row of the source with its GlobalId, deleted ones too: they keep their paths.
  * @param isElement whether an emitted row without a parent belongs under the document root (#14869); types and
  *   relationships, emitted only without the tree filter, stay unlisted.
  */
@@ -48,6 +51,7 @@ export function buildIfc5EntityMaps(
   treeScope: Ifc5TreeScope,
   stripPathPrefix: string | undefined,
   isElement: (row: Ifc5EntityRow) => boolean,
+  sourceIds: Iterable<readonly [id: number, globalId: string]>,
 ): Ifc5EntityMaps {
   // --- 1. Assign UUID paths ---
   // An omitted entity gets no UUID entry. `getIfc5ChildrenForEntity`'s `addChild`
@@ -57,13 +61,26 @@ export function buildIfc5EntityMaps(
   // (computed once from the parsed source, not re-derived per export) may
   // still list it as contained (#2046, #2047).
   const entityUuids = new Map<number, string>();
+  // Nodes of one path are one element to a reader, so a GlobalId stands only for the first row of the source that has
+  // it, omitted or deleted or not: a path must depend neither on a filter nor on an edit of another element.
+  const owners = new Map<string, number>();
+  for (const [id, globalId] of sourceIds) {
+    const path = stripNodePathPrefix(globalId, stripPathPrefix);
+    if (path && !owners.has(path)) owners.set(path, id);
+  }
   const claimed = new Set<string>();
+  const freePath = (id: number): string => {
+    let path = generateUuid(id);
+    for (let n = id + 2 ** 32; owners.has(path) || claimed.has(path); n += 2 ** 32) path = generateUuid(n);
+    return path;
+  };
+  const rootPath = freePath(0);
+  claimed.add(rootPath);
   for (const row of rows) {
     const id = row.expressId;
-    // Use IFC GlobalId if available, otherwise generate a deterministic UUID. Nodes of one path are one element to a
-    // reader, so a GlobalId stands only for the first row that has it, omitted or not: a path must not depend on a filter.
+    // Use IFC GlobalId if available, otherwise generate a deterministic UUID.
     const own = row.globalId ? stripNodePathPrefix(row.globalId, stripPathPrefix) : '';
-    const path = own && !claimed.has(own) ? own : generateUuid(id);
+    const path = own && !claimed.has(own) && (owners.get(own) ?? id) === id ? own : freePath(id);
     claimed.add(path);
     if (!isOmitted(id)) entityUuids.set(id, path);
   }
@@ -172,7 +189,7 @@ export function buildIfc5EntityMaps(
     }
   }
 
-  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames };
+  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames, rootPath };
 }
 
 /** Take the parent from one member of every loop, so that all of its members can be reached from the document root. */
@@ -198,7 +215,7 @@ export function getIfc5ChildrenForEntity(
   maps: Pick<Ifc5EntityMaps, 'entityUuids' | 'childrenOf' | 'childNames'>,
   entityId: number,
 ): Record<string, string | null> {
-  const children: Record<string, string | null> = {};
+  const children: Record<string, string | null> = Object.create(null); // `__proto__` is a name like any other
 
   const addChild = (childId: number) => {
     const childUuid = maps.entityUuids.get(childId);
@@ -228,10 +245,10 @@ export function getIfc5ChildrenForEntity(
  * Build visible entity set if visibility filtering is requested.
  */
 export function buildIfc5VisibleSet(
-  options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
+  options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'changesOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
   rows: readonly Ifc5EntityRow[],
 ): Set<number> | null {
-  if (!options.visibleOnly) return null;
+  if (!options.visibleOnly && !options.changesOnly) return null;
 
   const hidden = options.hiddenEntityIds ?? new Set<number>();
   const isolated = options.isolatedEntityIds ?? null;

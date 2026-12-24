@@ -83,38 +83,40 @@ export function useModelPlacementPersistence(): void {
     return save;
   }, []);
 
-  // A load that ends without a word on the model, such as a refused one, must not leave its place unchangeable.
-  useEffect(() => subscribeModelLoadEnded((id) => { if (loading.current.has(id)) follow(id); }), [follow]);
-
-  useEffect(() => useViewerStore.subscribe((changed, previous) => {
-    // Restoration must not rewrite the saved source record (especially while
-    // duplicate instances make automatic binding ambiguous).
-    if (restoring.current) return;
-    // Before anything is saved, and in the same step as the load that made a model's frame known.
-    const readElsewhere = loading.current.size > 0 && changed.models !== previous.models && follow();
-    const state = useViewerStore.getState();
-    for (const [id, placement] of automatic.current) {
-      if (state.modelPlacement.placements.get(id) !== placement) automatic.current.delete(id);
-    }
-    if (!state.models.size) return;
-    // A convergence that re-anchors the frame (`rebasePlacementFrame` then
-    // `updateModel`) may leave translation-only `placements` untouched by
-    // identity, and the old key has no restore fallback: save under the new
-    // key whenever the identity moved and there is something to save. The
-    // `models` guard otherwise stays, so a plain model load (no identity
-    // change) does not write until the restore effect has run.
-    const frame = placementFrameKey(state);
-    const frameChanged = frame !== lastFrameKey.current;
-    lastFrameKey.current = frame;
-    if (!readElsewhere && (frameChanged
-      ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
-      : state.models !== previous.models ||
-        (state.modelPlacement.placements === previous.modelPlacement.placements &&
-          state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
-    try { saveWorkspacePlacements(localStorage, state); }
-    catch (error) {
-      console.warn('[Reposition] Placement persistence failed:', error);
-      toast.error(translate('notices.placement.notSaved'));
-    }
-  }), [follow]);
+  useEffect(() => {
+    // A load that ends without a word on the model, such as a refused one, must not leave its place unchangeable.
+    const stopEnded = subscribeModelLoadEnded((id) => { if (loading.current.has(id)) follow(id); });
+    const stopStore = useViewerStore.subscribe((changed, previous) => {
+      // Restoration must not rewrite the saved source record (especially while
+      // duplicate instances make automatic binding ambiguous).
+      if (restoring.current) return;
+      // Before anything is saved, and in the same step as the load that made a model's frame known.
+      const readElsewhere = loading.current.size > 0 && changed.models !== previous.models && follow();
+      const state = useViewerStore.getState();
+      for (const [id, placement] of automatic.current) {
+        if (state.modelPlacement.placements.get(id) !== placement) automatic.current.delete(id);
+      }
+      if (!state.models.size) return;
+      // A convergence that re-anchors the frame (`rebasePlacementFrame` then
+      // `updateModel`) may leave translation-only `placements` untouched by
+      // identity, and the old key has no restore fallback: save under the new
+      // key whenever the identity moved and there is something to save. The
+      // `models` guard otherwise stays, so a plain model load (no identity
+      // change) does not write until the restore effect has run.
+      const frame = placementFrameKey(state);
+      const frameChanged = frame !== lastFrameKey.current;
+      lastFrameKey.current = frame;
+      if (!readElsewhere && (frameChanged
+        ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
+        : state.models !== previous.models ||
+          (state.modelPlacement.placements === previous.modelPlacement.placements &&
+            state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
+      try { saveWorkspacePlacements(localStorage, state); }
+      catch (error) {
+        console.warn('[Reposition] Placement persistence failed:', error);
+        toast.error(translate('notices.placement.notSaved'));
+      }
+    });
+    return () => { stopEnded(); stopStore(); };
+  }, [follow]);
 }

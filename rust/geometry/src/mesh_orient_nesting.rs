@@ -35,6 +35,14 @@ const SAMPLES: usize = 8;
 /// of many nested shells costs at most this much, never `O(C^2 * T)`.
 pub(super) const NESTING_WORK_BUDGET: usize = 1 << 26;
 
+/// Whether [`cavities`] can tell `count` cavities from solids in a mesh whose
+/// other shells have `triangles` triangles, with `shells` shells in all. Asked
+/// before a cavity is made, so an eighth is kept for what later passes add.
+pub(crate) fn affords_cavities(count: usize, shells: usize, triangles: usize) -> bool {
+    let each = shells.saturating_add(SAMPLES.saturating_mul(triangles));
+    count.saturating_mul(each) <= NESTING_WORK_BUDGET - NESTING_WORK_BUDGET / 8
+}
+
 type Tri = [[f64; 3]; 3];
 
 /// One closed orientable component: its triangles are `tris[start..end]`,

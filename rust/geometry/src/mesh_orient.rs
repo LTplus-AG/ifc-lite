@@ -38,6 +38,7 @@ use std::cell::RefCell;
 mod adjacency;
 #[path = "mesh_orient_nesting.rs"]
 mod nesting;
+pub(crate) use nesting::affords_cavities;
 use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;

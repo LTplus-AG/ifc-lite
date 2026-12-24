@@ -18,10 +18,18 @@ use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
 use super::vertex_dedup::{dedup_cut_vertices_within, weld_tolerance};
 use super::Mesh;
-use crate::mesh_check::{Degenerate, surface_area, EdgeLedger, Key3, VertexKey};
+use crate::kernel::mesh_bridge::SNAP_GRID;
+use crate::mesh_check::{
+    closed_enough_to_emit, signed_volume_about, surface_area, volume_reference, Degenerate, EdgeLedger, Key3, VertexKey,
+};
+use std::borrow::Cow;
 
 /// The 0.1 mm lattice the closure audits key on.
 const LATTICE: VertexKey = VertexKey::GridMul(1.0e4);
+
+/// Most unmatched edges of a host that are closed: each is compared with every
+/// corner on another one. A slab with 576 holes in its outline has 2,168.
+const MAX_HOST_SEAMS: usize = 1 << 12;
 
 /// Split hairline seams when the boundary checks for the host frame pass.
 pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
@@ -54,7 +62,7 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         return None;
     }
     let mut fans = Vec::new();
-    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans))?;
+    let mut repaired = close_t_junctions(cut, SNAP_GRID, exact, Some(&mut fans))?;
     let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
     let conflicts = |mesh: &Mesh| {
         super::seam_face::Conflicts::between(mesh, [(exact, &before_exact), (grid, &before)])
@@ -67,6 +75,36 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     if !repaired.needs_degenerate_cleanup() { return Some(repaired); }
     let finished = super::stored_seam::finish(repaired, host)?;
     conflicts(&finished)?.is_empty().then_some(finished)
+}
+
+/// Close the seams the boolean-operand hygiene leaves in a host: it drops a
+/// cap sliver at a nearly collinear outline point the side faces keep, so the
+/// cap spans two side edges with one (#14136). No vertex moves: an edge is
+/// split at a corner that lies on it to one step of the kernel's grid. `None`
+/// when the mesh has no such seam, would stay open anywhere, or would enclose
+/// another volume.
+fn close_dropped_slivers(mesh: &Mesh) -> Option<Mesh> {
+    let exact = VertexKey::BitsZeroFolded;
+    let seams = EdgeLedger::build(mesh, exact, Degenerate::SkipEdge).unbalanced().count();
+    if seams == 0 || seams > MAX_HOST_SEAMS {
+        return None;
+    }
+    let closed = close_t_junctions(mesh, SNAP_GRID, exact, None)?;
+    // Each split bends the surface by at most a grid step.
+    let about = volume_reference(mesh);
+    let change = signed_volume_about(&closed, &about) - signed_volume_about(mesh, &about);
+    (EdgeLedger::build(&closed, exact, Degenerate::SkipTriangle).directed_closed()
+        && change.abs() <= SNAP_GRID * surface_area(mesh)?)
+    .then_some(closed)
+}
+
+/// `host` with those seams closed, or as it is when they are few enough to
+/// count as closed. `None` when it is open. Many holes in one outline leave
+/// more seams than the closure check lets pass, in a slab without any tear.
+/// The indices must be in range.
+pub(super) fn closed_host(host: &Mesh) -> Option<Cow<'_, Mesh>> {
+    let host = close_dropped_slivers(host).map_or(Cow::Borrowed(host), Cow::Owned);
+    closed_enough_to_emit(&host).then_some(host)
 }
 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
@@ -252,5 +290,63 @@ mod tests {
         let mut cut = t_junction_tetrahedron(0.0);
         cut.indices.truncate(cut.indices.len() - 3);
         assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
+    }
+
+    /// The top of a slab is one rectangle, its sides are in 40 pieces, and
+    /// every second corner of theirs lies `off` beside the edge of the top.
+    fn slab_with_seams(off: f64) -> Mesh {
+        const PIECES: u32 = 40;
+        let mut mesh = Mesh::new();
+        let normal = Vector3::zeros();
+        // Along y = 0 and y = 4, at the bottom and at the top.
+        for (y, z) in [(0.0, 0.0), (0.0, 0.5), (4.0, 0.0), (4.0, 0.5)] {
+            for i in 0..=PIECES {
+                let beside = if i % 2 == 1 { off } else { 0.0 };
+                mesh.add_vertex(Point3::new(0.1 * f64::from(i), y + beside, z), normal);
+            }
+        }
+        let at = |row: u32, i: u32| row * (PIECES + 1) + i;
+        let mut quad = |a: u32, b: u32, c: u32, d: u32| {
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(a, c, d);
+        };
+        for i in 0..PIECES {
+            quad(at(0, i), at(0, i + 1), at(1, i + 1), at(1, i));
+            quad(at(2, i + 1), at(2, i), at(3, i), at(3, i + 1));
+            quad(at(0, i + 1), at(0, i), at(2, i), at(2, i + 1));
+        }
+        quad(at(0, PIECES), at(2, PIECES), at(3, PIECES), at(1, PIECES));
+        quad(at(2, 0), at(0, 0), at(1, 0), at(3, 0));
+        quad(at(1, 0), at(1, PIECES), at(3, PIECES), at(3, 0));
+        mesh
+    }
+
+    #[test]
+    fn a_host_with_many_seams_is_closed_and_keeps_its_volume_14136() {
+        for off in [0.0, 5.0e-6] {
+            let host = slab_with_seams(off);
+            assert!(!closed_enough_to_emit(&host), "premise: too many seams for the closure check");
+            let closed = closed_host(&host).expect("every seam closes");
+            assert!(EdgeLedger::build(&closed, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle).directed_closed());
+            assert!(closed.positions.starts_with(&host.positions), "no vertex moves");
+            assert!((mesh_signed_volume(&closed) - 8.0).abs() < 1.0e-4, "{off}: volume {}", mesh_signed_volume(&closed));
+        }
+    }
+
+    #[test]
+    fn an_open_host_is_not_closed_14136() {
+        assert!(closed_host(&slab_with_seams(4.0e-5)).is_none(), "corners 40 um beside the edge");
+        let mut torn = slab_with_seams(0.0);
+        torn.indices.truncate(torn.indices.len() - 3);
+        assert!(closed_host(&torn).is_none(), "half of the top is missing");
+        torn = slab_with_seams(0.0);
+        torn.indices.drain(..3);
+        assert!(closed_host(&torn).is_none(), "a piece of a side is missing");
+    }
+
+    #[test]
+    fn a_closed_host_is_passed_on_as_it_is_14136() {
+        let closed = closed_host(&slab_with_seams(0.0)).unwrap().into_owned();
+        assert!(matches!(closed_host(&closed), Some(Cow::Borrowed(_))));
     }
 }

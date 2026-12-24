@@ -1,0 +1,231 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Which openings have nothing left to remove. Every "not" case takes real
+//! material, or cannot be decided.
+
+use super::super::sealed::contact_tests::{block, cells, placed, slab, turned, Placement, P, PLACEMENTS};
+use super::super::tests::ctx_of;
+use super::*;
+
+const Z: P = [0.0, 0.0, 1.0];
+
+/// How many of the openings, given with their depth, are left to cut.
+fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
+    let openings: Vec<CutterKind> = openings
+        .iter()
+        .map(|(mesh, depth)| {
+            let mesh = placed(mesh, at.degrees, at.host_origin, at.opening_offset);
+            let (lo, hi) = mesh.bounds();
+            let o = Vector3::from(mesh.origin);
+            CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, Some(turned(*depth, at.degrees).into()))
+        })
+        .collect();
+    let count = openings.len();
+    let host = placed(host, at.degrees, at.host_origin, [0.0; 3]);
+    let ctx = ctx_of(openings);
+    let left = idle(&host, &ctx).map_or(count, |idle| idle.iter().filter(|&&idle| !idle).count());
+    assert_eq!(all_idle(&host, &ctx).is_some(), left == 0, "{}", at.name);
+    left
+}
+
+#[track_caller]
+fn expect(what: &str, host: &Mesh, opening: Mesh, depth: P, expected: bool) {
+    for at in &PLACEMENTS {
+        let is_idle = left(host, &[(opening.clone(), depth)], at) == 0;
+        assert_eq!(is_idle, expected, "{what}, {}", at.name);
+    }
+}
+
+/// The slab with a hole of 1 x 1 m through its middle.
+fn slab_with_hole() -> Mesh {
+    let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
+    cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1)
+}
+
+#[test]
+fn an_opening_that_fills_a_hole_or_less_of_it_is_idle_14136() {
+    let host = slab_with_hole();
+    expect("as the hole", &host, block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]), Z, true);
+    expect("along one side", &host, block([-0.5, -0.5, -0.4], [0.0, 0.3, 0.0]), Z, true);
+    expect("free in it", &host, block([-0.2, -0.2, -0.5], [0.2, 0.2, 0.1]), Z, true);
+    expect("without the hole", &slab(), block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]), Z, false);
+}
+
+#[test]
+fn only_the_idle_openings_are_left_out_14136() {
+    let duplicate = (block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]), Z);
+    let shaft = (block([1.0, 1.0, -0.4], [1.5, 1.5, 0.0]), Z);
+    let host = slab_with_hole();
+    for at in &PLACEMENTS {
+        assert_eq!(left(&host, &[duplicate.clone(), shaft.clone(), duplicate.clone()], at), 1, "{}", at.name);
+    }
+}
+
+/// The limit is one step of the kernel's grid, 15 um, this close to the frame's
+/// origin. Up to two steps the opening's corner is moved onto the hole's before
+/// any cut, so the thinnest strip that can be cut is a little wider.
+#[test]
+fn a_strip_just_above_the_margin_is_cut_14136() {
+    let host = slab_with_hole();
+    for (strip, idle) in [(5.0e-6, true), (4.0e-5, false), (1.0e-3, false)] {
+        let opening = block([-0.5, -0.5, -0.4], [0.5 + strip, 0.5, 0.0]);
+        expect(&format!("{strip} m beside the hole"), &host, opening, Z, idle);
+    }
+}
+
+#[test]
+fn an_opening_partly_in_a_hole_and_partly_in_material_is_cut_14136() {
+    let host = slab_with_hole();
+    expect("half in", &host, block([-0.2, -0.2, -0.4], [0.8, 0.2, 0.0]), Z, false);
+    // Its middle and all of its corners are in air, its long sides are not.
+    let lines: &[f64] = &[-2.0, -1.5, -1.0, -0.5, 0.5, 1.0, 1.5, 2.0];
+    let three_holes = cells([lines, &[-2.0, -0.5, 0.5, 2.0], &[-0.4, 0.0]], |[x, y, _]| y != 1 || !matches!(x, 1 | 3 | 5));
+    expect("across three holes", &three_holes, block([-1.2, -0.2, -0.4], [1.2, 0.2, 0.0]), Z, false);
+}
+
+/// Through its thickness the hole has to be open everywhere: an opening that
+/// ends at a face or inside the host can be extended through.
+#[test]
+fn a_recess_or_an_opening_in_front_of_the_host_is_not_idle_14136() {
+    let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
+    let recessed = cells([lines, lines, &[-0.4, -0.2, 0.0]], |c| c != [1, 1, 1]);
+    expect("the recess", &recessed, block([-0.5, -0.5, -0.2], [0.5, 0.5, 0.0]), Z, false);
+    expect("on top of the slab", &slab(), block([-0.5, -0.5, 0.0], [0.5, 0.5, 0.2]), Z, false);
+}
+
+#[test]
+fn a_window_already_in_a_wall_is_idle_14136() {
+    let y: P = [0.0, 1.0, 0.0];
+    let wall = cells([&[-2.0, -0.5, 0.5, 2.0], &[0.0, 0.3], &[0.0, 0.9, 2.1, 3.0]], |[x, _, z]| x != 1 || z != 1);
+    expect("as the hole", &wall, block([-0.5, 0.0, 0.9], [0.5, 0.3, 2.1]), y, true);
+    expect("1 mm higher", &wall, block([-0.5, 0.0, 0.9], [0.5, 0.3, 2.101]), y, false);
+    expect("a door below it", &wall, block([-0.5, 0.0, 0.0], [0.5, 0.3, 2.1]), y, false);
+}
+
+/// Two rectangles joined by a neck of 10 um, the left one over a hole and the
+/// right one in material, within a single face of the host: no edge of the host
+/// comes more than the margin inside.
+#[test]
+fn an_opening_with_a_neck_as_thin_as_the_margin_is_not_decided_14136() {
+    let z: &[f64] = &[-0.4, 0.0];
+    let ys: &[f64] = &[-0.5, -0.2, 0.299_99, 0.3, 0.5];
+    let opening = cells([&[-1.0, 0.0, 0.1, 0.3], ys, z], |[x, y, _]| match x {
+        0 => true,
+        1 => y == 2,
+        _ => (1..=2).contains(&y),
+    });
+    let host = cells([&[-2.0, -1.0, 0.0, 2.0], &[-2.0, -0.5, 0.5, 2.0], z], |[x, y, _]| x != 1 || y != 1);
+    assert_eq!(left(&host, &[(opening, Z)], &PLACEMENTS[0]), 1);
+    let without_right = block([-1.0, -0.5, -0.4], [0.0, 0.5, 0.0]);
+    assert_eq!(left(&host, &[(without_right, Z)], &PLACEMENTS[0]), 0, "control");
+}
+
+/// Only a plain extrusion is what its first face shows.
+#[test]
+fn an_opening_that_leans_or_widens_out_of_the_hole_is_cut_14136() {
+    let host = slab_with_hole();
+    let hole = block([-0.4, -0.4, -0.4], [0.4, 0.4, 0.0]);
+    expect("upright", &host, hole.clone(), Z, true);
+    for (what, scale, shift) in [("leaning", 1.0, 0.5), ("widening", 2.0, 0.0)] {
+        let mut opening = hole.clone();
+        for p in opening.positions.chunks_exact_mut(3).filter(|p| p[2] == 0.0) {
+            (p[0], p[1]) = (p[0] * scale + shift, p[1] * scale);
+        }
+        expect(what, &host, opening, Z, false);
+    }
+}
+
+/// Two parts that share a corner: the first over the hole, the second within
+/// one face of the host's material.
+#[test]
+fn an_opening_whose_parts_only_share_a_corner_is_not_decided_14136() {
+    let lines: &[f64] = &[-0.5, 0.5, 0.9];
+    let opening = cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x == y);
+    assert_eq!(left(&slab_with_hole(), &[(opening, Z)], &PLACEMENTS[0]), 1);
+}
+
+/// The triangles of `a` and `b` in turn, or all of `a` first.
+fn both(a: &Mesh, b: &Mesh, in_turn: bool) -> Mesh {
+    let mut out = a.clone();
+    out.merge(b);
+    if in_turn {
+        let (first, second) = out.indices.split_at(a.indices.len());
+        out.indices = first.chunks_exact(3).zip(second.chunks_exact(3)).flat_map(|(s, t)| [s, t].concat()).collect();
+    }
+    out
+}
+
+/// One opening of two solids, the first in the hole and the second in material,
+/// within a single face of the host. In turn, their triangles close only at
+/// the end, like those of one shell.
+#[test]
+fn an_opening_of_two_solids_is_idle_only_if_both_are_14136() {
+    let host = slab_with_hole();
+    let in_hole = block([-0.4, -0.2, -0.5], [0.0, 0.2, 0.1]);
+    let in_material = block([1.1, 0.1, -0.5], [1.2, 0.2, 0.1]);
+    for in_turn in [true, false] {
+        let what = if in_turn { "in turn" } else { "one after the other" };
+        expect(what, &host, both(&in_hole, &in_material, in_turn), Z, false);
+        expect(what, &host, both(&in_material, &in_hole, in_turn), Z, false);
+    }
+    let also_in_hole = block([0.1, -0.2, -0.5], [0.4, 0.2, 0.1]);
+    expect("both in the hole", &host, both(&in_hole, &also_in_hole, false), Z, true);
+}
+
+/// The outline is taken from the sides used once, so it says what the face
+/// covers only for a face in one layer.
+#[test]
+fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
+    let footprint = |face: &[[V2; 3]]| {
+        let mut mesh = Mesh::new();
+        for [x, y] in face.iter().flatten() {
+            mesh.indices.push(mesh.positions.len() as u32 / 3);
+            mesh.positions.extend([*x as f32, *y as f32, 0.0]);
+        }
+        Footprint::new(&mesh, |[x, y, _]| [x, y], SNAP_GRID)
+    };
+    let is_decided = |face: &[[V2; 3]]| footprint(face).is_some();
+    let quad = |[x0, y0]: V2, [x1, y1]: V2| [[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]];
+    let [a, b, c, d]: [V2; 4] = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+    assert!(is_decided(&[[a, b, c], [a, c, d]]), "a square");
+    assert!(!is_decided(&[[a, b, c], [a, c, [1.5, 0.5]]]), "folded back over its diagonal");
+    assert!(!is_decided(&[[a, b, c], [a, b, [1.0, 0.5]]]), "two layers on one side of an edge");
+    assert!(!is_decided(&[[a, b, c], [a, b, [1.0, 0.5]], [b, a, a]]), "the same, the edge closed by a collapsed triangle");
+    assert!(!is_decided(&[[a, b, c], [a, c, d], quad([4.0, 0.0], [5.0, 1.0])[0]]), "in two pieces");
+    assert!(!is_decided(&[[a, [1.0, 0.0], b], [a, b, [1.0, 0.0]]]), "flat, without an outline");
+    // To the right, up, to the left, and down across its own beginning.
+    let corners: [(V2, V2); 7] = [
+        ([0.0, 0.0], [3.0, 1.0]), ([3.0, 0.0], [4.0, 1.0]), ([3.0, 1.0], [4.0, 3.0]), ([3.0, 3.0], [4.0, 4.0]),
+        ([2.0, 3.0], [3.0, 4.0]), ([1.0, 3.0], [2.0, 4.0]), ([1.0, -1.0], [2.0, 3.0]),
+    ];
+    let strip: Vec<_> = corners.iter().flat_map(|&(lo, hi)| quad(lo, hi)).collect();
+    assert!(!is_decided(&strip), "a strip across itself");
+    assert!(is_decided(&strip[..12]), "the strip without its last part");
+    let missed = |t: [V2; 3]| footprint(&strip).is_some_and(|f| !f.is_entered_by(&t));
+    assert!(!missed([[-3.0, 0.0], [5.0, 0.0], [1.5, -4.0]]), "covers the end past the crossing, and enters nowhere else");
+    assert!(!missed([[1.1, 0.7], [1.3, 0.7], [1.2, 0.9]]), "where two layers lie, which even-odd takes for outside");
+}
+
+/// Where stored coordinates are 1 mm apart, a wall in the hole's wall and one
+/// beside it look alike.
+#[test]
+fn nothing_is_decided_where_the_coordinates_are_too_coarse_14136() {
+    let far = Placement { name: "", degrees: 0.0, host_origin: [0.0; 3], opening_offset: [0.0; 3] };
+    let by = |mesh: Mesh| super::super::sealed::contact_tests::moved(&mesh, [14_000.0, 10_000.0, 0.0]);
+    let duplicate = block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]);
+    assert_eq!(left(&slab_with_hole(), &[(duplicate.clone(), Z)], &far), 0, "control");
+    assert_eq!(left(&by(slab_with_hole()), &[(by(duplicate), Z)], &far), 1);
+}
+
+/// An open surface does not say what lies behind the gap.
+#[test]
+fn a_host_with_a_face_missing_keeps_its_openings_14136() {
+    let mut host = slab();
+    let top = |t: &[u32]| t.iter().all(|&i| host.positions[i as usize * 3 + 2] == 0.0);
+    let bottom = |t: &[u32]| t.iter().all(|&i| host.positions[i as usize * 3 + 2] == -0.4);
+    host.indices = host.indices.chunks_exact(3).filter(|t| !top(t) && !bottom(t)).flatten().copied().collect();
+    let opening = (block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]), Z);
+    assert_eq!(left(&host, &[opening], &PLACEMENTS[0]), 1);
+}

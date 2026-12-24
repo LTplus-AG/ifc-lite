@@ -17,17 +17,19 @@
 //! comes with a stage-order guard in `stage_order_tests.rs` and re-pinned
 //! determinism manifests if any output moves.
 
-use super::VoidContext;
+use super::{world_host_bounds, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
 mod bool2d;
 mod exact;
+mod idle;
 mod inner;
 mod param_rect;
 mod partition;
 mod prism;
 mod rect_fast;
+mod sealed;
 mod wall_local_frame;
 
 /// A whole-host strategy, tried on the host as it reached
@@ -37,6 +39,8 @@ pub(super) enum HostStage {
     Partition,
     ParamRect,
     Bool2d,
+    Idle,
+    Sealed,
     Prism,
 }
 
@@ -45,12 +49,18 @@ pub(super) enum HostStage {
 /// Reordering this list changes which cut a host gets, and so its geometry
 /// and diagnostics: it is a determinism-contract change, not a refactor
 /// (`docs/architecture/mesh-determinism.md`).
-pub(super) const HOST_STAGES: [HostStage; 4] = [
+pub(super) const HOST_STAGES: [HostStage; 6] = [
     HostStage::Partition,
     HostStage::ParamRect,
     HostStage::Bool2d,
+    HostStage::Idle,
+    HostStage::Sealed,
     HostStage::Prism,
 ];
+
+/// What a cut's residual openings still go through. They carry no plan, and a
+/// host whose sealed cavities could not be taken out is not asked again.
+const RESIDUAL_STAGES: [HostStage; 2] = [HostStage::Partition, HostStage::Prism];
 
 /// A completed cut, or one shell to pass to the remaining stages of this cut.
 enum Cut {
@@ -60,17 +70,21 @@ enum Cut {
 
 impl Execution {
     /// Apply the classified openings before changing the host's coordinate frame.
-    pub(crate) fn apply_void_context(&self, mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+    pub(crate) fn apply_void_context(&self, mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+        self.run_stages(&HOST_STAGES, mesh, ctx, element_id)
+    }
+
+    pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
         let result = 'cut: {
-            for stage in HOST_STAGES {
+            for stage in stages {
                 match stage.try_cut(self, &mesh, ctx, element_id) {
                     Some(Cut::OneBody { mesh: active, sibling }) => {
                         mesh = active;
                         preserved = Some(sibling);
                     }
                     Some(Cut::Whole { mesh, residual }) => break 'cut match residual {
-                        Some(rest) => self.apply_void_context(mesh, &rest, element_id),
+                        Some(rest) => self.run_stages(&RESIDUAL_STAGES, mesh, &rest, element_id),
                         None => mesh,
                     },
                     None => {}
@@ -91,6 +105,8 @@ impl HostStage {
             Self::Partition => partition::try_cut(execution, host, ctx, element_id),
             Self::ParamRect => param_rect::try_cut(execution, host, ctx),
             Self::Bool2d => bool2d::try_cut(execution, host, ctx, element_id),
+            Self::Idle => idle::try_cut(execution, host, ctx, element_id),
+            Self::Sealed => sealed::try_cut(execution, host, ctx, element_id),
             Self::Prism => prism::try_cut(execution, host, ctx, element_id),
         }
     }

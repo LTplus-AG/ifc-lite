@@ -328,4 +328,68 @@ describe('requestRemesh (#6232)', () => {
     assert.deepEqual(outcome.globalIds.sort((a, b) => a - b), [wall1, wall2].sort((a, b) => a - b));
     assert.deepEqual(outcome.producedGlobalIds, [wall1], 'unproduced target wall2 must not appear in producedGlobalIds');
   });
+
+  /** The mini file of a request. */
+  const sent = (call: Call) => new TextDecoder().decode(call.request.buffer);
+
+  it('meshes an element again that was moved while it was meshed, and applies only that (#14913)', async () => {
+    const wall = await addWall();
+    const pending = requestRemesh(useViewerStore.getState, MODEL_ID, [wall], 'shape');
+    await flush();
+    assert.ok(useViewerStore.getState().translateEntity(MODEL_ID, wall, [3, 0, 0]).ok);
+    clients[0].calls[0].resolve(answer([mesh(wall, 7)]));
+    await flush();
+    assert.equal(clients[0].calls.length, 2, 'asked again');
+    assert.notEqual(wallMeshes(wall)[0].positions[0], 7, 'a mesh without the move is not shown');
+    assert.match(sent(clients[0].calls[1]), /IFCCARTESIANPOINT\(\(3\.,0\.,0\.\)\)/);
+    clients[0].calls[1].resolve(answer([mesh(wall, 10)]));
+    assert.equal((await pending).status, 'applied');
+    assert.equal(wallMeshes(wall)[0].positions[0], 10);
+    assert.equal(useViewerStore.getState().pendingElementMoves ?? null, null, 'the move is in the mesh, not in the queue');
+  });
+
+  it('applies a mesh although something else was edited meanwhile (#14913)', async () => {
+    const wall = await addWall();
+    const pending = requestRemesh(useViewerStore.getState, MODEL_ID, [wall], 'shape');
+    await flush();
+    useViewerStore.getState().setAttribute(MODEL_ID, 1, 'Name', 'another project');
+    clients[0].calls[0].resolve(answer([mesh(wall, 7)]));
+    assert.equal((await pending).status, 'applied');
+    assert.equal(clients[0].calls.length, 1);
+  });
+
+  it('meshes a turned element again, and again on undo and redo (#14913)', async () => {
+    const wall = await addWall(), before = useViewerStore.getState().undoStacks.get(MODEL_ID)?.length ?? 0;
+    useViewerStore.setState({ pendingMeshRotations: null });
+    assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, wall, Math.PI / 2).ok);
+    await flush();
+    const turned = sent(clients[0].calls[0]);
+    assert.ok([...clients[0].calls[0].request.targets].includes(wall));
+    useViewerStore.getState().undo(MODEL_ID);
+    assert.equal(useViewerStore.getState().undoStacks.get(MODEL_ID)?.length ?? 0, before, 'one undo step');
+    await flush();
+    assert.notEqual(sent(clients[0].calls[1]), turned, 'without the turn');
+    useViewerStore.getState().redo(MODEL_ID);
+    await flush();
+    assert.equal(sent(clients[0].calls[2]), turned);
+    assert.equal(useViewerStore.getState().pendingMeshRotations, null, 'the drawn mesh is not turned as well');
+  });
+
+  it('sends a shared room a new shape, and a turn as a placement only (#14913)', async () => {
+    const wall = await addWall(), shapes: number[] = [], turns: unknown[][] = [];
+    const { mirrorEntityGeometry, mirrorPlacementEdit } = useViewerStore.getState();
+    useViewerStore.setState({ mirrorEntityGeometry: (_model, id) => { shapes.push(id); }, mirrorPlacementEdit: (...args) => { turns.push(args); } });
+    const land = async () => { await flush(); for (const call of clients[0].calls.splice(0)) call.resolve(answer([mesh(wall, 1)])); await flush(); };
+    try {
+      useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5);
+      await land();
+      assert.deepEqual(shapes, []);
+      assert.deepEqual(turns, [[MODEL_ID, wall, [0, 0, 0], 0.5]]);
+      // The turn overtakes the new shape: the mesh that lands has both, and the room needs the shape.
+      useViewerStore.getState().resizeWall(MODEL_ID, wall, [-1, 0, 0], [5, 0, 0]);
+      useViewerStore.getState().rotateEntity(MODEL_ID, wall, 0.5);
+      await land();
+      assert.deepEqual(shapes, [wall]);
+    } finally { useViewerStore.setState({ mirrorEntityGeometry, mirrorPlacementEdit }); }
+  });
 });

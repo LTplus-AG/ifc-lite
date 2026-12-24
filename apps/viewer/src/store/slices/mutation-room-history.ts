@@ -33,8 +33,9 @@ interface PublishedEdit {
   /** The attribute's value before the edit, which an undo publishes: null when it was unset. Absent when the caller
    * did not know it. */
   attributePrior?: string | null;
-  /** A move's element and IFC-frame delta (metres), which an undo publishes reversed and a redo again. */
-  placement?: { entityId: number; delta: readonly [number, number, number] };
+  /** The element of a move or a turn, its IFC-frame delta (metres) and its turn about Z (radians), which an undo
+   * publishes reversed and a redo again. */
+  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number };
 }
 
 const published = new WeakMap<Mutation, PublishedEdit>();
@@ -67,10 +68,15 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
-/** Mirror a move into the room and record it against its mutation, so its undo and redo move the room's copy too. */
+function mirrorPlacement(state: ViewerState, modelId: string, entityId: number, delta: [number, number, number], yaw: number): void {
+  if (yaw === 0) state.mirrorPlacementEdit(modelId, entityId, delta);
+  else state.mirrorPlacementEdit(modelId, entityId, delta, yaw);
+}
+
+/** Mirror a move or a turn into the room and record it against its mutation, so its undo and redo reach the room's copy too. */
 export function publishMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
-  entityId: number, delta: readonly [number, number, number]): void {
-  state.mirrorPlacementEdit(modelId, entityId, [delta[0], delta[1], delta[2]]);
+  entityId: number, delta: readonly [number, number, number], yaw = 0): void {
+  mirrorPlacement(state, modelId, entityId, [delta[0], delta[1], delta[2]], yaw);
   const session = mirroredSession(state, modelId);
   if (!session || !mutation) return;
   // History holds the committed copy of an atomic edit's mutation, so the record goes on that one, found by id from
@@ -81,7 +87,7 @@ export function publishMove(state: ViewerState, modelId: string, mutation: Mutat
     if (stack[index].id === mutation.id) { committed = stack[index]; break; }
   }
   // A copy of the delta: the caller's array may be reused, as a drag's per-frame one is.
-  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]] } });
+  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]], yaw } });
 }
 
 /** Send what an undo or redo step left, if it left anything; false when the room cannot be given the prior value. */
@@ -90,7 +96,7 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
   // A move's record sits on one mutation of its batch, whatever that mutation's own type.
   if (edit.placement) {
     const sign = direction === 'undo' ? -1 : 1, [x, y, z] = edit.placement.delta;
-    state.mirrorPlacementEdit(modelId, edit.placement.entityId, [sign * x, sign * y, sign * z]);
+    mirrorPlacement(state, modelId, edit.placement.entityId, [sign * x, sign * y, sign * z], sign * edit.placement.yaw);
     return true;
   }
   if (mutation.type === 'UPDATE_ATTRIBUTE') {

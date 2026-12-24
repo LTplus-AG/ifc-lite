@@ -31,21 +31,22 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
 import type { ViewerState } from '@/store';
 import { holdSettledState } from '@/store/settled-store';
+import { dropHeldMoves } from '@/lib/model-placement/move-element';
 import type { FederatedModel } from '@/store/types';
 import { isIfcxDataStore } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
-import { toast } from '@/components/ui/toast';
-import { resolve } from '@/i18n/registry';
-import type { TranslationKey } from '@/i18n';
-import { expandAffectedSet, type RemeshCause } from './affected-set';
+import { expandAffectedSet, type RemeshCause as AffectedCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
+import { forgetNotices, notice, refuse, type RemeshRefusal } from './remesh-notices';
+import { contentStamp } from './content-stamp';
 import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, type RenderFrameResult } from './render-frame';
 
-export type { RemeshCause } from './affected-set';
+export type { RemeshRefusal } from './remesh-notices';
+/** `placement`: the elements were only moved or turned. A shared room holds that as their placement, so their shape is not sent. */
+export type RemeshCause = AffectedCause | 'placement';
 type Get = () => ViewerState;
 
-export type RemeshRefusal = 'noSource' | 'noFrame' | 'colourMerged' | 'unreadable' | 'alignment';
 export interface RemeshTimings { walk: number; styles: number; worker: number; prepass: number; produce: number; frame: number; total: number }
 export type RemeshOutcome =
   | { status: 'applied'; globalIds: number[]; producedGlobalIds: number[]; csgFailures: number; ms: RemeshTimings }
@@ -72,7 +73,8 @@ let clientConfig = '';
 const styleWires = new WeakMap<IfcDataStore, Promise<StyleWire>>();
 const readyWires = new WeakMap<IfcDataStore, StyleWire>();
 const generations = new Map<string, number>();
-const noticed = new Set<string>();
+/** Elements whose new shape a shared room has not got yet: a later request for a mere turn may be the one that lands. */
+const unpublished = new Set<string>();
 /** Bumped by every deliberate dispose, so a request it cut off reads as stale, not failed. */
 let disposals = 0;
 
@@ -174,26 +176,6 @@ function styleWireFor(worker: RemeshClientLike, store: IfcDataStore): StyleWire 
   return wire;
 }
 
-
-function notice(modelId: string, key: TranslationKey, params?: Record<string, string>): void {
-  const id = `${modelId}:${key}`;
-  if (noticed.has(id)) return;
-  noticed.add(id);
-  toast.error(resolve(key, params));
-}
-
-const REFUSAL_NOTICES: Record<RemeshRefusal, TranslationKey> = {
-  noSource: 'remesh.refused.noSource',
-  noFrame: 'remesh.refused.noFrame',
-  colourMerged: 'remesh.refused.colourMerged',
-  unreadable: 'remesh.refused.unreadable',
-  alignment: 'remesh.refused.alignment',
-};
-
-function refuse(modelId: string, reason: RemeshRefusal): RemeshOutcome {
-  notice(modelId, REFUSAL_NOTICES[reason]);
-  return { status: 'refused', reason };
-}
 
 /** Those of `globalIds` with a live mesh that also hosts other entities' geometry. */
 function colourMergedAmong(model: FederatedModel, globalIds: ReadonlySet<number>): Set<number> {
@@ -299,7 +281,8 @@ async function remeshHeld(
   if (!frame) return refuse(modelId, 'noFrame');
   const view = state.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
-  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : cause);
+  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds,
+    cause === 'gpu-fallback' ? 'shape' : cause === 'placement' ? 'hostsChanged' : cause);
   if (fallbackIds) {
     // There was no edit. Only replace the products diverted from CPU meshing at load time.
     for (const id of targets) if (!fallbackIds.has(id)) targets.delete(id);
@@ -312,16 +295,18 @@ async function remeshHeld(
     // refused whole; a new element still gets its mesh, and only the merged
     // context it would have re-cut (a host) keeps its old one (#6232).
     if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged');
-    notice(modelId, REFUSAL_NOTICES.colourMerged);
+    notice(modelId, 'remesh.refused.colourMerged');
     for (const id of merged) targets.delete(id);
   }
   const globalIds = new Set([...targets].map((id) => toGlobalIdFromModels(state.models, modelId, id)));
   const stamps = stamp(modelId, targets);
+  if (cause !== 'placement') for (const key of stamps.keys()) unpublished.add(key);
   const epoch = disposals;
 
   try {
     const sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable');
+    const revision = view?.getMutationRevision(), sent = contentStamp(sub.bytes); // the bytes go to the worker
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
     // request is posted within the commit that asked for it.
@@ -353,16 +338,22 @@ async function remeshHeld(
       if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
     } while (!sameAlignment(get().models.get(modelId), current));
     if (!framed.ok) return refuse(modelId, 'alignment');
+    // A move asks for no re-mesh, so it does not supersede this one. The new
+    // meshes stand where the file had the elements before it: mesh them again (#14913).
+    const now = get().mutationViews.get(modelId) ?? null;
+    if ((now !== view || now?.getMutationRevision() !== revision)
+      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause);
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
       : undefined;
+    dropHeldMoves(byGlobalId); // they are in the new meshes
     get().replaceEntityMeshes(modelId, byGlobalId, preAligned);
     for (const id of targets) {
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));
-      if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes);
+      if (meshes?.length && unpublished.delete(`${modelId}:${id}`)) get().mirrorEntityGeometry(modelId, id, meshes);
     }
-    for (const key of noticed) if (key.startsWith(`${modelId}:`)) noticed.delete(key);
+    forgetNotices(modelId);
     const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
     const end = performance.now();
     return {

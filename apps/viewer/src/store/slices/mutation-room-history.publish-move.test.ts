@@ -76,3 +76,11 @@ it('a peer edit of an element in a batch that is no move keeps the rest of that 
   const undo = (useViewerStore.getState().undoStacks.get('hello') ?? []).map(mutation => mutation.id);
   assert.deepEqual([undo.includes(wall.id), undo.includes(storey.id)], [false, true]);
 });
+
+it('undo and redo of a turn turn the room\'s copy back and again (#14913)', () => {
+  const committed = useViewerStore.getState().setPositionalAttribute('hello', WALL_ID, 0, 'Turned')!;
+  publishMove(useViewerStore.getState(), 'hello', committed, WALL_ID, [0, 0, 0], 0.5);
+  useViewerStore.getState().undo('hello');
+  useViewerStore.getState().redo('hello');
+  assert.deepEqual(mirrored.map((args) => args[3]), [0.5, -0.5, 0.5]);
+});

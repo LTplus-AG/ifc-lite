@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What a linear map does to normals: the one implementation for every place
- * that turns shared geometry into the copy one occurrence shows (scene copies,
- * the photoreal view, the GLB reader).
+ * What a linear map does to normals and to the order of triangles: the one
+ * implementation for every place that turns shared geometry into the copy one
+ * occurrence shows (scene copies, the photoreal view, the GLB reader).
  *
  * Positions go through the map itself. Normals do not: a face stretched
- * unevenly turns the other way, so they go through the inverse transpose.
+ * unevenly turns the other way, so they go through the inverse transpose. A
+ * mirroring map also turns every triangle over.
  */
 
 /** Column-major 3x3: the images of x, y and z, one after the other. */
@@ -54,4 +55,17 @@ export function transformNormals(
     target[at + k + 1] = y / length;
     target[at + k + 2] = z / length;
   }
+}
+
+/**
+ * Turn every triangle over, in place. The second and third corners swap and
+ * the first stays, as in the engine (`rust/geometry/src/math/winding.rs`).
+ */
+export function reverseTriangles(indices: Uint32Array): Uint32Array {
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const second = indices[i + 1];
+    indices[i + 1] = indices[i + 2];
+    indices[i + 2] = second;
+  }
+  return indices;
 }

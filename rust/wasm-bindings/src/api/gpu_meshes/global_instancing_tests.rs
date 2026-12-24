@@ -21,10 +21,13 @@ fn occurrence(key: u64, entity_id: u32, x: f64, item_id: Option<u32>) -> KeyedOc
     KeyedOccurrence { key, entity_id, color: [0.5, 0.5, 0.5, 1.0], world, item_id, finish: None, style: 0 }
 }
 
-/// The key trailer as written: `"IFNL"`, the template count, (hi, lo) per template.
+/// The key trailer as written: `"IFNL"`, the template count, (hi, lo) per
+/// template. The own-order mark follows it and ends the shard.
 fn trailer(bytes: &[u8]) -> Vec<u64> {
     let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     let n = words[2] as usize;
+    assert_eq!(words[words.len() - 2..], [ifc_lite_geometry::OWN_ORDER_MAGIC, ifc_lite_geometry::OWN_ORDER_VERSION]);
+    let words = &words[..words.len() - 2];
     let at = words.len() - 2 * n - 2;
     assert_eq!(words[at], KEY_TRAILER_MAGIC);
     assert_eq!(words[at + 1] as usize, n);
@@ -91,4 +94,76 @@ fn a_keyed_batch_defines_each_key_once_and_returns_unplaceable_meshes() {
     assert_eq!(decoded.templates.len(), 1);
     assert_eq!(decoded.instances.len(), 2);
     assert_eq!(trailer(&bytes), vec![5]);
+}
+
+/// Mirrored and plain copies of one shape, as the engine finishes them, read
+/// back from the shard by the rule of its own-order mark: every copy has the
+/// triangles the engine gave it, with normals and without.
+#[test]
+fn a_keyed_shard_gives_every_copy_its_own_triangles_back() {
+    // diag(sx, 0.2, 1) over a slanted triangle.
+    let place = |sx: f64| [sx, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    for normals in [[0.0f32, 0.6, 0.8].repeat(3), vec![0.0; 9]] {
+        let mut source = Mesh::new();
+        source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.8, -0.6];
+        source.normals = normals;
+        source.indices = vec![0, 1, 2];
+        let finished: Vec<MeshData> = [-3.0, 3.0, 1.0, -1.0].into_iter().zip(1..).map(|(sx, id)| {
+            let (positions, normals, indices) = ifc_lite_geometry::bake_source_at_world(&source, &place(sx), [0.0; 3]);
+            let mut m = MeshData::new(id, "IfcRoof".into(), positions, normals, indices, [1.0; 4]);
+            m.instance = Some(ifc_lite_geometry::InstanceMeta { transform: place(sx), local_transform: None, canonical_transform: None, rep_identity: 77, instanceable: true });
+            m
+        }).collect();
+        assert_ne!(finished[0].indices, finished[1].indices, "the engine reverses the mirrored copy");
+        let mut batch = KeyedBatch::default();
+        for m in &finished {
+            assert!(batch.push(kp::template_key(5, 77, 0, m), m.clone(), None, 0, [0.0; 3]).is_none());
+        }
+        assert_eq!(batch.templates.len(), 1, "mirrored and plain copies are one shape");
+        let decoded = ifc_lite_geometry::decode_instanced(&encode_keyed_batch(batch, [0.0; 3])).expect("decodes");
+        assert_eq!(decoded.instances.len(), finished.len());
+        for inst in &decoded.instances {
+            let mut indices = decoded.templates[inst.template_index as usize].indices.clone();
+            assert_eq!(indices, source.indices, "every template is in the order of the shape");
+            let transform = ifc_lite_geometry::Matrix4::from_row_slice(&inst.transform.map(f64::from));
+            ifc_lite_geometry::rewind_if_mirrored(&mut indices, &transform);
+            assert_eq!(indices, finished[inst.entity_id as usize - 1].indices, "#{}", inst.entity_id);
+        }
+    }
+}
+
+/// What the key and the positions do not settle goes flat: a copy on the same
+/// key (a hash) with its triangles the other way round, and a placement that
+/// mirrors in `f64` but is flat once stored as `f32`, whether it would define
+/// the template or join it.
+#[test]
+fn a_copy_whose_triangles_the_shard_would_not_give_back_goes_flat() {
+    let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut mirror = identity;
+    mirror[0] = -1.0;
+    let mut sheared = identity;
+    (sheared[1], sheared[4], sheared[5]) = (1.0, 1.0, 1.0 - 2f64.powi(-26));
+    let mut source = Mesh::new();
+    source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    source.normals = vec![0.0; 9];
+    source.indices = vec![0, 1, 2];
+    let finished = |world: [f64; 16]| {
+        let (positions, normals, indices) = ifc_lite_geometry::bake_source_at_world(&source, &world, [0.0; 3]);
+        let mut m = MeshData::new(1, "IfcRoof".into(), positions, normals, indices, [1.0; 4]);
+        m.instance = Some(ifc_lite_geometry::InstanceMeta { transform: world, local_transform: None, canonical_transform: None, rep_identity: 7, instanceable: true });
+        m
+    };
+    assert_eq!(finished(sheared).indices, vec![0, 2, 1], "the engine reverses the sheared copy");
+    let mut batch = KeyedBatch::default();
+    let mut push = |m: MeshData| batch.push(9, m, None, 0, [0.0; 3]).is_none();
+    assert!(!push(finished(sheared)), "defining the template");
+    assert!(push(finished(identity)));
+    assert!(!push(finished(sheared)), "joining it");
+    assert!(push(finished(mirror)));
+    for world in [identity, mirror] {
+        let mut other = finished(world);
+        other.indices.swap(1, 2);
+        assert!(!push(other), "same key, same positions, the other order");
+    }
+    assert_eq!((batch.templates.len(), batch.occurrences.len()), (1, 2));
 }

@@ -282,6 +282,20 @@ pub fn encode_refs_with_styles(
     buf
 }
 
+/// `"IFNO"` little-endian: the own-order trailer magic.
+pub const OWN_ORDER_MAGIC: u32 = 0x4946_4E4F;
+/// The rule the own-order trailer states (`instancing/mod.rs`).
+pub const OWN_ORDER_VERSION: u32 = 1;
+
+/// Mark a finished shard: its templates list their triangles in their own
+/// order, so a mirroring occurrence transform reverses them. Append it LAST,
+/// after the key trailer where there is one. The caller vouches for the
+/// templates; see the wire format in `instancing/mod.rs`.
+pub fn append_own_order_mark(shard: &mut Vec<u8>) {
+    shard.extend_from_slice(&OWN_ORDER_MAGIC.to_le_bytes());
+    shard.extend_from_slice(&OWN_ORDER_VERSION.to_le_bytes());
+}
+
 /// `encode_refs` over geometry `Mesh` values, with id/colour accessor closures
 /// (thin wrapper, no geometry clone).
 ///

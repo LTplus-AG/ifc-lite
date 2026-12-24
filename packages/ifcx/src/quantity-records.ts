@@ -23,3 +23,10 @@ const QUANTITY_TYPES = new Map(Object.entries(QUANTITY_TYPE_NAMES).map(([type, n
 /** The type of a quantity record; `undefined` for every other value. */
 export const quantityTypeOf = (value: unknown): QuantityType | undefined =>
   isTypedPropertyValue(value) && typeof value.value === 'number' ? QUANTITY_TYPES.get(value.type) : undefined;
+
+const QUANTITY_NAME = /(?:Volume|Area|Length|Weight|Mass|Count|Perimeter)$|^(?:Width|Height|Depth|Thickness)$/;
+
+/** Whether a flat key with this last segment holds a quantity: a common quantity name, or a compound one such as `GrossArea`. */
+export function isQuantityProperty(propName: string): boolean {
+  return QUANTITY_NAME.test(propName);
+}

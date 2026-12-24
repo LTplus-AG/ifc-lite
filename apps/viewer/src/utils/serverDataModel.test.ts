@@ -169,6 +169,8 @@ describe('convertServerDataModel', () => {
           { property_name: 'IsExternal', property_value: 'true', property_type: 'boolean', data_type: 'IFCBOOLEAN' },
           { property_name: 'U', property_value: '0.24', property_type: 'real', data_type: 'IFCTHERMALTRANSMITTANCEMEASURE' },
           { property_name: 'Manufacturer', property_value: 'ACME', property_type: 'string', data_type: 'IFCLABEL' },
+          { property_name: 'Tag', property_value: '1234567890123456789', property_type: 'integer', data_type: 'IFCINTEGER' },
+          { property_name: 'Count', property_value: '4294967297', property_type: 'integer', data_type: 'IFCINTEGER' },
           { property_name: 'Deflection', property_value: 'Table (1 rows)', property_type: 'string', data_type_mixed: true, values: ['1', '10'] },
         ] }],
       ]),
@@ -199,6 +201,9 @@ describe('convertServerDataModel', () => {
     assert.equal(byName('U').value, 0.24);
     assert.equal(byName('U').dataType, 'IFCTHERMALTRANSMITTANCEMEASURE');
     assert.equal(byName('Manufacturer').value, 'ACME');
+    // #14585: a double cannot hold it, so it stays text, as the STEP parser's digits do.
+    assert.equal(byName('Tag').value, '1234567890123456789');
+    assert.equal(byName('Count').value, 4294967297);
     // #5224: a table's explicit "no single dataType" survives; others don't gain it.
     assert.equal(byName('Deflection').dataTypeMixed, true);
     assert.equal(byName('Deflection').dataType, undefined);
@@ -337,9 +342,11 @@ describe('convertServerDataModel', () => {
           { property_name: 'FireRating', property_value: '60', property_type: 'integer', data_type: 'IFCINTEGER' },
           { property_name: 'Reference', property_value: 'W-01', property_type: 'string', data_type: 'IFCLABEL' },
           { property_name: 'IsExternal', property_value: 'true', property_type: 'boolean', data_type: 'IFCBOOLEAN' },
+          { property_name: 'Serial', property_value: '9007199254740993', property_type: 'integer', data_type: 'IFCINTEGER' },
         ] }],
         [31, { pset_id: 31, pset_name: 'Pset_WallCommon', properties: [
           { property_name: 'FireRating', property_value: '90', property_type: 'integer', data_type: 'IFCINTEGER' },
+          { property_name: 'Serial', property_value: '9007199254740993', property_type: 'string', data_type: 'IFCLABEL' },
         ] }],
       ]),
       quantitySets: new Map(),
@@ -387,6 +394,12 @@ describe('convertServerDataModel', () => {
       store.properties.findByProperty('IsExternal', '=', true, 'Pset_WallCommon'),
       [10],
     );
+    // An integer beyond 2^53 compares by its digits, and a label with those digits is text (#14585).
+    const serial = (op: string, value: unknown) =>
+      store.properties.findByProperty('Serial', op, value as never, 'Pset_WallCommon').sort();
+    assert.deepEqual(serial('=', 9007199254740992), []);
+    assert.deepEqual(serial('>', 9007199254740992), [10]);
+    assert.deepEqual(serial('=', '9007199254740993'), [10, 11]);
   });
 
   it('whereProperty filters a server-converted store through the on-demand path (#577)', () => {

@@ -4,11 +4,12 @@
 //! The FirstOperand spine is walked iteratively, so chain LENGTH never counts
 //! against `MAX_BOOLEAN_DEPTH`; the cap only guards genuine operand nesting.
 //! Revit exports building-element-part chains 42 DIFFERENCE nodes deep.
+use super::lost::Loss;
 use super::state::{Batch, CutPlane};
 use super::{BooleanMachine, Frame, Walk};
 use crate::processors::boolean::{boolean_operator, BoundedPrismPlan, GroupExecution, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
-use crate::{BoolFailureReason, BoolOp, Error, Result};
+use crate::{BoolFailureReason, BoolOp, Error, Mesh, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 impl BooleanMachine {
@@ -39,7 +40,7 @@ impl BooleanMachine {
         if self.retained.is_none() && boolean_operator(&walk.current) == Ok(BoolOp::Difference) {
             if walk.skip_batch_steps > 0 {
                 walk.skip_batch_steps -= 1;
-                return self.next_first(walk, decoder);
+                return self.next_first(walk, recorder, decoder);
             }
             // The batched attempt meshes the base provisionally and can be
             // retried at every spine level it defers on. Those are real node
@@ -55,20 +56,35 @@ impl BooleanMachine {
                 return Ok(());
             }
         }
-        self.next_first(walk, decoder)
+        self.next_first(walk, recorder, decoder)
     }
 
-    pub(super) fn next_first(&mut self, mut walk: Walk, decoder: &mut EntityDecoder) -> Result<()> {
+    /// Step down to the node's FirstOperand. One that does not resolve inside
+    /// a cutter is a lost operand (#14734); as the item's own it is an error.
+    pub(super) fn next_first(&mut self, mut walk: Walk, recorder: &BooleanClippingProcessor,
+        decoder: &mut EntityDecoder) -> Result<()> {
         let first = if self.retained.is_some() {
             self.retained_first_operand(&walk.current, decoder)?
         } else {
-            let attr = walk
-                .current
-                .get(slot::IfcBooleanResult::FIRST_OPERAND.index())
-                .ok_or_else(|| Error::geometry("BooleanResult missing FirstOperand".to_string()))?;
-            decoder
-                .resolve_ref(attr)?
-                .ok_or_else(|| Error::geometry("Failed to resolve FirstOperand".to_string()))?
+            let attr = walk.current.get(slot::IfcBooleanResult::FIRST_OPERAND.index());
+            let first = match attr {
+                Some(attr) => decoder.resolve_ref(attr).map_err(Error::from),
+                None => Err(Error::geometry("BooleanResult missing FirstOperand".to_string())),
+            };
+            match first.and_then(|first| first.ok_or_else(|| Error::geometry("Failed to resolve FirstOperand".to_string()))) {
+                Ok(first) => first,
+                Err(error @ Error::ProgramStopped(_)) => return Err(error),
+                Err(error) => match self.lose(Some(BoolOp::Unknown), false, recorder) {
+                    Loss::Item => return Err(error),
+                    Loss::Outer => return Ok(()),
+                    Loss::Operand | Loss::Result => {
+                        recorder.record_failure(BoolOp::Unknown, BoolFailureReason::EmptyOperand);
+                        walk.spine.push(walk.current.clone());
+                        self.frames.push(Frame::Steps(walk.steps((Mesh::new(), true), false)));
+                        return Ok(());
+                    }
+                },
+            }
         };
         if self.retained.is_some() { crate::resource::reserve_headers(&mut walk.spine, 1)?.retain(); }
         walk.spine.push(walk.current);

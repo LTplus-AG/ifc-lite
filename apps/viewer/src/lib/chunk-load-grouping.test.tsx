@@ -15,7 +15,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, Suspense } from 'react';
+import { act, Suspense, type ReactNode } from 'react';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -201,7 +201,7 @@ describe('caught chunk load failures report once and use outdated-file recovery 
     assert.equal(scrubbed?.properties.app_build_sha, props.app_build_sha);
   });
 
-  it('lazyToolComponent handles Safari, Chrome and Firefox load failures without crashing the app and reports once', async (t) => {
+  it('lazyToolComponent handles Safari, Chrome and Firefox load failures without looping, reports once, and recovers on explicit retry', async (t) => {
     site = () => new Response(page('/assets/dpl_new/main-bbbb.js'));
     useViewerStore.setState(fixtureModels(fixtureModel('m')));
 
@@ -217,38 +217,57 @@ describe('caught chunk load failures report once and use outdated-file recovery 
         captured.push({ error, props });
         return undefined;
       });
-      const err = new TypeError(wording);
-      let attempts = 0;
-      const tool = (lazyToolComponent as (load: () => Promise<() => null>, chunk?: string) => {
-        Component: () => null;
-        ready: () => Promise<void>;
-      })(() => {
-        attempts += 1;
-        return Promise.reject(err);
-      }, 'SectionToolbar');
+      try {
+        const err = new TypeError(wording);
+        let attempts = 0;
+        let allowRetry = false;
+        const tool = (lazyToolComponent as (load: () => Promise<() => ReactNode>, chunk?: string) => {
+          Component: () => ReactNode;
+          ready: () => Promise<void>;
+        })(() => {
+          attempts += 1;
+          if (attempts === 1) return Promise.reject(err);
+          if (allowRetry) return Promise.resolve(() => <div data-testid="tool-recovered">recovered</div>);
+          // Return a successful sentinel on any unexpected second attempt so an unfixed loop fails assertions immediately instead of hanging.
+          return Promise.resolve(() => <div data-testid="unexpected-retry" />);
+        }, 'SectionToolbar');
 
-      const ui = render(
-        <>
-          <StaleDeploymentNotice />
-          <div data-testid="alive">viewer-alive</div>
+        const ui = render(
+          <>
+            <StaleDeploymentNotice />
+            <div data-testid="alive">viewer-alive</div>
+            <Suspense fallback={null}>
+              <tool.Component />
+            </Suspense>
+          </>,
+        );
+        await settle();
+
+        assert.equal(ui.querySelector('[data-testid="alive"]')?.textContent, 'viewer-alive', `${engine}: viewer stays mounted`);
+        assert.equal(ui.querySelector('[data-testid="unexpected-retry"]'), null, `${engine}: must not loop while mounted`);
+        assert.equal(attempts, 1, `${engine}: no retry loop while mounted`);
+        assert.equal(reload.mock.callCount(), 0, `${engine}: no auto-reload over open model`);
+        assert.ok(ui.querySelector('[role="alert"]')?.textContent?.includes(resolve('viewerShell.staleDeployment.notice')), `${engine}: notice shown`);
+        assert.equal(captured.length, 1, `${engine}: reported once`);
+        assert.equal(captured[0].props?.lazy_chunk, 'SectionToolbar', `${engine}: names failed chunk`);
+        assert.equal(errorCaptureProps(err).error_kind, 'chunk_load_failed', `${engine}: classified`);
+
+        // Unmounting clears the failed state so an explicit re-open retries and recovers.
+        cleanup();
+        allowRetry = true;
+        const retried = render(
           <Suspense fallback={null}>
             <tool.Component />
-          </Suspense>
-        </>,
-      );
-      await settle();
-
-      assert.equal(ui.querySelector('[data-testid="alive"]')?.textContent, 'viewer-alive', `${engine}: viewer stays mounted`);
-      assert.equal(attempts, 1, `${engine}: no retry loop while mounted`);
-      assert.equal(reload.mock.callCount(), 0, `${engine}: no auto-reload over open model`);
-      assert.ok(ui.querySelector('[role="alert"]')?.textContent?.includes(resolve('viewerShell.staleDeployment.notice')), `${engine}: notice shown`);
-      assert.equal(captured.length, 1, `${engine}: reported once`);
-      assert.equal(captured[0].props?.lazy_chunk, 'SectionToolbar', `${engine}: names failed chunk`);
-      assert.equal(errorCaptureProps(err).error_kind, 'chunk_load_failed', `${engine}: classified`);
-
-      spy.mock.restore();
-      cleanup();
-      __resetStaleDeploymentForTests();
+          </Suspense>,
+        );
+        await settle();
+        assert.equal(attempts, 2, `${engine}: explicit re-open retries once`);
+        assert.equal(retried.querySelector('[data-testid="tool-recovered"]')?.textContent, 'recovered', `${engine}: recovered component renders`);
+      } finally {
+        spy.mock.restore();
+        cleanup();
+        __resetStaleDeploymentForTests();
+      }
     }
   });
 });

@@ -159,6 +159,29 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         }
     }
 
+    /// Attached set ids of `entity` (relationships and type `HasPropertySets`) in source order.
+    pub(crate) fn attached_set_ids(&self, entity: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        for &rel in self.rels_of.get(&entity).into_iter().flatten() {
+            if let Some((_, a)) = self.src.entity(rel) {
+                for id in refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())) {
+                    if !out.contains(&id) { out.push(id); }
+                }
+            }
+        }
+        if let Some((_, ea)) = self.src.entity(entity).filter(|(ety, _)| super::collect::is_type_class(ety)) {
+            for id in refs(ea.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())) {
+                if !out.contains(&id) { out.push(id); }
+            }
+        }
+        out
+    }
+
+    /// Raw source entity lookup for set-rename warning checks.
+    pub(crate) fn raw_entity(&self, id: u32) -> Option<(String, Vec<JsVal>)> {
+        self.src.entity(id)
+    }
+
     /// The viewer's property base for `id`, as the view `o` reads it now.
     pub(crate) fn psets(&mut self, o: &Overlay, id: u32) -> Vec<PSet> {
         self.current(o, id).psets.clone()

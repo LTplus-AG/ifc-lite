@@ -28,7 +28,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
+import { SetRenameConflictError, type EffectiveChange, type MutablePropertyView } from '@ifc-lite/mutations';
 import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
@@ -36,7 +36,8 @@ import { getSubsetEntityIds } from './subset-roots.js';
 import { buildRelDefinesByPropertiesIndex } from './step-property-set-index.js';
 import { collectPropertyAndQuantitySetMutations } from './step-property-set-collection.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
-import { type PropertySetContext } from './step-property-set-readers.js';
+import { getCurrentQuantitySetName, getElementQuantityName, getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
+import { isTypeClass } from './type-owned-psets.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
@@ -107,6 +108,9 @@ export function collectModifications(
   if (ctx.mutationView && applyMutations) {
     const mutationView = ctx.mutationView;
     const mutations = mutationView.getMutations();
+    for (const warning of mutationView.getRenameWarnings?.() ?? []) {
+      if (!pass.warnings.includes(warning)) pass.warnings.push(warning);
+    }
 
     // Attribute values come from the *overlay*, never from the mutation
     // history. The history is append-only and undo writes its reverse edit
@@ -158,8 +162,12 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const setCtx = ctx.propertySetContext();
+    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(setCtx, pass.effective);
     definedRelations = relations;
+    if (options.includeQuantities !== false && entityQuantMutations.size > 0 && mutationView.hasQuantityBase?.() === false) {
+      checkUnbackedQuantityRenames(pass, setCtx, mutationView, mutations, entityQuantMutations, relDefinesByEntity);
+    }
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
@@ -286,6 +294,50 @@ function collectEffectiveSetChanges(
       }
     }
   }
+}
+
+/** Guard standalone views without a quantityExtractor from silently orphaning prior quantity edits on set rename (#15089). */
+function checkUnbackedQuantityRenames(
+  pass: ExportPass, ctx: PropertySetContext, view: MutablePropertyView,
+  mutations: ReturnType<MutablePropertyView['getMutations']>,
+  entityQuantMutations: Map<number, Set<string>>,
+  relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>,
+): void {
+  const conflicts: Array<{ kind: 'quantity'; recordId: number; entityId: number; before: string; after: string; members: readonly string[]; reason: 'pending-on-source' | 'pending-on-target' | 'deleted-source' | 'deleted-target' }> = [];
+  const isQuantMut = (t: string) => t === 'CREATE_QUANTITY' || t === 'UPDATE_QUANTITY' || t === 'DELETE_QUANTITY' || t === 'DELETE_QUANTITY_SET';
+  for (const [entityId, names] of entityQuantMutations) {
+    if (pass.effective.isDeleted(entityId)) continue;
+    const setIds = (relDefinesByEntity.get(entityId) ?? []).map(r => r.psetId);
+    if (isTypeClass(pass.effective.typeOf(entityId))) setIds.push(...getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
+    for (const recordId of setIds) {
+      if (pass.effective.typeOf(recordId) !== 'IFCELEMENTQUANTITY') continue;
+      let renameIdx = -1;
+      for (let i = mutations.length - 1; i >= 0; i--) {
+        const m = mutations[i]!;
+        if (!m.undone && m.entityId === recordId && ((m.type === 'UPDATE_ATTRIBUTE' && m.attributeName === 'Name') || (m.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && m.attributeName === '@2'))) { renameIdx = i; break; }
+      }
+      if (renameIdx < 0) continue;
+      const before = getElementQuantityName(ctx, recordId) ?? '', after = getCurrentQuantitySetName(ctx, recordId) ?? '';
+      if (!before || after === before) continue;
+      const priorSetMut = (s: string) => mutations.some((m, i) => i < renameIdx && !m.undone && m.entityId === entityId && m.psetName === s && isQuantMut(m.type));
+      const priorMembers = (s: string): string[] => {
+        const live = new Set((view.getQuantitiesForEntity(entityId, () => [], true).find(q => q.name === s)?.quantities ?? []).map(q => q.name));
+        const found = new Set<string>();
+        for (let i = 0; i < renameIdx; i++) {
+          const m = mutations[i]!;
+          if (!m.undone && m.entityId === entityId && m.psetName === s && m.propName && isQuantMut(m.type) && (live.has(m.propName) || view.getQuantityMutation?.(entityId, s, m.propName))) found.add(m.propName);
+        }
+        return [...found].sort();
+      };
+      const check = (setName: string, delReason: 'deleted-source' | 'deleted-target', editReason: 'pending-on-source' | 'pending-on-target'): void => {
+        if (view.isQuantitySetDeleted?.(entityId, setName) && priorSetMut(setName)) conflicts.push({ kind: 'quantity', recordId, entityId, before, after, members: [], reason: delReason });
+        else if (names.has(setName)) { const members = priorMembers(setName); if (members.length > 0) conflicts.push({ kind: 'quantity', recordId, entityId, before, after, members, reason: editReason }); }
+      };
+      check(before, 'deleted-source', 'pending-on-source');
+      if (after !== '') check(after, 'deleted-target', 'pending-on-target');
+    }
+  }
+  if (conflicts.length > 0) throw new SetRenameConflictError(conflicts);
 }
 
 /**

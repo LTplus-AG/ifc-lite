@@ -19,7 +19,7 @@ import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
 import { quantityKey, attributeKey, generateMutationId } from './types.js';
-import { changesForEntity } from './effective-entity-changes.js';
+import { changesForEntity, editedIds } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
@@ -321,6 +321,7 @@ export class MutablePropertyView extends MutableOverlayState {
     for (const change of this.getEffectiveChanges()) ids.add(change.entityId);
     return ids.size;
   }
+  getEditedEntityIds(): Set<number> { return editedIds(this.overlayState()); }
   getEffectiveChanges(entityId?: number): EffectiveChange[] {
     const state = this.overlayState();
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {

@@ -8,6 +8,7 @@
  */
 
 import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
 
@@ -33,7 +34,9 @@ export interface Ifc5LeftOutElement extends Ifc5ElementRef {
 type ElementKind = 'element' | 'opening' | 'type' | 'unknown' | 'other';
 
 /** Tells what each row is: a product, group or project (`element`), an opening, a type, a class in no schema (`unknown`), or none of these. */
-export function ifc5ElementKinds(dataStore: IfcDataStore, effective: EffectiveEntityIndex): (row: Ifc5EntityRow) => ElementKind {
+export function ifc5ElementKinds(
+  dataStore: IfcDataStore, effective: EffectiveEntityIndex, view: MutablePropertyView | null,
+): (row: Ifc5EntityRow) => ElementKind {
   const byClass = new Map<string, ElementKind>();
   const ofClass = (type: string): ElementKind => {
     const known = byClass.get(type);
@@ -48,7 +51,8 @@ export function ifc5ElementKinds(dataStore: IfcDataStore, effective: EffectiveEn
     return kind;
   };
   return (row) => {
-    if (dataStore.derivedEntities?.retyped.has(row.expressId)) return 'type'; // the file calls the type of its windows IfcWindow
+    // The file calls the type of its windows IfcWindow. A class the session gave it counts as it is.
+    if (dataStore.derivedEntities?.retyped.has(row.expressId) && !view?.getEntityTypeMutation?.(row.expressId)) return 'type';
     return ofClass(row.type === 'IFCUNCLASSIFIED' ? effective.typeOf(row.expressId) ?? row.type : row.type);
   };
 }

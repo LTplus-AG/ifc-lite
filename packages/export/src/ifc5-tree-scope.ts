@@ -9,7 +9,7 @@ import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { addEdge, newEdges, refs, type RelationEdges } from './ifc5-tree-edges.js';
-const TREE_RELATIONS: ReadonlySet<RelationshipType> = new Set([RelationshipType.Aggregates, RelationshipType.Nests, RelationshipType.ContainsElements]);
+export const TREE_RELATIONS: ReadonlySet<RelationshipType> = new Set([RelationshipType.Aggregates, RelationshipType.Nests, RelationshipType.ContainsElements]);
 const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
 const log = createLogger('Ifc5TreeScope');
 interface SpatialTreeNode { expressId: number; name?: string; children: SpatialTreeNode[] }
@@ -22,12 +22,16 @@ interface EffectiveTreeGraph {
   containmentModified: boolean;
   /** The edges are those of an IFCX file, which states every parent. */
   statedByIfcx?: boolean;
+  /** Of an IFCX file: the elements the session placed with a relation of its own. */
+  placed?: ReadonlySet<number>;
 }
 /** All tree answers used by one IFC5 export. */
 export interface Ifc5TreeScope {
   treeIds: Set<number>;
   parentOf: Map<number, number>;
   spatialNodeNames: Map<number, string>;
+  /** Of an IFCX file: the elements the session placed with a relation of its own. They left every parent the file states. */
+  placed: ReadonlySet<number>;
 }
 
 /** Whether `id` is an entity, also one the session deleted. A tabular store (IFCX) lists its own in the entity table only. */
@@ -175,6 +179,7 @@ function addIfcxEdges(
 ): void {
   const created = new Map((view?.readNewEntities?.() ?? view?.getNewEntities?.() ?? []).map((entity) => [entity.expressId, entity]));
   const placed = addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
+  graph.placed = placed;
   const edges = flattenRelationshipEdges(dataStore.relationships.forward)
     .filter((edge) => TREE_RELATIONS.has(edge.type) && !placed.has(edge.targetId))
     .sort((left, right) => left.relationshipId - right.relationshipId); // the order of the file
@@ -380,5 +385,5 @@ export function buildIfc5TreeScope(
   if (!hasProject) for (const childId of graph.containment.parentsByChild.keys()) treeIds.add(childId);
   closeTree(treeIds, graph);
   addParents(graph, treeIds, parentOf);
-  return { treeIds, parentOf, spatialNodeNames };
+  return { treeIds, parentOf, spatialNodeNames, placed: graph.placed ?? new Set() };
 }

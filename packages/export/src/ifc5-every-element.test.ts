@@ -244,6 +244,20 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     });
   });
 
+  it('IFCX: a wall that bounds a space keeps its place in the storey, and the space its wall', async () => {
+    const store = await ifcx([node('Project', 'IfcProject', 'storey'), node('storey', 'IfcBuildingStorey', 'space', 'wall'), node('space', 'IfcSpace', 'boundary', 'inside'),
+      node('wall', 'IfcWall'), node('inside', 'IfcFurniture'),
+      { path: 'boundary', attributes: { 'bsi::ifc::spaceBoundary': { relatedelement: { ref: 'wall' }, relatingspace: { ref: 'space' } } } }]);
+    const { content } = new Ifc5Exporter(store).export();
+    const again = await readIfcx(content);
+    expect(parentsOf(again)).toEqual({ Project: null, storey: 'Project', space: 'storey', wall: 'storey', inside: 'space' });
+    const ofSpace = (from: IfcDataStore): string[] => from.spatialHierarchy!.bySpace.get(idOf(from, 'space'))!.map((id) => from.entities.getName(id)).sort();
+    expect(ofSpace(store)).toEqual(['inside', 'wall']);
+    expect(ofSpace(again)).toEqual(['inside', 'wall']);
+    expect(content.match(/bsi::ifc::spaceBoundary/g)).toHaveLength(1); // what is in the space is no boundary of it
+    expect(new Ifc5Exporter(again).export().content.match(/bsi::ifc::spaceBoundary/g)).toHaveLength(1);
+  });
+
   it('param-slice.ifcx: both elements are written, and their parametric data is reported', async () => {
     const store = await readIfcx(readFileSync(new URL('../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8'));
     const { content, stats } = new Ifc5Exporter(store).export();

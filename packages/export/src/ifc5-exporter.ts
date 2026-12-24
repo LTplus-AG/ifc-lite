@@ -30,7 +30,8 @@ import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
-import { changedPlaces, sourceGlobalIds } from './ifc5-changes-only.js';
+import { changedPlaces, globalIdsLeftOut, rowsOfSource, sourceGlobalIds } from './ifc5-changes-only.js';
+import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -79,6 +80,7 @@ export class Ifc5Exporter {
    * Export to IFCX JSON format
    */
   export(options: Ifc5ExportOptions = {}): Ifc5ExportResult {
+    if (options.changesOnly && options.preserveStep) throw new Error('preserveStep cannot be combined with changesOnly: it writes the whole source.');
     const restored = tryRestoreIfcxFromStep(this.dataStore, this.mutationView, options); if (restored) return restored;
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
 
@@ -113,14 +115,15 @@ export class Ifc5Exporter {
     // behind is.
     const isFiltered = (id: number): boolean => effective.isDeleted(id) || (visibleIds !== null && !visibleIds.has(id));
     // An element is written wherever it hangs, also without any parent; what is not written is reported (#14869).
-    const kindOf = ifc5ElementKinds(this.dataStore, effective);
+    const kindOf = ifc5ElementKinds(this.dataStore, effective, options.applyMutations !== false ? this.mutationView : null);
     const elementIds = ifc5ElementIds(rows, kindOf, treeScope.treeIds);
     const leftOutElements: Ifc5LeftOutElement[] = [];
+    const typeReason = this.typeReasons(options);
     for (const row of rows) {
       const id = row.expressId;
       if (treeIds === null || elementIds.has(id) || isFiltered(id)) continue;
       const kind = kindOf(row);
-      const reason = kind === 'type' ? this.typeReason(id, options) : kind === 'opening' ? kind : null;
+      const reason = kind === 'type' ? typeReason(id) : kind === 'opening' ? kind : null;
       if (reason) leftOutElements.push({ entityId: id, type: row.type, name: row.name, reason });
     }
     const isOmitted = (id: number): boolean => isFiltered(id) || (treeIds !== null && !elementIds.has(id));
@@ -128,7 +131,7 @@ export class Ifc5Exporter {
     const isOutside = (id: number): boolean => effective.isDeleted(id) || (treeIds !== null && !elementIds.has(id));
 
     // Build UUID paths and child-name maps from spatial hierarchy
-    const maps = buildIfc5EntityMaps(rows, options.changesOnly ? isOutside : isOmitted, treeScope, options.stripPathPrefix,
+    const maps = buildIfc5EntityMaps(options.changesOnly ? rowsOfSource(rows, this.dataStore) : rows, options.changesOnly ? isOutside : isOmitted, treeScope, options.stripPathPrefix,
       (row) => elementIds.has(row.expressId), sourceGlobalIds(this.dataStore));
     this.entityUuids = maps.entityUuids;
 
@@ -247,6 +250,8 @@ export class Ifc5Exporter {
       emittedRows.push(row);
     }
 
+    if (!options.changesOnly) nodes.push(...writeSpaceBoundaries(this.dataStore, maps, emittedNodes));
+
     // Add a document root node that contains the project (IFCX convention).
     const rootChildren: Record<string, string> = Object.create(null);
     if (projectExpressId !== null && !options.changesOnly) {
@@ -283,7 +288,7 @@ export class Ifc5Exporter {
     }
 
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
-      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix)) nodes.push(place);
+      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null)) nodes.push(place);
     }
     nodes.push(...appearance.images);
     const stepSchemas = options.preserveStep
@@ -322,15 +327,20 @@ export class Ifc5Exporter {
         propertyCollisions: sinks.propertyCollisions,
         leftOutElements,
         parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
+        globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
       },
     };
   }
 
   /** Why a type object is named in the result: the session changed it, or it was asked for. */
-  private typeReason(id: number, options: Ifc5ExportOptions): 'changed-type' | 'type' | null {
+  private typeReasons(options: Ifc5ExportOptions): (id: number) => 'changed-type' | 'type' | null {
     const view = options.applyMutations !== false ? this.mutationView : null;
-    if (view?.hasNewEntity?.(id) || view?.getEffectiveChanges?.(id).length) return 'changed-type';
-    return options.isolatedEntityIds?.has(id) ? 'type' : null;
+    let named: Set<number> | undefined; // collected once: asking for one entity goes through all deleted sets
+    return (id) => {
+      named ??= view?.getEditedEntityIds?.() ?? new Set();
+      if (view?.hasNewEntity?.(id) || (named.has(id) && view?.getEffectiveChanges?.(id).length)) return 'changed-type';
+      return options.isolatedEntityIds?.has(id) ? 'type' : null;
+    };
   }
 
   // --------------------------------------------------------------------------

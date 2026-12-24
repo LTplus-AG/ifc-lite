@@ -2,15 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber, localeCount } from '@/i18n/intlFormat';
-import type { Cleared, StoredSpace } from '@/lib/storage/in-use-lock';
+import type { Cleared } from '@/lib/storage/in-use-lock';
 import { SettingsGroup } from './SettingsGroup';
-
-const loadStoredModels = () => import('@/lib/storage/stored-models');
+import { createStoredSpaceSource, loadStoredModels } from './stored-space-source';
 
 function formatSpace(locale: string, bytes: number): string {
   // What is not empty must not read as 0.
@@ -24,39 +23,10 @@ function formatSpace(locale: string, bytes: number): string {
 export function StoredModelsSection() {
   const { t, locale } = useTranslation();
   const { confirmDialog } = useDialogs();
-  const [space, setSpace] = useState<StoredSpace | 'unreadable' | null>(null);
+  const [{ measure, subscribe, current }] = useState(createStoredSpaceSource);
+  const space = useSyncExternalStore(subscribe, current);
   const [cleared, setCleared] = useState<Cleared | 'failed' | null>(null);
   const [busy, setBusy] = useState<'asking' | 'clearing' | null>(null);
-  const mounted = useRef(true);
-  const latest = useRef(0);
-
-  const measure = useCallback(async (): Promise<StoredSpace | null> => {
-    const run = ++latest.current;
-    const show = (now: StoredSpace | 'unreadable') => { if (mounted.current && run === latest.current) setSpace(now); };
-    try {
-      const now = await (await loadStoredModels()).measureStoredModels();
-      show(now);
-      return now;
-    } catch (error) {
-      console.warn('[StoredModels] space not measured:', error);
-      show('unreadable');
-      return null;
-    }
-  }, []);
-
-  useEffect(() => {
-    mounted.current = true;
-    void measure();
-    // Models may have been closed in another tab meanwhile.
-    const again = () => { if (!document.hidden) void measure(); };
-    window.addEventListener('focus', again);
-    document.addEventListener('visibilitychange', again);
-    return () => {
-      mounted.current = false;
-      window.removeEventListener('focus', again);
-      document.removeEventListener('visibilitychange', again);
-    };
-  }, [measure]);
 
   const clear = async () => {
     setBusy('asking');
@@ -69,15 +39,15 @@ export function StoredModelsSection() {
         title: t('settings.storedModels.clear'), description: t('settings.storedModels.confirm', { size: formatSpace(locale, now.free) }),
         confirmLabel: t('settings.storedModels.clear'), destructive: true,
       })) return;
-      if (mounted.current) setBusy('clearing');
+      setBusy('clearing');
       const result = await (await loadStoredModels()).clearStoredModels();
-      if (mounted.current) setCleared(result);
+      setCleared(result);
       await measure();
     } catch (error) {
       console.warn('[StoredModels] not cleared:', error);
-      if (mounted.current) setCleared('failed');
+      setCleared('failed');
     } finally {
-      if (mounted.current) setBusy(null);
+      setBusy(null);
     }
   };
 

@@ -15,7 +15,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, Suspense, type ReactNode } from 'react';
+import { act, Suspense, type ComponentType } from 'react';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -221,15 +221,14 @@ describe('caught chunk load failures report once and use outdated-file recovery 
         const err = new TypeError(wording);
         let attempts = 0;
         let allowRetry = false;
-        const tool = (lazyToolComponent as (load: () => Promise<() => ReactNode>, chunk?: string) => {
-          Component: () => ReactNode;
-          ready: () => Promise<void>;
-        })(() => {
+        const Recovered: ComponentType = () => <div data-testid="tool-recovered">recovered</div>;
+        const UnexpectedRetry: ComponentType = () => <div data-testid="unexpected-retry" />;
+        const tool = lazyToolComponent(() => {
           attempts += 1;
           if (attempts === 1) return Promise.reject(err);
-          if (allowRetry) return Promise.resolve(() => <div data-testid="tool-recovered">recovered</div>);
+          if (allowRetry) return Promise.resolve(Recovered);
           // Return a successful sentinel on any unexpected second attempt so an unfixed loop fails assertions immediately instead of hanging.
-          return Promise.resolve(() => <div data-testid="unexpected-retry" />);
+          return Promise.resolve(UnexpectedRetry);
         }, 'SectionToolbar');
 
         const ui = render(

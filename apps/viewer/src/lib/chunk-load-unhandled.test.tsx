@@ -160,7 +160,7 @@ describe('previously unhandled dynamic imports recover cleanly and report once (
         activeCommandId: null,
         phase: 'idle',
         snap: { profile: 'modeling' },
-        sidebarRestore: { rightPanelCollapsed: true, activeRightPanel: null, rightPanelTabs: [], activeRightTab: null },
+        sidebarRestore: null,
       },
     });
 

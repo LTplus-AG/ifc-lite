@@ -153,6 +153,20 @@ it('#14639 a speculative 3D view that fails is replaced, so the stored copy wait
   assert.equal(adopted.length, 1);
 });
 
+it('#14639 a stored copy that cannot be read does not hold up the load for a renderer that is still starting', async () => {
+  mock.method(console, 'warn', () => {});
+  for (const part of ['gpu.bin', 'meta.bin', 'source.bin']) {
+    await firstOpening();
+    disk.files.delete(part);
+    setGlobalRendererRef({ current: startingRenderer() });
+    const { outcome, touched } = openAgain(() => false);
+    const { result, ms } = await timed(outcome);
+    assert.equal(result, 'miss', `the file is read anew without ${part}`);
+    assert.ok(ms < 1_000, `it does not wait for the renderer without ${part} (${Math.round(ms)} ms)`);
+    assert.deepEqual(touched, []);
+  }
+});
+
 it('#14639 another file opened during the wait: the first one ends at once and shows nothing', async () => {
   await firstOpening();
   const renderer = getGlobalRenderer();

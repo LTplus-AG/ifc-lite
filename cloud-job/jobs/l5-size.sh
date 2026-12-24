@@ -1,6 +1,6 @@
-# l5-size.sh <main commit>: flow and mutations suites, then the viewer build and its startup size here and on main
-M=$1; OWN=$(git rev-parse HEAD); bad=0
-for p in flow mutations; do pnpm --filter "@ifc-lite/$p" test > "$TMPDIR/$p" 2>&1; r=$?; [ $r = 0 ] || bad=1
+# l5-size.sh <main commit> [package suite]...: the suites, then the viewer build and its startup size here and on main
+M=$1; shift; OWN=$(git rev-parse HEAD); bad=0
+for p in "$@"; do pnpm --filter "@ifc-lite/$p" test > "$TMPDIR/$p" 2>&1; r=$?; [ $r = 0 ] || bad=1
   echo "RC $r suite $p $(sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$TMPDIR/$p" | grep -aE '^ *Tests ' | tr -s ' ')"; [ $r = 0 ] || grep -aE -A8 'FAIL|AssertionError' "$TMPDIR/$p" | head -40 | sed 's/^/RC /'; done
 size() { pnpm --filter @ifc-lite/viewer run build > "$TMPDIR/build-$1" 2>&1; local r=$?; echo "RC $r viewer build $1"; [ $r = 0 ] || { bad=1; tail -12 "$TMPDIR/build-$1" | sed 's/^/RC /'; }
   grep -aiE 'refusals' "$TMPDIR/build-$1" | head -3 | sed 's/^/RC /'

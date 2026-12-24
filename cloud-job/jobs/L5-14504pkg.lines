@@ -5,3 +5,4 @@ pnpm --filter @ifc-lite/parser test
 pnpm docs:check-samples
 (cd apps/viewer && for f in src/components/viewer/HierarchyPanel.classifications.test.tsx src/components/viewer/hierarchy/classificationTreeBuilder.test.ts; do node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-reporter=tap $f || exit 1; done)
 (cd packages/parser && npx vitest run src/classification-usage-tree.test.ts)
+bash ~/runner/cloud-job/jobs/l5-size.sh 4ac5bb01bda6775d398ff47dfcc04359cc479e68 | sed 's/^RC /[# /'; exit ${PIPESTATUS[0]}

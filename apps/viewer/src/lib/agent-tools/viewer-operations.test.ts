@@ -166,6 +166,13 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
       const refused = await execute('exports.changedModels');
       assert.equal(refused.isError, true);
       assert.ok(refused.text.includes(REASON), refused.text);
+      // Another model that fails for a different reason must not hide the refused schedule.
+      const lost = new MutablePropertyView(null, 'lost');
+      lost.setAttribute(1, 'Name', 'Renamed');
+      useViewerStore.setState({ ...only, models: new Map([...models, ['lost', { ...model, id: 'lost', name: 'lost', ifcDataStore: null }]]), mutationViews: new Map([['lost', lost]]), mutationVersion: 1 });
+      const failed = await execute('exports.changedModels');
+      assert.equal(failed.isError, true);
+      assert.ok(failed.text.includes('lost: Model data is unavailable for export') && failed.text.includes(`${model.name}: ${REASON}`), failed.text);
       const view = new MutablePropertyView(null, 'A');
       view.setAttribute(1, 'Name', 'Renamed');
       useViewerStore.setState({ ...only, mutationViews: new Map([['A', view]]), mutationVersion: 1 });

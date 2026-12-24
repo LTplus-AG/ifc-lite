@@ -165,7 +165,7 @@ export function LocationMap({
   return (
     <div className="border-t border-border">
       {/* Header with search */}
-      <div className="flex items-center gap-2 px-3 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
         <MapIcon className="h-3 w-3 text-muted-foreground shrink-0" />
         <span className="text-xs font-semibold text-foreground flex-1">
           {t('properties.locationMap.heading')}

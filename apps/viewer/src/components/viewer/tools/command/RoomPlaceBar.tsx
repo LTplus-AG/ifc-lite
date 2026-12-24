@@ -12,12 +12,14 @@
  * commits through the running command, so it is one undo step.
  */
 
+import { useEffect } from 'react';
 import { ArrowUpFromLine, RefreshCw, Wand2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
 import type { CommandHudProps } from '@/lib/commands/modeling/types';
 import type { RoomBoundary } from '@/lib/rooms/storey-rooms';
+import { releaseStoredRoomMeshes } from '@/lib/rooms/stored-room-meshes';
 import type { SlabDrawMode } from '@/store/slices/authoringDefaultsSlice';
 import { initSlabGesture } from '@/lib/commands/modeling/commands/slab-place-geometry';
 import { launchModelCommand } from '@/lib/commands/modeling/keys-workspace';
@@ -47,6 +49,8 @@ const BOUNDARY_KEYS: Record<RoomBoundary, TranslationKey> = {
 
 export function RoomPlaceBar({ gesture, ctx }: CommandHudProps<RoomPlaceGesture>) {
   const { t, locale } = useTranslation();
+  const roomStore = useViewerStore((s) => s.models.get(ctx.modelId)?.ifcDataStore);
+  useEffect(() => () => { releaseStoredRoomMeshes(roomStore); }, [roomStore]);
   const rooms = useSessionRooms(ctx, gesture.weld, gesture.minArea);
   const selected = useViewerStore((s) => selectedRooms(s, ctx.modelId).length);
   const setDefaults = useViewerStore((s) => s.setAuthoringDefaults);

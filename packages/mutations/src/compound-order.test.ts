@@ -2,7 +2,7 @@
 /* This Source Code Form is subject to the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 import { NewEntityMap } from './new-entity-map.js';
@@ -91,4 +91,53 @@ it('#14449 a rolled back transaction leaves the places of edited records alone',
   prepared.rollback();
   undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected compound inverse'); });
   expect(view.getAttributeOverrideReferenceCandidates(900)).toEqual([500, 600, 3]);
+});
+
+describe('#14741 undoing an edit that changed the class of an added record', () => {
+  const noCompound = () => { throw new Error('Expected compound inverse'); };
+  const row = (expressId: number, type: string, host = 900) => ({ expressId, type, attributes: ['g' + expressId, `#${host}`] });
+  const session = (...ids: number[]) => {
+    const view = new MutablePropertyView(null, 'classes');
+    for (const id of ids) view.restoreNewEntity(row(id, 'IfcWall'));
+    return view;
+  };
+  const orders = (view: MutablePropertyView) => ({
+    all: view.getNewEntities().map(entity => entity.expressId),
+    walls: [...view.getNewEntitiesOfType('IfcWall')].map(entity => entity.expressId),
+    slabs: [...view.getNewEntitiesOfType('IfcSlab')].map(entity => entity.expressId),
+    hosted: view.getNewEntityReferenceSlotIds('IfcWall', 1, 900),
+  });
+  const edits: Record<string, (draft: MutablePropertyView) => void> = {
+    'delete and add again': draft => { draft.deleteEntity(1); draft.restoreNewEntity(row(1, 'IfcSlab')); },
+    'replace in place': draft => { draft.restoreNewEntity(row(1, 'IfcSlab')); },
+    'replace with other attributes': draft => { draft.deleteEntity(1); draft.restoreNewEntity(row(1, 'IfcSlab', 901)); },
+  };
+  // More than 32 records of a class are read through an index of their references.
+  for (const [name, edit] of Object.entries(edits)) for (const count of [4, 40]) for (const read of [false, true]) {
+    it(`${name}, ${count} records, ${read ? 'read' : 'not read'} before the undo`, () => {
+      const view = session(...Array.from({ length: count }, (_, i) => i + 1)), before = orders(view);
+      recordCompoundMutation(view, draft => { edit(draft); draft.setAttribute(900, 'Name', 'x'); });
+      if (read) expect(orders(view)).toEqual({ all: before.all, walls: before.walls.slice(1), slabs: [1], hosted: before.hosted.slice(1) });
+      undoRecordedMutationOperations(view, 1, noCompound);
+      expect(orders(view)).toEqual(before);
+    });
+  }
+
+  it('inside an open transaction', () => {
+    const view = session(1, 2, 3, 4), before = orders(view);
+    view.runAtomic(outer => {
+      recordCompoundMutation(outer, draft => { edits['replace in place'](draft); draft.setAttribute(900, 'Name', 'x'); });
+      expect(orders(outer).slabs).toEqual([1]);
+      undoRecordedMutationOperations(outer, 1, noCompound);
+      const { hosted: _slots, ...lists } = before;
+      expect(orders(outer)).toMatchObject(lists);
+    });
+    expect(orders(view)).toEqual(before);
+  });
+
+  it('lists a record between those of its new class', () => {
+    const view = session(1, 2, 3);
+    for (const id of [1, 3, 2]) view.restoreNewEntity(row(id, 'IfcSlab'));
+    expect(orders(view)).toEqual({ all: [1, 2, 3], walls: [], slabs: [1, 2, 3], hosted: [] });
+  });
 });

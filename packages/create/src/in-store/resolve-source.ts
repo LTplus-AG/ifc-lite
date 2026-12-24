@@ -60,8 +60,9 @@ function asNumber(v: IfcAttributeValue | undefined): number | null {
  */
 export interface DuplicateSourceScope {
   readonly storeys: Map<number, number | null>;
-  /** The session's relationships that place an object, by that object: the sources of a batch share their storey's. */
-  readonly placing: Map<number, readonly NewEntity[]>;
+  /** The session's relationships that place an object, by that object: the sources of a batch share their storey's.
+   * Optional: without it every source looks them up itself. */
+  readonly placing?: Map<number, readonly NewEntity[]>;
 }
 
 /** The storey saving this session would give `sourceExpressId`, memoised in `scope`. */

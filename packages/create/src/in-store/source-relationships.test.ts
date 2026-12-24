@@ -9,7 +9,7 @@ import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { addColumnToStore } from './column.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
-import { resolveDuplicateSource } from './resolve-source.js';
+import { duplicateSourceStoreyId, resolveDuplicateSource, type DuplicateSourceScope } from './resolve-source.js';
 import { sourceSpatialContext } from './source-relationships.js';
 import { copyBatchInStore } from './copy-batch.js';
 import { createRoomsInStore } from './room-store.js';
@@ -93,6 +93,14 @@ describe('storey of a new room among many (#14643)', () => {
     const { store, view, ids } = await rooms(50);
     const { relationships } = sourceSpatialContext(store, view, ids[7]).relationships;
     expect(relationships.map(({ relating, related }) => [relating, related])).toEqual([[[42], [ids[7]]]]);
+  });
+
+  it('gives the same storey for a scope that has only `storeys`, as callers built it before', async () => {
+    const { store, editor, ids } = await rooms(3);
+    const scope: DuplicateSourceScope = { storeys: new Map() }; // must compile: `placing` is optional
+    expect(ids.map(id => duplicateSourceStoreyId(store, id, editor, scope))).toEqual([42, 42, 42]);
+    expect([...scope.storeys]).toEqual(ids.map(id => [id, 42]));
+    expect(Object.keys(scope)).toEqual(['storeys']);
   });
 
   it('looks through them once when many elements of the storey are copied', async () => {

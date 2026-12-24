@@ -1169,11 +1169,6 @@ const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
 
-With `visibleOnly`, openings, projections and surface features follow their host
-as in the [visible-only export](#visible-only-export) of an IFC file. By default
-only entities in the spatial tree are written, which leaves out most openings;
-`onlyTreeEntities: false` includes them.
-
 When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
 provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
 concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
@@ -1183,6 +1178,11 @@ materials, property sets, and georeferencing) plus a compact
 `Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
+
+With `visibleOnly`, openings, projections and surface features follow their host
+as in the [visible-only export](#visible-only-export) of an IFC file. By default
+only entities in the spatial tree are written, which leaves out most openings;
+`onlyTreeEntities: false` includes them.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

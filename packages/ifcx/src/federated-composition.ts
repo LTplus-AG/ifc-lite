@@ -24,6 +24,7 @@ import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLos
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
+import { pathsLeftOut, reportLeftOut } from './child-names.js';
 import type {
   ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult, PreComposedNode,
 } from './federated-types.js';
@@ -70,13 +71,14 @@ export function composeFederated(
   // Phase 1: Collect and merge all nodes by path
   const preComposed = new Map<string, PreComposedNode>();
   const lostEdges = noLostEdges();
+  const leftOut = pathsLeftOut(layers);
   const allPaths = layerStack.getAllPaths();
   let pathCount = 0;
   const totalPaths = allPaths.size;
 
   for (const path of allPaths) {
-    // Skip hierarchical paths - they're references, not definitions
-    if (path.includes('/')) continue;
+    // An entry whose path is made of child names is a reference, not a node.
+    if (leftOut.has(path)) continue;
 
     const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
     rememberOwn(pre, pre);
@@ -111,6 +113,7 @@ export function composeFederated(
 
   // Phase 3: Build composed tree
   const composed = new Map<string, ComposedNodeWithSources>();
+  reportLeftOut(composed, leftOut);
 
   for (const [path] of preComposed) {
     if (!composed.has(path)) {

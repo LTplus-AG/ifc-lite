@@ -28,7 +28,11 @@ import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
+import { heldLocks } from '../lib/storage/in-use-lock.js';
+import { storedModelLock } from '../services/stored-model-lock.js';
+import { FolderOpfs } from '../test/folder-opfs.js';
+import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, tryReopen, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
+import { fixtureModels } from '../test/store-fixture.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -308,4 +312,40 @@ it('#14760 an active appearance preview refuses the run and says so; applied, un
     assert.deepEqual(await shapesOf(), [], 'deleted');
     useViewerStore.setState({ mutationViews: new Map() });
   }
+});
+
+it('#14851 no tab can clear any copy of the file from before it is shown until it is closed, and a reopen that fails lets go', async t => {
+  const opfs = new FolderOpfs(), page = opfs.env({});
+  const others = Object.getOwnPropertyDescriptor(navigator, 'locks')!;
+  t.after(() => { Object.defineProperty(navigator, 'locks', others); });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: page.locks });
+  await firstOpening();
+  const [key] = Object.keys(disk.entries) as [string];
+  const isHeld = async () => {
+    await new Promise(resolve => setTimeout(resolve));
+    return (await heldLocks(page.locks)).has(storedModelLock(key));
+  };
+  const during: boolean[] = [], look = async () => { during.push(await isHeld()); };
+  for (const [how, expected] of [
+    [{ inGap: look, whileFinalizing: look }, [true, true]], // drawn first, then the rest is read (#14752)
+    [{ drawFirst: false, whileFinalizing: look }, [true]],
+  ] as const) {
+    during.length = 0;
+    const { outcome } = await tryReopen(how);
+    assert.deepEqual([outcome, during, await isHeld()], ['served', expected, true]);
+    useViewerStore.setState(fixtureModels());
+    assert.equal(await isHeld(), false, 'closed');
+  }
+
+  opfs.onLock = name => { if (name === storedModelLock(key)) throw new Error('refused'); };
+  for (const drawFirst of [true, false]) {
+    disk.deleted.length = 0;
+    assert.equal((await tryReopen({ drawFirst })).outcome, 'miss', 'nothing is shown from a copy that another tab may be clearing');
+    assert.deepEqual(disk.deleted, [], 'the copy itself is good');
+  }
+  opfs.onLock = undefined;
+
+  disk.files.delete('meta.bin');
+  assert.equal((await tryReopen({ drawFirst: false })).outcome, 'miss');
+  assert.equal(await isHeld(), false, 'not opened');
 });

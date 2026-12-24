@@ -174,11 +174,24 @@ END-ISO-10303-21;`;
   return scene;
 }
 
+interface Reopening {
+  drawFirst?: boolean;
+  inGap?: () => void | Promise<void>;
+  /** Runs just before the model with its data is in the store. */
+  whileFinalizing?: () => Promise<void>;
+}
 /**
  * Open the same file again: served from the stored copy, into an empty scene. It draws before it reads the rest of the
  * copy (#14752), unless `drawFirst` is false. `inGap` runs between the two, with the scene drawn and the model still empty.
  */
-export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean; inGap?: () => void | Promise<void> } = {}): Promise<Scene> {
+export async function reopen(how: Reopening = {}): Promise<Scene> {
+  const { scene, outcome, geometry } = await tryReopen(how);
+  assert.equal(outcome, 'served', 'the stored copy was used');
+  assert.equal(geometry?.meshes.length, 0, 'no mesh was read back at opening');
+  return scene;
+}
+/** {@link reopen} that may also miss. */
+export async function tryReopen({ drawFirst = true, inGap, whileFinalizing }: Reopening = {}) {
   const scene = newScene();
   show(scene);
   for (const entry of Object.values(disk.entries)) { if (drawFirst) entry.worldView = false; else delete entry.worldView; }
@@ -194,13 +207,14 @@ export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean;
   }) : Promise.resolve();
   federationRegistry.clear();
   useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
-  let geometry: GeometryResult | null = null;
+  let geometry = null as GeometryResult | null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() { useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null, loadState: 'streaming-geometry' })); }, setProgress() {},
     setGeometryResult: g => { geometry = g; }, updateModel() {},
     finalizeModel: async (store, result, _schema, finish) => {
+      await whileFinalizing?.();
       assert.ok(store && result && finish?.publishWith && finish.publishIf?.());
       finish.publishWith(() => publish(store, result));
     },
@@ -209,9 +223,7 @@ export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean;
   });
   await gap; // its failure first
   assert.equal(Boolean(gap), Boolean(inGap), 'the scene was drawn before the rest was read');
-  assert.equal(outcome, 'served', 'the stored copy was used');
-  assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
-  return scene;
+  return { scene, outcome, geometry };
 }
 
 /**

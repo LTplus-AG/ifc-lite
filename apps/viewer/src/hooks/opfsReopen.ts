@@ -100,6 +100,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let matchedEntry: OpfsManifestEntry | null = null;
   let retainedRead: RetainedOpfsRead | null = null;
   let sceneRead: ReturnType<typeof storedSceneDrawn> | undefined; // ends the wait of whoever needs the drawn model's shapes
+  const loading = new AbortController();
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
@@ -174,6 +175,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const drawFirst = entry.worldView === false && !viewerHoldsModel();
     const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
     const { needed, metadata, unreadable } = readStoredCopy(stream, trace);
+    // No tab clears any copy of this file from now on (#14851). A refused lock says nothing about the copy, so it is no reason to delete it.
+    let refused = false;
+    const holding = holdStoredModel(entry.key, modelId, loading.signal).then((held) => { refused = !held; return held; });
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
@@ -188,11 +192,11 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return metaBuf && sourceBuf && !isStale() ? decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
-    const [gpuBuf, renderer] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || isStale(), trace)]);
+    const [gpuBuf, renderer, fileHeld] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable() || refused || isStale(), trace), holding]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();
     const pipeline = renderer?.getPipeline();
-    if (!gpuBuf || unreadable() || !renderer || !device || !pipeline) {
+    if (!gpuBuf || unreadable() || !fileHeld || !renderer || !device || !pipeline) {
       await cleanupOnMiss(unreadable());
       return 'miss';
     }
@@ -358,7 +362,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       () => supersession?.stop(),
     );
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
-      void holdStoredModel(adoptedEntry.key, modelId); // its entry in the other store stays too (#14851)
       const release = stream.release;
       const unsubscribe = useViewerStore.subscribe(state => {
         if (state.models.get(modelId)?.ifcDataStore === dataStore) return;
@@ -377,7 +380,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     await cleanupOnMiss(true);
     return 'miss';
   } finally {
-    sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
+    loading.abort(); sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
   }
 }
 

@@ -102,10 +102,9 @@ export function useIfcFederation(
     // Request order, not completion order, decides the RTC anchor of overlapping loads (#4897).
     const loadedAt = options?.loadedAt ?? Date.now();
     const addStart = performance.now();
-    // Bump the per-call ownership token first so that any error path
-    // (including the load gate) can compare against this captured value
-    // before mutating shared loading/error/progress state. It guards shared
-    // state only; the result below reports this add's own outcome.
+    // Bump the per-call ownership token first so that any error path (including the load
+    // gate) can compare against this captured value before mutating shared loading/error/
+    // progress state. It guards shared state only; the result reports this add's own outcome.
     const currentSession = ++loadSessionRef.current;
     const thisAdd: { model?: AddedModel } = {}; // set by loadFile when THIS load registers the model
     // Memory-aware load gate: if a previous federation load is still in

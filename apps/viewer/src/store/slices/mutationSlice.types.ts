@@ -241,7 +241,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    * flag and `mutationVersion` — everything `addColumn` & co. do after their
    * builder runs, minus collab mirroring, which that writer owns.
    */
-  recordAuthoredElement: (modelId: string, storeyExpressId: number, entityId: number, element: AuthoredElement, options?: { historyRecorded?: boolean }) => void;
+  recordAuthoredElement: (modelId: string, storeyExpressId: number, entityId: number, element: AuthoredElement) => void;
   /**
    * Book a removal another writer (the SDK `bim.store.removeEntity` adapter)
    * already applied: prune the mesh, stash the overlay record for undo, push

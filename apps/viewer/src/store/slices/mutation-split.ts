@@ -98,7 +98,7 @@ export function splitInViewer(
     const scopes = [...get().models].map(([id, model]) => ({ dataStore: model.ifcDataStore, view: get().mutationViews.get(id) }));
     const result = recordModellingCommit(store, modelId, (editor, dataStore) =>
       splitElementInStore(dataStore, editor, expressId, cut, { globalIdScopes: scopes }));
-    get().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element, { historyRecorded: true });
+    get().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element);
     return { ok: true as const, left: piece(get, modelId, result.leftId), right: piece(get, modelId, result.rightId), openings: result.openings };
   } catch (error) {
     return refused(refusalFrom(error));

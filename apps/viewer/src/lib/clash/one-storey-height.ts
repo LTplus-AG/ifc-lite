@@ -80,7 +80,7 @@ const readableModels = (models: ViewerState['models'], only?: string) =>
  * the offsets were recorded before. `read` must not publish: only its last, undisturbed attempt returns.
  *
  * The rules were resolved for the models in `since`, by default those on entry, and may name the elements
- * of one that is gone. So a model that is replaced or removed ends the run at once, and no read starts after an edit, a
+ * of one that is gone. So a model that is replaced or removed, or whose id range changes, ends the run at once, and no read starts after an edit, a
  * placement change or a model that was added: a ClashRunInterruptedError says so. It also ends a run whose
  * storeys moved during every one of `MAX_READS` reads. A model that is only added does not end a read that
  * is under way. `modelId` names the only model `read` takes elements from; without it, it reads them all.
@@ -91,7 +91,9 @@ export async function atOneStoreyHeight<T>(
 ): Promise<T> {
   const { mutationVersion, modelPlacement: { revision }, models } = since;
   const readable = readableModels(models, modelId);
-  const replaced = (now: ViewerState) => now.models !== models && !federationIsCurrent(readable, now.models);
+  // A grown id range counts as replaced: instances left out before are the model's own now.
+  const replaced = (now: ViewerState) => now.models !== models && (!federationIsCurrent(readable, now.models)
+    || [...readable.keys()].some((id) => now.models.get(id)!.maxExpressId !== models.get(id)!.maxExpressId));
   const changed = (now: ViewerState) => now.mutationVersion !== mutationVersion || now.modelPlacement.revision !== revision
     || replaced(now) || (now.models !== models && readableModels(now.models, modelId).size !== readable.size);
   const unreadable = (err: unknown, now: ViewerState) => err instanceof ModelShapesUnreadableError && now.models.has(err.modelId)

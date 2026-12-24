@@ -1,0 +1,2 @@
+cargo test -p ifc-lite-geometry --lib
+R3=abc cargo test -p ifc-lite-geometry --test zz_r3_probe -- --nocapture

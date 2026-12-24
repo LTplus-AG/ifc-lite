@@ -78,6 +78,7 @@ function prepared(): MutablePropertyView {
   view.deleteEntity(2);
   view.setEntityType(3, 'IfcSlab');
   expect(view.createEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId).toBe(901);
+  view.setPositionalAttribute(901, 0, [0, 0, 0]);
   expect(view.createEntity('IfcWall', ['0222222222222222222222', null, 'Wall', 'Before']).expressId).toBe(902);
   view.setPositionalAttribute(902, 3, 'Before');
   expect(view.createEntity('IfcCustomUnknownRecord', []).expressId).toBe(903);

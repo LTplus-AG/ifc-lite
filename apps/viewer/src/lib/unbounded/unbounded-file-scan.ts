@@ -4,8 +4,10 @@
 
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
+import { shadowedRecords, type RecordRange } from './duplicate-records.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { FirstProducts } from './first-products.js';
+import { maskScoutHead, type ShadowedRecordMask } from './shadowed-record-file.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
@@ -22,7 +24,7 @@ const FIRST_PRODUCTS = 1024;
 type FileSource = Pick<Blob, 'size' | 'slice'>;
 type Batch = Extract<ScanReply, { kind: 'scanBatch' }>;
 
-function fileReader(file: FileSource) {
+export function fileReader(file: FileSource) {
   if (!Number.isSafeInteger(file.size) || file.size <= 0) throw new RangeError('Invalid IFC file size');
   const { FileReaderSync } = globalThis as typeof globalThis & {
     FileReaderSync?: new () => { readAsArrayBuffer(blob: Blob): ArrayBuffer };
@@ -45,14 +47,44 @@ function appendIndex(index: EntityBlockIndex, maps: Set<number>, out: UnboundedS
   }
 }
 
-/** A partial head is only for first paint. Never persist it as a full scan. */
-export async function scoutFile(file: FileSource): Promise<ScoutResult> {
+async function scoutWindows(file: FileSource, mask?: ShadowedRecordMask) {
   const read = fileReader(file);
   const head = await read(0, Math.min(SCOUT_HEAD, file.size));
   const tailStart = Math.max(head.length, file.size - SCOUT_TAIL);
   // Include the three preceding bytes for a split \S\ directive without
   // treating them as part of the independently scanned tail.
   const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
+  if (mask) {
+    await mask.apply(head, 0);
+    if (tail.length) await mask.apply(tail, tailStart - 3);
+  }
+  return { head, tail };
+}
+
+/** A partial head is only for first paint. Never persist it as a full scan. */
+export async function scoutFile(file: FileSource): Promise<ScoutResult> {
+  const { head, tail } = await scoutWindows(file);
+  const scout = scanScoutHead(head, tail);
+  if (scout.blocks.disjoint) return scout;
+  const seen = new Set<number>();
+  const ranges: RecordRange[] = [];
+  for await (const range of shadowedRecords(scout.blocks, async (lo, hi) => head.subarray(lo, hi), id => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }, 'first')) ranges.push(range);
+  if (!ranges.length) return scout;
+  const mask = maskScoutHead(head, ranges);
+  return { ...scanScoutHead(head, tail), shadowedRecords: mask };
+}
+
+export async function replayUnits(file: FileSource, mask: ShadowedRecordMask) {
+  const { head, tail } = await scoutWindows(file, mask);
+  const { lengthScale, planeAngleToRadians } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  return { lengthScale, planeAngleToRadians };
+}
+
+function scanScoutHead(head: Uint8Array, tail: Uint8Array): ScoutResult {
   const units = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256);
@@ -117,12 +149,16 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
 export async function* scanFile(
   file: FileSource,
   frame: ScanFrame,
+  mask?: ShadowedRecordMask,
 ): AsyncGenerator<Batch, ScanCompletePayload, void> {
-  const read = fileReader(file);
+  const readRaw = fileReader(file);
+  const read = mask
+    ? async (start: number, end: number) => mask.apply(await readRaw(start, end), start)
+    : readRaw;
   const index = new EntityBlockIndex();
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
-  const firsts = new FirstProducts();
+  const firsts = mask ? undefined : new FirstProducts();
   const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
   const [effRtcX, effRtcY, effRtcZ] = frame.needsShift ? frame.rtcZup : [0, 0, 0];
@@ -146,8 +182,10 @@ export async function* scanFile(
     spatial.addAggregateEdges(out.aggParents, out.aggChildren);
     spatial.addStoreyCounts(out.spatialContainIds, out.spatialContainCounts);
     // In the order of the file, so before some products have to wait for their placement.
-    const rows = firsts.rows(out.prodIds);
-    if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
+    if (firsts) {
+      const rows = firsts.rows(out.prodIds);
+      if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
+    }
     const tile = assign(await late.take(out, bytes, start, index));
     const { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
       voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals } = out;
@@ -159,8 +197,9 @@ export async function* scanFile(
   try {
     for (let start = 0; start < file.size; start += WINDOW) {
       const end = Math.min(start + WINDOW, file.size);
-      const bytes = await read(start, end);
+      const bytes = await readRaw(start, end);
       if (start % STRIPE_INTERVAL_BYTES === 0) stripeHashes.push(hashStripeSample(bytes));
+      if (mask) await mask.apply(bytes, start);
       const batch = await consume(scanner.pushChunk(bytes, start >>> 0, Math.floor(start / 2 ** 32)), bytes, start);
       yield { kind: 'scanBatch', batch, bytesScanned: end, totalEntities };
     }

@@ -58,7 +58,7 @@ export async function meshPreviewTile(
   if (!scout.firstProductIds.length) return null;
   const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
   const meshers = new RecyclingMesherPool({
-    file, blocks, frame, wasmModule: null,
+    file, blocks, frame, shadowedRecords: scout.shadowedRecords, wasmModule: null,
     scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals },
   });
   try {

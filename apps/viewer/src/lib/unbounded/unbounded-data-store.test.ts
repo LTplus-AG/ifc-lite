@@ -16,6 +16,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { collectAnnotationEntityIds } from '../../components/viewer/hierarchy/hierarchyGeometry.js';
@@ -168,6 +169,10 @@ class MemoryOpfsHost implements OpfsStorageHost {
       readSmallFile: async (name: string): Promise<ArrayBuffer | null> => {
         const b = dirFiles.get(name);
         return b ? b.slice().buffer : null;
+      },
+      readFile: async name => {
+        const b = dirFiles.get(name);
+        return b ? new File([b.slice()], name) : null;
       },
       writeSmallFile: async (name: string, data: ArrayBuffer | Uint8Array): Promise<void> => {
         if (this.failWriteSmallOnName === name) throw new Error(`injected write failure: ${name}`);
@@ -523,6 +528,171 @@ function storageTransport(host: MemoryOpfsHost) {
   };
   return worker;
 }
+
+const replayWasm = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
+
+it('remembers duplicate IDs across bitmap evictions and masks exact 64-bit replay intervals (#14979)', async () => {
+  const { SeenRecordIds } = await import('./duplicate-records.js');
+  const { ShadowedRecordMask } = await import('./shadowed-record-file.js');
+  const handle = new MemorySyncHandle();
+  const ids = new SeenRecordIds(handle, 1);
+  assert.equal(ids.add(1), true);
+  assert.equal(ids.add(1 + 2 ** 16), true);
+  assert.equal(ids.add(1), false);
+  assert.equal(ids.add(1 + 2 ** 16), false);
+  handle.close();
+
+  const base = 2 ** 32;
+  const table = new DataView(new ArrayBuffer(5000 * 16));
+  for (let i = 0; i < 5000; i++) {
+    const offset = base + (5000 - i) * 10;
+    table.setFloat64(i * 16, offset, true);
+    table.setFloat64(i * 16 + 8, offset + 4, true);
+  }
+  const mask = new ShadowedRecordMask(new Blob([table.buffer]), base + 51000);
+  const bytes = enc.encode('abcdefghijklmn');
+  await mask.apply(bytes, base + 9038);
+  assert.equal(new TextDecoder().decode(bytes), 'ab    ghijkl  ');
+});
+
+describe('streamed last-definition replay (#14979)', {
+  skip: !existsSync(replayWasm) && 'Run pnpm build:wasm to exercise streamed replay',
+}, () => {
+  for (const afterScout of [false, true]) {
+    it(`reopens with the final placement, shape, material, GUID and properties (${afterScout ? 'late' : 'early'} duplicate)`, async () => {
+      const wasm = await import('@ifc-lite/wasm');
+      wasm.initSync({ module: readFileSync(replayWasm) });
+      const { scoutFile } = await import('./unbounded-file-scan.js');
+      const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+      const { ShadowedRecordMask } = await import('./shadowed-record-file.js');
+      const { meshSparseTile } = await import('./unbounded-sparse-tile.js');
+      const { serializeBlocksToBuffer } = await import('./entity-block-index.js');
+      const { serializeTilesMeta } = await import('./tile-codec.js');
+      const { decodeWarmIndex } = await import('./unbounded-warm-index.js');
+
+      const oldGuid = '1123456789abcdefghijkl';
+      const newGuid = '2123456789abcdefghijkl';
+      const file = new File([`ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCLOCALPLACEMENT($,#4);
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.1);
+#21=IFCEXTRUDEDAREASOLID(#20,$,#2,2.);
+#22=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));
+#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
+#24=IFCWINDOW('${oldGuid}',$,'Old',$,$,#5,#23,$);
+#25=IFCMATERIAL('Glass');
+#26=IFCCOLOURRGB($,0.2,0.5,0.9);
+#27=IFCSURFACESTYLERENDERING(#26,0.5,$,$,$,$,$,$,.NOTDEFINED.);
+#28=IFCSURFACESTYLE('GlassStyle',.BOTH.,(#27));
+#29=IFCSTYLEDITEM($,(#28),$);
+#30=IFCSTYLEDREPRESENTATION($,'Style','Material',(#29));
+#31=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#30),#25);
+#32=IFCRELASSOCIATESMATERIAL('3123456789abcdefghijkl',$,$,$,(#24),#25);
+#50=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('Old set'),$);
+#51=IFCPROPERTYSET('4123456789abcdefghijkl',$,'OldSet',$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('5123456789abcdefghijkl',$,$,$,(#24),#51);
+#60=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('Old value'),$);
+#61=IFCPROPERTYSET('6123456789abcdefghijkl',$,'FinalSet',$,(#60));
+`, afterScout ? `#999=IFCTEXT('${'x'.repeat(16 * 1024 * 1024)}');\n` : '', `
+#1=IFCCARTESIANPOINT((500.,600.,7.));
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.1);
+#24=IFCWINDOW('${newGuid}',$,'Final',$,$,#5,#23,$);
+#27=IFCSURFACESTYLERENDERING(#26,0.75,$,$,$,$,$,$,.NOTDEFINED.);
+#52=IFCRELDEFINESBYPROPERTIES('5123456789abcdefghijkl',$,$,$,(#24),#61);
+#60=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('Final value'),$);
+ENDSEC;END-ISO-10303-21;`], 'repeated-records.ifc');
+      const host = new MemoryOpfsHost();
+      const key = 'repeat';
+      const storage = new OpfsStorageController(host);
+      await storage.beginCold({ key });
+      const scout = await scoutFile(file);
+      const provisional = new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(scout.blocks),
+        storage, scout.schema, scout.lengthScale, scout.shadowedRecords);
+      assert.equal((await provisional.getEntityAsync(24))?.name, 'Old');
+      let replays = 0;
+      const result = await scanWithDuplicateReplay(file, scout, () => host.getKeyDir(key, false), async scan => {
+        let next = await scan.next();
+        while (!next.done) {
+          storage.appendScan(next.value.batch);
+          next = await scan.next();
+        }
+        return next.value;
+      }, async () => {
+        replays++;
+        assert.throws(() => storage.readTileProducts(1), /no ready session/);
+        storage.appendScan({ restart: true });
+      });
+      assert.equal(replays, 1);
+      assert.equal(result.totalProducts, 1);
+      assert.ok(result.shadowedRecords);
+      assert.deepEqual(result.tiles.map(tile => tile.sampleProductId), [24]);
+      assert.equal((result.tiles[0]!.min[0] + result.tiles[0]!.max[0]) / 2, 500);
+      await storage.finalizeCold({
+        manifestBase: {
+          ...makeManifestBase(file.size, file.lastModified), fingerprint: key, tileCount: 1,
+          preambleBase64: btoa(new TextDecoder().decode(scout.preamble)),
+          totalEntities: result.totalEntities, totalProducts: result.totalProducts, stripeHashes: result.stripeHashes,
+          boundsMinYup: result.boundsMinYup, boundsMaxYup: result.boundsMaxYup,
+          shadowedRecordBytes: result.shadowedRecords.size,
+        },
+        blocksBuf: serializeBlocksToBuffer(result.blocks),
+        tilesMetaBuf: serializeTilesMeta(result.tiles),
+        spatialTreeBuf: serializeSpatialTree(result.spatialTree),
+      });
+      storage.close();
+      const warm = decodeWarmIndex(await storage.checkWarm({ key, fileSize: file.size, lastModified: file.lastModified }), key);
+      assert.ok(warm?.result.shadowedRecords);
+      const blocks = EntityBlockIndex.fromSerialized(warm.result.blocks);
+      const store = new UnboundedDataStore(file, blocks, storage, scout.schema, scout.lengthScale);
+      store.updateIndex(blocks, warm.result.totalEntities, 0, warm.result.shadowedRecords);
+      assert.deepEqual(storage.lookupEntityRels(24).psetIds, [61]);
+      const oldHash = fnv1a64Ascii(oldGuid);
+      assert.deepEqual(storage.lookupGuid(oldHash.hi, oldHash.lo), []);
+      assert.equal(await store.findByGlobalIdAsync(oldGuid), null);
+      assert.equal(await store.findByGlobalIdAsync(newGuid), 24);
+      const hydrated = await store.hydrateEntityAsync(24);
+      assert.equal(hydrated?.entity.name, 'Final');
+      assert.equal(hydrated?.propertySets[0]?.properties[0]?.value, 'Final value');
+      const { tile, missingDependencies } = await meshSparseTile({
+        file, index: blocks, mask: new ShadowedRecordMask(warm.result.shadowedRecords, file.size),
+        lookup: async ids => storage.lookupTileSideData(ids),
+      }, warm.frame, { tileId: 1, productIds: storage.readTileProducts(1), originYup: [500, 7, -600] });
+      assert.equal(missingDependencies, 0);
+      assert.equal(tile.productColors[0], 0x40e68033);
+      assert.equal(tile.boundsMax[0] - tile.boundsMin[0], 4);
+      storage.close();
+    });
+  }
+
+  it('keeps a single scan for unique records, including out-of-order ranges that overlap', async () => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(replayWasm) });
+    const { scanWithDuplicateReplay } = await import('./unbounded-duplicate-replay.js');
+    for (const [ids, overlapping] of [[[1, 2, 3, 4], false], [[1, 3, 2, 4], true]] as const) {
+      const file = new File([
+        "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
+        ...ids.map(id => `#${id}=IFCCARTESIANPOINT((0.,0.,0.));`),
+        'ENDSEC;END-ISO-10303-21;',
+      ], 'unique.ifc');
+      const host = new MemoryOpfsHost();
+      let opened = 0, scanned = 0;
+      const result = await scanWithDuplicateReplay(file, { lengthScale: 1, rtcZup: [0, 0, 0], needsShift: false },
+        async () => { opened++; return host.getKeyDir('unique', true); }, async scan => {
+          scanned++;
+          let next = await scan.next();
+          while (!next.done) next = await scan.next();
+          return next.value;
+        }, async () => { assert.fail('unique records must not restart the scan'); });
+      assert.equal(opened, Number(overlapping));
+      assert.equal(scanned, 1);
+      assert.equal(result.totalEntities, 4);
+      assert.equal(result.shadowedRecords, undefined);
+    }
+  });
+});
 
 describe('OpfsStorageClient (#13165)', () => {
   function publishEmptyScan(host: MemoryOpfsHost, controller: AbortController, opfs: OpfsStorageClient, key: string) {

@@ -284,7 +284,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
     });
   });
 
-  describe('when two products have the same number (#14796)', () => {
+  describe('when two products have the same number during the tentative scan (#14796, #14979)', () => {
     const near = placement(200, '0.,0.,0.'), far = placement(300, '100.,0.,0.');
     // The first has to wait for its placement, the second has one at once.
     const files: Record<string, string[]> = {

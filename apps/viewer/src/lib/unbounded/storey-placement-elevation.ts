@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityBlockIndex } from './entity-block-index.js';
+import { maskFileReader } from './shadowed-record-file.js';
 import { splitStepArgs } from './step-record-decode.js';
 import { fetchStepRecords, type UnboundedFileReader } from './step-record-fetch.js';
 import { MAX_HYDRATION_BATCH_BYTES } from './unbounded-hydration-extract.js';
@@ -29,7 +30,7 @@ function pointHeight(coordinates: string | undefined): number {
  */
 export async function addPlacementElevations(
   file: UnboundedFileReader,
-  index: Pick<ScanCompletePayload, 'spatialTree' | 'blocks'>,
+  index: Pick<ScanCompletePayload, 'spatialTree' | 'blocks' | 'shadowedRecords'>,
   signal: AbortSignal,
 ): Promise<void> {
   const { nodes } = index.spatialTree;
@@ -39,8 +40,9 @@ export async function addPlacementElevations(
     .map((node) => [node.expressId, node.expressId]));
   if (at.size === 0) return;
   const blocks = EntityBlockIndex.fromSerialized(index.blocks);
+  const reader = maskFileReader(file, index.shadowedRecords);
   const readArgs = async () => {
-    const { records } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
+    const { records } = await fetchStepRecords(reader, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
     return [...at].flatMap(([storey, id]) => {
       const record = records.get(id);
       return record ? [[storey, splitStepArgs(record.body)] as const] : [];

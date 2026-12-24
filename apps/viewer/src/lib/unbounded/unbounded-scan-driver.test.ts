@@ -79,10 +79,29 @@ async function startScan(cleanupError?: Error) {
       ...overrides,
     } });
   }
-  return { promise, writes, calls, commits, batch, complete, controller, worker };
+  return { promise, writes, calls, commits, batch, complete, controller, worker, send };
 }
 
 describe('cold scan publication (#13165)', () => {
+  it('drains tentative writes before replay and rejects cancellation before commit (#14979)', async () => {
+    const h = await startScan();
+    h.batch();
+    h.send({ kind: 'scanReplay' });
+    assert.equal(h.writes.length, 2, 'the reset is queued behind the first scan’s batch');
+    h.writes[0]!.ack();
+    await Promise.resolve();
+    assert.equal(h.calls.includes('replayReady'), false);
+    h.writes[1]!.ack();
+    await Promise.resolve();
+    assert.equal(h.calls.at(-1), 'replayReady');
+    h.batch(1);
+    h.controller.abort();
+    await assert.rejects(h.promise, { name: 'AbortError' });
+    assert.equal(h.commits.length, 0);
+    assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
+    h.writes[2]!.ack();
+  });
+
   it('returns credit only on ACK and drains final writes before transferring the v2 payload', async () => {
     const h = await startScan();
     assert.equal(h.batch(4, true), 0);

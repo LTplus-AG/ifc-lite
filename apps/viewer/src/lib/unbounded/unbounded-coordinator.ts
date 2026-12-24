@@ -9,6 +9,7 @@ import { EntityBlockIndex } from './entity-block-index.js';
 import { checkStorageAndMakeRoom } from './opfs-admission.js';
 import { requestPersistentStorage, storageWorkerRefusal } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { refreshReplayPreview } from './replay-preview.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driver.js';
@@ -181,11 +182,10 @@ export class UnboundedSessionCoordinator {
       const device = await this.ensureLiveRenderer();
       signal.throwIfAborted();
       const layer = this.createTileLayerSync(device);
-      let blob: ArrayBuffer | null = null;
       const uploadedPreview = preview ? uploadPreviewTile(layer, preview.buffer) : false;
-      if (preview && uploadedPreview && preview.complete) blob = preview.buffer;
+      let blob = preview?.complete && uploadedPreview ? preview.buffer : null;
       const store = this.dataStore = new UnboundedDataStore(
-        file, EntityBlockIndex.fromSerialized(scout.blocks), opfs, scout.schema, frame.lengthScale,
+        file, EntityBlockIndex.fromSerialized(scout.blocks), opfs, scout.schema, frame.lengthScale, scout.shadowedRecords,
       );
       const session: AttachedSession<SessionCallbacks> = {
         store, opfs, callbacks, warm: false,
@@ -199,8 +199,7 @@ export class UnboundedSessionCoordinator {
         boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });
       signal.throwIfAborted();
       handedOff = true;
-      const scan = driveFullBackgroundScan({
-        worker, file, signal, scout, fingerprint, opfs, onProgress: callbacks.onProgress,
+      const scan = driveFullBackgroundScan({ worker, file, signal, scout, fingerprint, opfs, onProgress: callbacks.onProgress,
         takeWindow0Blob: () => {
           const cached = blob;
           blob = null;
@@ -208,9 +207,12 @@ export class UnboundedSessionCoordinator {
         },
       });
       this.track(scan.then(async result => {
+        const finalFrame = result.replayUnits ? { ...frame, ...result.replayUnits } : frame;
         await addPlacementElevations(file, result, signal);
+        if (result.shadowedRecords) await refreshReplayPreview({ file, scout, frame: finalFrame, result, preview: preview?.buffer,
+          opfs, signal, liveLayer: () => this.layer, onWarning: callbacks.onWarning });
         signal.throwIfAborted();
-        this.installIndex(frame, result, store, opfs, callbacks, started);
+        this.installIndex(finalFrame, result, store, opfs, callbacks, started);
       }), callbacks);
       return store;
     } finally {
@@ -348,18 +350,16 @@ export class UnboundedSessionCoordinator {
     frame: TileFrame, result: ScanCompletePayload, store: UnboundedDataStore,
     opfs: OpfsStorageClient, cb: SessionCallbacks, started: number,
   ) {
-    if (this.signal.aborted || this.dataStore !== store) {
-      throw new Error('The streaming session was detached before indexing finished');
-    }
-    const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup,
+    if (this.signal.aborted || this.dataStore !== store) throw new Error('The streaming session was detached before indexing finished');
+    const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount } = result;
     const scanMs = performance.now() - started;
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
-      file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
+      file: this.file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));
     opfs.onFailure = error => this.track(Promise.reject(error), cb);
-    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
+    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs, shadowedRecords, frame.lengthScale);
     const indexState: BoundIndexState<SessionCallbacks> = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb };
     this.boundIndex = indexState;
     if (this.attachedSession) {

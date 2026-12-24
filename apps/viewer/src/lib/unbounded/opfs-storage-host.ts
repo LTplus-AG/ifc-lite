@@ -9,6 +9,7 @@
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
 import { shortWrite } from './opfs-storage-error.js';
+import { SHADOWED_RECORD_BYTES } from './shadowed-record-file.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
@@ -23,11 +24,15 @@ export const folderOf = (key: string) => `m_${key}`;
  * for each such product, at the origin.
  * 5: products without a known position share tiles that are marked as such.
  * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
+ * 7: duplicate records replay from their last definition; shadowed.bin masks the older definitions.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 6;
+export const UNBOUNDED_MANIFEST_VERSION = 7;
 
 export interface OpfsDirLike {
+  /** The scan worker borrows the active folder while the storage worker holds its lock. */
+  handle?: FileSystemDirectoryHandle;
   openSync(name: string): Promise<SyncAccessHandleLike>;
+  readFile?(name: string): Promise<File | null>;
   readSmallFile(name: string): Promise<ArrayBuffer | null>;
   writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void>;
   removeEntry(name: string): Promise<void>;
@@ -73,6 +78,7 @@ export interface UnboundedManifest {
   totalEntities: number;
   oversizedIdCount: number;
   truncatedRecordCount: number;
+  shadowedRecordBytes?: number;
   totalProducts: number;
   boundsMinYup: [number, number, number];
   boundsMaxYup: [number, number, number];
@@ -92,6 +98,8 @@ export interface UnboundedManifest {
 }
 
 export interface AppendScanPayload {
+  /** Start the duplicate replay after all tentative first-pass batches. */
+  restart?: true;
   guidHashLo?: Uint32Array; guidHashHi?: Uint32Array; guidIds?: Uint32Array;
   propKeys?: Uint32Array; propVals?: Uint32Array;
   typeKeys?: Uint32Array; typeVals?: Uint32Array;
@@ -117,6 +125,7 @@ export interface WarmCheckResult {
   hlodBuf?: ArrayBuffer;
   protosBuf?: ArrayBuffer;
   spatialTreeBuf?: ArrayBuffer;
+  shadowedRecords?: File;
   transfers?: Transferable[];
 }
 
@@ -179,16 +188,21 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
     }
     return reportSteps(await step(fh.createSyncAccessHandle()), alive);
   };
+  const readFile = async (name: string): Promise<File | null> => {
+    try {
+      return await step((await step(dir.getFileHandle(name))).getFile());
+    } catch (err) {
+      if (isOpfsNotFoundError(err)) return null;
+      throw err;
+    }
+  };
   return {
+    handle: dir,
     openSync,
+    readFile,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
-      try {
-        const file = await step((await step(dir.getFileHandle(name))).getFile());
-        return await step(file.arrayBuffer());
-      } catch (err) {
-        if (isOpfsNotFoundError(err)) return null;
-        throw err;
-      }
+      const file = await readFile(name);
+      return file ? await step(file.arrayBuffer()) : null;
     },
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
@@ -323,6 +337,8 @@ export function isValidUnboundedManifest(
   if (!isNonNegSafeInt(cand.totalEntities) || !isNonNegSafeInt(cand.totalProducts)
     || !isNonNegSafeInt(cand.oversizedIdCount) || !isNonNegSafeInt(cand.truncatedRecordCount)
     || !isNonNegSafeInt(cand.tileCount)) return false;
+  if (cand.shadowedRecordBytes !== undefined && (!isNonNegSafeInt(cand.shadowedRecordBytes)
+    || !cand.shadowedRecordBytes || cand.shadowedRecordBytes % SHADOWED_RECORD_BYTES !== 0)) return false;
   const tf = cand.tableFences;
   if (!tf || !isValidPairFence(tf.props) || !isValidPairFence(tf.types)
     || !isValidPairFence(tf.voids) || !isValidPairFence(tf.styles)

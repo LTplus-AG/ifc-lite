@@ -1,0 +1,34 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { OpfsDirLike } from './opfs-storage-host.js';
+import { writeShadowedRecords } from './duplicate-records.js';
+import { ShadowedRecordMask } from './shadowed-record-file.js';
+import { fileReader, replayUnits, scanFile } from './unbounded-file-scan.js';
+import type { ScanCompletePayload, ScanFrame } from './unbounded-scan-protocol.js';
+
+export async function scanWithDuplicateReplay(
+  file: File,
+  frame: ScanFrame,
+  openDirectory: () => Promise<OpfsDirLike>,
+  consume: (scan: ReturnType<typeof scanFile>) => Promise<ScanCompletePayload>,
+  resetTentativeIndex: () => Promise<void>,
+): Promise<ScanCompletePayload> {
+  let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame));
+  if (first.blocks.disjoint) return first;
+  const dir = await openDirectory();
+  const shadowedRecords = await writeShadowedRecords(dir, first.blocks, fileReader(file));
+  if (!shadowedRecords) return first;
+  const { stripeHashes } = first;
+  first = undefined;
+
+  await resetTentativeIndex();
+  const mask = new ShadowedRecordMask(shadowedRecords, file.size);
+  const units = await replayUnits(file, mask);
+  const result = await consume(scanFile(file, { ...frame, lengthScale: units.lengthScale }, mask));
+  if (result.stripeHashes.some((hash, i) => hash !== stripeHashes[i])) {
+    throw new Error('IFC file changed during duplicate replay');
+  }
+  return { ...result, shadowedRecords, replayUnits: units };
+}

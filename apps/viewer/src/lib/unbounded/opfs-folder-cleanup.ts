@@ -31,7 +31,8 @@ const CACHE_FILES: readonly string[] = [
   'manifest.json',
   ...['props', 'types', 'voids', 'styles', 'materials', 'tile_products', 'guid'].flatMap(name => [`${name}.run`, `${name}.sst`]),
   ...Array.from({ length: RING_SEGMENT_COUNT }, (_, i) => `tiles_cache_${i}.bin`),
-  'blocks.bin', 'tiles_meta.bin', 'hlod.bin', 'protos.bin', 'spatial_tree.bin', LAST_USED_FILE,
+  'blocks.bin', 'tiles_meta.bin', 'hlod.bin', 'protos.bin', 'spatial_tree.bin',
+  'shadowed.bin', 'duplicate-ids.tmp', LAST_USED_FILE,
 ];
 /** `x_` is a `spareFolder`. */
 const FOLDER_NAME = /^[mx]_[0-9a-f]{64}$/;

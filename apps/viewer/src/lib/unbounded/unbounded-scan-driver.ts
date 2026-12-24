@@ -91,7 +91,7 @@ export function runHeadTailScout(file: File, wasmModule: WebAssembly.Module | nu
   return { worker, promise };
 }
 
-function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
+function collectScan(options: ScanOptions, directory?: FileSystemDirectoryHandle): Promise<ScanCompletePayload> {
   const { file, scout, worker, signal, opfs, onProgress } = options;
   const { rtcZup, needsShift, lengthScale } = scout;
   const frame = { rtcZup, needsShift, lengthScale };
@@ -100,8 +100,27 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
   let entities = 0;
   let complete: ScanCompletePayload | undefined;
   let lastPercent = -1;
-  return exchange(worker, { kind: 'scanFull', file, frame }, signal, (reply, resolve, fail) => {
+  let replaying = false;
+  let restarting = false;
+  return exchange(worker, { kind: 'scanFull', file, frame, directory }, signal, (reply, resolve, fail) => {
     if (complete) throw new Error('Unexpected response after IFC scan completion');
+    if (restarting) throw new Error('Unexpected IFC scan response before replay was ready');
+    if (reply.kind === 'scanReplay') {
+      if (replaying || scanned !== file.size) throw new Error('Unexpected IFC duplicate replay');
+      restarting = true;
+      replaying = true;
+      // Appends and the reset are serialized in the storage worker. It holds
+      // the same handles throughout, and none of these runs are committed.
+      void opfs.appendScan({ restart: true }).then(() => {
+        if (!worker.onmessage || signal.aborted) return;
+        if (inFlight) throw new Error('IFC replay reset before all appends finished');
+        scanned = entities = 0;
+        lastPercent = -1;
+        restarting = false;
+        worker.postMessage({ kind: 'replayReady' });
+      }).catch(fail);
+      return;
+    }
     if (reply.kind === 'scanComplete') {
       const result = reply.result;
       // Even a window containing no entities produces a batch. Empty STEP
@@ -110,7 +129,7 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
           (entities > 0 && !result.blocks.count) ||
           !Number.isSafeInteger(result.totalProducts) || result.totalProducts < 0 || result.totalProducts > entities ||
           (result.totalProducts > 0 && !result.tiles.length) ||
-          result.stripeHashes.length !== expectedStripeCount(file.size)) {
+          result.stripeHashes.length !== expectedStripeCount(file.size) || Boolean(result.shadowedRecords) !== replaying) {
         throw new Error('Incomplete IFC scan');
       }
       complete = result;
@@ -131,7 +150,8 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
     const pct = Math.min(95, 5 + Math.floor(90 * bytesScanned / file.size));
     if (pct !== lastPercent) {
       lastPercent = pct;
-      onProgress?.(`Indexing ${totalEntities.toLocaleString()} entities…`, pct);
+      onProgress?.(replaying ? 'Rebuilding the IFC index with the final record definitions…'
+        : `Indexing ${totalEntities.toLocaleString()} entities…`, pct);
     }
     signal.throwIfAborted();
     inFlight++;
@@ -141,7 +161,7 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
       inFlight--;
       if (complete) {
         if (inFlight === 0) resolve(complete);
-      } else if (worker.onmessage && !signal.aborted) {
+      } else if (worker.onmessage && !signal.aborted && !restarting) {
         worker.postMessage({ kind: 'credit' });
       }
     }).catch(fail);
@@ -157,14 +177,16 @@ function preambleBase64(bytes: Uint8Array): string {
 }
 
 function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanCompletePayload): FinalizeColdPayload {
-  const { schema, lengthScale, planeAngleToRadians, rtcZup, needsShift } = scout;
+  const { schema, rtcZup, needsShift } = scout;
+  const { lengthScale, planeAngleToRadians } = result.replayUnits ?? scout;
   const { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
-    stripeHashes, boundsMinYup, boundsMaxYup } = result;
+    stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords } = result;
   return {
     manifestBase: {
       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
       schema, lengthScale, planeAngleToRadians, rtcZup, needsShift, stripeHashes,
       totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
+      ...(shadowedRecords && { shadowedRecordBytes: shadowedRecords.size }),
       boundsMinYup, boundsMaxYup, preambleBase64: preambleBase64(scout.preamble),
       knownRepMapIds: Array.from(result.knownRepMapIds), tileCount: result.tiles.length,
     },
@@ -183,10 +205,10 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     let result: ScanCompletePayload;
     try {
       signal.throwIfAborted();
-      await opfs.beginCold(fingerprint);
+      const { directory } = await opfs.beginCold(fingerprint);
       opened = true;
       releaseAbort = opfs.deferAbortForRollback(signal);
-      result = await collectScan(options);
+      result = await collectScan(options, directory);
     } finally {
       // Neither finalization nor rollback needs the scanner's WASM memory.
       worker.terminate();
@@ -194,7 +216,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     signal.throwIfAborted();
     options.onProgress?.('Merging external OPFS indices…', 96);
     signal.throwIfAborted();
-    const blob = options.takeWindow0Blob?.();
+    const blob = result.shadowedRecords ? null : options.takeWindow0Blob?.();
     if (blob) await opfs.writeCachedTile(0, blob);
     signal.throwIfAborted();
     const payload = coldPayload(options, result);

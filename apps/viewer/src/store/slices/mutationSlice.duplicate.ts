@@ -7,6 +7,7 @@
  * bounds, mirrored at once from the source meshes and then re-meshed.
  */
 
+import { copyLiftedPositions } from '@/lib/held-lift';
 import { failedEdit, refusalFrom } from '@/lib/refusal';
 import type { MeshData } from '@ifc-lite/geometry';
 import { unionEntityBounds } from '@/utils/viewportUtils';
@@ -50,7 +51,7 @@ function cloneMeshesWithOffset(
     // Keep the buffer verbatim-local (f32-precise) and fold the duplicate's
     // viewerOffset into the per-element origin instead, so the copy lands at
     // original-world + offset without re-quantizing vertices at world scale.
-    const positions = new Float32Array(m.positions);
+    const positions = copyLiftedPositions(m.positions);
     const origin: [number, number, number] = [
       (m.origin?.[0] ?? 0) + viewerOffset.x,
       (m.origin?.[1] ?? 0) + viewerOffset.y,

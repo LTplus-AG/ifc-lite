@@ -111,11 +111,11 @@ export async function geometryBackingCommand(store: StoreApi<ReleaseState>, rend
 async function snapProbe(renderer: Renderer, points: Array<[number, number]>,
   { hiddenIds, isolatedIds }: ReturnType<ProbeVisibility>): Promise<SnapProbe[]> {
   const { feedReadbackAt, readbackFeeder } = await import('./readback-measure');
-  const { sceneGeometryReleased } = await import('./scene-released');
+  const { sceneHoldsReleasedShapes } = await import('./scene-released');
   const out: SnapProbe[] = [];
   for (const [x, y] of points) {
     // Under the viewport's own visibility: type-hidden meshes are uploaded and hidden only by id (#10867).
-    const outcome = sceneGeometryReleased(renderer) ? await feedReadbackAt(renderer, x, y, { hiddenIds, isolatedIds }) : 'resident';
+    const outcome = sceneHoldsReleasedShapes(renderer) ? await feedReadbackAt(renderer, x, y, { hiddenIds, isolatedIds }) : 'resident';
     if (outcome !== 'fed' && outcome !== 'no-hit' && outcome !== 'resident') {
       const error = outcome === 'unavailable' ? readbackFeeder(renderer).lastError?.message : undefined;
       out.push({ outcome, ...(error ? { error } : {}), expressId: null, instanced: false, point: null, snap: null });

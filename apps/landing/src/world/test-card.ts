@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** A graphics card for tests: draws nothing, but keeps the books on what lies on it and who has freed what. */
-import { type Camera, type Material, Mesh, type Object3D, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { type Camera, type Material, Mesh, type Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
 type Freed = WebGLRenderTarget | Material | Mesh['geometry'];
 
@@ -67,9 +67,11 @@ export function testCard(onWork: (work: Work, count: number) => void = () => und
     },
   };
   const screen = target;
+  // Without the real one's constructor, which wants a canvas.
+  const renderer: WebGLRenderer = Object.setPrototypeOf(card, WebGLRenderer.prototype);
   return {
     card,
-    renderer: card as unknown as WebGLRenderer,
+    renderer,
     screen,
     done,
     /**

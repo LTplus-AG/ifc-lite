@@ -186,7 +186,7 @@ const MAX_COMPONENT_DEPTH: usize = 8;
 /// unit of the chain has an unusable factor: the size of the whole is then
 /// unknown, not SI. A unit with no `ConversionFactor` reference has no
 /// factor to name, so the error names `outer_factor`.
-/// Twin of `componentLengthScale` in packages/parser/src/unit-extractor.ts.
+/// Twin of `componentScale` in packages/parser/src/conversion-factor-scale.ts.
 fn component_scale(
     decoder: &mut EntityDecoder,
     unit_ref: u32,

@@ -5,6 +5,7 @@
 import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { serializeBlocksToBuffer } from './entity-block-index.js';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
@@ -63,7 +64,7 @@ function exchange<T>(
     worker.onmessageerror = () => fail(new Error('Could not deserialize IFC scanner reply'));
     worker.onmessage = ({ data }: MessageEvent<ScanReply>) => {
       try {
-        if (data.kind === 'error') return fail(new Error(data.error));
+        if (data.kind === 'error') return fail(data.lengthUnitRefused ? new UnusableLengthUnitError() : new Error(data.error));
         receive(data, value => { cleanup(); resolve(value); }, fail);
       } catch (error) {
         fail(error);
@@ -157,13 +158,13 @@ function preambleBase64(bytes: Uint8Array): string {
 }
 
 function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanCompletePayload): FinalizeColdPayload {
-  const { schema, lengthScale, planeAngleToRadians, rtcZup, needsShift } = scout;
+  const { schema, lengthScale, planeAngleToRadians, unitReports, rtcZup, needsShift } = scout;
   const { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
     stripeHashes, boundsMinYup, boundsMaxYup } = result;
   return {
     manifestBase: {
       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
-      schema, lengthScale, planeAngleToRadians, rtcZup, needsShift, stripeHashes,
+      schema, lengthScale, planeAngleToRadians, unitReports, rtcZup, needsShift, stripeHashes,
       totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
       boundsMinYup, boundsMaxYup, preambleBase64: preambleBase64(scout.preamble),
       knownRepMapIds: Array.from(result.knownRepMapIds), tileCount: result.tiles.length,

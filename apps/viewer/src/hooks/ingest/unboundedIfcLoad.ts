@@ -8,6 +8,7 @@ import { toast } from '../../components/ui/toast.js';
 import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { lengthUnitFailure } from '../../lib/unbounded/length-unit-refusal.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
 import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
@@ -146,13 +147,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     session.dispose();
   };
   const fail = (error: Error) => {
-    const storage = storageFailure(error);
-    const message = storage ? resolve(storage.key) : error.message;
+    const unit = lengthUnitFailure(error);
+    const known = unit ?? storageFailure(error);
+    const message = known ? resolve(known.key) : error.message;
     if (owns()) {
       useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
         interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
     }
-    args.onError(message, storage?.code ?? 'unbounded_error');
+    args.onError(message, known?.code ?? 'unbounded_error', unit?.retry);
   };
   signal.addEventListener('abort', dispose, { once: true });
   try {
@@ -257,7 +259,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       return 'fallback';
     }
     if (!isCurrent() || signal.aborted) throw error;
-    if (error instanceof Error && storageFailure(error)) {
+    if (error instanceof Error && (lengthUnitFailure(error) || storageFailure(error))) {
       fail(error);
       args.settle();
       return 'handled';

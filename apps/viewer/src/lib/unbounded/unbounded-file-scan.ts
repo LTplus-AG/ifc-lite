@@ -6,6 +6,7 @@ import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { FirstProducts } from './first-products.js';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
@@ -52,7 +53,8 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   // Include the three preceding bytes for a split \S\ directive without
   // treating them as part of the independently scanned tail.
   const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
-  const units = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  const { lengthUnitRefused, ...units } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  if (lengthUnitRefused) throw new UnusableLengthUnitError();
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256, MAX_BLOCKS);
   const maps = new Set<number>();

@@ -22,5 +22,9 @@ D=rust/geometry/src/processors/advanced_face; export CARGO_PROFILE_DEV_DEBUG=0 C
 t() { cargo test -p ifc-lite-geometry --lib -- _14225 _14733 > "$O/$1.txt" 2>&1; local rc=$?
   echo "RESULT TESTS $1 exit=$rc $(grep -E '^test result' "$O/$1.txt")"; grep -E '^test .*(ok|FAILED)$' "$O/$1.txt" | sed 's/^test .*::/RC /' | sort; [ $rc = 101 ] && grep -q '^test ' "$O/$1.txt" || grep -A8 '^error' "$O/$1.txt" | head -30; }
 t with-fix
-git checkout -q $BASE -- $D/bspline.rs $D/bspline_span.rs; t without-fix-must-fail; git checkout -q "$NEW" -- $D
+# The fixes off in place: no second sum, the old cut-off.
+sed -i 's/if \[u, v\]\.iter()\.any(/if true || [u, v].iter().any(/' $D/bspline_weights.rs
+sed -i 's/if weights\.is_some() { 0\.0 } else { tol::BASIS_EPS }/tol::BASIS_EPS/' $D/bspline.rs
+[ "$(git diff --numstat -- $D | awk '{a+=$1; b+=$2} END {print a, b}')" = "2 2" ] || { echo "RESULT STOP the fix was not turned off"; exit 9; }
+t without-fix-must-fail; git checkout -q "$NEW" -- $D
 exit $bad

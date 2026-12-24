@@ -2,8 +2,7 @@
 //! The **from-meshes** GLB path: assemble a GLB from already-produced meshes (the
 //! viewer's `MeshData`, flattened) with no re-meshing, plus its fail-closed wrapper.
 //!
-//! Split out of `gltf.rs` to keep that module under its size ratchet; the logic is
-//! unchanged, so the emitted bytes are identical.
+//! Each mesh becomes one shape of the shared writer (`scene`), placed by its node.
 
 use super::pack::{Packed, Source};
 use super::scene::{Placed, Scene};

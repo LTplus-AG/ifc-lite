@@ -62,6 +62,8 @@ pub(super) fn build_face_cap(
     host_normals: &[Option<V3>],
     aabbs: &[(V3, V3)],
     band: f64,
+    extended: bool,
+    used_ext: &mut bool,
     caps: &mut Vec<PTri>,
 ) -> bool {
     match face {
@@ -93,7 +95,15 @@ pub(super) fn build_face_cap(
             let outward = add(scale(pf.u, n2[0]), scale(pf.v, n2[1]));
             let desired = scale(outward, -1.0);
             let plane_c = n2[0] * a[0] + n2[1] * a[1];
-            let coplanar = CoplanarHost::for_plane(host, host_normals, outward, plane_c, band);
+            let coplanar = if extended {
+                let c = CoplanarHost::for_plane(host, host_normals, outward, plane_c, band);
+                if !c.is_empty() {
+                    *used_ext = true;
+                }
+                c
+            } else {
+                CoplanarHost::empty(band)
+            };
             // Inject the canonical breakpoints of BOTH bounding cap planes
             // that lie on this strip's edge line, so the strip subdivides its
             // shared boundary exactly like the neighbouring caps do.
@@ -142,9 +152,9 @@ pub(super) fn build_face_cap(
                 caps,
             )
         }
-        Face::Cap { j } => {
-            build_plane_cap(pf, j, seams, plane_pts, host, host_normals, aabbs, band, caps)
-        }
+        Face::Cap { j } => build_plane_cap(
+            pf, j, seams, plane_pts, host, host_normals, aabbs, band, extended, used_ext, caps,
+        ),
     }
 }
 
@@ -160,6 +170,8 @@ fn build_plane_cap(
     host_normals: &[Option<V3>],
     aabbs: &[(V3, V3)],
     band: f64,
+    extended: bool,
+    used_ext: &mut bool,
     caps: &mut Vec<PTri>,
 ) -> bool {
     let wdepth = pf.planes[j];
@@ -202,7 +214,15 @@ fn build_plane_cap(
     let in_lower = |q: V2| j > 0 && pip(q, &pf.profiles[j - 1]);
     let in_upper = |q: V2| j < pf.profiles.len() && pip(q, &pf.profiles[j]);
     let (plane_n, plane_c) = face_plane(pf, Face::Cap { j }).unwrap_or((pf.d, wdepth));
-    let coplanar = CoplanarHost::for_plane(host, host_normals, plane_n, plane_c, band);
+    let coplanar = if extended {
+        let c = CoplanarHost::for_plane(host, host_normals, plane_n, plane_c, band);
+        if !c.is_empty() {
+            *used_ext = true;
+        }
+        c
+    } else {
+        CoplanarHost::empty(band)
+    };
     // Fast skip for the OUTERMOST caps with no seams (the common
     // extended-cap case): probe the adjacent slab interior.
     if seams.is_empty() && (j == 0 || j == pf.profiles.len()) {

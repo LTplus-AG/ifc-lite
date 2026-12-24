@@ -43,6 +43,16 @@ pub(super) fn point_inside(tris: &[PTri], aabbs: &[(V3, V3)], point: V3) -> bool
 /// a genuine blind-recess bottom (host material beyond the cap) keeps its
 /// authored plane.
 pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3, V3)]) -> ExistingFloors {
+    extend_prism_caps_mode(pf, tris, aabbs, false, &mut false)
+}
+
+pub(super) fn extend_prism_caps_mode(
+    pf: &mut PrismFrame,
+    tris: &[PTri],
+    aabbs: &[(V3, V3)],
+    extended: bool,
+    used_ext: &mut bool,
+) -> ExistingFloors {
     let span = pf.d1() - pf.d0();
     let delta = (span * 0.1).clamp(0.005, 0.5);
     let mag = pf.corner_mag();
@@ -83,7 +93,9 @@ pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3
             pf.planes[0] -= delta;
         }
     }
-    super::coplanar::extend_interior_step_caps(pf, tris, aabbs, band, pad);
+    if extended && super::coplanar::extend_interior_step_caps(pf, tris, aabbs, band, pad) {
+        *used_ext = true;
+    }
     super::paired_cap::adjust_paired_cap(pf, tris)
 }
 
@@ -154,7 +166,13 @@ pub(super) fn ring_is_simple(ring: &[V2]) -> bool {
     true
 }
 
-pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3, V3)]) {
+pub(super) fn extend_profile_edges(
+    pf: &mut PrismFrame,
+    tris: &[PTri],
+    aabbs: &[(V3, V3)],
+    extended: bool,
+    used_ext: &mut bool,
+) {
     let mag = pf.corner_mag();
     let band = 2.0e-4_f64.max(mag * 4.0e-7);
     for k in 0..pf.profiles.len() {
@@ -192,7 +210,7 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
                 continue;
             }
             let min_sin = (cr_prev.abs() / lp).min(cr_next.abs() / ln);
-            if min_sin < 0.01 {
+            if min_sin < if extended { 0.01 } else { 0.1 } {
                 i += 1;
                 continue;
             }
@@ -240,15 +258,10 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
             let (na, nb) = if let Some(pair) = precomputed {
                 pair
             } else {
-                // Translate the edge line by delta and re-derive its two corners
-                // as intersections with the neighbour edge lines.
                 let line_pt = [a[0] + n2[0] * delta, a[1] + n2[1] * delta];
                 let isect = |p0: V2, dir0: V2| -> Option<V2> {
-                    // line_pt + t·ed  ==  p0 + s·dir0
                     let den = ed[0] * dir0[1] - ed[1] * dir0[0];
-                    if den.abs() < 1.0e-12 {
-                        return None;
-                    }
+                    if den.abs() < 1.0e-12 { return None; }
                     let dx = [p0[0] - line_pt[0], p0[1] - line_pt[1]];
                     let t = (dx[0] * dir0[1] - dx[1] * dir0[0]) / den;
                     Some([line_pt[0] + ed[0] * t, line_pt[1] + ed[1] * t])
@@ -262,43 +275,27 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
                 };
                 (na, nb)
             };
-            // Commit the extension only if the resulting ring stays SIMPLE and
-            // still contains the authored profile. `ccw_area` accepts a
-            // self-intersecting ring (positive signed area), so the downstream
-            // volume self-check cannot catch an over/under-cut from a folded
-            // non-convex ring — validate here and keep the un-extended edge
-            // otherwise.
             let mut cand = pf.profiles[k].clone();
             cand[i] = na;
             cand[(i + 1) % n] = nb;
-            // Boundary-tolerant containment: the authored corners are collinear
-            // with (and on the boundary of) `cand`, so a strict interior test
-            // is unusable — `contain_eps` (≫ the collinearity float error, ≪
-            // any real shrink) accepts a genuine outward growth and rejects a
-            // reflex corner that pulled the profile inward.
             let contain_eps = 1.0e-6 * (1.0 + mag);
             if ring_is_simple(&cand) && ring_contains_ring(&cand, &authored, contain_eps) {
                 pf.profiles[k] = cand;
+                if min_sin < 0.1 { *used_ext = true; }
             }
             i += 1;
         }
-        // Refresh the slab area (the interior point stays valid — the profile
-        // only grew).
         let mut ring = pf.profiles[k].clone();
         if let Some(area) = ccw_area(&mut ring) {
             pf.profiles[k] = ring;
             pf.slab_area[k] = area;
         }
     }
-    // Refresh the overall bbox.
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     for prof in &pf.profiles {
         for p in prof {
-            for k in 0..2 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
-            }
+            for k in 0..2 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); }
         }
     }
     pf.bb = (lo, hi);

@@ -109,6 +109,10 @@ pub(super) struct CoplanarHost<'a> {
 }
 
 impl<'a> CoplanarHost<'a> {
+    pub(super) fn empty(band: f64) -> Self {
+        Self { tris: Vec::new(), band }
+    }
+
     pub(super) fn for_plane(
         host: &'a [PTri],
         host_normals: &[Option<V3>],
@@ -127,17 +131,17 @@ impl<'a> CoplanarHost<'a> {
         Self { tris, band }
     }
 
-    /// True iff `c3` projects inside (or within `band` of) a coplanar host
-    /// triangle.
-    fn covers(&self, c3: V3) -> bool {
-        self.tris.iter().any(|&(t, n)| point_on_tri(c3, t, n, self.band))
+    pub(super) fn is_empty(&self) -> bool {
+        self.tris.is_empty()
     }
 
     /// Host-parity classification for a cap point `c3` with reveal normal
-    /// `desired`. Off any coplanar host face this is the standard parity test;
-    /// on a coplanar host face a true interior reveal must have host material
-    /// on BOTH sides of the plane (rejecting both same-normal flush faces and
-    /// opposite-normal grazing faces while keeping internal multi-shell walls).
+    /// `desired`. Off any coplanar host face this is the standard parity test.
+    /// On a coplanar host triangle whose normal already matches `desired`
+    /// (e.g. a kept grazing face or an adjacent layer's core face), suppress
+    /// the reveal cap so the face is never doubled. On a same-normal flush
+    /// face (`dot(n, desired) < 0`), emit a cap only when solid host material
+    /// exists on both sides of the plane.
     pub(super) fn cap_point_inside(
         &self,
         c3: V3,
@@ -145,10 +149,21 @@ impl<'a> CoplanarHost<'a> {
         host: &[PTri],
         aabbs: &[(V3, V3)],
     ) -> bool {
-        if !self.tris.is_empty() && self.covers(c3) {
-            let shift = scale(desired, 2.0 * self.band);
-            return point_inside(host, aabbs, add(c3, shift))
-                && point_inside(host, aabbs, sub(c3, shift));
+        if !self.tris.is_empty() {
+            let mut covered = false;
+            for &(t, n) in &self.tris {
+                if point_on_tri(c3, t, n, self.band) {
+                    if dot(n, desired) > 0.0 {
+                        return false;
+                    }
+                    covered = true;
+                }
+            }
+            if covered {
+                let shift = scale(desired, 2.0 * self.band);
+                return point_inside(host, aabbs, add(c3, shift))
+                    && point_inside(host, aabbs, sub(c3, shift));
+            }
         }
         point_inside(host, aabbs, c3)
     }
@@ -268,10 +283,11 @@ pub(super) fn extend_interior_step_caps(
     aabbs: &[(V3, V3)],
     band: f64,
     pad: f64,
-) {
+) -> bool {
     if pf.planes.len() < 3 {
-        return;
+        return false;
     }
+    let mut moved = false;
     let contain_eps = 1.0e-6 * (1.0 + pf.corner_mag());
     for j in 1..pf.planes.len() - 1 {
         let lo_in_hi = polygon_contains_polygon(&pf.profiles[j], &pf.profiles[j - 1], contain_eps);
@@ -297,6 +313,7 @@ pub(super) fn extend_interior_step_caps(
             let probe = pf.lift(interior[0], interior[1], (slab_lo + slab_hi) * 0.5);
             if !point_inside(tris, aabbs, probe) {
                 pf.planes[j] -= step;
+                moved = true;
             }
         } else {
             let gap = pf.planes[j + 1] - pf.planes[j];
@@ -316,9 +333,11 @@ pub(super) fn extend_interior_step_caps(
             let probe = pf.lift(interior[0], interior[1], (slab_lo + slab_hi) * 0.5);
             if !point_inside(tris, aabbs, probe) {
                 pf.planes[j] += step;
+                moved = true;
             }
         }
     }
+    moved
 }
 
 /// Swept trapezoid `[na_band, nb_band, nb, na]` and interior probe for an

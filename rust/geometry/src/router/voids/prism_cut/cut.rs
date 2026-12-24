@@ -24,6 +24,16 @@ use super::ptri::PTri;
 pub(super) fn cut_prism(
     tris: &[PTri], pf: &PrismFrame, existing_floors: ExistingFloors,
 ) -> Result<Vec<PTri>, usize> {
+    cut_prism_mode(tris, pf, existing_floors, false, &mut false)
+}
+
+pub(super) fn cut_prism_mode(
+    tris: &[PTri],
+    pf: &PrismFrame,
+    existing_floors: ExistingFloors,
+    extended: bool,
+    used_ext: &mut bool,
+) -> Result<Vec<PTri>, usize> {
     let faces = stack_faces(pf);
     if faces.len() > u16::MAX as usize {
         return Err(7);
@@ -78,10 +88,13 @@ pub(super) fn cut_prism(
         let tri_n = host_normals[index];
         let mut coplanar_faces: Vec<Face> = Vec::new();
         for (fi, (&face, &(m, c))) in faces.iter().zip(&planes).enumerate() {
-            if let Some(tn) = tri_n {
-                if tri_coplanar_with_plane(t, tn, m, c, band) {
-                    coplanar_faces.push(face);
-                    continue;
+            if extended {
+                if let Some(tn) = tri_n {
+                    if tri_coplanar_with_plane(t, tn, m, c, band) {
+                        coplanar_faces.push(face);
+                        *used_ext = true;
+                        continue;
+                    }
                 }
             }
             // Chord of T with this face plane (strict >0 side test — symmetric
@@ -156,6 +169,8 @@ pub(super) fn cut_prism(
         &aabbs,
         band,
         existing_floors,
+        extended,
+        used_ext,
     )?;
 
     if !partition_consistent(tris, &out, &inside, &aabbs) {
@@ -295,6 +310,8 @@ fn reconstruct_caps(
     aabbs: &[(V3, V3)],
     band: f64,
     existing_floors: ExistingFloors,
+    extended: bool,
+    used_ext: &mut bool,
 ) -> Result<Vec<PTri>, usize> {
     // Canonical per-cap-plane breakpoints: the vertices of both adjacent
     // profiles plus every proper crossing between their ring edges. Injected
@@ -330,6 +347,8 @@ fn reconstruct_caps(
             host_normals,
             aabbs,
             band,
+            extended,
+            used_ext,
             &mut caps,
         ) {
             return Err(7);

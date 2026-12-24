@@ -9,9 +9,9 @@
 use super::super::admission::{aabb_engulfs, min_opening_volume, ENGULF_TOLERANCE};
 use super::super::{CutterKind, VoidContext};
 use super::checks::{consolidated_change_is_measurable, result_volume_within_bounds};
-use super::cut::cut_prism;
+use super::cut::cut_prism_mode;
 use super::detect::{opening_aabb_obb, try_merge_prisms};
-use super::extension::{extend_prism_caps, extend_profile_edges};
+use super::extension::{extend_prism_caps_mode, extend_profile_edges};
 use super::frame::{obb_overlaps, PrismFrame};
 use super::kit::{dot, V3};
 use super::opening_prism::prepare_prism;
@@ -19,8 +19,39 @@ use super::ptri::{mesh_from_ptris, ptris_from_mesh, PTri};
 use super::{defer, finish, finish_cut_verdict, reconsolidate, record_cut, tjunction_close};
 use crate::math::aabb::Aabb3;
 use crate::mesh::Mesh;
-use crate::mesh_check::closed_enough_to_emit;
+use crate::mesh_check::{closed_enough_to_emit, Degenerate, EdgeLedger, VertexKey};
 use crate::program::openings::execute::Execution;
+
+/// Order-independent open-edge count on the 0.1 mm closure grid.
+fn open_edge_count(mesh: &Mesh) -> usize {
+    EdgeLedger::build(mesh, VertexKey::GridDiv(1.0e-4), Degenerate::SkipTriangle)
+        .unbalanced()
+        .count()
+}
+
+/// Order-independent exact over-used edge count (doubled-face fin indicator).
+fn over_used_count(mesh: &Mesh) -> usize {
+    EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle)
+        .multiplicity_defects()
+        .over_used
+}
+
+struct PassResult {
+    outcome: Option<(Mesh, Option<VoidContext>)>,
+    committed_ops: usize,
+    residual_len: usize,
+    defers: Vec<usize>,
+    used_ext: bool,
+}
+
+fn commit_telemetry(pass: &PassResult) {
+    for &reason in &pass.defers {
+        defer(reason);
+    }
+    if pass.outcome.is_some() {
+        record_cut(pass.committed_ops, pass.residual_len);
+    }
+}
 
 // ─────────────────────────────── the driver ─────────────────────────────────
 
@@ -138,7 +169,7 @@ impl Execution {
         // from `mesh.indices`. Auditing first would PANIC (abort under
         // panic=abort) on a malformed host index instead of recording
         // `host_promote_fail` and deferring. Post-promotion all indices are valid.
-        let Some(mut tris) = ptris_from_mesh(mesh) else {
+        let Some(tris) = ptris_from_mesh(mesh) else {
             defer(1);
             return None;
         };
@@ -151,33 +182,70 @@ impl Execution {
             return None;
         }
         let min_vol = min_opening_volume(self.tessellation_quality);
+        let plan = plan_cuts(mesh, ctx);
+        let ext = Self::run_prism_pass(mesh, ctx, &tris, &plan, min_vol, true);
+        if !ext.used_ext {
+            commit_telemetry(&ext);
+            return ext.outcome;
+        }
+        if let Some((ref out, None)) = ext.outcome {
+            if open_edge_count(out) == 0 {
+                commit_telemetry(&ext);
+                return ext.outcome;
+            }
+        }
+        // Extended coplanar/step/acute handling changed this host but did not
+        // close cleanly without residuals. Compare once against the unmodified
+        // base prism route so a closed base product can never end up open.
+        let base = Self::run_prism_pass(mesh, ctx, &tris, &plan, min_vol, false);
+        let keep_ext = match (&ext.outcome, &base.outcome) {
+            (None, None) => true,
+            (None, Some((out_b, _))) => {
+                !ext.defers.contains(&4) && over_used_count(out_b) > over_used_count(mesh)
+            }
+            (Some((out_e, _)), None) => open_edge_count(out_e) <= open_edge_count(mesh),
+            (Some((out_e, rem_e)), Some((out_b, rem_b))) => {
+                let re = rem_e.as_ref().map_or(0, |r| r.merged_openings.len());
+                let rb = rem_b.as_ref().map_or(0, |r| r.merged_openings.len());
+                (re, open_edge_count(out_e)) <= (rb, open_edge_count(out_b))
+            }
+        };
+        let chosen = if keep_ext { ext } else { base };
+        commit_telemetry(&chosen);
+        chosen.outcome
+    }
 
-        let CutPlan { cands, vetoed, mut residual_idx } = plan_cuts(mesh, ctx);
+    fn run_prism_pass(
+        mesh: &Mesh,
+        ctx: &VoidContext,
+        initial_tris: &[PTri],
+        plan: &CutPlan,
+        min_vol: f64,
+        extended: bool,
+    ) -> PassResult {
+        let mut tris = initial_tris.to_vec();
+        let mut residual_idx = plan.residual_idx.clone();
+        let mut defers = Vec::new();
+        let mut used_ext = false;
 
         // ── Sequential analytic cuts ────────────────────────────────────────
         let mut single_prism = None;
         let mut committed_ops = 0usize;
         let mut committed_cutter_volume = 0.0;
         let mut refine_boxes: Vec<([f64; 3], [f64; 3])> = Vec::new();
-        for (cand, veto) in cands.iter().zip(&vetoed) {
+        for (cand, veto) in plan.cands.iter().zip(&plan.vetoed) {
             crate::progress::tick();
             let mut ok = false;
             if *veto {
-                defer(6);
+                defers.push(6);
             } else if cand.pf.volume() < min_vol {
-                // Tiny cutters keep the exact path's (identical) skip
-                // semantics.
-                defer(3);
+                defers.push(3);
             } else {
                 let mut pf = cand.pf.clone();
                 if super::paired_cap::has_oblique_paired_cap(&pf, &tris) {
                     residual_idx.extend(cand.ops.iter().copied());
                     continue;
                 }
-                // Host projection intervals on the prism axes: no-overlap ⇒
-                // silent no-op (the exact path owns that diagnostic); engulf ⇒
-                // the exact path owns the redundant-void machinery (#964,
-                // #635).
                 let axes = [pf.u, pf.v, pf.d];
                 let bounds = Aabb3::from_points(
                     tris.iter()
@@ -189,29 +257,33 @@ impl Execution {
                 let phi = [pf.bb.1[0], pf.bb.1[1], pf.d1()];
                 let overlap = (0..3).all(|k| phi[k] > hlo[k] && plo[k] < hhi[k]);
                 if !overlap {
-                    defer(4);
+                    defers.push(4);
                 } else {
                     let aabbs: Vec<(V3, V3)> = tris.iter().map(PTri::aabb).collect();
-                    let existing_floors = extend_prism_caps(&mut pf, &tris, &aabbs);
-                    extend_profile_edges(&mut pf, &tris, &aabbs);
+                    let existing_floors =
+                        extend_prism_caps_mode(&mut pf, &tris, &aabbs, extended, &mut used_ext);
+                    extend_profile_edges(&mut pf, &tris, &aabbs, extended, &mut used_ext);
                     let plo = [pf.bb.0[0], pf.bb.0[1], pf.d0()];
                     let phi = [pf.bb.1[0], pf.bb.1[1], pf.d1()];
                     let engulfs = aabb_engulfs(plo, phi, hlo, hhi, ENGULF_TOLERANCE);
                     if engulfs {
-                        defer(5);
+                        defers.push(5);
                     } else {
-                        match cut_prism(&tris, &pf, existing_floors) {
+                        match cut_prism_mode(&tris, &pf, existing_floors, extended, &mut used_ext) {
                             Ok(outcome) => {
                                 committed_cutter_volume += pf.volume();
                                 tris = outcome;
                                 committed_ops += cand.ops.len();
                                 ok = true;
                                 refine_boxes.push(refinement_region(&pf));
-                                if cands.len() == 1 && residual_idx.is_empty() && existing_floors == [None; 2] {
+                                if plan.cands.len() == 1
+                                    && residual_idx.is_empty()
+                                    && existing_floors == [None; 2]
+                                {
                                     single_prism = Some(pf);
                                 }
                             }
-                            Err(reason) => defer(reason),
+                            Err(reason) => defers.push(reason),
                         }
                     }
                 }
@@ -221,11 +293,23 @@ impl Execution {
             }
         }
         if committed_ops == 0 {
-            return None;
+            return PassResult { outcome: None, committed_ops: 0, residual_len: 0, defers, used_ext };
         }
 
-        let (mut out, unresolved) = finish_prism(mesh, &tris, &refine_boxes, residual_idx.is_empty())
-            .inspect_err(|&reason| defer(reason)).ok()?;
+        let (mut out, unresolved) =
+            match finish_prism(mesh, &tris, &refine_boxes, residual_idx.is_empty()) {
+                Ok(v) => v,
+                Err(reason) => {
+                    defers.push(reason);
+                    return PassResult {
+                        outcome: None,
+                        committed_ops: 0,
+                        residual_len: 0,
+                        defers,
+                        used_ext,
+                    };
+                }
+            };
         if unresolved {
             if let Some(recut) = single_prism.and_then(|pf| {
                 super::interface_patch::recut(mesh, &out, &pf, &refine_boxes)
@@ -234,7 +318,6 @@ impl Execution {
             }
         }
 
-        // Residual openings in their original classification order.
         residual_idx.sort_unstable();
         let residual: Vec<CutterKind> = residual_idx
             .iter()
@@ -242,11 +325,10 @@ impl Execution {
             .collect();
 
         if !result_volume_within_bounds(mesh, &out, committed_cutter_volume) {
-            defer(8);
-            return None;
+            defers.push(8);
+            return PassResult { outcome: None, committed_ops: 0, residual_len: 0, defers, used_ext };
         }
-        record_cut(committed_ops, residual.len());
-
+        let residual_len = residual.len();
         let residual_ctx = if residual.is_empty() {
             None
         } else {
@@ -257,7 +339,13 @@ impl Execution {
                 bool2d: None,
             })
         };
-        Some((out, residual_ctx))
+        PassResult {
+            outcome: Some((out, residual_ctx)),
+            committed_ops,
+            residual_len,
+            defers,
+            used_ext,
+        }
     }
 }
 

@@ -101,7 +101,9 @@ impl Side<'_> {
 
     /// Whether no face of the host reaches between the flush band and the end
     /// of the push over the box around the cutter. One point then answers for
-    /// all of them, which is the common case of an opening that exits.
+    /// all of them, which is the common case of an opening that exits. In a
+    /// host that is not closed the points can still differ. There the nearest
+    /// one decides alone, and where its two rays disagree the cap is pushed.
     fn undivided(&self, host: &Mesh) -> bool {
         let (f, (from, dir)) = (self.frame, self.cap());
         let axes = [f.frame.cross_a, f.frame.cross_b, f.frame.depth * dir];

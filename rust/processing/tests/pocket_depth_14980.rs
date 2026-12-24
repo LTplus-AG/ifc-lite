@@ -47,8 +47,8 @@ fn fault(what: &str, slab: &Slab) -> Option<String> {
     let right = (out.volume - expected).abs() < 1.0e-4 && out.failures == 0 && out.open_edges == 0 && floors.is_empty();
     (!right).then(|| {
         format!(
-            "{what}, turned by {}: volume {:.4} for {expected:.4}, {} failed cuts, {} open edges, wrong floors {floors:?}",
-            slab.turn, out.volume, out.failures, out.open_edges,
+            "{what}, pitched by {}, turned by {}: volume {:.4} for {expected:.4}, {} failed cuts, {} open edges, wrong floors {floors:?}",
+            slab.pitch, slab.turn, out.volume, out.failures, out.open_edges,
         )
     })
 }
@@ -130,8 +130,24 @@ fn an_opening_that_leaves_the_host_is_cut_through() {
             ("flush beside a hole", slab(&[MIDDLE], [SOUTH, NORTH, NORTH_EAST].map(flush).to_vec(), turn)),
             ("across the slab's edge", slab(&[MIDDLE], [[1250.0, 700.0], [-1250.0, -700.0], [700.0, -1250.0]].map(flush).to_vec(), turn)),
             ("thin part of a stepped slab", stepped(vec![flush([-700.0, 0.0]), flush([700.0, 0.0])])),
-            ("across the step", stepped(vec![flush([100.0, 0.0])])),
         ]);
+    }
+}
+
+/// An opening across the step of a slab ends on the underside of the thin part
+/// and inside the thick one. It opens the thin part, with no skin left over it,
+/// and goes no deeper into the thick part than authored. On a pitched slab the
+/// two faces that meet there are rounded.
+#[test]
+fn an_opening_across_a_step_opens_only_the_thin_part() {
+    for turn in [0.0, 33.0, 45.0] {
+        for pitch in [0.0, 10.0, 30.0] {
+            let stepped = |at| Slab { step: 200.0, pitch, ..slab(&[], vec![opening(at, -400.0)], turn) };
+            check([
+                ("mostly over the thick part", stepped([100.0, 0.0])),
+                ("mostly over the thin part", stepped([-100.0, 700.0])),
+            ]);
+        }
     }
 }
 

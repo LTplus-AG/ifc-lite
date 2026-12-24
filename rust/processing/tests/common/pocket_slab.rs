@@ -70,15 +70,21 @@ impl Slab {
         if x > 0.0 { -THICKNESS - self.step } else { -THICKNESS }
     }
 
-    /// What is left of the slab, in cubic metres, counted on the authored
-    /// coordinates: the cells of the grid all sides span.
-    pub fn expected(&self) -> f64 {
-        let cuts = [0, 1].map(|k| {
+    /// Where the edges of all rectangles and the step lie, along each side.
+    fn cuts(&self) -> [Vec<f64>; 2] {
+        [0, 1].map(|k| {
             let rects = self.holes.iter().chain(self.openings.iter().map(|o| &o.plan)).chain([&self.plan]);
             let mut cuts: Vec<f64> = rects.flat_map(|r| r[k]).chain([0.0]).collect();
             cuts.sort_by(f64::total_cmp);
+            cuts.dedup();
             cuts
-        });
+        })
+    }
+
+    /// What is left of the slab, in cubic metres, counted on the authored
+    /// coordinates: the cells of the grid all sides span.
+    pub fn expected(&self) -> f64 {
+        let cuts = self.cuts();
         let mut left = 0.0;
         for x in cuts[0].windows(2) {
             for y in cuts[1].windows(2) {
@@ -187,16 +193,19 @@ DATA;
     }
 
     /// The openings whose floor is not where it was authored, over a grid of
-    /// points in each: `(opening, authored, found)`, heights in millimetres.
+    /// points in each and 1 mm to both sides of every authored edge that
+    /// crosses it: `(opening, authored, found)`, heights in millimetres.
     pub fn wrong_floors(&self, result: &ProcessingResult) -> Vec<(usize, f64, f64)> {
-        let faces = self.faces(result);
+        let (faces, cuts) = (self.faces(result), self.cuts());
         let mut wrong = Vec::new();
         for (k, opening) in self.openings.iter().enumerate() {
-            let at = |side: usize, i: usize| {
+            let along = [0, 1].map(|side| {
                 let [from, to] = opening.plan[side];
-                from + (to - from) * [0.021, 0.253, 0.517, 0.739, 0.977][i]
-            };
-            let points = (0..25).map(|i| [at(0, i % 5), at(1, i / 5)]).filter(|p| within(&self.plan, *p));
+                let grid = [0.021, 0.253, 0.517, 0.739, 0.977].map(|share| from + (to - from) * share);
+                let edges = cuts[side].iter().flat_map(|c| [c - 1.0, c + 1.0]).filter(|c| from < *c && *c < to);
+                grid.into_iter().chain(edges).collect::<Vec<f64>>()
+            });
+            let points = along[0].iter().flat_map(|x| along[1].iter().map(|y| [*x, *y])).filter(|p| within(&self.plan, *p));
             let worst = points
                 .map(|p| (self.floor_at(p), height(&faces, p)))
                 // Two infinities are equal, one alone is not within 0.05 mm.

@@ -440,6 +440,20 @@ describe('When a model does not load again (#14860)', () => {
     assert.deepEqual(edited(), ['b.ifcx']);
   });
 
+  it('Retry touches nothing when the session was replaced while the question was open', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    save('b.ifcx', `${SAMPLE} `);
+    await clickRetry();
+    assert.ok(button(DISCARD), 'the person is asked');
+    act(() => { state().resetViewerState(); state().clearAllModels(); });
+    editProperty('b.ifcx'); // work of the new session, under the same id
+    act(() => button(DISCARD)!.click());
+    await waitFor(() => !isFederationRebuilding(), 'Retry is done');
+    assert.deepEqual(edited(), ['b.ifcx'], 'the work of the new session stays');
+    assert.deepEqual([...state().models.keys()], [], 'nothing is loaded into it');
+    assert.equal(button('Retry'), undefined, 'and nothing is offered in it');
+  });
+
   it('closing the message gives the edits up, and Retry on the error card with them', async () => {
     await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     act(() => useViewerStore.setState({ georefMutations: new Map([['b.ifcx', { mapConversion: { eastings: 5 } }]]) }));

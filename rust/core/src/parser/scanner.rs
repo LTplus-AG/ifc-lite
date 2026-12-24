@@ -10,6 +10,7 @@
 #[path = "scanner_header.rs"]
 mod scanner_header;
 use scanner_header::data_section_start;
+use super::structural::StructuralWindow;
 
 // The per-attribute read lives next door, per this file's own split pattern
 // (see `scanner_attributes.rs`'s doc comment).
@@ -46,10 +47,8 @@ pub struct EntityScanner<'a> {
     skipped_oversized_id_starts: Vec<usize>,
     /// See [`Self::malformed_record_starts`] for what these point at.
     malformed_record_starts: Vec<usize>,
-    /// No `/` in `bytes[slash_from..next_slash]`, and `next_slash` is a `/` or
-    /// `bytes.len()`: the cache behind `find_entity_end`'s comment probe.
-    slash_from: usize,
-    next_slash: usize,
+    /// Where the walk over a record body finds its next `'`, `;`, `=` or `/`.
+    window: StructuralWindow,
 }
 
 impl<'a> EntityScanner<'a> {
@@ -64,14 +63,7 @@ impl<'a> EntityScanner<'a> {
         T: AsRef<[u8]> + ?Sized,
     {
         let bytes = content.as_ref();
-        Self {
-            bytes,
-            position: data_section_start(bytes),
-            skipped_oversized_id_starts: Vec::new(),
-            malformed_record_starts: Vec::new(),
-            slash_from: usize::MAX,
-            next_slash: 0,
-        }
+        Self::new_at(bytes, data_section_start(bytes))
     }
 
     /// Create a scanner positioned at a specific byte offset.
@@ -95,8 +87,7 @@ impl<'a> EntityScanner<'a> {
             position: clamped,
             skipped_oversized_id_starts: Vec::new(),
             malformed_record_starts: Vec::new(),
-            slash_from: usize::MAX,
-            next_slash: 0,
+            window: StructuralWindow::EMPTY,
         }
     }
 

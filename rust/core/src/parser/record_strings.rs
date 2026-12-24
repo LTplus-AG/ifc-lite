@@ -25,7 +25,7 @@
 //! the Blob worker's copies in `scan-worker-lexing.ts`; change them together.
 
 use super::lexical::skip_step_trivia;
-use crate::step_encoding::step_string_literal_end;
+use crate::step_encoding::string_literal_end_by;
 
 /// What the quote at `quote` is, called only where it would close a string:
 /// after the PAGE operand (#7540) and doubled-quote tests.
@@ -41,7 +41,7 @@ pub(super) enum QuoteEnd {
 /// Where a string literal that opens at `open` ends, as a record scan reads
 /// it: the one quote step of [`close_step_record`](super::lexical::close_step_record)
 /// and the scanner's record-end walk (F4-3, CORE-8). It was open-coded in both:
-/// [`step_string_literal_end`] (the `''` and `\S\` operand rule) followed by
+/// [`string_literal_end_by`] (the `''` and `\S\` operand rule) followed by
 /// [`string_parameter_end`] (the #7541 rule).
 pub(super) enum LiteralEnd {
     /// Offset just past the closing quote.
@@ -53,8 +53,12 @@ pub(super) enum LiteralEnd {
 }
 
 #[inline(always)]
-pub(super) fn literal_end_framed(bytes: &[u8], open: usize) -> LiteralEnd {
-    let Some(past) = step_string_literal_end(bytes, open) else {
+pub(super) fn literal_end_framed(
+    bytes: &[u8],
+    open: usize,
+    next_quote: impl FnMut(usize) -> Option<usize>,
+) -> LiteralEnd {
+    let Some(past) = string_literal_end_by(bytes, open, next_quote) else {
         return LiteralEnd::Unreadable;
     };
     match string_parameter_end(bytes, past - 1) {

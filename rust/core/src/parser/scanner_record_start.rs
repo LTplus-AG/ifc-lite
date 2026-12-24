@@ -4,7 +4,7 @@
 
 //! Declaration-start hunt and type-keyword slice helpers for [`super::EntityScanner`].
 
-use crate::parser::lexical;
+use crate::parser::{lexical, structural::plain_text_end};
 
 impl<'a> super::EntityScanner<'a> {
     /// Locate the next `#<digits><trivia>=<keyword>` declaration start,
@@ -14,13 +14,19 @@ impl<'a> super::EntityScanner<'a> {
         let bytes = self.bytes;
         let len = bytes.len();
         loop {
+            // Between two records there is almost always a line break and
+            // nothing else, so the next '#' is read, not searched for.
+            let mut candidate = self.position;
+            while candidate < len && lexical::is_step_space(bytes[candidate]) {
+                candidate += 1;
+            }
             // Step (1): jump past any `/* … */` comment that starts at or
             // before the next candidate '#'. Use memchr2 so we look for
             // '#' and '/' in one SIMD pass — whichever comes first
             // decides the next move.
-            let remaining = &bytes[self.position..];
-            let next = memchr::memchr2(b'#', b'/', remaining)?;
-            let candidate = self.position + next;
+            if bytes.get(candidate) != Some(&b'#') {
+                candidate += memchr::memchr2(b'#', b'/', &bytes[candidate..])?;
+            }
             let candidate_byte = bytes[candidate];
 
             if candidate_byte == b'/' {
@@ -100,7 +106,11 @@ impl<'a> super::EntityScanner<'a> {
         // `IFCWALL/* n */(…)` is legal and its type name is IFCWALL).
         //
         // STEP whitespace includes vertical tab, unlike is_ascii_whitespace.
-        let mut type_end = type_start;
+        //
+        // Every byte before `plain_text_end` is printable ASCII and none of
+        // the enders, so the walk starts there and, for every real keyword,
+        // stops there.
+        let mut type_end = plain_text_end(self.bytes, type_start, line_end);
         let mut type_bytes_or = 0u8;
         while type_end < line_end {
             let b = self.bytes[type_end];
@@ -116,8 +126,9 @@ impl<'a> super::EntityScanner<'a> {
 
         let type_bytes = &self.bytes[type_start..type_end];
         if type_bytes_or.is_ascii() {
-            // SAFETY: the loop ORs every byte in this exact slice; a clear
-            // high bit proves every byte is ASCII and therefore valid UTF-8.
+            // SAFETY: `plain_text_end` passed only ASCII bytes and the loop
+            // ORs every byte after them, so a clear high bit proves this
+            // exact slice is ASCII and therefore valid UTF-8.
             unsafe { std::str::from_utf8_unchecked(type_bytes) }
         } else {
             std::str::from_utf8(type_bytes).unwrap_or("UNKNOWN")

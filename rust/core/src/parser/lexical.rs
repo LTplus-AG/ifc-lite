@@ -223,7 +223,7 @@ pub fn close_step_record(bytes: &[u8]) -> RecordClose {
             // The shared quote step (#7541): a string is jumped whole, and an
             // unescaped apostrophe leaves every later byte read inverted, so
             // no ')' found from there is this record's.
-            b'\'' => match super::record_strings::literal_end_framed(bytes, pos) {
+            b'\'' => match super::record_strings::literal_end_framed(bytes, pos, |from| crate::step_encoding::find_quote(bytes, from)) {
                 super::record_strings::LiteralEnd::Closes(past) => pos = past,
                 super::record_strings::LiteralEnd::Stray(_) => return RecordClose::Unbalanced,
                 super::record_strings::LiteralEnd::Unreadable => return RecordClose::Unreadable,

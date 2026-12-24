@@ -27,6 +27,7 @@
 //! number parser or keyword finder. `AttributeValue::String` and `get_string()`
 //! are already decoded, so never call `decode_ifc_string` on them again.
 
+mod byte_lane;
 pub mod header;
 mod keyword;
 mod lexical;
@@ -39,6 +40,7 @@ mod report_sink;
 pub use report_sink::scan_report_events;
 mod scanner;
 mod slots;
+mod structural;
 mod tokenizer;
 mod tokenizer_budget;
 

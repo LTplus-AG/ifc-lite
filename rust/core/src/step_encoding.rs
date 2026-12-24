@@ -69,9 +69,26 @@ pub fn find_ref_or_quote(bytes: &[u8]) -> Option<usize> {
 /// `@ifc-lite/encoding`.
 #[inline(always)]
 pub fn step_string_literal_end(bytes: &[u8], open: usize) -> Option<usize> {
+    string_literal_end_by(bytes, open, |from| find_quote(bytes, from))
+}
+
+/// Offset of the next `'` at or after `from`.
+#[inline(always)]
+pub(crate) fn find_quote(bytes: &[u8], from: usize) -> Option<usize> {
+    Some(from + memchr::memchr(b'\'', bytes.get(from..)?)?)
+}
+
+/// [`step_string_literal_end`] for a caller with its own search for the next
+/// `'` at or after an offset (the record scan asks its structural window).
+#[inline(always)]
+pub(crate) fn string_literal_end_by(
+    bytes: &[u8],
+    open: usize,
+    mut next_quote: impl FnMut(usize) -> Option<usize>,
+) -> Option<usize> {
     let mut p = open + 1;
     loop {
-        p += memchr::memchr(b'\'', bytes.get(p..)?)?;
+        p = next_quote(p)?;
         if is_page_quote_operand(bytes, p) {
             p += 1;
         } else if bytes.get(p + 1) == Some(&b'\'') {

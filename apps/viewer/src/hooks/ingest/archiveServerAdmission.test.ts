@@ -5,6 +5,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
 import JSZip from 'jszip';
+import { zipWithExtraField } from '@/test/zip-extra-field.js';
 import { inspectIfcArchiveAdmission } from './archiveServerAdmission.js';
 
 for (const image of [null, 'textures/wall.png', 'textures/wall.JPG']) {
@@ -26,9 +27,9 @@ for (const image of [null, 'textures/wall.png', 'textures/wall.JPG']) {
 
 for (const fault of ['truncated', 'oversized-directory', 'zip64', 'multipart', 'extra-model', 'unicode-path', 'zip64-extra', 'zip64-extra-only', 'zip64-compressed-size', 'zip64-local-offset'] as const) {
   it(`#10264 ZIP ${fault} cannot authorize an uninspected server upload`, async () => {
-    let bytes = zipSync({ 'model.ifc': strToU8('ISO-10303-21;'), ...(fault === 'extra-model' ? { 'other.ifc': strToU8('ISO-10303-21;') } : {}) },
-      fault === 'unicode-path' ? { extra: { 0x7075: new Uint8Array([1, 0, 0, 0, 0, ...strToU8('hidden.png')]) } } :
-      fault.startsWith('zip64-extra') ? { extra: { 0x0001: new Uint8Array(8) } } : {});
+    const entries = { 'model.ifc': strToU8('ISO-10303-21;'), ...(fault === 'extra-model' ? { 'other.ifc': strToU8('ISO-10303-21;') } : {}) };
+    let bytes = fault === 'unicode-path' ? zipWithExtraField(entries, 0x7075, new Uint8Array([1, 0, 0, 0, 0, ...strToU8('hidden.png')])) :
+      fault.startsWith('zip64-extra') ? zipWithExtraField(entries, 0x0001, new Uint8Array(8)) : zipSync(entries);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), end = bytes.length - 22;
     if (fault === 'truncated') bytes = bytes.slice(0, -5);
     if (fault === 'oversized-directory') view.setUint32(end + 12, 1024 * 1024 + 1, true);

@@ -28,7 +28,7 @@ use crate::{Point3, Vector3};
 /// 61 um in metres. Rounding moves a vertex up to 0.87 of a step along an
 /// oblique axis, so host and cutter together move under two steps; the other
 /// two are margin.
-const FLUSH_BAND: f64 = 4.0 * SNAP_GRID;
+pub(super) const FLUSH_BAND: f64 = 4.0 * SNAP_GRID;
 
 /// [`FLUSH_BAND`] where coordinates reach `mag`: never narrower than f32
 /// storage resolves there. The floor passes the band beyond about 150 m, so

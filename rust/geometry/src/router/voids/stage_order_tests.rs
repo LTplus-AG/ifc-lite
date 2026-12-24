@@ -10,7 +10,7 @@
 //! two neighbours it guards give different observable results, so swapping or
 //! dropping one turns it red:
 //!
-//! - Partition before ParamRect on the untouched core of a two-body wall;
+//! - Partition before ParamRect on the finish of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
 //! - malformed recut before the flap clip;
 //! - a rejected frame retry restoring the first run's diagnostics;
@@ -166,17 +166,16 @@ fn full_face_recess() -> String {
         .replace("'Recess',#121,1.0,1.0", "'Recess',#121,4.,3.")
 }
 
-/// #11423: the recess touches the core and cuts its finish sibling. ParamRect's
-/// penetration margin cuts the contact face if it runs before partitioning.
+/// #11423: the recess touches the core and cuts its finish sibling. ParamRect
+/// once cut 0.1 mm into the core here; it must now decline the core by itself,
+/// and partitioning must hand it back untouched.
 #[test]
 fn partition_preserves_the_core_before_param_rect() {
     crate::rect_fast::param_set_enabled_override(Some(true));
     let _reset = ResetOnDrop(|| crate::rect_fast::param_set_enabled_override(None));
     let router = GeometryRouter::with_scale(1.0);
     let (core, _, ctx) = split_wall_stages(&router, &full_face_recess(), 0);
-    let analytic = router.try_param_rect_cut(&core, &ctx).expect("ParamRect must accept on its own");
-    let removed = mesh_signed_volume(&core).abs() - mesh_signed_volume(&analytic).abs();
-    assert!((removed - 0.0012).abs() < 0.0001, "the unpartitioned margin removed {removed} m³");
+    assert!(router.try_param_rect_cut(&core, &ctx).is_none(), "a box that only touches the core cuts nothing");
     router.take_rect_fast_stats();
 
     let out = router.apply_void_context(core.clone(), &ctx, 100);

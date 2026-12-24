@@ -1,0 +1,3 @@
+pnpm exec playwright install --with-deps chrome chromium 2>&1 | tail -5
+pnpm --filter @ifc-lite/viewer run build
+E2E_GPU_STRICT=0 pnpm test:e2e:ci tests/e2e/panel-close-in-reach.e2e.spec.ts tests/e2e/narrow-sidebar-labels.e2e.spec.ts --reporter=list

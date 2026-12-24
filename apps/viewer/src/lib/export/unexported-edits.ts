@@ -10,9 +10,11 @@ import { collectChangedModels } from './model-changes.js';
 /** Unsaved changes per open model: what an export would write, and work that no export can write, which is lost all the same. */
 export function unsavedChanges(): Map<string, number> {
   const state = useViewerStore.getState();
-  const counts = new Map(collectChangedModels(state).models.map(({ id, changeCount }) => [id, changeCount]));
+  const { models, scheduleTargetModelId } = collectChangedModels(state);
+  const counts = new Map(models.map(({ id, changeCount }) => [id, changeCount]));
   for (const id of state.models.keys()) {
-    if (!counts.has(id) && (state.mutationViews.get(id)?.hasPendingChanges() || hasPendingScheduleEdits(state, id))) counts.set(id, 1);
+    if (!counts.has(id) && state.mutationViews.get(id)?.hasPendingChanges()) counts.set(id, 1);
+    if (id !== scheduleTargetModelId && hasPendingScheduleEdits(state, id)) counts.set(id, (counts.get(id) ?? 0) + (countGeneratedTasks(state.scheduleData) || 1));
   }
   return counts;
 }

@@ -51,6 +51,16 @@ describe('What a replaced model takes with it (#14927)', () => {
     });
   }
 
+  it('counts an edited schedule of an IFCX model next to its other edits', () => {
+    open(model('a', 'IFC5'));
+    const view = new MutablePropertyView(null, 'a');
+    view.setProperty(1, 'Pset_Test', 'Rating', 'A', PropertyValueType.String);
+    useViewerStore.setState({ mutationViews: new Map([['a', view]]) });
+    schedule(42, 'a', true);
+    assert.equal(exportable(), 1);
+    assert.equal(unexportedEdits().count, 2);
+  });
+
   it('does not count a schedule as it was read, or an inspected model', () => {
     open(model('a', 'IFC4'));
     useViewerStore.setState({ mutationViews: new Map([['a', new MutablePropertyView(null, 'a')]]) });

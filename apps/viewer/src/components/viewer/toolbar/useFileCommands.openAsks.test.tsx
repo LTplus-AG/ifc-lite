@@ -40,7 +40,7 @@ function Ingestion() {
   reloadForSettings = handleGeometrySettingsReload;
   return null;
 }
-const Host = () => <>{useFileCommands().fileInputs}<Ingestion /><LayersPanel /><ConfirmDialogHost /></>;
+const Host = () => <>{useFileCommands().fileInputs}<Ingestion /><LayersPanel onClose={() => {}} /><ConfirmDialogHost /></>;
 
 /** The viewer with one IFCX model open, and one unexported edit in it unless `edited` is false. */
 async function openViewer({ edited = true } = {}): Promise<HTMLElement> {
@@ -78,7 +78,7 @@ function watched(file: File): { file: File; reads: () => number } {
   let reads = 0;
   const { arrayBuffer, slice, stream, text } = file;
   Object.assign(file, {
-    arrayBuffer: () => { reads++; return arrayBuffer.call(file); }, slice: (...range: number[]) => { reads++; return slice.apply(file, range); },
+    arrayBuffer: () => { reads++; return arrayBuffer.call(file); }, slice: (...range: Parameters<File['slice']>) => { reads++; return slice.apply(file, range); },
     stream: () => { reads++; return stream.call(file); }, text: () => { reads++; return text.call(file); },
   });
   return { file, reads: () => reads };
@@ -210,30 +210,31 @@ describe('An edit nobody was asked about (#14927)', () => {
       edit('B');
       release();
       const refused = resolve('viewerShell.file.openEditedMeanwhile', { name: files.join(', ') });
-      await waitFor(() => names().join() !== OPEN || messages().includes(refused) || state().error === refused, 'the load has ended');
-      assert.ok(messages().includes(refused) || state().error === refused, 'the viewer says why');
+      const saysWhy = () => [...messages(), state().error ?? ''].some((message) => message.includes(refused)); // the error card names the file first
+      await waitFor(() => names().join() !== OPEN || saysWhy(), 'the load has ended');
+      assert.ok(saysWhy(), 'the viewer says why');
       assert.deepEqual(stores(), before, 'the model stays open');
       assert.equal(unexported(), 1);
     });
   }
 
-  it('is asked about when Retry follows a failed load', async (t: TestContext) => {
+  it('is asked about when Retry follows a failed load', async () => {
     const container = await openViewer({ edited: false });
-    const text = await sample('hello-wall.ifcx').text(), parse = JSON.parse;
-    let failed = false;
-    t.mock.method(JSON, 'parse', (...args: Parameters<typeof JSON.parse>) => {
-      if (!failed && args[0] === text) { failed = true; throw new SyntaxError('unreadable once'); }
-      return parse(...args);
-    });
-    choose(container, '#file-input-open', [sample('hello-wall.ifcx')]);
-    await waitFor(() => failed && state().lastLoadRetry !== null && !state().loading && names().join() === OPEN && stores()[0] !== null, 'the load failed, and the old model is open again');
-    const retry = state().lastLoadRetry!;
+    const before = stores(), whole = sample('hello-wall.ifcx');
+    const file = new File([(await whole.text()).slice(0, 20_000)], whole.name); // cut off, so it cannot be read
+    let retry: (() => void) | null = null;
+    const stop = useViewerStore.subscribe(({ lastLoadRetry }) => { retry ??= lastLoadRetry; }); // opening the old model again takes the card away
+    choose(container, '#file-input-open', [file]);
+    await waitFor(() => retry !== null && !state().loading && names().join() === OPEN && stores()[0] !== null && stores()[0] !== before[0], 'the load failed, and the old model is open again');
+    stop();
+    for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) Object.defineProperty(file, read, { value: whole[read].bind(whole) });
+    Object.defineProperty(file, 'size', { value: whole.size });
     edit('A');
-    act(() => { state().setError(null); retry(); }); // as the error card does
+    act(() => { state().setError(null); retry!(); }); // as the error card does
     await answer('Cancel');
     assert.deepEqual(names(), [OPEN]);
     assert.equal(unexported(), 1);
-    act(() => retry());
+    act(() => retry!());
     await agree();
     await waitFor(() => names().join() === 'hello-wall.ifcx' && !state().loading, 'the file is open');
   });

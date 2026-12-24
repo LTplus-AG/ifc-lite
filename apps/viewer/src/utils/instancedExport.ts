@@ -193,7 +193,7 @@ export function withInstancedMeshes(
   // Released CPU geometry (#10264): substitute what this operation read back; without its context, fail rather than export empty arrays.
   const prepared = context?.prepared ?? null;
   if (!prepared && geometryReleased(geometryResult, modelRange?.modelId ? [modelRange.modelId] : context?.scope)) {
-    throw new GeometryUnavailableError('Released geometry must be exported inside withReleasedExportGeometry');
+    throw new GeometryUnavailableError('Released geometry must be exported inside withReleasedExportGeometry', modelRange?.modelId);
   }
   if (context?.stored !== 'skip') geometryResult = withStoredFlatMeshes(geometryResult, context?.stored, modelRange?.modelId);
   if (prepared) {
@@ -201,7 +201,7 @@ export function withInstancedMeshes(
       if (meshIsResident(mesh)) return mesh;
       // Consumers pass copies (federation modelIndex, placement): resolve by provenance, keep their scalars.
       const copy = releasedCopyFrom(prepared.flat, mesh);
-      if (!copy) throw new GeometryUnavailableError(`Mesh of entity ${mesh.expressId} was not read back for export`);
+      if (!copy) throw new GeometryUnavailableError(`Mesh of entity ${mesh.expressId} was not read back for export`, modelRange?.modelId);
       return copy;
     }) };
   }

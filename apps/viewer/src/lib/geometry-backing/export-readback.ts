@@ -22,6 +22,7 @@ import type { SceneContents } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { activeGeometryBackingTap } from './backing-debug-hook';
+import { GeometryNotBackedError } from './backing-reader';
 import { GeometryUnavailableError, meshIsResident } from './geometry-readback';
 import { readInstancedOccurrences } from './instanced-readback';
 import { leaseStoreMeshes } from './store-mesh-readback';
@@ -67,7 +68,7 @@ export async function prepareReleasedExport(
   let bytes = 0;
   for (const modelId of owners) {
     const backing = tap?.backing(modelId);
-    if (!backing?.isCurrent || !backing.isComplete) throw new GeometryUnavailableError(`Model ${modelId} has no complete current backing to export from`);
+    if (!backing?.isCurrent || !backing.isComplete) throw new GeometryUnavailableError(`Model ${modelId} has no complete current backing to export from`, modelId);
     bytes += backing.directory.storedBytes;
   }
   if (bytes > budgetBytes) {
@@ -76,7 +77,7 @@ export async function prepareReleasedExport(
   const flat = new Map<MeshData, MeshData>();
   const instanced: MeshData[] = [];
   const instancedModelIndices = new Set<number>();
-  for (const modelId of owners) {
+  const readModel = async (modelId: string) => {
     const meshes = sources.get(modelId)?.geometryResult?.meshes ?? [];
     const released = meshes.filter((mesh) => !meshIsResident(mesh));
     if (released.length > 0) {
@@ -88,7 +89,7 @@ export async function prepareReleasedExport(
     const backing = tap!.backing(modelId)!;
     const ids = new Set<number>();
     for (const shard of backing.directory.shards) for (const id of shard.entities) ids.add(id);
-    if (ids.size === 0) continue;
+    if (ids.size === 0) return;
     if (!scene?.placeAppearanceSource) throw new GeometryUnavailableError('No renderer to place instanced occurrences in the model frame');
     const modelIndex = indices.get(modelId) ?? 0;
     instancedModelIndices.add(modelIndex);
@@ -96,6 +97,15 @@ export async function prepareReleasedExport(
       instanced.push(scene.placeAppearanceSource(mesh));
     }
     assertInPlace(modelId);
+  };
+  for (const modelId of owners) {
+    try {
+      await readModel(modelId);
+    } catch (error) {
+      // Records missing from the stored copy included: say which model it was.
+      if (error instanceof GeometryUnavailableError || error instanceof GeometryNotBackedError) throw new GeometryUnavailableError(error.message, modelId, { cause: error });
+      throw error;
+    }
   }
   return { flat, instanced, instancedModelIndices, scopeModelIndices };
 }

@@ -71,7 +71,6 @@ on:
       # The rest of export's build closure (`turbo --filter='@ifc-lite/export^...'`,
       # measured with --dry-run), built by the step before the export test.
       # `@ifc-lite/geo` comes in through `@ifc-lite/pointcloud`.
-      - "packages/cache/**"
       - "packages/geo/**"
       - "packages/load-trace/**"
       # The LandXML→IFC4X3 converter writes STEP of its own (#4937); the step

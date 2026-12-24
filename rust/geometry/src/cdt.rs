@@ -202,6 +202,26 @@ pub(crate) fn triangulate_constrained(
     outer: &[Point2<f64>],
     holes: &[Vec<Point2<f64>>],
 ) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
+    triangulate_constrained_with(outer, holes, |points, segments| {
+        Cdt::build_from(points, segments, 0)
+    })
+}
+
+/// [`triangulate_constrained`] built under [`build_work_budget`].
+pub(crate) fn triangulate_constrained_within_budget(
+    outer: &[Point2<f64>],
+    holes: &[Vec<Point2<f64>>],
+) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
+    triangulate_constrained_with(outer, holes, |points, segments| {
+        build_within_budget(points, segments, 0)
+    })
+}
+
+fn triangulate_constrained_with(
+    outer: &[Point2<f64>],
+    holes: &[Vec<Point2<f64>>],
+    build: impl FnOnce(Vec<P2>, &[(usize, usize)]) -> Option<Cdt>,
+) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
     let mut rings: Vec<Vec<P2>> = Vec::with_capacity(1 + holes.len());
     rings.push(outer.iter().map(p2).collect());
     for h in holes {
@@ -210,7 +230,7 @@ pub(crate) fn triangulate_constrained(
         }
     }
     let (points, segments) = rings_to_pslg(&rings);
-    let cdt = Cdt::build_from(points, &segments, 0)?;
+    let cdt = build(points, &segments)?;
     let (pts, idx) = cdt.emit();
     if idx.is_empty() {
         return None;

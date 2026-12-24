@@ -626,3 +626,111 @@ fn planar_face_keeps_the_projection_with_fewer_zero_area_ears() {
     }
     assert!((signed - normal.norm()).abs() < 1e-9, "covers {signed} of {}", normal.norm());
 }
+
+/// #14343: a holed planar face whose hole corners lie on the same line as
+/// corners of the outer ring must keep every outer and hole edge instead of
+/// dropping collinear bridge corners in `earcutr::filter_points`.
+#[test]
+fn holed_face_keeps_hole_corners_collinear_with_outer_ring() {
+    use std::collections::{HashMap, HashSet};
+
+    let outer = vec![
+        Point3::new(0.00, 0.0, 0.65),
+        Point3::new(0.05, 0.0, 0.65),
+        Point3::new(0.05, 0.0, 0.28),
+        Point3::new(0.30, 0.0, 0.28),
+        Point3::new(0.30, 0.0, 0.65),
+        Point3::new(0.35, 0.0, 0.65),
+        Point3::new(0.35, 0.0, 0.00),
+        Point3::new(0.30, 0.0, 0.00),
+        Point3::new(0.30, 0.0, 0.20),
+        Point3::new(0.05, 0.0, 0.20),
+        Point3::new(0.05, 0.0, 0.00),
+        Point3::new(0.00, 0.0, 0.00),
+    ];
+    let hole = vec![
+        Point3::new(0.30, 0.0, 0.23),
+        Point3::new(0.30, 0.0, 0.25),
+        Point3::new(0.05, 0.0, 0.25),
+        Point3::new(0.05, 0.0, 0.23),
+    ];
+
+    let indices = triangulate_planar_face(&outer, std::slice::from_ref(&hole)).expect("triangulate");
+    let expected_tris = outer.len() + hole.len() + 2 - 2;
+    assert_eq!(indices.len() / 3, expected_tris, "must keep all 16 triangles");
+
+    let mut all_pts = outer.clone();
+    all_pts.extend_from_slice(&hole);
+
+    let mut boundary: HashSet<(u32, u32)> = HashSet::new();
+    for i in 0..outer.len() as u32 {
+        let j = (i + 1) % outer.len() as u32;
+        boundary.insert((i.min(j), i.max(j)));
+    }
+    let hbase = outer.len() as u32;
+    for i in 0..hole.len() as u32 {
+        let a = hbase + i;
+        let b = hbase + (i + 1) % hole.len() as u32;
+        boundary.insert((a.min(b), a.max(b)));
+    }
+
+    let mut uses: HashMap<(u32, u32), [usize; 2]> = HashMap::new();
+    let mut area = 0.0_f64;
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [all_pts[t[0] as usize], all_pts[t[1] as usize], all_pts[t[2] as usize]];
+        let cross = (b - a).cross(&(c - a));
+        assert!(cross.y > 0.0, "triangle {t:?} must wind along +Y normal");
+        area += 0.5 * cross.y;
+        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let key = (u.min(v), u.max(v));
+            let side = usize::from(u > v);
+            uses.entry(key).or_default()[side] += 1;
+        }
+    }
+
+    for e in &boundary {
+        let ways = uses.get(e).copied().unwrap_or([0, 0]);
+        assert_eq!(ways[0] + ways[1], 1, "authored boundary edge {e:?} lost or duplicated: {ways:?}");
+    }
+    for (e, ways) in &uses {
+        if !boundary.contains(e) {
+            assert_eq!(*ways, [1, 1], "interior edge {e:?} must be paired: {ways:?}");
+        }
+    }
+
+    let expected_area = 2.0 * 0.05 * 0.65 + 0.25 * 0.08 - 0.25 * 0.02;
+    assert!((area - expected_area).abs() < 1e-12, "area {area} != {expected_area}");
+}
+
+/// #14343: a hole touching the outer ring in one point (shared corner or
+/// interior of an outer edge) must keep only the face's own corners.
+#[test]
+fn holed_face_touching_outer_in_one_point_uses_only_own_corners() {
+    let outer = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 2.0),
+        Point3::new(0.0, 0.0, 2.0),
+    ];
+    let shared_corner_hole = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.5, 0.0, 1.0),
+        Point3::new(1.0, 0.0, 0.5),
+    ];
+    let idx = triangulate_planar_face(&outer, std::slice::from_ref(&shared_corner_hole))
+        .expect("shared-corner touching hole");
+    let limit = (outer.len() + shared_corner_hole.len()) as u32;
+    assert!(!idx.is_empty() && idx.len().is_multiple_of(3));
+    assert!(idx.iter().all(|&i| i < limit), "indices must stay within the face's own points");
+
+    let edge_touch_hole = vec![
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.5, 0.0, 1.0),
+        Point3::new(1.5, 0.0, 1.0),
+    ];
+    let idx2 = triangulate_planar_face(&outer, std::slice::from_ref(&edge_touch_hole))
+        .expect("edge-interior touching hole");
+    let limit2 = (outer.len() + edge_touch_hole.len()) as u32;
+    assert!(!idx2.is_empty() && idx2.len().is_multiple_of(3));
+    assert!(idx2.iter().all(|&i| i < limit2), "indices must stay within the face's own points");
+}

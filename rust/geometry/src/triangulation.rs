@@ -14,6 +14,7 @@
 #[cfg(feature = "triangulation-alt")]
 pub(crate) mod alt_oracle;
 mod hole_overlap;
+mod holed_face;
 mod ring_geom;
 pub(crate) mod straight_corners;
 use ring_geom::{point_in_ring, ring_bbox};
@@ -515,6 +516,9 @@ pub fn triangulate_planar_face(
             },
             held => held,
         }
+    } else if !holes_2d.is_empty() {
+        triangulate_polygon_with_holes(&outer_2d, &holes_2d)
+            .map(|idx| holed_face::recover_if_deficit(&outer_2d, &holes_2d, idx))
     } else {
         triangulate_polygon_with_holes(&outer_2d, &holes_2d)
     };

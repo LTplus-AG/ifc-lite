@@ -7,6 +7,7 @@ import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
 import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
+import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import {
   keepsFlatMeshesStored,
@@ -32,21 +33,49 @@ export interface ResolvedFocusGeometry {
   readonly indices: Uint32Array;
 }
 
+type AppliedLevelOffsetEntry = ReturnType<AppliedEntityLevelOffsets['get']>;
+
 interface GuardedClashModel {
   readonly model: FederatedModel;
+  readonly geometryResult: FederatedModel['geometryResult'];
   readonly meshes: readonly MeshData[] | undefined;
   readonly meshCount: number;
   readonly frame: CoordinateInfo | undefined;
   readonly edits: ShapeEdits;
   readonly place: ReturnType<typeof placementSnapshot>;
+  readonly levelOffsets: AppliedLevelOffsetEntry;
   readonly usesStoredCoords: boolean;
+}
+
+function sameModelLevelOffsets(before: AppliedLevelOffsetEntry, now: AppliedLevelOffsetEntry): boolean {
+  if (before === now) return true;
+  if (before?.store !== now?.store) return (before?.offsets.size ?? 0) === 0 && (now?.offsets.size ?? 0) === 0;
+  const a = before?.offsets;
+  const b = now?.offsets;
+  if (a === b) return true;
+  if ((a?.size ?? 0) !== (b?.size ?? 0)) return false;
+  for (const [id, y] of a ?? []) if (b?.get(id) !== y) return false;
+  return true;
+}
+
+interface GuardedLiveOperand {
+  readonly ref: ClashElementRef;
+  readonly geometry: ResolvedFocusGeometry;
 }
 
 /** Snapshot of both operands' models (resident or stored) verified through contact-line and solid publication. */
 export interface ClashPairGuard {
   readonly models: readonly GuardedClashModel[];
+  readonly liveOperands: readonly GuardedLiveOperand[];
   readonly geometryContentVersion: number;
-  readonly appliedEntityLevelOffsets: ViewerState['appliedEntityLevelOffsets'];
+}
+
+/** Compare two focus geometries (positions + indices) within f32 shift tolerance. */
+export function focusGeometryMatches(live: ResolvedFocusGeometry, other: ResolvedFocusGeometry | null): boolean {
+  if (!other || live.positions.length !== other.positions.length || live.indices.length !== other.indices.length) return false;
+  for (let i = 0; i < live.indices.length; i++) if (live.indices[i] !== other.indices[i]) return false;
+  for (let i = 0; i < live.positions.length; i++) if (Math.abs(live.positions[i] - other.positions[i]) > 1e-5) return false;
+  return true;
 }
 
 const INST_SUFFIX_RE = /:(\d+:inst:(\d+):(\d+))$/;
@@ -200,6 +229,7 @@ export function captureClashPairGuard(
   refA: ClashElementRef,
   refB: ClashElementRef,
   storedCoordModels?: ReadonlySet<string>,
+  liveOperands: readonly GuardedLiveOperand[] = [],
 ): ClashPairGuard {
   const state = useViewerStore.getState();
   const seen = new Set<string>();
@@ -212,18 +242,20 @@ export function captureClashPairGuard(
     const meshes = model.geometryResult?.meshes;
     models.push({
       model,
+      geometryResult: model.geometryResult,
       meshes,
       meshCount: meshes?.length ?? 0,
       frame: model.geometryResult?.coordinateInfo,
       edits: shapeEdits(state, modelId),
       place: placementSnapshot(state, [modelId], false),
+      levelOffsets: state.appliedEntityLevelOffsets.get(modelId),
       usesStoredCoords: Boolean(storedCoordModels?.has(modelId) && keepsFlatMeshesStored(model)),
     });
   }
   return {
     models,
+    liveOperands,
     geometryContentVersion: state.geometryContentVersion,
-    appliedEntityLevelOffsets: state.appliedEntityLevelOffsets,
   };
 }
 
@@ -236,19 +268,27 @@ export function assertClashPairCurrent(guard: ClashPairGuard): void {
     if (entry.usesStoredCoords && storedShapesDisplaced(state, entry.model)) {
       throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
     }
+    if (now.geometryResult !== entry.geometryResult) throw new ModelShapesChangedError(entry.model);
     const meshes = now.geometryResult?.meshes;
     if (meshes !== entry.meshes || (meshes?.length ?? 0) !== entry.meshCount) throw new ModelShapesChangedError(entry.model);
     if (now.geometryResult?.coordinateInfo !== entry.frame || !placementSnapshotIsCurrent(entry.place, state)) {
       throw new ModelShapesChangedError(entry.model);
     }
     if (shapesEditedSince(entry.edits, state, entry.model.id)) throw new ModelShapesChangedError(entry.model);
+    if (!sameModelLevelOffsets(entry.levelOffsets, state.appliedEntityLevelOffsets.get(entry.model.id))) {
+      throw new ModelShapesChangedError(entry.model);
+    }
   }
-  if (
-    guard.models.length > 0
-    && (state.geometryContentVersion !== guard.geometryContentVersion
-      || state.appliedEntityLevelOffsets !== guard.appliedEntityLevelOffsets)
-  ) {
-    throw new ModelShapesChangedError(guard.models[0].model);
+  // If another model bumped the shared geometryContentVersion, only reject when one of
+  // this clash's own live operands actually changed geometry in place.
+  if (state.geometryContentVersion !== guard.geometryContentVersion) {
+    for (const op of guard.liveOperands) {
+      const current = resolveClashElementOnDemand(op.ref);
+      if (!current || !focusGeometryMatches(op.geometry, current)) {
+        const model = guard.models.find((m) => m.model.id === op.ref.model)?.model ?? guard.models[0]?.model;
+        throw new ModelShapesChangedError(model ?? { name: op.ref.model });
+      }
+    }
   }
 }
 

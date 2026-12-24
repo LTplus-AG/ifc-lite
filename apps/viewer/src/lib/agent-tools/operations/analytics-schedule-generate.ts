@@ -27,9 +27,10 @@ export const analyticsScheduleGenerateOperations = [
   operation(metadata('schedule.generatePreview', 'gantt', 'Generate the native spatial/height-strategy candidate with exact order, dates, duration, lag, linked sequences, subgrouping and optional IfcWorkPlan. Does not change the model.', ['read'], output), schema, (i, c) => {
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
     const state = useViewerStore.getState();
-    const model = state.models.get(c.model.id);
-    const modelContext = scheduleGeometryContextForModel(state, model);
-    if (i.settings.strategy === 'IfcElement' && modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
+    const modelContext = i.settings.strategy === 'IfcElement'
+      ? scheduleGeometryContextForModel(state, state.models.get(c.model.id))
+      : null;
+    if (modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     return { extraction: generatedExtraction(preview.extraction, preview.empty ? null : i.work_plan_name.trim() || null), groups: preview.groupCount, products: preview.productCount, finish: preview.finishDate, empty: preview.empty };
@@ -45,9 +46,10 @@ export const analyticsScheduleGenerateOperations = [
     if (s.scheduleData && s.scheduleSourceModelId !== c.model.id) throw invalidInput('wrong-target', 'The timeline belongs to a different model.');
     if (!matchesJsonSnapshot(s.scheduleData, i.expected_json)) throw stale('Timeline changed since inspection.');
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
-    const model = s.models.get(c.model.id);
-    const modelContext = scheduleGeometryContextForModel(s, model);
-    if (i.settings.strategy === 'IfcElement' && modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
+    const modelContext = i.settings.strategy === 'IfcElement'
+      ? scheduleGeometryContextForModel(s, s.models.get(c.model.id))
+      : null;
+    if (modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
     const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     if (preview.empty || !preview.groupCount) throw unavailable('The native generator found no groups/products for this strategy.');

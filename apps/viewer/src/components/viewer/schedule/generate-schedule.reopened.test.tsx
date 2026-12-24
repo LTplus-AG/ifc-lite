@@ -13,7 +13,13 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import { createBimContext } from '@ifc-lite/sdk';
+import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
+import { analyticsScheduleGenerateOperations } from '@/lib/agent-tools/operations/analytics-schedule-generate';
+import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
+import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { registerLocale, setLocale } from '@/i18n';
+import { LocalBackend } from '@/sdk/local-backend';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { acquireScheduleRuntime } from '@/lib/schedule/runtime';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -234,4 +240,58 @@ it('#14770 4D playback hideUntaskedProducts hides untasked stored flat elements 
   await reopen();
   const reopenedHidden = runPlayback();
   assert.deepEqual(reopenedHidden, firstHidden, 'untasked stored flat walls 2 and 5 are also hidden after reopen');
+});
+
+it('#14770 schedule.generatePreview skips scanning stored shapes for spatial strategies', async () => {
+  await firstOpening();
+  await reopen();
+  const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+  assert.ok(store);
+  const backing = getOpfsAnalysisBacking(store);
+  assert.ok(backing);
+  const rows = [...backing.flatEvidence];
+  let yieldedCount = 0;
+  setOpfsAnalysisBacking(store, {
+    ...backing,
+    flatEvidence: {
+      *[Symbol.iterator]() {
+        for (const row of rows) {
+          yieldedCount++;
+          yield row;
+        }
+      },
+    },
+  });
+
+  const previewOp = analyticsScheduleGenerateOperations.find((op) => op.id === 'schedule.generatePreview');
+  assert.ok(previewOp);
+  const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+  const readyModel = host.models().find((row) => row.id === MODEL);
+  assert.ok(readyModel?.store);
+  const commit = <T,>(write: () => T): T => write();
+  const ctx: OperationExecutionContext = {
+    model: { ...readyModel, store: readyModel.store },
+    host,
+    commit,
+    commitAsync: async <T,>(write: () => Promise<T>): Promise<T> => write(),
+    ownGeometry: async (work) => work(),
+    retain: () => {},
+    artifacts: operationArtifacts(host, commit),
+    canEdit: () => true,
+  };
+
+  await previewOp.execute(
+    { settings: { ...DEFAULT_OPTIONS, strategy: 'IfcBuildingStorey', startDate: '2026-01-01T08:00:00' }, work_plan_name: '' },
+    ctx,
+  );
+  assert.equal(yieldedCount, 0, 'spatial strategy must not scan stored flat shapes');
+
+  const heightOut = await previewOp.execute(
+    { settings: { ...DEFAULT_OPTIONS, strategy: 'IfcElement', startDate: '2026-01-01T08:00:00' }, work_plan_name: '' },
+    ctx,
+  );
+  const parsed = heightOut as { empty: boolean; products: number };
+  assert.equal(parsed.empty, false);
+  assert.equal(parsed.products, 3);
+  assert.ok(yieldedCount >= rows.length, 'height strategy scans stored flat shapes');
 });

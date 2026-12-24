@@ -41,7 +41,7 @@ export const ifcxExportOperations = [
       maxExpressId: model ? model.maxExpressId ?? 0 : undefined, models: state.models,
       options: { includeGeometry: i.changes_only ? false : i.include_geometry, includeProperties: true,
         applyMutations: i.changes_only || i.apply_mutations,
-        visibleOnly: i.changes_only || i.visible_only,
+        visibleOnly: i.changes_only || i.visible_only, changesOnly: i.changes_only,
         hiddenEntityIds: !i.changes_only && i.visible_only ? visibility.hiddenLocalIds : undefined,
         isolatedEntityIds: changedIds
           ?? (i.visible_only ? visibility.isolatedLocalIds ?? undefined : undefined),

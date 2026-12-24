@@ -458,6 +458,12 @@ expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
 UTF-16 code units raises a `RangeError` instead of returning a partial list.
 Direct lookup with `pathIndex.resolvePath(path)` remains available.
 
+A node may have slashes in its own path, such as `/wall`. A layer entry whose
+path is made of child names, such as `wall/Window` where that child is the node
+`win`, is left out with a warning, because it would replace `win` in every
+reference to `wall/Window`. Use the path of the child itself, or give the entry
+a class if it is a node of its own.
+
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
 Both standalone and federated readers recheck inheritance aliases before

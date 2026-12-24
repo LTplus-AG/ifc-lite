@@ -10,13 +10,15 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { act } from 'react';
+import { act, useRef } from 'react';
+import type { CsvConnector } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { setLocale } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { advance, cleanup, click, render } from '@/test/render.js';
 import { fixtureDataStore } from '@/test/store-fixture.js';
 import { DataConnector } from './DataConnector.js';
+import { useDataConnectorModel } from './useDataConnectorModel.js';
 
 const GUID_LEGACY = '2O2Fr$t4X7Zf8NOew3FLOH';
 const originalState = useViewerStore.getState();
@@ -97,5 +99,49 @@ describe('DataConnector legacy single-model fallback (#13380)', () => {
     await advance(20);
 
     assert.ok(document.body.textContent?.includes('1 matched'), 'legacy model matches uploaded CSV row');
+  });
+
+  it('passes schemaVersion to CsvConnector so a created IFC2X3 record matches by its IFC2X3 Name (#14984)', async () => {
+    const ifc2x3Store = {
+      ...fixtureDataStore([
+        { expressId: 42, type: 'IfcWall', name: 'Legacy Wall', globalId: GUID_LEGACY },
+      ]),
+      schemaVersion: 'IFC2X3' as const,
+    };
+    useViewerStore.setState({
+      ...originalState,
+      models: new Map(),
+      activeModelId: null,
+      ifcDataStore: ifc2x3Store,
+      geometryResult: emptyGeometryResult(),
+      mutationViews: new Map(),
+      collabRole: null,
+      editEnabled: true,
+    });
+
+    let latestConnector: CsvConnector | null = null;
+    const readConnector = (): CsvConnector | null => latestConnector;
+    function Probe() {
+      const fileReadGeneration = useRef(0);
+      const { csvConnector } = useDataConnectorModel({ open: true, draftGeneration: 0, fileReadGeneration });
+      latestConnector = csvConnector;
+      return null;
+    }
+
+    render(<Probe />);
+    await advance(0);
+
+    const view = useViewerStore.getState().mutationViews.get('__legacy__');
+    assert.ok(view, 'legacy mutation view initialized');
+    const connector = readConnector();
+    assert.ok(connector, 'CsvConnector constructed for IFC2X3 model');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+
+    const matches = connector.match(
+      [{ Name: 'Permit' }, { Name: '#8' }],
+      { matchStrategy: { type: 'name', column: 'Name' }, propertyMappings: [] },
+    );
+    assert.deepEqual(matches[0].matchedEntityIds, [created]);
+    assert.deepEqual(matches[1].matchedEntityIds, []);
   });
 });

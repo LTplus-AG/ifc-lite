@@ -545,3 +545,126 @@ describe('BulkQueryEngine SET_ATTRIBUTE (#5867)', () => {
     expect(result.errors).toEqual(['Entity 1: IfcWallType has no ObjectType attribute']);
   });
 });
+
+describe('BulkQueryEngine: created entities follow the model schema (#14984)', () => {
+  function withSchema(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3') {
+    const entities = makeEntities(0);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    view.setExpressIdWatermark(100);
+    const engine = new BulkQueryEngine(
+      entities,
+      view,
+      null,
+      { get: () => '' },
+      undefined,
+      schemaVersion,
+    );
+    return { engine, view };
+  }
+
+  it('selects and edits a created IFC2X3 IfcApproval by its IFC2X3 Name slot, not the IFC4 slot', () => {
+    const { engine, view } = withSchema('IFC2X3');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+    expect(engine.select({ namePattern: '^#8$' })).toEqual([]);
+
+    const result = engine.execute({
+      select: { namePattern: '^Permit$' },
+      action: {
+        type: 'SET_PROPERTY',
+        psetName: 'Pset_Review',
+        propName: 'Decision',
+        value: 'Granted',
+        valueType: PropertyValueType.String,
+      },
+    });
+    expect(result.success).toBe(true);
+    expect(result.mutations.map((m) => m.entityId)).toEqual([created]);
+    expect(view.getPropertyValue(created, 'Pset_Review', 'Decision')).toBe('Granted');
+  });
+
+  it('selects a created IFC4 IfcApproval by its IFC4 Name slot', () => {
+    const { engine, view } = withSchema('IFC4');
+    const created = view.createEntity('IfcApproval', ['A1', 'Permit', null, null, null, 'Other']).expressId;
+
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+    expect(engine.select({ namePattern: '^Other$' })).toEqual([]);
+  });
+
+  it('does not read an IFC4X3-only Name slot on a created IFC4 record', () => {
+    // IfcDerivedUnit added Name at index 3 in IFC4X3; IFC4 declares no Name.
+    const ifc4 = withSchema('IFC4');
+    ifc4.view.createEntity('IfcDerivedUnit', [null, null, null, 'NotAName']);
+    expect(ifc4.engine.select({ namePattern: '^NotAName$' })).toEqual([]);
+
+    const ifc4x3 = withSchema('IFC4X3');
+    const created = ifc4x3.view.createEntity('IfcDerivedUnit', [null, null, null, 'Density']).expressId;
+    expect(ifc4x3.engine.select({ namePattern: '^Density$' })).toEqual([created]);
+  });
+
+  it('positional edits win over named edits and authored values, including null clear, across undo and redo', () => {
+    const { engine, view } = withSchema('IFC2X3');
+    const approvalA = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    const approvalB = view.createEntity('IfcApproval', [null, '#9', null, null, null, 'Permit', 'A2']).expressId;
+
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalA, approvalB]);
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([]);
+
+    view.setPositionalAttribute(approvalA, 5, 'Revised');
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalB]);
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([approvalA]);
+
+    // Bulk write on ^Permit$ updates only B, not A.
+    const res = engine.execute({
+      select: { namePattern: '^Permit$' },
+      action: {
+        type: 'SET_PROPERTY',
+        psetName: 'Pset_Review',
+        propName: 'Decision',
+        value: 'OnlyB',
+        valueType: PropertyValueType.String,
+      },
+    });
+    expect(res.mutations.map((m) => m.entityId)).toEqual([approvalB]);
+    expect(view.getPropertyValue(approvalB, 'Pset_Review', 'Decision')).toBe('OnlyB');
+    expect(view.getPropertyValue(approvalA, 'Pset_Review', 'Decision')).toBeNull();
+
+    // Undo positional edit restores both IDs on Permit; redo returns A to Revised.
+    view.removePositionalMutation(approvalA, 5);
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalA, approvalB]);
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([]);
+
+    view.setPositionalAttribute(approvalA, 5, 'Revised');
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalB]);
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([approvalA]);
+
+    // Positional edit and null clear both win over a queued named edit on the same slot.
+    view.setAttribute(approvalA, 'Name', 'NamedA');
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([approvalA]);
+    expect(engine.select({ namePattern: '^NamedA$' })).toEqual([]);
+
+    view.setPositionalAttribute(approvalA, 5, null);
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalB]);
+    expect(engine.select({ namePattern: '^Revised$' })).toEqual([]);
+    expect(engine.select({ namePattern: '^NamedA$' })).toEqual([]);
+
+    view.removePositionalMutation(approvalA, 5);
+    expect(engine.select({ namePattern: '^NamedA$' })).toEqual([approvalA]);
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([approvalB]);
+  });
+
+  it('retype to a class without Name drops the key even with named edits, and undo restores it', () => {
+    const { engine, view } = withSchema('IFC2X3');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+    view.setAttribute(created, 'Name', 'Permit');
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+
+    view.setEntityType(created, 'IfcMaterialLayer');
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([]);
+
+    view.removeTypeMutation(created);
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+  });
+});

@@ -112,9 +112,10 @@ pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
     row(upper).is_some_and(|r| has(r.2.reals[column], index))
 }
 
-/// `serializeStringSlot`.
+/// `serializeStringSlot`: `$` clears the slot. `*` is text, since no IFC
+/// schema derives a text attribute (#14669).
 pub(crate) fn string_slot(value: &str) -> String {
-    if value == "$" || value == "*" {
+    if value == "$" {
         value.to_string()
     } else {
         quoted(value)

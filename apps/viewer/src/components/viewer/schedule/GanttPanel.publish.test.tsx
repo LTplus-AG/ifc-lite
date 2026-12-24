@@ -144,7 +144,7 @@ function openOn(model: FederatedModel) {
   const ui = render(<GanttPanel />);
   const generate = ui.querySelector<HTMLButtonElement>('button[aria-label="Generate construction schedule"]');
   assert.ok(generate);
-  return { text: [...ui.querySelectorAll('h3, p')].map((node) => node.textContent).join(' '), generate };
+  return { ui, text: [...ui.querySelectorAll('h3, p')].map((node) => node.textContent).join(' '), generate };
 }
 
 describe('GanttPanel on a streamed model (#14751)', () => {
@@ -161,6 +161,35 @@ describe('GanttPanel on a streamed model (#14751)', () => {
     assert.match(text, /Schedule not read.*streaming mode.*may contain IfcTask records/);
     assert.equal(generate.disabled, true);
     assert.match(generate.textContent ?? '', /Generating a schedule from this model is not available/);
+  });
+
+  it('does not offer to import a schedule that no export could save (#14809)', async () => {
+    const csv = (name: string) => {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+      assert.ok(input);
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['Name,Start,Finish\nPour,2026-01-05,2026-01-09\n'], name)] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const importButton = (ui: HTMLElement) => ui.querySelector<HTMLButtonElement>('button[aria-label="Import schedule from file"]');
+    const streamed = openOn({ ...fixtureModel('large'), isUnboundedStreaming: true });
+    assert.equal(importButton(streamed.ui)?.disabled, true);
+    assert.match(importButton(streamed.ui)?.textContent ?? '', /could not be saved into the file/);
+    assert.equal([...streamed.ui.querySelectorAll('button')].filter((node) => /import/i.test(node.textContent ?? '')).length, 1);
+    useViewerStore.setState({ dirtyModels: new Set() });
+    csv('streamed.csv');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
+    assert.equal(useViewerStore.getState().scheduleData, null);
+    assert.equal(useViewerStore.getState().dirtyModels.size, 0);
+    cleanup();
+
+    const plain = openOn(fixtureModel('plain'));
+    assert.equal(importButton(plain.ui)?.disabled, false);
+    csv('plain.csv');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
+    assert.equal(useViewerStore.getState().scheduleData?.tasks.length, 1);
+    assert.deepEqual([...useViewerStore.getState().dirtyModels], ['plain']);
   });
 
   it('still says a normal model without tasks has no schedule', () => {

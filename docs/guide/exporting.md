@@ -1265,6 +1265,8 @@ pieces have different colours or opacities gets one child mesh node per colour
 not hide the others. These child nodes have no class: readers show them as part
 of their element. The order in which the pieces arrive in `geometryResult.meshes`
 does not change the file. `stats.meshCount` counts the mesh nodes written.
+A `changesOnly` file has no geometry, because its source keeps its own: with meshes
+in `geometryResult` it needs `includeGeometry: false`, or the export is refused.
 
 The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
 `IfcProject` node or on the node an IFCX source has it on. If the session deleted

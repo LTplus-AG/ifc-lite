@@ -84,6 +84,10 @@ export class Ifc5Exporter {
    */
   export(options: Ifc5ExportOptions = {}): Ifc5ExportResult {
     if (options.changesOnly && options.preserveStep) throw new Error('preserveStep cannot be combined with changesOnly: it writes the whole source.');
+    // Laid over its source, a second geometry would be drawn beside the one there, and moved again by the transforms above it (#14901).
+    if (options.changesOnly && options.includeGeometry !== false && this.geometryResult?.meshes.length) {
+      throw new Error('changesOnly cannot be combined with geometry: the source keeps its own. Set includeGeometry to false.');
+    }
     const restored = tryRestoreIfcxFromStep(this.dataStore, this.mutationView, options); if (restored) return restored;
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
 

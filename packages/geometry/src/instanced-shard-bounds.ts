@@ -15,9 +15,9 @@ import { INSTANCE_TRANSFORM_OFFSET, readInstancedShardTables } from './packed-in
  * How many placed vertices (template vertices times occurrences) one shard may
  * hold and still be measured exactly. Above it an occurrence whose box corners
  * all lie within the limit counts by those corners, and the box can then be a
- * little larger than the geometry. This bounds the main-thread work of one
- * shard, not of a whole load: a limit over the load would make the result
- * depend on batch order.
+ * little larger than the geometry. Occurrences that reach across the limit are
+ * always read, so this does not bound the total work. It counts per shard: a
+ * count over the load would make the result depend on batch order.
  */
 const EXACT_VERTEX_LIMIT = 50_000_000;
 

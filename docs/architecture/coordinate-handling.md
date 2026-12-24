@@ -401,10 +401,11 @@ These models report the local box:
 - a model that WASM moved to the origin (`wasmRtcApplied`),
 - trusted native output, which is already local,
 - a model from a native producer that reports no frame, when more of its meshes start within
-  100 km of the origin than beyond it. All batches count, not only the first one.
+  `NORMAL_COORD_THRESHOLD_M` (10 km) of the origin than at or beyond it. All batches count, not
+  only the first one, and a mesh without a finite vertex does not count.
 
 That keeps out stray vertices that missed the move and still sit at their map coordinates.
-If all geometry lies beyond 100 km, they report the box over all geometry; when WASM is
+If all geometry lies at or beyond 100 km, they report the box over all geometry; when WASM is
 known to have moved the model, only once the load has ended, so no camera is framed on a
 stray that arrives before the building. Every other model always reports the box over all
 geometry.
@@ -412,10 +413,11 @@ geometry.
 In a single shard with more than 50 million placed vertices, occurrences wholly within the
 limit count by their box corners. Its box can then be slightly larger than the geometry, and
 how the workers divide such a model into shards can change it by that much. An occurrence
-that reaches across a limit is always measured by its vertices.
+that reaches across a limit is always measured by its vertices, however many there are.
 
-The 100 km limit has two known gaps. A real part more than 100 km from the origin is left
-out, and a stray nearer than that is counted.
+The 100 km limit has two known gaps. A real part 100 km or more from the origin is left
+out, and a stray nearer than that is counted. It is a guard against stray points, not a
+dimension: rounding decides whether a vertex exactly on it counts.
 
 The limit applies to the bounds only. When the handler shifts vertices itself, it cleans up
 against `MAX_REASONABLE_COORD`.

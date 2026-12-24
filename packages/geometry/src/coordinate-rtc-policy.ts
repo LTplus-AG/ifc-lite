@@ -21,18 +21,28 @@ export function inferWasmRtcApplied(batch: MeshData[], threshold: number): boole
   return small + large > 0 && small / (small + large) > 0.5;
 }
 
+/** Offset of the first vertex with three finite components, or -1. */
+function firstFiniteVertex(positions: Float32Array): number {
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    if (Number.isFinite(positions[i]) && Number.isFinite(positions[i + 1]) && Number.isFinite(positions[i + 2])) return i;
+  }
+  return -1;
+}
+
 /**
- * How many more meshes of `batch` start within `limit` of the origin than
- * beyond it, by their first vertex in world coordinates. A sum over all batches
- * is the same in every order, unlike the vote above, which only the first one casts.
+ * How many more meshes of `batch` start within `threshold` of the origin than
+ * at or beyond it, by their first finite vertex in world coordinates. A mesh
+ * without one does not vote. A sum over all batches is the same in every order,
+ * unlike the vote above, which only the first one casts.
  */
-export function localMeshMajority(batch: MeshData[], limit: number): number {
+export function localMeshMajority(batch: MeshData[], threshold: number): number {
   let lead = 0;
   for (const { positions, origin } of batch) {
-    if (positions.length < 3) continue;
-    const within = Math.abs(positions[0] + (origin ? origin[0] : 0)) < limit
-      && Math.abs(positions[1] + (origin ? origin[1] : 0)) < limit
-      && Math.abs(positions[2] + (origin ? origin[2] : 0)) < limit;
+    const at = firstFiniteVertex(positions);
+    if (at < 0) continue;
+    const within = Math.abs(positions[at] + (origin ? origin[0] : 0)) < threshold
+      && Math.abs(positions[at + 1] + (origin ? origin[1] : 0)) < threshold
+      && Math.abs(positions[at + 2] + (origin ? origin[2] : 0)) < threshold;
     lead += within ? 1 : -1;
   }
   return lead;

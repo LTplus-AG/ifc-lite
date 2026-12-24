@@ -139,6 +139,33 @@ describe('model already moved to the origin: one limit in every batch (#14443)',
     }
   });
 
+  it('keeps a native model that spans 100 km whole, in every order and grouping', () => {
+    const parts = [() => mesh(1, 1, [99_997, 0, 0]), () => mesh(2, 5, [99_998, 0, 0]), () => mesh(3, 1, [100_000, 0, 0])];
+    const groupings = ORDERS.flatMap(([a, b, c]) => [[[a], [b], [c]], [[a, b], [c]], [[a], [b, c]], [[a, b, c]]]);
+    for (const batches of groupings) {
+      const handler = new CoordinateHandler();
+      for (const batch of batches) handler.processMeshesIncremental(batch.map((k) => parts[k]()));
+      const { min, max } = handler.getFinalCoordinateInfo().originalBounds;
+      expect([min.x, max.x, max.y], JSON.stringify(batches)).toEqual([99_997, 100_001, 5]);
+    }
+  });
+
+  it('gives a mesh without a finite vertex no vote, and reads past a leading one', () => {
+    const unusable = () => ({ ...mesh(1, 1), positions: new Float32Array(9).fill(NaN) });
+    const leadingNaN = () => ({ ...mesh(2, 5), positions: new Float32Array([NaN, 0, 0, 0, 0, 0, 1, 5, 1]) });
+    // One mesh at the origin, one stray: a tie, so the stray stays. Any vote of the unusable mesh would break it.
+    const tie = [unusable, () => mesh(2, 5), () => mesh(3, 1, [500_000, 0, 0])];
+    // Two at the origin against one stray, once the leading NaN is skipped.
+    const local = [leadingNaN, () => mesh(4, 1), () => mesh(3, 1, [500_000, 0, 0])];
+    for (const [parts, maxX] of [[tie, 500_001], [local, 1]] as const) {
+      for (const order of ORDERS) {
+        const handler = new CoordinateHandler();
+        for (const k of order) handler.processMeshesIncremental([parts[k]()]);
+        expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(maxX);
+      }
+    }
+  });
+
   it('keeps every batch of a native model whose element origins are map coordinates', () => {
     const handler = new CoordinateHandler();
     for (const e of [500_000, 500_100, 500_050]) handler.processMeshesIncremental([mesh(1, 1, [e, 5_000_000, 0])]);

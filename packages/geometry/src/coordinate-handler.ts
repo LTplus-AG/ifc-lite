@@ -63,8 +63,8 @@ export class CoordinateHandler {
     private wasmRtcApplied: boolean | undefined = undefined;
     // The trusted native path: no reported frame, but known to be local already.
     private trustedLocal: boolean = false;
-    // Meshes within RTC_LOCAL_LIMIT_M minus meshes beyond it, over all batches
-    // of a producer that reports no frame. It chooses the box, not the shift.
+    // Meshes within NORMAL_COORD_THRESHOLD_M minus meshes at or beyond it, over all
+    // batches of a producer that reports no frame. It chooses the box, not the shift.
     private localMeshLead: number = 0;
 
     // World→render metadata supplied by the WASM pre-pass (issue #945). These
@@ -127,6 +127,13 @@ export class CoordinateHandler {
         return this.buildInfo({ x: 0, y: 0, z: 0 }, zero, createZeroBounds(), false);
     }
 
+    /** The limits the next batch is scanned with: a model known not to be moved never reports the local box. */
+    boundsLimits(): readonly number[] {
+        return this.wasmRtcApplied === false
+            ? [this.MAX_REASONABLE_COORD]
+            : [this.MAX_REASONABLE_COORD, RTC_LOCAL_LIMIT_M];
+    }
+
     /**
      * Grow both boxes by one scan and return its box. A model known not to be
      * moved never reports the local box, so nothing is read for it.
@@ -145,10 +152,11 @@ export class CoordinateHandler {
     }
 
     /**
-     * The model's box. A model that lies at the origin leaves out what lies
-     * beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out there. That is
-     * a model the WASM moved, trusted native output, or, where the producer
-     * reports no frame, one with most of its meshes within the limit. After a
+     * The model's box. A model that lies at the origin leaves out what lies at
+     * or beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out there. That
+     * is a model the WASM moved, trusted native output, or, where the producer
+     * reports no frame, one with most of its meshes within
+     * NORMAL_COORD_THRESHOLD_M, the threshold of the shift decision. After a
      * known move the box stays empty until local geometry or the end of the
      * load, so no camera is framed on a stray that arrived before the building.
      */
@@ -237,7 +245,7 @@ export class CoordinateHandler {
      */
     processMeshesIncremental(batch: MeshData[]): void {
         const batchBounds = this.accumulate((limit) => scanBounds(batch, limit));
-        if (this.wasmRtcApplied === undefined) this.localMeshLead += localMeshMajority(batch, RTC_LOCAL_LIMIT_M);
+        if (this.wasmRtcApplied === undefined) this.localMeshLead += localMeshMajority(batch, NORMAL_COORD_THRESHOLD_M);
 
         // Decide the shift on the first batch that has usable flat geometry
         if (!this.shiftCalculated && hasValidBounds(batchBounds)) {

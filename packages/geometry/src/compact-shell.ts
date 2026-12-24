@@ -29,7 +29,7 @@
 
 import { compactBounds, compactRow, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
 import { GEOMETRY_KEYS, materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
-import { MAX_REASONABLE_COORD, RTC_LOCAL_LIMIT_M } from './coordinate-bounds.js';
+import { decodeCompactPositions } from './compact-shell-decode.js';
 import type { MeshData } from './types.js';
 
 interface DecodedGeometry {
@@ -217,21 +217,21 @@ function onOneSide(box: ArrayLike<number>, limit: number): boolean {
 /**
  * The batch as a bounds pass may read it: every compact shell replaced by a
  * two-vertex stand-in spanning its box (`origin` = box minimum in f64, so the
- * corners are exact), every other mesh itself. A shell that reaches across a
- * limit of the bounds is stood in for by its decoded vertices, which the shell
- * does not keep. Returns `meshes` when it holds no shell.
+ * corners are exact), every other mesh itself. A shell that reaches across one
+ * of the `limits` the pass filters by is stood in for by its decoded positions,
+ * which the shell does not keep. Returns `meshes` when it holds no shell.
  */
-export function boundsView(meshes: MeshData[]): MeshData[] {
+export function boundsView(meshes: MeshData[], limits: readonly number[]): MeshData[] {
   if (!meshes.some((mesh) => mesh.compact)) return meshes;
   return meshes.map((mesh) => {
     if (!mesh.compact) return mesh;
     const b = compactBounds(mesh.compact);
-    const cornersDo = onOneSide(b, RTC_LOCAL_LIMIT_M) && onOneSide(b, MAX_REASONABLE_COORD);
+    const cornersDo = limits.every((limit) => onOneSide(b, limit));
     return {
       expressId: mesh.expressId,
       positions: cornersDo
         ? new Float32Array([0, 0, 0, b[3] - b[0], b[4] - b[1], b[5] - b[2]])
-        : decodeCompactMesh(mesh.compact, [b[0], b[1], b[2]]).positions,
+        : decodeCompactPositions(mesh.compact, [b[0], b[1], b[2]]),
       normals: new Float32Array(0),
       indices: new Uint32Array(0),
       color: mesh.color,
@@ -243,6 +243,8 @@ export function boundsView(meshes: MeshData[]): MeshData[] {
 /** The part of `CoordinateHandler` a streamed batch goes through. */
 interface BatchBoundsHandler {
   processMeshesIncremental(batch: MeshData[]): void;
+  /** The limits the handler leaves vertices out by, for the next batch. */
+  boundsLimits(): readonly number[];
   getOriginShift(): { x: number; y: number; z: number };
   shiftPositions(positions: Float32Array, shift: { x: number; y: number; z: number }): void;
 }
@@ -254,7 +256,7 @@ interface BatchBoundsHandler {
  * shells become ordinary f32 meshes and are shifted like the rest.
  */
 export function processBatchBounds(handler: BatchBoundsHandler, meshes: MeshData[]): void {
-  const view = boundsView(meshes);
+  const view = boundsView(meshes, handler.boundsLimits());
   handler.processMeshesIncremental(view);
   if (view === meshes) return;
   const shift = handler.getOriginShift();

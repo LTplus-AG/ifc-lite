@@ -151,24 +151,29 @@ fn assert_whole_turned(name: &str, faces: &[Vec<P>], triangles: usize, expected:
 /// micrometre as in #14343, and up to the 15.3 um grid.
 const NEAR: [f64; 4] = [0.000_000_75, 0.000_009, 0.000_012, 0.000_014];
 
-/// The box of #14343, 3.8 m long: its top and one end carry an extra corner
-/// next to a corner of the box, which the side face doesn't have. Their two
-/// ears at that corner are its only link to the side.
+/// The box of #14343, 3.8 m long, and its volume: its top and one end carry an
+/// extra corner next to a corner of the box, which the side face doesn't have.
+fn box_with_extra_corner(off: f64) -> ([Vec<P>; 6], f64) {
+    let (l, w, h) = (3.8, 0.045, 0.145);
+    let (a, b, c, d) = ([0., 0., 0.], [l, 0., 0.], [l, w, 0.], [0., w, 0.]);
+    let (e, f, extra, g, i) = ([0., 0., h], [l, 0., h], [l, off, h], [l, w, h], [0., w, h]);
+    let faces = [
+        vec![a, d, c, b],
+        vec![e, f, extra, g, i],
+        vec![a, b, f, e],
+        vec![c, d, i, g],
+        vec![b, c, g, extra, f],
+        vec![a, e, i, d],
+    ];
+    (faces, l * w * h)
+}
+
+/// The two ears at the extra corner are its only link to the side.
 #[test]
 fn issue_14343_a_corner_next_to_a_box_corner_keeps_its_ears() {
-    let (l, w, h) = (3.8, 0.045, 0.145);
     for off in NEAR {
-        let (a, b, c, d) = ([0., 0., 0.], [l, 0., 0.], [l, w, 0.], [0., w, 0.]);
-        let (e, f, extra, g, i) = ([0., 0., h], [l, 0., h], [l, off, h], [l, w, h], [0., w, h]);
-        let faces = [
-            vec![a, d, c, b],
-            vec![e, f, extra, g, i],
-            vec![a, b, f, e],
-            vec![c, d, i, g],
-            vec![a, e, i, d],
-            vec![b, c, g, extra, f],
-        ];
-        assert_whole_turned(&format!("box, corner {off} m away"), &faces, 14, l * w * h);
+        let (faces, volume) = box_with_extra_corner(off);
+        assert_whole_turned(&format!("box, corner {off} m away"), &faces, 14, volume);
     }
 }
 
@@ -230,4 +235,48 @@ fn a_triangle_with_a_repeated_corner_is_never_kept() {
     mesh.clean_degenerate_watertight();
     assert_eq!(mesh.indices, whole);
     assert_eq!(open_edges(&mesh), 0);
+}
+
+/// A surface that is open anyway gets no new crack: the box without the end
+/// far from its extra corner is open along that end's four sides only. It was
+/// open at that corner too when the two ears went.
+#[test]
+fn an_open_box_gets_no_crack_at_its_extra_corner() {
+    for off in NEAR {
+        let (faces, _) = box_with_extra_corner(off);
+        let mesh = process(&brep(&faces[..5]));
+        assert_eq!(open_edges(&mesh), 4, "corner {off} m away");
+        assert_eq!(mesh.indices.len() / 3, 12, "corner {off} m away");
+    }
+}
+
+/// Whichever triangle is missing from a sheet with rows and columns under the
+/// grid, the cleanup leaves no more open edges than there were.
+#[test]
+fn an_open_sheet_never_gets_more_open_edges() {
+    let lines = [0.0_f32, 0.000_004, 0.3, 0.300_008, 0.300_02, 1.0];
+    let n = lines.len();
+    let mut sheet = Mesh::new();
+    for y in lines {
+        for x in lines {
+            sheet.positions.extend([x, y, 0.1 * x * y]);
+        }
+    }
+    sheet.normals = [0., 0., 1.].repeat(n * n);
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    for row in 0..n - 1 {
+        for column in 0..n - 1 {
+            let [a, b] = [row * n + column, (row + 1) * n + column].map(|k| k as u32);
+            triangles.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
+        }
+    }
+    for missing in 0..=triangles.len() {
+        let mut mesh = sheet.clone();
+        let there = triangles.iter().enumerate().filter(|&(k, _)| k != missing);
+        mesh.indices = there.flat_map(|(_, triangle)| *triangle).collect();
+        let before = open_edges(&mesh);
+        mesh.clean_degenerate_watertight();
+        let after = open_edges(&mesh);
+        assert!(after <= before, "without triangle {missing}: {before} open edges before, {after} after");
+    }
 }

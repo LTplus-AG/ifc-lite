@@ -35,7 +35,7 @@ impl<'a> ProductControl<'a> {
             ProductReply::Mapping(reply) => {
                 let Child::Mapping(control) = &mut self.child else { return };
                 control.accept(reply, router);
-                let Some(next) = self.mapping_next() else { return };
+                let Some(next) = self.mapping_next(router) else { return };
                 next
             }
             reply => {
@@ -84,13 +84,13 @@ impl<'a> ProductControl<'a> {
 
     /// The next action once the mapping child has completed; `None` while it
     /// still has steps.
-    pub(super) fn mapping_next(&mut self) -> Option<Action> {
+    pub(super) fn mapping_next(&mut self, router: &GeometryRouter) -> Option<Action> {
         let Child::Mapping(control) = &mut self.child else { return None };
         let Action::Mapping { role } = &self.action else { return None };
         let result = control.take_result()?;
         let role = *role;
         self.child = Child::None;
-        Some(self.mapping_done(result, role))
+        Some(self.mapping_done(mapped_source(result, role, self.hygiene.for_router(router)), role))
     }
 
     fn step(&mut self, action: Action, reply: ProductReply, router: &GeometryRouter) -> Action {
@@ -270,11 +270,12 @@ impl<'a> ProductControl<'a> {
             // don't-bake decision at the top-level item.
             (None, Some(styled)) => match std::mem::replace(&mut self.body, Body::Empty) {
                 Body::Sink(Sink::Styled(meshes)) => {
+                    let start = meshes.len();
                     let control = MappingControl::styled(
                         Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset())
                         .for_element(self.element);
                     self.child = Child::Mapping(Box::new(control));
-                    Action::Mapping { role: Role::Styled }
+                    Action::Mapping { role: Role::Styled(start) }
                 }
                 _ => Action::Complete(Err(protocol("styled accumulator"))),
             },
@@ -328,7 +329,7 @@ impl<'a> ProductControl<'a> {
                 let mesh = single_frame_source("IfcMappedItem", id, parts);
                 self.mesh_done(mesh, id, true)
             }
-            (Role::Styled, Ok(MappingOutput::Styled(meshes))) => {
+            (Role::Styled(_), Ok(MappingOutput::Styled(meshes))) => {
                 self.body = Body::Sink(Sink::Styled(meshes));
                 self.advance()
             }
@@ -347,6 +348,24 @@ fn source_mesh(item: &DecodedEntity, mut result: Result<Mesh>, hygiene: SourceHy
     let boolean = item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid;
     if let (true, SourceHygiene::Watertight, Ok(mesh)) = (boolean, hygiene, &mut result) {
         crate::program::boolean::fold_straight_points(mesh);
+    }
+    result
+}
+
+/// [`source_mesh`] for what a mapped item gave (#14833): these meshes are the
+/// product's own, the mapping's shared source keeps its triangles. UVs follow
+/// the vertices, so a textured mesh stays as it is.
+#[inline(never)]
+fn mapped_source(mut result: Result<MappingOutput>, role: Role, hygiene: SourceHygiene) -> Result<MappingOutput> {
+    if hygiene == SourceHygiene::Watertight {
+        let fold = crate::program::boolean::fold_straight_points;
+        match (&mut result, role) {
+            (Ok(MappingOutput::Parts(parts)), _) => parts.iter_mut().for_each(fold),
+            (Ok(MappingOutput::Styled(meshes)), Role::Styled(start)) => {
+                meshes.subs_mut(start).filter(|sub| sub.uvs.is_none()).for_each(|sub| fold(&mut sub.mesh));
+            }
+            _ => {}
+        }
     }
     result
 }

@@ -71,8 +71,8 @@ enum Role {
     Parts,
     /// A raw mapped item meshed in its element frame: one mesh (#5698).
     Single(u32),
-    /// A styled item's sub-meshes, appended to the walk's collection.
-    Styled,
+    /// A styled item's sub-meshes, appended to the walk's collection from here on.
+    Styled(usize),
 }
 
 enum Action {

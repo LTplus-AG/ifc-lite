@@ -19,6 +19,7 @@ mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
 mod sub_results;
+mod stitch;
 
 use super::ClippingProcessor;
 use conform::{count_open_boundary_edges_at, open_edge_endpoints_at};
@@ -174,8 +175,22 @@ impl ClippingProcessor {
     /// IFC boolean operands receive source hygiene after scaling to metres;
     /// void outputs instead retain represented closed subgrid boundaries.
     pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
+        let raw = mesh.clone();
+        let mut out = Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
+            ConsolidationUse::BooleanOperand, true);
+        // R3PROBE
+        let mode = std::env::var("R3_STITCH").unwrap_or_default();
+        let log = std::env::var_os("R3_LOG").is_some();
+        let closed = crate::exact_topology::strict_closed_mesh;
+        let state = |m: &Mesh| format!("{}t open1mm {} 0.1mm {} spikes {} closed {}", m.indices.len() / 3,
+            count_open_boundary_edges(m), count_open_boundary_edges_at(m, 1.0e4), count_spike_triangles(m), closed(m));
+        let was = closed(&out);
+        if log && !was { eprintln!("  merge: raw [{}] out [{}]", state(&raw), state(&out)); }
+        if mode == "1" {
+            stitch::close_split_edges(&raw, &mut out);
+            if log && !was { eprintln!("    stitched [{}]", state(&out)); }
+        }
+        out
     }
 
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {

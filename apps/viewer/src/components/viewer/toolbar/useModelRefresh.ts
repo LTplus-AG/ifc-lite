@@ -16,6 +16,7 @@ import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
+import { offerRefreshRetry, REFRESH_OUTCOME } from '@/lib/refresh-retry';
 import { readFreshFile } from '@/services/file-system-access';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { modelHasMutationFootprint } from '@/store/slices/modelSlice.lifecycle';
@@ -162,11 +163,13 @@ export function useModelRefresh(
     const reportFailed = (failed: readonly Read[], retry?: () => void) => {
       if (failed.length === 0) return;
       const waiting = failed.filter(({ model }) => unsaved.has(model.id) && !losing.some((lost) => lost.model.id === model.id));
-      toast.error([
+      const message = [
         t('notices.reload.failed', { files: quoted(failed) }),
         losing.length > 0 && t('notices.reload.discarded', { edited: quoted(losing) }),
         waiting.length > 0 && t('notices.reload.onlyRetry', { edited: quoted(waiting) }),
-      ].filter(Boolean).join(' '), undefined, retry && { label: t('common.retry'), onClick: retry });
+      ].filter(Boolean).join(' ');
+      if (retry) offerRefreshRetry(message, t('common.retry'), failed.map(({ model }) => model.id), retry);
+      else toast.error(message, REFRESH_OUTCOME);
     };
     if (targets.length === 1) {
       const [read] = ok, reloadedId = crypto.randomUUID();
@@ -183,7 +186,7 @@ export function useModelRefresh(
       });
       if (isLoaded(reloadedId)) {
         restoreModelTags(useViewerStore.getState(), carry, read.model.id, reloadedId);
-        toast.success(t('notices.reload.file', { file: read.fresh.name }));
+        toast.success(t('notices.reload.file', { file: read.fresh.name }), undefined, REFRESH_OUTCOME);
         return;
       }
       // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
@@ -197,26 +200,24 @@ export function useModelRefresh(
     /** Load these files under the ids their models had, so the edits that are left apply to them again. */
     const load = async (list: readonly Read[], close?: () => void): Promise<void> => {
       const failed: Read[] = [];
+      // Also of the error card, so that every retry holds the lease and has one outcome.
+      const retry = () => { if (!refuseWhileWorkflowBusy(t)) void load(failed.filter(({ model }) => !isLoaded(model.id))); };
       // Rebuild from fresh bytes (id + order + state kept), holding the lease like Re-align so a flow run cannot refuse the remaining adds.
       const lease = startWorkflowRun('refresh');
       try {
         close?.();
         for (const read of list) {
           const { id, name, loadedAt, visible, collapsed, sourceHandle } = read.model;
-          const reloadedId = await addModel(read.fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id });
+          const reloadedId = await addModel(read.fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id, retryOperation: retry });
           if (!reloadedId || !isLoaded(reloadedId)) failed.push(read);
           if (reloadedId) restoreModelTags(useViewerStore.getState(), carry, id, reloadedId);
           if (reloadedId && visible === false) useViewerStore.getState().setModelVisibility(id, false);
           if (id === activeModelId && isLoaded(id)) useViewerStore.getState().setActiveModel(id);
         }
       } finally { lease.release(); }
-      const retry = () => {
-        if (refuseWhileWorkflowBusy(t)) reportFailed(failed, retry);
-        else void load(failed.filter(({ model }) => !isLoaded(model.id)));
-      };
       reportFailed(failed, retry);
       const count = list.filter(({ model }) => isLoaded(model.id)).length;
-      if (count > 0) toast.success(t('notices.reload.models', { count }));
+      if (count > 0) toast.success(t('notices.reload.models', { count }), undefined, failed.length > 0 ? undefined : REFRESH_OUTCOME);
     };
     // Without the edits of every changed file, also of one without unsaved edits: a redo would apply by record number too.
     await load(ok, () => closeModels(changed));

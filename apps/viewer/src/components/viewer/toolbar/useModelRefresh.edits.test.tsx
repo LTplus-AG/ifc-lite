@@ -11,11 +11,12 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { act } from 'react';
+import { act, useState } from 'react';
 import type { CollabSession } from '@ifc-lite/collab';
 import * as collab from '@ifc-lite/collab';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { cleanup, render, waitFor } from '@/test/render.js';
+import { IfcParser } from '@ifc-lite/parser';
+import { cleanup, render, settle, waitFor } from '@/test/render.js';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { Toaster } from '@/components/ui/toast';
@@ -34,7 +35,10 @@ import { useFileCommands, type FileCommands } from './useFileCommands.js';
 let commands: FileCommands | null = null;
 let loadFile!: ReturnType<typeof useIfcLoader>['loadFile'];
 let addModel!: ReturnType<typeof useIfcFederation>['addModel'];
-function Host({ gantt }: { gantt: boolean }) {
+let showGantt!: (shown: boolean) => void;
+function Host({ gantt: initial }: { gantt: boolean }) {
+  const [gantt, setGantt] = useState(initial);
+  showGantt = setGantt;
   loadFile = useIfcLoader().loadFile;
   addModel = useIfcFederation(loadFile).addModel;
   commands = useFileCommands();
@@ -84,6 +88,15 @@ function editProperty(modelId: string, expressId = 1, value = 'EI60'): void {
   assert.ok(edited().includes(modelId), 'the edit was made');
 }
 
+/** Reads of a file fail from now on, or go to other contents. */
+const reads = (file: File, contents: string | null) => {
+  const whole = new File([contents ?? ''], file.name);
+  for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) {
+    Object.defineProperty(file, read, { configurable: true, value: contents === null ? () => { throw new Error('out of memory'); } : whole[read].bind(whole) });
+  }
+  if (contents !== null) Object.defineProperty(file, 'size', { configurable: true, value: whole.size });
+};
+
 let running = false;
 async function refresh(): Promise<void> {
   running = true;
@@ -129,7 +142,10 @@ describe('Refresh from the edit to the exported file (#14860)', () => {
 });
 
 describe('An edited schedule with the Gantt panel open (#14860)', () => {
-  it('is kept, with its undo history, when its file did not change', async () => {
+  const tasks = () => state().scheduleData?.tasks.map(({ name }) => name);
+
+  /** Two models with the Gantt panel open, the second active and with an edited schedule. */
+  async function openWithSchedule(): Promise<void> {
     save('a.ifcx'); save('b.ifcx');
     await open(['a.ifcx', 'b.ifcx'], { gantt: true });
     act(() => {
@@ -139,10 +155,77 @@ describe('An edited schedule with the Gantt panel open (#14860)', () => {
       state().updateTask('task', { name: 'Cast' });
     });
     assert.equal(state().scheduleSourceModelId, 'b.ifcx');
+  }
+
+  /** Refresh, where the model with the edited schedule fails to load, and the other one has a schedule of its own. */
+  async function refreshWithoutTheSecond(): Promise<File> {
+    await openWithSchedule();
+    const file = disk.get('b.ifcx')!;
+    const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
+    await refresh();
+    assert.deepEqual([...state().models.keys()].filter(isOpen), ['a.ifcx']);
+    const step = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);
+#21=IFCTASK('0GUID00000000000000021',$,'Excavate',$,$,'T1',$,$,$,.F.,$,$,.CONSTRUCTION.);
+#22=IFCWORKSCHEDULE('0GUID00000000000000022',$,'Plan',$,$,$,'2024-01-01T00:00:00',$,$,$,$,'2024-01-01T00:00:00',$,.PLANNED.);
+#23=IFCRELASSIGNSTOCONTROL('0GUID00000000000000023',$,$,$,(#21),$,#22);
+ENDSEC;
+END-ISO-10303-21;`;
+    const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer);
+    act(() => state().updateModel('a.ifcx', { ifcDataStore }));
+    await settle();
+    return file;
+  }
+
+  it('waits for Retry when its file does not load, whatever is done in the panel meanwhile', async () => {
+    const file = await refreshWithoutTheSecond();
+    assert.deepEqual(tasks(), ['Cast'], 'the other model has a schedule too');
+    act(() => showGantt(false));
+    await settle();
+    act(() => showGantt(true));
+    await settle();
+    assert.deepEqual(tasks(), ['Cast'], 'the panel was closed and opened');
+    act(() => state().setActiveModel(null));
+    await settle();
+    act(() => state().setActiveModel('a.ifcx'));
+    await settle();
+    assert.deepEqual(tasks(), ['Cast'], 'another model was made active');
+
+    reads(file, SAMPLE);
+    act(() => button('Retry')!.click());
+    await waitFor(() => isOpen('b.ifcx') && !state().loading && messages().join() === 'Refreshed 1 model', 'the file is loaded');
+    await settle();
+    assert.deepEqual(tasks(), ['Cast']);
+    assert.equal(state().scheduleIsEdited, true);
+    assert.equal(state().scheduleSourceModelId, 'b.ifcx');
+    assert.equal(state().scheduleUndoStack.length, 1);
+    act(() => state().setActiveModel('a.ifcx'));
+    await settle();
+    assert.deepEqual(tasks(), ['Excavate'], 'the panel follows the active model again');
+  });
+
+  it('makes room for the schedule of the other model once the message is closed', async () => {
+    await refreshWithoutTheSecond();
+    act(() => { for (const { id } of getToasts()) dismiss(id); });
+    act(() => state().setActiveModel(null));
+    await settle();
+    act(() => state().setActiveModel('a.ifcx'));
+    await settle();
+    assert.deepEqual(tasks(), ['Excavate']);
+  });
+
+  it('is kept, with its undo history, when its file did not change', async () => {
+    await openWithSchedule();
 
     await refresh();
     assert.deepEqual(messages(), ['Refreshed 2 models']);
-    assert.deepEqual(state().scheduleData?.tasks.map(({ name }) => name), ['Cast']);
+    assert.deepEqual(tasks(), ['Cast']);
     assert.equal(state().scheduleIsEdited, true);
     assert.equal(state().scheduleSourceModelId, 'b.ifcx');
     assert.equal(state().scheduleUndoStack.length, 1);
@@ -197,15 +280,6 @@ describe('Refresh in a shared room (#14860)', () => {
 });
 
 describe('When a model does not load again (#14860)', () => {
-  /** Reads of a file fail from now on, or go to other contents. */
-  const reads = (file: File, contents: string | null) => {
-    const whole = new File([contents ?? ''], file.name);
-    for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) {
-      Object.defineProperty(file, read, { configurable: true, value: contents === null ? () => { throw new Error('out of memory'); } : whole[read].bind(whole) });
-    }
-    if (contents !== null) Object.defineProperty(file, 'size', { configurable: true, value: whole.size });
-  };
-
   it('Retry on the error card does not discard an edit made in the model that was opened again instead', async () => {
     save('a.ifcx');
     await open(['a.ifcx']);
@@ -242,5 +316,20 @@ describe('When a model does not load again (#14860)', () => {
     assert.deepEqual([...state().models.keys()], ['a.ifcx', 'b.ifcx']);
     const { files } = await buildChangedArtifacts(state(), defaultBuildArtifactsDeps);
     assert.deepEqual(files.map(({ modelId }) => modelId), ['b.ifcx'], 'the edits can be exported');
+  });
+
+  it('so does Retry on the error card, and the message goes', async () => {
+    save('a.ifcx'); save('b.ifcx');
+    await open(['a.ifcx', 'b.ifcx']);
+    editProperty('b.ifcx');
+    const file = disk.get('b.ifcx')!;
+    const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
+    await refresh();
+    const retry = state().lastLoadRetry;
+    assert.ok(retry, 'the error card offers Retry');
+    reads(file, SAMPLE);
+    act(() => retry());
+    await waitFor(() => isOpen('b.ifcx') && !state().loading && messages().join() === 'Refreshed 1 model', 'the file is loaded');
+    assert.deepEqual(edited(), ['b.ifcx']);
   });
 });

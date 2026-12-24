@@ -176,7 +176,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     void defaultSettingsUi; cleanup();
     resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'automate.extensions'] });
     const settingsUi = renderHost(host, <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />); await settle();
-    assert.equal([...document.querySelectorAll('[role="tab"]')].some((el) => el.textContent?.toLowerCase().includes('privacy')), false, 'Privacy tab hides when both privacy.analytics and automate.extensions are disabled');
+    assert.equal([...document.querySelectorAll('[role="tab"]')].some((el) => el.textContent?.toLowerCase().includes('privacy')), true, '#14851 the Privacy tab stays without privacy.analytics and automate.extensions: it has the stored models');
     void settingsUi;
   });
 

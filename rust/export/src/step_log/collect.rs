@@ -194,7 +194,9 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 detachments.detach(rel, set, entity);
                 if replaced && keeps_global_ids {
                     let _ = replaces.note(&name, set, Some(rel));
-                    replaces.note_text(&name, source_set_text(pass, set, true)?);
+                    let text = source_set_text(pass, set, true);
+                    // An element the export leaves out gets no copy, so a text it cannot write stops nothing.
+                    replaces.note_text(&name, if pass.will_be_emitted(entity) { text? } else { text.unwrap_or_default() });
                 }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);
             }

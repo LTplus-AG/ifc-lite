@@ -16,8 +16,8 @@ import { ENTITIES_IFC4, IFC_DATA_TYPES } from '@ifc-lite/data';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { parseExpressSchema } from './generator-schema.js';
-import { generateTypeScript, type GeneratedCode } from './typescript-generator.js';
-import { generateSchemaRegistryFiles, SCHEMA_REGISTRY_DECODER_FILE } from './typescript-schema-registry.js';
+import { generateTypeScriptWithRegistry, type GeneratedCode } from './typescript-generator.js';
+import { SCHEMA_REGISTRY_DECODER_FILE } from './typescript-schema-registry.js';
 import { generateTypeIds } from './type-ids-generator.js';
 import { generateSerializers } from './serialization-generator.js';
 import { generateRust } from './rust-generator.js';
@@ -128,7 +128,7 @@ export function generateFromSchema(
   }
 
   console.log('\n🔨 Generating TypeScript code...');
-  const tsCode = generateTypeScript(schema);
+  const { code: tsCode, registryModules } = generateTypeScriptWithRegistry(schema);
   const typeIds = generateTypeIds(schema);
   const serializers = generateSerializers(schema);
 
@@ -151,11 +151,10 @@ export function generateFromSchema(
   console.log(`  ✓ ${outputDir}/selects.ts`);
 
   // `tsCode.schemaRegistry`, the string callers get, carries its decoder itself.
-  const registryFiles = generateSchemaRegistryFiles(schema);
-  writeFileSync(`${outputDir}/schema-registry.ts`, registryFiles.registry);
+  writeFileSync(`${outputDir}/schema-registry.ts`, registryModules.registry);
   console.log(`  ✓ ${outputDir}/schema-registry.ts`);
 
-  writeFileSync(`${outputDir}/${SCHEMA_REGISTRY_DECODER_FILE}`, registryFiles.decoder);
+  writeFileSync(`${outputDir}/${SCHEMA_REGISTRY_DECODER_FILE}`, registryModules.decoder);
   console.log(`  ✓ ${outputDir}/${SCHEMA_REGISTRY_DECODER_FILE}`);
 
   writeFileSync(`${outputDir}/type-ids.ts`, typeIds);

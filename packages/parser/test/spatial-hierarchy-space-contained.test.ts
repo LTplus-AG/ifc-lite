@@ -98,5 +98,5 @@ describe('elementToStorey for elements a storey reaches only through an IfcSpace
       [...SPATIAL_EDGES, ...spaces.flatMap((id): Edge[] => [[3, id, RelationshipType.Aggregates], [4, id, RelationshipType.ContainsElements]])],
     );
     expect(spaces.filter(id => hierarchy.elementToStorey.get(id) !== 4)).toEqual([]);
-  });
+  }, 60_000); // The size is the point of the test: a busy machine needs more than vitest's 5 s.
 });

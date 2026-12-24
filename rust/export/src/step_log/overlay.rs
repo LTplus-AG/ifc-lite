@@ -43,6 +43,8 @@ pub(crate) struct QuantMut {
     pub(crate) op: Op,
     pub(crate) value: Option<f64>,
     pub(crate) quantity_type: Option<u8>,
+    /// The edit names a unit, so the record of the file does not say it (#14673).
+    pub(crate) names_unit: bool,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the

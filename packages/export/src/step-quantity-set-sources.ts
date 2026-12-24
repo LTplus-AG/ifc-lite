@@ -1,0 +1,207 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The source records an edited quantity set of an element is written from.
+ *
+ * The session's rows are flat numbers, so a set written from them alone loses
+ * what a number cannot say: the record of every quantity nobody touched, and
+ * whole `IfcPhysicalComplexQuantity` groups. Each regenerated set is therefore
+ * tied to the ONE source set it replaces, by record id and not by name, and
+ * names that set's own members except the ones the session, or a base the
+ * caller installed, says something else about. Type
+ * objects do the same in `step-type-owned-quantities.ts`.
+ */
+
+import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import { isUnrepresentableNumericValue, type IfcEntity } from '@ifc-lite/parser';
+import type { ExportPass } from './step-export-types.js';
+import { readLeadingGuid } from './merged-guid.js';
+import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
+import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
+import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
+import { quantitySetDeleted } from './step-renamed-quantity-sets.js';
+import { quantityTypeToIfcType } from './step-serialization.js';
+import { editsInSets, type EditInSet } from './step-unit-reference.js';
+
+/** One member of a regenerated set: a source record that stays (`id`), a row to write, or a record with the row that stands in when it is not written. */
+export interface QuantitySetMember { readonly id?: number; readonly row?: Quantity }
+
+/** The session's edit of a member of one set, not of another set of its name. */
+export type QuantityEdits = (name: string) => ReturnType<EditInSet>;
+
+type NewQuantitySet = ExportPass['newQuantitySets'][number];
+
+interface SourceSet { readonly setId: number; readonly relIds: number[]; readonly name: string; readonly globalIds: ReadonlySet<string>; readonly deleted: boolean }
+
+/** The quantity sets the element reaches, one entry per record. */
+function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly { relId: number; psetId: number }[], sets: readonly QuantitySet[]): SourceSet[] {
+  const found = new Map<number, SourceSet>();
+  for (const { relId, psetId } of rels) {
+    const known = found.get(psetId);
+    if (known) { known.relIds.push(relId); continue; }
+    const name = getElementQuantityName(ctx, psetId);
+    if (!name) continue;
+    // A view of the file alone still gives a GlobalId the session has changed.
+    const globalIds = new Set([entityLineText(ctx, psetId), readable(() => currentSetLine(ctx, psetId))]
+      .map(line => line === null ? null : readLeadingGuid(line)).filter((guid): guid is string => guid !== null));
+    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets) });
+  }
+  return [...found.values()];
+}
+
+function readable<T>(read: () => T | null): T | null {
+  try {
+    return read();
+  } catch {
+    // swallow-ok: a record with an edit that cannot be written is refused where it is written, and has nothing to keep here (#12585)
+    return null;
+  }
+}
+
+/** Ties each set to its source: by GlobalId, and by name where that leaves one set and one source of the name. */
+function pairSources(qsets: readonly QuantitySet[], sources: readonly SourceSet[]): Map<QuantitySet, SourceSet> {
+  const pairs = new Map<QuantitySet, SourceSet>();
+  const free = new Set(sources);
+  for (const qset of qsets) {
+    if (!qset.globalId) continue;
+    const matches = [...free].filter(source => source.name === qset.name && source.globalIds.has(qset.globalId!));
+    if (matches.length !== 1 || qsets.filter(other => other.name === qset.name && other.globalId === qset.globalId).length !== 1) continue;
+    pairs.set(qset, matches[0]);
+    free.delete(matches[0]);
+  }
+  for (const qset of qsets) {
+    if (pairs.has(qset)) continue;
+    const matches = [...free].filter(source => source.name === qset.name);
+    if (matches.length === 1 && qsets.filter(other => !pairs.has(other) && other.name === qset.name).length === 1) pairs.set(qset, matches[0]);
+  }
+  return pairs;
+}
+
+/** The members of `qset` as its source set `setId` has them, with the session's changes. `changed` is false when there are none. */
+function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet, setId: number, editOf: QuantityEdits): { members: QuantitySetMember[]; changed: boolean } {
+  const rows = new Map<string, Quantity[]>();
+  for (const row of qset.quantities) {
+    const same = rows.get(row.name);
+    if (same) same.push(row);
+    else rows.set(row.name, [row]);
+  }
+  const members: QuantitySetMember[] = [];
+  let changed = false;
+  for (const id of getPropertyIdsInSet(ctx, setId)) {
+    const record = quantityRecord(id, () => currentSetLine(ctx, id));
+    const name = nameOf(record);
+    if (!record || !name) {
+      members.push({ id });
+      continue;
+    }
+    // A view of the file alone also has the old name and value of a member whose record the session edited.
+    const inFile = quantityRecord(id, () => entityLineText(ctx, id));
+    const row = rows.get(name)?.shift() ?? rows.get(nameOf(inFile))?.shift();
+    // The session deleted the record itself, which such a view does not know.
+    if (pass.effective.isDeleted(id)) { changed = true; continue; }
+    if (!row) {
+      // A value the reader cannot use never gets a row, and is still the file's. Any other one is gone from the set.
+      if (editOf(name)?.operation === 'DELETE' || valueOf(record) !== undefined) changed = true;
+      else members.push({ id });
+    } else if (editOf(row.name) ? saysTheSame(record, row) : row.value === valueOf(record) || row.value === valueOf(inFile)) {
+      members.push({ id, row });
+    } else {
+      members.push({ row });
+      changed = true;
+    }
+  }
+  for (const row of [...rows.values()].flat()) {
+    members.push({ row });
+    changed = true;
+  }
+  return { members, changed };
+}
+
+/** The quantity `line` holds; `null` for a complex one, whose parts no row can say. */
+function quantityRecord(id: number, line: () => string | null): IfcEntity | null {
+  const record = readable(() => {
+    const text = line();
+    return text === null ? null : decodeNativeSetLine(text, id);
+  });
+  return record?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY' ? null : record;
+}
+
+function nameOf(record: IfcEntity | null): string {
+  const name = record?.attributes[0];
+  return typeof name === 'string' ? name : '';
+}
+
+/** The number a reader gives for the record: 0 where there is none, `undefined` for one it cannot use. */
+function valueOf(record: IfcEntity | null): number | undefined {
+  const value = record?.attributes[3];
+  if (!record || isUnrepresentableNumericValue(value)) return undefined;
+  return typeof value === 'number' ? value : 0;
+}
+
+/** Whether `row` is what `record` says. */
+function saysTheSame(record: IfcEntity, row: Quantity): boolean {
+  return record.type.toUpperCase() === quantityTypeToIfcType(row.type) && valueOf(record) === row.value
+    && (row.unit === undefined || row.unit === row.explicitUnit)
+    && (record.attributes[2] == null || row.explicitUnit !== undefined || row.explicitUnitUnresolved === true);
+}
+
+/**
+ * Collects what is written for the edited quantity sets `qsets` of an element,
+ * and takes the element off every source set that is replaced or deleted.
+ * `sets` are all quantity sets the session gives the element.
+ */
+export function collectElementQuantitySets(
+  pass: ExportPass, ctx: PropertySetContext, entityId: number, qsets: readonly QuantitySet[], sets: readonly QuantitySet[],
+  rels: readonly { relId: number; psetId: number }[], detachments: SharedSetDetachments,
+): void {
+  const sources = sourceSetsOf(ctx, entityId, rels, sets);
+  const pairs = pairSources(qsets, sources);
+  const written = pass.willBeEmitted(entityId);
+  const editIn = editsInSets(ctx.mutationView, entityId, sets);
+  const textOf = (source: SourceSet) => sourceSetText(ctx, source.setId, true, !written);
+  // Withheld without a replacement only when the session deleted the set: an undone edit still names it (#2487).
+  const replaced = new Set(sources.filter(source => source.deleted));
+  for (const qset of qsets) {
+    const source = pairs.get(qset);
+    const sameName = sources.filter(({ name }) => name === qset.name);
+    const sourceText = new Map<string, SourceSetText>();
+    const entry: NewQuantitySet = { entityId, qsets: [qset], replaces: new Map(source ? [[qset.name, source]] : []), sourceText };
+    if (source) {
+      // A view of the file alone records an edit under the set's old name (#14842).
+      const oldName = setNameOfLine(entityLineText(ctx, source.setId), 'IFCELEMENTQUANTITY') ?? qset.name;
+      const editOf: QuantityEdits = name => editIn(qset, name)
+        ?? (oldName === qset.name ? undefined : ctx.mutationView?.getQuantityMutation?.(entityId, oldName, name));
+      // A set created anew under the name of a deleted one owes the old one no member.
+      const plan = ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name) ? undefined
+        : written ? membersOf(pass, ctx, qset, source.setId, editOf) : readable(() => membersOf(pass, ctx, qset, source.setId, editOf)) ?? undefined;
+      // The edit was about the other set of this name.
+      if (plan && !plan.changed && sameName.length > 1 && !source.deleted) continue;
+      const text = textOf(source);
+      if (text) sourceText.set(qset.name, text);
+      replaced.add(source);
+      pass.newQuantitySets.push({ ...entry, members: plan?.members, editOf });
+      continue;
+    }
+    // Nothing says which source this one replaces. They all go, and only a text they share stays.
+    const unpaired = sameName.filter(candidate => ![...pairs.values()].includes(candidate));
+    const [first, ...others] = unpaired.map(textOf);
+    if (first && others.every(text => sameSourceText(first, text))) sourceText.set(qset.name, first);
+    for (const candidate of unpaired) replaced.add(candidate);
+    pass.newQuantitySets.push(entry);
+  }
+  for (const { setId, relIds } of sources.filter(source => replaced.has(source))) {
+    // Copy on write, as for property sets (#5794).
+    for (const relId of relIds) detachments.detach(relId, setId, entityId);
+    pass.modifications.recordWithheld(entityId, 'quantity-set');
+  }
+}
+
+/** Keeps the source members that regenerated sets name: `settle` withholds a replaced set with all of its members. */
+export function retainQuantityMembers(pass: ExportPass): void {
+  for (const { members } of pass.newQuantitySets) {
+    for (const { id } of members ?? []) if (id !== undefined) pass.skipPropertySetIds.delete(id);
+  }
+}

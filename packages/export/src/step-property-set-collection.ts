@@ -14,11 +14,11 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
-import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
+import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds } from './step-property-set-readers.js';
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -271,8 +271,8 @@ export function collectPropertyAndQuantitySetMutations(
       const box = { store: ctx.dataStore };
       exporterQuantityBase.set(quantityView, box);
       // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
-      quantityView.setQuantityExtractor((id: number) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
-        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id));
+      quantityView.setQuantityExtractor((id, live) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
+        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id, live));
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {
@@ -303,87 +303,15 @@ export function collectPropertyAndQuantitySetMutations(
       ? projectTypeQuantityEdits(pass, ctx, entityId, qsetNames, relDefinesByEntity.get(entityId) ?? []) : undefined;
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
-    const allQsets = typeProjection?.qsets ?? mutationView.getQuantitiesForEntity(entityId,
-      overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true);
+    const allQsets = typeProjection?.qsets ?? withCurrentSetNames(ctx, entityId, relDefinesByEntity.get(entityId), qsetNames,
+      mutationView.getQuantitiesForEntity(entityId, overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true));
     let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
 
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
-    // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
-    const sourceText = new Map<string, SourceSetText>();
-
-    // The names this export is actually WRITING a replacement for. The
-    // affected-name set is not the same thing: it comes from the session's
-    // append-only mutation history, which keeps naming a quantity set after
-    // an undo has taken it back out of the overlay, so a Ctrl+Z used to
-    // withhold a source `IfcElementQuantity` that nothing regenerated.
-    //
-    // A quantity-set REMOVAL is the one case where withholding WITHOUT a
-    // replacement is the intent rather than the bug. It had no public
-    // populator when #2487 wrote that rule, so the rule read "always the
-    // bug"; `MutablePropertyView.deleteQuantitySet` (#2508) gives it one,
-    // and the deleted set is now asked for by name below. Without that, the
-    // panel hid a base quantity set the exported file still carried.
-    const regeneratedQsetNames = new Set(relevantQsets.map((qset: QuantitySet) => qset.name));
-
-    // Skip original quantity set entities (IfcElementQuantity).
-    // Same per-entity index lookup as the property branch above.
-    // The source set each regenerated quantity set replaces, whose GlobalId it may keep (#12656).
-    const replaces: SourceSetMap = new Map();
-    const rels = relDefinesByEntity.get(entityId);
-    if (rels && !typeOwned) {
-      for (const { relId, psetId: relatedPsetId } of rels) {
-        // Empty set names are skipped upstream at step-collection.ts:135.
-        const qsetName = getElementQuantityName(ctx, relatedPsetId);
-        const deleted = qsetName !== null && qsetName.length > 0
-          && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
-        const regenerated = qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName);
-        if (regenerated) {
-          const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);
-          if (noted === 'first') {
-            const text = sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId));
-            if (text) sourceText.set(qsetName, text);
-          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId)))) sourceText.delete(qsetName);
-        }
-        if (regenerated || deleted) {
-          // Same copy on write as the property branch above (#5794).
-          detachments.detach(relId, relatedPsetId, entityId);
-          // The withheld half, exactly as the rel-defined property branch
-          // above. This loop has just decided that #`relatedPsetId`, its
-          // quantity atoms and the relationship that attached them do NOT
-          // go into the file; whether anything is generated to take their
-          // place is decided elsewhere, and is not this branch's to assume.
-          //
-          // It IS assumable for the pset side and not here, and the
-          // difference is where the two read their base from.
-          // `getForEntity` merges the overlay over the base pset walk, so a
-          // name the session touched but did not change still resolves to
-          // source content and is regenerated.
-          // `getQuantitiesForEntity` merges the overlay over
-          // `quantityExtractor`, which is OPT-IN: it defaults to null, and
-          // several in-tree callers wire the property extractor beside it
-          // and not it (`cli/commands/mutate.ts`, `gym.ts`,
-          // `generate-spaces.ts`, `export/demesh-session.ts`), as does any
-          // external embedder of these two published packages. With no
-          // extractor the base is empty and the overlay is the only source,
-          // so a qset the overlay no longer holds resolves to nothing.
-          //
-          // Which makes this reachable through an UNDONE quantity-set
-          // creation whose name COLLIDES with a source set:
-          // `setQuantity(id, 'Qto_WallBaseQuantities', ...)` followed by the
-          // `removeQuantityMutation` that mutationSlice runs on Ctrl+Z. The
-          // append-only history still names the qset, so this branch
-          // withholds the source lines; the overlay is empty again, so
-          // nothing is regenerated. The export drops the source quantity set
-          // — a real change to the file, and a data-loss bug of its own
-          // (#2487) — and this call is what stops the count from calling it
-          // nothing.
-          pass.modifications.recordWithheld(entityId, 'quantity-set');
-        }
-      }
-    }
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText, definitions: rels });
+    if (!typeOwned) collectElementQuantitySets(pass, ctx, entityId, relevantQsets, allQsets, relDefinesByEntity.get(entityId) ?? [], detachments);
+    else if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces: new Map() });
   }
 
   // Both loops have named every shared relation they reached; only now is it
@@ -391,6 +319,7 @@ export function collectPropertyAndQuantitySetMutations(
   detachments.settle(pass, ctx, { relations, relDefinesByEntity: groups.relDefinesByEntity });
   if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
   retainReusedSourceMembers(pass);
+  retainQuantityMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.
   for (const { sourceSets } of pass.newQuantitySets) {
     for (const source of sourceSets ?? []) {

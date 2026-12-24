@@ -82,7 +82,7 @@ describe('streaming demand (#13165)', () => {
     const near = [...s.visible].sort((a, b) => a - b);
     assert.deepEqual(near.slice(0, 4), [1, 2, 3, 4]);
     assert.ok(near.length <= 6, near.join());
-    assert.equal(s.meshed.length, 20, 'each is tried once: ' + s.meshed.join());
+    assert.deepEqual(s.meshed, tiles.slice(0, near.length + 9).map(tile => tile.tileId), 'each is tried once, until eight found no room and one more was on its way');
     assert.deepEqual(s.saved, s.meshed, 'and need not be meshed again');
     assert.deepEqual(s.warnings, []);
     // The far end becomes near: its tiles take over, best first.
@@ -156,7 +156,7 @@ describe('streaming demand (#13165)', () => {
     for (let i = 0; i < 400; i++) await setImmediate();
     assert.deepEqual(order.slice(0, n), tiles.slice(2).map(tile => tile.tileId), 'first all tiles whose place is known');
     assert.deepEqual(order.slice(n), [1, 1, 2], 'tile 1 is asked for again as it is near');
-    assert.deepEqual(tiles.slice(0, 2).map(({ min, unplaced }) => [min[0], unplaced]), [[0, false], [far, false]]);
+    assert.deepEqual(tiles.slice(0, 2), [unplaced(1), unplaced(2)], 'the tiles of the index stay as they are, for the next renderer');
     assert.ok(s.visible.has(1) && !s.visible.has(2) && !s.visible.has(n + 2), 'the least important one made room');
     assert.equal(s.visible.size, n);
     s.controller.abort();
@@ -169,7 +169,7 @@ describe('streaming demand (#13165)', () => {
     s.demand.update([0, 0, 0], 800, 0);
     for (let i = 0; i < 3000; i++) await setImmediate();
     assert.deepEqual(s.meshed, tiles.map(tile => tile.tileId));
-    assert.ok(tiles.every(tile => !tile.unplaced));
+    assert.ok(tiles.every(tile => tile.unplaced), 'the index is not changed');
     assert.deepEqual([...s.visible].sort((a, b) => a - b), tiles.slice(0, DEFAULT_MAX_RESIDENT_TILES).map(tile => tile.tileId));
     assert.deepEqual(s.warnings, []);
     s.controller.abort();
@@ -365,23 +365,28 @@ describe('streaming demand (#13165)', () => {
   });
 
   describe('a tile that needs more mesh than one may have', () => {
-    /** `mib` is the mesh of each product, `at` where it stands. A tile may have 32. */
-    function parts(tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>, at = new Map<number, number>()) {
+    /**
+     * `mib` is the mesh of each product, `at` where it stands. A tile may have 32. `failing` says how often the mesher
+     * fails for these products, `most` is how many tiles fit.
+     */
+    function parts(
+      tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>, at = new Map<number, number>(),
+      { failing = {}, most = Infinity, unwritable = false }: { failing?: Record<string, number>; most?: number; unwritable?: boolean } = {},
+    ) {
       const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
-      const failOnce = new Set<number>();
       let meshed = new Map<number, number[]>(), peak = 0, meshes = 0;
       const demand = new TileDemand(tiles, {
         signal: controller.signal,
         cache: {
-          readCachedTile: async () => null, writeCachedTile: async id => { saved.push(id); return true; },
+          readCachedTile: async () => null, writeCachedTile: async id => { if (unwritable) throw new Error('The disk is full'); saved.push(id); return true; },
           readTileProducts: async id => Uint32Array.from(products.get(id) ?? assert.fail(`the store has no tile ${id}`)),
         },
-        layer: fakeLayer(visible, Infinity, id => { visible.set(id, meshed.get(id)!); }),
+        layer: fakeLayer(visible, most - 1, id => { visible.set(id, meshed.get(id)!); }),
         meshers: {
           mesh: async ({ tileId, productIds }) => {
             meshes++;
+            if (failing[productIds.join()]! > 0) { failing[productIds.join()]!--; throw new Error('The mesher stopped'); }
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
-            if (failOnce.delete(productIds[0]!)) throw new Error('The mesher stopped');
             meshed = new Map(meshed).set(tileId, [...productIds]);
             return { buffer: encoded(tileId, 0, at.get(productIds[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
           },
@@ -391,7 +396,9 @@ describe('streaming demand (#13165)', () => {
       });
       const settle = async (turns = 20) => { for (let i = 0; i < turns; i++) await setImmediate(); };
       const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
-      return { demand, controller, visible, saved, warnings, settle, shown, failOnce, meshes: () => meshes, peak: () => peak };
+      /** Where the first tile is, along x. */
+      const box = () => { const { min, max, unplaced } = demand['places'].tiles[0]!; return unplaced ? undefined : [min[0], max[0]]; };
+      return { demand, controller, visible, saved, warnings, settle, shown, box, meshes: () => meshes, peak: () => peak };
     }
     const large = [11, 12, 13, 14, 15], mesh = new Map([[11, 18], [12, 18], [13, 1], [14, 40], [15, 9]]);
 
@@ -438,28 +445,72 @@ describe('streaming demand (#13165)', () => {
 
     it('finds the place of every part when the tile had none, and ranks them by the box of all', async () => {
       const tiles = [{ ...meta(1, -500), max: [500, 2, 2] as const, productCount: 2, unplaced: true }, meta(2, 5)].map(tile => ({ ...tile, max: [...tile.max] as [number, number, number] }));
-      const { controller, demand, settle, shown } = parts(tiles, new Map([[1, [11, 12]], [2, [21]]]), mesh, new Map([[11, 40], [12, 90]]));
+      const { controller, demand, settle, shown, box } = parts(tiles, new Map([[1, [11, 12]], [2, [21]]]), mesh, new Map([[11, 40], [12, 90]]));
       demand.update([0, 0, 0], 800, 0);
       await settle(60);
       assert.deepEqual(shown(), [11, 12, 21]);
-      assert.deepEqual([tiles[0]!.min[0], tiles[0]!.max[0], tiles[0]!.unplaced], [40, 91, false]);
+      assert.deepEqual([box(), tiles[0]!.min[0], tiles[0]!.unplaced], [[40, 91], -500, true], 'the index stays as it is');
       controller.abort();
     });
 
-    it('finds the place of the first part later when that failed once, and then comes to rest', async () => {
-      const tiles = [{ ...meta(1, -500), productCount: 2, unplaced: true }];
-      const { controller, demand, settle, shown, failOnce, meshes } = parts(tiles, new Map([[1, [11, 12]]]), mesh, new Map([[11, 40], [12, 90]]));
-      failOnce.add(11);
+    describe('without a position, when its mesher fails for a part', () => {
+      const unplaced = () => [{ ...meta(1, -500), productCount: 2, unplaced: true }], at = new Map([[11, 40], [12, 90]]), stored = new Map([[1, [11, 12]]]);
+
+      it('finds the place of the first part later, and then comes to rest', async () => {
+        const { controller, demand, settle, shown, box, meshes } = parts(unplaced(), stored, mesh, at, { failing: { 11: 2 } });
+        demand.update([0, 0, 0], 800, 0);
+        await settle(60);
+        assert.deepEqual([shown(), box()], [[12], [90, 91]], 'it is tried again when the other part has a place, and not once more');
+        demand.update([1, 0, 0], 800, 200);
+        await settle(60);
+        assert.deepEqual([shown(), box()], [[11, 12], [40, 91]], 'the box of both');
+        const before = meshes();
+        demand.update([2, 0, 0], 800, 400);
+        await settle(60);
+        assert.equal(meshes(), before, 'nothing is left to mesh');
+        controller.abort();
+      });
+
+      it('counts the parts of a part, too', async () => {
+        const four = new Map([[1, [1, 2, 3, 4]]]), sizes = new Map([[1, 20], [2, 20], [3, 10], [4, 10]]);
+        const { controller, demand, settle, shown, box } = parts([{ ...unplaced()[0]!, productCount: 4 }], four, sizes, new Map([[1, 40], [2, 1000], [3, 90]]), { failing: { '1,2': 1 } });
+        demand.update([0, 0, 0], 800, 0);
+        await settle(80);
+        assert.deepEqual([shown(), box()], [[1, 2, 3, 4], [40, 1001]]);
+        controller.abort();
+      });
+
+      it('starts anew with the next renderer', async () => {
+        const tiles = unplaced(), first = parts(tiles, stored, mesh, at, { failing: { 11: 99 } });
+        first.demand.update([0, 0, 0], 800, 0);
+        await first.settle(60);
+        assert.deepEqual(first.shown(), [12]);
+        first.controller.abort();
+        const next = parts(tiles, stored, mesh, at);
+        next.demand.update([0, 0, 0], 800, 0);
+        await next.settle(60);
+        assert.deepEqual([next.shown(), next.box()], [[11, 12], [40, 91]]);
+        next.controller.abort();
+      });
+
+      it('gives the part that was refused another try when the other one turns out to be near', async () => {
+        const tiles = [...unplaced(), meta(2, 50), meta(3, 60)], all = new Map([[1, [11, 12]], [2, [21]], [3, [31]]]);
+        const { controller, demand, settle, shown } = parts(tiles, all, mesh, new Map([[11, 90], [12, 5]]), { failing: { 12: 1 }, most: 2 });
+        demand.update([0, 0, 0], 800, 0);
+        await settle(60);
+        assert.deepEqual(shown(), [21, 31], 'the part that has a place is the farthest');
+        demand.update([1, 0, 0], 800, 200);
+        await settle(60);
+        assert.deepEqual(shown(), [11, 12]);
+        controller.abort();
+      });
+    });
+
+    it('shows a tile without a position when its mesh cannot be stored', async () => {
+      const { controller, demand, settle, shown, warnings, meshes } = parts([{ ...meta(1, 0), unplaced: true }], new Map([[1, [13]]]), mesh, new Map([[13, 40]]), { unwritable: true });
       demand.update([0, 0, 0], 800, 0);
       await settle(60);
-      assert.deepEqual([shown(), tiles[0]!.min[0], tiles[0]!.max[0]], [[12], 90, 91], 'only the second part so far');
-      demand.update([1, 0, 0], 800, 200);
-      await settle(60);
-      assert.deepEqual([shown(), tiles[0]!.min[0], tiles[0]!.max[0]], [[11, 12], 40, 91], 'the box of both');
-      const before = meshes();
-      demand.update([2, 0, 0], 800, 400);
-      await settle(60);
-      assert.equal(meshes(), before, 'nothing is left to mesh');
+      assert.deepEqual([shown(), meshes(), warnings.length], [[13], 2, 2]);
       controller.abort();
     });
 

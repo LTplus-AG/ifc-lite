@@ -723,7 +723,9 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const layer = new UnboundedTileLayer(device, { protoPoolBytes: 8 * GPU_PAGE_BYTES });
     const own = (id: number) => makeTilePayload(id, { instExpressIds: [id], protoRepMapId: id, protoHash: [id, 1] });
     const resident = () => [1, 2, 3, 4, 5].filter((id) => layer.hasTile(id));
+    assert.equal(layer.isFull(), false);
     for (const id of [1, 2, 3, 4]) assert.equal(layer.uploadTile(own(id)), true);
+    assert.equal(layer.isFull(), true, 'the memory for shapes counts, too');
     assert.equal(layer.uploadTile(own(5)), false);
     assert.equal(layer.uploadTile(own(5), { spare: [], maxTiles: 9 }), false);
     assert.equal(await layer.memoryFreed(), false, 'nothing to wait for');

@@ -131,7 +131,28 @@ describe('room for a tile when the GPU memory is full', () => {
     const { look, reads, warnings } = run(inRow([1, 2, 3, 4, 5, 6, 7].map(shape => ({ shapes: { [shape]: 2 } }))), { shapes: 8 });
     assert.deepEqual(await look(0), [1, 2, 3, 4]);
     assert.deepEqual(reads, [1, 2, 3, 4, 5, 6, 7], 'no tile is loaded twice');
-    assert.equal(warnings.length, 3);
+    assert.deepEqual(warnings, [], 'nothing unusual while the memory for shapes is full');
+  });
+
+  it('warns when a tile finds no room although much is free', async () => {
+    const { look, warnings } = run(inRow([{ shapes: { 1: 2 } }, { shapes: { 2: 9 } }]), { shapes: 8 });
+    assert.deepEqual(await look(0), [1]);
+    assert.deepEqual(warnings, ['GPU upload refused for IFC tile 2']);
+  });
+
+  it('gives up when eight tiles found no room in full memory, and tries again from elsewhere', async () => {
+    const { look, reads } = run(inRow(Array.from({ length: 40 }, (_, i) => ({ shapes: { [i + 1]: 2 } }))), { shapes: 8 });
+    assert.deepEqual(await look(0), [1, 2, 3, 4]);
+    // One more was on its way when the eighth was refused.
+    assert.deepEqual(reads, Array.from({ length: 13 }, (_, i) => i + 1));
+    assert.deepEqual(await look(200), [37, 38, 39, 40]);
+    assert.ok(new Set(reads).size <= 13, 'tiles that left let others try again, but never more than these: ' + reads.join());
+  });
+
+  it('goes on after many tiles without room while much is free', async () => {
+    const { look, warnings } = run(inRow(Array.from({ length: 20 }, (_, i) => ({ shapes: { [i + 1]: i === 19 ? 2 : 9 } }))), { shapes: 8 });
+    assert.deepEqual(await look(0), [20]);
+    assert.equal(warnings.length, 19);
   });
 
   it('gives a better tile the room of the least important ones, without a move of the camera', async () => {
@@ -149,7 +170,7 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(await look(10), [1, 2, 3]);
     assert.deepEqual(await look(38), [1, 2, 3]);
     assert.deepEqual(reads, [4]);
-    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings, []);
   });
 
   it('frees only what is missing when the best tile arrives last', async () => {
@@ -250,7 +271,7 @@ describe('room for a tile when the GPU memory is full', () => {
   // more of them, but the best one that only one of both shows has to be here. With shapes of different lengths, luck with
   // the gaps could decide otherwise. That did not happen with these seeds, and is no promise for others.
   it('shows the best tiles that fit', async t => {
-    let checked = 0, gaps = 0, most = 0;
+    let checked = 0, gaps = 0, most = 0, untried = 0;
     /** Full views with shapes of one length, and of different lengths. */
     const [same, mixed] = [0, 1].map(() => ({ full: 0, better: 0, worse: 0, fewer: 0, more: 0 }));
     const random = (seed: number) => (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
@@ -288,6 +309,8 @@ describe('room for a tile when the GPU memory is full', () => {
         assert.ok(now.tiles <= budgets.tiles && now.shapes <= budgets.shapes && now.products <= budgets.products, text());
         for (let id = 1; id <= count; id++) {
           if (shown.includes(id) || rank(id) === Infinity || id === broken) continue;
+          // The view gives up after eight tiles without room.
+          if (sizes.filter((_, i) => !shown.includes(i + 1) && rank(i + 1) < rank(id)).length >= 8) { untried++; continue; }
           assert.ok(!await wouldFit(id), `tile ${id} still fits: ${text()}`);
           const more = shown.filter(other => rank(other) < rank(id)), left = sum(more), then = sum([...more, id]);
           // Would it fit without all tiles that matter less? Tiles together take less than 80 %, a single one may take all.
@@ -313,7 +336,7 @@ describe('room for a tile when the GPU memory is full', () => {
       controller.abort();
       old.controller.abort();
     }
-    const text = JSON.stringify({ same, mixed, checked, gaps, most });
+    const text = JSON.stringify({ same, mixed, checked, gaps, most, untried });
     t.diagnostic(text);
     assert.ok(Math.min(same!.full, mixed!.full) > 100 && checked > 500 && Math.min(same!.better, mixed!.better) > 100 && !mixed!.worse, text);
     assert.ok(most <= 4, `a tile was loaded ${most} times`);

@@ -224,7 +224,8 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   }
 
   /** So full that a tile without room is nothing unusual. */
-  isFull(): boolean { return this.tilePool.usedBytes > this.tilePool.budgetBytes * 0.75 || this.products.liveBytes > this.productBudgetBytes * 0.75; }
+  isFull(): boolean { return this.aboveLowWater() || this.protoPool.usedBytes > this.protoPool.budgetBytes * 0.75; }
+  private aboveLowWater(): boolean { return this.tilePool.usedBytes > this.tilePool.budgetBytes * 0.75 || this.products.liveBytes > this.productBudgetBytes * 0.75; }
   /** Resolves with `true` when the memory released so far can be used again, or with `false` at once when there is none. */
   async memoryFreed(): Promise<boolean> {
     if (this.tilePool.retiringBytes + this.protoPool.retiringBytes + this.products.retiringBytes === 0) return false;
@@ -234,7 +235,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   private evictToHighWater(protectTileId: number): void {
     if (this.tiles.get(protectTileId)?.ranked) return;
     if (this.tilePool.usedBytes < Math.floor(this.tilePool.budgetBytes * FULL_SHARE) && this.products.liveBytes < Math.floor(this.productBudgetBytes * FULL_SHARE)) return;
-    while (this.isFull() && this.tiles.size > 1) {
+    while (this.aboveLowWater() && this.tiles.size > 1) {
       if (!this.evictLruTile(protectTileId, this.tilePool.usedBytes <= this.tilePool.budgetBytes * 0.75)) break;
     }
   }

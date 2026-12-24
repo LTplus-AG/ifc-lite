@@ -10,6 +10,7 @@ import {
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { TilePlaces } from './unbounded-tile-places.js';
 
 type Point = readonly [number, number, number];
 interface ProductBounds { min: Point; max: Point }
@@ -31,6 +32,8 @@ export function completeTile(result: EncodedTile): boolean {
 
 /** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
+/** With the GPU memory full, a view gives up after this many tiles without room. The less important ones would be meshed for nothing. */
+const MAX_WITHOUT_ROOM = 8;
 
 interface DemandOptions {
   cache: TileCache;
@@ -53,8 +56,7 @@ export class TileDemand {
   /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
-  /** Tiles, and parts of tiles, whose place in the model is not known yet. */
-  private unplaced: UnboundedTileMeta[];
+  private readonly places: TilePlaces;
   private placing = false;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
@@ -67,8 +69,8 @@ export class TileDemand {
   private pending?: ReturnType<typeof setTimeout>;
   private latest?: { eye: Point; height: number; forward?: Point };
 
-  constructor(private readonly tiles: UnboundedTileMeta[], private readonly options: DemandOptions) {
-    this.unplaced = tiles.filter(tile => tile.unplaced);
+  constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
+    this.places = new TilePlaces(tiles);
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
 
@@ -101,8 +103,7 @@ export class TileDemand {
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
     const ranked = selectDemandTiles({
-      // Nobody knows how near one without a place is. It takes part once `place` has found out.
-      tiles: this.unplaced.length ? this.tiles.filter(tile => !tile.unplaced) : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      tiles: this.places.known, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
       hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
@@ -126,7 +127,8 @@ export class TileDemand {
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets, and of its parts the one with the product. */
-  setProbeTile(tile?: UnboundedTileMeta, productId?: number): void {
+  setProbeTile(asked?: UnboundedTileMeta, productId?: number): void {
+    const tile = asked && this.places.own(asked);
     if ((this.probeTile === tile && this.probeProduct === productId) || this.options.signal.aborted) return;
     this.probeTile = tile;
     this.probeProduct = productId;
@@ -180,7 +182,7 @@ export class TileDemand {
 
   private markPermanentFailure(id: number): void {
     this.permanentFailed.add(id);
-    this.unplaced = this.unplaced.filter(tile => tile.tileId !== id);
+    this.places.drop(id);
     this.rankAgain();
   }
 
@@ -194,12 +196,12 @@ export class TileDemand {
     const half = productIds.length >>> 1;
     if (!half) return false;
     const parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
-    this.lastId = (this.lastId ?? this.tiles.length) + 1;
+    this.lastId = (this.lastId ?? this.places.tiles.length) + 1;
     const other = { ...tile, tileId: this.lastId, sampleProductId: productIds[half]!, suppressHlod: true };
     parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
     this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
-    if (other.unplaced) this.unplaced.push(other);
+    this.places.split(tile, other);
     this.attempted.delete(tile.tileId);
     this.rankAgain();
     return true;
@@ -224,15 +226,20 @@ export class TileDemand {
         this.pump();
       });
     }
+    let without = 0;
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
+      if (this.running.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
+      if (this.attempted.has(id)) {
+        if (++without >= MAX_WITHOUT_ROOM && layer.isFull()) break;
+        continue;
+      }
       this.start(tile, this.load);
     }
     // Everything the view asks for is there or on its way.
     if (this.placing || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
-    const next = this.unplaced.find(({ tileId }) => !this.running.has(tileId) && !this.attempted.has(tileId));
+    const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
     if (!next) return;
     this.placing = true;
     this.start(next, this.place);
@@ -258,18 +265,17 @@ export class TileDemand {
   private async place(tile: UnboundedTileMeta): Promise<void> {
     const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
     if (!ready || signal.aborted) return;
-    if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
+    // Before it is stored: that can fail, and the tile is to be shown all the same.
     this.attempted.delete(tile.tileId);
-    this.rankAgain();
+    if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
   }
 
-  private setPlace(tile: UnboundedTileMeta, { boundsMin, boundsMax }: UnboundedTilePayload): void {
-    this.unplaced = this.unplaced.filter(other => other !== tile);
-    // The parts of a tile rank by the first of them, so that one has the box of all.
-    const first = this.parts.get(tile.tileId)?.[0] ?? tile, known = !first.unplaced;
-    first.min = known ? boundsMin.map((v, i) => Math.min(v, first.min[i]!)) as [number, number, number] : [...boundsMin];
-    first.max = known ? boundsMax.map((v, i) => Math.max(v, first.max[i]!)) as [number, number, number] : [...boundsMax];
-    first.unplaced = tile.unplaced = false;
+  /** The box of the whole tile grows with each part, so its other parts may deserve room now that was refused before. */
+  private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
+    const parts = this.parts.get(tile.tileId) ?? [tile];
+    this.places.set(tile, parts[0]!, payload);
+    for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
+    this.rankAgain();
   }
 
   /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */
@@ -383,8 +389,7 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
-    // Not by the flag: that of a first part changes with any other part that is placed.
-    if (this.unplaced.includes(tile)) this.setPlace(tile, payload);
+    if (this.places.isOpen(tile)) this.setPlace(tile, payload);
     return { payload, save };
   }
 }

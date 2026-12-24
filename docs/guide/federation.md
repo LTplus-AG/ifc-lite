@@ -124,6 +124,15 @@ default. Pinning moves nothing by itself: choose **Re-align**. This restores the
 anchor's original frame and realigns the other models that have geometry and
 usable georeferencing.
 
+Repeated parts that the viewer draws from one shared shape (GPU instancing) move
+with the rest of their model. Each occurrence keeps one transform. Between two
+different coordinate systems that transform approximates the reprojection at the
+centre of the part, and it is used only where the difference over the part stays
+below 1 mm. An element with a larger part is meshed again and drawn as an
+ordinary mesh, whose vertices are reprojected one by one. That needs the source
+file: where it is not available, as for a model from a processing server, the
+part keeps its one transform.
+
 ### Global vs Local IDs
 
 - **Local expressId**: The original ID within a single IFC file (e.g., `#42`)

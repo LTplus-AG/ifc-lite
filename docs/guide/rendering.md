@@ -1601,6 +1601,17 @@ touch flat, authored, batched or point-cloud geometry — an instanced-only
 model's flat pieces, if any, must be rotated separately (e.g. by the caller's
 own bake).
 
+`Renderer.setModelInstanceFrame(modelIndex, { map })` draws a model's
+GPU-instanced occurrences in another frame, for a caller that rewrites the flat
+vertices itself, as the viewer does when it aligns a federated model. `map`
+takes a point of the model's own render frame to the new one, or returns `null`
+where it has no image; the frame applies before heading and translation, also to
+occurrences that arrive later, and `null` in place of the frame clears it. Frames
+compare by identity. Each occurrence keeps one affine transform, so for a map
+that is not affine ask `getScene().measureModelInstances(modelIndex, map,
+toleranceMetres)` first: it returns the mapped box, the largest error and the
+entities with a part beyond the tolerance, and changes nothing.
+
 For a separately streamed scan, call
 `Renderer.setPointCloudTranslation(handle, [x, y, z])`. Its manual translation
 composes after the matrix passed to `setPointCloudTransform`, which accepts

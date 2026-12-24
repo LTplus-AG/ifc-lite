@@ -19,6 +19,7 @@ import type { LandXmlSchema, LandXmlTinDocument } from '../hooks/ingest/landXmlS
 import type { LandXmlGeorefAssumption } from '../hooks/ingest/landXmlGeorefAssumptions.js';
 import type { GaussianSplatModel } from '../hooks/ingest/gaussianIngest.js';
 import type { ModelSpatialPlacement } from '../hooks/ingest/federationAlign.js';
+import type { ModelInstanceAlignment } from '../lib/geo/instance-alignment.js';
 
 export type AuthoringOverlayChannel = 'command' | 'grids' | 'proposal' | 'scan'; // authoring ghost-mesh channels (#6232); 'proposal': reviewed AI authoring (P15A); 'scan': scan-to-BIM detections (#6894)
 
@@ -227,6 +228,12 @@ export interface FederatedModel extends ModelLoadReportFields {
    * through the anchor the federation would pick now.
    */
   alignmentReference?: ModelSpatialPlacement;
+  /**
+   * Where the model's GPU-instanced parts are drawn after that alignment
+   * (#14862). Their shard bytes stay as loaded, so this record is what moves
+   * them; set and cleared together with `alignmentReference`.
+   */
+  instanceAlignment?: ModelInstanceAlignment;
   /**
    * How this model was placed in the current federation:
    *   - `'anchor'`       — this model drives the world frame, no alignment

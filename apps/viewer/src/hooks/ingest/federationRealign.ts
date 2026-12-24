@@ -37,6 +37,7 @@
 import { ifcUnknownVerticalPolicy, ifcSharedVerticalDatumApplied } from './ifcGeorefAssumptions.js';
 import type { FederatedModel, PreAlignmentSnapshot } from '../../store/index.js';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
+import { InstanceAlignmentPass, measureLoadedInstances } from '../../lib/geo/instance-alignment.js';
 import { alignGeometryToReference, alignmentReferenceRecord, type ModelSpatialPlacement } from './federationAlign.js';
 import {
   capturePreAlignment,
@@ -60,6 +61,7 @@ export interface RealignableModel {
   preAlignment?: PreAlignmentSnapshot;
   federationAlignmentStatus?: FederatedModel['federationAlignmentStatus'];
   alignmentReference?: FederatedModel['alignmentReference'];
+  instanceAlignment?: FederatedModel['instanceAlignment'];
   spatialReference?: ModelSpatialReference;
   landXmlDocument?: LandXmlTinDocument;
   landXmlAssumptionsApplied?: FederatedModel['landXmlAssumptionsApplied'];
@@ -226,6 +228,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
     preAlignment: model.preAlignment,
     federationAlignmentStatus: model.federationAlignmentStatus,
     alignmentReference: model.alignmentReference,
+    instanceAlignment: model.instanceAlignment,
     ifcSharedVerticalDatumAssumed: model.ifcSharedVerticalDatumAssumed,
   }]));
   const landXmlUpdates: LandXmlRenderedLineUpdate[][] = [];
@@ -251,6 +254,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
         preAlignment: saved.preAlignment,
         federationAlignmentStatus: saved.federationAlignmentStatus,
         alignmentReference: saved.alignmentReference,
+        instanceAlignment: saved.instanceAlignment,
         ifcSharedVerticalDatumAssumed: saved.ifcSharedVerticalDatumAssumed,
       });
     }
@@ -288,6 +292,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       preAlignment: undefined,
       federationAlignmentStatus: 'anchor',
       alignmentReference: undefined,
+      instanceAlignment: undefined,
       ifcSharedVerticalDatumAssumed: undefined,
     })) return stale();
     if (anchorModel.landXmlDocument) landXmlUpdates.push(clearLandXmlRenderedLineUpdates(anchorModel.landXmlDocument));
@@ -312,7 +317,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       // `same-crs` here reads in the models panel and the basepoint overlay as
       // "aligned to the current anchor" — a claim nothing in this pass made.
         if (!commit(modelId, {
-          federationAlignmentStatus: 'none', alignmentReference: undefined, ifcSharedVerticalDatumAssumed: undefined,
+          federationAlignmentStatus: 'none', alignmentReference: undefined, instanceAlignment: undefined, ifcSharedVerticalDatumAssumed: undefined,
         })) return stale();
         counts.skipped += 1;
         continue;
@@ -335,6 +340,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
           preAlignment: snapshot,
           federationAlignmentStatus: 'none',
           alignmentReference: undefined,
+          instanceAlignment: undefined,
           ifcSharedVerticalDatumAssumed: undefined,
         })) return stale();
       // Skipped by the ALIGNMENT, but the restore above still moved it out of
@@ -351,9 +357,11 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       const assumeIfc = !model.landXmlDocument && params.assumeIfcSharedVerticalDatum === true;
       const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
         : ifcUnknownVerticalPolicy(georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
+      const instances = new InstanceAlignmentPass((map) => measureLoadedInstances(modelId, map));
       const status = await alignGeometryToReference(geometry, georef, anchorGeoref, {
         allowEmptyGeometry: model.landXmlDocument !== undefined,
         unknownVertical,
+        instances,
       });
       if (!transactionIsLive() || !isLive(modelId)) return stale();
       if (!commit(modelId, {
@@ -361,6 +369,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
         federationAlignmentStatus: status,
         // What the selected centreline maps into until the next re-align (#9229).
         alignmentReference: status === 'same-crs' || status === 'reprojected' ? alignmentReferenceRecord(anchorGeoref) : undefined,
+        instanceAlignment: instances.record(status),
         ifcSharedVerticalDatumAssumed: ifcSharedVerticalDatumApplied(georef.spatialReference, anchorGeoref.spatialReference, status, assumeIfc),
       })) return stale();
       if (restoredFromSnapshot || status === 'same-crs' || status === 'reprojected') {

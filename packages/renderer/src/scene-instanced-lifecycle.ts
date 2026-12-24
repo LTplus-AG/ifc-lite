@@ -165,7 +165,8 @@ export function addInstancedShardIn(
   // Keyed records (global instance plan) join one model-wide slot per key; the rest upload one template each.
   // Keyed slots and the GPU instance pool are separate opt-ins; with the pool on, records upload as before.
   const keyedEligible = !!shard.templateKeys && !scene.instancePool.enabled
-    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex);
+    && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex)
+    && !scene.modelTranslations.getInstanceFrame(modelIndex);
   const routed = scene.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
   const previousSize = scene.instancedEntityMap.size;
   bridge.setCodecDevice(scene, device);

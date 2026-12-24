@@ -27,6 +27,7 @@ import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from 
 import { noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
+import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { tellPartMissing } from './tell-part-missing.js';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -121,6 +122,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           let outcome: 'uploaded' | 'dropped' = 'dropped';
           try {
             applyFederationOffsetToShard(shard, idOffset);
+            // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
+            scene.setModelInstanceFrame(modelIndex, liveModels.get(modelId)?.instanceAlignment?.frame ?? null);
             const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map());
             trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
             noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
@@ -133,6 +136,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
+        for (const modelId of new Set(shards.map((shard) => shard.modelId))) remeshOversizedInstances(modelId);
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
         for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);

@@ -2,7 +2,7 @@
 diff --git a/apps/viewer/src/lib/held-lift.ts b/apps/viewer/src/lib/held-lift.ts
 --- a/apps/viewer/src/lib/held-lift.ts
 +++ b/apps/viewer/src/lib/held-lift.ts
-@@ -32,7 +32,7 @@ function vertexArray(mesh: MeshData): Float32Array | undefined {
+@@ -33,7 +33,7 @@ function vertexArray(mesh: MeshData): Float32Array | undefined {
  /** The lift `mesh`'s vertices hold, in metres of renderer Y. */
  export function heldLift(mesh: MeshData): number {
    const positions = vertexArray(mesh);

@@ -9,7 +9,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
-import { atLoadedHeight, atOneHeight } from '@/lib/held-lift';
+import { atOneHeight } from '@/lib/held-lift';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { useCallback } from 'react';
 import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
@@ -353,7 +353,7 @@ export function useIfcCache() {
 
       console.log('[useIfcCache] Writing cache buffer...');
       let meshOrder: readonly MeshData[] | undefined;
-      const cacheBuffer = await atOneHeight(() => new BinaryCacheWriter().write(cacheDataStore, { ...geometry, meshes: geometry.meshes.map(atLoadedHeight) }, new Uint8Array(sourceBuffer), {
+      const cacheBuffer = await atOneHeight(geometry.meshes, (meshes) => new BinaryCacheWriter().write(cacheDataStore, { ...geometry, meshes }, new Uint8Array(sourceBuffer), {
         includeGeometry: true, compressGeometryChunksInWorker: true,
         omitSourceHash: true, onGeometryOrder: (ordered) => { meshOrder = ordered; },
         yieldBetweenSections: true, // written while the page is interactive

@@ -42,7 +42,9 @@ import {
 import type { ZoneSet } from '../lib/zones/types.js';
 import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/result-source';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
+  assertNoDisplacedStoredModels,
   assertNoUnreadStoredModels,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
@@ -192,10 +194,50 @@ export function computeZoneApportionmentNow(
   return entry;
 }
 
+/** Snapshot of zone, assignment, and model inputs across an async OPFS readback. */
+function captureApportionmentSnapshot(zoneSet: ZoneSet) {
+  const state = useViewerStore.getState();
+  return {
+    hadSet: state.zoneSets.some((s) => s.id === zoneSet.id),
+    revision: zoneSetRevision(zoneSet),
+    assignments: state.zoneAssignments,
+    models: state.models,
+    placementRevision: state.modelPlacement.revision,
+    geometryContentVersion: state.geometryContentVersion,
+    mutationVersion: state.mutationVersion,
+  };
+}
+
+function assertApportionmentSnapshotCurrent(
+  zoneSet: ZoneSet,
+  before: ReturnType<typeof captureApportionmentSnapshot>,
+): ZoneSet {
+  const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
+  const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id);
+  const setChanged = before.hadSet
+    ? !liveSet || zoneSetRevision(liveSet) !== before.revision
+    : Boolean(liveSet && zoneSetRevision(liveSet) !== before.revision);
+  if (
+    setChanged
+    || state.zoneAssignments !== before.assignments
+    || state.models !== before.models
+    || state.modelPlacement.revision !== before.placementRevision
+    || state.geometryContentVersion !== before.geometryContentVersion
+    || state.mutationVersion !== before.mutationVersion
+  ) {
+    throw new ModelShapesChangedError({ name: zoneSet.name });
+  }
+  return liveSet ?? zoneSet;
+}
+
 /** Read any OPFS-stored flat meshes first, then apportion every straddler of `zoneSet`. */
 export async function computeZoneApportionmentAsync(zoneSet: ZoneSet): Promise<ZoneApportionmentEntry> {
-  const loaded = await readZoneStoredPieces(straddlerIdsFor(zoneSet.id));
-  return computeZoneApportionmentNow(zoneSet, loaded);
+  const snapshot = captureApportionmentSnapshot(zoneSet);
+  const ids = straddlerIdsFor(zoneSet.id);
+  const loaded = await readZoneStoredPieces(ids);
+  const liveSet = assertApportionmentSnapshotCurrent(zoneSet, snapshot);
+  return computeZoneApportionmentNow(liveSet, loaded);
 }
 
 /**
@@ -244,8 +286,10 @@ export async function computeZoneApportionmentForElementAsync(
   zoneSet: ZoneSet,
   globalId: number,
 ): Promise<ApportionOneResult> {
+  const snapshot = captureApportionmentSnapshot(zoneSet);
   const loaded = await readZoneStoredPieces([globalId]);
-  return computeZoneApportionmentForElement(zoneSet, globalId, loaded);
+  const liveSet = assertApportionmentSnapshotCurrent(zoneSet, snapshot);
+  return computeZoneApportionmentForElement(liveSet, globalId, loaded);
 }
 
 /** React-facing handles for the two entry points above. */

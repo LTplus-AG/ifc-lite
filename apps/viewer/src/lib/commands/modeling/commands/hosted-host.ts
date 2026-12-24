@@ -21,7 +21,7 @@ import { AnchorEntityReader } from '../../../../../../../packages/create/src/in-
 import { slabExtrusionFrame } from '@/lib/slab-edit-frame';
 import { readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveSlabEditChain } from '@/lib/slab-edit';
-import { readModelEditTarget } from '@/store/slices/mutation-modelling-records';
+import { readModelEditTarget, type ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { effectiveSpatialContext } from '@/lib/effective-storey';
 import type { Point2D } from '@/lib/polygon-clip';
 import { hostPlanFrame, pointInPolygon, resolveHostAnchor } from '@ifc-lite/create';
@@ -56,7 +56,7 @@ const REACH = 0.05;
  * unloaded or replaced (even under the same id, at the same
  * `mutationVersion`) never reads another's walls; entries die with the store.
  */
-interface ModelCache { axes: { key: string; axes: readonly WallAxis[] } | null; hosts: Map<string, HostHit | null>; slabs?: { key: string; hosts: readonly HostHit[] } }
+interface ModelCache { axes: { key: string; axes: readonly WallAxis[] } | null; hosts: Map<string, HostHit | null>; slabs?: { key: string; hosts: readonly HostHit[] }; cold?: ModelEditTarget }
 const caches = new WeakMap<IfcDataStore, ModelCache>();
 
 function cacheFor(store: IfcDataStore): ModelCache {
@@ -65,9 +65,28 @@ function cacheFor(store: IfcDataStore): ModelCache {
   return cache;
 }
 
+/**
+ * The model's registered edit target, or, on a model nothing has edited or
+ * selected yet (no registered mutation view, #15004), a cold read target that
+ * is kept here and never registered: pointing at a wall must not mark the
+ * model as edited (#8947). The first commit registers the live view.
+ */
+function readTarget(s: ViewerState, modelId: string): ModelEditTarget | null {
+  const store = s.models.get(modelId)?.ifcDataStore;
+  if (!store) return null;
+  if (s.mutationViews.has(modelId)) return readModelEditTarget(s, modelId);
+  const cache = cacheFor(store);
+  if (!cache.cold) {
+    const cold = readModelEditTarget(s, modelId);
+    if (!cold) return null;
+    cache.cold = cold;
+  }
+  return cache.cold;
+}
+
 function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly WallAxis[] {
   const store = s.models.get(modelId)?.ifcDataStore;
-  const view = s.mutationViews.get(modelId);
+  const view = readTarget(s, modelId)?.view;
   if (!store || !view) return [];
   const cache = cacheFor(store);
   const key = `${storeyId}:${s.mutationVersion}`;
@@ -93,7 +112,8 @@ export function readHost(s: ViewerState, modelId: string, expressId: number): Ho
 function readHostUncached(s: ViewerState, modelId: string, expressId: number): HostHit | null {
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
-  const view = s.mutationViews.get(modelId) ?? null;
+  const target = readTarget(s, modelId);
+  const view = target?.view ?? null;
   let anchor: ReturnType<typeof resolveHostAnchor>;
   try {
     anchor = resolveHostAnchor(store, expressId, view);
@@ -109,7 +129,7 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
   const span = (i: number) => [bounds.min[i] * k, bounds.max[i] * k] as const;
   let footprint: Vec2[] | undefined;
   if (anchor.hostKind === 'slab') {
-    const editor = readModelEditTarget(s, modelId)?.editor;
+    const editor = target?.editor;
     if (!view || !editor) return null;
     const chain = resolveSlabEditChain(store, view, editor, expressId, k);
     if (!chain) return null;
@@ -158,7 +178,7 @@ function over(host: HostHit, p: Vec2): boolean {
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {
   const store = state.models.get(ctx.modelId)?.ifcDataStore;
-  const view = state.mutationViews.get(ctx.modelId);
+  const view = readTarget(state, ctx.modelId)?.view;
   if (!store || !view) return [];
   const cache = cacheFor(store), key = `${ctx.storeyId}:${state.mutationVersion}`;
   if (cache.slabs?.key !== key) {

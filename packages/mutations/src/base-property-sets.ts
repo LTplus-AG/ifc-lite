@@ -17,7 +17,14 @@ export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, o
 /** Function type for on-demand quantity extraction. */
 export type QuantityExtractor = (entityId: number, view: MutablePropertyView, occurrenceId: number) => QuantitySet[];
 /** A set the view's quantity base reads differently from the file (a refreshed `Qto_*` of an edited element). */
-export type QuantityBaseRevision = { readonly entityId: number; readonly setName: string };
+export type QuantityBaseRevision = {
+  readonly entityId: number;
+  readonly setName: string;
+  /** GlobalId of the set, when known: an element can have two sets of one name. */
+  readonly globalId?: string;
+  /** The quantities whose value is measured from the shape; the others of the set keep the file's value. Absent: not known. */
+  readonly measured?: readonly string[];
+};
 
 /** An on-demand extractor's answer as `PropertySet[]` (`globalId` defaults to an empty string). */
 export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): PropertySet[] {

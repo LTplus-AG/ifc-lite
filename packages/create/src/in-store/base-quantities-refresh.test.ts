@@ -95,7 +95,13 @@ describe('a loaded wall', () => {
     const s = open(await parse(file));
     resizeWall(s, wall, { height: 4, thickness: 0.3 });
     expect(values(s.view, wall, WALL)).toMatchObject({ Length: 8, Width: 0.3, Height: 4, GrossSideArea: 32, GrossVolume: 9.6 });
-    expect(refreshedBaseQuantitySets(s.store, s.view)).toEqual([{ entityId: wall, setName: WALL }]);
+    const [revision, ...others] = refreshedBaseQuantitySets(s.store, s.view);
+    expect(others).toEqual([]);
+    expect(revision).toMatchObject({ entityId: wall, setName: WALL, globalId: refreshedBaseQuantitySet(s.store, s.view, wall)?.globalId });
+    // The list names what was measured. The edit did not change the length.
+    expect(revision.globalId).toHaveLength(22);
+    expect(revision.measured).toEqual(expect.arrayContaining(['Width', 'Height', 'GrossSideArea', 'GrossVolume']));
+    expect(revision.measured).not.toContain('Length');
     expect(await fileValues(exportText(s), wall, WALL)).toEqual(values(s.view, wall, WALL));
   });
 
@@ -137,7 +143,7 @@ describe('a loaded wall', () => {
     const s = open(await parse(file));
     addHostedElementInStore(s.store, s.editor, wall, { kind: 'door', params: { Offset: 2, Width: 1, Height: 2 } });
     expect(values(s.view, wall, WALL)).toMatchObject({ GrossVolume: 4.8, NetVolume: 4.4 });
-    expect(refreshedBaseQuantitySets(s.store, s.view)).toEqual([{ entityId: wall, setName: WALL }]);
+    expect(refreshedBaseQuantitySets(s.store, s.view)).toMatchObject([{ entityId: wall, setName: WALL, measured: expect.arrayContaining(['NetVolume']) }]);
   });
 
   it('a file door re-pointed to another loaded wall moves its cut there, in the view and the export', async () => {

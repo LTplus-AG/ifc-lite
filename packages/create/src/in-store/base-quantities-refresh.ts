@@ -86,7 +86,7 @@ function refreshTarget(dataStore: IfcDataStore, view: MutablePropertyView, expre
  * supported kinds, has no base quantity set in the file, or its geometry
  * gives the same quantities it did in the file.
  */
-function refreshedSet(dataStore: IfcDataStore, view: MutablePropertyView, expressId: number, fileSets: readonly QuantitySet[]): { target: QuantitySet; refreshed: QuantitySet } | null {
+function refreshedSet(dataStore: IfcDataStore, view: MutablePropertyView, expressId: number, fileSets: readonly QuantitySet[]): { target: QuantitySet; refreshed: QuantitySet; measured: string[] } | null {
   const target = refreshTarget(dataStore, view, expressId, fileSets);
   // Only an element the overlay touched is read: the export nominates the same ones, and a list over a large file stays cheap.
   if (!target || !candidates(dataStore, view).has(expressId)) return null;
@@ -99,12 +99,15 @@ function refreshedSet(dataStore: IfcDataStore, view: MutablePropertyView, expres
   // should not rewrite a length. One the derivation does not give is left out rather than left stale.
   const before = new Map(file?.quantities.map((q) => [q.name, q.value]));
   const own = new Map(target.quantities.map((q) => [q.name, q]));
+  const measured: string[] = [];
   const quantities = live.quantities.map((q) => {
     const kept = own.get(q.name);
-    return kept && sameValue(before.get(q.name), q.value) ? kept : q;
+    if (kept && sameValue(before.get(q.name), q.value)) return kept;
+    measured.push(q.name);
+    return q;
   });
   // The file's set name and GlobalId stay, so its export replaces that set rather than add a second one.
-  return { target, refreshed: { name: target.name, globalId: target.globalId, quantities } };
+  return { target, refreshed: { name: target.name, globalId: target.globalId, quantities }, measured };
 }
 
 /**
@@ -124,9 +127,12 @@ export function withRefreshedBaseQuantities(dataStore: IfcDataStore, view: Mutab
  * give an element a second set of the same name, which stays as it was.
  */
 export function refreshedBaseQuantitySet(dataStore: IfcDataStore, view: MutablePropertyView, expressId: number): QuantitySet | null {
-  const id = view.resolveBaseEntityId(expressId);
-  if (id !== expressId) return null;
-  return refreshedSet(dataStore, view, id, extractQuantitiesOnDemand(dataStore, id, view))?.refreshed ?? null;
+  return refreshOf(dataStore, view, expressId)?.refreshed ?? null;
+}
+
+function refreshOf(dataStore: IfcDataStore, view: MutablePropertyView, expressId: number): ReturnType<typeof refreshedSet> {
+  if (view.resolveBaseEntityId(expressId) !== expressId) return null;
+  return refreshedSet(dataStore, view, expressId, extractQuantitiesOnDemand(dataStore, expressId, view));
 }
 
 /** Whether `expressId` is a loaded element whose base quantity set a geometry edit would refresh. */
@@ -145,8 +151,10 @@ export function refreshedBaseQuantitySets(dataStore: IfcDataStore, view: Mutable
   const revisions: QuantityBaseRevision[] = [];
   for (const entityId of candidates(dataStore, view)) {
     if (view.isDeleted(entityId)) continue;
-    const setName = refreshedBaseQuantitySet(dataStore, view, entityId)?.name;
-    if (setName) revisions.push({ entityId, setName });
+    const found = refreshOf(dataStore, view, entityId);
+    if (!found) continue;
+    const { refreshed: { name: setName, globalId }, measured } = found;
+    revisions.push({ entityId, setName, ...(globalId ? { globalId } : {}), measured });
   }
   return revisions;
 }

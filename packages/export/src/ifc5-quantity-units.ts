@@ -99,8 +99,16 @@ export class Ifc5QuantityUnits {
     return this.isTouched(si) && (this.now(si) === null || this.now(si) !== this.declared(si, this.source));
   }
 
-  /** `null` where the unit cannot be read, or where its edit leaves the size of a measured value open. */
-  scaleOf({ type, explicitUnitSiScale, explicitUnitUnresolved }: Quantity, origin?: QuantityOrigin): number | null {
+  /**
+   * `null` where the unit cannot be read, where its edit leaves the size of a measured value open, or where the value
+   * has more than one possible origin and they do not agree.
+   */
+  scaleOf(quantity: Quantity, origins: readonly QuantityOrigin[]): number | null {
+    const [scale, ...others] = origins.map((origin) => this.scaleFrom(quantity, origin));
+    return others.every((other) => other === scale) ? scale : null;
+  }
+
+  private scaleFrom({ type, explicitUnitSiScale, explicitUnitUnresolved }: Quantity, origin: QuantityOrigin): number | null {
     const si = SI_UNITS[type];
     if (explicitUnitUnresolved || !si) return explicitUnitUnresolved ? null : 1;
     if (explicitUnitSiScale !== undefined) return Number.isFinite(explicitUnitSiScale) ? explicitUnitSiScale : null;

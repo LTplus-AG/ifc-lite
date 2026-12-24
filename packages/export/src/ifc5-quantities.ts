@@ -31,10 +31,12 @@ export interface Ifc5LeftOutQuantity {
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
    * `name-taken`: another value of the same element is written under the same key.
-   * `unknown-unit`: the unit declared for it cannot be read, or an edit of the project's units left its size open.
+   * `unknown-unit`: the unit declared for it cannot be read, an edit of the project's units left its size open,
+   * or it is open whether the value is of the file or measured, and the two have different units.
    * `not-writable`: the value is no number or too large in SI units, or its name cannot be a part of a key.
    * `grouped`: an `IfcPhysicalComplexQuantity`, which groups other quantities. IFCX has no form for it.
-   * `unreadable`: the record of the quantity or of its set has no value that can be read, for example after an edit.
+   * `unreadable`: the record of the quantity or of its set has no value that can be read, for example after an edit,
+   * or the session shows another value and cannot say whether it measured it.
    * A member without a name is given as `#id`.
    */
   reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable' | 'grouped' | 'unreadable';
@@ -59,31 +61,31 @@ export class Ifc5QuantityWriter {
   }
 
   /** The value in SI units with the symbol of its unit; `null` where the unit cannot be read. */
-  private converted(quantity: Quantity, origin?: QuantityOrigin): { value: number; unit?: string } | null {
+  private converted(quantity: Quantity, origins: readonly QuantityOrigin[]): { value: number; unit?: string } | null {
     const { type, value, unit, explicitUnit } = quantity;
     // A unit an edit names, or one an IFCX file states: the value belongs to it.
     if (unit !== undefined && unit !== explicitUnit) return { value, unit };
     const si = SI_UNITS[type];
     if (!this.units || !si) return { value };
-    const scale = this.units.scaleOf(quantity, origin);
+    const scale = this.units.scaleOf(quantity, origins);
     if (scale === null) return null;
     // 2.7 rather than the 2.7000000000000002 that a factor of 0.001 leaves.
     return { value: scale === 1 ? value : Number((value * scale).toPrecision(15)), unit: si.symbol };
   }
 
   write(attributes: Record<string, unknown>, entityId: number): void {
-    for (const { setName, quantity, origin, missing } of this.reader.read(entityId)) {
-      const reason = missing ?? this.writeOne(attributes, setName, quantity, origin);
+    for (const { setName, quantity, origins, missing } of this.reader.read(entityId)) {
+      const reason = missing ?? this.writeOne(attributes, setName, quantity, origins);
       if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
     }
   }
 
-  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity, origin?: QuantityOrigin): Ifc5LeftOutQuantity['reason'] | null {
+  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
     const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
-    const converted = this.converted(quantity, origin);
+    const converted = this.converted(quantity, origins);
     if (!converted) return 'unknown-unit';
     const { value, unit } = converted;
     // JSON has no infinity: it would become `null` without a word.

@@ -5,31 +5,38 @@
 /** The quantities of an element for an IFCX export, as the session shows them, and those that cannot be read (#15039). */
 
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView, QuantityBaseRevision } from '@ifc-lite/mutations';
 import { OccurrenceQuantityReadError, type IfcDataStore } from '@ifc-lite/parser';
 import { Ifc5QuantityRecords, type OpenMember } from './ifc5-quantity-records.js';
 
 /**
- * Where a value comes from that is no value of the file:
+ * Where a value comes from, which decides its unit:
+ * `file`: a record of the file, or the user's own edit of it.
  * `derived`: the session measured it from the shape.
  * `entered`: the user typed it over a measured one.
  */
-export type QuantityOrigin = 'derived' | 'entered';
+export type QuantityOrigin = 'file' | 'derived' | 'entered';
+
+const FILE: readonly QuantityOrigin[] = ['file'];
 
 export interface QuantityRow {
   setName: string;
   quantity: Quantity;
-  origin?: QuantityOrigin;
+  /** Every origin the value can have. More than one where the session does not say which it is. */
+  origins: readonly QuantityOrigin[];
   /** The quantity is in the model, and has no number to write. */
   missing?: OpenMember['reason'];
 }
 
-type OriginOf = (setName: string, quantity: Quantity) => QuantityOrigin | undefined;
+type OriginsOf = (setName: string, quantity: Quantity) => readonly QuantityOrigin[] | undefined;
+
+const measuredOrEntered = (view: MutablePropertyView, entityId: number, setName: string, name: string): QuantityOrigin =>
+  view.getQuantityMutation?.(entityId, setName, name) ? 'entered' : 'derived';
 
 export class Ifc5QuantityReader {
   private readonly records: Ifc5QuantityRecords;
   /** The sets of the file that the session measured again after an edit of the shape; `null` where it cannot list them. */
-  private remeasured: ReadonlyMap<number, ReadonlySet<string>> | null | undefined;
+  private remeasured: ReadonlyMap<number, readonly QuantityBaseRevision[]> | null | undefined;
 
   constructor(store: IfcDataStore, private readonly view: MutablePropertyView | null) {
     // Older integrations can supply shims that cannot answer for single records.
@@ -53,60 +60,91 @@ export class Ifc5QuantityReader {
     const sets = view.getQuantitiesForEntity(entityId);
     if (!isNew) return this.rows(sets);
     const typedSets = new Set(view.getQuantitiesForEntity(entityId, () => []).map(({ name }) => name));
-    return this.rows(sets, (setName, { name }) => (typedSets.has(setName) ? undefined
-      : view.getQuantityMutation?.(entityId, setName, name) ? 'entered' : 'derived'));
+    return this.rows(sets, (setName, { name }) => (typedSets.has(setName) ? FILE : [measuredOrEntered(view, entityId, setName, name)]));
   }
 
-  private rows(sets: readonly QuantitySet[], originOf?: OriginOf): QuantityRow[] {
+  private rows(sets: readonly QuantitySet[], originsOf?: OriginsOf, inDoubt?: ReadonlySet<Quantity>): QuantityRow[] {
     const groups = new Set<number>();
     return sets.flatMap(({ name: setName, quantities }) => quantities.flatMap((quantity): QuantityRow[] => {
       const open = this.records.openMember(quantity);
-      if (!open) return [{ setName, quantity, origin: originOf?.(setName, quantity) }];
+      const origins = originsOf?.(setName, quantity) ?? FILE;
+      if (!open) return [{ setName, quantity, origins, missing: inDoubt?.has(quantity) ? 'unreadable' : undefined }];
       if (open.groupId !== undefined) {
         if (groups.has(open.groupId)) return [];
         groups.add(open.groupId);
       }
-      return [{ setName, quantity: { ...quantity, name: open.label }, missing: open.reason }];
+      return [{ setName, quantity: { ...quantity, name: open.label }, origins, missing: open.reason }];
     }));
   }
 
-  /** The sets of `entityId` that the session measured again: a value that differs from the record's is measured. */
+  /**
+   * The rows of `entityId`, with what the session measured again in place of the record's value. Only its own list says
+   * so. Without the list no row is replaced: where the session shows another value than the record, it is named.
+   */
   private withRemeasured(view: MutablePropertyView, entityId: number, sets: readonly QuantitySet[]): QuantityRow[] {
-    const names = this.remeasuredSets(view)?.get(entityId);
-    if (this.remeasured && !names) return this.rows(sets);
-    let shown: readonly QuantitySet[];
+    const listed = this.remeasuredSets(view);
+    const revisions = listed?.get(entityId);
+    if (listed && !revisions) return this.rows(sets);
+    let shown: QuantitySet[];
     try {
-      shown = view.getQuantitiesForEntity(entityId);
+      shown = [...view.getQuantitiesForEntity(entityId)];
     } catch (error) {
       // An unreadable record: the session shows nothing at all for this element, so there is nothing measured to take over.
       if (!(error instanceof OccurrenceQuantityReadError)) throw error;
       return this.rows(sets);
     }
-    const measured = new WeakSet<Quantity>();
-    return this.rows(sets.map((set) => {
-      const now = !names || names.has(set.name) ? shown.find(({ name, globalId }) => name === set.name && globalId === set.globalId) : undefined;
-      if (!now) return set;
+    const revisionOf = new Map<QuantitySet, QuantityBaseRevision>();
+    for (const revision of revisions ?? []) {
+      const set = sets.find(({ name, globalId }) => name === revision.setName && (revision.globalId === undefined || revision.globalId === globalId));
+      if (set) revisionOf.set(set, revision);
+    }
+    const origins = new Map<Quantity, readonly QuantityOrigin[]>();
+    const inDoubt = new Set<Quantity>();
+    const tagged = (quantity: Quantity, possible: readonly QuantityOrigin[]): Quantity => {
+      origins.set(quantity, possible);
+      return quantity;
+    };
+    const result = sets.map((set) => {
+      const revision = revisionOf.get(set);
+      const at = revisions && !revision ? -1 : shown.findIndex(({ name, globalId }) => name === set.name && globalId === set.globalId);
+      if (at < 0) return set;
       const own = [...set.quantities];
-      const quantities = now.quantities.map((quantity) => {
-        const at = own.findIndex(({ name }) => name === quantity.name);
-        const before = at < 0 ? undefined : own.splice(at, 1)[0];
-        // The session shows a cleared value as 0.
-        if (before && before.type === quantity.type && (before.value === quantity.value || (quantity.value === 0 && this.records.openMember(before)))) return before;
-        measured.add(quantity);
-        return quantity;
+      const quantities = shown.splice(at, 1)[0].quantities.map((quantity) => {
+        const ownAt = own.findIndex(({ name }) => name === quantity.name);
+        const before = ownAt < 0 ? undefined : own.splice(ownAt, 1)[0];
+        if (before && revision?.measured?.includes(quantity.name) === false) return before;
+        const measured = measuredOrEntered(view, entityId, set.name, quantity.name);
+        if (before && !revision?.measured) {
+          const isSame = this.records.openMember(before)
+            // The session shows a cleared value as 0.
+            ? !revision || quantity.value === 0
+            : before.type === quantity.type && before.value === quantity.value;
+          // Nobody says whether the number is the one of the record, or came out the same.
+          if (isSame) return tagged(before, ['file', measured]);
+        }
+        if (!revision) inDoubt.add(quantity);
+        return tagged(quantity, [measured]);
       });
-      return { ...set, quantities: [...quantities, ...own.filter((quantity) => this.records.openMember(quantity))] };
-    }), (_setName, quantity) => (measured.has(quantity) ? 'derived' : undefined));
+      // What the session does not measure any more is out of date, and goes with its list.
+      const rest = own.filter((quantity) => !revision || this.records.openMember(quantity));
+      if (!revision) for (const quantity of rest) inDoubt.add(quantity);
+      return { ...set, quantities: [...quantities, ...rest] };
+    });
+    return this.rows(result, (_setName, quantity) => origins.get(quantity), inDoubt);
   }
 
-  private remeasuredSets(view: MutablePropertyView): ReadonlyMap<number, ReadonlySet<string>> | null {
+  private remeasuredSets(view: MutablePropertyView): ReadonlyMap<number, readonly QuantityBaseRevision[]> | null {
     if (this.remeasured !== undefined) return this.remeasured;
-    const sets = new Map<number, Set<string>>();
+    const sets = new Map<number, QuantityBaseRevision[]>();
     try {
-      for (const { entityId, setName } of view.getQuantityBaseRevisions?.() ?? []) sets.set(entityId, (sets.get(entityId) ?? new Set()).add(setName));
+      for (const revision of view.getQuantityBaseRevisions?.() ?? []) {
+        const known = sets.get(revision.entityId);
+        if (known) known.push(revision);
+        else sets.set(revision.entityId, [revision]);
+      }
       this.remeasured = sets;
     } catch (error) {
-      // One unreadable record stops the list. Then each element is compared with what the session shows for it.
+      // One unreadable record stops the list. Then no element has a proof that its values are current.
       if (!(error instanceof OccurrenceQuantityReadError)) throw error;
       this.remeasured = null;
     }

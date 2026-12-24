@@ -7,10 +7,12 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { Ifc5Exporter, StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { IfcParser } from '@ifc-lite/parser';
+import { extractQuantitiesOnDemand, IfcParser } from '@ifc-lite/parser';
+import { refreshedBaseQuantitySets, withRefreshedBaseQuantities } from './base-quantities-refresh.js';
 import { configureAuthoredQuantityReader } from './configure-authored-quantities.js';
+import { setElementSizeInStore } from './element-size-edit.js';
 import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 
@@ -97,4 +99,30 @@ it('after an edit of the length unit its lengths follow, and its areas and volum
   const sized = view.getQuantitiesForEntity(wall).flatMap(({ quantities }) => quantities).filter(({ type }) => type !== QuantityType.Length);
   expect(leftOut.map(({ quantityName, reason }) => [quantityName, reason])).toEqual(sized.map(({ name }) => [name, 'unknown-unit']));
   expect(leftOut.length).toBeGreaterThan(0);
+});
+
+it('a loaded wall measured again after an edit of its height, in millimetres without a unit for areas', async () => {
+  const authored = await session(ONLY_MILLIMETRES);
+  const step = new TextDecoder().decode(new StepExporter(authored.store, authored.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  // The file already has the number that the higher wall will have: 8 m by 4 m.
+  const text = step.replace(/(IFCQUANTITYAREA\('GrossSideArea',\$,\$,)24\./, (_match, start: string) => `${start}32.`);
+  expect(text).not.toBe(step);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  configureAuthoredQuantityReader(store, view, (id, current, occurrence) => {
+    const own = extractQuantitiesOnDemand(store, id, current);
+    return id === occurrence ? withRefreshedBaseQuantities(store, current, id, own) : own;
+  });
+  view.setQuantityBaseRevisions((current) => refreshedBaseQuantitySets(store, current));
+  const { wall } = authored;
+  expect(setElementSizeInStore({ dataStore: store, view, editor: new StoreEditor(store, view) }, wall, { kind: 'wall', height: 4 })).toMatchObject({ ok: true });
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'NetSideArea', 25, QuantityType.Area);
+  const { content, stats } = new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false, onlyTreeEntities: false });
+  const nodes = (JSON.parse(content) as { data: { attributes?: Record<string, unknown> }[] }).data;
+  const attributes = nodes.find((node) => node.attributes?.['bsi::ifc::prop::Name'] === 'new wall')!.attributes!;
+  expect(attributes).toMatchObject({
+    [`${PREFIX}GrossSideArea`]: { value: 32, unit: 'm²' }, [`${PREFIX}NetSideArea`]: { value: 25, unit: 'm²' }, [`${PREFIX}GrossVolume`]: { value: 6.4, unit: 'm³' },
+    [`${PREFIX}Height`]: { value: 4, unit: 'm' }, [`${PREFIX}Length`]: { value: 8, unit: 'm' },
+  });
+  expect(stats.quantitiesLeftOut.filter(({ entityId }) => entityId === wall)).toEqual([]);
 });

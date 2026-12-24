@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
-import { buildIfcxDataStore, extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, type QuantityBaseRevision } from '@ifc-lite/mutations';
+import { buildIfcxDataStore, extractQuantitiesOnDemand, IfcParser, OccurrenceQuantityReadError, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 
 const guid = (n: number): string => `0${String(n).padStart(21, '0')}`;
@@ -217,12 +217,71 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     expect(exported(store, view)).toEqual({ file: {}, leftOut: ['Assembly.Layers: unreadable'] });
   });
 
-  it('a set the session cannot list as measured again does not stop the export', async () => {
+  it.each(['session', 'file'] as const)('a set the session cannot list as measured again does not stop the export (reader: %s)', async (reader) => {
     const store = await model();
-    const view = viewOf(store);
+    const view = viewOf(store, reader);
     view.setQuantityBaseRevisions(() => { extractQuantitiesOnDemand(store, 20, view); return []; });
     view.setPositionalAttribute(35, 5, 'nothing');
+    // The reader of the file still shows the three old numbers. They are no measured ones.
     expect(exported(store, view)).toEqual({ file: {}, leftOut: [...ALL_UNREADABLE, LAYERS] });
+  });
+
+  /** The wall measured again: these areas, in m², in place of those of the file. Its lengths stay as they are. */
+  function measuredAgain(store: IfcDataStore, areas: Record<string, number>, revisions: () => QuantityBaseRevision[]): MutablePropertyView {
+    const view = viewOf(store);
+    view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current).map((set) => (set.name === 'Assembly' ? set
+      : { ...set, quantities: set.quantities.map((row) => (row.name in areas ? { name: row.name, type: row.type, value: areas[row.name] } : row)) })));
+    view.setQuantityBaseRevisions(revisions);
+    return view;
+  }
+  const AREA = 'Qto_WallBaseQuantities::NetSideArea';
+  const revised = (measured?: string[]) => () => [{ entityId: 20, setName: 'Qto_WallBaseQuantities', globalId: guid(35), ...(measured ? { measured } : {}) }];
+  /** Millimetres without a unit for areas, and a second area of 8 m² in mm². */
+  const twoAreas = () => model("#33=IFCQUANTITYAREA('GrossSideArea',$,$,8000000.,$);", '#2', '', (text) => text.replace('(#30,#31,#32)', '(#30,#31,#32,#33)'));
+
+  it('a measured value with the same number as in the file is still a measured one', async () => {
+    const store = await twoAreas();
+    const view = measuredAgain(store, { NetSideArea: 7.25 }, revised(['NetSideArea']));
+    expect(exported(store, view)).toEqual({ file: { ...FILE, [AREA]: '7.25 m²', 'Qto_WallBaseQuantities::GrossSideArea': '8 m²' }, leftOut: [LAYERS] });
+  });
+
+  it('a value typed over a measured one is in m², and one typed over a value of the file in its units', async () => {
+    const store = await twoAreas();
+    const view = measuredAgain(store, { NetSideArea: 9 }, revised(['NetSideArea']));
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'NetSideArea', 25, QuantityType.Area);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'GrossSideArea', 6000000, QuantityType.Area);
+    expect(exported(store, view)).toEqual({ file: { ...FILE, [AREA]: '25 m²', 'Qto_WallBaseQuantities::GrossSideArea': '6 m²' }, leftOut: [LAYERS] });
+  });
+
+  it('of two sets with one name only the measured one changes its unit', async () => {
+    const store = await model(`#70=IFCELEMENTQUANTITY('${guid(70)}',$,'Qto_WallBaseQuantities',$,$,(#71));
+#71=IFCQUANTITYAREA('GrossSideArea',$,$,8000000.,$);
+#72=IFCRELDEFINESBYPROPERTIES('${guid(72)}',$,$,$,(#20),#70);`, '#2');
+    const view = measuredAgain(store, { NetSideArea: 9 }, revised(['NetSideArea', 'GrossSideArea']));
+    expect(exported(store, view)).toEqual({ file: { ...FILE, [AREA]: '9 m²', 'Qto_WallBaseQuantities::GrossSideArea': '8 m²' }, leftOut: [LAYERS] });
+  });
+
+  it('where nobody says which values were measured, one of open size is named', async () => {
+    const noArea = { 'Qto_WallBaseQuantities::Length': FILE['Qto_WallBaseQuantities::Length'], 'Qto_WallBaseQuantities::Width': FILE['Qto_WallBaseQuantities::Width'] };
+    const store = await model('', '#2');
+    const unknown = { file: noArea, leftOut: ['Qto_WallBaseQuantities.NetSideArea: unknown-unit', LAYERS] };
+    const same = measuredAgain(store, { NetSideArea: 7.25 }, revised());
+    expect(exported(store, same)).toEqual(unknown);
+    same.setQuantity(20, 'Qto_WallBaseQuantities', 'NetSideArea', 25, QuantityType.Area);
+    expect(exported(store, same)).toEqual(unknown);
+    // With a unit for areas both answers are the same.
+    const clear = await model();
+    expect(exported(clear, measuredAgain(clear, { NetSideArea: 7.25 }, revised()))).toEqual({ file: FILE, leftOut: [LAYERS] });
+  });
+
+  it('without the list of the measured sets, a value that differs from the record is named and not written', async () => {
+    const noList = () => { throw new OccurrenceQuantityReadError('a set of another element'); };
+    const store = await model();
+    expect(exported(store, measuredAgain(store, {}, noList))).toEqual({ file: FILE, leftOut: [LAYERS] });
+    expect(exported(store, measuredAgain(store, { NetSideArea: 9 }, noList))).toEqual({
+      file: { 'Qto_WallBaseQuantities::Length': FILE['Qto_WallBaseQuantities::Length'], 'Qto_WallBaseQuantities::Width': FILE['Qto_WallBaseQuantities::Width'] },
+      leftOut: ['Qto_WallBaseQuantities.NetSideArea: unreadable', LAYERS],
+    });
   });
 
   it('a set measured again after an edit of the shape: measured values are in m², those of the file in its own units', async () => {

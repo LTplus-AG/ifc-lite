@@ -20,8 +20,8 @@ const NAMED: usize = 10;
 /// The distinct records one extraction left out, shared by its decoders.
 #[derive(Default)]
 pub(super) struct RefusedRecords {
-    /// Every refusal by number, which is all a decoder says about a malformed
-    /// point. A record too wide to build is among `failures` by position too.
+    /// Refusals by number, which is all a decoder says about a malformed point.
+    /// Records too wide to build are in `failures`, by position.
     refused: Mutex<BTreeSet<u32>>,
     failures: Arc<ReadFailures>,
 }
@@ -44,12 +44,7 @@ impl RefusedRecords {
     pub(super) fn warn(self, content: &[u8]) {
         let (too_wide, unreadable) = (self.failures.too_wide(), self.failures.unreadable());
         let missing = self.failures.missing();
-        let mut by_number = self.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
-        for &(start, end) in &too_wide {
-            if let Ok(id) = number(&content[start..end]).parse() {
-                by_number.remove(&id);
-            }
-        }
+        let by_number = self.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
         let refused = too_wide.len() + by_number.len();
         if refused + unreadable.len() + missing == 0 {
             return;
@@ -75,17 +70,19 @@ impl RefusedRecords {
     }
 }
 
-/// The digits of the record's number, after its `#`.
-fn number(record: &[u8]) -> &str {
+/// The record by its number, not by its digits: a file may write any count of
+/// leading zeros.
+fn entity(record: &[u8]) -> String {
     let digits = record.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count();
-    record.get(1..1 + digits).and_then(|digits| std::str::from_utf8(digits).ok()).unwrap_or_default()
+    let number = record.get(1..1 + digits).and_then(|digits| std::str::from_utf8(digits).ok()?.parse::<u32>().ok());
+    number.map_or_else(|| "An entity".to_string(), |id| format!("Entity #{id}"))
 }
 
 /// Why `record` was refused, in the decoder's own words.
 fn too_wide_error(record: &[u8]) -> String {
     match parse_entity(record) {
         Err(error) if error.refused_record().is_some() => error.to_string(),
-        _ => format!("Entity #{} holds input the decoder refused", number(record)),
+        _ => format!("{} holds input the decoder refused", entity(record)),
     }
 }
 
@@ -94,9 +91,9 @@ fn too_wide_error(record: &[u8]) -> String {
 /// It quotes a few bytes only.
 fn syntax_error(content: &[u8], start: usize, end: usize) -> String {
     let record = &content[start..end];
-    let id = number(record);
+    let entity = entity(record);
     match parse_entity(record) {
-        Err(error) => format!("Entity #{id} at byte {start} cannot be read: {error}"),
-        Ok(_) => format!("Entity #{id} at byte {start} cannot be read"),
+        Err(error) => format!("{entity} at byte {start} cannot be read: {error}"),
+        Ok(_) => format!("{entity} at byte {start} cannot be read"),
     }
 }

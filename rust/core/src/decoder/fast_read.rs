@@ -8,15 +8,19 @@ use super::EntityDecoder;
 use crate::parser::{parse_step_numeric, skip_step_trivia, StepRecord};
 
 impl<'a> EntityDecoder<'a> {
-    /// Get raw bytes for an entity (for direct/fast parsing)
-    /// The miss path of an index lookup: one test, unless this decoder reads a sparse arena.
+    /// The miss path of an index lookup: two tests, unless this decoder reads a
+    /// sparse arena or notes what it cannot read.
     #[inline]
     pub(crate) fn note_missing(&self, id: u32) {
         if let Some(sink) = &self.sparse_misses {
             sink.record_miss(id);
         }
+        if let Some(failures) = &self.read_failures {
+            failures.note_missing(id);
+        }
     }
 
+    /// Get raw bytes for an entity (for direct/fast parsing).
     /// Returns the full entity line including type and attributes
     #[inline]
     pub fn get_raw_bytes(&mut self, entity_id: u32) -> Option<&'a [u8]> {

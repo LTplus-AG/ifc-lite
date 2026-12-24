@@ -37,12 +37,13 @@ impl ReadFailures {
     }
 
     #[cold]
-    fn note_missing(&self, id: u32) {
+    pub(super) fn note_missing(&self, id: u32) {
         self.missing.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
     }
 
     /// Byte spans of the records refused as too wide to build, in file order.
-    /// [`EntityDecoder::refused_records`] counts these too, by number.
+    /// They are not in [`EntityDecoder::refused_records`] of the decoders that
+    /// note them here: a number may stand for two records (#14738).
     pub fn too_wide(&self) -> Vec<(usize, usize)> {
         sorted(&self.too_wide)
     }
@@ -63,6 +64,11 @@ impl EntityDecoder<'_> {
     /// that read one file may share it.
     pub fn note_read_failures(&mut self, failures: Arc<ReadFailures>) {
         self.read_failures = Some(failures);
+    }
+
+    /// Note what this decoder fails to read where `other` does.
+    pub(crate) fn share_read_failures(&mut self, other: &EntityDecoder) {
+        self.read_failures = other.read_failures.clone();
     }
 
     #[cold]

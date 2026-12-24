@@ -10,5 +10,5 @@ for p in parser export georef-check sdk create cli mcp; do
   F=$(cd packages/$p && grep -rlE 'IFCMAPCONVERSION|xAxisAbscissa|mapConversion|PROJECTEDCRS|georef' src test --include='*.test.ts' 2>/dev/null)
   [ -n "$F" ] && run "$p-georef" bash -c 'cd "packages/$1" && shift && pnpm exec vitest run --maxWorkers=2 "$@"' _ "$p" $F
 done
-for d in apps/viewer packages/parser packages/export packages/georef-check packages/site-context packages/sdk; do run "types-$(basename $d)" bash -c "cd $d && node ../../scripts/typecheck-tests.mjs"; done
+for d in viewer parser export georef-check site-context sdk; do run "types-$d" pnpm --filter "@ifc-lite/$d" run typecheck; done
 exit 0

@@ -51,15 +51,24 @@ export const QUANTITY_TYPE_UNIT: Record<number, { unitType: string; defaultSymbo
   [QuantityType.Number]: null,
 };
 
+const QUANTITY_TYPE_MEASURE: Record<number, string> = {
+  [QuantityType.Length]: 'IfcLengthMeasure',
+  [QuantityType.Area]: 'IfcAreaMeasure',
+  [QuantityType.Volume]: 'IfcVolumeMeasure',
+  [QuantityType.Weight]: 'IfcMassMeasure',
+  [QuantityType.Time]: 'IfcTimeMeasure',
+};
+
 /**
  * Resolve the display unit symbol for a quantity's `QuantityType`. Returns
- * `null` for Count (and any unrecognized type); otherwise prefers the file's
- * declared unit for that unit-type and falls back to the SI default symbol.
+ * `null` for Count (and any unrecognized type) or when the file declares a unit
+ * whose scale cannot be read (#15057); otherwise prefers the file's declared
+ * unit for that unit-type and falls back to the SI default symbol.
  */
 export function formatQuantityUnit(quantityType: number, projectUnits: ProjectUnits): string | null {
-  const entry = QUANTITY_TYPE_UNIT[quantityType];
-  if (!entry) return null;
-  return projectUnits.resolvedForUnitType(entry.unitType)?.symbol ?? entry.defaultSymbol;
+  const measure = QUANTITY_TYPE_MEASURE[quantityType];
+  if (!measure) return null;
+  return projectUnits.unitForMeasure(measure)?.symbol ?? null;
 }
 
 /** Result of resolving a value's display: the unit symbol to render (the
@@ -142,7 +151,8 @@ export function resolveQuantityDisplay(
     if (option) {
       const fileUnit = explicit && quantity
         ? { symbol: quantity.explicitUnit!, siScale: quantitySiScale(quantity, projectUnits) }
-        : projectUnits.resolvedForUnitType(entry.unitType) ?? { symbol: entry.defaultSymbol, siScale: 1.0 };
+        : projectUnits.unitForMeasure(QUANTITY_TYPE_MEASURE[quantityType]!);
+      if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(entry.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };
     }

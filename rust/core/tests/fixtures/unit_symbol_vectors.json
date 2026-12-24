@@ -92,6 +92,31 @@
       "measures": [
         { "measure": "IfcAreaMeasure", "symbol": null, "siScale": null }
       ]
+    },
+    {
+      "name": "unknown_si_prefix_shows_no_unit",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3,#4));\n#3=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);\n#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "measures": [
+        { "measure": "IfcLengthMeasure", "symbol": null, "siScale": null },
+        { "measure": "IfcPositiveLengthMeasure", "symbol": null, "siScale": null },
+        { "measure": "IfcAreaMeasure", "symbol": "m²", "siScale": 1.0 },
+        { "measure": "IfcMassMeasure", "symbol": "kg", "siScale": 1.0 }
+      ]
+    },
+    {
+      "name": "derived_unit_with_unknown_si_prefix_element_shows_no_unit",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCDERIVEDUNIT((#4,#5),.VOLUMETRICFLOWRATEUNIT.,$);\n#4=IFCDERIVEDUNITELEMENT(#6,3);\n#5=IFCDERIVEDUNITELEMENT(#7,-1);\n#6=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);\n#7=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "measures": [
+        { "measure": "IfcVolumetricFlowRateMeasure", "symbol": null, "siScale": null }
+      ]
+    },
+    {
+      "name": "conversion_unit_with_unknown_si_prefix_factor_shows_no_unit",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3,#13));\n#3=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);\n#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(457.2),#6);\n#6=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);\n#13=IFCCONVERSIONBASEDUNIT(#14,.PRESSUREUNIT.,'MYBAR',#15);\n#14=IFCDIMENSIONALEXPONENTS(-1,1,-2,0,0,0,0);\n#15=IFCMEASUREWITHUNIT(IFCPRESSUREMEASURE(100.),#16);\n#16=IFCSIUNIT(*,.PRESSUREUNIT.,.BOGUS.,.PASCAL.);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "measures": [
+        { "measure": "IfcLengthMeasure", "symbol": null, "siScale": null },
+        { "measure": "IfcPressureMeasure", "symbol": null, "siScale": null }
+      ]
     }
   ]
 }

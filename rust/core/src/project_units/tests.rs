@@ -481,3 +481,22 @@ ENDSEC;
         assert_eq!(resolve_length_unit(&mut EntityDecoder::new(&text), 1).unwrap(), units.length_unit());
     }
 }
+
+/// #15057: an IfcSIUnit with an unknown prefix counts as declared but unreadable,
+/// like an IfcContextDependentUnit, rather than falling back to plain metres.
+#[test]
+fn issue_15057_unknown_si_prefix_is_declared_but_unreadable() {
+    let ifc = "ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n\
+               #1=IFCPROJECT('g',$,'P',$,$,$,$,$,#2);\n\
+               #2=IFCUNITASSIGNMENT((#3,#4));\n\
+               #3=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);\n\
+               #4=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);\n\
+               ENDSEC;\nEND-ISO-10303-21;\n";
+    let mut decoder = EntityDecoder::new(ifc);
+    assert!(resolve_unit_by_ref(&mut decoder, 3).is_none());
+    let units = ProjectUnits::resolve(&mut decoder, 1);
+    assert_eq!(units.resolved_for_unit_type("LENGTHUNIT"), None);
+    assert_eq!(units.unit_for_measure("IfcLengthMeasure"), None);
+    assert_eq!(units.unit_for_measure("IfcTimeMeasure").unwrap().symbol, "s");
+    assert_eq!(units.unit_for_measure("IfcAreaMeasure").unwrap().symbol, "m\u{00B2}");
+}

@@ -253,13 +253,11 @@ fn resolve_unit_entity(
         "IFCSIUNIT" => {
             // [1]=UnitType, [2]=Prefix, [3]=Name
             let unit_type = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token);
-            let name = entity.enum_at(slot::IfcSIUnit::NAME)?;
-            let prefix = entity
-                .attr(slot::IfcSIUnit::PREFIX)
-                .filter(|a| !a.is_null())
-                .and_then(|a| a.as_enum());
-            let (symbol, scale) = si_unit_symbol_and_scale(name, prefix)?;
-            Some((unit_type, Some(ResolvedUnit::new(symbol, scale)), false))
+            let prefix = entity.attr(slot::IfcSIUnit::PREFIX).filter(|a| !a.is_null())
+                .map_or(Some(None), |a| a.as_enum().map(Some));
+            let resolved = prefix.zip(entity.enum_at(slot::IfcSIUnit::NAME))
+                .and_then(|(p, n)| si_unit_symbol_and_scale(n, p)).map(|(s, k)| ResolvedUnit::new(s, k));
+            Some((unit_type, resolved, false))
         }
         "IFCCONVERSIONBASEDUNIT" => {
             // [1]=UnitType, [2]=Name, [3]=ConversionFactor (IFCMEASUREWITHUNIT)

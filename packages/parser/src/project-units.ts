@@ -166,12 +166,11 @@ function resolveDeclaredUnit(
       // [1]=UnitType, [2]=Prefix, [3]=Name
       const unitType = cleanEnum(attrs[1]);
       const name = typeof attrs[3] === 'string' ? attrs[3] : null;
-      if (!name) return null;
       const prefixAttr = attrs[2];
-      const prefix = typeof prefixAttr === 'string' && prefixAttr !== '$' ? prefixAttr : null;
-      const res = siUnitSymbolAndScale(name, prefix);
-      if (!res) return null;
-      return { unitType, resolved: { symbol: res.symbol, siScale: res.scale }, monetary: false };
+      const prefix = prefixAttr === null || prefixAttr === undefined || prefixAttr === '$' ? null
+        : typeof prefixAttr === 'string' ? prefixAttr : '';
+      const res = name ? siUnitSymbolAndScale(name, prefix) : undefined;
+      return { unitType, resolved: res ? { symbol: res.symbol, siScale: res.scale } : null, monetary: false };
     }
     case 'IFCCONVERSIONBASEDUNIT':
     case 'IFCCONVERSIONBASEDUNITWITHOFFSET': {
@@ -291,7 +290,8 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   // An offset over a unit that has its own offset (°C) would need both.
   if (withOffset && name?.replace(/\./g, '').toUpperCase() === 'DEGREE_CELSIUS') return null;
   const prefixAttr = cAttrs[2];
-  const prefix = typeof prefixAttr === 'string' && prefixAttr !== '$' ? prefixAttr : null;
+  const prefix = prefixAttr === null || prefixAttr === undefined || prefixAttr === '$' ? null
+    : typeof prefixAttr === 'string' ? prefixAttr : '';
   const res = name ? siUnitSymbolAndScale(name, prefix) : null;
   return res ? usableScale(value * res.scale) : null;
 }

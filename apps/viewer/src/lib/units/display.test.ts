@@ -6,7 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { extractProjectUnits, ProjectUnits, type EntityIndex, type EntityRef } from '@ifc-lite/parser';
-import { QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { propertyDisplayValue, quantityDisplayValue } from '@/components/viewer/properties/propertyDisplayValue';
 import { formatMeasureUnit, formatQuantityUnit, QUANTITY_TYPE_UNIT, resolveMeasureDisplay, resolveQuantityDisplay, formatConverted } from './display.js';
 
 // A minimal IFC4X3 unit assignment: length declared in mm, plus a derived
@@ -231,5 +232,46 @@ describe('an edited quantity keeps labelling its own Unit (#11592)', () => {
     const edited = view.getQuantitiesForEntity(1)[0].quantities[0];
     const display = resolveQuantityDisplay(edited.value, edited.type, ProjectUnits.empty(), {}, edited);
     assert.strictEqual(display.unit, 'cm²');
+  });
+});
+
+describe('unknown SI prefix shows the raw value without unit or conversion (#15057)', () => {
+  const BOGUS_PREFIX_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3,#4));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);
+#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+  it('shows neither unit nor conversion on property and quantity cards, while bare $ stays base SI', () => {
+    const { source, entityIndex } = indexIfc(BOGUS_PREFIX_IFC);
+    const units = extractProjectUnits(source, entityIndex);
+
+    assert.strictEqual(formatMeasureUnit('IFCLENGTHMEASURE', units), null);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Length, units), null);
+    assert.deepStrictEqual(resolveMeasureDisplay(2700.1, 'IFCLENGTHMEASURE', units, {}), { unit: null, converted: null });
+    assert.deepStrictEqual(resolveMeasureDisplay(2700.1, 'IFCLENGTHMEASURE', units, { LENGTHUNIT: 'mm' }), { unit: null, converted: null });
+    assert.deepStrictEqual(resolveQuantityDisplay(2700.1, QuantityType.Length, units, {}), { unit: null, converted: null });
+    assert.deepStrictEqual(resolveQuantityDisplay(2700.1, QuantityType.Length, units, { LENGTHUNIT: 'mm' }), { unit: null, converted: null });
+
+    const prop = { name: 'Height', value: 2700.1, type: PropertyValueType.Real, dataType: 'IFCLENGTHMEASURE' };
+    assert.strictEqual(propertyDisplayValue(prop, units, {}).full, '2700.1');
+    assert.strictEqual(propertyDisplayValue(prop, units, { LENGTHUNIT: 'mm' }).full, '2700.1');
+
+    const qty = { name: 'Height', value: 2700.1, type: QuantityType.Length };
+    assert.strictEqual(quantityDisplayValue(qty, units, {}, 'en'), '2,700.1');
+    assert.strictEqual(quantityDisplayValue(qty, units, { LENGTHUNIT: 'mm' }, 'en'), '2,700.1');
+
+    // Bare $ prefix stays the base SI unit (m²).
+    assert.strictEqual(formatQuantityUnit(QuantityType.Area, units), 'm²');
+    assert.strictEqual(quantityDisplayValue({ name: 'NetArea', value: 12.5, type: QuantityType.Area }, units, {}, 'en'), '12.5 m²');
   });
 });

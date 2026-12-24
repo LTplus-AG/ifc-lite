@@ -83,17 +83,22 @@ function prefixSymbol(prefix: string): string {
   return SI_PREFIX_SYMBOLS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? '';
 }
 
-function prefixMultiplier(prefix: string): number {
-  return SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? 1.0;
+function prefixMultiplier(prefix: string): number | undefined {
+  return SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').trim().toUpperCase()];
 }
 
-/** Symbol + SI scale for a prefixed `IfcSIUnit`. */
+/** Symbol + SI scale for a prefixed `IfcSIUnit`. An unknown prefix returns `undefined` (#15057). */
 export function siUnitSymbolAndScale(name: string, prefix: string | null): { symbol: string; scale: number } | undefined {
   const base = siUnitName(name);
   if (!base) return undefined;
-  const cleanPrefix = prefix ? prefix.replace(/\./g, '').trim() : '';
-  const pSym = cleanPrefix ? prefixSymbol(cleanPrefix) : '';
-  const pMult = cleanPrefix ? prefixMultiplier(cleanPrefix) : 1.0;
+  let pSym = '';
+  let pMult = 1.0;
+  if (prefix !== null) {
+    const mult = prefixMultiplier(prefix);
+    if (mult === undefined) return undefined;
+    pSym = prefixSymbol(prefix);
+    pMult = mult;
+  }
   return {
     symbol: `${pSym}${base.symbol}`,
     scale: base.baseScale * Math.pow(pMult, base.prefixPower),

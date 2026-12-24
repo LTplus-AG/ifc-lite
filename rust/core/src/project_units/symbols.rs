@@ -9,8 +9,6 @@
 //! Mirrored by the TypeScript `packages/parser/src/project-units.ts` and pinned
 //! by the shared parity vectors.
 
-use crate::units::get_si_prefix_multiplier;
-
 /// Symbol for an SI prefix as it prepends a unit symbol (`k`, `m`, `\u{00B5}`, ...).
 /// Unknown / empty prefix yields the empty string.
 pub fn si_prefix_symbol(prefix: &str) -> &'static str {
@@ -79,9 +77,11 @@ pub fn si_unit_symbol_and_scale(name: &str, prefix: Option<&str>) -> Option<(Str
     let base = si_unit_name(name)?;
     let (prefix_sym, prefix_mult) = match prefix {
         // Folded once, so the symbol and the factor always name the same prefix.
+        // An unknown prefix returns None rather than falling back to 1.0 (#15057).
         Some(p) => {
             let p = p.trim().trim_matches('.').to_ascii_uppercase();
-            (si_prefix_symbol(&p), get_si_prefix_multiplier(&p))
+            let row = crate::unit_labels::si_prefix(&p)?;
+            (row.symbol, row.factor)
         }
         None => ("", 1.0),
     };
@@ -234,6 +234,16 @@ mod tests {
     fn bare_square_metre() {
         let (sym, scale) = si_unit_symbol_and_scale("SQUARE_METRE", None).unwrap();
         assert_eq!(sym, "m\u{00B2}");
+        assert!((scale - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn unknown_si_prefix_returns_none() {
+        assert_eq!(si_unit_symbol_and_scale("METRE", Some("BOGUS")), None);
+        assert_eq!(si_unit_symbol_and_scale("METRE", Some(".BOGUS.")), None);
+        assert_eq!(si_unit_symbol_and_scale("METRE", Some("")), None);
+        let (sym, scale) = si_unit_symbol_and_scale("METRE", None).unwrap();
+        assert_eq!(sym, "m");
         assert!((scale - 1.0).abs() < 1e-15);
     }
 

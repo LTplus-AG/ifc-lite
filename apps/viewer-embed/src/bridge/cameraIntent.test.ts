@@ -7,13 +7,19 @@
  * belongs to the model that arrived, so the first framing must keep it, whichever load ends last.
  */
 import { describe, expect, it, vi } from 'vitest';
+import type { GeometryResult } from '@ifc-lite/geometry';
 import { aroundDestructiveLoad, hostPoseAppliedToCurrentModel, offerHostPose } from './cameraIntent.js';
 
 const POSE = { azimuth: 30, elevation: 40 };
 
 function camera() {
   const setCameraRotation = vi.fn();
-  return { setCameraRotation, getState: () => ({ pendingCameraRotation: null, setCameraRotation, geometryResult: null }) };
+  let geometryResult: GeometryResult | null = null;
+  return {
+    setCameraRotation,
+    getState: () => ({ pendingCameraRotation: null, setCameraRotation, geometryResult }),
+    draw: () => { geometryResult = { meshes: [{}] } as unknown as GeometryResult; },
+  };
 }
 
 /** A load that ends when the test says so. */
@@ -67,6 +73,27 @@ describe('a pose sent while loads overlap', () => {
     await a.fail('HTTP 404');
     await posed;
     expect(setCameraRotation.mock.calls).toEqual([[POSE]]);
+    expect(hostPoseAppliedToCurrentModel()).toBe(false);
+  });
+
+  it('counts for a model whose geometry is on screen although its data failed (#14899)', async () => {
+    const { getState, setCameraRotation, draw } = camera();
+    const only = load(getState);
+    const posed = offerHostPose(POSE, getState);
+    draw();
+    expect(await only.fail('out of memory')).toBe('out of memory');
+    await posed;
+    expect(setCameraRotation.mock.calls).toEqual([[POSE]]);
+    expect(hostPoseAppliedToCurrentModel()).toBe(true);
+  });
+
+  it('does not count for the model that stays on screen when the next load fails', async () => {
+    const { getState, draw } = camera();
+    draw();
+    const next = load(getState);
+    const posed = offerHostPose(POSE, getState);
+    await next.fail('HTTP 404');
+    await posed;
     expect(hostPoseAppliedToCurrentModel()).toBe(false);
   });
 });

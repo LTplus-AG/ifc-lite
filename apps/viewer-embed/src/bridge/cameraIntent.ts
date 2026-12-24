@@ -96,7 +96,8 @@ interface CameraIntentState {
    * The geometry on screen. Read at a destructive load's ENTRY, where it still
    * describes the OUTGOING model — `loadFile`'s `resetViewerState()` is a whole
    * fetch away — so "empty here" means no model has ever been shown in this
-   * embed and a pose already actuated cannot have belonged to one.
+   * embed and a pose already actuated cannot have belonged to one. Read again
+   * when a load rejects: new geometry means its model is on screen all the same.
    */
   geometryResult: GeometryResult | null;
 }
@@ -281,14 +282,19 @@ export async function aroundDestructiveLoad<A extends unknown[], R>(
     releaseQueuedPose(getState);
     return result;
   } catch (err) {
+    // A load also rejects when only the geometry of its file could be read
+    // (#14899). That geometry is on screen and will be framed, so it counts as
+    // a model that arrived.
+    const { geometryResult } = getState();
+    if (geometryResult !== state.geometryResult && geometryResult?.meshes?.length) modelArrived = true;
     endDestructiveLoad();
-    // A load that failed replaced nothing and reset nothing, so there is no
-    // incoming model for the queued pose to wait for and no reset it needed
-    // protecting from. Apply it to the scene that is still on screen, which is
-    // where it would have landed before this queue existed. Leaving it queued
-    // would be worse than losing it: it would surface on some later load and
-    // aim a model the host never asked about. The framing bit stays false,
-    // unless a load that overlapped with this one brought a model to frame.
+    // Any other load that failed brought nothing to frame, so there is no
+    // incoming model for the queued pose to wait for. Apply it to the scene
+    // that is on screen, which is where it would have landed before this queue
+    // existed. Leaving it queued would be worse than losing it: it would
+    // surface on some later load and aim a model the host never asked about.
+    // The framing bit stays false, unless a load that overlapped with this one
+    // brought a model to frame.
     releaseQueuedPose(getState);
     throw err;
   }

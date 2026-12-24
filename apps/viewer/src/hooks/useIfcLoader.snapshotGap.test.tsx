@@ -274,6 +274,42 @@ for (const ending of ['served', 'miss'] as const) it(`a connected tool hears of 
   assert.deepEqual(heard, [['first', true, first.walls]], 'once, and the tool can ask at that moment');
 });
 
+it('a connected tool cannot measure, isolate, hide or select before the data is read, and what needs no data works (#14752)', options, async (t) => {
+  const first = ifc('first', 3), backend = new LocalBackend(useViewerStore), files: string[] = [];
+  const storey = { modelId: 'first', expressId: Number(/#(\d+)\s*=\s*IFCBUILDINGSTOREY\(/.exec(await first.file.text())?.[1]) }, wall = { modelId: 'first', expressId: first.walls[0] };
+  const load = (event: Event) => { files.push((event as CustomEvent<File>).detail.name); };
+  window.addEventListener('ifc-lite:load-file', load);
+  t.after(() => window.removeEventListener('ifc-lite:load-file', load));
+  const outcome = await reopen(t, first.file, 'before the data is read', async () => {
+    state().setSelectedEntityIds([wall.expressId]);
+    await assert.rejects(async () => backend.model.bounds?.(wall), /still being read/, 'not null, as for an element without a shape');
+    const early = { isolate: () => backend.visibility.isolate([storey]), hide: () => backend.visibility.hide([storey]), show: () => backend.visibility.show([storey]),
+      'read the selection': () => backend.selection.get(), select: () => backend.selection.set([wall]) };
+    for (const [name, call] of Object.entries(early)) assert.throws(call, /still being read/, name);
+    assert.deepEqual([state().isolatedEntities, state().hiddenEntities.size, [...state().selectedEntityIds]], [null, 0, [wall.expressId]]);
+    assert.deepEqual([backend.model.list().map(({ id }) => id), backend.model.activeId()], [['first'], state().activeModelId]);
+    backend.model.loadIfc('ISO-10303-21;', 'next.ifc');
+    state().hideEntities([wall.expressId]);
+    backend.visibility.reset();
+    assert.deepEqual([files, state().hiddenEntities.size], [['next.ifc'], 0]);
+  });
+  assert.equal(outcome, 'served');
+  backend.visibility.isolate([storey]);
+  for (const id of first.walls) assert.ok(state().isolatedEntities?.has(id), 'with its data, a storey stands for what it holds');
+  backend.visibility.reset();
+});
+
+it('a tool that fails when it hears of the model harms neither the load, the stored copy nor the other listeners (#14752)', options, async (t) => {
+  const first = ifc('first', 3), backend = new LocalBackend(useViewerStore), heard: string[] = [], failure = new Error('the tool failed');
+  t.after(backend.subscribe('model:loaded', () => { heard.push('failing'); throw failure; }));
+  t.after(backend.subscribe('model:loaded', () => { heard.push('other'); }));
+  const outcome = await reopen(t, first.file, 'before the data is read', () => {});
+  assert.deepEqual([outcome, disk.purged, heard], ['served', [], ['failing', 'other']]);
+  assert.deepEqual([state().models.get('first')?.loadPath, state().models.get('first')?.loadState, state().loading], ['cache', 'complete', false]);
+  const { calls } = (console.error as unknown as ReturnType<typeof mock.fn>).mock;
+  assert.equal(calls.filter((call) => call.arguments.includes(failure)).length, 1, 'the error is reported once');
+});
+
 for (const ending of ['served', 'miss'] as const) it(`a flow started before the data is read ${ending === 'served' ? 'waits for it' : 'fails when the copy is withdrawn'}, and does not count nothing (#14752)`, options, async (t) => {
   const first = ifc('first', 3), before = state().flowDoc;
   t.after(() => useViewerStore.setState({ flowDoc: before }));

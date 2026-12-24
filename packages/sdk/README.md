@@ -78,7 +78,8 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
 `bim.on('model:loaded', ({ model }) => …)` is sent once per model, when its data
 can be read. A viewer may draw a model before that. Until the event arrives,
 `bim.model.list()` can already name the model, with an entity count of 0, and
-calls that read or change model data, also those for another model, can throw
+calls that read or change model data, or that measure, select, isolate, hide or
+show elements, also those for another model, can throw
 `The model is still being read. Ask again after "model:loaded".` Listen for the
 event, and do not start from the first time a model is listed. A model without
 IFC data, such as a GLB, a terrain or a point cloud, is announced as well.

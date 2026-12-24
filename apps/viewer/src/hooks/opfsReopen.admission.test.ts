@@ -240,7 +240,7 @@ END-ISO-10303-21;`;
     }
     assert.equal(snapshotTypeIndex(), originalIndex, 'the open model keeps its acknowledged visibility index');
   }
-  await Promise.resolve();
+  await new Promise((done) => { setTimeout(done); }); // each lets go once its read has ended
   assert.equal(held.size, 0, 'unadopted reads release their generation locks');
   assert.equal(preparePicking.mock.callCount(), 2, 'World View compatibility is checked before the GPU-only path');
 });

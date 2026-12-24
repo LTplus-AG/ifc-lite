@@ -73,10 +73,10 @@ export class LocalBackendCore implements BimBackend {
     // batch / flow-run captures (#5634); the mutate adapter tracks its own.
     const tracked = <T extends object>(adapter: T): T => withBackendWriteTracking(store, adapter);
     const reading = <T extends object>(adapter: T): T => tracked(refusingUnreadModel(store, adapter));
-    this.model = tracked(createModelAdapter(store));
+    this.model = tracked(refusingUnreadModel(store, createModelAdapter(store), ['list', 'activeId', 'loadIfc']));
     this.query = reading(createQueryAdapter(store));
-    this.selection = tracked(createSelectionAdapter(store));
-    this.visibility = tracked(createVisibilityAdapter(store));
+    this.selection = reading(createSelectionAdapter(store));
+    this.visibility = tracked(refusingUnreadModel(store, createVisibilityAdapter(store), ['reset']));
     this.viewer = tracked(createViewerAdapter(store));
     this.mutate = refusingUnreadModel(store, createMutateAdapter(store), ['batchBegin', 'batchEnd']);
     this.store = reading(createStoreAdapter(store));
@@ -96,7 +96,12 @@ export class LocalBackendCore implements BimBackend {
     return validateActiveModelIds({ getState: () => state }, xml, signal);
   }
 
-  subscribe(event: BimEventType, handler: (data: unknown) => void): () => void {
+  subscribe(event: BimEventType, listener: (data: unknown) => void): () => void {
+    // The store calls this inside the change it reports, so an error of the listener's would end that change half done:
+    // it made the loader give up a model it had published (#14752).
+    const handler = (data: unknown) => {
+      try { listener(data); } catch (error) { console.error(`[SDK] a listener for "${event}" failed:`, error); }
+    };
     switch (event) {
       case 'selection:changed':
         return this.storeApi.subscribe((state, prev) => {

@@ -76,7 +76,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** Stored copies a reopen asked to delete. */ deleted: 0 };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -84,7 +84,8 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
-    if (request.kind === 'deleteEntry') disk.deleted++;
+    if (request.kind === 'deleteEntry') disk.deleted.push(request.expectedDirName);
+    if (request.kind === 'reclaimGeneration') disk.released++;
     if (request.kind === 'readFiles') {
       const serve = (metadata: boolean) => {
         for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });

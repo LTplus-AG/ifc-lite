@@ -52,7 +52,7 @@ import {
   type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
-import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
+import { backOpfsAnalysis, decodeOpfsSections, endUnusedOpfsRead, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
 
 const OPFS_MIN_BYTES = 4096;
@@ -117,7 +117,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
-    if (purge && matchedEntry) await deleteOpfsSnapshotEntry(matchedEntry.key, matchedEntry.dirName);
+    if (!purge || !matchedEntry) return;
+    const { key, dirName } = matchedEntry;
+    matchedEntry = null; // nothing left for the late check
+    await deleteOpfsSnapshotEntry(key, dirName);
   };
 
   try {
@@ -389,7 +392,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     await cleanupOnMiss(true);
     return 'miss';
   } finally {
-    sceneRead?.(false); retainedRead?.release();
+    sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
   }
 }
 

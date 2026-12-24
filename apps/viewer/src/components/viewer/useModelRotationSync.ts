@@ -131,7 +131,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
   suspended += 1;
   try {
     const state = useViewerStore.getState();
-    modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
+    const unbaked = modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
     // Flat vertices are un-baked above for the whole re-align; clear the
     // renderer's instanced-occurrence rotation too, or an instanced model
     // stays turned there while its flat meshes sit unrotated underneath —
@@ -139,6 +139,8 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
+    // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
+    if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
     return await run();
   } finally {
     suspended -= 1;

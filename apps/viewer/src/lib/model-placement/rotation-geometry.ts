@@ -180,6 +180,20 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
   }
 }
 
+/** A model's heading in the renderer's frame, as `Scene.getModelRotation` gives it. */
+export interface ModelHeading { angle: number; px: number; pz: number }
+
+/**
+ * Turn `mesh`, whose arrays are the caller's own, by the heading the scene draws its model's repeated shapes at
+ * (`Scene.getModelRotation`). For shapes read back from storage, which hold them as the file places them (#14908).
+ */
+export function turnOwnMesh(mesh: MeshData, heading: ModelHeading | null | undefined): MeshData {
+  if (!heading) return mesh;
+  const yaw: Yaw = { cos: Math.cos(heading.angle), sin: Math.sin(heading.angle), px: heading.px, pz: heading.pz };
+  rotateMesh(mesh, yaw, yaw, { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+  return mesh;
+}
+
 /**
  * Put `geometry` in the state the placement's rotation describes: pristine
  * baseline first, then the absolute angle about the pivot.

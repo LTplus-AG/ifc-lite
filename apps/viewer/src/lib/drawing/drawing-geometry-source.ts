@@ -28,6 +28,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import type { DrawingMeshFilter } from './drawing-mesh-filter';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
+import { turnOwnMesh, type ModelHeading } from '@/lib/model-placement/rotation-geometry';
 import type { Translation } from '@/lib/model-placement/translation';
 import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
@@ -50,6 +51,8 @@ export interface DrawingGeometryDeps {
   modelIndexOf(modelId: string): number;
   /** The model's displayed placement, applied to its read-back geometry. */
   translationFor(modelId: string): Translation;
+  /** The heading the scene draws the model's repeated shapes at; flat meshes are stored turned (#14908). */
+  headingFor(modelId: string): ModelHeading | null;
   /** IFC class of an instanced occurrence's entity, which its pieces do not carry. */
   typeOf(globalId: number): string | undefined;
   /** Resident occurrences; null when the scene has none or released them. */
@@ -287,14 +290,14 @@ export class DrawingGeometry {
     for (const modelId of deps.visibleModels) {
       const backing = this.pinned.get(modelId);
       if (!backing) continue;
-      const translation = deps.translationFor(modelId);
+      const translation = deps.translationFor(modelId), heading = deps.headingFor(modelId);
       // Only what the scene lists, as emptiness and the resident drawing see it: a backed occurrence the scene never drew is not drawn.
       const wanted = (id: number) => (listed === undefined || listed.has(id)) && keep(this.occurrenceMeta(id));
       for await (const group of materializeBackedOccurrences(usableBacking(backing, modelId), deps.modelIndexOf(modelId), wanted,
         { signal: this.fence() })) {
         this.fence();
         for (const piece of group) this.owned(piece.expressId, modelId);
-        yield group.map((piece) => placedMesh({ ...piece, ifcType: deps.typeOf(piece.expressId) }, translation));
+        yield group.map((piece) => placedMesh(turnOwnMesh({ ...piece, ifcType: deps.typeOf(piece.expressId) }, heading), translation));
       }
     }
   }

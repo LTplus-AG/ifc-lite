@@ -32,12 +32,16 @@ run compile cargo check -p ifc-lite-export || exit 1
 run clippy cargo clippy -p ifc-lite-export --all-targets --keep-going -- -D warnings
 T=(cargo test -p ifc-lite-export --no-fail-fast --lib --test step_log_parity -- 14870 step_log parity rust_writer merged_export)
 run tests "${T[@]}"; GREEN=$?
+run tests-more cargo test -p ifc-lite-export --no-fail-fast --lib --test issue_15019_export_warnings --test issue_14882_quantity_number --test issue_14817_whole_counts --test work_control_project_time --test step_log_replay_overlay_14048 --test schema_bounded_property_parity --test step_target_schema_validation
 L=rust/export/src/step_log
 if [ $GREEN = 0 ]; then
   red notes $L/rounded.rs 's/^    if !is_given(value, digits) {$/    if value.is_null() \&\& !is_given(value, digits) {/'
   red conversion-filter $L/write.rs 's/if converting { out.keep(rounded, &target) } else { rounded }/if converting \&\& target.is_empty() { out.keep(rounded, \&target) } else { rounded }/'
   red left-out-values $L/write.rs 's/let mut changed = std::mem::take(&mut pass.changed);/let mut changed = Vec::new();/'
   red merge-filter $L/merged.rs 's/finished.keep(changed, &target).into_iter()/changed.into_iter()/'
+  red model-warnings $L/merged.rs 's/bake_stats.warnings.iter()/bake_stats.warnings.iter().take(0)/'
+  red repeated-ids $L/write.rs 's/if merge_target.is_none() { &src.duplicates }/if merge_target.is_none() || !src.duplicates.is_empty() { \&src.duplicates }/'
+  red class-spelling $L/refilter.rs 's/let class = class.name();/let class = upper;/'
 else say "no red proofs, the tests are not green"; fi
 # The engine: wasm-pack as the repository pins it.
 D=$W/wp; { curl -fsSL --retry 5 --retry-all-errors -o "$D/a.tgz" https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.0/wasm-pack-v0.15.0-x86_64-unknown-linux-musl.tar.gz && echo "c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a  $D/a.tgz" | sha256sum -c --strict && tar -xzf "$D/a.tgz" -C "$D" --strip-components=1; } > "$W/wp.log" 2>&1 || stop "no wasm-pack"
@@ -59,6 +63,10 @@ run build pnpm exec turbo run build --filter=@ifc-lite/export --filter=@ifc-lite
 [ "$(stat -c %s $X)" = "$NEW" ] || say "THE ENGINE WAS REPLACED during the package build"
 run fixtures node scripts/fixtures/fetch-fixtures.mjs
 run wasm-contract node scripts/test-wasm-contract.mjs
+git show "$BASE:packages/export/src/merged-bake.ts" > packages/export/src/merged-bake.ts
+(cd packages/export && pnpm exec vitest run src/step-log.parity.test.ts) > "$W/red-ts.log" 2>&1; c=$?; git checkout -q HEAD -- packages/export/src/merged-bake.ts
+say "without the TypeScript merge rule exit=$c (must not be 0): $(plain "$W/red-ts.log" | grep -aoE '(FAIL|×) .*merged: [a-z0-9-]+' | sed -E 's/.*merged: //' | sort -u | tr '\n' ' ')"
 run ts-parity bash -c 'cd packages/export && pnpm exec vitest run src/step-log.parity.test.ts src/rounded'
 run types-geometry bash -c 'cd packages/geometry && pnpm run typecheck'
 run types-export bash -c 'cd packages/export && pnpm run typecheck'
+run ts-export bash -c 'cd packages/export && pnpm exec vitest run --maxWorkers=6'

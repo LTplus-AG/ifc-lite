@@ -101,6 +101,11 @@ export const noticesIt = {
   'notices.reload.onlyRetry': 'Solo "Riprova" può ripristinare le modifiche non esportate di {edited}. Aprire di nuovo i file non le ripristina. Se chiudi questo messaggio, vanno perse.',
   'notices.reload.retryFirst': 'Un modello che non è stato ricaricato contiene ancora modifiche non esportate. Usa "Riprova" nel messaggio, oppure chiudi quel messaggio per rinunciare alle modifiche. Poi aggiorna.',
   'notices.reload.discardConfirm': 'Scarta e aggiorna',
+  'notices.reload.retryDiscardDescription': {
+    one: 'Modificato sul disco o non confrontabile: {files}. La modifica non esportata ({count}) non si può ripristinare, perché potrebbe finire su un altro elemento. Caricando il file nello stato attuale va persa definitivamente. Per conservarla, annulla, ripristina la versione precedente del file e scegli di nuovo "Riprova".',
+    many: 'Modificato sul disco o non confrontabile: {files}. Le {count} modifiche non esportate non si possono ripristinare, perché potrebbero finire su altri elementi. Caricando il file nello stato attuale vanno perse definitivamente. Per conservarle, annulla, ripristina la versione precedente del file e scegli di nuovo "Riprova".',
+    other: 'Modificato sul disco o non confrontabile: {files}. Le {count} modifiche non esportate non si possono ripristinare, perché potrebbero finire su altri elementi. Caricando il file nello stato attuale vanno perse definitivamente. Per conservarle, annulla, ripristina la versione precedente del file e scegli di nuovo "Riprova".',
+  },
   'notices.reload.discardDescription': {
     one: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifica non esportata, perché potrebbe finire su un altro elemento. L’operazione non si può annullare. Per conservarla in un file, annulla ed esportala prima.',
     many: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifiche non esportate, perché potrebbero finire su altri elementi. L’operazione non si può annullare. Per conservarle in un file, annulla ed esportale prima.',

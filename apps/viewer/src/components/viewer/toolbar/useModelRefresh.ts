@@ -10,7 +10,7 @@ import type { useIfcFederation } from '@/hooks/useIfcFederation';
 import type { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useTranslation } from '@/i18n';
 import { collectChangedModels } from '@/lib/export/model-changes';
-import { changesAwaitingRetry, unexportedEdits, unsavedChanges } from '@/lib/export/unexported-edits';
+import { changesAwaitingRetry, unexportedEdits, unsavedChanges, waitingChanges } from '@/lib/export/unexported-edits';
 import { isFederationRebuilding, isNativeWorkflowBusy, startWorkflowRun } from '@/lib/flow/run-session';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
@@ -205,6 +205,35 @@ export function useModelRefresh(
 
     const { activeModelId } = useViewerStore.getState();
     const session = refreshSession();
+    /**
+     * The file for Retry, read from disk again: the browser refuses the earlier one for good once another program has saved it.
+     * Edits that wait belong to the contents they were made in. If those changed, the edits go, and only if the person agrees.
+     */
+    const readAgain = async ({ model }: Read): Promise<Read | null> => {
+      const fresh = await readFreshFile(model.sourceHandle);
+      if (!fresh) return null;
+      const read = { model, fresh };
+      const waiting = waitingChanges(model.id);
+      if (waiting > 0 || hasEdits(model.id)) {
+        const contents = await compare(read);
+        if (contents === 'unreadable') return null;
+        if (contents === 'changed') {
+          if (waiting > 0) {
+            if (!await confirmDialog({
+              title: t('layersPanel.merge.discardEditsTitle'),
+              description: t('notices.reload.retryDiscardDescription', { files: quoted([read]), count: waiting }),
+              confirmLabel: t('notices.reload.discardConfirm'),
+              destructive: true,
+            })) return null;
+            losing.push({ ...read, contents });
+          }
+          if (refreshSession() !== session) return null;
+          dropEdits([model.id], useViewerStore.getState().scheduleSourceModelId);
+        }
+      }
+      void cacheFileBlobs([fresh]);
+      return read;
+    };
     /** Load these files under the ids their models had, so the edits that are left apply to them again. */
     const load = async (list: readonly Read[], close?: () => void): Promise<void> => {
       const failed: Read[] = [];
@@ -217,7 +246,11 @@ export function useModelRefresh(
       const lease = startWorkflowRun('refresh');
       try {
         close?.();
-        for (const read of list) {
+        for (const listed of list) {
+          // The first time, the files were just read and compared.
+          const read = close ? listed : await readAgain(listed);
+          if (refreshSession() !== session) break;
+          if (!read) { failed.push(listed); continue; }
           const { id, name, loadedAt, visible, collapsed, sourceHandle } = read.model;
           const reloadedId = await addModel(read.fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id, retryOperation: retry });
           if (!reloadedId || !isLoaded(reloadedId)) failed.push(read);

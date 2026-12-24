@@ -101,6 +101,11 @@ export const noticesFr = {
   'notices.reload.onlyRetry': 'Seul « Réessayer » peut rétablir les modifications non exportées de {edited}. Rouvrir les fichiers ne les rétablit pas. Si vous fermez ce message, elles sont perdues.',
   'notices.reload.retryFirst': 'Un modèle qui n’a pas été rechargé contient encore des modifications non exportées. Utilisez « Réessayer » dans le message, ou fermez ce message pour renoncer aux modifications. Actualisez ensuite.',
   'notices.reload.discardConfirm': 'Abandonner et actualiser',
+  'notices.reload.retryDiscardDescription': {
+    one: 'Modifié sur le disque ou impossible à comparer : {files}. La modification non exportée ({count}) ne peut pas y être rétablie, car elle pourrait se retrouver sur un autre élément. Charger le fichier dans son état actuel la supprime définitivement. Pour la conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+    many: 'Modifié sur le disque ou impossible à comparer : {files}. Les {count} modifications non exportées ne peuvent pas y être rétablies, car elles pourraient se retrouver sur d’autres éléments. Charger le fichier dans son état actuel les supprime définitivement. Pour les conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+    other: 'Modifié sur le disque ou impossible à comparer : {files}. Les {count} modifications non exportées ne peuvent pas y être rétablies, car elles pourraient se retrouver sur d’autres éléments. Charger le fichier dans son état actuel les supprime définitivement. Pour les conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+  },
   'notices.reload.discardDescription': {
     one: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modification non exportée, car elle pourrait se retrouver sur un autre élément. Cette action est irréversible. Pour la conserver dans un fichier, annulez et exportez-la d’abord.',
     many: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modifications non exportées, car elles pourraient se retrouver sur d’autres éléments. Cette action est irréversible. Pour les conserver dans un fichier, annulez et exportez-les d’abord.',

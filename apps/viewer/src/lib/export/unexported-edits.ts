@@ -19,13 +19,17 @@ export function unsavedChanges(): Map<string, number> {
   return counts;
 }
 
+/** Unsaved changes of one model that is not open. */
+export function waitingChanges(id: string): number {
+  const state = useViewerStore.getState();
+  return (state.mutationViews.get(id)?.getModifiedEntityCount() ?? 0) + (state.georefMutations.has(id) ? 1 : 0)
+    + (state.scheduleData !== null && hasPendingScheduleEdits(state, id) ? countGeneratedTasks(state.scheduleData) || 1 : 0);
+}
+
 /** Unsaved changes of models that did not load again (#14860). Only Retry brings them back, and anything that replaces the open models drops them. */
 export function changesAwaitingRetry(): number {
-  const state = useViewerStore.getState();
   const counted = unsavedChanges();
-  return modelsAwaitingRefreshRetry().filter((id) => !counted.has(id)).reduce((sum, id) => sum
-    + (state.mutationViews.get(id)?.getModifiedEntityCount() ?? 0) + (state.georefMutations.has(id) ? 1 : 0)
-    + (state.scheduleData !== null && hasPendingScheduleEdits(state, id) ? countGeneratedTasks(state.scheduleData) || 1 : 0), 0);
+  return modelsAwaitingRefreshRetry().filter((id) => !counted.has(id)).reduce((sum, id) => sum + waitingChanges(id), 0);
 }
 
 /** A generated or edited schedule that belongs to no open model, so {@link unsavedChanges} does not have it, and that does not wait for Retry. */

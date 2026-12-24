@@ -39,6 +39,8 @@ interface OwnedHighlight {
 export function useGanttSelection3DHighlight(): void {
   const scheduleData = useViewerStore(s => s.scheduleData);
   const selectedTaskGlobalIds = useViewerStore(s => s.selectedTaskGlobalIds);
+  // The model of the schedule can close and come back while the task stays selected (Retry after a refresh, #14860).
+  const models = useViewerStore(s => s.models);
 
   /** What we last wrote + the user's prior selection. null = we don't own. */
   const ownedRef = useRef<OwnedHighlight | null>(null);
@@ -121,7 +123,7 @@ export function useGanttSelection3DHighlight(): void {
         store.setSelectedEntityIds(Array.from(globalIds));
       }
     }
-  }, [scheduleData, selectedTaskGlobalIds]);
+  }, [scheduleData, selectedTaskGlobalIds, models]);
 
   // Unmount teardown — release if we still own the selection.
   useEffect(() => {

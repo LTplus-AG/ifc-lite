@@ -429,6 +429,36 @@ fn coord_index_byte_grammar_matches_decoded_on_random_input_7689() {
     assert!(answered > 1_000 && deferred > 1_000, "both paths exercised: answered {answered}, deferred {deferred}");
 }
 
+/// `CoordIndex` is read without looking for its end first. The answer must be
+/// the one of the former two steps, attribute text by [`crate::StepListItems`]
+/// and then the list, also where the record is cut short or something other
+/// than the next attribute follows the list.
+#[test]
+fn coord_index_read_in_one_pass_equals_finding_the_attribute_first() {
+    let two_steps = |record: &[u8]| {
+        let attribute = crate::StepListItems::of_record(record)?.nth(3)?;
+        indices::read_coord_index(attribute)
+    };
+    let heads = ["#1,$,.F.,", "#1,$,/* , ( */ .F. , ", "#1,'a,(',$,/* c */", "#1,((1.,2.),(3.,4.)),$,", "#1,$,", "#1,$", ""];
+    let lists = [
+        "((1,2,3),(2,1,4))", " ( (1 ,2,3) ) ", "((1,2,3),(2,1))", "()", "( )", "(())", "((1,2,3)", "((1,2,3)/* c */)",
+        "((1,2,3)/* c", "((1,2,-3))", "((1,2,3),)", "$", "", "(1,2,3)", "((1,2,3)))", "(('a',2,3))", "((1,2,3));",
+    ];
+    let tails = [",$);", ",(1,2,3));", ");", ")", "", " /* , */ ,$);", "/* c */);", " 5,$);", "(1),$);", "$);", ";", "/* c", "/", "'x',$);", ",'open"];
+    let (mut read, mut refused) = (0, 0);
+    for head in heads {
+        for list in lists {
+            for tail in tails {
+                let record = format!("#2=IFCTRIANGULATEDFACESET({head}{list}{tail}");
+                let expected = two_steps(record.as_bytes());
+                assert_eq!(extract_face_indices_from_entity(record.as_bytes()), expected, "{record}");
+                if expected.is_some() { read += 1 } else { refused += 1 }
+            }
+        }
+    }
+    assert!(read > 100 && refused > 100, "both answers exercised: read {read}, refused {refused}");
+}
+
 /// The direct face-set reader has no `PnIndex` remap, so a face set that has
 /// one is refused rather than meshed against the wrong points (#7689 PROC-3).
 #[test]

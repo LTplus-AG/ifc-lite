@@ -84,6 +84,17 @@ impl<'a> StepListItems<'a> {
         Self::after_open(bytes, pos)
     }
 
+    /// The list's text from item `index` on, trivia and later items included,
+    /// for a reader that finds the end of that item itself: it stops at the
+    /// `,` or `)` this iterator would end the item at. `None` when the list
+    /// closes or cannot be read before the item.
+    pub(crate) fn text_from(mut self, index: usize) -> Option<&'a [u8]> {
+        if let Some(last_skipped) = index.checked_sub(1) {
+            self.nth(last_skipped)?;
+        }
+        (self.state == ListState::Open).then(|| &self.bytes[self.pos..])
+    }
+
     /// Whether iteration has reached the list's own `)`.
     pub fn closed(&self) -> bool {
         self.state == ListState::Closed
@@ -123,6 +134,8 @@ impl<'a> Iterator for StepListItems<'a> {
                     None => break,
                 },
                 b',' | b')' if depth == 0 => {
+                    #[cfg(test)]
+                    tests::mark_stepped(pos + 1 - self.pos);
                     let first = std::mem::replace(&mut self.first, false);
                     self.pos = pos + 1;
                     if b == b')' {

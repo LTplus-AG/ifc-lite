@@ -11,6 +11,29 @@
 //! case below runs against the single function.
 
 use super::{nth_attribute_is_present, StepListItems};
+use std::cell::Cell;
+
+thread_local! {
+    static STEPPED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Called by [`StepListItems`] with the bytes it stepped over for one item.
+pub(super) fn mark_stepped(bytes: usize) {
+    STEPPED.with(|total| total.set(total.get() + bytes));
+}
+
+/// Reading a triangulated face set used to walk its whole `CoordIndex` here to
+/// find where it ends, and then once more to read it: the same indices, twice
+/// the work. Only the three attributes before the list may be stepped over.
+#[test]
+fn a_face_set_index_list_is_not_walked_before_it_is_read() {
+    let faces = vec!["(1,2,3)"; 1000].join(",");
+    let record = format!("#2=IFCTRIANGULATEDFACESET(#1,$,.F.,({faces}),$);");
+    STEPPED.with(|total| total.set(0));
+    let indices = crate::extract_face_indices_from_entity(record.as_bytes()).expect("canonical list");
+    assert_eq!(indices, [0, 1, 2].repeat(1000));
+    assert_eq!(STEPPED.with(Cell::get), "#1,$,.F.,".len());
+}
 
 // #1910 review follow-up: `nth_attribute_is_present` had no direct unit
 // test — every existing reference was production use or an integration

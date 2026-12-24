@@ -103,13 +103,15 @@ fn coordinate_list_span(bytes: &[u8]) -> Option<&[u8]> {
 /// `None` when the attribute is not a list or holds anything the byte
 /// grammar leaves to the decoded reading (`AttributeValue::parse_index_list`,
 /// the same rule), so the caller decodes instead of meshing a guess (#7689).
-/// The attribute is found by [`crate::StepListItems`], the one per-attribute
-/// read, so strings, nesting and comments follow its rule.
+/// The attributes before it are stepped over by [`crate::StepListItems`], the
+/// one per-attribute read, so strings, nesting and comments follow its rule.
+/// The list itself is read once: finding its end first would walk every index
+/// of the face set a second time.
 #[inline]
 pub fn extract_face_indices_from_entity(bytes: &[u8]) -> Option<Vec<u32>> {
-    let coord_index = crate::StepListItems::of_record(bytes)?
-        .nth(crate::slot::IfcTriangulatedFaceSet::COORD_INDEX.index())?;
-    indices::read_coord_index(coord_index)
+    let from_coord_index = crate::StepListItems::of_record(bytes)?
+        .text_from(crate::slot::IfcTriangulatedFaceSet::COORD_INDEX.index())?;
+    indices::read_coord_index_attribute(from_coord_index)
 }
 
 /// Fast path checker - determines if entity type benefits from direct parsing

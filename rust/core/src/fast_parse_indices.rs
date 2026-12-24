@@ -45,6 +45,22 @@ pub(crate) fn ifc_index_to_zero_based(one_based: i64) -> Option<u32> {
 /// the module doc), including an unterminated comment or a list that never
 /// closes.
 pub(super) fn read_coord_index(bytes: &[u8]) -> Option<Vec<u32>> {
+    let (faces, end) = read_faces(bytes)?;
+    // Only trivia follows the list.
+    (skip_step_trivia(bytes, end) == Some(bytes.len())).then_some(faces)
+}
+
+/// [`read_coord_index`] where the value is an attribute with the rest of its
+/// record behind it. Only trivia may stand between the list and the `,` or `)`
+/// that ends the attribute.
+pub(super) fn read_coord_index_attribute(bytes: &[u8]) -> Option<Vec<u32>> {
+    let (faces, end) = read_faces(bytes)?;
+    let ends = skip_step_trivia(bytes, end)?;
+    matches!(bytes.get(ends), Some(b',' | b')')).then_some(faces)
+}
+
+/// The list at the start of `bytes`, and the position after its `)`.
+fn read_faces(bytes: &[u8]) -> Option<(Vec<u32>, usize)> {
     let mut out = Vec::with_capacity(super::estimate_int_count(bytes));
     let mut pos = skip_step_trivia(bytes, 0)?;
     if bytes.get(pos) != Some(&b'(') {
@@ -52,7 +68,7 @@ pub(super) fn read_coord_index(bytes: &[u8]) -> Option<Vec<u32>> {
     }
     pos = skip_step_trivia(bytes, pos + 1)?;
     if bytes.get(pos) == Some(&b')') {
-        return ends_here(bytes, pos + 1).then_some(out);
+        return Some((out, pos + 1));
     }
     loop {
         if bytes.get(pos) != Some(&b'(') {
@@ -83,16 +99,10 @@ pub(super) fn read_coord_index(bytes: &[u8]) -> Option<Vec<u32>> {
         pos = skip_step_trivia(bytes, pos + 1)?;
         match *bytes.get(pos)? {
             b',' => pos = skip_step_trivia(bytes, pos + 1)?,
-            b')' => return ends_here(bytes, pos + 1).then_some(out),
+            b')' => return Some((out, pos + 1)),
             _ => return None,
         }
     }
-}
-
-/// Only trivia follows the list.
-#[inline]
-fn ends_here(bytes: &[u8], pos: usize) -> bool {
-    skip_step_trivia(bytes, pos) == Some(bytes.len())
 }
 
 /// The unsigned digit run at `pos` under the index rule, and the position

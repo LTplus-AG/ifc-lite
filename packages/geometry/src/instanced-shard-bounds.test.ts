@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor, type MeshData } from './index.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
 import { CoordinateHandler } from './coordinate-handler.js';
+import { shiftGpuParametricBlob } from './encoded-geometry-shift.js';
 import { scanInstancedShard } from './instanced-shard-bounds.js';
 import * as decoder from './packed-instanced-decoder.js';
 import { encodeInstancedShard } from './packed-instanced-encoder.js';
@@ -393,6 +394,25 @@ describe('the origin shift of repeated parts (#14861)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { coordinateInfo } = await load([{ meshes: [], instancedOccurrences: 1, instancedShards: [new ArrayBuffer(7)] }, walls(FAR), columns(FAR)]);
     expect(coordinateInfo.originShift.x).toBe(10_002);
+  });
+
+  it('is not held back by an empty list of GPU-parametric items', () => {
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, null, { x: 0, y: 0, z: 0, needsShift: false });
+    handler.processGpuParametricBlobs([]);
+    handler.processMeshesIncremental(walls(FAR).meshes);
+    expect(handler.getOriginShift().x).toBe(10_002);
+  });
+
+  it('writes only into the version of the GPU-parametric layout it knows', () => {
+    const [blob] = items(FAR).gpuParametricBlobs!, before = new Uint8Array(blob.slice(0));
+    new DataView(blob).setUint32(4, 2, true);
+    before[4] = 2;
+    shiftGpuParametricBlob(blob, { x: 10_002, y: 3.5, z: -7 });
+    expect(new Uint8Array(blob)).toEqual(before);
+    new DataView(blob).setUint32(4, 1, true);
+    shiftGpuParametricBlob(blob, { x: 10_002, y: 3.5, z: -7 });
+    expect(new DataView(blob).getFloat64(12 + 24 + 3 * 8, true)).toBe(-10_002);
   });
 
   it('leaves parts of a model the engine moved where they are', async () => {

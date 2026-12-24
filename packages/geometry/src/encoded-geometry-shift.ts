@@ -30,16 +30,17 @@ export function shiftInstancedShard(shard: ArrayBuffer, shift: Vec3): void {
 
 // Mirrors `rust/geometry/src/gpu_parametric_wire.rs`; the renderer decodes the same layout.
 const IFGP_MAGIC = 0x5047_4649;
+const IFGP_VERSION = 1;
 const IFGP_HEADER_BYTES = 12;
 /** Item bytes before the payload: kind, entity id, colour, transform (12 x f64, row-major 3x4), payload length. */
 const IFGP_ITEM_HEADER_BYTES = 124;
 const IFGP_TRANSFORM_OFFSET = 24;
 const IFGP_PAYLOAD_LENGTH_OFFSET = 120;
 
-/** Move every item of an IFGP blob by `-shift`, in place. */
+/** Move every item of an IFGP blob by `-shift`, in place. Another version may be laid out differently, and the renderer does not draw it. */
 export function shiftGpuParametricBlob(blob: ArrayBuffer, shift: Vec3): void {
   const view = new DataView(blob);
-  if (blob.byteLength < IFGP_HEADER_BYTES || view.getUint32(0, true) !== IFGP_MAGIC) return;
+  if (blob.byteLength < IFGP_HEADER_BYTES || view.getUint32(0, true) !== IFGP_MAGIC || view.getUint32(4, true) !== IFGP_VERSION) return;
   const move = (at: number, by: number) => view.setFloat64(at, view.getFloat64(at, true) + by, true);
   const items = view.getUint32(8, true);
   for (let i = 0, at = IFGP_HEADER_BYTES; i < items && at + IFGP_ITEM_HEADER_BYTES <= blob.byteLength; i++) {

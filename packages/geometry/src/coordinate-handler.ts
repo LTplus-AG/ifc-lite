@@ -292,6 +292,7 @@ export class CoordinateHandler {
 
     /** Shift GPU-parametric items in place like the occurrences above. The bounds do not cover them. */
     processGpuParametricBlobs(blobs: readonly ArrayBuffer[]): void {
+        if (blobs.length === 0) return; // nothing has gone out, so the shift stays open
         this.shiftCalculated = true;
         if (this.isShifted()) for (const blob of blobs) shiftGpuParametricBlob(blob, this.originShift);
     }

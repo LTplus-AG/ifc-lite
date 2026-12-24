@@ -17,6 +17,7 @@ import type { AABB, CoordinateInfo, Vec3 } from './coordinate-types.js';
 import { finiteVec3, resolveWasmMetadataFrame, type RtcFrame } from './rtc-frame.js';
 import { inferWasmRtcApplied, localMeshMajority } from './coordinate-rtc-policy.js';
 import { scanInstancedShard } from './instanced-shard-bounds.js';
+import { shiftGpuParametricBlob, shiftInstancedShard } from './encoded-geometry-shift.js';
 import {
     MAX_REASONABLE_COORD,
     NORMAL_COORD_THRESHOLD_M,
@@ -260,15 +261,19 @@ export class CoordinateHandler {
             this.shiftCalculated = true;
         }
 
-        if (this.originShift.x !== 0 || this.originShift.y !== 0 || this.originShift.z !== 0) {
-            this.shiftBatchPositions(batch, this.originShift);
-        }
+        if (this.isShifted()) this.shiftBatchPositions(batch, this.originShift);
+    }
+
+    private isShifted(): boolean {
+        return this.originShift.x !== 0 || this.originShift.y !== 0 || this.originShift.z !== 0;
     }
 
     /**
-     * Grow the model's box by GPU-instanced occurrences. They never become flat
-     * meshes, so without this an element drawn only as instances is missing
-     * from the bounds. They take no part in the shift decision.
+     * Grow the model's box by GPU-instanced occurrences, and shift them in
+     * place like the flat meshes. They never become flat meshes, so without
+     * this an element drawn only as instances is missing from the bounds.
+     * They never cause a shift. Occurrences that come before the decision keep
+     * the model where it is: nothing may move away from them later (#14861).
      */
     processInstancedShards(shards: readonly ArrayBuffer[]): void {
         // What an occurrence can lie inside without being read. The local box, where there is
@@ -276,12 +281,19 @@ export class CoordinateHandler {
         const known = this.wasmRtcApplied === false ? this.allBounds : this.localBounds;
         for (const shard of shards) {
             try {
-                this.accumulate((limit) => scanInstancedShard(shard, limit, known));
+                if (hasValidBounds(this.accumulate((limit) => scanInstancedShard(shard, limit, known)))) this.shiftCalculated = true;
+                if (this.isShifted()) shiftInstancedShard(shard, this.originShift);
             } catch (err) {
                 // The renderer skips an unreadable shard; it must not cost the batch its flat meshes.
                 console.warn('[CoordinateHandler] unreadable instanced shard left out of the bounds:', err);
             }
         }
+    }
+
+    /** Shift GPU-parametric items in place like the occurrences above. The bounds do not cover them. */
+    processGpuParametricBlobs(blobs: readonly ArrayBuffer[]): void {
+        this.shiftCalculated = true;
+        if (this.isShifted()) for (const blob of blobs) shiftGpuParametricBlob(blob, this.originShift);
     }
 
     /**
@@ -310,17 +322,12 @@ export class CoordinateHandler {
         const bounds = this.modelBounds(loadEnded);
         if (!hasValidBounds(bounds)) return null;
 
-        const hasLargeCoordinates =
-            this.originShift.x !== 0 ||
-            this.originShift.y !== 0 ||
-            this.originShift.z !== 0;
-
         return this.buildInfo(
             this.originShift,
             // Copied: the accumulated boxes keep growing after this snapshot
             { min: { ...bounds.min }, max: { ...bounds.max } },
             this.shiftBounds(bounds, this.originShift),
-            hasLargeCoordinates,
+            this.isShifted(),
         );
     }
 

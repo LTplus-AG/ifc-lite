@@ -6,6 +6,9 @@
  * #14443: an element drawn only as GPU instances never becomes a flat mesh, so
  * the model's bounds left it out. Batches run through the real pool here, from
  * a stand-in worker that posts what a geometry worker posts.
+ *
+ * #14861: a model the TypeScript side shifts was drawn torn apart, because the
+ * shift reached the flat meshes only.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +21,7 @@ import { encodeInstancedShard } from './packed-instanced-encoder.js';
 
 vi.mock('./packed-instanced-decoder.js', async (load) => ({ ...(await load<typeof import('./packed-instanced-decoder.js')>()) }));
 
-interface Batch { meshes: MeshData[]; instancedShards?: ArrayBuffer[]; instancedOccurrences?: number }
+interface Batch { meshes: MeshData[]; instancedShards?: ArrayBuffer[]; instancedOccurrences?: number; gpuParametricBlobs?: ArrayBuffer[]; gpuParametricItems?: number }
 let batches: Batch[] = [];
 /** What the pre-pass reports as subtracted from the model (IFC Z-up); undefined when it moved nothing. */
 let movedBy: [number, number, number] | undefined;
@@ -55,7 +58,11 @@ class PoolWorker extends EventTarget implements Worker {
   }
 }
 
-async function loadBounds(input: Batch[], options: { workers?: number; movedBy?: [number, number, number] } = {}) {
+interface LoadOptions { workers?: number; movedBy?: [number, number, number] }
+const loadBounds = async (input: Batch[], options: LoadOptions = {}) => (await load(input, options)).coordinateInfo.shiftedBounds;
+
+/** Load the batches; the event objects the viewer gets, in order. */
+async function load(input: Batch[], options: LoadOptions = {}) {
   batches = input;
   served = 0;
   workerCount = options.workers ?? 1;
@@ -64,10 +71,12 @@ async function loadBounds(input: Batch[], options: { workers?: number; movedBy?:
   try {
     // Padded, because the pool gives a very small file one worker only.
     const source = new TextEncoder().encode('#1=IFCWALL();'.padEnd(64 * 1024));
+    const received: Batch[] = [];
     for await (const event of processor.processAdaptive(source, { sizeThreshold: 0, workerCountOverride: workerCount })) {
+      if (event.type === 'batch') received.push(event);
       if (event.type === 'complete') {
         expect(served).toBe(workerCount);
-        return event.coordinateInfo.shiftedBounds;
+        return { coordinateInfo: event.coordinateInfo, received };
       }
     }
     throw new Error('the load did not complete');
@@ -317,5 +326,79 @@ describe('bounds of GPU-instanced occurrences (#14443)', () => {
     const broken: Batch = { meshes: [], instancedOccurrences: 1, instancedShards: [new ArrayBuffer(7)] };
     expect(await loadBounds([broken, flat(), shard(at(100, 20, 30))])).toEqual(expected);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('unreadable instanced shard'), expect.any(Error));
+  });
+});
+
+describe('the origin shift of repeated parts (#14861)', () => {
+  /** A wall of 4 m near zero and, `far` metres along x, another one. The batch is wide enough to be shifted. */
+  const walls = (far: number): Batch => ({ meshes: [0, far].map((x, i) => ({ ...flat().meshes[0], expressId: i + 1,
+    positions: new Float32Array([x, 2, -7, x + 4, 2, -7, x, 5, -7]) })) });
+  /** One column at the start of each wall, IFC Z-up. Its template begins 10 m along x. */
+  const columns = (far: number) => shard(at(-10, 7, 2), at(far - 10, 7, 2));
+  /** The same columns as GPU-parametric items, each with a payload behind its header. */
+  const items = (far: number): Batch => {
+    const blob = new ArrayBuffer(12 + 2 * (124 + 40)), view = new DataView(blob);
+    [0x5047_4649, 1, 2].forEach((word, i) => view.setUint32(i * 4, word, true));
+    [0, far].forEach((x, i) => {
+      const item = 12 + i * (124 + 40);
+      [1, 0, 0, x, 0, 1, 0, 7, 0, 0, 1, 2].forEach((value, k) => view.setFloat64(item + 24 + k * 8, value, true));
+      view.setUint32(item + 120, 40, true);
+      view.setFloat32(item + 124, 99, true);
+    });
+    return { meshes: [], gpuParametricBlobs: [blob], gpuParametricItems: 2 };
+  };
+  /** The first corner of each wall, column and item in the flat meshes' axes. */
+  function corners(received: Batch[]) {
+    const out = { walls: [] as number[][], columns: [] as number[][], items: [] as number[][] };
+    for (const { meshes, instancedShards = [], gpuParametricBlobs = [] } of received) {
+      for (const { positions: p } of meshes) out.walls.push([p[0], p[1], p[2]]);
+      for (const { instances } of instancedShards.map(decoder.decodeInstancedShard)) {
+        for (const { transform: m } of instances) out.columns.push([m[3] + 10, m[11], 0 - m[7]]);
+      }
+      for (const view of gpuParametricBlobs.map((blob) => new DataView(blob))) for (const item of [12, 12 + 164]) {
+        const [x, y, z] = [3, 7, 11].map((k) => view.getFloat64(item + 24 + k * 8, true));
+        out.items.push([x, z, 0 - y]);
+        expect(view.getFloat32(item + 124, true)).toBe(99);
+      }
+    }
+    return out;
+  }
+  const FAR = 20_000;
+
+  it.each([['shards', () => columns(FAR), 'columns'], ['GPU-parametric items', () => items(FAR), 'items']] as const)('moves %s with the walls', async (_, parts, kind) => {
+    const together = { ...walls(FAR), ...parts(), meshes: walls(FAR).meshes };
+    // In the batch that decides, and in later ones.
+    const { received, coordinateInfo } = await load([together, parts(), walls(FAR)]);
+    expect(coordinateInfo.originShift).toEqual({ x: 10_002, y: 3.5, z: -7 });
+    const placed = corners(received);
+    expect(placed.walls).toEqual([[-10_002, -1.5, 0], [9_998, -1.5, 0], [-10_002, -1.5, 0], [9_998, -1.5, 0]]);
+    expect(placed[kind]).toEqual(placed.walls);
+  });
+
+  it.each([['shards', () => columns(FAR), 'columns'], ['GPU-parametric items', () => items(FAR), 'items']] as const)('keeps the walls with %s that came first', async (_, parts, kind) => {
+    const { received, coordinateInfo } = await load([parts(), walls(FAR), parts()]);
+    expect(coordinateInfo.originShift).toEqual({ x: 0, y: 0, z: 0 });
+    const placed = corners(received);
+    expect(placed.walls).toEqual([[0, 2, -7], [FAR, 2, -7]]);
+    expect(placed[kind]).toEqual([...placed.walls, ...placed.walls]);
+  });
+
+  it('reports the bounds of the whole model in the shifted frame', async () => {
+    const { coordinateInfo } = await load([walls(FAR), shard(at(-10, 7, 2), at(FAR + 490, 7, 2))]);
+    expect(coordinateInfo.originalBounds.max.x).toBe(FAR + 502);
+    expect(coordinateInfo.shiftedBounds.max.x).toBe(FAR + 502 - 10_002);
+  });
+
+  it('is not held back by a shard that cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { coordinateInfo } = await load([{ meshes: [], instancedOccurrences: 1, instancedShards: [new ArrayBuffer(7)] }, walls(FAR), columns(FAR)]);
+    expect(coordinateInfo.originShift.x).toBe(10_002);
+  });
+
+  it('leaves parts of a model the engine moved where they are', async () => {
+    const { received } = await load([walls(FAR), columns(FAR)], { movedBy: [2_600_000, 1_200_000, 400] });
+    const placed = corners(received);
+    expect(placed.walls).toEqual([[0, 2, -7], [FAR, 2, -7]]);
+    expect(placed.columns).toEqual(placed.walls);
   });
 });

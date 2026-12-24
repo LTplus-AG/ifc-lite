@@ -62,9 +62,9 @@ export interface RemovedMeshStash {
 /**
  * Stash the entity's mesh(es) into `removedMeshes` (keyed by
  * `${modelId}:${expressId}`) and prune them from `geometryResult` — shared
- * by `removeEntity` and `CREATE_ENTITY` undo. Returns false (nothing to
- * prune, e.g. colour-merged or no mesh) so the caller can fall back to
- * hiding instead.
+ * by `removeEntity` and `CREATE_ENTITY` undo. Returns false when the entity
+ * may still be drawn (it had no mesh of its own to prune, or has a part in a
+ * colour-merged mesh too) so the caller can fall back to hiding instead.
  */
 export function stashAndPruneEntityMesh(
   get: Get,
@@ -113,7 +113,7 @@ export function stashAndPruneEntityMesh(
   });
   get().pruneGeometryMeshes(new Set([globalId]));
   get().setPendingMeshRemovals(new Set([globalId]));
-  return true;
+  return !allMeshes.some((m) => hostsOtherEntities(m) && m.entityIds!.includes(globalId));
 }
 
 /**

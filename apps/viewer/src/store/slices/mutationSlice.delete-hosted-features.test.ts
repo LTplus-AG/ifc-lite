@@ -5,7 +5,7 @@
 /**
  * #14626: deleting an element takes its projections and surface features out of the model, so their meshes and tree
  * rows have to go with them. Both ways into the removal are driven through the real store: the viewer's own
- * `removeEntity` and the `bim.store.removeEntity` adapter.
+ * `removeEntity` and the `bim.store.removeEntity` adapter. Redo hides no more than the delete did (#14680).
  */
 
 import '@/test/setup-dom.js';
@@ -43,9 +43,9 @@ DATA;
 #41=IFCLOCALPLACEMENT($,#21);
 #42=IFCRELAGGREGATES(${guid(42)},$,$,$,#1,(#40));
 #43=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(43)},$,$,$,(#50,#55),#40);
-#50=IFCWALL(${guid(50)},$,'Host',$,$,#51,$,$,$);
+#50=IFCWALL(${guid(50)},$,'Host',$,$,#51,#85,$,$);
 #51=IFCLOCALPLACEMENT(#41,#21);
-#55=IFCWALL(${guid(55)},$,'Other host',$,$,#56,$,$,$);
+#55=IFCWALL(${guid(55)},$,'Other host',$,$,#56,#86,$,$);
 #56=IFCLOCALPLACEMENT(#41,#21);
 #57=IFCOPENINGELEMENT(${guid(57)},$,'Opening without a shape',$,$,#58,$,$,$);
 #58=IFCLOCALPLACEMENT(#51,#21);
@@ -60,6 +60,8 @@ DATA;
 #80=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
 #81=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
 #82=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
+#85=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
+#86=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
 #83=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#84));
 #84=IFCEXTRUDEDAREASOLID($,#21,$,1.);
 #74=IFCRELADHERESTOELEMENT(${guid(74)},$,$,$,#50,(#70,#71));
@@ -120,6 +122,7 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
 
     useViewerStore.getState().redo(MODEL);
     assert.deepEqual(drawn(), [OTHER_WALL, SHARED_MARKING]);
+    assert.deepEqual(hidden(), [], 'redo hides neither the plain records nor what left the scene');
   });
 
   it('drops a shared surface feature with its last host', async () => {
@@ -151,6 +154,26 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
     useViewerStore.getState().appendGeometryBatch(MODEL, [mesh(150)]);
     assert.notEqual(useViewerStore.getState().models.get(MODEL)!.geometryResult, geometryResult);
     remove(WALL);
+    assert.deepEqual(hidden(), [WALL, PROJECTION, MARKING]);
+  });
+
+  it('hides on redo only what is still drawn, and no plain record (#14680)', async () => {
+    await seed([mesh(WALL), mesh(PROJECTION), mesh(OTHER_WALL, [OTHER_WALL, PROJECTION])], [MARKING]);
+    remove(WALL);
+    assert.deepEqual(hidden(), [PROJECTION, MARKING], 'the projection has a mesh of its own and a part in a shared one');
+    useViewerStore.getState().undo(MODEL);
+    useViewerStore.getState().redo(MODEL);
+    assert.deepEqual(hidden(), [PROJECTION, MARKING]);
+  });
+
+  it('hides a host and its features again on redo in a reopened snapshot after an element was added (#14680)', async () => {
+    const { geometryResult } = await seed([]);
+    seedSharedMeshedIds(geometryResult, new Set([WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING]));
+    useViewerStore.getState().appendGeometryBatch(MODEL, [mesh(150)]);
+    remove(WALL);
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(hidden(), []);
+    useViewerStore.getState().redo(MODEL);
     assert.deepEqual(hidden(), [WALL, PROJECTION, MARKING]);
   });
 

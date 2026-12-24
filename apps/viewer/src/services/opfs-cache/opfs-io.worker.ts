@@ -29,6 +29,7 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'writeEntry'; entry: OpfsManifestEntry; files: EntryFile[] }
   | { id: number; kind: 'touchEntry'; key: string }
   | { id: number; kind: 'deleteEntry'; key: string; expectedDirName?: string }
+  | { id: number; kind: 'forgetEntries'; dirNames: string[] }
   | { id: number; kind: 'clearAll' }
   | { id: number; kind: 'reclaimGeneration'; dirName: string };
 
@@ -281,6 +282,18 @@ async function removeEntries(
   return next;
 }
 
+/** For copies that the clean-up has removed itself (#14851). Touches no folder, also when the list cannot be read. */
+async function forgetEntries(dirNames: readonly string[]): Promise<OpfsManifest> {
+  const root = await getRootDir();
+  const primary = await readFileBuffer(root, OPFS_MANIFEST_FILE), backup = await readFileBuffer(root, OPFS_MANIFEST_BAK_FILE);
+  const manifest = parseValidManifest(primary) ?? parseValidManifest(backup);
+  if (!manifest && (primary?.byteLength || backup?.byteLength)) throw new Error('The list of stored copies cannot be read');
+  const entries = Object.fromEntries(Object.entries(manifest?.entries ?? {}).filter(([, { dirName }]) => !dirNames.includes(dirName)));
+  if (manifest) await writeManifestFile(root, { ...manifest, entries });
+  changes?.postMessage(null);
+  return { ...emptyManifest(), entries };
+}
+
 async function writeEntry(
   root: FileSystemDirectoryHandle, manifest: OpfsManifest, entry: OpfsManifestEntry, files: EntryFile[],
 ): Promise<OpfsManifestReply> {
@@ -340,10 +353,9 @@ async function processRequest(req: OpfsWorkerRequest): Promise<void> {
   if (req.kind === 'clearAll') {
     await resetManifest(await getRootDir());
     changes?.postMessage(null);
-    postReply({ id: req.id, kind: 'manifest', ok: true, manifest: emptyManifest() });
-    return;
+    return postReply({ id: req.id, kind: 'manifest', ok: true, manifest: emptyManifest() });
   }
-
+  if (req.kind === 'forgetEntries') return postReply({ id: req.id, kind: 'manifest', ok: true, manifest: await forgetEntries(req.dirNames) });
   const { root, manifest } = await loadOrResetManifest();
   if (req.kind === 'reclaimGeneration') {
     if (SNAPSHOT_DIR_NAME.test(req.dirName) && !Object.values(manifest.entries).some(entry => entry.dirName === req.dirName)

@@ -211,6 +211,10 @@ class OpfsWorkerClient {
     }
   }
 
+  async forgetEntries(dirNames: string[]): Promise<void> {
+    await this.requestManifest({ kind: 'forgetEntries', dirNames });
+  }
+
   touchEntry(key: string): void {
     if (!isOpfsAvailable()) return;
     void this.requestManifest({ kind: 'touchEntry', key }).catch((err: unknown) => {
@@ -386,8 +390,7 @@ export function deleteOpfsSnapshotEntry(key: string, expectedDirName: string): P
 
 /** Forget copies whose folders are gone (#14851). A lookup that comes before this finds no files, which is a miss. */
 export async function forgetOpfsSnapshots(dirNames: ReadonlySet<string>): Promise<void> {
-  const manifest = await client.ensureManifest();
-  for (const { key, dirName } of Object.values(manifest?.entries ?? {})) if (dirNames.has(dirName)) await client.deleteEntry(key, dirName);
+  if (isOpfsAvailable()) await client.forgetEntries([...dirNames]);
 }
 
 export function clearOpfsSnapshotCache(): Promise<void> {

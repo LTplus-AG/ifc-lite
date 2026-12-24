@@ -4492,6 +4492,7 @@
     "promoteEntityType: function",
     "publishLayer: function",
     "readBranchMeta: function",
+    "readableSnapshot: function",
     "redactAuthorMeta: function",
     "relationshipsMap: function",
     "removeCSGOp: function",
@@ -4526,7 +4527,8 @@
     "structuredAttributeKey: function",
     "sweepBlobs: function",
     "updateAnnotation: function",
-    "upsertGeometry: function"
+    "upsertGeometry: function",
+    "withOlderAttributeEdits: function"
   ],
   "@ifc-lite/collab-server": [
     "AccessControl: interface",
@@ -4747,12 +4749,14 @@
     "isPropertyValueShaped: function",
     "parseIfcxInput: function",
     "publishLayer: function",
+    "readableSnapshot: function",
     "runSnapshotWorker: function",
     "seedFromIfcx: function",
     "seedFromStep: function",
     "serializeIfcx: function",
     "snapshotToIfcx: function",
-    "structuredAttributeKey: function"
+    "structuredAttributeKey: function",
+    "withOlderAttributeEdits: function"
   ],
   "@ifc-lite/collab/snapshot/worker": [
     "WorkerRequest: type",

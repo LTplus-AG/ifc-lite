@@ -71,3 +71,23 @@ export const referenceAttributeSlotsForStore = perClass((store, type): readonly 
     .filter((slots): slots is boolean[] => slots !== null);
   return names.map((_, index) => perRegistry.some(slots => slots[index]));
 });
+
+/** Slots that hold one number, by the EXPRESS declaration in any bundled schema. */
+export const numberAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {
+  const names = attributeNamesForStore(store, type), upper = resolveEntityNameAlias(type).toUpperCase();
+  const isNumber = ({ types }: SchemaRegistry, declared: string | undefined): boolean => {
+    for (let at = declared, steps = 0; at !== undefined && steps < 8; at = types[at], steps++) {
+      if (/^(REAL|INTEGER|NUMBER)$/i.test(at)) return true;
+    }
+    return false;
+  };
+  const found = REGISTRY_VERSIONS.map(version => {
+    const registry = getSchemaRegistryForVersion(version);
+    const entity = Object.values(registry.entities).find(candidate => candidate.name.toUpperCase() === upper);
+    return names.map(name => {
+      const attribute = entity?.allAttributes?.find(candidate => candidate.name === name);
+      return !!attribute && !attribute.isArray && !attribute.isList && !attribute.isSet && isNumber(registry, attribute.type);
+    });
+  });
+  return names.map((_, index) => found.some(slots => slots[index]));
+});

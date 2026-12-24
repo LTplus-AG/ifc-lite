@@ -1,0 +1,5 @@
+---
+"@ifc-lite/wasm": patch
+---
+
+A cutter whose own hole is missing no longer cuts too much. When an operand inside a nested cutter gives no solid (a reference that is not in the file, a type that cannot be meshed, an empty profile, a half-space without a readable plane or with a boundary over the 256-vertex limit), the cutter never cuts away more than the file does: a missing part of a cutter counts as nothing, a missing part of its hole as everything. Before, only the operand itself was left out: `DIFFERENCE(host, DIFFERENCE(A, missing))` cut all of A. Now it cuts nothing. A nested cutter whose first operand is not in the file no longer removes the host with it. Operands united with the incomplete part still cut: `DIFFERENCE(host, UNION(DIFFERENCE(B, missing), A))` cuts A, and a hole `INTERSECTION(missing, B)` is B, in either order. A polygonal half-space whose boundary cannot be read no longer clips the hole of a cutter by its whole plane. A cutter that such a half-space removes completely by its plane is left out and cuts nothing. A loss that can change the result is recorded as a CSG failure.

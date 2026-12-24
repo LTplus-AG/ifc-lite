@@ -21,6 +21,7 @@
     "scripts/test-diff-decode-leaks.sh",
     "packages/tiles3d/scripts/build-metadata-wasm.mjs",
     "scripts/lib/license-header.mjs",
+    "scripts/lib/wasm-build-inputs.mjs",
     "scripts/ci-wasm-build.sh",
     ".github/actions/setup-wasm-build/**",
     "scripts/ci-wasm-cache.mjs",

@@ -8,14 +8,16 @@ import { setImmediate } from 'node:timers/promises';
 import { FolderOpfs } from '../../test/folder-opfs.js';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
+import { clearFolders } from './opfs-folder-cleanup.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
+import { UNBOUNDED_OPFS_ROOT_DIR } from './opfs-storage-host.js';
 
 /** Seconds without a sign of life after which the worker of an open index counts as stuck. */
 const LIMIT = 10;
 const GIB = 1024 ** 3;
 
-const saved = (['Worker', 'document'] as const).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+const saved = (['Worker', 'document', 'navigator'] as const).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 const { warn } = console;
 let warnings: string[] = [];
 beforeEach(() => { warnings = []; console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); }; });
@@ -415,6 +417,25 @@ describe('a storage worker that stops answering while a model streams (#14653)',
       await indexStreamed(client, 5, A);
       await settled();
       assert.deepEqual(opfs.keys(), [A]);
+      client.dispose();
+      assert.equal(await holders(opfs), 0);
+    });
+
+    it('#14851 clearing the stored models in another tab leaves the folder alone while the new one is still starting', async t => {
+      const opfs = new FolderOpfs();
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: opfs.env({}) });
+      let cleared: ReturnType<typeof clearFolders> | undefined;
+      const { workers, client, failures, awake } = await streamed(t, { opfs, key: A, prepare: (worker, nth) => {
+        if (nth === 1) return;
+        const post = worker.postMessage.bind(worker), done = cleared = clearFolders(opfs.env({}), UNBOUNDED_OPFS_ROOT_DIR);
+        worker.postMessage = (...message) => { void done.then(() => post(...message)); };
+      } });
+      workers[0]!.stuck = true;
+      const products = outcome(client.readTileProducts(3));
+      await awake(LIMIT + 5);
+      assert.equal((await cleared)?.inUse, 1);
+      assert.deepEqual([products, failures], [{ value: Uint32Array.of(1003) }, []]);
+      assert.equal(await holders(opfs), 1, 'only the new worker holds it now');
       client.dispose();
       assert.equal(await holders(opfs), 0);
     });

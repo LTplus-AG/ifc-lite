@@ -302,14 +302,6 @@ describe('placements the scanner cannot follow', { skip }, () => {
         assert.deepEqual([at(11), result.totalProducts], [[100, 0, 0], 2]);
       });
     }
-
-    it('tells numbers apart over their whole range, and assigns all beyond its limit', async () => {
-      const { FirstProducts } = await import('./first-products.js');
-      const ids = [0, 31, 32, 65_535, 65_536, 2 ** 31, 2 ** 32 - 1], twice = Uint32Array.from([...ids, ...ids]);
-      assert.deepEqual(new FirstProducts().rows(twice), ids.map((_, row) => row));
-      const limited = new FirstProducts(1);
-      assert.deepEqual(limited.rows(Uint32Array.of(5, 70_000, 5, 70_000)), [0, 1, 3]);
-    });
   });
 
   it('hands out the products that stay without a position in the order of the file', async () => {

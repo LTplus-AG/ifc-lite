@@ -23,7 +23,7 @@ import {
 import { toast } from '@/components/ui/toast';
 import { publishClosesModels } from '@/lib/layers/publish-scope';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { lazyDialog } from '@/lib/lazy-chunk';
 import { useCollabShareReview } from '@/lib/collab/share-review';
 import { useTranslation } from '@/i18n';
 import { isCollabEnabled } from '@/lib/collab/config';
@@ -47,7 +47,7 @@ const importShareDialog = () => import('../ShareDialog').then(module => ({ defau
 });
 let shareDialogLoad: ReturnType<typeof importShareDialog> | undefined;
 const loadShareDialog = () => shareDialogLoad ??= importShareDialog();
-const ShareDialog = lazyChunk(loadShareDialog);
+const ShareDialog = lazyDialog(loadShareDialog);
 
 // FILE_ACCEPT offers `.dxf` while `isSupportedModelFile` rejects it: DXF
 // files are 2D reference underlays, not models, and split off to the DXF

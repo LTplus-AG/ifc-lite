@@ -846,6 +846,52 @@ fn try_merge_prisms_basis_boundary_is_inclusive() {
     );
 }
 
+/// Two boxes of one slightly turned wall read their basis off their own facets
+/// (#14569). Merged, both must be written in the basis that is kept: 100 m from
+/// the origin a turn of 1e-5 is a millimetre. The depth axis may differ too, by
+/// the noise of the stored normals, and either stack may be the lower one.
+#[test]
+fn try_merge_prisms_writes_both_stacks_in_the_basis_it_keeps() {
+    let far = |frame: &mut PrismFrame| {
+        for q in frame.profiles[0].iter_mut().chain(&mut frame.slab_interior) {
+            q[0] += 100.0;
+        }
+    };
+    let (s, c) = 1.0e-5f64.sin_cos();
+    for tilt in [0.0, 1.0e-7f64] {
+        // `b` turned about the depth, then tilted about its own v axis.
+        let (ts, tc) = tilt.sin_cos();
+        let (u, v) = ([c * tc, s * tc, -ts], [-s, c, 0.0]);
+        let d = cross(u, v);
+        for (from, to) in [(1.0, 2.0), (-1.0, 0.0)] {
+            let mut a = square_frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, 1.0);
+            far(&mut a);
+            // Its planes meet those of `a` where the two stacks are, 100 m out.
+            let mut b = square_frame(d, u, v, from + 100.0 * ts, to + 100.0 * ts);
+            far(&mut b);
+
+            // Both ways round, the first basis is kept.
+            for (first, second) in [(&a, &b), (&b, &a)] {
+                let merged = try_merge_prisms(first, second, 1.0e-9).expect("the stacks merge");
+                assert_eq!(merged.profiles.len(), 2, "the profiles differ by the turn");
+                assert_eq!((merged.u, merged.v, merged.d), (first.u, first.v, first.d));
+                let (upper, lower) = if from > 0.0 { (&b, &a) } else { (&a, &b) };
+                for (k, stack) in [lower, upper].into_iter().enumerate() {
+                    // The outer end: the planes at the interface are fused.
+                    let outer = |pf: &PrismFrame| if k == 0 { pf.d0() } else { pf.d1() };
+                    for (q, p) in merged.profiles[k].iter().zip(&stack.profiles[0]) {
+                        let kept = merged.lift(q[0], q[1], outer(&merged));
+                        let moved = norm(sub(kept, stack.lift(p[0], p[1], outer(stack))));
+                        // A plane tilted by 1e-7 leaves 0.1 µm over the metre
+                        // of the square. Taken over as it is, it moves 10 µm.
+                        assert!(moved < 2.0e-7, "tilt {tilt}, stack {k} moved by {moved} m");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `PrismFrame::contains` is documented as a "Strict interior test (open
 /// solid)": points exactly on the depth boundaries `d0`/`d1` must be
 /// classified as OUTSIDE, not inside. Every call site in this file only ever

@@ -17,7 +17,7 @@
 //! comes with a stage-order guard in `stage_order_tests.rs` and re-pinned
 //! determinism manifests if any output moves.
 
-use super::VoidContext;
+use super::{flat_contact, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
@@ -62,8 +62,18 @@ impl Execution {
     /// Apply the classified openings before changing the host's coordinate frame.
     pub(crate) fn apply_void_context(&self, mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
+        let settled = std::cell::OnceCell::new();
+        let mut ctx = ctx;
         let result = 'cut: {
             for stage in HOST_STAGES {
+                // The stages before the prism read the authored boxes.
+                if let HostStage::Prism = stage {
+                    let authored = ctx;
+                    ctx = settled
+                        .get_or_init(|| flat_contact::as_bounds(&mesh, authored))
+                        .as_ref()
+                        .unwrap_or(authored);
+                }
                 match stage.try_cut(self, &mesh, ctx, element_id) {
                     Some(Cut::OneBody { mesh: active, sibling }) => {
                         mesh = active;

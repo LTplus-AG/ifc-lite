@@ -50,7 +50,9 @@ pub(crate) mod coaxial_union;
 // Native only: the wasm viewer's batch path never enables it (#11865).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cut_cache;
+pub(crate) mod closed_cut;
 mod cutter;
+mod flat_contact;
 mod flush;
 pub(crate) mod geom;
 mod malformed_opening_repair;

@@ -66,9 +66,8 @@ fn root(part: &mut [usize], mut k: usize) -> usize {
 /// the order of the triangles and of their corners must not decide.
 fn is_wide(mesh: &Mesh, slivers: &[[u32; 3]], members: &[(usize, usize)], h_eps: f64) -> bool {
     let points = || members.iter().flat_map(|&(_, k)| slivers[k]).map(|i| pos_of(mesh, i));
-    let by_position = |a: &[f64; 3], b: &[f64; 3]| {
-        a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2]))
-    };
+    // By x, then y, then z. Not `total_cmp`: it tells -0 from 0, the same place.
+    let by_position = |a: &[f64; 3], b: &[f64; 3]| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal);
     let farthest = |from: [f64; 3]| {
         points().max_by(|a, b| v3::dist(from, *a).total_cmp(&v3::dist(from, *b)).then_with(|| by_position(a, b)))
     };

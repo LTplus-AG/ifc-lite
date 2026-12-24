@@ -131,8 +131,14 @@ fn issue_14344_the_order_of_the_triangles_decides_nothing() {
     let [a, b, m, n, e, f] =
         [[0.0, 0.0, 0.0], [0.0, 0.015, 0.0], [1.0, 0.015, 0.0], [1.0, 0.030, 0.0], [100.0, 0.0, 0.0], [100.0, 0.015, 0.0]].map(mm);
     let strip = vec![[a, m, b], [b, m, n], [m, e, n], [n, e, f]];
-    // From S both far corners are equally far.
-    let s = mm([0.0, 0.0075, 0.0]);
+    // -0 is the same place as 0.
+    let minus = |p: [f32; 3]| if p == b { [-0.0, p[1], p[2]] } else { p };
+    let signed: Vec<Triangle> = strip.iter().map(|triangle| triangle.map(minus)).collect();
+    assert_eq!(left_of(&signed), left_of(&strip), "a corner at -0");
+    // S has the smallest x, and from S both far corners are equally far.
+    let s = mm([-0.0000005, 0.0075, 0.0]);
+    let [to_e, to_f] = [e, f].map(|p| (0..3).map(|k| (f64::from(p[k]) - f64::from(s[k])).powi(2)).sum::<f64>());
+    assert!(s[0] < 0.0 && to_e == to_f, "premise: E and F are equally far from S");
     let tied = vec![[s, a, m], [s, m, b], [b, m, n], [m, e, n], [f, n, e]];
     // A closed wire of 100 mm: two flat ends, a tube between them.
     let [wa, wb, we, wf] = [[0.0, 0.0, 0.0], [0.0, 14.0, 0.0], [100000.0, 0.0, 0.0], [100000.0, 14.0, 0.0]].map(um);

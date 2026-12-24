@@ -186,7 +186,7 @@ export class ModelTranslations {
         const group = groups.get(index) ?? []; group.push(source); groups.set(index, group);
       }
       const bounds = new Map<number, BoundingBox>();
-      for (const [index, group] of groups) { const box = worldAabbFromPieces(group); if (box) bounds.set(index, box); }
+      for (const [index, group] of groups) { const box = worldAabbFromPieces(group, id); if (box) bounds.set(index, box); }
       this.releasedEntities.set(id, bounds);
     }
   }

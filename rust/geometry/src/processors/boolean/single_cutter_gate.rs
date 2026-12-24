@@ -15,15 +15,15 @@ use crate::Mesh;
 /// Outcome of the bounded-prism subtract for a single `IfcPolygonalBoundedHalfSpace`
 /// cutter, as decided by [`BooleanClippingProcessor::resolve_single_cutter_subtract`].
 pub(crate) enum SingleCutterSubtract {
-    /// The subtract succeeded and passed every check: use it (still subject
-    /// to the caller's `guard_against_full_host_removal`).
+    /// The subtract succeeded and passed every check: use it.
     Clipped(Mesh),
     /// An accept-gate rejection inside a multi-cutter SEQUENTIAL chain: keep
     /// this one step's host un-cut rather than risk the unbounded fallback.
     KeepUncut,
     /// No usable bounded result: fall through to the caller's unbounded
-    /// `clip_mesh_with_half_space`.
-    FallThrough,
+    /// `clip_mesh_with_half_space`. `emptied`: the bounded cut did run and
+    /// left nothing of the host, so the caller may accept an empty result.
+    FallThrough { emptied: bool },
 }
 
 impl BooleanClippingProcessor {
@@ -80,18 +80,19 @@ impl BooleanClippingProcessor {
     ) -> SingleCutterSubtract {
         let clipper = ClippingProcessor::with_unit_scale(length_unit_scale);
         let mark = clipper.failure_count();
-        let checked = Self::subtract_checked(&clipper, mesh, bound_mesh);
+        let checked = Self::subtract_or_empty(&clipper, mesh, bound_mesh);
         // Distinguish an accept-gate rejection from the pre-existing
         // empty/kernel-error/degenerate triggers BEFORE draining them, so
         // only the #3923 gate check takes the `solo_step` carve-out.
         let gate_rejected = checked.is_none() && clipper.has_accept_gate_rejection_since(mark);
         self.absorb_failures(clipper.take_failures());
-        if let Some(clipped) = checked {
+        let emptied = checked.as_ref().is_some_and(Mesh::is_empty);
+        if let Some(clipped) = checked.filter(|m| !m.is_empty()) {
             return SingleCutterSubtract::Clipped(clipped);
         }
         if gate_rejected && !solo_step {
             return SingleCutterSubtract::KeepUncut;
         }
-        SingleCutterSubtract::FallThrough
+        SingleCutterSubtract::FallThrough { emptied }
     }
 }

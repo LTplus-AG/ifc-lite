@@ -36,6 +36,8 @@ describe('source relationship lookup #8452', () => {
   it('honours positional and named endpoint edits, retypes and deletion', async () => {
     const { store, view, editor, column } = await session();
     const other = editor.addEntity('IfcBuildingStorey', ['guid', null, 'Other', null, null, null, null, null, null, 3]).expressId;
+    // Building #36 of the file; a storey nothing attaches to the project does not count (#14643).
+    editor.addEntity('IfcRelAggregates', ['guid', null, null, null, '#36', [`#${other}`]]);
     const material = editor.addEntity('IfcMaterial', ['Concrete']).expressId;
     const rel = editor.addEntity('IfcRelAssociatesMaterial', ['guid', null, null, null, ['#1222'], `#${material}`]).expressId;
     editor.setPositionalAttribute(rel, 4, [`#${column.columnId}`]);

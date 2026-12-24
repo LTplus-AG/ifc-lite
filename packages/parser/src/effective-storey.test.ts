@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser } from './index.js';
+import { IfcParser, SpatialHierarchyBuilder } from './index.js';
 import { effectiveStoreyId, effectiveStoreyResolver } from './effective-storey.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
 import type { EffectiveRelationship } from './effective-relationship-overlay.js';
@@ -64,5 +64,132 @@ describe('effectiveStoreyId', () => {
     expect([3, 4, 5].map(storeyOf)).toEqual([undefined, 3, 3]);
     expect([3, 4, 5].map((id) => effectiveStoreyId(store, id, edited))).toEqual([undefined, 3, 3]);
     expect(reads, 'one read for the resolver, one per effectiveStoreyId call').toBe(4);
+  });
+});
+
+// #14643: a space inside another space had no storey until any edit was pending.
+const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
+const space = (id: number, type = 'IFCSPACE') => type === 'IFCSPACE'
+  ? `#${id}=IFCSPACE(${guid(id)},$,'S${id}',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);`
+  : `#${id}=IFCSPATIALZONE(${guid(id)},$,'Z${id}',$,$,$,$,$,$);`;
+const furniture = (id: number) => `#${id}=IFCFURNISHINGELEMENT(${guid(id)},$,'F${id}',$,$,$,$,$);`;
+const aggregates = (id: number, parent: number, ...children: number[]) =>
+  `#${id}=IFCRELAGGREGATES(${guid(id)},$,$,$,#${parent},(${children.map((child) => `#${child}`).join(',')}));`;
+const nests = (id: number, parent: number, child: number) => `#${id}=IFCRELNESTS(${guid(id)},$,$,$,#${parent},(#${child}));`;
+const storey = (id: number) => `#${id}=IFCBUILDINGSTOREY(${guid(id)},$,'L${id}',$,$,$,$,$,.ELEMENT.,9.);`;
+const contains = (id: number, container: number, element: number) =>
+  `#${id}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(id)},$,$,$,(#${element}),#${container});`;
+
+/** Storey #3 holds space #5, which holds zone #6, which holds space #7. Storey #4 holds space #8. */
+const nestedModel = (...extra: string[]) => `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('m','2026',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+${[
+    `#1=IFCPROJECT(${guid(1)},$,'Project',$,$,$,$,$,$);`,
+    `#2=IFCBUILDING(${guid(2)},$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+    `#3=IFCBUILDINGSTOREY(${guid(3)},$,'L0',$,$,$,$,$,.ELEMENT.,0.);`,
+    `#4=IFCBUILDINGSTOREY(${guid(4)},$,'L1',$,$,$,$,$,.ELEMENT.,3.);`,
+    space(5), space(6, 'IFCSPATIALZONE'), space(7), space(8),
+    aggregates(10, 1, 2), aggregates(11, 2, 3, 4), aggregates(12, 3, 5), aggregates(13, 5, 6), aggregates(14, 6, 7), aggregates(15, 4, 8),
+    ...extra,
+  ].join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+
+const parse = (source: string) => new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer as ArrayBuffer);
+/** `store` with these relationships queued, and nothing deleted. */
+const queued = (
+  store: Awaited<ReturnType<typeof parse>>, ...relationships: EffectiveRelationship[]
+): EffectiveSpatialContext => ({
+  relationships: { relationships, supersededSourceIds: new Set() },
+  isDeleted: () => false,
+  typeName: (id) => store.entities.getTypeName(id),
+});
+
+/** The storey of each id on every path: parsed, rebuilt from cache tables, and with an unrelated edit pending. */
+async function storeysOnEveryPath(source: string, ids: number[]) {
+  const store = await parse(source);
+  const cached = new SpatialHierarchyBuilder().buildFromCache(store.entities, store.relationships);
+  const storeyOf = effectiveStoreyResolver(store, queued(store));
+  return {
+    parsed: ids.map((id) => effectiveStoreyId(store, id)),
+    cached: ids.map((id) => cached?.elementToStorey.get(id)),
+    edited: ids.map(storeyOf),
+  };
+}
+
+describe('storey of a space nested in other spaces (#14643)', () => {
+  it('is the storey above them, at any depth and through an IfcSpatialZone', async () => {
+    const storeys = [3, 3, 3, 4];
+    expect(await storeysOnEveryPath(nestedModel(), [5, 6, 7, 8]))
+      .toEqual({ parsed: storeys, cached: storeys, edited: storeys });
+  });
+
+  it.each([
+    ['a space in rooms on two storeys follows the first parent declared', [20], [4],
+      [space(20), aggregates(30, 8, 20), aggregates(31, 5, 20)]],
+    ['also when the second parent is a storey', [20], [3],
+      [space(20), aggregates(30, 6, 20), aggregates(31, 4, 20)]],
+    ['a parent that would close a cycle is passed over', [20, 21], [3, 3],
+      [space(20), space(21), aggregates(30, 21, 20), aggregates(31, 5, 20), aggregates(32, 20, 21)]],
+    ['an element in rooms on two storeys goes to the lowest storey id', [20], [3],
+      [furniture(20), contains(30, 8, 20), contains(31, 7, 20)]],
+    ['direct storey containment wins over a room', [20], [4],
+      [furniture(20), contains(30, 7, 20), contains(31, 4, 20)]],
+    ['a storey outside the project never wins, neither directly nor through its room', [22, 23, 21], [4, 4, undefined],
+      [storey(20), space(21), furniture(22), furniture(23), aggregates(30, 20, 21),
+        contains(31, 21, 22), contains(32, 8, 22), contains(33, 20, 23), contains(34, 8, 23)]],
+    ['a storey id below every other does not win from outside the project', [22], [40],
+      [storey(40), space(41), storey(20), space(21), furniture(22), aggregates(30, 2, 40), aggregates(31, 40, 41),
+        aggregates(32, 20, 21), contains(33, 41, 22), contains(34, 21, 22)]],
+    ['a nesting parent that would close a cycle is passed over', [20, 21], [3, 3],
+      [space(20), space(21), nests(30, 21, 20), aggregates(31, 5, 20), nests(32, 20, 21)]],
+  ] as Array<[string, number[], Array<number | undefined>, string[]]>)('malformed file: %s', async (_name, ids, storeys, records) => {
+    expect(await storeysOnEveryPath(nestedModel(...records), ids))
+      .toEqual({ parsed: storeys, cached: storeys, edited: storeys });
+  });
+
+  it('follows an unsaved IfcRelNests as it does the saved one', async () => {
+    const room = [space(20), furniture(21), contains(31, 20, 21)];
+    const store = await parse(nestedModel(...room));
+    const edited = queued(store, { relationshipId: 99, relationshipType: 'IfcRelNests', relating: [7], related: [20] });
+    expect([20, 21].map(effectiveStoreyResolver(store, edited))).toEqual([3, 3]);
+    expect(await storeysOnEveryPath(nestedModel(...room, nests(99, 7, 20)), [20, 21]))
+      .toEqual({ parsed: [3, 3], cached: [3, 3], edited: [3, 3] });
+  });
+
+  it('passes over an unsaved nesting that would close a cycle', async () => {
+    const store = await parse(nestedModel(space(20), space(21), aggregates(30, 21, 20), aggregates(31, 5, 20)));
+    const edited = queued(store, { relationshipId: 99, relationshipType: 'IFCRELNESTS', relating: [20], related: [21] });
+    expect([20, 21].map(effectiveStoreyResolver(store, edited))).toEqual([3, 3]);
+  });
+
+  it('counts a storey as soon as an unsaved relationship attaches it to the project', async () => {
+    const store = await parse(nestedModel(storey(20), furniture(21), contains(30, 20, 21)));
+    const attach: EffectiveRelationship = { relationshipId: 99, relationshipType: 'IfcRelAggregates', relating: [2], related: [20] };
+    expect(effectiveStoreyId(store, 21, queued(store))).toBeUndefined();
+    expect(effectiveStoreyId(store, 21, queued(store, attach))).toBe(20);
+  });
+
+  // Each space of the chain also has a second, unrelated parent, so every step has to rule out a cycle.
+  it('reads a long chain of doubly held spaces in linear work', async () => {
+    const readsFor = async (length: number) => {
+      const records: string[] = [];
+      for (let i = 0; i < length; i++) {
+        const id = 1000 + i;
+        records.push(space(id), aggregates(10_000 + i, i === 0 ? 7 : id - 1, id), aggregates(20_000 + i, 8, id));
+      }
+      const store = await parse(nestedModel(...records));
+      const inverse = store.relationships.inverse;
+      const getEdges = inverse.getEdges.bind(inverse);
+      let reads = 0;
+      const counted = { ...store, relationships: { ...store.relationships, inverse: {
+        ...inverse, getEdges: (...args: Parameters<typeof getEdges>) => { reads++; return getEdges(...args); },
+      } } };
+      expect(effectiveStoreyId(counted, 1000 + length - 1, queued(store))).toBe(3);
+      return reads;
+    };
+    const [short, long] = [await readsFor(100), await readsFor(400)];
+    expect(short).toBeGreaterThan(100);
+    expect(long / short, `${short} reads for 100 spaces, ${long} for 400`).toBeLessThan(5);
   });
 });

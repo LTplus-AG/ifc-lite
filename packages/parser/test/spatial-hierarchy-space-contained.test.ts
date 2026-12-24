@@ -49,6 +49,8 @@ describe('elementToStorey for elements a storey reaches only through an IfcSpace
         [4, 6, RelationshipType.Aggregates], [6, 9, RelationshipType.Aggregates], [9, 7, RelationshipType.ContainsElements]],
     );
     expect(hierarchy.elementToStorey.get(7)).toBe(4);
+    expect(hierarchy.elementToStorey.get(9), 'the nested space itself (#14643)').toBe(4);
+    expect(hierarchy.byStorey.get(4), 'still not a direct member').toEqual([]);
   });
 
   it('lets direct storey containment win over a space on another storey', () => {

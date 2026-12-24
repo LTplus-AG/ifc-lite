@@ -26,7 +26,6 @@ import { effectiveStoreyId } from '@/lib/effective-storey.js';
 import { deriveSplitGlobalId, globalIdTakenIn } from '@/lib/split-guid.js';
 import { readAttributes } from '@/lib/placement-core.js';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
-import { resolve as translate } from '@/i18n/registry';
 
 import { splitElementInStore, type ElementSplitCut } from '../../../../../packages/create/src/in-store/element-split.js';
 

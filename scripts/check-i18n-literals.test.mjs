@@ -402,14 +402,14 @@ test('a new fixed toast text outside components fails the check and names its li
 test('every shape a refusal reports its reason in is found, unless it carries a catalogue key (#14777)', () => {
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);
-  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max ${'${MAX}'})\` };`, true), ['Too many rules (max']);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max \${MAX})\` };`, true), ['Too many rules (max']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: { labelKey: 'a.b' } };`, true), []);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: undefined };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`), []);
 });
 
 test('a thrown sentence is found only in code whose errors are shown', () => {
-  const thrown = `throw new Error(\`Wall ${'${id}'} is gone\`);`;
+  const thrown = `throw new Error(\`Wall \${id} is gone\`);`;
   assert.deepEqual(notices(thrown, 'thrown'), ['is gone']);
   assert.deepEqual(notices(thrown, true), []);
   assert.deepEqual(notices(`throw new Error('stale');`, 'thrown'), [], 'a code is not text');

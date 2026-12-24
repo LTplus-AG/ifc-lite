@@ -115,7 +115,7 @@ export function RawStepRow({
     setPositionalAttribute(modelId, entityId, index, parsed.value);
     setEditing(false);
     setError(null);
-  }, [draft, display, name, modelId, entityId, index, setPositionalAttribute, t]);
+  }, [draft, display, name, modelId, entityId, index, setPositionalAttribute]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {

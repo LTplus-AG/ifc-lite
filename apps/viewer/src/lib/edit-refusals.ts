@@ -6,7 +6,7 @@
 
 import { registerEnglish } from '@/i18n/registry';
 import { editRefusalsEn } from '@/i18n/catalogues/edit-refusals.en';
-import { refusal, RefusalError, type FailedEdit, type Refusal, type RefusalMessage } from './refusal';
+import { refusal, RefusalError, type Refusal, type RefusalMessage } from './refusal';
 
 registerEnglish(editRefusalsEn);
 

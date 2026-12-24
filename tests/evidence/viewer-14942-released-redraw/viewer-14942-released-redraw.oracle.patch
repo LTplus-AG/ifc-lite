@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/geometry-backing/released-redraw.ts b/apps/viewer/src/lib/geometry-backing/released-redraw.ts
+--- a/apps/viewer/src/lib/geometry-backing/released-redraw.ts
++++ b/apps/viewer/src/lib/geometry-backing/released-redraw.ts
+@@ -22,6 +22,7 @@ const REST_MS = 200;
+ let waiting: ReturnType<typeof setTimeout> | undefined;
+ function request(): void {
+   clearTimeout(waiting);
++  requests += 1;
+   for (const listener of listeners) listener();
+   notifyReleasedGeometryMetadataChanged(); // panels show their boxes at the new height
+ }

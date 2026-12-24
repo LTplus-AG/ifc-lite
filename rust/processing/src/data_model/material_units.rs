@@ -34,9 +34,19 @@ impl MaterialUnitContext {
             let scale = if project_id == project_ids[0] {
                 default_scale
             } else {
-                ProjectUnits::resolve(decoder, project_id)
-                    .resolved_for_unit_type("LENGTHUNIT")
-                    .map_or(default_scale, |unit| unit.si_scale)
+                let units = ProjectUnits::resolve(decoder, project_id);
+                if let Some(record_id) = units.scales().length_unit_refused {
+                    tracing::warn!(
+                        project_id,
+                        length_unit_refused = record_id,
+                        "Project length unit cannot be read (Entity #{record_id}); lengths such as layer thicknesses are omitted"
+                    );
+                    f64::NAN
+                } else {
+                    units
+                        .resolved_for_unit_type("LENGTHUNIT")
+                        .map_or(default_scale, |unit| unit.si_scale)
+                }
             };
             context.project_scales.insert(project_id, scale);
         }

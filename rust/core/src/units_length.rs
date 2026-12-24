@@ -48,3 +48,23 @@ pub fn resolve_length_unit(decoder: &mut EntityDecoder, project_id: u32) -> Resu
     }
 }
 
+/// Like [`resolve_length_unit`], turning an unreadable `IfcProject`,
+/// `IfcUnitAssignment`, or assigned unit record into a refused [`LengthUnit`]
+/// naming that record rather than silently defaulting to metres (#15025).
+pub(crate) fn resolve_length_unit_or_refuse(
+    decoder: &mut EntityDecoder,
+    project_id: u32,
+) -> LengthUnit {
+    match super::extract_length_unit_scale_with_id(decoder, project_id) {
+        Ok(scale) => LengthUnit { scale, unusable_factor: None },
+        Err((_, Error::UnusableUnitFactor { factor, overflowed })) => LengthUnit {
+            scale: if overflowed { f64::INFINITY } else { 1.0 },
+            unusable_factor: Some(factor),
+        },
+        Err((record_id, _)) => LengthUnit {
+            scale: 1.0,
+            unusable_factor: Some(record_id),
+        },
+    }
+}
+

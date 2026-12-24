@@ -15,6 +15,7 @@ use crate::slot;
 #[path = "units_length.rs"]
 mod length;
 pub use length::{resolve_length_unit, LengthUnit};
+pub(crate) use length::resolve_length_unit_or_refuse;
 
 /// The unit-label tables live in [`crate::unit_labels`], shared with the
 /// georeferencing MapUnit reader; re-exported here so the `units::` paths
@@ -34,8 +35,11 @@ pub use crate::unit_labels::{
 ///   each resolver's default applies.
 /// - `Err`: the project or its assignment does not decode, which on a partial
 ///   index means "not indexed yet".
-fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<Vec<u32>>> {
-    let project = decoder.decode_by_id(project_id)?;
+fn assigned_units_with_id(
+    decoder: &mut EntityDecoder,
+    project_id: u32,
+) -> std::result::Result<Option<Vec<u32>>, (u32, Error)> {
+    let project = decoder.decode_by_id(project_id).map_err(|e| (project_id, e))?;
     if project.ifc_type.as_str() != "IFCPROJECT" {
         return Ok(None); // Not a project.
     }
@@ -43,7 +47,7 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
     let Some(units_ref) = project.ref_at(slot::IfcProject::UNITS_IN_CONTEXT) else {
         return Ok(None);
     };
-    let assignment = decoder.decode_by_id(units_ref)?;
+    let assignment = decoder.decode_by_id(units_ref).map_err(|e| (units_ref, e))?;
     if assignment.ifc_type.as_str() != "IFCUNITASSIGNMENT" {
         return Ok(None);
     }
@@ -52,6 +56,10 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
         .attr(slot::IfcUnitAssignment::UNITS)
         .and_then(|attr| attr.as_list())
         .map(|list| list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
+}
+
+fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<Vec<u32>>> {
+    assigned_units_with_id(decoder, project_id).map_err(|(_, e)| e)
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
@@ -89,13 +97,27 @@ fn si_prefix_scale(unit: &DecodedEntity) -> f64 {
 /// This is the precedence geometry meshes with; display ([`ProjectUnits`])
 /// reads the factor first (see its docs).
 pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -> Result<f64> {
-    let Some(units) = assigned_units(decoder, project_id)? else {
+    extract_length_unit_scale_with_id(decoder, project_id).map_err(|(_, e)| e)
+}
+
+/// [`extract_length_unit_scale`], pairing any read error with the express id
+/// of the record that failed to decode (#15025).
+pub(crate) fn extract_length_unit_scale_with_id(
+    decoder: &mut EntityDecoder,
+    project_id: u32,
+) -> std::result::Result<f64, (u32, Error)> {
+    let Some(units) = assigned_units_with_id(decoder, project_id)? else {
         return Ok(1.0); // No units defined, default to meters
     };
+    let mut unreadable_unit: Option<(u32, Error)> = None;
     // Search for length unit (IFCSIUNIT or IFCCONVERSIONBASEDUNIT)
     for unit_ref in units {
-        let Ok(unit) = decoder.decode_by_id(unit_ref) else {
-            continue; // Failed to decode, skip
+        let unit = match decoder.decode_by_id(unit_ref) {
+            Ok(unit) => unit,
+            Err(error) => {
+                unreadable_unit.get_or_insert((unit_ref, error));
+                continue;
+            }
         };
         match unit.ifc_type.as_str() {
             // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
@@ -114,10 +136,15 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
                 let Some(conversion_factor_ref) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR) else {
                     continue;
                 };
-                return conversion_factor_length_scale(decoder, conversion_factor_ref);
+                return conversion_factor_length_scale(decoder, conversion_factor_ref)
+                    .map_err(|e| (conversion_factor_ref, e));
             }
             _ => {}
         }
+    }
+
+    if let Some(unreadable) = unreadable_unit {
+        return Err(unreadable);
     }
 
     // No length unit found, default to meters

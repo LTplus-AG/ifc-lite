@@ -268,12 +268,26 @@ fn extract_associations(
     refusals: &RefusedRecords,
 ) -> Associations {
     // Extract length unit scale (e.g., 0.001 for millimeters) from the model's
-    // project, found by the one locator. Data path: main's value, never a
-    // refusal (#7678); the decoder is lossless.
+    // project, found by the one locator. An unreadable project or unit chain
+    // leaves the unit unknown (NaN) and warns, rather than silently reading a
+    // millimetre model as metres (#15025).
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
     refusals.watch(&mut unit_decoder);
     let project_ids = ifc_lite_core::find_project_ids(content);
-    let length_unit_scale = unit_decoder.length_unit_scale();
+    let unit_scales = match unit_decoder.project_id() {
+        Some(pid) => ifc_lite_core::UnitScales::resolve_complete(&mut unit_decoder, pid),
+        None => ifc_lite_core::UnitScales::default(),
+    };
+    let length_unit_scale = match unit_scales.length_unit_refused {
+        Some(record_id) => {
+            tracing::warn!(
+                length_unit_refused = record_id,
+                "Project length unit cannot be read (Entity #{record_id}); lengths such as storey elevations and layer thicknesses are omitted"
+            );
+            f64::NAN
+        }
+        None => unit_scales.length_unit_scale,
+    };
     tracing::debug!(
         length_unit_scale = length_unit_scale,
         "Extracted length unit scale"

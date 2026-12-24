@@ -150,3 +150,57 @@ fn the_restore_rotates_points_and_directions_and_leaves_captured_transforms() {
     assert_eq!(restored.local_to_world, unrotated.local_to_world);
     assert_eq!(restored.local_bounds, unrotated.local_bounds);
 }
+
+#[test]
+fn unreadable_project_or_assignment_refuses_cache_geometry_and_unit_scale_15025() {
+    let pad = ",$".repeat(260);
+    let make = |project: &str, assignment: &str, unit: &str, dim: &str| {
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+             {project}\n{assignment}\n{unit}\n\
+             #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);\n\
+             #11=IFCAXIS2PLACEMENT3D(#12,$,$);\n\
+             #12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+             #50=IFCWALL('0WaLl00000000000000050',$,'W',$,$,$,#54,$,$);\n\
+             #54=IFCPRODUCTDEFINITIONSHAPE($,$,(#55));\n\
+             #55=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#56));\n\
+             #56=IFCEXTRUDEDAREASOLID(#57,#11,#59,{dim});\n\
+             #57=IFCRECTANGLEPROFILEDEF(.AREA.,$,#58,{dim},{dim});\n\
+             #58=IFCAXIS2PLACEMENT2D(#60,$);\n\
+             #59=IFCDIRECTION((0.,0.,1.));\n\
+             #60=IFCCARTESIANPOINT((0.,0.));\n\
+             ENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+    let ok_p = "#1=IFCPROJECT('0PrOjEcT0000000000001',$,'P',$,$,$,$,(#10),#2);";
+    let ok_a = "#2=IFCUNITASSIGNMENT((#3));";
+    let ok_u = "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);";
+
+    // Anti-vacuity: intact mm file meshes at 0.001 scale.
+    let (ok_meshes, ok_pass) = run(make(ok_p, ok_a, ok_u, "1000.").as_bytes());
+    assert_eq!(ok_meshes.len(), 1);
+    assert_eq!(ok_pass.coordinate_info.length_unit_scale, Some(0.001));
+
+    // No length unit declared: still meshes at metre scale.
+    let (m_meshes, m_pass) = run(
+        make("#1=IFCPROJECT('0PrOjEcT0000000000001',$,'P',$,$,$,$,(#10),$);", "", "", "1.").as_bytes(),
+    );
+    assert_eq!(m_meshes.len(), 1);
+    assert_eq!(m_pass.coordinate_info.length_unit_scale, Some(1.0));
+
+    // Unreadable project or assignment: cache must store no meshes and no invented 1.0 scale.
+    for (label, ifc) in [
+        (
+            "project too wide",
+            make(&format!("#1=IFCPROJECT('0PrOjEcT0000000000001',$,'P',$,$,$,$,(#10),#2{pad});"), ok_a, ok_u, "1000."),
+        ),
+        (
+            "unit assignment syntax error",
+            make(ok_p, "#2=IFCUNITASSIGNMENT(!);", ok_u, "1000."),
+        ),
+    ] {
+        let (meshes, pass) = run(ifc.as_bytes());
+        assert!(meshes.is_empty(), "{label}: cache must not write 1000x oversized geometry");
+        assert_eq!(pass.coordinate_info.length_unit_scale, None, "{label}: cache must not write 1.0 scale");
+    }
+}

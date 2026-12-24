@@ -138,15 +138,25 @@ fn stream_rows(
     // units, unlike the geometry exporters' output — and returning it means
     // they cannot forget to ask.
     let units = resolve_unit_scales(content, facts.project_id, &mut decoder);
+    if let Some(record_id) = units.length_unit_refused {
+        tracing::warn!(
+            length_unit_refused = record_id,
+            "Project length unit cannot be read (Entity #{record_id}); scaled placements are omitted"
+        );
+    }
 
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     // Built with the file's scale, NOT `GeometryRouter::new()`: `new` defaults
     // `unit_scale` to 1.0 and `scale_transform` only scales when it was given
     // the real one, so the difference is silently-millimetre translations.
     // Constructed only when asked — it registers its processor table.
-    let router = opts
-        .placements
-        .then(|| GeometryRouter::with_scale(units.length_unit_scale));
+    let router = opts.placements.then(|| {
+        let mut router = GeometryRouter::with_scale(units.geometry_length_scale());
+        if units.length_unit_refused.is_some() {
+            router.refuse_length_unit();
+        }
+        router
+    });
 
     // Pass 2 — emit a row per IfcProduct occurrence, resolving its property/quantity sets.
     let mut scanner = EntityScanner::new(content);

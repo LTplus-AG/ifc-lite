@@ -258,6 +258,7 @@ fn resolve_members(
                         fraction: (*fraction).and_then(|f| member.get_float(f)).filter(|v| (0.0..=1.0).contains(v)),
                         thickness: (*layer)
                             .and_then(|(t, _)| member.get_float(t))
+                            .filter(|_| unit_scale.is_finite() && unit_scale > 0.0)
                             .map(|t| t * unit_scale),
                         is_ventilated: (*layer).and_then(|(_, v)| member.get_bool(v)),
                         category: member.get_string(*category).map(str::to_string),

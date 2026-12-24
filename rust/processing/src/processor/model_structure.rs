@@ -49,11 +49,9 @@ pub struct BuildingStorey {
     /// `Name`, trimmed; `None` when absent or blank.
     pub name: Option<String>,
     /// `Elevation` in metres, as authored. `None` when the file leaves it
-    /// unset. Under a refused length unit
-    /// ([`ModelMetadata::length_unit_refused`](crate::ModelMetadata::length_unit_refused))
-    /// it carries the data path's value, as the data model and the material
-    /// thicknesses do; [`extract_elevation_if_storey`](crate::data_model::extract_elevation_if_storey)
-    /// is the data model's reading, which then falls back to the placement.
+    /// unset or when the length unit is refused
+    /// ([`ModelMetadata::length_unit_refused`](crate::ModelMetadata::length_unit_refused)),
+    /// matching [`extract_elevation_if_storey`](crate::data_model::extract_elevation_if_storey).
     pub elevation: Option<f64>,
     /// Z of the storey's resolved `ObjectPlacement` origin, in metres, in
     /// the frame of [`ProcessingResult::site_transform`](super::ProcessingResult::site_transform):
@@ -87,6 +85,7 @@ pub(super) fn collect(
     });
     storey_spans.sort_unstable(); // file order; ids need not follow it
     let mut data = index.decoder(content);
+    let length_scale = if units.length_unit_refused.is_some() { f64::NAN } else { units.length_unit_scale };
     let storeys = storey_spans
         .into_iter()
         .filter_map(|(start, end)| {
@@ -99,11 +98,11 @@ pub(super) fn collect(
                 .get_ref(Slots::OBJECT_PLACEMENT.index())
                 .and_then(|_| router.resolve_scaled_placement(&entity, decoder).ok())
                 .map(|matrix| matrix[14]);
-            Some(storey(&entity, units.length_unit_scale, placement_z))
+            Some(storey(&entity, length_scale, placement_z))
         })
         .collect();
     let (materials, materials_refused) =
-        match extract_materials_from_spans(material_spans, content.len(), &mut data, units.length_unit_scale) {
+        match extract_materials_from_spans(material_spans, content.len(), &mut data, length_scale) {
             Ok(rows) => (rows, None),
             Err(reason) => (Vec::new(), Some(reason)),
         };
@@ -116,7 +115,10 @@ fn storey(entity: &DecodedEntity, length_unit_scale: f64, placement_z: Option<f6
         express_id: entity.id,
         global_id: text(Slots::GLOBAL_ID.index()),
         name: text(Slots::NAME.index()),
-        elevation: entity.get_float(Slots::ELEVATION.index()).map(|raw| raw * length_unit_scale),
+        elevation: entity
+            .get_float(Slots::ELEVATION.index())
+            .filter(|_| length_unit_scale.is_finite() && length_unit_scale > 0.0)
+            .map(|raw| raw * length_unit_scale),
         placement_z,
     }
 }

@@ -50,6 +50,9 @@ pub fn extract_elevation_if_storey(
     if !type_name.eq_ignore_ascii_case("IFCBUILDINGSTOREY") {
         return None;
     }
+    if !(length_unit_scale.is_finite() && length_unit_scale > 0.0) {
+        return None;
+    }
 
     let entity = decoder.decode_by_id(entity_id).ok()?;
 

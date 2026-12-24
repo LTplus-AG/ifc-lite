@@ -38,6 +38,7 @@ function elementsAt(store: IfcDataStore, placementId: number): number {
     const extractor = new EntityExtractor(store.source);
     // @raw-entity-enumeration-ok which records the file itself shares; an edit gives an element its own
     for (const id of store.entities.expressId) {
+      // @raw-entity-enumeration-ok the same count, of the records in the file
       const ref = store.entityIndex.byId.get(id), at = ref ? asExpressIdRef(extractor.extractEntity(ref)?.attributes?.[5]) : null;
       if (at !== null) counts.set(at, (counts.get(at) ?? 0) + 1);
     }
@@ -123,11 +124,14 @@ export function placementIntoFile(
 export function placementIntoSource(
   { dataStore: store, movesAlongModel }: Pick<RoomSymbolicSource, 'dataStore' | 'movesAlongModel'>, view: MutablePropertyView, editor: StoreEditor,
   entityId: number, placement: LocalPlacement, start: LocalPlacement | undefined,
+  /** The room says which point its turns go about. */ hasPoint: boolean,
 ): boolean {
   const change = placementChange(start ?? null, placement);
   // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
   const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
   if (!change || !clear) return clear;
+  // Shown turned about its middle then, by everyone. Without a shape in the room nothing is shown.
+  if (change.yaw !== 0 && start && !hasPoint) return false;
   // Shared by an older version, its owner's moves are along the element's own axes and those of the others along the model's.
   if (change.move.some((value) => value !== 0) && !movesAlongModel && ownAxes(store, view, entityId).some((axis, i) => Math.hypot(...axis.map((value, j) => value - UPRIGHT[i][j])) > 1e-9)) return false;
   return writePlacement(store, view, editor, entityId, change.move, change.yaw) !== null;

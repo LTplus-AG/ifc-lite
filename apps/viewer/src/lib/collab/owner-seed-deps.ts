@@ -33,6 +33,7 @@ export interface OwnerSeedWiring {
   /** The viewer's IFCX importer, already lazy-loaded by the slice (code-split). */
   parseIfcx: (buffer: ArrayBuffer) => Promise<ViewerModelPayload>;
   isCurrent: () => boolean;
+  placementPoints: OwnerSeedDeps['placementPoints'];
   onPhase: OwnerSeedDeps['onPhase'];
   onProgress: OwnerSeedDeps['onProgress'];
 }
@@ -53,13 +54,15 @@ export function buildOwnerSeedDeps(wiring: OwnerSeedWiring): OwnerSeedDeps {
     // the seeded `usd::xformop` for IFCX models. A STEP mesh has the element in
     // its place already (`inPlace`), so it starts at zero, even when a move by
     // someone else came in while the room was filled.
-    stampBaseline: (path, inPlace) => {
+    stampBaseline: (path, inPlace, point) => {
       if (path) {
         const current = inPlace ? null : collab.getEntityPlacement(session.doc, path);
         collab.setPlacementBaseline(session.doc, path, current ?? { location: [0, 0, 0] });
+        if (point) collab.setPlacementPoint(session.doc, path, point);
       }
       return path;
     },
+    placementPoints: wiring.placementPoints,
     isCurrent,
     // 'ready' means the relay holds it, not that the browser queued it (#4446).
     confirmRelay: () =>

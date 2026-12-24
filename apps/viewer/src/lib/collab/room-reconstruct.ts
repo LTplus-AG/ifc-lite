@@ -28,7 +28,7 @@ import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeom
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
 import { clearAppliedPlacements, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
-import { roomModelIdFor, roomModelNameFor } from './model-slot-ref';
+import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
 import type { ParsedRoomStepSource } from './room-step-source';
@@ -135,8 +135,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     return json && { ...json, attributes: collab.withOlderAttributeEdits(json.attributes) };
   };
 
+  const pathsOf = (slot: ModelSlot): Set<string> => {
+    const paths = new Set<string>();
+    for (const [path] of sweepApi.iterEntities(session.doc)) if (pathInRoomSlot(slot, path)) paths.add(path);
+    return paths;
+  };
+
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
+    const shown = pathsOf(slot);
     const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
     const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
     const payload = await deps.parseIfcx(buffer, ids.known);
@@ -151,9 +158,13 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
           slot,
           blobStore,
           sources: symbolicSources,
-          placementForPath: path => sweepApi.getEntityPlacement(session.doc, path) ?? undefined,
-          baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path) ?? undefined,
-          structuredForPath,
+          reads: {
+            placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
+            baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
+            pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
+            structuredForPath,
+            sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+          },
           live,
         });
         if (!live()) return null;

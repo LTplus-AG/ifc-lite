@@ -17,6 +17,7 @@ import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
+import type { Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
@@ -182,15 +183,17 @@ export function runMirrorEntityGeometry(params: {
   modelId: string;
   entityId: number;
   meshes: readonly MeshData[];
+  /** Where its own placement stands, as `meshes` have it. */
+  point: Vec3 | null;
 }): void {
   const {
     session, store, attempt, geom, getRuntime, setGeometryNotice,
-    models, modelId, entityId, meshes,
+    models, modelId, entityId, meshes, point,
   } = params;
   const path = pathForEntity(store, entityId);
   if (!path) return;
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  let shape = meshes;
+  let shape = meshes, start: Vec3 | null = null;
   if (!hasOwnFile(store)) {
     // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
     attempt.placementAppliedLoc.delete(globalId);
@@ -198,7 +201,8 @@ export function runMirrorEntityGeometry(params: {
   } else {
     // It has the moves the file has. Everyone applies all of them on top of the shape in the room (#14949).
     const { move, yaw } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0], yaw: 0 };
-    shape = withoutPlacement(meshes, move, yaw);
+    shape = withoutPlacement(meshes, move, yaw, point);
+    start = point && [point[0] - move[0], point[1] - move[1], point[2] - move[2]];
     attempt.placementAppliedLoc.set(globalId, move);
     attempt.placementAppliedYaw.set(globalId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
@@ -210,6 +214,7 @@ export function runMirrorEntityGeometry(params: {
       if (!attempt.live || !rt) return;
       const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
         replace: true,
+        onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
       });
       if (!attempt.live) return;
       if (report.seeded === 0) {

@@ -106,6 +106,7 @@ export interface PlacementSweepApi {
   iterEntities(doc: CollabSession['doc']): IterableIterator<[string, unknown]>;
   getEntityPlacement(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   getPlacementBaseline(doc: CollabSession['doc'], path: string): LocalPlacement | null;
+  getPlacementPoint(doc: CollabSession['doc'], path: string): [number, number, number] | null;
 }
 
 /** One entity whose rendered mesh is not where the doc says it should be. */

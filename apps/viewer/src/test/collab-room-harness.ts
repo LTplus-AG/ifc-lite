@@ -31,7 +31,7 @@ import {
   type RoomReconstructDeps,
   type RoomReconstructState,
 } from '../lib/collab/room-reconstruct.js';
-import { runOwnerSeed, type CollabSeedModel } from '../lib/collab/owner-seed.js';
+import { runOwnerSeed, type CollabSeedModel, type OwnerSeedDeps } from '../lib/collab/owner-seed.js';
 import type { CollabGeomApi } from '../lib/collab/geometry-sync.js';
 import type { PlacementSweepApi } from '../lib/collab/placement-sweep.js';
 
@@ -59,6 +59,7 @@ export const sweepApi: PlacementSweepApi = {
   iterEntities: (doc) => collab.iterEntities(doc),
   getEntityPlacement: (doc, path) => collab.getEntityPlacement(doc, path),
   getPlacementBaseline: (doc, path) => collab.getPlacementBaseline(doc, path),
+  getPlacementPoint: (doc, path) => collab.getPlacementPoint(doc, path),
 };
 
 export function fakeSession(doc: RoomDoc): CollabSession {
@@ -75,6 +76,8 @@ export async function ownerShare(
   blobStore: collab.MemoryBlobStore,
   models: CollabSeedModel[],
   roomModels: ReadonlyMap<string, ModelSlotRef>,
+  /** The viewer's own reader, for models that are loaded in its store. */
+  placementPoints?: OwnerSeedDeps['placementPoints'],
 ) {
   const session = fakeSession(doc);
   const phases: string[] = [];
@@ -86,10 +89,12 @@ export async function ownerShare(
     makeBlobStore: async () => blobStore,
     parseIfcx: () => Promise.reject(new Error('STEP seeds never re-parse')),
     roomModels,
-    stampBaseline: (path) => {
+    placementPoints,
+    stampBaseline: (path, _inPlace, point) => {
       if (path) {
         const current = collab.getEntityPlacement(doc, path);
         collab.setPlacementBaseline(doc, path, current ?? { location: [0, 0, 0] });
+        if (point) collab.setPlacementPoint(doc, path, point);
       }
       return path;
     },

@@ -18,6 +18,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
+import type { Vec3 } from '@/lib/collab/placement-point';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
 
@@ -65,12 +66,14 @@ export function runMirrorEntityCreate(params: {
   ifcType: string;
   guid: string | null;
   mesh: MeshData | null;
+  /** Where its own placement stands. */
+  point?: Vec3 | null;
   initialAttributes?: Record<string, unknown>;
   sourceExpressId?: number;
 }): void {
   const {
     session, store, attempt, apis, getRuntime, setGeometryNotice,
-    entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
+    entityId, ifcType, guid, mesh, point, initialAttributes, sourceExpressId,
   } = params;
   // Register the overlay identity before publication; roll it back if create fails.
   const existingPath = pathForEntity(store, entityId);
@@ -92,6 +95,7 @@ export function runMirrorEntityCreate(params: {
   }
   // The mesh blob is baked at the element's world position → identity baseline.
   apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
+  if (point) apis.placement.setPlacementPoint(session.doc, path, point);
   if (mesh && attempt.hasBlobStore()) {
     const geom = apis.geom;
     void (async () => {

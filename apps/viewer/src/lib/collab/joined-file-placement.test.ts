@@ -14,6 +14,7 @@ import { it } from 'node:test';
 import * as collab from '@ifc-lite/collab';
 import { useViewerStore } from '@/store';
 import { exportModelStep } from '@/lib/export/model-step-export';
+import { placementPoints } from '@/lib/collab/placement-point';
 import { prepareShareSeed } from '@/lib/collab/share-scope';
 import { joiner, ownerShare, type RoomDoc } from '@/test/collab-room-harness';
 import { WALL, WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
@@ -27,16 +28,16 @@ const turnedWall: Rewrite = (step) => step.replace('#55=IFCDIRECTION((1.,0.,0.))
 /** The storey's x axis points along the building's y axis. */
 const turnedStorey: Rewrite = (step) => step.replace('#41=IFCLOCALPLACEMENT($,#21);', '#41=IFCLOCALPLACEMENT($,#42);\n#42=IFCAXIS2PLACEMENT3D(#22,#54,#43);\n#43=IFCDIRECTION((0.,1.,0.));');
 
-interface Case { scale?: 1 | 1000; rewrite?: Rewrite; /** Shared by a version that did not say along which axes moves are. */ old?: boolean; before?: () => void }
+interface Case { /** Changes the room when the joined model stands, as others do between two rebuilds. */ late?: (doc: RoomDoc) => void; scale?: 1 | 1000; rewrite?: Rewrite; /** Shared by a version that did not say along which axes moves are. */ old?: boolean; before?: () => void }
 
 /** Share the wall, let `act` change the room, and save the file of someone who joins. */
-async function joinedFile(act: (doc: RoomDoc) => void, { scale = 1, rewrite = (step) => step, old, before }: Case = {}) {
+async function joinedFile(act: (doc: RoomDoc) => void, { scale = 1, rewrite = (step) => step, old, before, late }: Case = {}) {
   await seedRectangleWall(WALL_UNITS.find((each) => each.scale === scale)!.unit, scale, (step) => rewrite(step).replace('ENDSEC;\nEND-ISO', NOTE));
   before?.();
   const { models, mutationViews } = useViewerStore.getState();
   const seed = await prepareShareSeed(models, mutationViews, WALL_MODEL, 'all');
   const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
-  await ownerShare(doc, blobs, seed.models, new Map([[WALL_MODEL, SLOT]]));
+  await ownerShare(doc, blobs, seed.models, new Map([[WALL_MODEL, SLOT]]), old ? undefined : (id) => placementPoints(useViewerStore.getState(), id));
   if (old) {
     const slots = doc.getMap('models'), { movesAlong: _, ...rest } = slots.get('m0') as Record<string, unknown>;
     slots.set('m0', rest);
@@ -46,6 +47,7 @@ async function joinedFile(act: (doc: RoomDoc) => void, { scale = 1, rewrite = (s
   try {
     await guest.reconstructor.reconstruct();
     const model = guest.store.state().models.values().next().value!;
+    late?.(doc);
     const { content, stats } = await exportModelStep({ modelId: model.id, dataStore: model.ifcDataStore!, scheduleState: null,
       options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never });
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
@@ -121,4 +123,30 @@ it('the export names an element by the name it has in the room (#14949)', async 
   const file = await joinedFile((doc) => { move([1, 0, 0])(doc); collab.setAttribute(doc, WALL_PATH, 'bsi::ifc::prop::Name', 'Core wall'); },
     { rewrite: (step) => step.replace('ENDSEC;\nEND-ISO', "#92=IFCWALL('1cUkl32yn9qRSPvBJVyWYp',$,'W2',$,$,#51,#80,$,.STANDARD.);\nENDSEC;\nEND-ISO") });
   assert.match(file.left.join(), /Core wall \(#50\)/);
+});
+
+it('the export has what the room holds at that moment, not what it held when the model was last rebuilt (#14949)', async () => {
+  const file = await joinedFile(move([1, 0, 0]), { late: (doc) => {
+    move([0, 2, 0], Math.PI / 2)(doc);
+    collab.setAttribute(doc, WALL_PATH, 'bsi::ifc::prop::Name', 'Core wall');
+    collab.setPropertyValue(doc, WALL_PATH, 'Pset_WallCommon', 'FireRating', { type: 'IfcLabel', value: 'REI 90' });
+    collab.setQuantityValue(doc, WALL_PATH, 'Qto_WallBaseQuantities', 'Length', 4);
+  } });
+  near(file.point, [3, 3, 0]); near(file.direction, [0, 1, 0]);
+  assert.match(file.text, /IFCWALL\('3cUkl32yn9qRSPvBJVyWYp',[^,]*,'Core wall'/);
+  assert.match(file.text, /'FireRating',\$,IFCLABEL\('REI 90'\)/);
+  assert.match(file.text, /IFCQUANTITYLENGTH\('Length',[^\n]*4\./);
+});
+
+for (const [what, late] of [
+  ['added', (doc: RoomDoc) => collab.createEntity(doc, `${SLOT.pathPrefix}/1cUkl32yn9qRSPvBJVyWYp`, { ifcClass: 'IfcWall' })],
+  ['deleted', (doc: RoomDoc) => collab.deleteEntity(doc, WALL_PATH)],
+] as const) it(`the export refuses while an element that was ${what} is not in the model yet (#14949)`, async () => {
+  await assert.rejects(joinedFile(() => {}, { late: (doc) => { late(doc); } }), (error: Error & { reason?: string }) => error.reason === 'roomMoved');
+});
+
+it('a turn in a room that does not say what it goes about is left out and named (#14949)', async () => {
+  const file = await joinedFile(move([0, 0, 0], Math.PI / 2), { old: true });
+  near(file.point, [2, 1, 0]); near(file.direction, [1, 0, 0]);
+  assert.match(file.left.join(), /W \(#50\)/);
 });

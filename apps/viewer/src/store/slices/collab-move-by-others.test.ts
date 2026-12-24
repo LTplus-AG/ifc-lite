@@ -296,7 +296,7 @@ it('a new shape made without a file of its own keeps the move by someone else (#
   near(await seenByNewcomer(), shape.map((value, i) => i % 3 === 0 ? value + 1 : value), 1e-5);
 });
 
-/** The wall as someone sees it who joins now: the room's shape, moved as the room says and then turned about its middle. */
+/** The wall as someone sees it who joins now: the room's shape, moved as the room says and then turned about its placement point. */
 async function seenByNewcomer(): Promise<number[]> {
   const guest = joiner(room(), await liveCollabAttempt()!.blobStore(), `newcomer-${crypto.randomUUID()}`);
   try {
@@ -305,17 +305,61 @@ async function seenByNewcomer(): Promise<number[]> {
     const at = collab.getEntityPlacement(room(), pathOf())!, from = collab.getPlacementBaseline(room(), pathOf());
     scene.addMeshData(mesh);
     scene.translateMeshesForEntities(new Map([[mesh.expressId, rendererDeltaForPlacement(from, at)]]));
-    const { x, y, z } = getEntityCenter([mesh], mesh.expressId)!;
-    scene.rotateMeshesForEntities(new Map([[mesh.expressId, { angle: yawOf(at) - yawOf(from), pivot: [x, y, z] }]]));
+    const { x, y, z } = getEntityCenter([mesh], mesh.expressId)!, point = collab.getPlacementPoint(room(), pathOf()), by = rendererDeltaForPlacement(from, at);
+    scene.rotateMeshesForEntities(new Map([[mesh.expressId, { angle: yawOf(at) - yawOf(from), pivot: point ? point.map((v, i) => v + by[i]) as Vec3 : [x, y, z] }]]));
     return [...mesh.positions].map((value, i) => value + (mesh.origin?.[i % 3] ?? 0));
   } finally { guest.reconstructor.teardown(); }
 }
 
-it('a move and a turn that come together turn the element about its middle after the move (#14949)', async () => {
+it('a move and a turn that come together turn the element about its placement point after the move (#14949)', async () => {
   await share();
-  const { x, y, z } = getEntityCenter(model().geometryResult!.meshes, model().geometryResult!.meshes[0].expressId)!, peer = other();
+  const peer = other();
   peer.move([3, 2, 1], 0.7); peer.send();
-  near([...state().pendingMeshRotations!.values()][0].pivot, [x + 3, y + 1, z - 2]);
+  near([...state().pendingMeshRotations!.values()][0].pivot, [2 + 3, 0 + 1, -1 - 2]);
+  peer.move([0, 1, 0]); peer.send(); // before that was drawn
+  near([...state().pendingMeshRotations!.values()][0].pivot, [2 + 3, 0 + 1, -1 - 3]);
+});
+
+/** The drawn wall with what still waits to be drawn. */
+function drawn(): number[] {
+  const scene = new Scene(), [mesh] = model().geometryResult!.meshes, copy = { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() };
+  scene.addMeshData(copy);
+  scene.translateMeshesForEntities(state().pendingMeshTranslations ?? new Map());
+  scene.rotateMeshesForEntities(state().pendingMeshRotations ?? new Map());
+  return [...copy.positions].map((value, i) => value + (copy.origin?.[i % 3] ?? 0));
+}
+
+for (const [where, rewrite] of [
+  ['in place', undefined],
+  ['on a turned storey away from the origin', (step: string) => step.replace('#41=IFCLOCALPLACEMENT($,#21);', '#41=IFCLOCALPLACEMENT($,#42);\n#42=IFCAXIS2PLACEMENT3D(#44,#54,#43);\n#43=IFCDIRECTION((0.,1.,0.));\n#44=IFCCARTESIANPOINT((10.,20.,0.));')],
+] as const) it(`a turn by someone who joined is at one place in the picture, the file and for a newcomer, ${where} (#14949)`, async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1, rewrite);
+  // The wall runs from its placement point 4 m along its own x axis: from (2, 1) to (6, 1), or on the storey from (9, 22) to (9, 26).
+  const [x, y, dx, dy] = rewrite ? [9, 22, 0, 1] : [2, 1, 1, 0], [mesh] = model().geometryResult!.meshes;
+  mesh.positions.set([x, 0, -y, x + 4 * dx, 0, -(y + 4 * dy), x + 4 * dx, 3, -(y + 4 * dy), x, 3, -y]);
+  await start();
+  const peer = other();
+  peer.move([1, 0, 0], Math.PI / 2); peer.send();
+  // The same edit by someone without the file.
+  const pivot = [...state().pendingMeshRotations!.values()][0].pivot, turned = drawn();
+  near(turned, [x + 1, 0, -y, x + 1 - 4 * dy, 0, -(y + 4 * dx), x + 1 - 4 * dy, 3, -(y + 4 * dx), x + 1, 3, -y], 1e-5);
+  near(await seenByNewcomer(), turned, 1e-5);
+  const file = await saved(); // in the axes of the storey
+  near(file.point, rewrite ? [2, 0, 0] : [3, 1, 0]); near(file.direction!, [0, 1, 0]);
+
+  Object.assign(model().ifcDataStore!, { sourceKind: 'tabular' });
+  state().clearPendingMeshTranslations(); state().clearPendingMeshRotations();
+  assert.ok(state().collabRotateEntity(WALL_MODEL, WALL, 0.5));
+  near([...state().pendingMeshRotations!.values()][0].pivot, pivot);
+});
+
+it('a room shared by an older version is given the point with the next move (#14949)', async () => {
+  await share();
+  const meta = (room().getMap('entities').get(pathOf()) as ReturnType<RoomDoc['getMap']>).get('meta') as ReturnType<RoomDoc['getMap']>;
+  meta.delete('placementPoint');
+  const peer = other();
+  peer.move([1, 0, 0]); peer.send();
+  near(collab.getPlacementPoint(room(), pathOf())!, [2, 0, -1]);
 });
 
 for (const yaw of [0, 0.7]) it(`a new shape of a ${yaw ? 'turned' : 'moved'} element is where it was shown, for everyone, and the next move adds only itself (#14949)`, async () => {
@@ -355,14 +399,16 @@ it('an element whose turn is not in the file keeps its move once, also with a ne
   peer.move([1, 0, 0]); peer.send();
   peer.move([0, 0, 0], 0.5); peer.send();
   near((await saved()).point, [3, 1, 0]);
-  const box = [5, 0, -3, 9, 0, -3, 9, 3, -4, 5, 3, -4]; // turning a box leaves its middle in place
+  const box = [5, 0, -3, 9, 0, -3, 9, 3, -4, 5, 3, -4]; // the middle of a box turns with it
   state().mirrorEntityGeometry(WALL_MODEL, WALL, [{ ...mesh, positions: Float32Array.from(box) }]);
   await waitUntil(() => room().getMap('geometry').size !== uploads, 'the new shape is in the room');
   const seen = await seenByNewcomer(), middle = (axis: number) => {
     const values = seen.filter((_, i) => i % 3 === axis);
     return (Math.min(...values) + Math.max(...values)) / 2;
   };
-  near([middle(0), middle(1), middle(2)], [7, 1.5, -3.5], 1e-5);
+  // The box as it was sent, turned about the placement point at (3, 1).
+  const cos = Math.cos(0.5), sin = Math.sin(0.5);
+  near([middle(0), middle(1), middle(2)], [3 + 4 * cos - 2.5 * sin, 1.5, -1 - 4 * sin - 2.5 * cos], 1e-5);
   peer.move([0, 0, 0], -0.5); peer.move([0, 0, 1]); peer.send(); // turned back: the file can have it all again
   near((await saved()).point, [3, 1, 1]);
 });

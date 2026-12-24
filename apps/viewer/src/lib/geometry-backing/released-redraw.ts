@@ -17,16 +17,33 @@ const listeners = new Set<() => void>();
 const current = () => requests;
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
+/** How long no further shape may move before {@link redrawReleasedShapesSoon} draws. */
+const REST_MS = 200;
+let waiting: ReturnType<typeof setTimeout> | undefined;
+function request(): void {
+  clearTimeout(waiting);
+  requests += 1;
+  for (const listener of listeners) listener();
+  notifyReleasedGeometryMetadataChanged(); // panels show their boxes at the new height
+}
+
+const concerns = (lists: readonly (readonly MeshData[])[], moved: (globalId: number) => boolean, sceneReleased: boolean) =>
+  lists.some((meshes) => meshes.some((mesh) => isReleasedMesh(mesh) && (sceneReleased || moved(mesh.expressId))))
+  && lists.some((meshes) => meshes.some((mesh) => moved(mesh.expressId)));
+
 /**
  * Request it if the scene could not move one of the shapes that `moved` names: a released one, or, once the scene drew
  * released shapes again, any (`sceneReleased`: it then keeps no arrays, not even of shapes that are in memory).
  */
 export function redrawReleasedShapes(lists: readonly (readonly MeshData[])[], moved: (globalId: number) => boolean, sceneReleased: boolean): void {
-  if (!lists.some((meshes) => meshes.some((mesh) => isReleasedMesh(mesh) && (sceneReleased || moved(mesh.expressId))))) return;
-  if (!lists.some((meshes) => meshes.some((mesh) => moved(mesh.expressId)))) return;
-  requests += 1;
-  for (const listener of listeners) listener();
-  notifyReleasedGeometryMetadataChanged(); // panels show their boxes at the new height
+  if (concerns(lists, moved, sceneReleased)) request();
+}
+
+/** The same for a scene that keeps no arrays, once the shapes rest: each request draws everything again (#14952). */
+export function redrawReleasedShapesSoon(lists: readonly (readonly MeshData[])[], moved: (globalId: number) => boolean): void {
+  if (!concerns(lists, moved, true)) return;
+  clearTimeout(waiting);
+  waiting = setTimeout(request, REST_MS);
 }
 
 /** Changes with every request. */

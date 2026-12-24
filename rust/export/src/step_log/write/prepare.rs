@@ -4,11 +4,13 @@
 
 //! Line-mutation, emission, and counter helpers for [`super::emit`].
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
-use super::super::ledger::Kind;
+use super::super::ledger::{Delivery, Kind};
 use super::super::pass::Pass;
 use super::super::refilter::filter_log_line;
+use super::super::relation_splits::{narrow, part_lines, write_order};
 use super::super::source::Source;
 use super::{invalid, LogExportStats, StepCounters};
 
@@ -43,7 +45,8 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
         // Copy-on-write narrowing before the omitted-reference filter, as the
         // source pass orders them (#5794). A narrowed-to-nobody line is
         // withheld silently; `settle` rules that out for the effective record.
-        let Some(text) = super::super::cow::detach(pass, id, text) else {
+        let rewritten = text != line;
+        let Some(text) = narrow(pass, id, text, rewritten) else {
             pass.skip.insert(id);
             continue;
         };
@@ -62,6 +65,42 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
         pass.mutated_lines.insert(id, (text, delivery));
     }
     Ok(())
+}
+
+/// Write the lines each split source relation adds, before any other record is
+/// generated: the TypeScript exporter numbers them while it writes the source
+/// records. Returns the order in which those are written.
+pub(super) fn prepare_split_relations<'s>(pass: &mut Pass<'_, '_>, src: &'s Source<'_>) -> io::Result<Cow<'s, [u32]>> {
+    let unwritable = |e: super::super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
+    let order = write_order(pass).map_or(Cow::Borrowed(src.order.as_slice()), Cow::Owned);
+    if pass.splits.is_empty() {
+        return Ok(order);
+    }
+    for &id in order.iter() {
+        if !pass.splits.contains_key(&id) || pass.skip.contains(&id) || pass.is_deleted(id) {
+            continue;
+        }
+        let Some(line) = src.line(id).map(Cow::into_owned) else { continue };
+        let whole = if pass.mutated_lines.contains_key(&id) {
+            // Its warnings are already reported.
+            pass.mutated_line(id, &line, &mut Vec::new()).map_err(unwritable)?.0
+        } else {
+            let Some(text) = narrow(pass, id, line.clone(), false) else {
+                pass.skip.insert(id);
+                continue;
+            };
+            let upper = pass.type_of(id).unwrap_or_default();
+            let text = filter_log_line(pass, text, id, &upper);
+            pass.mutated_lines.insert(id, (text, Delivery::default()));
+            line
+        };
+        // A relation withheld for what it names takes its parts with it.
+        if pass.mutated_lines.get(&id).is_some_and(|(text, _)| text.is_ok()) {
+            let parts = part_lines(pass, id, &whole).map_err(unwritable)?;
+            pass.split_lines.insert(id, parts);
+        }
+    }
+    Ok(order)
 }
 
 /// One record out, through the schema converter when the export converts.
@@ -99,18 +138,19 @@ fn write_line<W: Write>(
     out.write_all(b"\n").map(|()| true)
 }
 
-/// Write source records in express-id order, then generated and created records.
+/// Write source records in `order`, then generated and created records.
 pub(super) fn write_body_records(
     body: &mut crate::schema_ifc2x3_placements::Body<'_>,
     pass: &mut Pass<'_, '_>,
     src: &Source<'_>,
+    order: &[u32],
     ctx: &EmitCtx<'_>,
     slot_fill: &mut crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
     checks: &mut crate::schema_enum::ConversionChecks,
     flatten: &crate::schema_style_flatten::StyleFlatten,
 ) -> io::Result<usize> {
     let mut written = 0usize;
-    for &id in &src.order {
+    for &id in order {
         if pass.skip.contains(&id)
             || pass.rewritten.contains(&id)
             || pass.is_deleted(id)
@@ -130,7 +170,7 @@ pub(super) fn write_body_records(
             }
             None => {
                 let Some(raw) = src.line(id) else { continue };
-                let Some(raw) = super::super::cow::detach(pass, id, raw.into_owned()) else {
+                let Some(raw) = narrow(pass, id, raw.into_owned(), false) else {
                     continue;
                 };
                 let upper = pass.type_of(id).unwrap_or_default();
@@ -146,6 +186,10 @@ pub(super) fn write_body_records(
             }
         };
         written += usize::from(write_line(body, text, id, ctx, slot_fill, checks, flatten)?);
+        // Its elements that left only some of its sets, right beside it (#14625).
+        for (part, line) in pass.split_lines.get(&id).into_iter().flatten() {
+            written += usize::from(write_line(body, line, *part, ctx, slot_fill, checks, flatten)?);
+        }
     }
     // Convert each appended source-layout record through the same writer, in TypeScript export order (#7682).
     let appended = pass

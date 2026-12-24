@@ -5,15 +5,14 @@
 //! list slot, or is withheld when the reference sits where no omitted spelling
 //! exists. This is the reference cleanup behind `DELETE_ENTITY`.
 
-use ifc_lite_core::parser::{parse_ref, skip_step_comment, skip_step_trivia};
 use ifc_lite_core::slot;
-use ifc_lite_core::step_encoding::step_string_literal_end;
 
 use crate::generated::step_log_tables::{NONREL_AGGREGATE_SLOTS, STYLE_SLOT_BOUNDS};
 
 use super::collect::is_type_class;
 use super::lines::read_slots;
 use crate::step_record_frame::{opens_record, record_frame};
+use crate::step_reference_list::{bare_ref, split_list_body, unwrap_list_slot, unwrap_reference_list};
 
 /// Record types filtered like a relationship (`STYLE_RESCUE_TYPES`).
 const STYLE_RESCUE_TYPES: &[&str] = &[
@@ -33,105 +32,6 @@ pub(crate) enum Filtered {
     Rewrite(String),
     /// Withheld, with the warning that says so.
     Withhold(String),
-}
-
-/// `BARE_REF_RE`: a list item that is exactly `#N`, STEP trivia aside.
-fn bare_ref(item: &str) -> Option<u32> {
-    // Core's one reference and trivia rules: `#` and digits, STEP trivia only.
-    let b = item.as_bytes();
-    let start = skip_step_trivia(b, 0)?;
-    if b.get(start) != Some(&b'#') {
-        return None;
-    }
-    let mut end = start + 1;
-    while b.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if skip_step_trivia(b, end)? != b.len() {
-        return None;
-    }
-    parse_ref(&b[start..end])
-}
-
-/// `splitTopLevelListItems`.
-fn list_items(text: &str) -> Vec<String> {
-    // Every delimiter is ASCII, so byte offsets are char boundaries.
-    let bytes = text.as_bytes();
-    let mut parts = Vec::new();
-    let (mut depth, mut start, mut i) = (0i32, 0usize, 0usize);
-    while i < bytes.len() {
-        match bytes[i] {
-            // A comment moves on whole, its commas and parentheses with it.
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = skip_step_comment(bytes, i).unwrap_or(bytes.len());
-                continue;
-            }
-            // A literal moves on whole; where it ends is the shared rule, so a
-            // `\S\'` operand stays inside it (#7589). Unterminated: the rest.
-            b'\'' => {
-                i = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
-                continue;
-            }
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b',' if depth == 0 => {
-                parts.push(text[start..i].trim().to_string());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !text[start..].trim().is_empty() {
-        parts.push(text[start..].trim().to_string());
-    }
-    parts
-}
-
-/// `unwrapStepListSlot`: unwrap a single top-level STEP list slot `( ... )`,
-/// preserving surrounding STEP trivia (whitespace and `/* ... */` comments).
-/// Returns `(leading, body, trailing)` or `None` for non-lists and malformed slots.
-fn unwrap_list_slot(raw: &str) -> Option<(&str, &str, &str)> {
-    let b = raw.as_bytes();
-    let start = skip_step_trivia(b, 0)?;
-    if b.get(start) != Some(&b'(') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut i = start;
-    while i < b.len() {
-        match b[i] {
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                i = skip_step_comment(b, i)?;
-                continue;
-            }
-            b'\'' => {
-                i = step_string_literal_end(b, i)?;
-                continue;
-            }
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (skip_step_trivia(b, i + 1) == Some(b.len()))
-                        .then_some((&raw[..start], &raw[start + 1..i], &raw[i + 1..]));
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// `splitStepListBody`: split an unwrapped STEP list body, treating
-/// trivia-only bodies (`()`, `(/* empty */)`) as empty.
-fn split_list_body(body: &str) -> Vec<String> {
-    if skip_step_trivia(body.as_bytes(), 0) == Some(body.len()) {
-        Vec::new()
-    } else {
-        list_items(body)
-    }
 }
 
 /// A slot split into its leading whitespace, value, and trailing whitespace.
@@ -166,7 +66,7 @@ fn relationship(text: &str, excluded: &dyn Fn(u32) -> bool, schema: Option<&str>
     let mut changed = false;
     let mut next = Vec::with_capacity(args.len());
     for (index, raw) in args.iter().enumerate() {
-        if let Some((lead, body, trail)) = unwrap_list_slot(raw) {
+        if let Some((lead, body, trail)) = unwrap_reference_list(raw) {
             let items = split_list_body(body);
             let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
             if survivors.len() != items.len() {
@@ -276,10 +176,10 @@ fn has_aggregate_rows(schema: &str, upper: &str) -> bool {
     NONREL_AGGREGATE_SLOTS.get(at).is_some_and(|r| r.0 == schema && r.1 == upper)
 }
 
-/// `detachRelatedObjects`' narrowing: `filterHiddenRefsFromRelationshipLine`
-/// with `detached` as the exclusion set. `None` when nothing would remain.
-pub(crate) fn detach_related_objects(text: &str, detached: &std::collections::HashSet<u32>) -> Option<String> {
-    match relationship(text, &|r| detached.contains(&r), None)? {
+/// `filterHiddenRefsFromRelationshipLine` for a relationship's own line: `text`
+/// without the references `gone` names. `None` when nothing would remain.
+pub(crate) fn without_references(text: &str, gone: &dyn Fn(u32) -> bool) -> Option<String> {
+    match relationship(text, gone, None)? {
         Filtered::Keep => Some(text.to_string()),
         Filtered::Rewrite(t) => Some(t),
         Filtered::Withhold(_) => None,

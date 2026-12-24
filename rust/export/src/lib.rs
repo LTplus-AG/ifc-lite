@@ -126,6 +126,7 @@ mod step_index;
 mod step_json;
 mod step_log;
 mod step_record_frame;
+mod step_reference_list;
 mod step_slot;
 mod step_text;
 mod step_map_transform;

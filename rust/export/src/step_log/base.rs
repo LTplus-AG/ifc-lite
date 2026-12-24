@@ -133,7 +133,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         for &rel in src.of_type("IFCRELDEFINESBYPROPERTIES") {
             let Some((_, attrs)) = src.entity(rel) else { continue };
             let related = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()));
-            let defs = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
+            let defs = definition_refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
             for &obj in related.iter().filter(|obj| wanted.contains(obj)) {
                 let rels = rels_of.entry(obj).or_default();
                 if !rels.contains(&rel) {
@@ -324,6 +324,15 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// The sets a `RelatingPropertyDefinition` names: [`refs`], also inside the
+/// typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14625).
+pub(crate) fn definition_refs(v: Option<&JsVal>) -> Vec<u32> {
+    match v.and_then(JsVal::as_arr) {
+        Some([JsVal::Str(name), sets]) if name.eq_ignore_ascii_case(crate::step_reference_list::DEFINITION_SET) => refs(Some(sets)),
+        _ => refs(v),
     }
 }
 

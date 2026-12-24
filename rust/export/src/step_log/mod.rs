@@ -22,6 +22,7 @@
 //! - `overlay`: the replay (`applyMutationsBatch` + the view's setters);
 //! - `effective`: the merged sets (`getForEntity` / `getQuantitiesForEntity`);
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
+//! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
 //! - `ledger`: the header's modification count;
@@ -54,6 +55,7 @@ mod property_value;
 mod readers;
 mod record;
 mod refilter;
+mod relation_splits;
 mod refs;
 mod live_members;
 mod retype;

@@ -33,9 +33,9 @@ const TRACKED: &[&str] = &[
 pub(crate) struct Source<'a> {
     pub(crate) content: &'a [u8],
     pub(crate) preserve_latin1: bool,
-    /// Every record id in the order the TypeScript exporter visits them: the
-    /// parser's compact entity index is sorted by express id, and
-    /// `writeSourceEntityLines` iterates it.
+    /// Every record id by number, as the parser's compact entity index has them.
+    /// `writeSourceEntityLines` visits them in this order except for the
+    /// property relations, which keep the file's (`relation_splits::write_order`).
     pub(crate) order: Vec<u32>,
     line_of: HashMap<u32, (usize, usize)>,
     /// Highest express id in the file.

@@ -39,45 +39,72 @@ pub(super) fn full_turn_angle(y: f64, x: f64) -> f64 {
 /// The first angle a face covers and how far it goes on from there.
 pub(super) fn angular_extent(loops: &[BoundaryLoop], polar: impl Fn(&Point3<f64>) -> Polar) -> (f64, f64) {
     let polars: Vec<Vec<Polar>> = loops.iter().map(|l| l.iter().map(|p| polar(&p.point)).collect()).collect();
-    let (start, span) = outside_largest_gap(polars.iter().flatten().filter_map(|p| p.angle).collect());
+    let mut angles: Vec<f64> = polars.iter().flatten().filter_map(|p| p.angle).collect();
+    angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
     let on_axis = polars.iter().flatten().fold(0.0, |far: f64, p| far.max(p.radius)) * ON_AXIS_REL;
     let widest = loops
         .iter()
         .zip(&polars)
-        .map(|(points, polars)| widest_run(points, polars, on_axis))
-        .fold((0.0, 0.0), |widest, run| if run.1 > widest.1 { run } else { widest });
+        .fold((0.0, 0.0), |widest, (points, polars)| wider(widest, widest_run(points, polars, on_axis)));
     if widest.1 > TAU - tol::ANGLE_EPS {
         // Not from where the walk began: which edge a loop names first says
         // nothing about the face.
         return (0.0, TAU);
     }
+    let run = between_points(widest, &angles);
+    let takes_all = angles.iter().all(|a| (a - run.0 + tol::ANGLE_EPS).rem_euclid(TAU) < run.1 + 2.0 * tol::ANGLE_EPS);
+    let (start, span) = outside_largest_gap(angles);
     // The points of one run all lie outside the largest gap, so a run is only
     // longer than the rest when it crosses that gap.
-    let longer = widest.1 - span;
-    if longer > 2.0 * tol::ANGLE_EPS || (longer > -2.0 * tol::ANGLE_EPS && takes_all(widest, start, &polars)) {
-        widest
+    let longer = run.1 - span;
+    // As long as the rest, through every angle, but not from `start`: two gaps
+    // are the largest, the opening and a step of the boundary as long, and the
+    // run tells them apart.
+    let same_start = (start - run.0 + tol::ANGLE_EPS).rem_euclid(TAU) < 2.0 * tol::ANGLE_EPS;
+    if longer > 2.0 * tol::ANGLE_EPS || (longer > -2.0 * tol::ANGLE_EPS && takes_all && !same_start) {
+        run
     } else {
         (start, span)
     }
 }
 
-/// Whether a run as long as the rest of the turn beside the largest gap goes
-/// through every angle, but not from `start`. Then two gaps are the largest,
-/// the opening and a step of the boundary as long, and the run tells them apart.
-fn takes_all((begin, run): (f64, f64), start: f64, polars: &[Vec<Polar>]) -> bool {
-    let reaches = |a: f64| {
-        let turn = (a - begin + tol::ANGLE_EPS).rem_euclid(TAU);
-        turn < run + 2.0 * tol::ANGLE_EPS
-    };
-    let same = (start - begin + tol::ANGLE_EPS).rem_euclid(TAU) < 2.0 * tol::ANGLE_EPS;
-    !same && polars.iter().flatten().filter_map(|p| p.angle).all(reaches)
+/// The longer run; of two as long the one that begins at the smaller angle.
+fn wider(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let longer = b.1 - a.1;
+    if longer > tol::ANGLE_EPS || (longer > -tol::ANGLE_EPS && b.0 < a.0) { b } else { a }
 }
 
-/// The complement of the largest gap between the angles. Robust to faces that
+/// `run` from one of the `angles` (sorted) to another. The steps it is added
+/// up from round differently from every first edge, and points above each other
+/// differ in their last bits too, so each end is the outermost of the points
+/// there and not the one the walk came to first.
+fn between_points((begin, run): (f64, f64), angles: &[f64]) -> (f64, f64) {
+    let n = angles.len();
+    let apart = |a: f64, b: f64| {
+        let d = (a - b).abs().rem_euclid(TAU);
+        d.min(TAU - d)
+    };
+    // The outermost point there: on from the nearest one by `step` places
+    // round the circle, as long as the next is no farther than a rounding.
+    let end = |target: f64, step: usize| {
+        let mut at = (0..n).min_by(|&i, &j| apart(angles[i], target).total_cmp(&apart(angles[j], target)))?;
+        for _ in 0..n {
+            let next = (at + step) % n;
+            if apart(angles[at], angles[next]) >= tol::ANGLE_EPS {
+                break;
+            }
+            at = next;
+        }
+        Some(angles[at])
+    };
+    let (Some(from), Some(to)) = (end(begin, n.saturating_sub(1)), end(begin + run, 1)) else { return (begin, run) };
+    (from, if to < from { to - from + TAU } else { to - from })
+}
+
+/// The complement of the largest gap between the sorted angles. Robust to faces that
 /// straddle an angle of 0 or pi, where a plain minimum and maximum gave 270
 /// degrees for a quarter turn.
 fn outside_largest_gap(mut angles: Vec<f64>) -> (f64, f64) {
-    angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
     angles.dedup_by(|a, b| (*a - *b).abs() < tol::ANGLE_EPS);
     let n = angles.len();
     if n < 2 {
@@ -121,26 +148,21 @@ fn widest_run(points: &BoundaryLoop, polars: &[Polar], on_axis: f64) -> (f64, f6
         let known = if points[i].follows_curve { LONGEST_STEP } else { tol::ANGLE_EPS };
         (d.abs() < known).then_some(d)
     };
+    // From behind a break on, so that no run is cut in two.
     let first = (0..n).find(|&i| step(i).is_none()).map_or(0, |i| i + 1);
-    // Turned so far, the least and the most of it, and the angle at the least.
-    let (mut at, mut least, mut most, mut begin) = (0.0, 0.0, 0.0, None);
     let mut widest = (0.0, 0.0);
-    for k in 0..n {
-        let i = (first + k) % n;
-        let from = *begin.get_or_insert(angle(i).unwrap_or(0.0));
-        match step(i) {
-            Some(d) => {
-                at += d;
-                if at < least {
-                    (least, begin) = (at, angle((i + 1) % n));
-                }
-                most = f64::max(most, at);
+    // Turned so far, the least and the most of it, and the angle at the least.
+    let mut run: Option<(f64, f64, f64, f64)> = None;
+    for i in (0..n).map(|k| (first + k) % n) {
+        let (Some(d), Some(from), Some(to)) = (step(i), angle(i), angle((i + 1) % n)) else {
+            if let Some((_, least, most, begin)) = run.take() {
+                widest = wider(widest, (begin, most - least));
             }
-            None => (at, least, most, begin) = (0.0, 0.0, 0.0, None),
-        }
-        if most - least > widest.1 {
-            widest = (begin.unwrap_or(from), most - least);
-        }
+            continue;
+        };
+        let (at, least, most, begin) = run.unwrap_or((0.0, 0.0, 0.0, from));
+        let at = at + d;
+        run = Some(if at < least { (at, at, most, to) } else { (at, least, most.max(at), begin) });
     }
-    widest
+    run.map_or(widest, |(_, least, most, begin)| wider(widest, (begin, most - least)))
 }

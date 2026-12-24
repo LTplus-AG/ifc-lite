@@ -213,6 +213,40 @@ fn a_full_turn_does_not_depend_on_the_first_edge_14982() {
     }
 }
 
+/// A partial face is the same to the last bit whichever edge its loop names
+/// first. Its span came from the steps added up from there: one strip more
+/// where the sum was a rounding over a whole number of strips.
+#[test]
+fn a_partial_face_does_not_depend_on_the_first_edge_14982() {
+    let angles = [0.0, 22.5, 45.0, 90.0, 135.0, 180.0, 225.0, 262.5, 300.0, 330.0];
+    // The same face turned round the axis, so that it also goes across 0.
+    for turned in [0.0, 100.0, 200.0] {
+        let edges = |z: f64, ccw: bool| {
+            let mut edges: Vec<_> = angles.iter().map(|a| ((1.0, a + turned, z), Edge::Arc(ccw))).collect();
+            if !ccw {
+                edges.reverse();
+            }
+            edges[angles.len() - 1].1 = Edge::Line;
+            edges
+        };
+        let corners = [edges(0.0, true), edges(1.0, false)].concat();
+        for surface in [CYLINDER, REVOLVED] {
+            for quality in QUALITIES {
+                let first = mesh(surface, &[corners.clone()], quality);
+                for k in 1..corners.len() {
+                    let mut ring = corners.clone();
+                    ring.rotate_left(k);
+                    let other = mesh(surface, &[ring], quality);
+                    let bits = |m: &Mesh| m.positions.iter().map(|c| c.to_bits()).collect::<Vec<_>>();
+                    let same = bits(&first) == bits(&other) && first.indices == other.indices;
+                    assert!(same, "edge {k} first, {quality:?}, turned {turned}: {} triangles, not {}, on {surface}",
+                        other.triangle_count(), first.triangle_count());
+                }
+            }
+        }
+    }
+}
+
 /// An opening as wide as the steps of the boundary beside it, seven of 45
 /// degrees at the lowest quality, is not told from them by its width.
 #[test]

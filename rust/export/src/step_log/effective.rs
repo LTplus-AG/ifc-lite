@@ -79,7 +79,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
             }
         }
         if !members.is_empty() {
-            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), properties: members });
+            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), source: set.source, properties: members });
         }
     }
     for set in o.new_psets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
@@ -91,7 +91,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
 }
 
 pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec<QSet> {
-    let base_sets = base.qsets(e);
+    let base_sets = base.qsets(o, e);
     let (member_claim, first) =
         claims(base_sets.iter().map(|s| (s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())));
     let mut out = Vec::new();

@@ -49,6 +49,8 @@ export function onlyShapelessRows(before: OverlaySnapshot, after: OverlaySnapsho
 export class OverlayRevisions {
   private mutationRevision = 0;
   private shapeRevision = 0;
+  /** Without the edits of a mere name or description, and never copied. */
+  protected setRevision = 0;
 
   /** O(1) live-overlay invalidation token, independent of Undo history.
    * Writes, removals and state publications advance it, including skipHistory.
@@ -77,6 +79,7 @@ export class OverlayRevisions {
   protected countEdit(shapeless?: ShapelessEdit): void {
     this.mutationRevision++;
     if (shapeless === undefined) this.shapeRevision++;
+    if (shapeless !== 'label') this.setRevision++;
   }
 
   /** A detached copy reads at the revisions of the overlay it was taken from. */

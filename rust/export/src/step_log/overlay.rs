@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use super::base::{pvt, BaseSets, PSet, Prop, QSet};
 use super::jsval::{json_number, json_to_js_string};
+use super::renamed_deletions::{DeletionOwners, Detached};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
@@ -97,6 +98,11 @@ pub(crate) struct Overlay {
     /// Bumped by every edit to a record itself (created, deleted, retyped,
     /// named or positional edit): what the live base reads through.
     pub(crate) entity_revision: u64,
+    /// [`Self::entity_revision`] without the edits of a name, which move no set to another element.
+    pub(crate) shape_revision: u64,
+    /// The source sets taken off one element, in the order that happened (#15076).
+    pub(crate) detached: Vec<Detached>,
+    pub(crate) deletion_owners: DeletionOwners,
 }
 
 impl Overlay {
@@ -239,7 +245,7 @@ impl Overlay {
         let in_base = self.base_has_set(base, e, set);
         let in_new = self.new_pset(e, set).is_some();
         if !in_base && !in_new {
-            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
+            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: vec![prop.clone()] });
         } else if in_new {
             let pset = self.new_pset(e, set).expect("checked above");
             match pset.properties.iter_mut().find(|p| p.name == prop.name) {
@@ -294,7 +300,7 @@ impl Overlay {
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
             properties.push(Prop { name, ty, value, unit, data_type });
         }
-        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
+        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: properties.clone() });
         for p in properties {
             self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }
@@ -335,6 +341,7 @@ impl Overlay {
 
     pub(crate) fn set_attribute(&mut self, e: u32, name: &str, value: String) {
         self.entity_revision += 1;
+        self.shape_revision += u64::from(name != "Name");
         let attrs = self.attributes.entry(e).or_default();
         if attrs.is_empty() && !self.attribute_order.contains(&e) {
             self.attribute_order.push(e);

@@ -236,7 +236,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
     const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void) => ids.flatMap(id => {
-        if (view.isDeleted(id)) return [];
+        if (view.isDeleted(id) || journal.isSetRecordDeleted?.(typeId, id)) return [];
         const record = readEntity(id);
         if (!record) {
             if (!admitComplex) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');

@@ -13,6 +13,7 @@ export interface QuantityJournalView extends MetadataReadView {
     getMutations?(): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
     getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): { unitRemoved?: boolean } | undefined;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
+    isSetRecordDeleted?(entityId: number, setId: number): boolean;
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
 }
 

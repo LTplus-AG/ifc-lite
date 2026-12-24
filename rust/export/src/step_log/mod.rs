@@ -59,6 +59,7 @@ mod record;
 mod refilter;
 mod refs;
 mod live_members;
+mod renamed_deletions;
 mod retype;
 mod replay;
 mod rounded;

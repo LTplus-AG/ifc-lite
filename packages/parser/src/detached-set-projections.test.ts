@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it } from 'vitest';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypePropertiesOnDemand } from './index.js';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractTypePropertiesOnDemand } from './index.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
+import { readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 
 const source = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -46,4 +47,25 @@ it.each(['Name', 'GlobalId', 'Name without source ids'])('preserves detach acros
   expect(extractQuantitiesOnDemand(store, 1, view)).toContainEqual(expect.objectContaining(edited(10)));
   expect(properties()).toMatchObject([{ globalId: '0000000000000000000004', properties: [{ name: 'Rating', value: 'EI60' }] }]);
   expect(quantities()).toMatchObject([{ globalId: '0000000000000000000008', quantities: [{ name: 'Length', value: 2 }] }]);
+});
+
+// A complex quantity is read past the view, which knows flat numbers only (#15076).
+it('gives no complex quantity of a deleted set after a rename', async () => {
+  const group = `#14=IFCPHYSICALCOMPLEXQUANTITY('Layer',$,(#9),'layer',$,$);
+#8=IFCELEMENTQUANTITY('0000000000000000000008',$,'Qto_A',$,$,(#9,#14));`;
+  const text = source.replace(/#8=IFCELEMENTQUANTITY.*\n/, `${group}\n`).replace('(#4,#6)', '(#4,#6,#8)').replace(/#1[03]=.*\n/g, '');
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantityExtractor((id, current) => id === 2 ? extractTypeEntityOwnQuantities(store, id, current) : extractQuantitiesOnDemand(store, id, current));
+  const groups = () => {
+    const found: string[] = [];
+    readCurrentEntityQuantities(store, 1, 1, view, name => { found.push(`wall ${name}`); });
+    readCurrentTypeQuantitiesVisiting(store, 1, view, name => { found.push(`type ${name}`); });
+    return found;
+  };
+  expect(groups()).toEqual(['wall Layer', 'type Layer']);
+  for (const id of [1, 2]) view.deleteQuantitySet(id, 'Qto_A');
+  expect(groups()).toEqual([]);
+  view.setAttribute(8, 'Name', 'Renamed');
+  expect(groups()).toEqual([]);
 });

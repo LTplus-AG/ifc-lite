@@ -280,7 +280,7 @@ pub(crate) fn collect_quantity_sets(
 ) -> Result<Vec<QuantityCopy>, Unwritable> {
     let mut sets = qsets_for(&pass.overlay, base, entity);
     let mut sources = source_sets(pass, rels, &sets);
-    let in_file = base.qsets(entity);
+    let in_file = base.qsets(&pass.overlay, entity);
     bring_together(pass, entity, &in_file, &sources, &mut sets, &mut names);
     let current: HashSet<String> = sources.iter().map(|s| s.name.clone()).collect();
     let is_deleted = |name: &str| pass.overlay.deleted_qsets.contains(&(entity, name.to_string()));

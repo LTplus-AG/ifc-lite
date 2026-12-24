@@ -67,7 +67,7 @@ export function readCurrentEntityQuantities(
 ): { sets: CollectedQuantitySet[]; refused: boolean; ids: readonly number[] } {
     // Table rows lose explicit units. Recover the source definitions from the graph
     // when a transported store omitted its on-demand index.
-    const ids = relatedQuantitySetIds(store, baseId);
+    const ids = relatedQuantitySetIds(store, baseId).filter(id => !view.isSetRecordDeleted?.(entityId, id));
     const deleted = deletedQuantitySets(view, entityId);
     // An empty base exposes journal-created sets. Only explicitly unit-bearing
     // replacements need the deleted source records, never their complex groups.

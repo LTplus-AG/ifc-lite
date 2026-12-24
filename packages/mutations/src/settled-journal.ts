@@ -17,6 +17,7 @@
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { detachedIds } from './detached-sets.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { historyBefore, historyForEntity, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
@@ -101,13 +102,16 @@ function setState(masked: boolean, created: { properties: { name: string }[] } |
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
+  // After a rename the deletion stands on the records it hid (#15076).
+  const follows = () => before.masked !== after.masked && detachedIds(overlay.detachedSets, entityId, kind, setName).detachedGlobalIds
+    .some(id => !after.detachedGlobalIds?.includes(id));
   const own = { before: setState(before.masked, before.created), after: setState(after.masked, after.created) };
   const writes: Write[] = [{
     slot: {
       key: '\0set', // no member has this name
       row: () => kind === 'property'
-        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName))
-        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName)),
+        ? setState(overlay.deletedPsets.has(maskKey) || follows(), overlay.newPsets.get(entityId)?.get(setName))
+        : setState(overlay.deletedQsets.has(maskKey) || follows(), overlay.newQsets.get(entityId)?.get(setName)),
     },
     ...own,
   }];

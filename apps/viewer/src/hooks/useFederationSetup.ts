@@ -141,8 +141,7 @@ export function useFederationSetup() {
       let anchorRestored = false;
       if (restoredAnchorModelId) {
         setAnchorModelIdOverride(restoredAnchorModelId);
-        await realignFederation();
-        anchorRestored = true;
+        anchorRestored = await realignFederation();
       }
 
       const outcome: FederationSetupApplyResult['outcome'] =

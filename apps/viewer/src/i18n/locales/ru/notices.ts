@@ -160,6 +160,7 @@ export const noticesRu = {
   'notices.federation.noModels': 'Модели не загружены — совмещать нечего.',
   'notices.federation.noGeoreference': 'Повторное совмещение невозможно: нет модели с корректной геопривязкой.',
   'notices.federation.realigned': 'Федерация повторно совмещена по «{crs}»: {summary}.',
+  'notices.federation.notRealigned': 'Федерация не была совмещена повторно: во время расчёта модели изменились или опорная модель была закрыта. Все модели остались на своих местах с прежней опорной моделью.',
   'notices.federation.count.aligned': 'совмещено: {number}',
   'notices.federation.count.reprojected': 'перепроецировано: {number}',
   'notices.federation.count.skipped': 'пропущено: {number}',

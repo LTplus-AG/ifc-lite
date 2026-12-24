@@ -21,8 +21,9 @@ import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
+import { findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { realignFederationModels } from './ingest/federationRealign.js';
+import { chooseAlignedReference, ownPlacement, reportNotRealigned } from './ingest/realignReference.js';
 import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { toast } from '../components/ui/toast.js';
@@ -212,49 +213,51 @@ export function useIfcFederation(
    *
    * Per user preference: this is an explicit operation, not auto-triggered by
    * remove/reorder/anchor-change. Wire it to a "Re-align federation" button.
+   *
+   * Resolves to whether the models now stand in the chosen anchor's frame. If
+   * not, they all stand as before, the former anchor is chosen again, and the
+   * user is told, unless a newer request took over (#14950).
    */
-  const realignFederation = useCallback(async (): Promise<void> => {
+  const realignFederation = useCallback(async (): Promise<boolean> => {
     const realignSession = ++realignSessionRef.current;
     const state = useViewerStore.getState();
-    if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
+    if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return false; }
 
     const referenceSelection = findReferenceSpatialModel();
     if (!referenceSelection) {
       realignFederatedPointClouds(null);
       toast.error(translate('notices.federation.noGeoreference'));
-      return;
+      return false;
     }
     // Snapshot edits: an awaited cross-CRS pass must never mix old and new frames.
     const georefMutations = state.georefMutations;
     const selectedAnchor = state.models.get(referenceSelection.modelId);
-    if (!selectedAnchor) return;
+    if (!selectedAnchor) return false;
     state.closeReposition();
     // Keep rotations outside preAlignment; useModelRotationSync reapplies headings once.
-    const { counts, anchorGeoref, movedModelIds, stale } = await withModelRotationsUnbaked(() => realignFederationModels({
-      models: () => Array.from(useViewerStore.getState().models.entries()) as Array<[string, FederatedModel]>,
-      getModel: (modelId) => useViewerStore.getState().models.get(modelId),
-      anchorModelId: referenceSelection.modelId,
-      anchorModel: selectedAnchor,
-      anchorGeoref: referenceSelection.placement,
-      assumeIfcSharedVerticalDatum: state.ifcSharedVerticalDatum,
-      resolveGeoref: (modelId, model) => (
-        model.geometryResult && model.spatialReference
-          ? { spatialReference: model.spatialReference, coordinateInfo: model.geometryResult.coordinateInfo }
-          : model.ifcDataStore && model.geometryResult
-            ? extractModelSpatialPlacement(
-            model.ifcDataStore,
-            model.geometryResult.coordinateInfo,
-            georefMutations.get(modelId),
-          )
-          : null
-      ),
-      updateModel: state.updateModel,
-      isCurrent: () => realignSession === realignSessionRef.current,
-    }));
-    if (stale || realignSession !== realignSessionRef.current) return; // Stale rollback must not publish frame/index/scan work.
+    const { result, models: alignedModels } = await withModelRotationsUnbaked(async () => ({
+      result: await realignFederationModels({
+        models: () => Array.from(useViewerStore.getState().models.entries()) as Array<[string, FederatedModel]>,
+        anchorModelId: referenceSelection.modelId,
+        anchorModel: selectedAnchor,
+        assumeIfcSharedVerticalDatum: state.ifcSharedVerticalDatum,
+        resolveGeoref: (modelId, model) => ownPlacement(model, georefMutations.get(modelId)),
+        updateModel: state.updateModel,
+        isCurrent: () => realignSession === realignSessionRef.current,
+      }),
+      models: useViewerStore.getState().models,
+    })).catch((error: unknown) => {
+      if (realignSession === realignSessionRef.current) chooseAlignedReference();
+      throw error;
+    });
+    if (result.stale) { // Nothing was published, so there is no frame, index or scan to follow.
+      if (result.reason !== 'superseded') reportNotRealigned();
+      return false;
+    }
+    const { counts, anchorGeoref, movedModelIds } = result;
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.
-    const frameCommitted = commitRealignmentFrame(state.models, anchorGeoref);
+    const frameCommitted = commitRealignmentFrame(alignedModels, anchorGeoref);
     remeshAlignedGpuParametricModels(getGlobalRenderer());
     for (const modelId of useViewerStore.getState().models.keys()) remeshOversizedInstances(modelId);
 
@@ -282,7 +285,7 @@ export function useIfcFederation(
 
     realignFederatedPointClouds(findReferenceSpatialModel()?.placement ?? null);
 
-    if (!frameCommitted) return; // Surviving geometry still needed the invalidation above.
+    if (!frameCommitted) return true; // Surviving geometry still needed the invalidation above.
     const messageParts: string[] = [];
     if (counts.aligned > 0) messageParts.push(translate('notices.federation.count.aligned', { number: counts.aligned }));
     if (counts.reprojected > 0) messageParts.push(translate('notices.federation.count.reprojected', { number: counts.reprojected }));
@@ -296,6 +299,7 @@ export function useIfcFederation(
     } else {
       toast.success(message);
     }
+    return true;
   }, []);
 
   /**

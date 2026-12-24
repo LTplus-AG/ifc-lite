@@ -9,7 +9,7 @@
  * so it can be driven without a React store, and because federationAlign.ts is
  * already over the module-size guideline.
  *
- * Two rules this module exists to keep:
+ * Three rules this module exists to keep:
  *
  *  1. **"Do not align" is not "do not restore".** The anchor must never be
  *     ALIGNED — it defines the frame — but it must be RESTORED if it was ever
@@ -32,6 +32,13 @@
  * the real `Building-Architecture.ifc` + `Infra-Bridge.ifc` federation through
  * two anchor switches), so capture and restore are defined next to each other
  * here and cannot answer different questions.
+ *
+ *  3. **Nothing is written while a model is still being computed.** Another
+ *     map projection may have to be downloaded first, and the models stay
+ *     editable meanwhile. Every model is restored and aligned in a copy, and
+ *     all of them are published in one synchronous step. An edit in between
+ *     lands on models that still stand and are recorded as before; the pass
+ *     sees that what it started from was replaced, and starts over (#14950).
  */
 
 import { ifcUnknownVerticalPolicy, ifcSharedVerticalDatumApplied } from './ifcGeorefAssumptions.js';
@@ -41,7 +48,9 @@ import { InstanceAlignmentPass, measureLoadedInstances } from '../../lib/geo/ins
 import { alignGeometryToReference, alignmentReferenceRecord, type ModelSpatialPlacement } from './federationAlign.js';
 import {
   capturePreAlignment,
+  publishStagedGeometry,
   restorePreAlignment,
+  stageGeometry,
   type AlignableGeometry,
 } from './federationPreAlignment.js';
 import { canonicalRendererPlacement } from './federationCanonicalReference.js';
@@ -57,6 +66,8 @@ export { capturePreAlignment, restorePreAlignment } from './federationPreAlignme
 
 /** The part of a federated model this module reads and writes. */
 export interface RealignableModel {
+  /** Only compared: another data store is another file or another version of it. */
+  ifcDataStore?: unknown;
   geometryResult?: AlignableGeometry | null;
   preAlignment?: PreAlignmentSnapshot;
   federationAlignmentStatus?: FederatedModel['federationAlignmentStatus'];
@@ -77,47 +88,42 @@ export interface RealignCounts {
 }
 
 export interface RealignFederationParams<M extends RealignableModel> {
+  /** Every model, or a function that reads them as they are now. Only the function lets a pass see an edit. */
   models: ReadonlyArray<readonly [string, M]> | (() => ReadonlyArray<readonly [string, M]>);
-  getModel?: (modelId: string) => M | undefined;
   anchorModelId: string;
   /** Snapshot of the user's current IFC height-system choice. Off by default. */
   assumeIfcSharedVerticalDatum?: boolean;
   /**
    * The anchor record selected when this request was queued. A queued pass
-   * must never adopt a replacement record for the same ID as its destination.
+   * must never adopt another file under the same ID as its destination.
    */
   anchorModel: M;
   /**
-   * The anchor's georeference as the caller resolved it. Its `coordinateInfo`
-   * is re-pointed at the anchor's restored frame before anything is aligned —
-   * see {@link RealignFederationResult.anchorGeoref}.
-   */
-  anchorGeoref: ModelSpatialPlacement;
-  /**
-   * A non-anchor model's OWN georeference, or null when it has none (the model
-   * is then left in its own frame and counted as skipped). Called after the
-   * model has been restored, because the georef reads its `coordinateInfo`.
+   * A model's OWN georeference in the frame its `geometryResult` states, or
+   * null when it has none (a non-anchor is then left in its own frame and
+   * counted as skipped). Called with the restored copy, because the georef
+   * reads its `coordinateInfo`.
    */
   resolveGeoref: (modelId: string, model: M) => ModelSpatialPlacement | null;
   updateModel: (modelId: string, patch: Partial<RealignableModel>) => void;
-  /** A superseded UI request must leave no partial geometry or line frame behind. */
+  /** A superseded request publishes nothing. */
   isCurrent?: () => boolean;
 }
 
-export interface RealignFederationResult {
+export type RealignFederationResult = {
+  stale: false;
   counts: RealignCounts;
   /**
    * The georeference every non-anchor model was actually aligned to: the
-   * caller's anchor georef with its `coordinateInfo` re-pointed at the anchor's
-   * restored frame. Reported so the caller names the right CRS in its summary.
+   * anchor's own, read in its restored frame. Reported so the caller names the
+   * right CRS in its summary.
    */
   anchorGeoref: ModelSpatialPlacement;
   /**
    * Every model whose geometry this pass actually MOVED: the anchor when it was
    * restored, plus each non-anchor that was restored out of a previous anchor's
-   * frame and/or re-baked into this one. A model that was only re-written with
-   * the values it already had (never aligned, or an `identity`/`failed`
-   * alignment) is not in here.
+   * frame and/or re-baked into this one. A model that stays where it was
+   * (never aligned, or an `identity`/`failed` alignment) is not in here.
    *
    * Two things must be keyed on this rather than on the align counts, because a
    * model can move without being "aligned" — a restored anchor (#2007), or a
@@ -135,266 +141,215 @@ export interface RealignFederationResult {
    *    data store, which this module deliberately knows nothing about.
    */
   movedModelIds: string[];
-  /** The call was superseded and every in-place edit was rolled back. */
-  stale: boolean;
-}
-
-/** Record replacements may be ordinary immutable store patches. Ownership,
- * not wrapper identity, distinguishes those from a newly loaded model. */
-function sameModelOwnership(
-  current: RealignableModel,
-  selected: RealignableModel,
-): boolean {
-  return current.geometryResult === selected.geometryResult
-    && current.spatialReference === selected.spatialReference
-    && current.landXmlDocument === selected.landXmlDocument;
-}
+} | {
+  /** Nothing was published: every model stands and is recorded as before. */
+  stale: true;
+  /** A newer request took over, the chosen anchor is gone, or the models changed during every attempt. */
+  reason: 'superseded' | 'anchor-gone' | 'models-changing';
+};
 
 /**
- * Restore every model to its own frame and re-bake the non-anchors into the
- * anchor's. See the module header for the two ordering rules.
+ * How often a pass starts over when models change under it. The first attempt
+ * is the one that may wait for a download; the definitions are cached after
+ * it, so a second one normally runs through.
  */
+export const MAX_REALIGN_ATTEMPTS = 8;
+
+/** The same file with the same source geometry description. An edit replaces the geometry, not these. */
+function sameFile(current: RealignableModel, selected: RealignableModel): boolean {
+  return current.ifcDataStore === selected.ifcDataStore
+    && current.spatialReference === selected.spatialReference
+    && current.landXmlDocument === selected.landXmlDocument
+    // Without a data store nothing but the geometry tells two files apart.
+    && (current.ifcDataStore != null || current.geometryResult === selected.geometryResult);
+}
+
+/** What an attempt read of a model. A new name or visibility changes none of it. */
+function inputsOf(model: RealignableModel): readonly unknown[] {
+  const geometry = model.geometryResult;
+  return [geometry, geometry?.meshes, geometry?.meshes.length, geometry?.coordinateInfo, model.preAlignment,
+    model.preAlignment?.coordinateInfo, model.ifcDataStore, model.spatialReference, model.landXmlDocument,
+    model.landXmlAssumptionsApplied];
+}
+
+/** One model's outcome, computed beside the model and not yet written to it. */
+interface StagedModel {
+  modelId: string;
+  /** What to write into the model's own geometry; absent when it stays where it is. */
+  geometry?: { live: AlignableGeometry; staged: AlignableGeometry };
+  patch: Partial<RealignableModel>;
+  lines?: LandXmlRenderedLineUpdate[];
+  outcome?: keyof RealignCounts;
+}
+
+const NOT_ALIGNED = { alignmentReference: undefined, instanceAlignment: undefined, ifcSharedVerticalDatumAssumed: undefined } as const;
+
 let realignmentTail: Promise<void> = Promise.resolve();
 
-/**
- * Serialize complete transactions, including rollback. A stale pass owns its
- * snapshot, so allowing a newer pass to publish while the stale one awaits a
- * CRS operation lets that old snapshot overwrite new geometry on rollback.
- */
+/** One pass at a time: a pass starts from what the one before it published. */
 function serializeRealignment<T>(operation: () => Promise<T>): Promise<T> {
   const result = realignmentTail.then(operation, operation);
   realignmentTail = result.then(() => undefined, () => undefined);
   return result;
 }
 
+/**
+ * Restore every model to its own frame and re-bake the non-anchors into the
+ * anchor's. See the module header for the ordering rules.
+ */
 export function realignFederationModels<M extends RealignableModel>(
   params: RealignFederationParams<M>,
 ): Promise<RealignFederationResult> {
-  return serializeRealignment(() => realignFederationModelsTransaction(params));
+  return serializeRealignment(() => realignWhenSettled(params));
 }
 
-async function realignFederationModelsTransaction<M extends RealignableModel>(
+async function realignWhenSettled<M extends RealignableModel>(
   params: RealignFederationParams<M>,
 ): Promise<RealignFederationResult> {
-  const models = typeof params.models === 'function' ? params.models() : params.models;
-  const { anchorModelId, resolveGeoref, updateModel } = params;
+  const read = () => (typeof params.models === 'function' ? params.models() : params.models);
   const isCurrent = params.isCurrent ?? (() => true);
-  const counts: RealignCounts = { aligned: 0, reprojected: 0, skipped: 0, failed: 0 };
-  const movedModelIds: string[] = [];
-  // `updateModel` replaces Zustand records, while deliberately retaining the
-  // mutable geometry object. Keep those two ownership questions separate:
-  // record identity fences publication, but a stale transaction must still
-  // restore geometry that an innocuous visibility/name patch continues to
-  // share (#5048).
-  const expectedModels = new Map(models);
-  let transactionMutated = false;
-  const currentModel = (modelId: string): M | undefined => params.getModel?.(modelId);
-  const currentEntries = (): ReadonlyArray<readonly [string, M]> | undefined => (
-    typeof params.models === 'function' ? params.models() : undefined
-  );
-  const isLive = (modelId: string): boolean => {
-    if (!params.getModel) return true;
-    return currentModel(modelId) === expectedModels.get(modelId);
-  };
-  const transactionIsLive = (): boolean => {
-    if (!isCurrent()) return false;
-    const entries = currentEntries();
-    if (entries) {
-      if (entries.length !== expectedModels.size) return false;
-      for (const [modelId, model] of entries) {
-        if (expectedModels.get(modelId) !== model) return false;
-      }
-    }
-    for (const [modelId, expected] of expectedModels) {
-      if (params.getModel && currentModel(modelId) !== expected) return false;
-    }
-    return true;
-  };
-  const commit = (modelId: string, patch: Partial<RealignableModel>): boolean => {
-    if (!transactionIsLive() || !isLive(modelId)) return false;
-    updateModel(modelId, patch);
-    transactionMutated = true;
-    // A normal Zustand patch makes the next expected record identity.
-    if (params.getModel) {
-      const updated = currentModel(modelId);
-      if (!updated) return false;
-      expectedModels.set(modelId, updated);
-    }
-    return true;
-  };
-  const before = new Map(models.map(([modelId, model]) => [modelId, {
-    geometryOwner: model.geometryResult,
-    geometry: model.geometryResult ? capturePreAlignment(model.geometryResult) : undefined,
-    preAlignment: model.preAlignment,
-    federationAlignmentStatus: model.federationAlignmentStatus,
-    alignmentReference: model.alignmentReference,
-    instanceAlignment: model.instanceAlignment,
-    ifcSharedVerticalDatumAssumed: model.ifcSharedVerticalDatumAssumed,
-  }]));
-  const landXmlUpdates: LandXmlRenderedLineUpdate[][] = [];
-  const rollback = () => {
-    if (!transactionMutated) return;
-    for (const [modelId] of models) {
-      const saved = before.get(modelId);
-      if (!saved) continue;
-      const live = currentModel(modelId);
-      // An immutable display-only update replaces the record but intentionally
-      // shares its geometry. That geometry was mutated in place before the
-      // stale fence fired, so restore it through the replacement record. A
-      // true replacement owns another geometry object and must be untouched.
-      if (params.getModel && live?.geometryResult !== saved.geometryOwner) continue;
-      const geometry = live?.geometryResult ?? saved.geometryOwner;
-      if (geometry && saved.geometry) restorePreAlignment(geometry, saved.geometry);
-      if (params.getModel && !live) continue;
-      // Do not use `commit`: a stale transaction is expected to fail its
-      // record-identity fence. `updateModel` merges these lifecycle fields
-      // into a harmless immutable replacement without overwriting its name,
-      // visibility, or other caller-owned fields.
-      updateModel(modelId, {
-        preAlignment: saved.preAlignment,
-        federationAlignmentStatus: saved.federationAlignmentStatus,
-        alignmentReference: saved.alignmentReference,
-        instanceAlignment: saved.instanceAlignment,
-        ifcSharedVerticalDatumAssumed: saved.ifcSharedVerticalDatumAssumed,
-      });
-    }
-  };
-  const stale = (): RealignFederationResult => {
-    rollback();
-    return { counts, anchorGeoref: params.anchorGeoref, movedModelIds: [], stale: true };
-  };
+  for (let attempt = 0; attempt < MAX_REALIGN_ATTEMPTS; attempt += 1) {
+    if (!isCurrent()) return { stale: true, reason: 'superseded' };
+    // Read only now that this pass owns the queue, so it sees the records the
+    // pass before it published. The anchor is different: it was selected
+    // before queuing, and may have been closed or replaced since (#5048).
+    const models = read();
+    const anchorModel = models.find(([modelId]) => modelId === params.anchorModelId)?.[1];
+    if (!anchorModel || !sameFile(anchorModel, params.anchorModel)) return { stale: true, reason: 'anchor-gone' };
+    const inputs = new Map(models.map(([modelId, model]) => [modelId, inputsOf(model)]));
 
-  try {
-    // The anchor FIRST, and restored rather than skipped (#2007).
-    const anchorModel = models.find(([modelId]) => modelId === anchorModelId)?.[1];
-    // `models` is intentionally read only after this pass owns the queue, so
-    // a queued request sees prior passes' snapshots. Its anchor is different:
-    // it was selected before queuing, and may since have been removed or
-    // replaced. Never fall back to that request's old placement and mutate a
-    // new federation against it (#5048).
-    if (!anchorModel || !sameModelOwnership(anchorModel, params.anchorModel)) return stale();
-    const anchorGeometry = anchorModel?.geometryResult;
-    if (!transactionIsLive() || !isLive(anchorModelId)) return stale();
-    if (anchorGeometry) {
-      const snapshot = anchorModel.preAlignment;
-      if (snapshot) {
-        transactionMutated = true;
-        restorePreAlignment(anchorGeometry, snapshot);
-        movedModelIds.push(anchorModelId);
-      }
-    }
-    // Snapshots CLEARED, not kept: a restored anchor is its own pre-alignment
+    const { anchorGeoref, staged } = await stageFederation(params, models, anchorModel);
+
+    if (!isCurrent()) return { stale: true, reason: 'superseded' };
+    // Up to here nothing was written, and from here to the return nothing waits.
+    const now = read();
+    const unchanged = now.length === models.length && now.every(([modelId, model]) => {
+      const before = inputs.get(modelId);
+      return before !== undefined && inputsOf(model).every((value, i) => value === before[i]);
+    });
+    if (unchanged) return { stale: false, anchorGeoref, ...publish(staged, params.updateModel) };
+  }
+  return { stale: true, reason: 'models-changing' };
+}
+
+async function stageFederation<M extends RealignableModel>(
+  params: RealignFederationParams<M>, models: ReadonlyArray<readonly [string, M]>, anchorModel: M,
+): Promise<{ anchorGeoref: ModelSpatialPlacement; staged: StagedModel[] }> {
+  const { anchorModelId, resolveGeoref } = params;
+  // The anchor FIRST, and restored rather than skipped (#2007).
+  const anchor = stageAnchor(anchorModelId, anchorModel);
+  // Extracted from the RESTORED anchor. Replacing just `coordinateInfo` is not
+  // equivalent: the IFC adapter's map-absolute guard derives its local
+  // operation from that frame, so an operation captured before the restore can
+  // align A→B→A through B's neutralised conversion.
+  const rawAnchorGeoref = resolveGeoref(anchorModelId, anchor.geometry
+    ? { ...anchorModel, geometryResult: anchor.geometry.staged } : anchorModel);
+  if (!rawAnchorGeoref) {
+    throw new Error('Cannot re-align federation: the restored anchor no longer has a valid spatial reference');
+  }
+  const anchorGeoref = canonicalRendererPlacement(rawAnchorGeoref);
+  const staged = [anchor];
+  for (const [modelId, model] of models) {
+    if (modelId !== anchorModelId) staged.push(await stageModel(params, modelId, model, anchorGeoref));
+  }
+  return { anchorGeoref, staged };
+}
+
+function stageAnchor(modelId: string, model: RealignableModel): StagedModel {
+  const live = model.geometryResult, snapshot = model.preAlignment;
+  let geometry: StagedModel['geometry'];
+  if (live && snapshot) {
+    geometry = { live, staged: stageGeometry(live) };
+    restorePreAlignment(geometry.staged, snapshot);
+  }
+  return {
+    modelId, geometry,
+    // Snapshot CLEARED, not kept: a restored anchor is its own pre-alignment
     // state, so a surviving snapshot is a second, stale copy of it — which is
     // how every previous defect in this path started. Clearing also restores
     // the invariant the loader documents ("undefined for the anchor itself")
     // and drops the geometry-sized copies.
-    if (!commit(anchorModelId, {
-      preAlignment: undefined,
-      federationAlignmentStatus: 'anchor',
-      alignmentReference: undefined,
-      instanceAlignment: undefined,
-      ifcSharedVerticalDatumAssumed: undefined,
-    })) return stale();
-    if (anchorModel.landXmlDocument) landXmlUpdates.push(clearLandXmlRenderedLineUpdates(anchorModel.landXmlDocument));
+    patch: { preAlignment: undefined, federationAlignmentStatus: 'anchor', ...NOT_ALIGNED },
+    lines: model.landXmlDocument && clearLandXmlRenderedLineUpdates(model.landXmlDocument),
+  };
+}
 
-    // Re-extract AFTER restoring the anchor. This is not equivalent to replacing
-    // just `coordinateInfo`: the IFC adapter's map-absolute guard derives its
-    // local operation from that frame, so keeping the operation captured before
-    // restore can align A→B→A through B's neutralised conversion.
-    const rawAnchorGeoref = resolveGeoref(anchorModelId, anchorModel);
-    if (!rawAnchorGeoref) {
-      throw new Error('Cannot re-align federation: the restored anchor no longer has a valid spatial reference');
-    }
-    const anchorGeoref = canonicalRendererPlacement(rawAnchorGeoref);
+async function stageModel<M extends RealignableModel>(
+  params: RealignFederationParams<M>, modelId: string, model: M, anchorGeoref: ModelSpatialPlacement,
+): Promise<StagedModel> {
+  const live = model.geometryResult;
+  // Say so, rather than leaving the badge from the PREVIOUS anchor. A model
+  // with no geometry cannot be aligned against anything, and a stale
+  // `same-crs` here reads in the models panel and the basepoint overlay as
+  // "aligned to the current anchor" — a claim nothing in this pass made.
+  if (!live) return { modelId, patch: { federationAlignmentStatus: 'none', ...NOT_ALIGNED }, outcome: 'skipped' };
 
-    for (const [modelId, model] of models) {
-      if (modelId === anchorModelId) continue;
-      if (!transactionIsLive() || !isLive(modelId)) return stale();
-      const geometry = model.geometryResult;
-      if (!geometry) {
-      // Say so, rather than leaving the badge from the PREVIOUS anchor. A model
-      // with no geometry cannot be aligned against anything, and a stale
-      // `same-crs` here reads in the models panel and the basepoint overlay as
-      // "aligned to the current anchor" — a claim nothing in this pass made.
-        if (!commit(modelId, {
-          federationAlignmentStatus: 'none', alignmentReference: undefined, instanceAlignment: undefined, ifcSharedVerticalDatumAssumed: undefined,
-        })) return stale();
-        counts.skipped += 1;
-        continue;
-      }
+  // Lazy-snapshot: a model that joined before federation existed (or as the
+  // anchor of a previous federation) was never re-baked, so its current
+  // vertices ARE its pre-alignment positions.
+  const preAlignment = model.preAlignment ?? capturePreAlignment(live);
+  const wasAligned = model.preAlignment !== undefined;
+  const staged = stageGeometry(live);
+  restorePreAlignment(staged, preAlignment);
+  const document = model.landXmlDocument;
 
-    // Lazy-snapshot: a model that joined before federation existed (or as the
-    // anchor of a previous federation) was never re-baked, so its current
-    // vertices ARE its pre-alignment positions — and restoring one of those is
-    // a no-op that moves nothing.
-      const stored = model.preAlignment;
-      const snapshot = stored ?? capturePreAlignment(geometry);
-      restorePreAlignment(geometry, snapshot);
-      const restoredFromSnapshot = stored !== undefined;
-
-    // AFTER the restore: the model's georef reads its `coordinateInfo`, and the
-    // one that matters is its own, not the frame it was last baked into.
-      const georef = resolveGeoref(modelId, model);
-      if (!georef) {
-        if (!commit(modelId, {
-          preAlignment: snapshot,
-          federationAlignmentStatus: 'none',
-          alignmentReference: undefined,
-          instanceAlignment: undefined,
-          ifcSharedVerticalDatumAssumed: undefined,
-        })) return stale();
-      // Skipped by the ALIGNMENT, but the restore above still moved it out of
-      // the previous anchor's frame.
-        if (restoredFromSnapshot) movedModelIds.push(modelId);
-        counts.skipped += 1;
-        if (model.landXmlDocument) landXmlUpdates.push(clearLandXmlRenderedLineUpdates(model.landXmlDocument));
-        if (!transactionIsLive()) return stale();
-        continue;
-      }
-
-      // A LandXML placed under a user-chosen shared vertical datum keeps that
-      // choice on its record; re-aligning it must not silently drop it.
-      const assumeIfc = !model.landXmlDocument && params.assumeIfcSharedVerticalDatum === true;
-      const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
-        : ifcUnknownVerticalPolicy(georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
-      const instances = new InstanceAlignmentPass((map) => measureLoadedInstances(modelId, map));
-      const status = await alignGeometryToReference(geometry, georef, anchorGeoref, {
-        allowEmptyGeometry: model.landXmlDocument !== undefined,
-        unknownVertical,
-        instances,
-      });
-      if (!transactionIsLive() || !isLive(modelId)) return stale();
-      if (!commit(modelId, {
-        preAlignment: snapshot,
-        federationAlignmentStatus: status,
-        // What the selected centreline maps into until the next re-align (#9229).
-        alignmentReference: status === 'same-crs' || status === 'reprojected' ? alignmentReferenceRecord(anchorGeoref) : undefined,
-        instanceAlignment: instances.record(status),
-        ifcSharedVerticalDatumAssumed: ifcSharedVerticalDatumApplied(georef.spatialReference, anchorGeoref.spatialReference, status, assumeIfc),
-      })) return stale();
-      if (restoredFromSnapshot || status === 'same-crs' || status === 'reprojected') {
-        movedModelIds.push(modelId);
-      }
-      if (status === 'reprojected') counts.reprojected += 1;
-      else if (status === 'failed') counts.failed += 1;
-      else counts.aligned += 1;
-      if (model.landXmlDocument && (status === 'same-crs' || status === 'reprojected' || status === 'identity')) {
-        const source = model.spatialReference ?? georef.spatialReference;
-        landXmlUpdates.push(await buildLandXmlRenderedLineUpdates(
-          model.landXmlDocument, source, anchorGeoref.spatialReference, anchorGeoref.coordinateInfo, unknownVertical,
-        ));
-        if (!transactionIsLive()) return stale();
-      } else if (model.landXmlDocument) {
-        landXmlUpdates.push(clearLandXmlRenderedLineUpdates(model.landXmlDocument));
-      }
-      if (!transactionIsLive()) return stale();
-    }
-
-    if (!transactionIsLive()) return stale();
-    for (const updates of landXmlUpdates) applyLandXmlRenderedLineUpdates(updates);
-    return { counts, anchorGeoref, movedModelIds, stale: false };
-  } catch (error) {
-    rollback();
-    throw error;
+  // AFTER the restore: the model's georef reads its `coordinateInfo`, and the
+  // one that matters is its own, not the frame it was last baked into.
+  const georef = params.resolveGeoref(modelId, { ...model, geometryResult: staged });
+  if (!georef) {
+    return {
+      modelId, patch: { preAlignment, federationAlignmentStatus: 'none', ...NOT_ALIGNED }, outcome: 'skipped',
+      // Skipped by the ALIGNMENT, but the restore still moves it out of the
+      // previous anchor's frame.
+      ...(wasAligned ? { geometry: { live, staged } } : {}),
+      lines: document && clearLandXmlRenderedLineUpdates(document),
+    };
   }
+
+  // A LandXML placed under a user-chosen shared vertical datum keeps that
+  // choice on its record; re-aligning it must not silently drop it.
+  const assumeIfc = !document && params.assumeIfcSharedVerticalDatum === true;
+  const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
+    : ifcUnknownVerticalPolicy(georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
+  const instances = new InstanceAlignmentPass((map) => measureLoadedInstances(modelId, map));
+  const status = await alignGeometryToReference(staged, georef, anchorGeoref, {
+    allowEmptyGeometry: document !== undefined,
+    unknownVertical,
+    instances,
+  });
+  const aligned = status === 'same-crs' || status === 'reprojected';
+  let lines: LandXmlRenderedLineUpdate[] | undefined;
+  if (document && status !== 'failed') {
+    lines = await buildLandXmlRenderedLineUpdates(document, model.spatialReference ?? georef.spatialReference,
+      anchorGeoref.spatialReference, anchorGeoref.coordinateInfo, unknownVertical);
+  } else if (document) {
+    lines = clearLandXmlRenderedLineUpdates(document);
+  }
+  return {
+    modelId, lines, outcome: status === 'reprojected' || status === 'failed' ? status : 'aligned',
+    ...(wasAligned || aligned ? { geometry: { live, staged } } : {}),
+    patch: {
+      preAlignment,
+      federationAlignmentStatus: status,
+      // What the selected centreline maps into until the next re-align (#9229).
+      alignmentReference: aligned ? alignmentReferenceRecord(anchorGeoref) : undefined,
+      instanceAlignment: instances.record(status),
+      ifcSharedVerticalDatumAssumed: ifcSharedVerticalDatumApplied(georef.spatialReference, anchorGeoref.spatialReference, status, assumeIfc),
+    },
+  };
+}
+
+/** Write every model at once, without waiting for anything. */
+function publish(
+  staged: readonly StagedModel[], updateModel: (modelId: string, patch: Partial<RealignableModel>) => void,
+): { counts: RealignCounts; movedModelIds: string[] } {
+  const counts: RealignCounts = { aligned: 0, reprojected: 0, skipped: 0, failed: 0 };
+  // All geometry before the first record: a store write tells its subscribers.
+  for (const { geometry } of staged) if (geometry) publishStagedGeometry(geometry.live, geometry.staged);
+  for (const { modelId, patch, lines, outcome } of staged) {
+    updateModel(modelId, patch);
+    if (lines) applyLandXmlRenderedLineUpdates(lines);
+    if (outcome) counts[outcome] += 1;
+  }
+  return { counts, movedModelIds: staged.filter(({ geometry }) => geometry).map(({ modelId }) => modelId) };
 }

@@ -78,10 +78,11 @@ describe('authored IFC vertical declarations (#8042/R58-F2)', () => {
       assert.doesNotMatch(errors.at(-1) ?? '', /datum is missing|enable the IFC/);
       const models = new Map([[target.id, target], [source.id, source]]);
       const realigned = await realignFederationModels({
-        models: [...models], anchorModelId: target.id, anchorModel: target, anchorGeoref: placement(target),
+        models: [...models], anchorModelId: target.id, anchorModel: target,
         assumeIfcSharedVerticalDatum: true, resolveGeoref: (_id, m) => placement(m),
         updateModel: (id, patch) => Object.assign(models.get(id)!, patch),
       });
+      assert.ok(!realigned.stale);
       assert.equal(realigned.counts.failed, 1);
       assert.equal(source.federationAlignmentStatus, 'failed');
       assert.equal(source.ifcSharedVerticalDatumAssumed, undefined);

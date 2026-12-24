@@ -211,17 +211,15 @@ describe('explicit IFC shared height system (#8042)', () => {
     let current = true;
     const result = await realignFederationModels({
       models: [...models], anchorModelId: 'a', anchorModel: a,
-      anchorGeoref: { spatialReference: a.spatialReference!, coordinateInfo: a.geometryResult!.coordinateInfo },
       assumeIfcSharedVerticalDatum: true,
-      resolveGeoref: (_id, model) => ({ spatialReference: model.spatialReference!, coordinateInfo: model.geometryResult!.coordinateInfo }),
-      isCurrent: () => current,
-      updateModel: (id, patch) => {
-        Object.assign(models.get(id)!, patch);
-        if (id === 'b' && patch.ifcSharedVerticalDatumAssumed) current = false;
+      resolveGeoref: (id, model) => {
+        if (id === 'b') current = false;
+        return { spatialReference: model.spatialReference!, coordinateInfo: model.geometryResult!.coordinateInfo };
       },
+      isCurrent: () => current,
+      updateModel: (id, patch) => Object.assign(models.get(id)!, patch),
     });
-    assert.equal(result.stale, true);
-    assert.deepEqual(result.movedModelIds, []);
+    assert.deepEqual(result, { stale: true, reason: 'superseded' });
     assert.deepEqual(b.geometryResult, before);
     assert.equal(b.federationAlignmentStatus, 'failed');
     assert.equal(b.ifcSharedVerticalDatumAssumed, undefined);
@@ -234,11 +232,15 @@ describe('explicit IFC shared height system (#8042)', () => {
     }) };
     const models = new Map([['a', a], ['b', b]]);
     const resolve = (_id: string, m: RealignableModel) => ({ spatialReference: m.spatialReference!, coordinateInfo: m.geometryResult!.coordinateInfo });
-    const run = (id: string, enabled: boolean, isCurrent = () => true) => realignFederationModels({
-      models: [...models], anchorModelId: id, anchorModel: models.get(id)!, anchorGeoref: resolve(id, models.get(id)!),
-      assumeIfcSharedVerticalDatum: enabled, resolveGeoref: resolve, isCurrent,
-      updateModel: (modelId, patch) => Object.assign(models.get(modelId)!, patch),
-    });
+    const run = async (id: string, enabled: boolean) => {
+      const result = await realignFederationModels({
+        models: [...models], anchorModelId: id, anchorModel: models.get(id)!,
+        assumeIfcSharedVerticalDatum: enabled, resolveGeoref: resolve,
+        updateModel: (modelId, patch) => Object.assign(models.get(modelId)!, patch),
+      });
+      assert.ok(!result.stale);
+      return result;
+    };
     assert.equal((await run('a', false)).counts.failed, 1);
     assert.equal((await run('a', true)).counts.aligned, 1);
     assert.deepEqual(firstVertex(b.geometryResult!), [12, 3, 4]);

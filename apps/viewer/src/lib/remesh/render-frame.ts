@@ -81,8 +81,28 @@ export async function toRenderFrame(
   georefMutations: GeorefMutationDataLike | undefined,
 ): Promise<RenderFrameResult> {
   applyLoadFrame(meshes, model);
+  return alignLoadFrame(meshes, model, store, georefMutations);
+}
+
+/** Whether both records place the model's meshes in the same frame. */
+export function sameAlignment(a: FederatedModel | undefined, b: FederatedModel | undefined): boolean {
+  return a?.federationAlignmentStatus === b?.federationAlignmentStatus && a?.alignmentReference === b?.alignmentReference;
+}
+
+/**
+ * Step 3, on copies: `meshes` stay in the load frame. Another map projection
+ * may have to be downloaded, and the model may be re-aligned meanwhile; the
+ * caller then asks again with the model as it stands now (#14950).
+ */
+export async function alignLoadFrame(
+  meshes: readonly MeshData[],
+  model: FederatedModel,
+  store: IfcDataStore,
+  georefMutations: GeorefMutationDataLike | undefined,
+): Promise<RenderFrameResult> {
+  const copies = meshes.map((mesh) => ({ ...mesh }));
   const status = model.federationAlignmentStatus;
-  if (status !== 'same-crs' && status !== 'reprojected') return { ok: true, meshes };
+  if (status !== 'same-crs' && status !== 'reprojected') return { ok: true, meshes: copies };
 
   // Loaded on demand: it reads the viewer store, which imports the slices
   // that import this module, and only aligned federated models need it.
@@ -93,7 +113,7 @@ export async function toRenderFrame(
   const reference = model.alignmentReference ?? findReferenceSpatialModel()?.placement ?? null;
   if (!model.preAlignment || !info || !source || !reference) return { ok: false, reason: 'alignment' };
   const preAligned = meshes.map(baselineOf);
-  const staged = { meshes, coordinateInfo: structuredClone(info), totalTriangles: 0, totalVertices: 0 };
+  const staged = { meshes: copies, coordinateInfo: structuredClone(info), totalTriangles: 0, totalVertices: 0 };
   // On the height assumption the model was placed with, or the alignment that worked at load is refused here (#14862).
   const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
     : ifcUnknownVerticalPolicy(source.spatialReference, reference.spatialReference, model.ifcSharedVerticalDatumAssumed !== undefined);

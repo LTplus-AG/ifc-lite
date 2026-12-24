@@ -160,6 +160,7 @@ export const noticesFr = {
   'notices.federation.noModels': 'Aucun modèle chargé — rien à réaligner.',
   'notices.federation.noGeoreference': 'Réalignement impossible : aucun modèle n’a de géoréférencement valide.',
   'notices.federation.realigned': 'Fédération réalignée sur « {crs} » : {summary}.',
+  'notices.federation.notRealigned': 'La fédération n’a pas été réalignée : des modèles ont changé pendant le calcul, ou le modèle d’ancrage a été fermé. Tous les modèles restent à leur place, avec l’ancrage précédent.',
   'notices.federation.count.aligned': 'alignés : {number}',
   'notices.federation.count.reprojected': 'reprojetés : {number}',
   'notices.federation.count.skipped': 'ignorés : {number}',

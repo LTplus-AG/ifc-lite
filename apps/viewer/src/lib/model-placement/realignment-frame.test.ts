@@ -40,6 +40,13 @@ it('accepts status updates on the same federation and preserves explicit model o
   assert.deepEqual(useViewerStore.getState().modelPlacement.placements.get('m')?.translation, [1, 2, 3]);
 });
 
+for (const store of [true, false]) it(`${store ? 'accepts' : 'refuses'} replaced geometry ${store ? 'on the same data store' : 'without a data store, which may be another file'} (#14950)`, () => {
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ...(store ? {} : { ifcDataStore: null }) }), modelPlacement: emptyPlacementState() });
+  const snapshot = useViewerStore.getState().models, geometry = snapshot.get('m')!.geometryResult;
+  useViewerStore.getState().updateModel('m', { geometryResult: { ...geometry, meshes: [] } as unknown as typeof geometry });
+  assert.equal(commitRealignmentFrame(snapshot, georef), store);
+});
+
 it('keeps the same coordinate frame across renamed or revised anchors (#4226)', () => {
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('old'), sourceFingerprint: 'old.ifc:abc' }), modelPlacement: emptyPlacementState() });
   commitRealignmentFrame(useViewerStore.getState().models, georef);

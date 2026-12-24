@@ -159,6 +159,7 @@ export const noticesEn = {
   'notices.federation.noModels': 'No models loaded — nothing to re-align.',
   'notices.federation.noGeoreference': 'Cannot re-align: no model with valid georeferencing.',
   'notices.federation.realigned': 'Federation re-aligned against "{crs}": {summary}.',
+  'notices.federation.notRealigned': 'The federation was not re-aligned: models changed while the alignment was being calculated, or the anchor model was closed. All models stay where they were, with the previous anchor.',
   'notices.federation.count.aligned': '{number} aligned',
   'notices.federation.count.reprojected': '{number} reprojected',
   'notices.federation.count.skipped': '{number} skipped',

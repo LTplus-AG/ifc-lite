@@ -25,7 +25,9 @@ import {
   capturePreAlignment,
   realignFederationModels,
   restorePreAlignment,
+  MAX_REALIGN_ATTEMPTS,
   type RealignableModel,
+  type RealignFederationResult,
 } from './federationRealign.js';
 import { appendGeometryBatchPatch } from '../../store/slices/dataSlice.appendGeometryBatch.js';
 
@@ -139,19 +141,22 @@ function applyPatch(models: Map<string, TestModel>) {
   };
 }
 
+/** The result of a pass that went through; a pass that published nothing fails the test. */
+function finished(result: RealignFederationResult): Extract<RealignFederationResult, { stale: false }> {
+  assert.ok(!result.stale, 'the pass must go through');
+  return result;
+}
+
 async function realign(models: Map<string, TestModel>, anchorModelId: string) {
   const anchor = models.get(anchorModelId);
   if (!anchor) throw new Error(`no such anchor ${anchorModelId}`);
-  return realignFederationModels<TestModel>({
+  return finished(await realignFederationModels<TestModel>({
     models: Array.from(models.entries()),
     anchorModelId,
     anchorModel: anchor,
-    // Resolved BEFORE the call, exactly as `findReferenceGeorefModel` does it —
-    // so this georef carries the anchor's frame as it stands pre-restore.
-    anchorGeoref: resolveGeoref(anchorModelId, anchor),
     resolveGeoref,
     updateModel: applyPatch(models),
-  });
+  }));
 }
 
 /**
@@ -424,15 +429,14 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     assert.deepEqual(x.alignmentReference, toA.anchorGeoref, 'X records A once re-baked into it');
     const recorded = x.alignmentReference;
     assert.equal(a.alignmentReference, undefined, 'the restored anchor is in its own frame again');
-    // A pass back to X that is superseded once it has restored X as the anchor.
+    // A pass back to X that is superseded once it has worked out X as the anchor.
     const anchor = models.get('X')!;
     let live = true;
-    const patch = applyPatch(models);
     const stale = await realignFederationModels<TestModel>({ models: Array.from(models.entries()), anchorModelId: 'X',
-      anchorModel: anchor, anchorGeoref: resolveGeoref('X', anchor), resolveGeoref,
-      updateModel: (modelId, fields) => { patch(modelId, fields); live = false; }, isCurrent: () => live });
-    assert.equal(stale.stale, true);
-    assert.equal(x.alignmentReference, recorded, 'the rollback restores the record with the mesh');
+      anchorModel: anchor, updateModel: applyPatch(models), isCurrent: () => live,
+      resolveGeoref: (modelId, candidate) => { live = false; return resolveGeoref(modelId, candidate); } });
+    assert.deepEqual(stale, { stale: true, reason: 'superseded' });
+    assert.equal(x.alignmentReference, recorded, 'the record still describes the mesh, which did not move');
   });
 
   it('places a model the same way no matter which anchor came before', async () => {
@@ -491,14 +495,13 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     // A loses its georef (the user cleared the edit, say). It has to go back to
     // its own frame rather than stay baked into the anchor's.
     const anchor = models.get('X')!;
-    const result = await realignFederationModels<TestModel>({
+    const result = finished(await realignFederationModels<TestModel>({
       models: Array.from(models.entries()),
       anchorModelId: 'X',
       anchorModel: anchor,
-      anchorGeoref: resolveGeoref('X', anchor),
       resolveGeoref: (modelId, m) => (modelId === 'A' ? null : resolveGeoref(modelId, m)),
       updateModel: applyPatch(models),
-    });
+    }));
 
     assertBytesEqual(aMesh.positions, aOriginal, 'A must be back in its own frame');
     assert.equal(a.federationAlignmentStatus, 'none');
@@ -591,7 +594,7 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     assert.equal(result.counts.aligned, 1, 'it still counts as handled');
   });
 
-  it('rolls a superseded realignment back to its prior mesh and status (#5048)', async () => {
+  it('leaves mesh and status as they were when a realignment is superseded (#5048)', async () => {
     const { models, a } = federation();
     const before = new Float32Array(a.geometryResult!.meshes[0].positions);
     const anchor = models.get('X')!;
@@ -599,17 +602,16 @@ describe('realignFederationModels — switching the anchor back restores it (#20
       models: Array.from(models.entries()),
       anchorModelId: 'X',
       anchorModel: anchor,
-      anchorGeoref: resolveGeoref('X', anchor),
       resolveGeoref,
       updateModel: applyPatch(models),
       isCurrent: () => false,
     });
     assert.equal(result.stale, true);
     assertBytesEqual(a.geometryResult!.meshes[0].positions, before, 'stale work cannot publish a mixed frame');
-    assert.equal(a.federationAlignmentStatus, 'none', 'the old alignment badge is restored with the mesh');
+    assert.equal(a.federationAlignmentStatus, 'none', 'the old alignment badge stays with the mesh');
   });
 
-  it('serializes a stale rollback before a newer anchor can publish (#5048)', async () => {
+  it('finishes a superseded pass before a newer anchor can publish (#5048)', async () => {
     const x = model([boxMesh(71, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
     const b = model([boxMesh(72, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }));
     const models = new Map<string, TestModel>([['X', x], ['B', b]]);
@@ -623,19 +625,19 @@ describe('realignFederationModels — switching the anchor back restores it (#20
         : resolved;
     };
     const older = realignFederationModels<TestModel>({
-      models: Array.from(models.entries()), anchorModelId: 'B', anchorModel: b, anchorGeoref: resolveGeoref('B', b),
+      models: Array.from(models.entries()), anchorModelId: 'B', anchorModel: b,
       resolveGeoref: oldResolve, updateModel: applyPatch(models), isCurrent: () => oldCurrent,
     });
     oldCurrent = false;
     const newer = realignFederationModels<TestModel>({
-      models: Array.from(models.entries()), anchorModelId: 'X', anchorModel: x, anchorGeoref: resolveGeoref('X', x),
+      models: Array.from(models.entries()), anchorModelId: 'X', anchorModel: x,
       resolveGeoref, updateModel: applyPatch(models),
     });
     const [stale, latest] = await Promise.all([older, newer]);
     assert.equal(stale.stale, true);
-    assert.equal(latest.counts.aligned, 1, JSON.stringify(latest.counts));
+    assert.equal(finished(latest).counts.aligned, 1, JSON.stringify(latest));
     assert.equal(worldPositionsOf(b.geometryResult!.meshes[0])[0], 101,
-      'the newer B→X alignment must survive the stale B pass rollback (not the old source x=1)');
+      'the newer B→X alignment must survive the superseded B pass (not the old source x=1)');
   });
 
   it('reads immutable store records only after a queued pass enters the transaction (#5048)', async () => {
@@ -653,10 +655,8 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     };
     const params = () => ({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId: string) => models.get(modelId),
       anchorModelId: 'X',
       anchorModel: models.get('X')!,
-      anchorGeoref: resolveGeoref('X', models.get('X')!),
       resolveGeoref,
       updateModel: updateImmutable,
     });
@@ -680,8 +680,7 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     let firstCurrent = true;
     const request = (isCurrent?: () => boolean) => realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: models.get('X')!, anchorGeoref: resolveGeoref('X', models.get('X')!),
+      anchorModelId: 'X', anchorModel: models.get('X')!,
       resolveGeoref, updateModel: updateImmutable, isCurrent,
     });
     const older = request(() => firstCurrent);
@@ -706,14 +705,12 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     // then X is replaced before that request gets ownership.
     const blocker = realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'B', anchorModel: b, anchorGeoref: resolveGeoref('B', b),
+      anchorModelId: 'B', anchorModel: b,
       resolveGeoref, updateModel: applyPatch(models), isCurrent: () => false,
     });
     const queued = realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: models.get('X')!, anchorGeoref: resolveGeoref('X', models.get('X')!),
+      anchorModelId: 'X', anchorModel: models.get('X')!,
       resolveGeoref, updateModel: applyPatch(models),
     });
     models.set('X', replacement);
@@ -725,7 +722,7 @@ describe('realignFederationModels — switching the anchor back restores it (#20
       'the replacement geometry must remain untouched before the stale fence');
   });
 
-  it('does not roll back over a replacement model that arrives during a CRS await (#5048)', async () => {
+  it('aligns the replacement of a model that arrives during a CRS await (#5048, #14950)', async () => {
     const x = model([boxMesh(91, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
     const b = model([boxMesh(92, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }, 'EPSG:4326'));
     const models = new Map<string, TestModel>([['X', x], ['B', b]]);
@@ -737,35 +734,33 @@ describe('realignFederationModels — switching the anchor back restores it (#20
     const resolveWithReplacement = (modelId: string, candidate: TestModel): ModelSpatialPlacement | null => {
       if (modelId === 'B' && !replaced) {
         replaced = true;
-        // `alignGeometryToReference` now awaits its CRS definitions. Queue the
-        // replacement after this resolver returns so it lands in that await,
-        // not before the old transaction chose B.
+        // Queued, so that it lands while the pass waits for the CRS definitions
+        // of the old B.
         queueMicrotask(() => {
           models.set('B', model([boxMesh(93, [9100, 0, 0])], coordinateInfo(), georef({ eastings: 9100 })));
         });
       }
       return resolveGeoref(modelId, candidate);
     };
-    const result = await realignFederationModels<TestModel>({
+    const result = finished(await realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: x, anchorGeoref: resolveGeoref('X', x),
+      anchorModelId: 'X', anchorModel: x,
       resolveGeoref: resolveWithReplacement, updateModel: updateImmutable,
-    });
+    }));
 
     const replacement = models.get('B')!;
-    assert.equal(result.stale, true, 'the old transaction must stop once B is replaced');
-    assert.equal(worldPositionsOf(replacement.geometryResult!.meshes[0])[0], 9100,
-      'rollback must retain the replacement geometry rather than restoring old B');
-    assert.equal(replacement.preAlignment, undefined,
-      'rollback must retain the replacement\'s own baseline rather than installing old B\'s snapshot');
+    assert.deepEqual(result.movedModelIds, ['B']);
+    assert.equal(replacement.geometryResult!.meshes[0].expressId, 93, 'the replacement stays');
+    assert.equal(worldPositionsOf(replacement.geometryResult!.meshes[0])[0], 18200,
+      'the replacement is aligned by its own georeference, not by the old one');
+    assert.equal(replacement.preAlignment!.positions[0][0], 9100,
+      'its baseline is its own, not the one of the model it replaced');
   });
 
-  it('restores shared geometry after an immutable visibility/rename replacement during a CRS await (#5048)', async () => {
+  it('keeps a rename and a visibility change made during the pass (#5048, #14950)', async () => {
     const x = model([boxMesh(94, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
     const b = model([boxMesh(95, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }));
     const models = new Map<string, TestModel>([['X', x], ['B', b]]);
-    const before = new Float32Array(b.geometryResult!.meshes[0].positions);
     const updateImmutable = (modelId: string, patch: Partial<RealignableModel>) => {
       const previous = models.get(modelId);
       if (previous) models.set(modelId, { ...previous, ...patch });
@@ -783,32 +778,29 @@ describe('realignFederationModels — switching the anchor back restores it (#20
       }
       return resolveGeoref(modelId, candidate);
     };
-    const stale = await realignFederationModels<TestModel>({
+    finished(await realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: x, anchorGeoref: resolveGeoref('X', x),
+      anchorModelId: 'X', anchorModel: x,
       resolveGeoref: resolveWithRename, updateModel: updateImmutable,
-    });
+    }));
+    assert.equal(renamed, true, 'fixture: the rename must land during the pass');
 
     const replacement = models.get('B')!;
-    assert.equal(stale.stale, true, 'a replacement record invalidates the in-flight pass');
     assert.equal(replacement.name, 'renamed while aligning');
     assert.equal(replacement.visible, false);
-    assertBytesEqual(replacement.geometryResult!.meshes[0].positions, before,
-      'the replacement still owns B\'s mutated geometry, so stale rollback must restore it');
+    assert.equal(worldPositionsOf(replacement.geometryResult!.meshes[0])[0], 101, 'B is aligned all the same');
 
     const fresh = await realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: models.get('X')!, anchorGeoref: resolveGeoref('X', models.get('X')!),
+      anchorModelId: 'X', anchorModel: models.get('X')!,
       resolveGeoref, updateModel: updateImmutable,
     });
     assert.equal(fresh.stale, false);
     assert.equal(worldPositionsOf(models.get('B')!.geometryResult!.meshes[0])[0], 101,
-      'the next pass starts from B\'s source geometry, rather than double-aligning the abandoned bake');
+      'the next pass starts from B\'s source geometry, rather than aligning it twice');
   });
 
-  it('rolls back when the anchor is replaced during another model\'s CRS await (#5048)', async () => {
+  it('changes nothing when the anchor is replaced during another model\'s CRS await (#5048)', async () => {
     const x = model([boxMesh(96, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
     const b = model([boxMesh(97, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }, 'EPSG:4326'));
     const models = new Map<string, TestModel>([['X', x], ['B', b]]);
@@ -830,19 +822,18 @@ describe('realignFederationModels — switching the anchor back restores it (#20
 
     const result = await realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: x, anchorGeoref: resolveGeoref('X', x),
+      anchorModelId: 'X', anchorModel: x,
       resolveGeoref: resolveWithAnchorReplacement, updateModel: updateImmutable,
     });
 
-    assert.equal(result.stale, true, 'the pass cannot publish against the replaced anchor');
+    assert.deepEqual(result, { stale: true, reason: 'anchor-gone' }, 'the pass cannot publish against the replaced anchor');
     assert.equal(worldPositionsOf(models.get('X')!.geometryResult!.meshes[0])[0], 7000,
-      'rollback must not overwrite the new anchor geometry');
+      'the new anchor geometry must not be overwritten');
     assertBytesEqual(models.get('B')!.geometryResult!.meshes[0].positions, beforeB,
-      'the non-anchor bake is rolled back when its destination anchor changed');
+      'the non-anchor stays put when its destination anchor changed');
   });
 
-  it('rolls back when the anchor is removed during another model\'s CRS await (#5048)', async () => {
+  it('changes nothing when the anchor is removed during another model\'s CRS await (#5048)', async () => {
     const x = model([boxMesh(99, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
     const b = model([boxMesh(100, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }, 'EPSG:4326'));
     const models = new Map<string, TestModel>([['X', x], ['B', b]]);
@@ -862,15 +853,86 @@ describe('realignFederationModels — switching the anchor back restores it (#20
 
     const result = await realignFederationModels<TestModel>({
       models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
-      getModel: (modelId) => models.get(modelId),
-      anchorModelId: 'X', anchorModel: x, anchorGeoref: resolveGeoref('X', x),
+      anchorModelId: 'X', anchorModel: x,
       resolveGeoref: resolveWithAnchorRemoval, updateModel: updateImmutable,
     });
 
-    assert.equal(result.stale, true, 'the pass cannot publish against a removed anchor');
-    assert.equal(models.has('X'), false, 'rollback must not resurrect the removed anchor');
+    assert.deepEqual(result, { stale: true, reason: 'anchor-gone' }, 'the pass cannot publish against a removed anchor');
+    assert.equal(models.has('X'), false, 'the removed anchor must not come back');
     assertBytesEqual(models.get('B')!.geometryResult!.meshes[0].positions, beforeB,
-      'the non-anchor bake is rolled back when its destination anchor disappears');
+      'the non-anchor stays put when its destination anchor disappears');
+  });
+
+  // An edit rebuilds an element and replaces `geometryResult` with one that
+  // shares every other mesh object. When the pass had already moved those
+  // shared meshes, giving up left them behind, unmoved and unrecorded.
+  for (const edited of ['X', 'B'] as const) {
+    it(`finishes with the new shape when an element of ${edited} is rebuilt during a CRS await (#14950)`, async () => {
+      const setup = () => {
+        const x = model([boxMesh(111, [0, 0, 0]), boxMesh(112, [5, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
+        const b = model([boxMesh(113, [1, 0, 0]), boxMesh(114, [6, 0, 0])], coordinateInfo(), georef({ eastings: 100 }));
+        const models = new Map<string, TestModel>([['X', x], ['B', b]]);
+        const update = (modelId: string, patch: Partial<RealignableModel>) => {
+          models.set(modelId, { ...models.get(modelId)!, ...patch });
+        };
+        // What `replaceEntityMeshes` does: a new result and a new mesh list,
+        // one new mesh, the rest shared.
+        const rebuild = () => {
+          const { geometryResult: geometry } = models.get(edited)!;
+          const [first, second] = geometry!.meshes;
+          update(edited, { geometryResult: { ...geometry!, meshes: [first, boxMesh(second.expressId, [30, 0, 0])] } });
+        };
+        const pass = (during: () => void) => realignFederationModels<TestModel>({
+          models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
+          anchorModelId: 'X', anchorModel: models.get('X')!, updateModel: update,
+          resolveGeoref: (modelId, candidate) => {
+            if (modelId === 'B') queueMicrotask(during);
+            return resolveGeoref(modelId, candidate);
+          },
+        });
+        const places = () => [...models].flatMap(([, m]) => m.geometryResult!.meshes.map((mesh) => worldPositionsOf(mesh)[0]));
+        return { models, rebuild, pass, places };
+      };
+
+      const before = setup();
+      before.rebuild();
+      finished(await before.pass(() => {}));
+
+      const meanwhile = setup();
+      let rebuilt = false;
+      finished(await meanwhile.pass(() => { if (!rebuilt) { rebuilt = true; meanwhile.rebuild(); } }));
+
+      assert.deepEqual(before.places(), edited === 'X' ? [0, 30, 101, 106] : [0, 5, 101, 130], 'fixture');
+      assert.deepEqual(meanwhile.places(), before.places(), 'as if the element had been rebuilt before the pass');
+      assert.deepEqual(meanwhile.models.get('B')!.preAlignment!.positions.map((positions) => positions[0]),
+        before.models.get('B')!.preAlignment!.positions.map((positions) => positions[0]), 'and so are the stored own places');
+    });
+  }
+
+  it('changes nothing and says so when a model is rebuilt during every attempt (#14950)', async () => {
+    const x = model([boxMesh(121, [0, 0, 0])], coordinateInfo(), georef({ eastings: 0 }));
+    const b = model([boxMesh(122, [1, 0, 0])], coordinateInfo(), georef({ eastings: 100 }));
+    const models = new Map<string, TestModel>([['X', x], ['B', b]]);
+    let attempts = 0;
+    const result = await realignFederationModels<TestModel>({
+      models: () => Array.from(models.entries()) as Array<[string, TestModel]>,
+      anchorModelId: 'X', anchorModel: x,
+      updateModel: () => assert.fail('nothing may be published'),
+      resolveGeoref: (modelId, candidate) => {
+        if (modelId === 'B') {
+          attempts += 1;
+          queueMicrotask(() => {
+            const current = models.get('B')!;
+            models.set('B', { ...current, geometryResult: { ...current.geometryResult! } });
+          });
+        }
+        return resolveGeoref(modelId, candidate);
+      },
+    });
+    assert.deepEqual(result, { stale: true, reason: 'models-changing' });
+    assert.equal(attempts, MAX_REALIGN_ATTEMPTS);
+    assert.equal(worldPositionsOf(models.get('B')!.geometryResult!.meshes[0])[0], 1);
+    assert.equal(models.get('B')!.preAlignment, undefined);
   });
 });
 

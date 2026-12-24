@@ -160,6 +160,7 @@ export const noticesIt = {
   'notices.federation.noModels': 'Nessun modello caricato: niente da riallineare.',
   'notices.federation.noGeoreference': 'Impossibile riallineare: nessun modello ha una georeferenziazione valida.',
   'notices.federation.realigned': 'Federazione riallineata a "{crs}": {summary}.',
+  'notices.federation.notRealigned': 'La federazione non è stata riallineata: durante il calcolo alcuni modelli sono cambiati, oppure il modello di ancoraggio è stato chiuso. Tutti i modelli restano dove erano, con l’ancoraggio precedente.',
   'notices.federation.count.aligned': 'allineati: {number}',
   'notices.federation.count.reprojected': 'riproiettati: {number}',
   'notices.federation.count.skipped': 'ignorati: {number}',

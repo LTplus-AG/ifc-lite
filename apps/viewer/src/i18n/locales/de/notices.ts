@@ -160,6 +160,7 @@ export const noticesDe = {
   'notices.federation.noModels': 'Keine Modelle geladen – nichts neu auszurichten.',
   'notices.federation.noGeoreference': 'Neu ausrichten nicht möglich: Kein Modell hat eine gültige Georeferenzierung.',
   'notices.federation.realigned': 'Föderation an „{crs}“ neu ausgerichtet: {summary}.',
+  'notices.federation.notRealigned': 'Die Föderation wurde nicht neu ausgerichtet: Während der Berechnung haben sich Modelle geändert, oder das Ankermodell wurde geschlossen. Alle Modelle bleiben, wo sie waren, mit dem bisherigen Anker.',
   'notices.federation.count.aligned': '{number} ausgerichtet',
   'notices.federation.count.reprojected': '{number} umprojiziert',
   'notices.federation.count.skipped': '{number} übersprungen',

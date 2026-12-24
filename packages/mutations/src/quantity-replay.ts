@@ -11,7 +11,7 @@ type QuantityReplayTarget = {
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
-  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean, markDeleted?: boolean): unknown;
   removeQuantityMutation?(entityId: number, qsetName: string, name: string): unknown;
 };
 
@@ -32,9 +32,17 @@ export function replayQuantityMutation(
   // There was no quantity before: it was new, or deleted in the session. Earlier
   // versions recorded the second case as an update without an old value (#14666).
   if (direction === 'undo' && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
-    // `null`: neither the file nor an added set has it, so only its own row has to go.
+    // One that was not deleted before goes with its own row: a reader that came later may show one of
+    // the file, which must stay. One that was is marked as deleted again, also without a reader.
+    const onlyRow = skipHistory && mutation.type === 'CREATE_QUANTITY' && !mutation.oldDeleted
+      && target.removeQuantityMutation !== undefined;
     replay(() => {
-      if (!target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
+      if (mutation.oldDeleted && target.deleteQuantity) {
+        target.deleteQuantity(entityId, psetName, propName, skipHistory, true);
+        return;
+      }
+      // `null`: neither the file nor an added set has it.
+      if (onlyRow || !target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
         target.removeQuantityMutation?.(entityId, psetName, propName);
       }
     });

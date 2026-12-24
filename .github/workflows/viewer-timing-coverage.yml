@@ -1,0 +1,66 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Daily check that apps/viewer/test-durations.json still covers the viewer
+# suite on `main`. Below the limit the lane fails and the reporter opens or
+# updates one issue that carries the refresh command. It runs on no PR, batch
+# or push, because a missing timing is not the fault of whoever is next in the
+# queue. The limit and the reason for it: scripts/refresh-viewer-test-durations.mjs.
+
+name: Viewer timing coverage
+
+on:
+  schedule:
+    # Daily 06:11 UTC, a slot no other scheduled workflow uses.
+    - cron: '11 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viewer-timing-coverage
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    name: Viewer timing coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      detail: ${{ steps.check.outputs.detail }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Check the viewer timing table
+        id: check
+        run: |
+          status=0
+          node scripts/refresh-viewer-test-durations.mjs --check-coverage > "$RUNNER_TEMP/coverage.txt" || status=$?
+          cat "$RUNNER_TEMP/coverage.txt"
+          {
+            echo 'detail<<VIEWER_TIMING_EOF'
+            cat "$RUNNER_TEMP/coverage.txt"
+            echo 'VIEWER_TIMING_EOF'
+          } >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+  report-scheduled-failure:
+    needs: [coverage]
+    if: always() && github.event_name == 'schedule' && needs.coverage.result != 'success'
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      workflow_name: Viewer timing coverage
+      jobs: coverage
+      result: coverage=${{ needs.coverage.result }}
+      detail: ${{ needs.coverage.outputs.detail }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write

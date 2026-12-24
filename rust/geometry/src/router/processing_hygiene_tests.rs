@@ -4,6 +4,9 @@
 use super::SourceHygiene;
 use crate::Mesh;
 
+#[path = "processing_hygiene_before_cut_tests.rs"]
+mod before_cut;
+
 // Analytic triangular prism with a collinear point in each cap boundary. The
 // zero-area cap ears join one long edge to two short side-wall edges (#7292).
 fn collinear_cap_prism(apex_offset: f32, copied_cap_edge: bool) -> Mesh {
@@ -51,16 +54,6 @@ fn issue_7292_boolean_operand_preserves_exact_collinear_cap_subdivision() {
     assert_eq!(array_bits(&mesh.positions), positions, "reuse existing cap indices; no position append/move");
     assert_eq!(array_bits(&mesh.normals), normals, "parallel vertex buffers retain their index domain");
     assert_eq!(mesh.indices.len(), 36, "two zero-area ears removed, two neighbours split");
-}
-
-#[test]
-fn issue_7292_boolean_operand_nonzero_thin_faces_keep_legacy_cleanup() {
-    let mut mesh = collinear_cap_prism(2.0f32.powi(-20), false);
-    let mut legacy = mesh.clone(); legacy.clean_degenerate();
-    let positions = array_bits(&mesh.positions); let normals = array_bits(&mesh.normals);
-    SourceHygiene::BooleanOperand.apply(&mut mesh);
-    assert_eq!(mesh.indices, legacy.indices, "positive-area sub-grid faces get no exact-only repair");
-    assert_eq!(array_bits(&mesh.positions), positions); assert_eq!(array_bits(&mesh.normals), normals);
 }
 
 #[test]

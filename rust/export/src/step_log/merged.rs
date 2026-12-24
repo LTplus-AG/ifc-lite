@@ -76,10 +76,10 @@ pub fn export_merged_models_with_logs(
     let mut sink = io::sink();
     let mut finished = Finished::new(&mut sink, changed.iter().map(|c| c.record).collect());
     finished.write_all(out.as_bytes())?;
-    baked_warnings.extend(finished.keep(changed, &target).into_iter().map(|c| c.message));
-    // Once each, as the TypeScript merge does.
+    // Once each, but one line per changed value: two equal ones are two values. As the TypeScript merge does.
     let mut listed = HashSet::new();
     baked_warnings.retain(|warning| listed.insert(warning.clone()));
+    baked_warnings.extend(finished.keep(changed, &target).into_iter().map(|c| c.message));
     stats.warnings.append(&mut baked_warnings);
     if georef_dropped > 0 {
         stats.warnings.push(format!(

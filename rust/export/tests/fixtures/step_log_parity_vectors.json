@@ -14227,6 +14227,119 @@
     "m0: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.",
     "m1: Entity #22 appears more than once in the source; only its last record was written, and every earlier record with that id was dropped."
    ]
+  },
+  {
+   "name": "merged-equal-values-in-one-list-are-listed-each",
+   "why": "#15029: two equal values in one list are two changed values, so a merge names both, for a list attribute and for a list property.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         2.5,
+         2.5,
+         0
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "shared-type-sets",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 11,
+        "attributeName": "@2",
+        "oldValue": null,
+        "newValue": [
+         {
+          "typed": {
+           "type": "IfcInteger",
+           "value": 2.5
+          }
+         },
+         {
+          "typed": {
+           "type": "IfcInteger",
+           "value": 2.5
+          }
+         }
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(3,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCPROJECT('<GUID>',#35,'P',$,$,$,$,$,$);",
+    "#40=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+    "#41=IFCPROPERTYLISTVALUE('Tags',$,(IFCINTEGER(3),IFCINTEGER(3)),$);",
+    "#42=IFCPROPERTYSET('3wkd_mjInDCfOthy7w_A60',#35,'Pset_Shared',$,(#40,#41));",
+    "#50=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV01',#35,'T1',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "#51=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV02',#35,'T2',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "#52=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV03',#35,'T3',$,$,(#42),$,$,$,.SOLIDWALL.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "warnings": [
+    "m0: Attribute RefLatitude of #15 (IfcSite): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m0: Attribute RefLatitude of #15 (IfcSite): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m1: Attribute ListValues of #11 (IfcPropertyListValue): 2.5 was written as 3, because this attribute holds whole numbers only.",
+    "m1: Attribute ListValues of #11 (IfcPropertyListValue): 2.5 was written as 3, because this attribute holds whole numbers only."
+   ]
   }
  ],
  "refusedCases": [

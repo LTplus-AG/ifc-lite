@@ -1,5 +1,4 @@
 pnpm --filter @ifc-lite/viewer-embed test
 pnpm --filter @ifc-lite/embed-sdk test
-pnpm --filter @ifc-lite/viewer typecheck
 pnpm --filter @ifc-lite/viewer-embed typecheck
 pnpm --filter @ifc-lite/embed-sdk exec tsc --noEmit

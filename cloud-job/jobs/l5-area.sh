@@ -12,9 +12,11 @@ pk() { for p in $(echo "$PT" | cut -d/ -f2 | sort -u); do
     (cd "packages/$p" && npx vitest run $(echo "$PT" | grep "^packages/$p/" | sed "s|^packages/$p/||")) > "$TMPDIR/v" 2>&1; r=$?; [ $r = 0 ] || all=1
     sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$TMPDIR/v" > "$TMPDIR/v2"; echo "RC $r package $p $(grep -aE '^ *Tests ' "$TMPDIR/v2" | tr -s ' ')"; [ $r = 0 ] || grep -aE '^ *(FAIL|×)|AssertionError' "$TMPDIR/v2" | awk '!s[$0]++' | head -12 | sed 's/^/RC   /'; done
   for f in $ST; do node --test --test-reporter=tap "$f" > "$TMPDIR/s" 2>&1; r=$?; [ $r = 0 ] || all=1; echo "RC $r $f $(grep -aE '^# (tests|pass|fail|skipped) ' "$TMPDIR/s" | tr -d '#\n')"; done; }
-pnpm --filter @ifc-lite/viewer typecheck > "$TMPDIR/ty" 2>&1; r=$?; echo "RC $r viewer types"; [ $r = 0 ] || { bad=1; grep 'error TS' "$TMPDIR/ty" | head -20 | sed 's/^/RC /'; }
-for d in apps/viewer $(echo "$PT" | cut -d/ -f1,2 | sort -u); do (cd "$d" && node ../../scripts/typecheck-tests.mjs) > "$TMPDIR/tt" 2>&1; r=$?; echo "RC $r test types $d"; [ $r = 0 ] || { bad=1; grep -E 'error|TS[0-9]' "$TMPDIR/tt" | head -20 | sed 's/^/RC /'; }; done
+# The types are independent of each other: two at a time
+{ echo "pnpm --filter @ifc-lite/viewer typecheck"; for d in apps/viewer $(echo "$PT" | cut -d/ -f1,2 | sort -u); do echo "cd $d && node ../../scripts/typecheck-tests.mjs"; done; } > "$TMPDIR/types.list"
+bash "$H/l5-cmds.sh" "$TMPDIR/types.list" 2 || bad=1
 echo "RC ==== with the fix: all green expected"; all=0; pk; [ $all = 0 ] || bad=1; bash "$H/l5-tests.sh" $VT || bad=1
+[ -z "$EXTRA" ] || { echo "RC ==== packages"; bash "$H/l5-cmds.sh" "$H/$EXTRA" 2 || bad=1; }
 echo "RC ==== with main's code: red expected"; git checkout -q "$M" -- $CODE || { echo "RC CHECKOUT FAILED"; bad=1; }
 echo "RC files set back: $(echo "$CODE" | grep -c .)"; pk; BRIEF=1 bash "$H/l5-tests.sh" $VT
 git checkout -q HEAD -- .; exit $bad

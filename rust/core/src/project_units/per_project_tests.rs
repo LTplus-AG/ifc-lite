@@ -122,3 +122,19 @@ fn a_shape_in_the_context_of_another_project_is_counted_14634() {
     assert_eq!(map.in_other_context(&[10, 11, 12, 13], &mut decoder), 2);
     assert_eq!((scale(&map, 12), scale(&map, 13)), (Some(0.001), None), "the project decides");
 }
+
+/// `IfcProduct.Representation` may name any `IfcProductRepresentation`, not
+/// only the `IfcProductDefinitionShape` most files write.
+#[test]
+fn a_plain_product_representation_has_its_context_read_14634() {
+    let ifc = file(
+        MM,
+        "#10=IFCWALL('w',$,$,$,$,$,#31,$,$);\n#30=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,$,$);\n\
+         #31=IFCPRODUCTREPRESENTATION($,$,(#32));\n#32=IFCSHAPEREPRESENTATION(#30,'Body','SweptSolid',());",
+    )
+    .replace("'Two',$,$,$,$,$,#90", "'Two',$,$,$,$,(#30),#90");
+    let content = ifc.as_bytes();
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let map = ProjectUnitMap::resolve(content, &find_project_ids(content), &mut decoder).expect("the units differ");
+    assert_eq!(map.in_other_context(&[10], &mut decoder), 1);
+}

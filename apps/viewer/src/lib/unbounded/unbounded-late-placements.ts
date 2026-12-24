@@ -170,6 +170,8 @@ export class LatePlacements {
   private closed = 0;
   /** Those bytes. The next window goes on in the middle of a record, and perhaps of a string. */
   private open?: Part;
+  /** The ids inside each block ascend. */
+  private ascending = true;
 
   constructor(private readonly read: Read, private readonly limits: Limits = LIMITS) {
     this.budget = limits.read;
@@ -181,12 +183,13 @@ export class LatePlacements {
    * Returns the products to assign now. The others come from `rest()`.
    */
   async take(out: UnboundedScanChunk, window: Uint8Array, start: number, index: EntityBlockIndex): Promise<ProductColumns> {
-    const part = new Part(window, start, this.open), end = start + window.length;
+    this.ascending = !index.mergeCount;
+    const part = new Part(window, start, this.ascending, this.open), end = start + window.length;
     for (let i = 0; i < out.blockLens.length; i++) {
       this.closed = Math.max(this.closed, out.blockStartHi[i]! * 2 ** 32 + out.blockStartLo[i]! + out.blockLens[i]!);
     }
     const open = end - this.closed <= MAX_BLOCK_BYTES ? part.slice(this.closed, end) : undefined;
-    this.open = open && new Part(open.slice(), this.closed);
+    this.open = open && new Part(open.slice(), this.closed, this.ascending);
     const rows = waitingRows(out);
     if (!rows.length) return out;
     // Behind the last closed block a record begins or a comment. Before the first one stands the HEADER.
@@ -205,6 +208,7 @@ export class LatePlacements {
   /** The products that had to wait, once `index` is complete. Those without a position still name the record that is missing. */
   async *rest(index: EntityBlockIndex): AsyncGenerator<ProductColumns, void, void> {
     if (!this.waitingCount) return;
+    this.ascending = !index.mergeCount;
     const all = join(this.waiting.splice(0), this.waitingCount), parents = all.prodUnresolvedParent;
     // Neighbours in the file share the blocks that are read.
     const order = Uint32Array.from(parents.keys()).sort((a, b) => parents[a]! - parents[b]! || a - b), blocks = findBlocks(index);
@@ -246,7 +250,7 @@ export class LatePlacements {
       for (const { start, end, ids } of reads(open.values(), blocks, held?.part)) {
         this.budget -= end - start;
         if (left-- <= 0 || this.budget < 0 || records.full) return;
-        const bytes = await this.read(start, end), part = new Part(bytes, start), asked = new Set(ids);
+        const bytes = await this.read(start, end), part = new Part(bytes, start, this.ascending), asked = new Set(ids);
         const missing = follow(ids, records, id => this.first(id, blocks, held, part, start, asked), (id, record) => {
           if (record.buffer !== bytes.buffer) return record;
           // A copy, so that the bytes read do not stay in memory for one record of them.

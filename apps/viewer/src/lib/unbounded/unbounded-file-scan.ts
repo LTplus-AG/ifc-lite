@@ -37,7 +37,6 @@ function fileReader(file: FileSource) {
 }
 
 function appendIndex(index: EntityBlockIndex, maps: Set<number>, out: UnboundedScanChunk): void {
-  if (index.blockCount + out.blockMinIds.length > MAX_BLOCKS) throw new RangeError('IFC block index budget exceeded');
   index.appendBatch(out.blockMinIds, out.blockMaxIds, out.blockStartLo, out.blockStartHi, out.blockLens);
   for (const id of out.repMapIds) {
     maps.add(id);
@@ -55,7 +54,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
   const units = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
   const preamble = readStepPreamble(head);
-  const index = new EntityBlockIndex(256);
+  const index = new EntityBlockIndex(256, MAX_BLOCKS);
   const maps = new Set<number>();
   const ids: number[] = [];
   const voidKeys: number[] = [], voidVals: number[] = [], styleKeys: number[] = [], styleVals: number[] = [];
@@ -117,9 +116,10 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
 export async function* scanFile(
   file: FileSource,
   frame: ScanFrame,
+  maxBlocks = MAX_BLOCKS,
 ): AsyncGenerator<Batch, ScanCompletePayload, void> {
   const read = fileReader(file);
-  const index = new EntityBlockIndex();
+  const index = new EntityBlockIndex(4096, maxBlocks);
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
   const firsts = new FirstProducts();

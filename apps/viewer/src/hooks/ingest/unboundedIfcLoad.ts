@@ -178,7 +178,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -200,6 +200,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
+        if (unreadStoreys) toast.info(resolve('notices.load.unreadStoreys', { count: unreadStoreys }));
         activeRenderer.requestRender();
       },
       onFirstPlace({ boundsMinYup, boundsMaxYup }) {

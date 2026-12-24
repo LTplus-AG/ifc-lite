@@ -144,6 +144,7 @@ export const noticesEn = {
   'notices.load.storedShapeKept': 'Parametric geometry kept its stored shape: {reason}',
   'notices.load.storedShapesKept': 'Parametric geometry kept its stored shape: {reason} (+{more} more, see console)',
   'notices.load.partialIndex': 'Partial IFC index. Oversized IDs: {oversized}, places with missing or incomplete records: {incomplete}.',
+  'notices.load.unreadStoreys': 'Storeys whose height could not be read: {count}. The IDs of this file say too little about where a record is.',
   'notices.load.rasterOrphans': '{files}: no image of the same name was selected beside it.',
   // DXF
   'notices.dxf.unreadable': "Couldn't read \"{file}\".",

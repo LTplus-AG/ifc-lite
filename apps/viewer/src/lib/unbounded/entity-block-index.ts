@@ -10,11 +10,22 @@
  * interval search even when a file contains out-of-order runs (~9.6 MiB at 100 GB).
  * Zero `Uint32Array` file-offset truncation — all offsets use exact IEEE-754 f64
  * integers (safe up to 2^53 = 9 PB).
+ *
+ * An index with a limit joins neighbouring blocks when it is full (`entity-block-merge.ts`). The ids inside such a
+ * block do not ascend.
  */
+
+import { mergeNeighbours, MERGE_STEPS } from './entity-block-merge.js';
 
 export interface EntityBlockSpan {
   start: number;
   byteLength: number;
+}
+
+/** A block with the lowest and the highest id in it. */
+export interface EntityBlock extends EntityBlockSpan {
+  minId: number;
+  maxId: number;
 }
 
 export interface SerializedEntityBlocks {
@@ -30,8 +41,8 @@ export interface SerializedEntityBlocks {
 
 const TWO32 = 4294967296;
 const BLOCKS_PER_LOOKUP_GROUP = 8;
-const COALESCE_GAP_BYTES = 64 * 1024;
-const MAX_COALESCED_READ_BYTES = 2 * 1024 * 1024;
+/** Each join frees at least half of what came since the last one, so an index with room left does with fewer. */
+const MAX_TIGHT_MERGES = 24;
 
 export class EntityBlockIndex {
   private cap: number;
@@ -44,8 +55,12 @@ export class EntityBlockIndex {
   private prefixMaxIds: Uint32Array = new Uint32Array(0);
   private disjoint = true;
   private lookupTree?: { groupCount: number; maxIds: Uint32Array };
+  private mergeStep = 0;
+  private merges = 0;
+  private tightMerges = 0;
 
-  constructor(initialCap = 4096) {
+  /** With `maxBlocks`, blocks have to be appended in the order of the file. */
+  constructor(initialCap = 4096, private readonly maxBlocks = Infinity) {
     this.cap = Math.max(64, initialCap);
     this.minIds = new Uint32Array(this.cap);
     this.maxIds = new Uint32Array(this.cap);
@@ -79,6 +94,8 @@ export class EntityBlockIndex {
   }
 
   get blockCount(): number { return this.len; }
+  /** How often blocks were joined. Each time, all that were there before are replaced. */
+  get mergeCount(): number { return this.merges; }
   get isDisjoint(): boolean { return this.disjoint; }
   /** Highest express id in a finalized index; 0 when it holds no block. */
   get maxId(): number { return this.prefixMaxIds[this.len - 1] ?? 0; }
@@ -91,19 +108,40 @@ export class EntityBlockIndex {
     byteLens: Uint32Array,
   ): void {
     const n = Math.min(minIds.length, maxIds.length, startLo.length, startHi.length, byteLens.length);
-    if (n === 0) return;
-    this.lookupTree = undefined;
-    if (this.len + n > this.cap) {
-      let next = Math.max(64, this.cap * 2);
-      while (next < this.len + n) next *= 2;
-      this.grow(next);
+    for (let from = 0, to = 0; from < n; from = to) {
+      if (this.len >= this.maxBlocks) this.makeRoom();
+      to = Math.min(n, from + this.maxBlocks - this.len);
+      const end = this.len + to - from;
+      this.lookupTree = undefined;
+      if (end > this.cap) {
+        let next = Math.max(64, this.cap * 2);
+        while (next < end) next *= 2;
+        this.grow(next);
+      }
+      this.minIds.set(minIds.subarray(from, to), this.len);
+      this.maxIds.set(maxIds.subarray(from, to), this.len);
+      this.startLo.set(startLo.subarray(from, to), this.len);
+      this.startHi.set(startHi.subarray(from, to), this.len);
+      this.byteLens.set(byteLens.subarray(from, to), this.len);
+      this.len = end;
     }
-    this.minIds.set(minIds.subarray(0, n), this.len);
-    this.maxIds.set(maxIds.subarray(0, n), this.len);
-    this.startLo.set(startLo.subarray(0, n), this.len);
-    this.startHi.set(startHi.subarray(0, n), this.len);
-    this.byteLens.set(byteLens.subarray(0, n), this.len);
-    this.len += n;
+  }
+
+  /**
+   * Join blocks until a quarter of the limit is free again, so that this happens rarely. When no step frees that much,
+   * less will do, but only so many times: each join goes over all blocks.
+   */
+  private makeRoom(): void {
+    this.merges++;
+    const { minIds, maxIds, startLo, startHi, byteLens } = this, last = MERGE_STEPS.length - 1;
+    for (; ; this.mergeStep++) {
+      const { bytes, gap } = MERGE_STEPS[this.mergeStep]!;
+      this.len = mergeNeighbours({ minIds, maxIds, startLo, startHi, byteLens }, this.len, bytes, gap);
+      if (this.len <= this.maxBlocks * 0.75) return;
+      if (this.mergeStep < last) continue;
+      if (this.len < this.maxBlocks && this.tightMerges++ < MAX_TIGHT_MERGES) return;
+      throw new RangeError('IFC block index budget exceeded');
+    }
   }
 
   private grow(nextCap: number): void {
@@ -181,19 +219,13 @@ export class EntityBlockIndex {
     return right;
   }
 
+  private span(row: number): EntityBlockSpan {
+    return { start: this.startLo[row]! + this.startHi[row]! * TWO32, byteLength: this.byteLens[row]! };
+  }
+
   /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
   findSpansForId(expressId: number, probes?: { remaining: number }): EntityBlockSpan[] {
-    if (this.len === 0) return [];
-    const uid = expressId >>> 0;
-    if (this.disjoint) {
-      const right = this.lastStartingBeforeOrAt(uid);
-      if (right < 0) return [];
-      if (uid <= this.maxIds[right]!) {
-        return [{ start: this.startLo[right]! + this.startHi[right]! * TWO32, byteLength: this.byteLens[right]! }];
-      }
-      return [];
-    }
-    return [...this.overlappingSpans(Uint32Array.of(uid), probes)];
+    return [...this.findSpansForSortedIds(Uint32Array.of(expressId), probes)];
   }
 
   /** Group maxima let a broad range coexist with many unrelated narrow ranges
@@ -214,15 +246,39 @@ export class EntityBlockIndex {
   }
 
   /** Visit each candidate block once for a sorted batch of IDs. */
-  *findSpansForSortedIds(sortedIds: Uint32Array, probes: { remaining: number }): Iterable<EntityBlockSpan> {
-    if (this.disjoint) {
-      for (const id of sortedIds) yield* this.findSpansForId(id, probes);
-    } else {
-      yield* this.overlappingSpans(sortedIds, probes);
+  *findSpansForSortedIds(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlockSpan> {
+    for (const row of this.rowsFor(sortedIds, probes)) yield this.span(row);
+  }
+
+  /** Every block that can hold one of the ids, once, in the order of the file. Nothing when it takes more than `probes` to tell. */
+  blocksInFileOrder(sortedIds: Uint32Array, probes: number): EntityBlock[] | undefined {
+    const blocks: EntityBlock[] = [];
+    try {
+      for (const row of this.rowsFor(sortedIds, { remaining: probes })) {
+        blocks.push({ ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! });
+      }
+    } catch (error) {
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    }
+    return blocks.sort((a, b) => a.start - b.start);
+  }
+
+  private *rowsFor(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<number> {
+    if (!this.disjoint) {
+      yield* this.overlappingRows(sortedIds, probes);
+      return;
+    }
+    let previous = -1;
+    for (const id of sortedIds) {
+      const row = this.lastStartingBeforeOrAt(id);
+      if (row === previous || row < 0 || id > this.maxIds[row]!) continue;
+      previous = row;
+      yield row;
     }
   }
 
-  private *overlappingSpans(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlockSpan> {
+  private *overlappingRows(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<number> {
     if (!sortedIds.length || !this.len || this.prefixMaxIds[this.len - 1]! < sortedIds[0]!) return;
     const charge = () => {
       if (probes && --probes.remaining < 0) throw new RangeError('IFC block lookup budget exceeded');
@@ -250,7 +306,7 @@ export class EntityBlockIndex {
         for (let i = ends[j]!; i > previous && this.prefixMaxIds[i]! >= id; i--) {
           charge();
           if (this.maxIds[i]! >= id) {
-            yield { start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! };
+            yield i;
           }
         }
         previous = ends[j]!;
@@ -287,52 +343,10 @@ export class EntityBlockIndex {
         if (hit === sortedIds.length || sortedIds[hit]! > this.prefixMaxIds[i]!) continue;
         charge();
         if (sortedIds[hit]! <= this.maxIds[i]!) {
-          yield { start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! };
+          yield i;
         }
       }
     }
-  }
-
-  /** Resolve a sorted list of `expressId`s into coalesced 64-bit file read spans (`<= 2 MiB` each). */
-  coalesceSpansForSortedIds(sortedIds: Uint32Array): EntityBlockSpan[] {
-    const raw: EntityBlockSpan[] = [];
-    const seenStarts = new Set<number>();
-    for (let i = 0; i < sortedIds.length; i++) {
-      const id = sortedIds[i]! >>> 0;
-      if (i > 0 && id === (sortedIds[i - 1]! >>> 0)) continue;
-      for (const sp of this.findSpansForId(id)) {
-        if (!seenStarts.has(sp.start)) {
-          seenStarts.add(sp.start);
-          raw.push(sp);
-        }
-      }
-    }
-    const pushBounded = (out: EntityBlockSpan[], start: number, byteLength: number) => {
-      let off = start;
-      let rem = byteLength;
-      while (rem > MAX_COALESCED_READ_BYTES) {
-        out.push({ start: off, byteLength: MAX_COALESCED_READ_BYTES });
-        off += MAX_COALESCED_READ_BYTES;
-        rem -= MAX_COALESCED_READ_BYTES;
-      }
-      if (rem > 0) out.push({ start: off, byteLength: rem });
-    };
-    if (raw.length === 0) return [];
-    raw.sort((a, b) => a.start - b.start);
-    const merged: EntityBlockSpan[] = [];
-    pushBounded(merged, raw[0]!.start, raw[0]!.byteLength);
-    for (let i = 1; i < raw.length; i++) {
-      const cur = raw[i]!;
-      const prev = merged[merged.length - 1]!;
-      const prevEnd = prev.start + prev.byteLength;
-      const newEnd = Math.max(prevEnd, cur.start + cur.byteLength);
-      if (cur.start <= prevEnd + COALESCE_GAP_BYTES && newEnd - prev.start <= MAX_COALESCED_READ_BYTES) {
-        prev.byteLength = newEnd - prev.start;
-      } else {
-        pushBounded(merged, cur.start, cur.byteLength);
-      }
-    }
-    return merged;
   }
 }
 

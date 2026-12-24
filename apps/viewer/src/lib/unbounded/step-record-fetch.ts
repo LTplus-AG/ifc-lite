@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { EntityBlockIndex } from './entity-block-index.js';
+import type { EntityBlock, EntityBlockIndex } from './entity-block-index.js';
 import { findStepRecordsInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import type { BudgetedRecordBatchResult } from './unbounded-hydration-extract.js';
 
@@ -11,37 +11,90 @@ export interface UnboundedFileReader {
   slice(start?: number, end?: number): { arrayBuffer(): Promise<ArrayBuffer> };
 }
 
-export const MAX_BLOCK_READ_BYTES = 2 * 1024 * 1024;
+export type LocatedStepRecord = DecodedStepRecord & { byteOffset: number };
+interface FetchedRecords extends BudgetedRecordBatchResult { records: Map<number, LocatedStepRecord> }
 
-/** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. An aborted `signal` stops it before the next read. */
+/** What one call may cost in a file where the ids say little about the place of a record. */
+export interface FetchLimits { probes: number; readBytes: number }
+/** For a single record. The mesher allows a tile as much. */
+export const RECORD_LIMITS: FetchLimits = { probes: 262_144, readBytes: 64 * 1024 * 1024 };
+/** For many records: a block of 256 KiB for each of about a thousand. */
+const BATCH_LIMITS: FetchLimits = { probes: 262_144, readBytes: 256 * 1024 * 1024 };
+
+const MAX_JOINED_READ_BYTES = 2 * 1024 * 1024;
+const MAX_GAP_BYTES = 64 * 1024;
+/** Read of one block at most, as for the mesher. A longer one holds a single long record or a long comment. */
+const MAX_BLOCK_READ_BYTES = 4 * 1024 * 1024;
+
+/** A record could not be looked for in every place where it can stand. That does not mean that the file lacks it. */
+export class UnreadRecordError extends Error {
+  constructor(readonly expressId: number) {
+    super(`#${expressId} could not be looked for in the whole file`);
+    this.name = 'UnreadRecordError';
+  }
+}
+
+/** Neighbouring blocks in one read. A block that is too long comes alone. */
+function* joinedReads(blocks: readonly EntityBlock[]): Generator<{ start: number; end: number; tooLong?: EntityBlock }> {
+  let read: { start: number; end: number } | undefined;
+  for (const block of blocks) {
+    const { start } = block, end = start + block.byteLength;
+    if (read && start <= read.end + MAX_GAP_BYTES && end - read.start <= MAX_JOINED_READ_BYTES) {
+      read.end = Math.max(read.end, end);
+      continue;
+    }
+    if (read) yield read;
+    read = { start, end };
+    if (block.byteLength > MAX_BLOCK_READ_BYTES) {
+      yield { start, end: start + MAX_BLOCK_READ_BYTES, tooLong: block };
+      read = undefined;
+    }
+  }
+  if (read) yield read;
+}
+
+/**
+ * Batch fetch capped by cumulative decoded UTF-16 byte budget, and by `limits`. Reads in the order of the file: of two
+ * records with one number the first counts, as for the mesher. A record behind a place that was not read is left out,
+ * and `truncated` says so. An aborted `signal` stops it before the next read.
+ */
 export async function fetchStepRecords(
   file: UnboundedFileReader,
   blocks: EntityBlockIndex,
   ids: readonly number[],
   maxBytes: number,
   signal?: AbortSignal,
-): Promise<BudgetedRecordBatchResult> {
-  const records = new Map<number, DecodedStepRecord>();
-  if (ids.length === 0) return { records, usedBytes: 0, truncated: false };
+  limits = BATCH_LIMITS,
+): Promise<FetchedRecords> {
+  const records = new Map<number, LocatedStepRecord>();
   const remaining = new Set<number>();
   for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
   if (remaining.size === 0) return { records, usedBytes: 0, truncated: false };
-  const sorted = Uint32Array.from(remaining).sort((a, b) => a - b);
-  const spans = blocks.coalesceSpansForSortedIds(sorted);
-  let usedBytes = 0;
+  const candidates = blocks.blocksInFileOrder(Uint32Array.from(remaining).sort(), limits.probes);
+  if (!candidates) return { records, usedBytes: 0, truncated: true };
+  let usedBytes = 0, readBytes = 0;
   let truncated = false;
-  for (const sp of spans) {
+  for (const { start, end, tooLong } of joinedReads(candidates)) {
     signal?.throwIfAborted();
-    if (remaining.size === 0 || truncated) break;
-    if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) { truncated = true; continue; }
-    if (usedBytes >= maxBytes) { truncated = true; break; }
-    const bytes = new Uint8Array(await file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer());
+    if (remaining.size === 0) break;
+    readBytes += end - start;
+    if (usedBytes >= maxBytes || readBytes > limits.readBytes) { truncated = true; break; }
+    const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
+    let full = false;
     for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
       const recBytes = rec.body.length * 2 + 128;
-      if (usedBytes + recBytes > maxBytes) { truncated = true; break; }
-      records.set(id, rec);
+      if (usedBytes + recBytes > maxBytes) { full = true; break; }
+      records.set(id, { ...rec, byteOffset: start + rec.localOffset });
       remaining.delete(id);
       usedBytes += recBytes;
+    }
+    if (full) { truncated = true; break; }
+    if (!tooLong) continue;
+    // Its end is not read. A record found further on might not be the first.
+    for (const id of remaining) {
+      if (id < tooLong.minId || id > tooLong.maxId) continue;
+      remaining.delete(id);
+      truncated = true;
     }
   }
   return { records, usedBytes, truncated };

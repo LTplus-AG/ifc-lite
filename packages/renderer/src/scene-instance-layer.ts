@@ -141,6 +141,7 @@ export abstract class SceneInstanceLayer extends SceneCore {
     addInstancedShardIn(this, SceneInstanceLayer.lifecycleBridge, device, shard, modelIndex);
   }
   unionInstancedWorldAabb(eid: number, dv: DataView, matOffset: number, anchors: Float64Array, lmnx: number, lmny: number, lmnz: number, lmxx: number, lmxy: number, lmxz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } {
+    if (!this.boundingBoxes.has(eid) && this.meshDataMap.has(eid)) this.flatBoundsUnfolded.add(eid);
     return unionInstanceBounds(this.boundingBoxes, eid, dv, matOffset, anchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
   }
   /** Drawn templates holding an occurrence of `expressId` (in `modelIndex` if given), for the hover outline (#5745). */

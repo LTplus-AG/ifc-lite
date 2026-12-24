@@ -1,0 +1,157 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15027: an element owning both plain (flat) and repeated (instanced) shapes
+ * must expose the union of both in `Scene.getEntityBoundingBox` and
+ * `boundingBoxes` regardless of upload order, before and after
+ * `releaseGeometryData()` / `finishEphemeralStreaming()`, without recomputing
+ * the union on repeated reads.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { decodeInstancedShard, encodeInstancedShard, type MeshData } from '@ifc-lite/geometry';
+import type { RenderPipeline } from './pipeline.js';
+import { Scene } from './scene.js';
+
+(globalThis as Record<string, unknown>).GPUBufferUsage = {
+  MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16,
+  VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512,
+};
+
+const ENTITY_ID = 5;
+const BOX_INDICES = new Uint32Array([
+  0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+  0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2,
+  2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
+]);
+const boxPositions = (x: number) => new Float32Array([
+  x, 0, 0, x + 1, 0, 0, x + 1, 1, 0, x, 1, 0,
+  x, 0, 1, x + 1, 0, 1, x + 1, 1, 1, x, 1, 1,
+]);
+const boxNormals = () => new Float32Array(24).fill(Math.SQRT1_2);
+
+// Orthographic viewProj (column-major): x in [-5, 25] -> [-1, 1], y in [-5, 5] -> [-1, 1], z in [-10, 10] -> [0, 1].
+// On a 300x100 viewport, x=[-0.5..0.5] projects to px [45..55] and x=[20..21] projects to px [250..260].
+const VIEW_PROJ = new Float32Array([
+  1 / 15, 0, 0, 0,
+  0, 0.2, 0, 0,
+  0, 0, 0.05, 0,
+  -2 / 3, 0, 0.5, 1,
+]);
+
+function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
+  const device = {
+    limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
+    createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+    createBindGroup: () => ({}),
+    createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
+    queue: { writeBuffer() {}, submit() {} },
+  } as unknown as GPUDevice;
+  const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+  return { device, pipeline };
+}
+
+function plainMesh(expressId: number, x: number): MeshData {
+  return {
+    expressId,
+    ifcType: 'IfcWall',
+    modelIndex: 0,
+    color: [1, 0, 0, 1],
+    positions: boxPositions(x),
+    normals: boxNormals(),
+    indices: BOX_INDICES.slice(),
+  };
+}
+
+function repeatedShard(expressId: number, x: number) {
+  return decodeInstancedShard(encodeInstancedShard(
+    [{ positions: boxPositions(0), normals: boxNormals(), indices: BOX_INDICES, origin: [0, 0, 0] }],
+    [{ templateIndex: 0, entityId: expressId, color: [0, 1, 0, 1], transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }],
+  ));
+}
+
+async function buildMixedScene(order: 'plain-first' | 'repeated-first', finalize = true): Promise<Scene> {
+  const { device, pipeline } = fakeGpu();
+  const scene = new Scene(undefined, () => true);
+  scene.setQuantizedBatches(true);
+  const addPlain = () => {
+    scene.queueMeshes([plainMesh(ENTITY_ID, 20)]);
+    scene.flushPending(device, pipeline, 1000);
+  };
+  const addRepeated = () => {
+    scene.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 0);
+  };
+  if (order === 'plain-first') {
+    addPlain();
+    addRepeated();
+  } else {
+    addRepeated();
+    addPlain();
+  }
+  if (finalize) await scene.finalizeStreamingAsync(device, pipeline);
+  return scene;
+}
+
+function assertUnionAndQueries(scene: Scene, label: string): void {
+  const box = scene.getEntityBoundingBox(ENTITY_ID);
+  assert.ok(box, `${label}: bounding box present`);
+  assert.equal(box.min.x, -0.5, `${label}: min.x includes repeated part`);
+  assert.equal(box.max.x, 21, `${label}: max.x includes plain part`);
+  assert.equal(box.min.z, -1, `${label}: min.z includes repeated part`);
+  assert.equal(box.max.z, 1, `${label}: max.z includes plain part`);
+
+  // Caching check: repeated calls reuse the cached box object without recomputing the union.
+  assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), box, `${label}: second read hits cached union`);
+
+  // CPU picking hits both the repeated part (x=0) and the plain part (x=20.5).
+  assert.equal(scene.raycast({ x: 0, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID, `${label}: raycast hits repeated part`);
+  assert.equal(scene.raycast({ x: 20.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID, `${label}: raycast hits plain part`);
+
+  // Rectangle selection selects the entity when dragging tightly around either part alone.
+  assert.deepEqual([...scene.selectRect(40, 0, 60, 100, 300, 100, VIEW_PROJ)], [ENTITY_ID], `${label}: rect around repeated part selects entity`);
+  assert.deepEqual([...scene.selectRect(240, 0, 270, 100, 300, 100, VIEW_PROJ)], [ENTITY_ID], `${label}: rect around plain part selects entity`);
+}
+
+describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
+  for (const order of ['plain-first', 'repeated-first'] as const) {
+    it(`unions plain and repeated bounds (${order}), before and after releaseGeometryData`, async () => {
+      const scene = await buildMixedScene(order, true);
+      assertUnionAndQueries(scene, `${order} before release`);
+
+      // Release without touching getEntityBoundingBox first on a fresh scene so release itself must fold both.
+      const fresh = await buildMixedScene(order, true);
+      fresh.releaseGeometryData();
+      assertUnionAndQueries(fresh, `${order} after release (unwarmed)`);
+
+      scene.releaseGeometryData();
+      assertUnionAndQueries(scene, `${order} after release (warmed)`);
+    });
+
+    it(`preserves plain and repeated union across finishEphemeralStreaming (${order})`, async () => {
+      const scene = await buildMixedScene(order, false);
+      scene.finishEphemeralStreaming();
+      assertUnionAndQueries(scene, `${order} after finishEphemeralStreaming`);
+    });
+  }
+
+  it('keeps the union of plain and repeated parts after translateMeshesForEntity and rotateMeshesForEntity', async () => {
+    const scene = await buildMixedScene('plain-first', true);
+    assert.equal(scene.translateMeshesForEntity(ENTITY_ID, [2, 0, 0]), true);
+    const moved = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(moved);
+    assert.equal(moved.min.x, 1.5);
+    assert.equal(moved.max.x, 23);
+    assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), moved);
+    assert.equal(scene.raycast({ x: 22.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID);
+
+    assert.equal(scene.rotateMeshesForEntity(ENTITY_ID, Math.PI / 2, [22.5, 0, 0.5]), true);
+    const rotated = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(rotated);
+    assert.equal(rotated.min.x, 1.5, 'repeated part stays in box after rotating plain part');
+    assert.ok(Math.abs(rotated.max.x - 23) < 1e-5, 'rotated plain part stays in box');
+    assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), rotated);
+  });
+});

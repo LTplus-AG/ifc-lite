@@ -41,7 +41,7 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   // so caching the inverted-empty sentinel here would publish a geometry-less
   // entity to every CPU consumer with a garbage box (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
-    cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
+    cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
@@ -50,6 +50,7 @@ export function finishEphemeralStreamingInScene(scene: SceneBatchLayer, bridge: 
   scene.buckets.clear();
   scene.meshDataBucket = new Map();
   scene.meshDataMap.clear();
+  scene.flatBoundsUnfolded.clear();
   scene.bumpPickGeometryRevision();
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
@@ -94,13 +95,14 @@ export function releaseGeometryDataInScene(scene: SceneBatchLayer): void {
   // Same rule as `finishEphemeralStreaming`: an entity with no usable vertex
   // gets no entry rather than the inverted-empty sentinel (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
-    cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
+    cachedWorldAabb(expressId, pieces, scene.boundingBoxes, scene.flatBoundsUnfolded);
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
   scene.modelTranslations.forgetPlacements(); // placed copies share the source arrays
   // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();
+  scene.flatBoundsUnfolded.clear();
   scene.bumpPickGeometryRevision();
   // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();

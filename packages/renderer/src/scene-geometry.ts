@@ -375,13 +375,25 @@ export function splitMeshDataForBufferLimit(meshDataArray: MeshData[], maxBuffer
   return chunks;
 }
 
-/** Never cache an empty sentinel: a later streaming fragment may add vertices. */
+/** Never cache an empty sentinel: a later streaming fragment may add vertices.
+ *  When `unfolded` names `id`, fold `pieces` into `cache.get(id)` once and clear it (#15027). */
 export function cachedWorldAabb(
-  id: number, pieces: readonly AabbPiece[] | undefined, cache: Map<number, BoundingBox>,
+  id: number, pieces: readonly AabbPiece[] | undefined, cache: Map<number, BoundingBox>, unfolded?: Set<number>,
 ): BoundingBox | null {
   const cached = cache.get(id);
-  if (cached) return cached;
-  const box = worldAabbFromPieces(pieces);
+  const needsFlat = unfolded !== undefined && unfolded.size > 0 && unfolded.has(id);
+  if (cached && !needsFlat) return cached;
+  const flat = worldAabbFromPieces(pieces);
+  if (needsFlat) unfolded.delete(id);
+  if (cached && flat) {
+    const merged: BoundingBox = {
+      min: { x: Math.min(cached.min.x, flat.min.x), y: Math.min(cached.min.y, flat.min.y), z: Math.min(cached.min.z, flat.min.z) },
+      max: { x: Math.max(cached.max.x, flat.max.x), y: Math.max(cached.max.y, flat.max.y), z: Math.max(cached.max.z, flat.max.z) },
+    };
+    cache.set(id, merged);
+    return merged;
+  }
+  const box = cached ?? flat;
   if (box) cache.set(id, box);
   return box;
 }

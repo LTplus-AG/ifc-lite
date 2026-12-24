@@ -111,6 +111,8 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
       // is a union that also covered the freed occurrences — recompute it
       // from exactly the survivors rather than leave it oversized.
       recomputeInstancedWorldAabb(scene, eid, kept);
+      if (scene.meshDataMap.has(eid) && scene.boundingBoxes.has(eid)) scene.flatBoundsUnfolded.add(eid);
+      else scene.flatBoundsUnfolded.delete(eid);
       continue;
     }
     // Last occurrence gone: the id is no longer instanced at all.
@@ -124,6 +126,7 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
     // which clears it on its own schedule.
     if (!scene.meshDataMap.has(eid)) {
       scene.boundingBoxes.delete(eid);
+      scene.flatBoundsUnfolded.delete(eid);
     }
   }
 

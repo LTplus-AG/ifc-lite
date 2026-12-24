@@ -122,6 +122,21 @@ describe('the elements of a system in an IFCX export (#14922)', () => {
     });
   }
 
+  it('changes only: an opening or a type in a system gets no node, and the result names it', async () => {
+    const store = await step('IFC4', rooted(20, 'IFCWALL', 'wall', 9), rooted(23, 'IFCOPENINGELEMENT', 'opening', 9), rooted(24, 'IFCWALLTYPE', 'type', 10),
+      rooted(30, 'IFCSYSTEM', 'system', 5));
+    const view = viewOf(store);
+    const relation = assign(view, 90, 30, 20, 23, 24);
+    const { content, stats } = new Ifc5Exporter(store, null, view).export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([relation]) });
+    const { data } = JSON.parse(content) as { data: { path?: string; attributes?: Record<string, unknown> }[] };
+    expect(data.filter(({ path }) => typeof path !== 'string')).toEqual([]);
+    expect(data.filter(({ attributes }) => attributes?.['bsi::ifc::system::partofsystem'])).toHaveLength(1);
+    const source = new Ifc5Exporter(store).export().content;
+    expect(groups(await parseFederatedIfcx([{ name: 'source', buffer: bytesOf(source) }, { name: 'changes', buffer: bytesOf(content) }]))).toEqual(['system: wall']);
+    expect(stats.leftOutElements).toEqual([
+      { entityId: 23, type: 'IFCOPENINGELEMENT', name: 'opening', reason: 'opening' }, { entityId: 24, type: 'IFCWALLTYPE', name: 'type', reason: 'changed-type' }]);
+  });
+
   it('changes only: names a plain group whose members changed, and no other', async () => {
     const store = await model('IFC4');
     const view = viewOf(store);

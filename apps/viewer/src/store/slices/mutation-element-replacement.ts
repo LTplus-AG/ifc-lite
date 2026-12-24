@@ -41,6 +41,6 @@ export function completeElementReplacement(store:ModellingStore,modelId:string,s
       element.kind === 'stair' ? 'IFCSTAIR' : 'IFCRAILING',
       last ? state.mutationBatchTags.get(last.id) ?? null : null,dispatchRemesh);
   } else {
-    store.getState().recordAuthoredElement(modelId, storeyId, built.expressId, element, { historyRecorded: true });
+    store.getState().recordAuthoredElement(modelId, storeyId, built.expressId, element);
   }
 }

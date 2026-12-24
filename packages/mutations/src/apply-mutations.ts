@@ -15,7 +15,7 @@ import { recordsInEffect } from './settled-journal.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -70,6 +70,9 @@ export interface MutationApplyTarget extends SetReplayTarget {
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
+
+/** The state after a whole-set edit that the target just recorded; a redo restores it. */
+const recordedAfter = (written: unknown) => (written as Mutation | null | undefined)?.setOverlay?.after;
 
 /**
  * Apply a batch of mutations (e.g., from imported change set) against
@@ -225,7 +228,7 @@ export function applyMutationsBatch(
 
       case 'DELETE_QUANTITY_SET':
         if (mutation.psetName) {
-          target.deleteQuantitySet(mutation.entityId, mutation.psetName);
+          const after = recordedAfter(target.deleteQuantitySet(mutation.entityId, mutation.psetName));
           // The marker is recorded even when this view cannot SEE the base
           // set, unlike the live path. `deleteQuantitySet` only masks a set
           // the quantity extractor reports, and that extractor is opt-in
@@ -236,6 +239,7 @@ export function applyMutationsBatch(
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
           markQuantitySetDeleted(mutation.entityId, mutation.psetName);
+          if (after) after.masked = true; // The marker came after the record; a redo needs it too (#14739).
         }
         break;
 
@@ -252,6 +256,11 @@ export function applyMutationsBatch(
             mutation.propName,
             applied === null,
           );
+          const after = recordedAfter(applied); // The no-op path records the marker itself.
+          if (after?.kind === 'quantity') {
+            const key = quantityKey(mutation.entityId, mutation.psetName, mutation.propName);
+            after.entries = [...after.entries.filter(([name]) => name !== key), [key, { operation: 'DELETE' }]];
+          }
         }
         break;
 

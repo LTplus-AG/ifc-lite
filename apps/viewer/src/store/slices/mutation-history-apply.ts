@@ -11,7 +11,8 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { replayPropertyMutation, replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
+import { replayPropertyMutation, replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation, type NewEntity } from '@ifc-lite/mutations';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
@@ -78,6 +79,23 @@ function reportUnreplayable(
   toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
+/** Points, placements, profiles and shapes: records of a known class without a GlobalId, so no elements. */
+function isHelper(type: string): boolean {
+  const [first] = getAttributeNamesAcrossSchemas(type);
+  return first !== undefined && first !== 'GlobalId';
+}
+
+/**
+ * Whether an added point, placement, profile or shape is still used by a record
+ * outside the undone step. The step's own records are gone by then: undo takes
+ * back the newest first (#14743). An element or relationship always goes.
+ */
+function isUsedHelper(view: MutablePropertyView, { expressId, type }: NewEntity): boolean {
+  if (!isHelper(type)) return false;
+  for (const user of view.getNewEntitiesReferencing(expressId)) if (user.expressId !== expressId) return true;
+  return view.getAttributeOverrideReferenceCandidates(expressId).some(id => id !== expressId && !view.isDeleted(id));
+}
+
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). */
 export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.type === 'SESSION_EDIT') return; // Its retained domain state follows the Undo head.
@@ -138,6 +156,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // can restore it. Without this, redo finds an empty stash and becomes
     // a no-op for the create-then-undo-then-redo path.
     const overlay = view.getNewEntity(mutation.entityId);
+    if (overlay && isUsedHelper(view, overlay)) return;
     if (overlay) {
       set((s) => {
         const next = new Map(s.removedNewEntities);
@@ -150,8 +169,9 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // is fine for redo to re-establish.
     view.deleteEntity(mutation.entityId);
     get().mirrorEntityRemove(modelId, mutation.entityId);
-    // Also remove the created mesh from the scene + geometryResult (#4925).
-    stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
+    // Also remove the created mesh from the scene + geometryResult (#4925). Looking for one reads every mesh of the
+    // model, so skip the many records of a builder that have none.
+    if (!overlay || !(isHelper(overlay.type) || /^IFCREL/i.test(overlay.type))) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
   } else if (mutation.type === 'DELETE_ENTITY') {
     // Restore a source tombstone or replay an overlay-only entity.
     const stashKey = `${modelId}:${mutation.entityId}`;
@@ -226,6 +246,7 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;
+    if (view.hasNewEntity(mutation.entityId)) return; // The undo kept it, because something used it.
     const stashed = get().removedNewEntities.get(stashKey);
     if (stashed) {
       view.restoreNewEntity(stashed);

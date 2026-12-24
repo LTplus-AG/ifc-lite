@@ -68,6 +68,7 @@ export class MutablePropertyView extends MutableOverlayState {
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
       },
+      reindex: ids => { for (const id of ids) this.indexAttributeOverride(id); },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
       draft: (snapshot, minNextExpressId = 1) => {
@@ -236,9 +237,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
-    if (!Array.isArray(attributes)) {
-      throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
-    }
+    if (!Array.isArray(attributes)) throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
     return this.withDeferredAllocatorNotification(() => {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();
@@ -339,8 +338,9 @@ export class MutablePropertyView extends MutableOverlayState {
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
         (mutation, qsetName, quantName, retainHistory) => {
+          const record: Mutation = { ...mutation }, before = draft.captureSetOverlay('quantity', mutation.entityId, qsetName);
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
-          if (retainHistory) draft.mutationHistory.push(mutation);
+          if (retainHistory) { draft.stampSetOverlay(record, before); draft.mutationHistory.push(record); } // undo needs this view's set, not the sender's
         },
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),

@@ -29,7 +29,7 @@ use super::super::geom::enclosing_winding_agreed;
 use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
 use super::detect::opening_aabb_obb;
 use super::frame::{obb_overlaps, PrismFrame};
-use super::idle::idle;
+use super::idle::{idle, rounding};
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
 use super::tjunction_close::close_dropped_slivers;
@@ -165,9 +165,7 @@ impl SealedCavities {
 /// surfaces authored in contact can be stored one step apart, which is 2 mm at
 /// 20 km from the origin.
 fn contact_margin(stored: &Mesh) -> f64 {
-    let (lo, hi) = stored.bounds();
-    let reach = lo.iter().chain(hi.iter()).fold(0.0_f64, |far, &c| far.max(f64::from(c).abs()));
-    CONTACT_MARGIN.max(4.0 * reach * f64::from(f32::EPSILON))
+    CONTACT_MARGIN.max(rounding(stored))
 }
 
 fn is_vertical(opening: &CutterKind) -> bool {
@@ -240,7 +238,7 @@ fn mesh_opening(mesh: Mesh, depth: Option<Vector3<f64>>) -> CutterKind {
 /// follow the triangles' order: two shells in turn read as one, and only their
 /// edges tell them apart.
 pub(super) fn is_one_shell(mesh: &Mesh) -> bool {
-    EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1) && edge_connected(&triangles_of(mesh))
+    EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1) && edge_connected(mesh)
 }
 
 /// Whether the solid's box lies strictly inside the host's: cheap, and false
@@ -254,6 +252,7 @@ fn within_bounds(solid: &Mesh, host: &Mesh) -> bool {
 /// the host's material with no host face near it.
 /// With no face near, one point speaks for the whole solid. Where the two rays
 /// from it disagree, the solid is not taken as inside and stays with the stages.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]], margin: f64) -> Option<i32> {
     let bounds = solid.bounds.as_ref()?;
     if triangles.iter().any(|t| near_box(t, bounds, margin)) {
@@ -295,12 +294,18 @@ fn sphere((axes, lo, hi): &Obb) -> (V3, f64) {
 /// The box of a prism along its longest profile edge: exact for a rectangular
 /// profile at any turn about the depth axis.
 fn edge_obb(pf: &PrismFrame) -> Obb {
-    let edges = pf.profiles.iter().flat_map(|ring| {
-        ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| [b[0] - a[0], b[1] - a[1]])
-    });
-    let length = |e: &[f64; 2]| e[0] * e[0] + e[1] * e[1];
-    let longest = edges.max_by(|a, b| length(a).total_cmp(&length(b)));
-    let Some(along) = longest.and_then(|e| normalize(add(scale(pf.u, e[0]), scale(pf.v, e[1])))) else {
+    let (mut longest, mut length) = ([0.0; 2], 0.0);
+    for ring in &pf.profiles {
+        for (i, a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            let e = [b[0] - a[0], b[1] - a[1]];
+            let l = e[0] * e[0] + e[1] * e[1];
+            if l >= length {
+                (longest, length) = (e, l);
+            }
+        }
+    }
+    let Some(along) = normalize(add(scale(pf.u, longest[0]), scale(pf.v, longest[1]))) else {
         return pf.obb();
     };
     let axes = [along, cross(pf.d, along), pf.d];
@@ -333,6 +338,7 @@ fn near_box(t: &[V3; 3], solid: &Obb, margin: f64) -> bool {
     obb_overlaps(solid, &(axes, tlo, thi), margin)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn extent(t: &[V3; 3], axes: &[V3; 3]) -> (V3, V3) {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in t {

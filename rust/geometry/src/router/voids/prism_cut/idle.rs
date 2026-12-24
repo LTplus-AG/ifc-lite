@@ -24,6 +24,7 @@
 //! "Into" means deeper than the rounding of the stored coordinates. Every
 //! undecided case counts as work to do, and is cut as before.
 
+use super::super::aligned_bodies::shell as submesh;
 use super::super::geom::parity::axis_line_crosses_mesh;
 use super::super::{CutterKind, VoidContext};
 use super::kit::{dot, V2, V3};
@@ -31,9 +32,8 @@ use super::plane2::{pip, seg_cross_param};
 use super::profile::basis_from_depth;
 use super::sealed::{indices_in_range, is_one_shell, shells_of, triangles_of};
 use crate::kernel::mesh_bridge::SNAP_GRID;
-use crate::mesh_check::{closed_enough_to_emit, edge_connected};
+use crate::mesh_check::{closed_enough_to_emit, edge_connected, Degenerate, EdgeLedger, VertexKey};
 use crate::{Mesh, Point3, Vector3};
-use rustc_hash::FxHashSet;
 
 /// Where two walls can no longer be told from one because the coordinates are
 /// stored this coarsely, nothing is decided.
@@ -80,8 +80,7 @@ fn is_idle(opening: &CutterKind, host: &Mesh) -> bool {
     let margin = stored.max(SNAP_GRID);
     let d = V3::from(depth);
     let Some((u, v)) = basis_from_depth(d).filter(|_| margin <= MAX_MARGIN) else { return false };
-    // Adding zero turns -0.0 into 0.0: equal corners have to have equal bits.
-    let seen = |p: V3| [dot(p, u) + 0.0, dot(p, v) + 0.0];
+    let seen = |p: V3| [dot(p, u), dot(p, v)];
     let host = triangles_of(host);
     !shells.is_empty()
         && shells.iter().all(|shell| {
@@ -91,7 +90,7 @@ fn is_idle(opening: &CutterKind, host: &Mesh) -> bool {
 }
 
 /// Four f32 steps at the largest stored coordinate.
-fn rounding(stored: &Mesh) -> f64 {
+pub(super) fn rounding(stored: &Mesh) -> f64 {
     let reach = stored.positions.iter().fold(0.0_f32, |far, c| far.max(c.abs()));
     4.0 * f64::from(reach) * f64::from(f32::EPSILON)
 }
@@ -117,8 +116,9 @@ fn footprint_of(shell: &Mesh, d: V3, seen: impl Fn(V3) -> V2, margin: f64) -> Op
         return None;
     }
     let lies_in = |t: &[V3; 3], plane: f64| t.iter().all(|p| on(dot(*p, d), plane));
-    let first = triangles.iter().filter(|t| lies_in(t, lo)).map(|t| t.map(&seen)).collect();
-    let footprint = Footprint::new(first, margin)?;
+    let first = shell.indices.chunks_exact(3).zip(&triangles).filter(|(_, t)| lies_in(t, lo));
+    let first: Vec<u32> = first.flat_map(|(corners, _)| corners).copied().collect();
+    let footprint = Footprint::new(&submesh(shell, &first), &seen, margin)?;
     let mut sides = triangles.iter().filter(|t| !lies_in(t, lo) && !lies_in(t, hi)).map(|t| t.map(&seen));
     let stands = |t: [V2; 3]| footprint.edges.iter().any(|edge| t.iter().all(|&p| distance(p, edge) <= margin));
     sides.all(stands).then_some(footprint)
@@ -138,23 +138,34 @@ impl Footprint {
     /// pieces, folds over, or covers a place twice. Also when the part more than
     /// `margin` inside may be empty or in several pieces: a neck no wider than
     /// twice the margin, or parts that only share a corner.
-    fn new(face: Vec<[V2; 3]>, margin: f64) -> Option<Self> {
-        let sides = |t: &[V2; 3]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
-        let key = |side: [V2; 2]| side.map(|p| p.map(f64::to_bits));
-        let mut used = FxHashSet::default();
-        if !edge_connected(&face) || !face.iter().flat_map(sides).all(|side| used.insert(key(side))) {
+    fn new(face: &Mesh, seen: impl Fn(V3) -> V2, margin: f64) -> Option<Self> {
+        let key = VertexKey::BitsZeroFolded;
+        let used = EdgeLedger::build(face, key, Degenerate::SkipEdge);
+        if !edge_connected(face) || !used.each_direction_once() {
             return None;
         }
-        // In the order of the face's triangles: the set is only looked up.
-        let edges: Vec<[V2; 2]> = face.iter().flat_map(sides).filter(|&[a, b]| !used.contains(&key([b, a]))).collect();
+        let stored: Vec<[V3; 3]> = triangles_of(face);
+        // In the order of the face's triangles: the ledger is only looked up.
+        // Its keys are the stored f32s, which the cast gives back exactly.
+        let mut edges: Vec<[V2; 2]> = Vec::new();
+        for [a, b, c] in &stored {
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let [Some(p), Some(q)] = [from, to].map(|p| key.point(p.map(|c| c as f32))) else { return None };
+                if p != q && used.net(p, q) != 0 {
+                    edges.push([seen(*from), seen(*to)]);
+                }
+            }
+        }
+        let face: Vec<[V2; 3]> = stored.iter().map(|t| t.map(&seen)).collect();
         let area = |t: &[V2; 3]| (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
         let largest = face.iter().max_by(|a, b| area(a).abs().total_cmp(&area(b).abs()))?;
         let folds_over = || face.iter().any(|t| area(t) * area(largest).signum() < 0.0);
         let interior = [0, 1].map(|k| (largest[0][k] + largest[1][k] + largest[2][k]) / 3.0);
         let has_neck = || {
-            edges.iter().flatten().any(|&p| {
-                let (at, off): (Vec<_>, Vec<_>) = edges.iter().partition(|edge| edge.contains(&p));
-                at.len() != 2 || off.iter().any(|edge| distance(p, edge) <= 2.0 * margin)
+            edges.iter().flatten().any(|p| {
+                let ends_at = |edge: &&[V2; 2]| edge.contains(p);
+                edges.iter().filter(ends_at).count() != 2
+                    || edges.iter().any(|edge| !ends_at(&edge) && distance(*p, edge) <= 2.0 * margin)
             })
         };
         let cross = |[p, q]: &[V2; 2], [a, b]: &[V2; 2]| {
@@ -229,6 +240,7 @@ fn nearest_param(p: V2, [a, b]: &[V2; 2]) -> f64 {
     if length2 > 0.0 { ((w[0] * e[0] + w[1] * e[1]) / length2).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn distance(p: V2, edge: &[V2; 2]) -> f64 {
     let s = nearest_param(p, edge);
     gap(p, [0, 1].map(|k| edge[0][k] + (edge[1][k] - edge[0][k]) * s))

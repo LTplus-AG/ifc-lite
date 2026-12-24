@@ -178,7 +178,15 @@ fn an_opening_of_two_solids_is_idle_only_if_both_are_14136() {
 /// covers only for a face in one layer.
 #[test]
 fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
-    let is_decided = |face: &[[V2; 3]]| Footprint::new(face.to_vec(), SNAP_GRID).is_some();
+    let footprint = |face: &[[V2; 3]]| {
+        let mut mesh = Mesh::new();
+        for [x, y] in face.iter().flatten() {
+            mesh.indices.push(mesh.positions.len() as u32 / 3);
+            mesh.positions.extend([*x as f32, *y as f32, 0.0]);
+        }
+        Footprint::new(&mesh, |[x, y, _]| [x, y], SNAP_GRID)
+    };
+    let is_decided = |face: &[[V2; 3]]| footprint(face).is_some();
     let quad = |[x0, y0]: V2, [x1, y1]: V2| [[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]];
     let [a, b, c, d]: [V2; 4] = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
     assert!(is_decided(&[[a, b, c], [a, c, d]]), "a square");
@@ -195,7 +203,7 @@ fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
     let strip: Vec<_> = corners.iter().flat_map(|&(lo, hi)| quad(lo, hi)).collect();
     assert!(!is_decided(&strip), "a strip across itself");
     assert!(is_decided(&strip[..12]), "the strip without its last part");
-    let missed = |t: [V2; 3]| Footprint::new(strip.clone(), SNAP_GRID).is_some_and(|f| !f.is_entered_by(&t));
+    let missed = |t: [V2; 3]| footprint(&strip).is_some_and(|f| !f.is_entered_by(&t));
     assert!(!missed([[-3.0, 0.0], [5.0, 0.0], [1.5, -4.0]]), "covers the end past the crossing, and enters nowhere else");
     assert!(!missed([[1.1, 0.7], [1.3, 0.7], [1.2, 0.9]]), "where two layers lie, which even-odd takes for outside");
 }

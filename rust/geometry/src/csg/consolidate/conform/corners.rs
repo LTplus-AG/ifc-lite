@@ -11,7 +11,7 @@
 //! bit the same. So it is looked up instead of computed.
 
 use super::PlanBucket;
-use nalgebra::{Point2, Point3};
+use nalgebra::{Point2, Point3, Vector3};
 
 /// The corners a face was made from: where each lies in the face's plane, and the
 /// position it was stored with.
@@ -85,11 +85,12 @@ impl Corners {
     }
 }
 
-/// Whether two positions of one corner differ by no more than rounding: 2 to 4
-/// `f32` steps of the largest coordinate the plane was made from.
-fn on_plane(computed: &Point3<f64>, stored: &Point3<f64>, origin: &Point3<f64>) -> bool {
+/// Whether a stored corner lies on the plane, up to rounding: 2 to 4 `f32` steps of
+/// the largest coordinate. Only the distance from the plane counts. Within it, the
+/// 2D union moves points by a share of the face's size, which `reach` allows for.
+fn on_plane(stored: &Point3<f64>, origin: &Point3<f64>, normal: &Vector3<f64>) -> bool {
     let largest = stored.coords.amax().max(origin.coords.amax());
-    (computed - stored).amax() <= largest * 2.0f64.powi(-22)
+    (stored - origin).dot(normal).abs() <= largest * 2.0f64.powi(-22)
 }
 
 impl PlanBucket {
@@ -98,8 +99,10 @@ impl PlanBucket {
     /// corner on the plane counts, within the rounding of its `f32` position. A
     /// bucket can hold faces a little off its plane, and those are flattened.
     pub(super) fn lift(&self, corners: &Corners, p: Point2<f64>) -> Point3<f64> {
-        let computed = self.origin + self.u_axis * p.x + self.v_axis * p.y;
-        corners.find(p).filter(|stored| on_plane(&computed, stored, &self.origin)).unwrap_or(computed)
+        corners
+            .find(p)
+            .filter(|stored| on_plane(stored, &self.origin, &self.normal))
+            .unwrap_or_else(|| self.origin + self.u_axis * p.x + self.v_axis * p.y)
     }
 
     /// A retry has a new bucket/seam map. Retain the original CDT, but discard

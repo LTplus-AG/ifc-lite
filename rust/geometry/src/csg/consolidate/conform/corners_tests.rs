@@ -9,6 +9,7 @@ use crate::csg::ClippingProcessor;
 use crate::kernel::mesh_bridge::tris_to_mesh;
 use crate::mesh::Mesh;
 use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use nalgebra::Vector3;
 
 fn stored(n: f64) -> Point3<f64> {
     Point3::new(n, 0.0, 0.0)
@@ -81,8 +82,8 @@ fn issue_14824_faces_that_meet_store_the_same_corners() {
 
 #[test]
 fn issue_14824_a_corner_off_the_plane_is_flattened() {
-    let at = |z: f64| Point3::new(8.0, 0.0, z);
+    let on_floor = |z: f64| on_plane(&Point3::new(8.0, 0.0, z), &Point3::origin(), &Vector3::z());
     // An f32 step is 2^-20 at 8 m.
-    assert!(on_plane(&at(0.0), &at(2.0f64.powi(-20)), &Point3::origin()));
-    assert!(!on_plane(&at(0.0), &at(15.0e-6), &Point3::origin()));
+    assert!(on_floor(2.0f64.powi(-20)));
+    assert!(!on_floor(15.0e-6));
 }

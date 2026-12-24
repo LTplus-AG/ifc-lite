@@ -57,6 +57,12 @@ pub(crate) fn shared_sets<'r>(relations: impl Iterator<Item = &'r DefinedRelatio
     relations.flat_map(|r| &r.set_ids).copied().filter(|&id| !seen.insert(id)).collect()
 }
 
+/// Whether the list `related` holds every element of `own`, each once: the relation can then keep its own spelling of it.
+pub(crate) fn lists_all(related: &[u32], own: &DefinedRelation) -> bool {
+    let listed: HashSet<u32> = related.iter().copied().collect();
+    listed.len() == related.len() && own.related.iter().all(|id| listed.contains(id))
+}
+
 impl Settlement {
     /// Settle `relations`, given in the order they are written, one group per set.
     pub(crate) fn of(relations: &[NamedSets]) -> Self {

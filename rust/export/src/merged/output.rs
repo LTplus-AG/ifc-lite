@@ -105,6 +105,26 @@ impl<'a> Body<'a> {
         self.models[model].changes.insert(row, text);
     }
 
+    /// Put `added` lines right after the row each stands under.
+    pub(super) fn insert_after(&mut self, mut added: HashMap<(usize, usize), Vec<String>>) {
+        for (model, section) in self.models.iter_mut().enumerate() {
+            if !added.keys().any(|&(m, _)| m == model) {
+                continue;
+            }
+            let mut changes = std::mem::take(&mut section.changes);
+            for (row, record) in std::mem::take(&mut section.records).into_iter().enumerate() {
+                if let Some(text) = changes.remove(&row) {
+                    section.changes.insert(section.records.len(), text);
+                }
+                section.records.push(record);
+                for line in added.remove(&(model, row)).unwrap_or_default() {
+                    section.changes.insert(section.records.len(), line);
+                    section.records.push(&[]);
+                }
+            }
+        }
+    }
+
     pub(super) fn rows(&self) -> impl Iterator<Item = ((usize, usize), Cow<'_, str>)> {
         self.models
             .iter()

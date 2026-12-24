@@ -19,6 +19,7 @@ export { applyRetypes } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
+import { onlySet } from './schema-converter-relation-sets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 /**
@@ -242,7 +243,8 @@ export function claimInverses(
       const sides = new Map<number, Side>();
       let written = true;
       for (const index of indices) {
-        const side = readSide(extractStepAttribute(relId, dataStore, index), isEmitted);
+        const attr = extractStepAttribute(relId, dataStore, index);
+        const side = readSide(rules.some(rule => rule.claimed === index && rule.inverse === PROPERTY_DEFINITION_OF.inverse) ? onlySet(attr) : attr, isEmitted);
         if (side === 'withheld') written = false;
         else if (side !== null) sides.set(index, side);
       }

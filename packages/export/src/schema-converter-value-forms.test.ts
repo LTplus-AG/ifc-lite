@@ -108,16 +108,16 @@ describe('value forms a target slot rejects (#10847)', () => {
     }
   });
 
-  it('writes a one-member IfcPropertySetDefinitionSet as its member in IFC2X3', () => {
+  it('writes an IfcPropertySetDefinitionSet as one set per relation in IFC2X3', () => {
     expect(convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9)));", 'IFC4', 'IFC2X3'))
       .toEqual({ out: "#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),#9);", warnings: [] });
-    const two = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9,#10)));", 'IFC4X3', 'IFC2X3');
-    expect(two.out).toBe("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);");
+    // #14665: a list the export does not divide keeps every set (see `RelationSetSplits`); none is dropped.
+    expect(convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9,#10)));", 'IFC4X3', 'IFC2X3'))
+      .toEqual({ out: "#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),(#9,#10));", warnings: [] });
     // An empty set (already invalid: SET [1:?]) still names the slot it empties.
     const none = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET(()));", 'IFC4', 'IFC2X3');
     expect(none.out).toBe("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);");
     expect(none.warnings.join('\n')).toContain('1 value(s)');
-    expect(two.warnings).toEqual(['2 value(s) of a type the target slot does not accept left a slot the target requires as $, so the file is not valid against its header: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition (#10847).']);
   });
 
   it('writes a required aggregate that may be empty as () when every member is dropped', () => {

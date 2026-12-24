@@ -164,6 +164,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     if (sourceSchema === 'IFC2X3' && !legacyDurationsFit(text, type, targetSchema, origin)) return null;
     try {
       const enums = mergedEnums(targetSchema);
+      enums.relationSets.divides = false; // a key reads every set a relation names (#14665)
       enums.forms.durations.upgradeScale = origin.timeScale;
       const converted = convertStepLine(
         text,

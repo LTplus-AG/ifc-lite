@@ -102,6 +102,7 @@ impl<'r> MergeRun<'r> {
         checks.merged = true;
         checks.forms.defer_temporal_values();
         checks.typed_properties.enabled = true;
+        checks.relation_sets.divides = true;
         Self {
             refused_refs_total: 0,
             unit_notes: UnitNotes::default(),
@@ -252,6 +253,7 @@ impl<'r> MergeRun<'r> {
         // Folding can save a relationship from omission. Retyping must wait
         // until the surviving owners are known.
         body.relationships(&self.parents, |text| stats.warnings.extend(self.parents.apply_folds(text, 0)));
+        body.relation_sets(&mut self.checks.relation_sets, self.offset, &mut stats); // after the folds of whole relations
         if crate::schema_convert::targets_ifc2x3(schema) {
             body.placements(&mut stats);
         }

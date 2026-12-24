@@ -59,7 +59,13 @@ export function typedPropertyDefinitions(slot: string): string {
   const list = unwrapReferenceListSlot(slot);
   if (list === null) return slot;
   const ids = slotReferences(slot);
-  return ids.length > 0 && ids.length === splitStepListBody(list.body).length ? withPropertyDefinitions(slot, ids) : slot;
+  return ids.length > 0 && namesOnlyReferences(slot) ? withPropertyDefinitions(slot, ids) : slot;
+}
+
+/** Whether every member of the list a slot holds is a reference. */
+export function namesOnlyReferences(slot: string): boolean {
+  const list = unwrapReferenceListSlot(slot);
+  return list !== null && slotReferences(slot).length === splitStepListBody(list.body).length;
 }
 
 /** Every entity a slot references: its one `#id`, or the members of its list. A member that is no reference is skipped. */

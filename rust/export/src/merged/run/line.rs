@@ -120,7 +120,9 @@ impl<'r> MergeRun<'r> {
 
         if final_text.is_empty() && self.checks.boundaries.left_out(id.saturating_add(offset)) { self.upgrade.omitted.insert(id.saturating_add(offset)); }
         let ty = index.type_of.get(&id).map_or("", String::as_str);
-        let Some(final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| self.parents.claim(ty, t, !pass.is_first && pass.compatible)) else { return Ok(()) }; // empty: not written (#10763)
+        // A relation over several property sets claims none: they are settled once the file is whole (#14665).
+        let claims = !self.checks.relation_sets.has_several(id.saturating_add(offset));
+        let Some(final_text) = (!final_text.is_empty()).then_some(final_text).and_then(|t| if claims { self.parents.claim(ty, t, !pass.is_first && pass.compatible) } else { Some(t) }) else { return Ok(()) }; // empty: not written (#10763)
         let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
 
         self.upgrade.note(pass.upgrading, schema, ty, id.saturating_add(offset), &final_text);

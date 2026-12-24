@@ -138,7 +138,8 @@ fn positional_members_are_dropped_whole_with_their_partners_10847() {
     assert_eq!((out.as_str(), dropped), ("#5=IFCPROPERTYLISTVALUE('n',$,(IFCLABEL('a')),$);", 1));
 }
 
-/// A one-member IfcPropertySetDefinitionSet is its member in IFC2X3; more than one has no IFC2X3 form.
+/// A one-member IfcPropertySetDefinitionSet is its member in IFC2X3. A longer one the export does not
+/// divide keeps every set (#14665, `schema_relation_sets`); none is dropped.
 #[test]
 fn a_one_member_property_set_definition_set_is_unwrapped_10847() {
     let (out, dropped, warnings) = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9)));", "IFC4", "IFC2X3");
@@ -147,9 +148,7 @@ fn a_one_member_property_set_definition_set_is_unwrapped_10847() {
     let (out, dropped, warnings) = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET(()));", "IFC4", "IFC2X3");
     assert_eq!((out.as_str(), dropped, warnings.len()), ("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);", 1, 1));
     let (out, dropped, warnings) = convert("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),IFCPROPERTYSETDEFINITIONSET((#9,#10)));", "IFC4X3", "IFC2X3");
-    // Each property set the set linked is lost.
-    assert_eq!((out.as_str(), dropped), ("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),$);", 2));
-    assert_eq!(warnings, ["2 value(s) of a type the target slot does not accept left a slot the target requires as $, so the file is not valid against its header: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition (#10847)."]);
+    assert_eq!((out.as_str(), dropped, warnings.len()), ("#5=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#7),(#9,#10));", 0, 0));
 }
 
 /// A required aggregate that may be empty is written `()` when it loses every member.

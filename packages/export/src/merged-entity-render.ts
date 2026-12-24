@@ -192,8 +192,11 @@ export function finishMergedEntityLines(
     setup.keptContexts,
   );
   setup.minted.appendTo(allEntityLines);
-  enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
+  const next = enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
   for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
+    normalizeWarnings.add(warning);
+  }
+  for (const warning of enums.relationSets.finish(allEntityLines, next, Number.MAX_SAFE_INTEGER).warnings) { // after the folds of whole relations
     normalizeWarnings.add(warning);
   }
   const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);

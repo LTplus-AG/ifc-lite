@@ -39,6 +39,8 @@ mod enumerated;
 pub(crate) use entities::is_entity_name;
 pub(crate) use nominal::{canonical_literal, check_literal_measure, check_real_measure, MeasureNumber};
 pub(crate) use retype::predefined_type_members;
+pub(crate) use relation_split_ids::split_global_id;
+pub(crate) use relation_splits::RELATION as DEFINES_BY_PROPERTIES;
 mod extract;
 mod generate;
 mod georef;

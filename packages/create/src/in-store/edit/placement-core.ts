@@ -27,7 +27,7 @@ import { refreshTopAttachmentsInStore } from '../top-attachment-refresh.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 
-export { readAttributes, readPlacementAttributes, setSourceAttrsReader, type SourceAttrsReader } from './placement-read.js';
+export { readAttributes, readPlacementAttributes, readRelationAttributes, setSourceAttrsReader, type SourceAttrsReader } from './placement-read.js';
 export { asExpressIdRef };
 
 export function asCoordinateTriple(value: unknown): [number, number, number] | null {

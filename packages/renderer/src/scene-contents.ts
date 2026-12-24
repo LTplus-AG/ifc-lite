@@ -93,6 +93,8 @@ export interface SceneContents {
   /** The frame a model's instanced occurrences are drawn in after a federation alignment, and what a point map
    * would do to them, measured from their source records (#14862). A host with a camera sets it on the `Renderer`. */
   setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean;
+  /** The frame set last; null is the model's own. Optional so other `SceneContents` implementers keep compiling. */
+  getModelInstanceFrame?(modelIndex: number): InstanceFrame | null;
   measureModelInstances(modelIndex: number, map: InstancePointMap, toleranceM: number): InstanceExtent;
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;

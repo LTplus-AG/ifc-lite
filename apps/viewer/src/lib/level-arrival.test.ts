@@ -52,7 +52,7 @@ describe('late geometry inherits current exploded level offsets (#6417)', () => 
 
     liftNewInstancedOccurrences(shard, new Map([[globalId, 2]]));
 
-    assert.equal(shard.instances[0].transform[11], 5,
+    assert.deepEqual(shard.instances[0].offset, [0, 0, 2],
       'IFC Z translation is renderer Y after the Z-up to Y-up conversion');
   });
 
@@ -60,9 +60,17 @@ describe('late geometry inherits current exploded level offsets (#6417)', () => 
     const at = [1, 0, 0, 20, 0, 1, 0, 30, 0, 0, 1, 3, 0, 0, 0, 1];
     const frame: InstanceFrame = { map: (x, y, z) => [0.9 * z + 500, 0.9 * y + 40, -0.9 * x] };
     const shard = { instances: [{ entityId: 7, transform: new Float32Array(at) }] } as unknown as DecodedInstancedShard;
-    const shown = () => { const t = shard.instances[0].transform; return frame.map(t[3], t[11], -t[7])!; };
+    const shown = () => { const { transform: t, offset: [x, y, z] = [0, 0, 0] } = shard.instances[0]; return frame.map(t[3] + x, t[11] + z, -t[7] - y)!; };
     const before = shown();
     liftNewInstancedOccurrences(shard, new Map([[7, 10]]), frame);
     shown().forEach((v, axis) => assert.ok(Math.abs(v - before[axis] - (axis === 1 ? 10 : 0)) < 1e-4, `axis ${axis}: ${v - before[axis]}`));
+  });
+
+  it('keeps a lift that the f32 transform has no room for, beside an earlier offset', () => {
+    const transform = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1_000_000, 0, 0, 0, 1);
+    const shard = { instances: [{ entityId: 7, transform, offset: [1, 2, 3] }] } as unknown as DecodedInstancedShard;
+    liftNewInstancedOccurrences(shard, new Map([[7, 0.1]]));
+    assert.equal(transform[11], 1_000_000);
+    assert.deepEqual(shard.instances[0].offset, [1, 2, 3.1]);
   });
 });

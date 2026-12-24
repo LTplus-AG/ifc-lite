@@ -14,7 +14,9 @@
  */
 
 import { decodeInstancedShard, type CoordinateInfo } from '@ifc-lite/geometry';
-import { emptyInstanceExtent, measureShardInstances, type InstanceExtent, type InstanceFrame, type InstancePointMap, type Renderer } from '@ifc-lite/renderer/core';
+import { emptyInstanceExtent, measureShardInstances, type InstanceExtent, type InstanceFrame, type InstancePointMap, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { currentLevel } from '@/lib/geometry-backing/stored-placement';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
@@ -31,6 +33,8 @@ export interface ModelInstanceAlignment {
   /** Express ids, the model's own, of elements with a part too large for one transform; they are re-meshed as ordinary meshes. */
   readonly oversized: ReadonlySet<number>;
 }
+
+type AlignedModel = Pick<FederatedModel, 'instanceAlignment' | 'idOffset' | 'maxExpressId'>;
 
 /** What a point map does to a model's occurrences; the alignment asks before it commits. */
 export type MeasureInstances = (map: InstancePointMap) => InstanceExtent;
@@ -99,12 +103,35 @@ export function instanceFrameAt(modelIndex: number): InstanceFrame | null {
   return null;
 }
 
+/**
+ * Draw the occurrences of `model` in the frame it is aligned into.
+ *
+ * An Exploded lift is a height on screen, but it is kept with the source records, as the moves by hand are. A frame that
+ * scales heights otherwise would change it, and taking the storey down again would then leave the difference behind. So
+ * the lift is taken off in the old frame and put back in the new one.
+ */
+export function drawInstancesAligned(
+  target: Pick<Renderer, 'setModelInstanceFrame'>, scene: () => SceneContents, index: number, model: AlignedModel | undefined,
+): void {
+  const frame = model?.instanceAlignment?.frame ?? null, level = currentLevel();
+  const before = level.size > 0 && model ? scene().getModelInstanceFrame?.(index) : undefined;
+  if (!model || before === undefined || before === frame) { target.setModelInstanceFrame(index, frame); return; }
+  const lifted = [...level].filter(([id, y]) => y !== 0 && localIdInParseRange(model, id) !== null && scene().isInstancedEntity(id));
+  const lift = (sign: 1 | -1) => {
+    const moves = new Map(lifted.map(([id, y]) => [id, [0, sign * y, 0] as [number, number, number]]));
+    moveShapes(scene(), moves, () => {}, () => [...moves].filter(([id, move]) => scene().translateInstancedEntity?.(id, move)).length);
+  };
+  lift(-1);
+  target.setModelInstanceFrame(index, frame);
+  lift(1);
+}
+
 /** Hand every model's frame to the renderer. Unchanged ones cost nothing. */
 export function syncInstanceFrames(
-  renderer: Pick<Renderer, 'setModelInstanceFrame'>, models: ReadonlyMap<string, Pick<FederatedModel, 'instanceAlignment'>>, indices: ReadonlyMap<string, number>,
+  renderer: Pick<Renderer, 'setModelInstanceFrame' | 'getScene'>, models: ReadonlyMap<string, AlignedModel>, indices: ReadonlyMap<string, number>,
 ): void {
   for (const [modelId, model] of models) {
     const index = indices.get(modelId);
-    if (index !== undefined) renderer.setModelInstanceFrame(index, model.instanceAlignment?.frame ?? null);
+    if (index !== undefined) drawInstancesAligned(renderer, () => renderer.getScene(), index, model);
   }
 }

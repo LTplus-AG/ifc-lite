@@ -6,6 +6,8 @@ import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
 import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { alignedMove, displayedMove } from './displayed-move.js';
+import { standsAt } from './move-element.js';
 
 /**
  * Bring the queued element moves of `modelId` into its geometry now, before a
@@ -17,7 +19,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
  * would then add it again, along axes that no longer hold.
  *
  * Exploded lifts share the queue but are in no stored copy, so they stay in it.
- * An element that has nothing to move here yet stays in it as well.
+ * An element that has nothing to move here yet stays in it as well ({@link turnQueuedMoves}).
  */
 export function settleQueuedMoves(modelId: string): void {
   const store = getViewerStoreApi(), state = store.getState();
@@ -48,4 +50,21 @@ export function settleQueuedMoves(modelId: string): void {
   state.dropPendingElementMoves(done);
   renderer?.clearCaches();
   if (redraw) state.bumpGeometryContentVersion();
+}
+
+/**
+ * Queue the moves of `modelId` that are still waiting along the axes that hold now. The queue has them as they show, so
+ * after a new heading or alignment they would go the old way. Call it once the geometry stands there. `turned` false:
+ * while the headings are taken off for a re-alignment.
+ */
+export function turnQueuedMoves(modelId: string, turned = true): void {
+  const state = getViewerStoreApi().getState();
+  for (const [id, { modelId: owner, delta, inModel }] of state.pendingElementMoves ?? []) {
+    if (owner !== modelId) continue;
+    const at = standsAt(state, modelId, id);
+    const now = turned ? displayedMove(state, modelId, inModel, at) : alignedMove(state, modelId, inModel, at);
+    if (now.every((value, axis) => Math.abs(value - delta[axis]) < 1e-9)) continue;
+    state.dropPendingElementMoves([id]);
+    state.setPendingMeshTranslations(new Map([[id, now]]), { modelId, move: inModel });
+  }
 }

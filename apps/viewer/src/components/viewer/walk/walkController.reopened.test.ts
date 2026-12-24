@@ -70,8 +70,9 @@ function makeWalkRenderer(startPos: Vec3, startTarget: Vec3): { renderer: Render
 const hook = (): WalkHookSnapshot | undefined =>
   (globalThis as { __ifc_lite_walk__?: () => WalkHookSnapshot }).__ifc_lite_walk__?.();
 
-async function settleWalk(predicate: () => boolean): Promise<void> {
-  for (let i = 0; i < 120; i++) {
+async function settleWalk(predicate: () => boolean, maxFrames = 120): Promise<void> {
+  for (let i = 0; i < maxFrames; i++) {
+    if (predicate()) return;
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     if (predicate()) return;
@@ -182,33 +183,37 @@ describe('Walk mode on reopened models (#14770)', () => {
     assert.ok(store);
     const backing = getOpfsAnalysisBacking(store);
     assert.ok(backing);
-    let releaseRead!: () => void;
-    const readStarted = new Promise<void>((resolve) => {
-      let first = true;
-      setOpfsAnalysisBacking(store, {
-        ...backing,
-        async readMeshes() {
-          if (first) {
-            first = false;
-            resolve();
-            await new Promise<void>((done) => { releaseRead = done; });
-          }
-          return backing.readMeshes();
-        },
-      });
+    let readStarted = false;
+    let releaseRead = () => {};
+    let first = true;
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        if (first) {
+          first = false;
+          readStarted = true;
+          await new Promise<void>((done) => { releaseRead = done; });
+        }
+        return backing.readMeshes();
+      },
     });
 
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await readStarted;
-    // Reveal the second stored model while the first read is still in flight.
-    useViewerStore.setState(({ models }) => ({
-      models: new Map(models).set('annex', { ...models.get('annex')!, visible: true }),
-    }));
-    releaseRead();
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 6);
-    assert.equal(walkStatusStore.get().error, null);
-    assert.equal(hook()?.world?.entities, 6, 'both house (5) and newly revealed annex (1) are indexed');
+    try {
+      await settleWalk(() => readStarted, 40);
+      assert.ok(readStarted, 'expected stored-shape read to start');
+      // Reveal the second stored model while the first read is still in flight.
+      useViewerStore.setState(({ models }) => ({
+        models: new Map(models).set('annex', { ...models.get('annex')!, visible: true }),
+      }));
+      releaseRead();
+      await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 6);
+      assert.equal(walkStatusStore.get().error, null);
+      assert.equal(hook()?.world?.entities, 6, 'both house (5) and newly revealed annex (1) are indexed');
+    } finally {
+      releaseRead();
+    }
   });
 
   it('re-spawns from the current camera instead of (0,0,0) after recovering from a turned model refusal', async () => {
@@ -253,46 +258,52 @@ describe('Walk mode on reopened models (#14770)', () => {
     const backing = getOpfsAnalysisBacking(store);
     assert.ok(backing);
     let inFlight = 0, maxInFlight = 0, readCalls = 0;
-    let releaseFirst!: () => void;
-    const firstStarted = new Promise<void>((resolve) => {
-      setOpfsAnalysisBacking(store, {
-        ...backing,
-        async readMeshes() {
-          readCalls++;
-          inFlight++;
-          if (inFlight > maxInFlight) maxInFlight = inFlight;
-          try {
-            if (readCalls === 1) {
-              resolve();
-              await new Promise<void>((done) => { releaseFirst = done; });
-            }
-            return await backing.readMeshes();
-          } finally {
-            inFlight--;
+    let firstStarted = false;
+    let releaseFirst = () => {};
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        readCalls++;
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        try {
+          if (readCalls === 1) {
+            firstStarted = true;
+            await new Promise<void>((done) => { releaseFirst = done; });
           }
-        },
-      });
+          return await backing.readMeshes();
+        } finally {
+          inFlight--;
+        }
+      },
     });
 
-    // Move the model several times while a rebuild read is already in flight.
-    for (const dx of [10, 20, 30]) {
-      scene.setModelTranslation(0, [dx, 0, 0]);
-      useViewerStore.setState({
-        modelPlacement: importPlacements(
-          emptyPlacementState(),
-          new Map([[MODEL, { translation: [dx, 0, 0], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]),
-        ),
-      });
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (dx === 10) await firstStarted;
+    try {
+      // Move the model several times while a rebuild read is already in flight.
+      for (const dx of [10, 20, 30]) {
+        scene.setModelTranslation(0, [dx, 0, 0]);
+        useViewerStore.setState({
+          modelPlacement: importPlacements(
+            emptyPlacementState(),
+            new Map([[MODEL, { translation: [dx, 0, 0], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]),
+          ),
+        });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (dx === 10) {
+          await settleWalk(() => firstStarted, 40);
+          assert.ok(firstStarted, 'expected placement change to start a stored-shape rebuild read');
+        }
+      }
+      assert.equal(maxInFlight, 1, 'never runs overlapping reads while placement changes');
+      assert.equal(readCalls, 1, 'waits for the in-flight read before starting the settled re-read');
+      releaseFirst();
+      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2);
+      assert.equal(maxInFlight, 1);
+      assert.equal(readCalls, 2, 'runs one follow-up read for the settled placement');
+      assert.equal(walkStatusStore.get().error, null);
+    } finally {
+      releaseFirst();
     }
-    assert.equal(maxInFlight, 1, 'never runs overlapping reads while placement changes');
-    assert.equal(readCalls, 1, 'waits for the in-flight read before starting the settled re-read');
-    releaseFirst();
-    await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2);
-    assert.equal(maxInFlight, 1);
-    assert.equal(readCalls, 2, 'runs one follow-up read for the settled placement');
-    assert.equal(walkStatusStore.get().error, null);
   });
 
   it('defers spawning when a stored read finishes during right-button flight', async () => {
@@ -302,35 +313,39 @@ describe('Walk mode on reopened models (#14770)', () => {
     assert.ok(store);
     const backing = getOpfsAnalysisBacking(store);
     assert.ok(backing);
-    let releaseRead!: () => void;
-    const readStarted = new Promise<void>((resolve) => {
-      setOpfsAnalysisBacking(store, {
-        ...backing,
-        async readMeshes() {
-          resolve();
-          await new Promise<void>((done) => { releaseRead = done; });
-          return backing.readMeshes();
-        },
-      });
+    let readStarted = false;
+    let releaseRead = () => {};
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        readStarted = true;
+        await new Promise<void>((done) => { releaseRead = done; });
+        return backing.readMeshes();
+      },
     });
 
     const rig = makeWalkRenderer({ x: 14, y: 10, z: 0 }, { x: 14, y: 10, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await readStarted;
-    // Right-button flight takes the camera before the read finishes.
-    setFlySpeedState({ active: true });
-    rig.camera.setPosition(15, 12, 0);
-    rig.camera.setTarget(15, 12, 5);
-    releaseRead();
-    await settleWalk(() => !walkStatusStore.get().loading);
-    for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    assert.equal(rig.camera.getPosition().y, 12, 'flight owns the camera even after the stored read finishes');
-    assert.equal(hook()?.feet, null, 'walker does not spawn while flight is active');
+    try {
+      await settleWalk(() => readStarted, 40);
+      assert.ok(readStarted, 'expected stored-shape read to start');
+      // Right-button flight takes the camera before the read finishes.
+      setFlySpeedState({ active: true });
+      rig.camera.setPosition(15, 12, 0);
+      rig.camera.setTarget(15, 12, 5);
+      releaseRead();
+      await settleWalk(() => !walkStatusStore.get().loading);
+      for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      assert.equal(rig.camera.getPosition().y, 12, 'flight owns the camera even after the stored read finishes');
+      assert.equal(hook()?.feet, null, 'walker does not spawn while flight is active');
 
-    setFlySpeedState({ active: false });
-    await settleWalk(() => hook()?.feet !== null);
-    assert.ok(Math.abs(hook()!.feet!.x - 15) < 0.05 && Math.abs(hook()!.feet!.y - 4.3) < 0.05,
-      'walker spawns cleanly at the post-flight camera once flight ends');
+      setFlySpeedState({ active: false });
+      await settleWalk(() => hook()?.feet !== null);
+      assert.ok(Math.abs(hook()!.feet!.x - 15) < 0.05 && Math.abs(hook()!.feet!.y - 4.3) < 0.05,
+        'walker spawns cleanly at the post-flight camera once flight ends');
+    } finally {
+      releaseRead();
+    }
   });
 
   it('keeps stored-shape reading single-flight across a hide-all then show-again cycle', async () => {
@@ -341,48 +356,52 @@ describe('Walk mode on reopened models (#14770)', () => {
     const backing = getOpfsAnalysisBacking(store);
     assert.ok(backing);
     let inFlight = 0, maxInFlight = 0, readCalls = 0;
-    let releaseFirst!: () => void;
-    const firstStarted = new Promise<void>((resolve) => {
-      setOpfsAnalysisBacking(store, {
-        ...backing,
-        async readMeshes() {
-          readCalls++;
-          inFlight++;
-          if (inFlight > maxInFlight) maxInFlight = inFlight;
-          try {
-            if (readCalls === 1) {
-              resolve();
-              await new Promise<void>((done) => { releaseFirst = done; });
-            }
-            return await backing.readMeshes();
-          } finally {
-            inFlight--;
+    let firstStarted = false;
+    let releaseFirst = () => {};
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        readCalls++;
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        try {
+          if (readCalls === 1) {
+            firstStarted = true;
+            await new Promise<void>((done) => { releaseFirst = done; });
           }
-        },
-      });
+          return await backing.readMeshes();
+        } finally {
+          inFlight--;
+        }
+      },
     });
 
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await firstStarted;
-    // Hide the only stored model, let sync() observe 0 stored models, then show it again before read #1 settles.
-    useViewerStore.setState(({ models }) => ({
-      models: new Map(models).set(MODEL, { ...models.get(MODEL)!, visible: false }),
-    }));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    useViewerStore.setState(({ models }) => ({
-      models: new Map(models).set(MODEL, { ...models.get(MODEL)!, visible: true }),
-    }));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    assert.equal(maxInFlight, 1, 'never overlaps a second read after hide-all and show-again');
-    assert.equal(readCalls, 1, 'waits for the first read to settle before restarting');
+    try {
+      await settleWalk(() => firstStarted, 40);
+      assert.ok(firstStarted, 'expected initial stored-shape read to start');
+      // Hide the only stored model, let sync() observe 0 stored models, then show it again before read #1 settles.
+      useViewerStore.setState(({ models }) => ({
+        models: new Map(models).set(MODEL, { ...models.get(MODEL)!, visible: false }),
+      }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      useViewerStore.setState(({ models }) => ({
+        models: new Map(models).set(MODEL, { ...models.get(MODEL)!, visible: true }),
+      }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      assert.equal(maxInFlight, 1, 'never overlaps a second read after hide-all and show-again');
+      assert.equal(readCalls, 1, 'waits for the first read to settle before restarting');
 
-    releaseFirst();
-    await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2 && hook()?.world?.entities === 5);
-    assert.equal(maxInFlight, 1);
-    assert.equal(readCalls, 2, 'starts one fresh read once the outdated read settles');
-    assert.equal(walkStatusStore.get().error, null);
-    assert.equal(hook()?.world?.entities, 5, 'rebuilds the full 5-entity world with stored flat shapes');
+      releaseFirst();
+      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2 && hook()?.world?.entities === 5);
+      assert.equal(maxInFlight, 1);
+      assert.equal(readCalls, 2, 'starts one fresh read once the outdated read settles');
+      assert.equal(walkStatusStore.get().error, null);
+      assert.equal(hook()?.world?.entities, 5, 'rebuilds the full 5-entity world with stored flat shapes');
+    } finally {
+      releaseFirst();
+    }
   });
 });

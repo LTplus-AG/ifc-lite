@@ -78,7 +78,6 @@ export interface Mutation {
   unit?: string;
   /** Explicitly removed unit in a quantity edit; absent in older histories. */
   unitRemoved?: boolean;
-
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
 

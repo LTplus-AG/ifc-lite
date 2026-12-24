@@ -29,8 +29,7 @@ import {
 } from './property-overlay-ops.js';
 import {
   createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
-  readQuantitiesForEntity, removeQuantityMutationOverlay,
-  writeQuantityOverlay, FILE_UNIT, type QuantityOverlayContext,
+  readQuantitiesForEntity, removeQuantityMutationOverlay, writeQuantityOverlay, FILE_UNIT, type QuantityOverlayContext,
 } from './quantity-overlay-ops.js';
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
@@ -41,7 +40,6 @@ import {
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
-
 export type { PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
 
 export class MutablePropertyView extends MutableOverlayState {

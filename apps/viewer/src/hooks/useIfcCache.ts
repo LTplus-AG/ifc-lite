@@ -9,7 +9,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
-import { atLoadedHeight } from '@/lib/held-lift';
+import { atLoadedHeight, atOneHeight } from '@/lib/held-lift';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { useCallback } from 'react';
 import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
@@ -347,18 +347,17 @@ export function useIfcCache() {
       const runtime = await loadCacheRuntime();
       if (!runtime) return null;
       const { BinaryCacheReader, BinaryCacheWriter, SectionType, toCacheDataStore } = runtime;
-      const writer = new BinaryCacheWriter();
 
       // The cache package owns the schema mapping and entity count fallback.
       const cacheDataStore: CacheDataStore = toCacheDataStore(dataStore);
 
       console.log('[useIfcCache] Writing cache buffer...');
       let meshOrder: readonly MeshData[] | undefined;
-      const cacheBuffer = await writer.write(cacheDataStore, { ...geometry, meshes: geometry.meshes.map(atLoadedHeight) }, new Uint8Array(sourceBuffer), {
+      const cacheBuffer = await atOneHeight(() => new BinaryCacheWriter().write(cacheDataStore, { ...geometry, meshes: geometry.meshes.map(atLoadedHeight) }, new Uint8Array(sourceBuffer), {
         includeGeometry: true, compressGeometryChunksInWorker: true,
         omitSourceHash: true, onGeometryOrder: (ordered) => { meshOrder = ordered; },
         yieldBetweenSections: true, // written while the page is interactive
-      });
+      }));
       console.log('[useIfcCache] Cache buffer written:', cacheBuffer.byteLength, 'bytes');
 
       // BOTH tiers (#4269): the only gate for an mtime-preserved, length-preserving edit.

@@ -48,7 +48,6 @@ export interface SceneLevelState {
   models: ReadonlyMap<string, FederatedModel>;
   appliedEntityLevelOffsets: AppliedEntityLevelOffsets;
   levelOffsetsBeforePending: AppliedEntityLevelOffsets | null;
-  pendingMeshTranslations: ReadonlyMap<number, unknown> | null;
 }
 
 /**
@@ -56,8 +55,7 @@ export interface SceneLevelState {
  * waiting move: an upload before that must arrive at the old height, or the move lifts it twice (#14935).
  */
 export function sceneLevelY(state: SceneLevelState): Map<number, number> {
-  const waiting = state.pendingMeshTranslations !== null ? state.levelOffsetsBeforePending : null;
-  return currentLevelYForModels(state.models, waiting ?? state.appliedEntityLevelOffsets);
+  return currentLevelYForModels(state.models, state.levelOffsetsBeforePending ?? state.appliedEntityLevelOffsets);
 }
 
 /**

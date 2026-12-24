@@ -78,18 +78,22 @@ impl Body {
 
 /// One face set `#id+9` holding every box of `boxes` as a closed shell.
 fn face_set(id: u32, boxes: &[Box3]) -> String {
+    let ring = |b: &Box3| [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(x, y)| [b[0][x], b[1][y]]);
+    prisms(id, &boxes.iter().map(|b| (ring(b), b[2])).collect::<Vec<_>>())
+}
+
+/// [`face_set`] for upright prisms: four corners in plan, bottom and top.
+fn prisms(id: u32, shells: &[([[f64; 2]; 4], [f64; 2])]) -> String {
     const SIDES: [[usize; 3]; 12] = [
         [1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5],
         [2, 3, 7], [2, 7, 6], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8],
     ];
     let (mut points, mut faces) = (Vec::new(), Vec::new());
-    for b in boxes {
+    for (ring, heights) in shells {
         let first = points.len();
         faces.extend(SIDES.map(|t| format!("({},{},{})", t[0] + first, t[1] + first, t[2] + first)));
-        for z in b[2] {
-            for (x, y) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
-                points.push(format!("({:?},{:?},{z:?})", b[0][x], b[1][y]));
-            }
+        for z in heights {
+            points.extend(ring.map(|[x, y]| format!("({x:?},{y:?},{z:?})")));
         }
     }
     format!(
@@ -378,9 +382,9 @@ fn the_exact_route_removes_the_same_volumes() {
         .output()
         .expect("the test file runs again");
     let text = String::from_utf8_lossy(&run.stdout);
-    text.lines().filter(|line| line.contains(" l, limit ")).for_each(|line| println!("exact {line}"));
+    text.lines().filter(|line| line.contains(" l, limit ") || line.starts_with("exact: ")).for_each(|line| println!("on the exact route, {line}"));
     let failed = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success() && text.contains(" 5 passed"), "{failed}");
+    assert!(run.status.success() && text.contains(" 6 passed"), "{failed}");
 }
 
 /// A slanted plate beside the window, as a second shell of the same host. Its
@@ -425,4 +429,56 @@ fn plate(id: u32) -> String {
          (2,1,4),(2,4,5),(3,2,5),(3,5,6),(1,3,6),(1,6,4)),$);\n",
         points.join(","), t = id + 9,
     )
+}
+
+/// The same with a slab whose slanted face reaches only `hair` over the window
+/// and crosses the plane of its near end or of a jamb there, or `off` beside
+/// it. Whether the window is cut as its bounds or as its own box, it is no larger
+/// than its bounds and the wall is closed, but for the cases that
+/// known_cases.txt names, which were like that before as well. A case that is
+/// right may leave that list.
+#[test]
+fn a_face_that_reaches_a_hair_over_the_opening_leaves_it_closed() {
+    let route = if default_route() { "default" } else { "exact" };
+    let mut known: std::collections::BTreeSet<_> = include_str!("issue_14569_turned_wall_openings/known_cases.txt")
+        .lines()
+        .filter_map(|line| line.strip_prefix(route)?.strip_prefix(' '))
+        .collect();
+    let (mut failures, mut own, mut total) = (Vec::new(), 0, 0);
+    for turn in [0.3, 0.5, 0.9f64] {
+        // Its bounds are wider by the window's 0.4 m across the wall, turned.
+        let bounds = 0.4 * turn.to_radians().sin() * 0.2 * 1000.0;
+        for body in [Body::SweptAcross, Body::SweptUp, Body::Triangles] {
+            for hair in [1.0e-9, 1.0e-6, 1.0e-5, 1.0e-4] {
+                for off in [0.0, 5.0e-6, -5.0e-6, 2.0e-5, -2.0e-5, 1.0e-4, -1.0e-4] {
+                    for slope in [0.01, -0.01] {
+                        let rise = |from: f64| off + slope * (from - hair * 0.5);
+                        let near_end = [[0.5, -0.2], [1.0 + hair, -0.2], [1.0 + hair, -0.1 + rise(hair)], [0.5, -0.1 + rise(-0.5)]];
+                        let jamb = [[0.5, -0.6], [1.0 + rise(-0.5), -0.6], [1.0 + rise(hair), -0.1 + hair], [0.5, -0.1 + hair]];
+                        for (side, ring) in [("near end", near_end), ("jamb", jamb)] {
+                            let records = face_set(60, &[WALL]) + &prisms(70, &[(ring, [0.5, 2.5])]);
+                            let content = model_of(turn, "IFCWALL", &records, "(#69,#79)", "Tessellation", &[(body, WINDOW, 0.0)]);
+                            let area: f64 = (0..4).map(|i| ring[i][0] * ring[(i + 1) % 4][1] - ring[(i + 1) % 4][0] * ring[i][1]).sum::<f64>() * 0.5;
+                            let limit = rounding(surface(&WALL) + surface_added(&WALL, &WINDOW) + 5.0, turn);
+                            for local_frame in [false, true] {
+                                let (litres, open) = cut_error(&content, local_frame, volume(&WALL) + 2.0 * area - 0.2);
+                                total += 1;
+                                own += usize::from(litres.abs() <= limit);
+                                let case = format!("{turn}° {body:?} {side} hair {hair:e} off {off:e} slope {slope} local_frame={local_frame}");
+                                let left_open = open != 0 && !known.remove(case.as_str());
+                                let beyond = -bounds - limit - litres;
+                                let too_wide = beyond > 0.0 && !(known.remove(format!("wide {case}").as_str()) && beyond < 1.0);
+                                if left_open || too_wide || litres > limit {
+                                    failures.push(format!("{case}: {litres:+.4} l, limit {limit:.4}, {open} open edges"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{route}: {own} of {total} at the window's own size");
+    known.iter().for_each(|case| println!("{route}: right now, can leave known_cases.txt: {case}"));
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
 }

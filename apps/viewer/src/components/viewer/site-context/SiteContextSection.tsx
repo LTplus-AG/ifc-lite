@@ -41,6 +41,7 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
   const models = useViewerStore((s) => s.models);
   const mutations = useViewerStore((s) => s.georefMutations);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const override = useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
@@ -53,7 +54,7 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
       (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, override, inputs.placement, starts]);
+  }, [modelId, models, mutations, modelPlacement, override, inputs.placement, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
   return retrying ? { ok: false, reason: 'loading' } : result.anchor;
@@ -112,7 +113,9 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
             <p className="text-xs text-warn">
-              {anchor.reason === 'height-datum'
+              {anchor.reason === 'shapes-unreadable'
+                ? (anchor.detail ?? '')
+                : anchor.reason === 'height-datum'
                 ? t('siteContext.refusal.heightDatum', { datum: anchor.detail ?? '' })
                 : anchor.reason === 'height-unknown' ? t('siteContext.refusal.heightUnknown')
                 : anchor.reason === 'unknown-crs'

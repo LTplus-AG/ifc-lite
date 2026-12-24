@@ -5,7 +5,7 @@
 import { QuantityType, type QuantitySet } from '@ifc-lite/data';
 import type { Mutation } from './types.js';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
-import type { RecordedUnit } from './quantity-unit-size.js';
+import { symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
 
 type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
@@ -52,10 +52,14 @@ export function replayQuantityMutation(
     const unit: RecordedUnit = { symbol: fromFile === 'unused' ? undefined : recorded ?? null, siScale, ...(repeated && { named: true }) };
     return replay(() => target.setQuantityInFileUnit?.(entityId, psetName, propName, Number(value), type, unit, skipHistory));
   }
-  if (fromFile) {
+  if ((fromFile || repeated) && fromFile !== 'unused') {
+    const refuse = (why: string): never => { throw new Error(`Cannot restore the unit of quantity "${psetName}.${propName}" on #${entityId}: ${why}.`); };
     // Its symbol means the file's unit as well. Without one, a plain write would keep the edit's unit without a word.
-    if (fromFile !== 'unused' && typeof recorded !== 'string') {
-      throw new Error(`Cannot restore the unit of quantity "${psetName}.${propName}" on #${entityId}: the file's unit has no readable symbol and the target has no setQuantityInFileUnit.`);
+    if (typeof recorded !== 'string') return refuse("the file's unit has no readable symbol and the target has no setQuantityInFileUnit");
+    // This target cannot check a size, so the symbol has to say it, or the unit that the target shows there.
+    const own = findQuantityInBaseSets(target.getQuantitiesForEntity?.(entityId) ?? [], psetName, propName);
+    if (!symbolKeepsSize(own, type, { symbol: recorded, siScale }, true)) {
+      refuse(`the recorded "${recorded}" is ${siScale} in SI units, and the target has no setQuantityInFileUnit to keep that size`);
     }
   }
   const unit = fromFile === 'unused' ? null : undo

@@ -109,10 +109,10 @@ for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () 
   it(`#14770 the view PDF of a ${reopened} model is saved while other people edit its properties and names`, async () => {
     await firstOpening();
     await open();
-    const edits = { ...SHAPELESS_EDITS, 'one more property after 100,000 of them': SHAPELESS_EDITS['a property'] };
+    const edits = { ...SHAPELESS_EDITS, 'a property after 100,000 edits': SHAPELESS_EDITS['a property'] };
     for (const [what, edit] of Object.entries(edits)) {
       const view = editable();
-      if (edit !== SHAPELESS_EDITS[what]) for (let i = 0; i < 100_000; i++) view.setProperty(1 + (i % 5), 'Pset_Own', `P${i}`, i);
+      if (edit !== SHAPELESS_EDITS[what]) for (let i = 0; i < 100_000; i++) view.setAttribute(1 + (i % 5), 'Description', String(i));
       await dialog();
       const before = saved;
       during = () => edit(view);

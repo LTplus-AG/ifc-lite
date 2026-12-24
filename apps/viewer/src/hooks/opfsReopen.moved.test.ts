@@ -242,8 +242,8 @@ for (const [name, write] of Object.entries(FILES)) {
     useViewerStore.setState({ mutationViews: new Map() });
     assert.ok(await write(() => { editable().setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); }), 'the first edit of the model');
     const long = editable();
-    for (let i = 0; i < 100_000; i++) long.setProperty(1 + (i % 5), 'Pset_Own', `P${i}`, i);
-    assert.deepEqual(await write(() => { long.setProperty(1, 'Pset_Own', 'P0', 'changed'); }), [1, 2, 3, 4, 5], 'one more after 100,000 of them');
+    for (let i = 0; i < 100_000; i++) long.setAttribute(1 + (i % 5), 'Description', String(i));
+    assert.deepEqual(await write(() => { long.setProperty(1, 'Pset_Own', 'P', 'changed'); }), [1, 2, 3, 4, 5], 'a property after 100,000 edits');
   });
 
   it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {

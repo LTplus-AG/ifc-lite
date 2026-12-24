@@ -22,7 +22,7 @@ import { pendingInstancedShardBytes } from '@/store/instancedShardQueue';
 import { localIdInParseRange } from '@/store/globalId';
 import type { FederatedModel } from '@/store/types';
 
-/** An occurrence is drawn with one affine transform while that stays this close to the exact map. */
+/** An occurrence is drawn with one affine transform while that is estimated to stay this close to the exact map. */
 export const INSTANCE_ALIGNMENT_TOLERANCE_M = 0.001;
 
 /** `FederatedModel.instanceAlignment`: where an aligned model's repeated parts are drawn. */
@@ -77,11 +77,11 @@ export class InstanceAlignmentPass {
   stage(map: InstancePointMap): InstanceExtent | null {
     const extent = this.measure(map);
     if (extent.unmapped > 0) return null;
-    this.aligned = extent.count > 0 ? { frame: { map }, oversized: extent.oversized } : undefined;
+    this.aligned = { frame: { map }, oversized: extent.oversized };
     return extent;
   }
 
-  /** The record of a completed alignment; none for a model without occurrences or one that did not move. */
+  /** The record of a completed alignment, also when no occurrence has arrived yet; none for a model that did not move. */
   record(status: FederatedModel['federationAlignmentStatus']): ModelInstanceAlignment | undefined {
     return status === 'same-crs' || status === 'reprojected' ? this.aligned : undefined;
   }

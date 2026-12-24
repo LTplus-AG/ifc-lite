@@ -123,8 +123,9 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           try {
             applyFederationOffsetToShard(shard, idOffset);
             // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
-            scene.setModelInstanceFrame(modelIndex, liveModels.get(modelId)?.instanceAlignment?.frame ?? null);
-            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map());
+            const frame = liveModels.get(modelId)?.instanceAlignment?.frame ?? null;
+            scene.setModelInstanceFrame(modelIndex, frame);
+            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map(), frame);
             trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
             noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
             uploaded++;

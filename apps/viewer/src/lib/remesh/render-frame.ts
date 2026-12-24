@@ -32,6 +32,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store/types';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
+import { ifcUnknownVerticalPolicy } from '@/hooks/ingest/ifcGeorefAssumptions';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 
 /** The frame the model's meshes were produced in, before any federation alignment. */
@@ -93,7 +94,10 @@ export async function toRenderFrame(
   if (!model.preAlignment || !info || !source || !reference) return { ok: false, reason: 'alignment' };
   const preAligned = meshes.map(baselineOf);
   const staged = { meshes, coordinateInfo: structuredClone(info), totalTriangles: 0, totalVertices: 0 };
-  const aligned = await alignGeometryToReference(staged, source, reference);
+  // On the height assumption the model was placed with, or the alignment that worked at load is refused here (#14862).
+  const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
+    : ifcUnknownVerticalPolicy(source.spatialReference, reference.spatialReference, model.ifcSharedVerticalDatumAssumed !== undefined);
+  const aligned = await alignGeometryToReference(staged, source, reference, { unknownVertical });
   if (aligned !== status) return { ok: false, reason: 'alignment' };
   return { ok: true, meshes: staged.meshes, preAligned };
 }

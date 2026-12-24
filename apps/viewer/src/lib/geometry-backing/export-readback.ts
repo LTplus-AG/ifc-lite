@@ -38,6 +38,8 @@ export interface ReleasedExportGeometry {
   readonly instanced: readonly MeshData[];
   /** Renderer owner indices whose live instances were replaced from the backing. */
   readonly instancedModelIndices: ReadonlySet<number>;
+  /** Renderer owner indices of every model that was read back, also of those without instances. */
+  readonly readModelIndices: ReadonlySet<number>;
   /** All owners requested by this export, including owners that remain resident. */
   readonly scopeModelIndices: ReadonlySet<number>;
 }
@@ -57,23 +59,25 @@ export async function prepareReleasedExport(
   const indices = modelIndices(state.models);
   const requested = [...(modelIds ?? sources.keys())];
   const scopeModelIndices = new Set(requested.map((id) => indices.get(id) ?? 0));
-  const owners = requested.filter((modelId) => {
+  const needsReading = (modelId: string) => {
     const model = sources.get(modelId);
     if (!model) return true; // Explicitly missing owners must still fail.
     const hasShards = (tap?.backing(modelId)?.directory.shards.length ?? 0) > 0;
     // Skipped only while the renderer holds no released instances for it either; otherwise refuse (r4652872766).
     if (model.geometryResult == null && !hasShards && !geometryOwnerNeedsReadback([], scene, indices.get(modelId) ?? 0)) return false;
     return geometryOwnerNeedsReadback(model.geometryResult?.meshes ?? [], scene, indices.get(modelId) ?? 0);
-  });
+  };
   let bytes = 0;
-  for (const modelId of owners) {
-    const backing = tap?.backing(modelId);
-    if (!backing?.isCurrent || !backing.isComplete) throw new GeometryUnavailableError(`Model ${modelId} has no complete current backing to export from`, modelId);
-    bytes += backing.directory.storedBytes;
-  }
-  if (bytes > budgetBytes) {
-    throw new GeometryUnavailableError(`Exporting ${bytes} bytes of released geometry exceeds the ${budgetBytes}-byte readback bound`);
-  }
+  const assertStored = (owners: readonly string[]) => {
+    for (const modelId of owners) {
+      const backing = tap?.backing(modelId);
+      if (!backing?.isCurrent || !backing.isComplete) throw new GeometryUnavailableError(`Model ${modelId} has no complete current backing to export from`, modelId);
+      bytes += backing.directory.storedBytes;
+    }
+    if (bytes > budgetBytes) {
+      throw new GeometryUnavailableError(`Exporting ${bytes} bytes of released geometry exceeds the ${budgetBytes}-byte readback bound`);
+    }
+  };
   const flat = new Map<MeshData, MeshData>();
   const instanced: MeshData[] = [];
   const instancedModelIndices = new Set<number>();
@@ -98,14 +102,21 @@ export async function prepareReleasedExport(
     }
     assertInPlace(modelId);
   };
-  for (const modelId of owners) {
-    try {
-      await readModel(modelId);
-    } catch (error) {
-      // Records missing from the stored copy included: say which model it was.
-      if (error instanceof GeometryUnavailableError || error instanceof GeometryNotBackedError) throw new GeometryUnavailableError(error.message, modelId, { cause: error });
-      throw error;
+  // A model can be released while the others are read (#14902), so ask again until none is left. Each is read once.
+  const read = new Set<string>();
+  const unread = () => requested.filter((modelId) => !read.has(modelId) && needsReading(modelId));
+  for (let owners = unread(); owners.length > 0; owners = unread()) {
+    assertStored(owners);
+    for (const modelId of owners) {
+      read.add(modelId);
+      try {
+        await readModel(modelId);
+      } catch (error) {
+        // Records missing from the stored copy included: say which model it was.
+        if (error instanceof GeometryUnavailableError || error instanceof GeometryNotBackedError) throw new GeometryUnavailableError(error.message, modelId, { cause: error });
+        throw error;
+      }
     }
   }
-  return { flat, instanced, instancedModelIndices, scopeModelIndices };
+  return { flat, instanced, instancedModelIndices, readModelIndices: new Set([...read].map((id) => indices.get(id) ?? 0)), scopeModelIndices };
 }

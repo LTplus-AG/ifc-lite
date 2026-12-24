@@ -53,7 +53,7 @@ import {
   hasPendingGpuParametricBlobs,
   hasRetainedGpuParametricBlobs,
 } from '@/store/gpuParametricQueue';
-import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
+import { assertInstancesHeld, geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
 import { assertBoundInPlace, assertStoredModelsWhole, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
@@ -178,6 +178,9 @@ export function withInstancedMeshes(
   }
   geometryResult = placedViewGeometry(geometryResult, undefined, modelRange?.modelId);
   const scene = getGlobalRenderer()?.getScene();
+  const ownerIndex = modelRange?.rendererModelIndex ?? (modelRange?.modelId
+    ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
+  if (prepared && instancedIds?.size !== 0) assertInstancesHeld(prepared, scene, ownerIndex, modelIndices(getViewerState().models));
   const live = scene ? liveInstancedMeshes(scene, modelRange, instancedIds) : [];
   // An occurrence without a modelIndex belongs to the sole model (canonical index 0); in a
   // federation it is ambiguous, and an owner-scoped export must not guess.
@@ -193,8 +196,6 @@ export function withInstancedMeshes(
     ? (instancedIds ? context.gpuMeshes.filter((m) => instancedIds.has(m.expressId)) : context.gpuMeshes)
     : [];
   const all = prepared ? [...readBack, ...residentInstances, ...gpuExtra] : [...residentInstances, ...gpuExtra];
-  const ownerIndex = modelRange?.rendererModelIndex ?? (modelRange?.modelId
-    ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
   const ownedBy = (m: MeshData, owner: number) => {
     const index = occurrenceIndex(m);
     if (index === undefined) throw new GeometryUnavailableError(`Instanced entity ${m.expressId} has no model owner in a federation`);

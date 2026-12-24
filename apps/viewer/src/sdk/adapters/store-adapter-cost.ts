@@ -8,6 +8,7 @@ import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import { encodeRoomAttributeValue, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
 import type { StoreApi } from './types.js';
@@ -95,6 +96,7 @@ export function mirrorStoreOverlayDelta(
       if (created.length > 0) afterCreate?.();
       for (; sent < edits.length; sent++) send(edits[sent], edits[sent].value);
       for (const id of removed) state.mirrorEntityRemove(modelId, id);
+      mirrorTreeMoves(state, modelId, dataStore, view, [...created, ...edits.map(({ id }) => id)]);
     } catch (error) {
       failure = error;
       // The one that failed too: it can have reached the room before it did.

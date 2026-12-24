@@ -31,6 +31,7 @@ import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
 
@@ -90,7 +91,12 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   if (transientMutationDenialReason()) return;
   const state = get();
   const session = state.collabSession && roomSlotFor(state, modelId) ? state.collabSession : null;
-  const replay = () => replayHistoryBatch(get, set, api, modelId, direction);
+  const replay = () => {
+    const { destination } = stackKeys(direction), before = get()[destination].get(modelId)?.length ?? 0;
+    replayHistoryBatch(get, set, api, modelId, direction);
+    const store = session && getModelForRef(get(), modelId)?.ifcDataStore, view = session && get().getMutationView(modelId);
+    if (store && view) mirrorTreeMoves(get(), modelId, store, view, (get()[destination].get(modelId) ?? []).slice(before).map(({ entityId }) => entityId));
+  };
   if (session) session.transact(replay);
   else replay();
 }

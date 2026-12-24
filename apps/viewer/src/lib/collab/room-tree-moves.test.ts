@@ -1,0 +1,88 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14789: an element of the original file that was moved to another storey stayed where it was for everyone else in
+ * the room, and in every file they downloaded.
+ */
+
+import 'fake-indexeddb/auto';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { reassignElementsToStoreyInStore } from '@ifc-lite/create';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { download, type RoomDoc } from '@/test/collab-room-harness.js';
+import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
+import { entityForPath } from './entity-paths.js';
+
+const LOWER = 30, UPPER = 31;
+const STOREYS: Record<string, string> = { 'Level 0': '0storey000000000000000', 'Level 1': '1storey000000000000000' };
+const WALLS: Record<string, string> = { A: '0wall00000000000000000', B: '1wall00000000000000000', C: '2wall00000000000000000' };
+const IDS = { A: 50, B: 51, C: 52 };
+const STEP = stepFile([
+  "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);', '#10=IFCCARTESIANPOINT((0.,0.,3.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));',
+  '#20=IFCLOCALPLACEMENT($,#6);', '#21=IFCLOCALPLACEMENT($,#11);',
+  `#30=IFCBUILDINGSTOREY('${STOREYS['Level 0']}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
+  `#31=IFCBUILDINGSTOREY('${STOREYS['Level 1']}',$,'Level 1',$,$,#21,$,$,.ELEMENT.,3.);`,
+  '#60=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#20,#6);', '#62=IFCLOCALPLACEMENT(#20,#6);',
+  ...Object.entries(WALLS).map(([name, guid], i) => `#${50 + i}=IFCWALL('${guid}',$,'${name}',$,$,#${60 + i},$,$,$);`),
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31));",
+  "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#51,#52),#30);",
+]);
+const state = () => useViewerStore.getState();
+
+/** The storey of A, B and C in someone's model, in the tree and in the file they download. */
+function storeys(model: IfcDataStore): string {
+  const file = download(model);
+  return Object.entries(WALLS).map(([name, guid]) => {
+    const storey = model.spatialHierarchy?.elementToStorey.get(entityForPath(model, roomPath(guid))!);
+    const shown = storey === undefined ? 'nowhere' : model.entities.getName(storey);
+    assert.equal(file.get(name), shown, `the download has ${name} where the tree does`);
+    return shown.at(-1);
+  }).join('');
+}
+
+/** What a viewer from before this change composes its tree from: the edges of the document and nothing else. */
+function olderViewer(doc: RoomDoc): string {
+  const held = collab.snapshotToIfcx(doc).data.flatMap((node) => Object.values(node.children ?? {}).map((child) => ({ child, holder: node.path })));
+  return Object.values(WALLS).map((guid) => {
+    const holders = held.filter(({ child }) => child === roomPath(guid)).map(({ holder }) => holder);
+    assert.equal(holders.length, 1, 'it is in one place');
+    return Object.entries(STOREYS).find(([, storey]) => roomPath(storey) === holders[0])?.[0].at(-1);
+  }).join('');
+}
+
+afterEach(leaveRoom);
+
+describe('elements of the file that move to another storey in a shared room (#14789)', () => {
+  it('move for everyone, with an older viewer too, as do undo and redo', async () => {
+    const room = await joinRoom(STEP, { owner: true }), present = room.person();
+    const everyone = async (expected: string, when: string) => {
+      assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+      assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+      assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+    };
+    const move = (names: Array<keyof typeof IDS>, from: number, to: number) => recordModellingCommit(useViewerStore, room.modelId,
+      (editor, store) => reassignElementsToStoreyInStore(store, editor, names.map((name) => IDS[name]), from, to));
+    await everyone('000', 'before');
+    move(['A'], LOWER, UPPER); // its record keeps the others, so it gets one of its own
+    await everyone('100', 'one of three');
+    move(['B', 'C'], LOWER, UPPER); // the record is left with these, and goes along
+    await everyone('111', 'the rest');
+    state().undo(room.modelId);
+    await everyone('100', 'undo');
+    state().undo(room.modelId);
+    await everyone('000', 'undo of both');
+    state().redo(room.modelId);
+    await everyone('100', 'redo');
+    move(['A'], UPPER, LOWER);
+    await everyone('000', 'moved back');
+  });
+});

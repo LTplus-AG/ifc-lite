@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
 import { reassignElementsToStoreyInStore } from '@ifc-lite/create';
-import { Ifc5Exporter } from '@ifc-lite/export';
 import { composeIfcx } from '@ifc-lite/ifcx';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
@@ -22,7 +21,7 @@ import { useViewerStore } from '@/store';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { runMirrorEntityCreate } from '@/store/slices/collabSlice.mirrors.js';
-import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { download, fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { pathForEntity, registerStoreSlot } from './entity-paths.js';
@@ -114,22 +113,6 @@ async function sharedRoom({ wallIn = LOWER, shape = false, edit = (text: string)
       });
     },
   };
-}
-
-interface FileNode { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }
-/** The default IFCX download: every node by name, with the name of the node that holds it. */
-function download(store: IfcDataStore): Map<string, string | undefined> {
-  const { data } = JSON.parse(new Ifc5Exporter(store, null).export().content) as { data: FileNode[] };
-  assert.equal(new Set(data.map((node) => node.path)).size, data.length, 'every node is written once');
-  const held = data.flatMap((node) => Object.values(node.children ?? {})), paths = new Set(data.map((node) => node.path));
-  assert.deepEqual(held.filter((child) => !paths.has(child)), [], 'no edge points at a node that is not there');
-  assert.equal(new Set(held).size, held.length, 'nothing is held twice');
-  const nameOf = new Map(data.map((node) => [node.path, node.attributes?.['bsi::ifc::prop::Name'] as string | undefined]));
-  const holder = new Map(data.flatMap((node) => Object.values(node.children ?? {}).map((child) => [child, nameOf.get(node.path)] as const)));
-  return new Map(data.flatMap((node) => {
-    const name = nameOf.get(node.path);
-    return name ? [[name, holder.get(node.path)] as const] : [];
-  }));
 }
 
 const line = { Start: [0, 0, 0] as [number, number, number], End: [4, 0, 0] as [number, number, number], Thickness: 0.2, Height: 3 };

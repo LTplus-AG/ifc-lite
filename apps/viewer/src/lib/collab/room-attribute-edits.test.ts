@@ -11,30 +11,20 @@
  */
 
 import 'fake-indexeddb/auto';
-import { register } from 'node:module';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-register('../../test/collab-session-race-hook.mjs', import.meta.url);
-
 import * as collab from '@ifc-lite/collab';
-import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
-import { joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
-import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { entityForPath, registerStoreSlot } from './entity-paths.js';
-import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
+import type { RoomDoc } from '@/test/collab-room-harness.js';
+import { joinRoom, leaveRoom, roomPath as path, stepFile } from '@/test/room-viewer-harness.js';
+import { entityForPath } from './entity-paths.js';
 import { roomStepExportSource } from './room-step-export.js';
 
-const SLOT = roomSlotRef(0);
 const WALL = '0wall00000000000000000', STOREY = '0storey000000000000000';
-const STEP = [
-  'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
-  "FILE_NAME('walls.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+const STEP = stepFile([
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
   '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
   "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
@@ -43,80 +33,36 @@ const STEP = [
   `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
   "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30));",
   "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50),#30);",
-  'ENDSEC;', 'END-ISO-10303-21;',
-].join('\n');
-
-const hook = globalThis as { __collabSessionCreated?: (session: CollabSession) => void };
-const initial = useViewerStore.getState();
+]);
 const state = () => useViewerStore.getState();
-const path = (guid: string) => roomSlotPath(SLOT, guid);
 const names = ['Name', 'Description', 'ObjectType'] as const;
-let rooms = 0;
 
-const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).slice().buffer as ArrayBuffer, { disableWorkerScan: true });
-
-/** A room the owner has just shared. */
-async function ownersRoom() {
-  const store = await parse(STEP), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
-  registerStoreSlot(store, SLOT);
-  await ownerShare(doc, blobs, [{
-    modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
-    schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(STEP),
-  }], new Map([['owner', SLOT]]));
-  return { doc, blobs, store };
-}
-
-/** What someone who joins now has as their model. */
-async function late({ doc, blobs }: { doc: RoomDoc; blobs: collab.MemoryBlobStore }) {
-  const copy: RoomDoc = collab.createCollabDoc();
-  roomYjs.applyUpdate(copy, roomYjs.encodeStateAsUpdate(doc));
-  const { reconstructor, store, notices } = joiner(copy, blobs, 'late');
-  await reconstructor.reconstruct();
-  assert.deepEqual(notices, []);
-  const model = [...store.get().models.values()][0].ifcDataStore!;
+async function join(options?: { owner?: boolean }) {
+  const room = await joinRoom(STEP, options);
   return {
-    model,
-    /** Name, Description and ObjectType, in the table and in the full record. */
-    wall: () => {
-      const id = entityForPath(model, path(WALL))!, { entities } = model;
-      const shown = [entities.getName(id), entities.getDescription(id), entities.getObjectType(id)];
-      const record = model.getEntity(id)!.attributes;
-      assert.deepEqual([2, 3, 4].map((slot) => record[slot] ?? ''), shown, 'table and record agree');
-      return shown;
+    ...room,
+    edit: (name: string, value: string, before?: string, guid = WALL) => state().setAttribute(room.modelId, room.id(guid), name, value, before),
+    /** What someone who joins now has as their model. */
+    async late() {
+      const model = await room.late();
+      return {
+        model,
+        /** Name, Description and ObjectType, in the table and in the full record. */
+        wall: () => {
+          const id = entityForPath(model, path(WALL))!, { entities } = model;
+          const shown = [entities.getName(id), entities.getDescription(id), entities.getObjectType(id)];
+          const record = model.getEntity(id)!.attributes;
+          assert.deepEqual([2, 3, 4].map((slot) => record[slot] ?? ''), shown, 'table and record agree');
+          return shown;
+        },
+      };
     },
-  };
-}
-
-/** The viewer store as someone in that room: someone who joined, or with the file itself open, as the owner has. */
-async function join({ owner = false } = {}) {
-  const { doc: owners, blobs, store } = await ownersRoom();
-  let session!: CollabSession;
-  hook.__collabSessionCreated = (created) => {
-    session = created;
-    roomYjs.applyUpdate(created.doc as RoomDoc, roomYjs.encodeStateAsUpdate(owners));
-  };
-  await state().startCollab({ roomId: `attributes-${++rooms}`, role: 'editor' });
-  if (owner) useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('owner'), ifcDataStore: store }), collabRoomModels: new Map([['owner', SLOT]]) });
-  const modelId = [...state().collabRoomModels.keys()][0];
-  assert.ok(modelId, 'joined');
-  modelEditTarget(state(), modelId);
-  useViewerStore.setState({ editEnabled: true });
-  const id = (guid: string) => entityForPath(state().models.get(modelId)!.ifcDataStore!, path(guid))!;
-  const doc = session.doc as RoomDoc;
-  return {
-    doc, blobs, modelId, id,
-    edit: (name: string, value: string, before?: string, guid = WALL) => state().setAttribute(modelId, id(guid), name, value, before),
-    late: () => late({ doc, blobs }),
   };
 }
 
 const attributes = (doc: RoomDoc, guid = WALL) => collab.entityToJSON(collab.getEntity(doc, path(guid))!).attributes;
 
-afterEach(() => {
-  state().stopCollab();
-  delete hook.__collabSessionCreated;
-  useViewerStore.setState(initial, true);
-});
+afterEach(leaveRoom);
 
 async function exported(model: IfcDataStore): Promise<string> {
   const source = roomStepExportSource(model, undefined, 'late');

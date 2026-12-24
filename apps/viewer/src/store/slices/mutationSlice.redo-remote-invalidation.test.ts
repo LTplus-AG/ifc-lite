@@ -35,6 +35,7 @@ function buildSlice() {
     mirrorPropertyDelete: () => {},
     mirrorAttributeEdit: () => {},
     mirrorEntityRemove: () => {},
+    mirrorEntityRestore: () => false,
     setPendingMeshTranslations: () => {},
   };
   const setState = (partial: unknown) => {

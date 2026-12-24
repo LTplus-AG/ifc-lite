@@ -8,18 +8,13 @@ import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } 
 import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
+import { BoundsProbe, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
-import { center, completeTile, hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
 
 type Point = readonly [number, number, number];
-interface ProductBounds { min: Point; max: Point }
-interface ProbeJob {
-  signal: AbortSignal;
-  run(): Promise<void>;
-  cancel(): void;
-}
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
 type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
@@ -57,8 +52,7 @@ export class TileDemand {
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
   private probeProduct?: number;
-  private queuedProbe?: ProbeJob;
-  private probing = false;
+  private readonly bounds: BoundsProbe;
   private last?: { eye: Point; height: number; forward?: Point };
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
@@ -66,6 +60,7 @@ export class TileDemand {
 
   constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
     this.places = new TilePlaces(tiles);
+    this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
 
@@ -131,39 +126,9 @@ export class TileDemand {
     this.refreshTargets();
   }
 
-  /** Mesh only the requested product to recover its bounds. It shares the
-   * tile worker limit and never uploads or caches this diagnostic mesh. */
+  /** The box of one product, which must have geometry. */
   probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
-    const { meshers, signal: session } = this.options;
-    const abort = AbortSignal.any([signal, session]);
-    if (abort.aborted) return Promise.reject(abort.reason);
-    if (this.queuedProbe || this.probing) return Promise.reject(new Error('A streaming bounds probe is active'));
-    return new Promise((resolve, reject) => {
-      const job: ProbeJob = {
-        signal: abort,
-        cancel: () => {
-          if (this.queuedProbe === job) this.queuedProbe = undefined;
-          reject(abort.reason);
-        },
-        run: async () => {
-          try {
-            const result = await meshers.mesh({
-              tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id),
-            }, abort);
-            const payload = decodeTilePayload(result.buffer);
-            if (!payload || payload.tileId !== tile.tileId || !hasProductGeometry(payload, id)) {
-              throw new Error('Streaming product ' + id + ' has no mesh bounds');
-            }
-            resolve({ min: payload.boundsMin, max: payload.boundsMax });
-          } catch (error) {
-            reject(error);
-          }
-        },
-      };
-      this.queuedProbe = job;
-      abort.addEventListener('abort', job.cancel, { once: true });
-      this.pump();
-    });
+    return this.bounds.ofProduct(tile, id, signal);
   }
 
   private buildTargets(): UnboundedTileMeta[] {
@@ -212,24 +177,15 @@ export class TileDemand {
   private pump(): void {
     const { layer, signal } = this.options;
     if (signal.aborted) return;
-    const probe = this.queuedProbe;
-    if (probe && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
-      this.queuedProbe = undefined;
-      probe.signal.removeEventListener('abort', probe.cancel);
-      this.probing = true;
-      void probe.run().finally(() => {
-        this.probing = false;
-        this.pump();
-      });
-    }
+    if (this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) this.bounds.startNext();
     const worthLoading = this.sizes.inOrder(layer, this.attempted);
     for (const tile of this.targets) {
-      if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
+      if (this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.permanentFailed.has(id)) this.start(tile, this.load);
     }
     // Everything the view asks for is there or on its way.
-    if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
+    if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
     const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
     if (!next) return;
     this.placing = true;

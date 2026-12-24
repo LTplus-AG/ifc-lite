@@ -20,7 +20,7 @@
 use super::{ProjectUnits, UnitScales};
 use crate::decoder::EntityDecoder;
 use crate::parser::{keyword_eq, EntityScanner};
-use crate::{slot, DecodedEntity};
+use crate::{slot, DecodedEntity, IfcType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// How an object is tied to its owner, strongest first: the walk follows an
@@ -185,7 +185,7 @@ fn shape_contexts(element: u32, decoder: &mut EntityDecoder) -> Vec<u32> {
         .ok()
         .and_then(|product| product.ref_at(slot::IfcProduct::REPRESENTATION))
         .and_then(|shape| decoder.decode_by_id(shape).ok())
-        .and_then(|shape| shape.ref_list_at(slot::IfcProductDefinitionShape::REPRESENTATIONS))
+        .and_then(|shape| shape.ref_list_at(slot::IfcProductRepresentation::REPRESENTATIONS))
         .unwrap_or_default();
     shapes
         .into_iter()
@@ -198,7 +198,7 @@ fn root_context(context: u32, decoder: &mut EntityDecoder) -> u32 {
     decoder
         .decode_by_id(context)
         .ok()
-        .filter(|record| record.ifc_type == crate::IfcType::IfcGeometricRepresentationSubContext)
+        .filter(|record| record.ifc_type == IfcType::IfcGeometricRepresentationSubContext)
         .and_then(|record| record.ref_at(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT))
         .unwrap_or(context)
 }
@@ -260,7 +260,10 @@ impl Links {
                 record.ref_at(slot::IfcRelNests::RELATING_OBJECT),
                 record.ref_list_at(slot::IfcRelNests::RELATED_OBJECTS),
             ),
-            // IfcRelProjectsElement has the same two attributes in the same places.
+            Link::Feature if record.ifc_type == IfcType::IfcRelProjectsElement => (
+                record.ref_at(slot::IfcRelProjectsElement::RELATING_ELEMENT),
+                Some(one(record.ref_at(slot::IfcRelProjectsElement::RELATED_FEATURE_ELEMENT))),
+            ),
             Link::Feature => (
                 record.ref_at(slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT),
                 Some(one(record.ref_at(slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT))),

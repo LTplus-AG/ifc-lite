@@ -7,17 +7,22 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
+import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
-import type { SerializedRingState } from './tile-cache-ring.js';
+import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
+export const folderOf = (key: string) => `m_${key}`;
 /**
  * 2: `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
  * 3: the manifest names its `geometryRevision` (#14048). A version-2 viewer (a rollback, a tab still open) does not
  * compare that field: it would add its own tiles to the entry and write the revision it read back unchanged.
  * Later geometry revisions need no raise here, because this build compares the field.
+ * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
+ * for each such product, at the origin.
+ * 5: products without a known position share tiles that are marked as such.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 3;
+export const UNBOUNDED_MANIFEST_VERSION = 5;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -27,6 +32,18 @@ export interface OpfsDirLike {
 }
 
 export interface OpfsStorageHost {
+  /** Remove old folders so that the file `key` fits, or none if it never does. */
+  makeRoom(key: string, requiredBytes: number): Promise<void>;
+  /** The same for the next try, after the scan of `key` has been refused a write. */
+  makeRoomAfterScan(key: string, requiredBytes: number): Promise<void>;
+  /** Remove the oldest folders above the limit for all of them, now that the one of `key` is complete. */
+  trim(key: string): Promise<void>;
+  /** The finished folder of `key` has been opened now. */
+  markUsed(key: string): Promise<void>;
+  /**
+   * From the first call on, no tab removes this folder until the worker ends. While another tab is removing it, this is
+   * an empty folder of its own instead, so the file is read from its source.
+   */
   getKeyDir(key: string, create: boolean): Promise<OpfsDirLike>;
   probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }>;
   estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }>;
@@ -192,16 +209,36 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
   };
 }
 
-export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorageHost {
+export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: StorageEnv = navigator): OpfsStorageHost {
+  const names = new Map<string, string>();
+  const nameOf = (key: string) => names.get(key) ?? folderOf(key);
   return {
+    makeRoom(key, requiredBytes) {
+      const isFull = () => this.probeSyncAccessHandle().then(() => false, (error: unknown) => {
+        if (isQuotaExceededError(error)) return true;
+        throw error;
+      });
+      return makeRoom(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes, isFull);
+    },
+    makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
+    trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
+    async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
     async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
+      let name = nameOf(key);
       alive();
-      const root = await navigator.storage.getDirectory();
+      if (!names.has(key)) {
+        if (!(await holdFolder(env.locks, name))) {
+          name = spareFolder();
+          // With this name the user is told that the stored files cannot be read, and can retry.
+          if (!(await holdFolder(env.locks, name))) throw new DOMException('The browser gives no lock for the stored files', 'UnknownError');
+        }
+        names.set(key, name);
+      }
+      const root = await env.storage.getDirectory();
       alive();
       const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create });
       alive();
-      const dir = await base.getDirectoryHandle(`m_${key}`, { create });
-      return wrapBrowserDir(dir, alive);
+      return wrapBrowserDir(await base.getDirectoryHandle(name, { create }), alive);
     },
     async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
       // Another tab may do the same now, and an open file is locked.
@@ -210,7 +247,7 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
       const step = () => alive(SHORT_LIMIT_MS);
       try {
         step();
-        root = await navigator.storage.getDirectory();
+        root = await env.storage.getDirectory();
         step();
         const fh = await root.getFileHandle(probeName, { create: true }) as OpfsFileHandleWithSync;
         if (typeof fh.createSyncAccessHandle !== 'function') {
@@ -238,7 +275,7 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
     },
     async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {
       try {
-        const est = await navigator.storage.estimate();
+        const est = await env.storage.estimate();
         return { quotaBytes: est.quota ?? 0, usageBytes: est.usage ?? 0 };
       } catch {
         // swallow-ok: navigator.storage.estimate optional

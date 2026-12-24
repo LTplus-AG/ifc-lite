@@ -15,7 +15,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Plus } from 'lucide-react';
 import { TooltipProvider } from './tooltip.js';
 import { IconButton } from './icon-button.js';
+import { waitFor } from '@/test/render.js';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './dialog.js';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu.js';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -128,6 +130,45 @@ describe('IconButton', () => {
     });
     assert.equal(document.querySelector('[role="tooltip"]')?.textContent, 'Undo');
     assert.equal(button.getAttribute('aria-describedby'), null);
+  });
+});
+
+/**
+ * Point at a button as a browser does: an element that takes no pointer events passes them to what is behind it.
+ * happy-dom applies no stylesheet, so the class that turns them off for a disabled button is read here.
+ * That a disabled button which takes them does get them was checked in Chromium, Firefox and WebKit.
+ */
+function point(button: HTMLButtonElement, type: string): void {
+  const passesThrough = button.disabled && button.classList.contains('disabled:pointer-events-none');
+  const target = passesThrough ? button.parentElement! : button;
+  target.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
+}
+
+describe('IconButton while disabled (#14880)', () => {
+  it('shows its tooltip on hover, which says why it is off', async () => {
+    const host = render(<IconButton label="Undo" tooltip="Undo: this model is read-only" disabled><Plus /></IconButton>);
+    act(() => point(host.querySelector('button')!, 'pointermove'));
+    await waitFor(() => document.querySelector('[role="tooltip"]') !== null, 'no tooltip on the disabled button');
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, 'Undo: this model is read-only');
+  });
+
+  it('still does nothing when it is clicked, and opens no menu when it is pressed', () => {
+    let clicks = 0;
+    const menu = (disabled: boolean) => (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton label="More" disabled={disabled} onClick={() => { clicks++; }}><Plus /></IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent><DropdownMenuItem>Export</DropdownMenuItem></DropdownMenuContent>
+      </DropdownMenu>
+    );
+    const button = render(menu(true)).querySelector('button')!;
+    act(() => { point(button, 'pointerdown'); button.click(); });
+    assert.equal(document.querySelector('[role="menu"]'), null);
+    assert.equal(clicks, 0);
+    act(() => root!.render(<TooltipProvider delayDuration={0}>{menu(false)}</TooltipProvider>));
+    act(() => point(button, 'pointerdown'));
+    assert.ok(document.querySelector('[role="menu"]'), 'enabled, the same press opens it');
   });
 });
 

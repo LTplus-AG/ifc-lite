@@ -70,7 +70,7 @@ function photographed(): { framed: number[][]; stop: () => void } {
   assert.ok(renderer);
   const camera = new Proxy({}, { get: (_, name) => name === 'frameBounds' ? (min: { x: number }, max: { x: number }) => { framed.push([min.x, max.x]); }
     : /^get(Position|Target|Up)$/.test(String(name)) ? () => ({ x: 0, y: 0, z: 0 }) : () => 1 });
-  const taking = { ...renderer, getCamera: () => camera, getGPUDevice: () => null, renderWithResult: () => true } as unknown as Renderer;
+  const taking = { ...renderer, getCamera: () => camera, getGPUDevice: () => null, renderWithResult: () => true, pendingFrameTables: () => null } as unknown as Renderer;
   setGlobalRendererRef({ current: taking });
   const canvas = document.createElement('canvas');
   canvas.toDataURL = () => 'data:image/png;base64,iVBORw0KGgo=';

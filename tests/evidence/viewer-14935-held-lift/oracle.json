@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Without the record of the lift an array holds, a shape uploaded again in Exploded is lifted a second time, as on main before #14935.",
+  "key": "apps/viewer/src/lib/held-lift.ts",
+  "mutation": "tests/evidence/viewer-14935-held-lift/viewer-14935-held-lift.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/exploded-arrivals.test.tsx"
+}

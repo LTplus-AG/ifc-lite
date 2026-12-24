@@ -20,7 +20,8 @@
  * current and complete; the reader throws for a generation replaced while it
  * was read, and a replay that yields a different number of meshes than the
  * model holds throws. Any of these rejects the drawing (`GeometryUnavailableError`
- * or `StaleGeometryGenerationError`), never a partial or empty result.
+ * or `StaleGeometryGenerationError`), never a partial or empty result. So does a move of a read-back shape between
+ * the start and the end of any pass (`ShapesMovedError`): the passes must see one state. The caller draws again.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -31,6 +32,8 @@ import type { Translation } from '@/lib/model-placement/translation';
 import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
+import { stillInPlace } from '@/lib/geometry-backing/stored-placement';
 import { materializeBackedOccurrences } from './drawing-instanced-readback';
 
 /** The scene's resident instanced occurrences (already in the placed frame). */
@@ -93,6 +96,7 @@ export class DrawingGeometry {
   /** Each model's flat meshes in list order, which its backing must reproduce one for one. */
   private readonly modelMeshes = new Map<string, MeshData[]>();
   private readonly abort = new AbortController();
+  private inPlace = () => true;
   /** Whether any geometry must be read back rather than taken from memory. */
   readonly released: boolean;
 
@@ -123,6 +127,7 @@ export class DrawingGeometry {
     // Pin every generation this drawing reads now: a later generation must
     // never answer a pass that started on this one.
     for (const modelId of releasedModels) this.pinned.set(modelId, usableBacking(deps.backing(modelId), modelId));
+    this.inPlace = stillInPlace([...this.pinned.values()].map((backing) => backing.placement), 'current');
     // Instanced occurrences come only from the backing once the scene let go of
     // them: a model that streamed shards but whose backing holds none is incomplete.
     if (deps.instancedReleased) this.checkInstancedBacked();
@@ -151,6 +156,7 @@ export class DrawingGeometry {
       this.abort.abort(new DOMException('A newer drawing request superseded this one', 'AbortError'));
     }
     this.abort.signal.throwIfAborted();
+    if (!this.inPlace()) throw new ShapesMovedError();
     return this.abort.signal;
   }
 
@@ -231,6 +237,7 @@ export class DrawingGeometry {
     if (options.instanced) yield* this.instanced(keep);
     // A generation replaced after its own read returned (while another model's ran) still rejects the pass.
     for (const [modelId, backing] of this.pinned) usableBacking(backing, modelId);
+    this.fence();
   }
 
   private async *backedFlat(modelId: string, modelIndex: number, keep: DrawingMeshFilter): AsyncGenerator<readonly MeshData[]> {

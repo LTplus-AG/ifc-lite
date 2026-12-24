@@ -11139,7 +11139,8 @@
     "UnboundedTileLayer: class",
     "UnboundedTilePagePayload: interface",
     "UnboundedTilePayload: interface",
-    "UnboundedTileStats: interface"
+    "UnboundedTileStats: interface",
+    "tilePoolBytes: function"
   ],
   "@ifc-lite/rhino3dm": [
     "EncodedRhinoScene: interface",

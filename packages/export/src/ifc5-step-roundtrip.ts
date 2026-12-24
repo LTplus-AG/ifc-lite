@@ -19,6 +19,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { composeIfcx, type IfcxNode, type IfcxSchema } from '@ifc-lite/ifcx';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { getIfcRootTypes } from './subset-roots.js';
+import { hasGeorefEdits, type StepGeoreferencingOptions } from './step-coordinate-options.js';
 import { StepExporter } from './step-exporter.js';
 import { trySourceSave } from './step-source-save.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -146,6 +147,7 @@ export function attachStepRoundtrip(
   visibleOnly: boolean | undefined,
   nodes: IfcxNode[],
   emittedNodeByExpressId: ReadonlyMap<number, IfcxNode>,
+  georefMutations?: StepGeoreferencingOptions['georefMutations'],
 ): Record<string, IfcxSchema> {
   if (visibleOnly) {
     throw new Error('preserveStep cannot be combined with visibleOnly filtering.');
@@ -155,16 +157,19 @@ export function attachStepRoundtrip(
     throw new Error('preserveStep requires a STEP-backed IfcDataStore with source bytes.');
   }
 
-  const hasPendingEdits = applyMutations && mutationView !== null && mutationView.hasPendingChanges?.() !== false;
+  const hasPendingEdits = applyMutations
+    && ((mutationView !== null && mutationView.hasPendingChanges?.() !== false) || hasGeorefEdits(georefMutations));
   let decoded = source.withMaterialized(decodeStepBytes);
   const original = scanStepForIfcx(decoded.text);
   let scanned = original;
   if (hasPendingEdits) {
-    const options = { schema: sourceSchema, preserveSource: true };
+    const options = { schema: sourceSchema, preserveSource: true, georefMutations };
     const baked = decoded.encoding === 'latin1'
       ? trySourceSave(dataStore, mutationView, options)
-      : new StepExporter(dataStore, mutationView).export(options);
+      : new StepExporter(dataStore, mutationView ?? undefined).export(options);
     if (!baked) throw new Error('Cannot preserve STEP edits: the regular writer would re-encode the Latin-1 source.');
+    const refused = baked.stats.georeferencingWarnings;
+    if (refused?.length) throw new Error(`Cannot preserve STEP edits: ${refused.join(' ')}`);
     decoded = decodeStepBytes(baked.content);
     scanned = scanStepForIfcx(decoded.text);
   }

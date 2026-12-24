@@ -20,6 +20,7 @@ import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc
 import { getLocale, localeCount } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
+import { ifcxGeorefEdits, ifcxGeorefNotes } from '@/lib/geo/georef-changes';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -89,6 +90,7 @@ export async function exportChangedModelToIfcx(
     modelId, dataStore, geometryResult: invocation.geometryResult, mutationView: view,
     idOffset: invocation.idOffset, maxExpressId: invocation.maxExpressId, models: invocation.models,
     options: { includeGeometry: true, includeProperties: true, applyMutations: true, visibleOnly: false,
+      georefMutations: ifcxGeorefEdits(dataStore, invocation.georefMutations),
       stripPathPrefix: invocation.stripPathPrefix, onlyKnownProperties: false, author: 'ifc-lite' },
   });
 
@@ -144,11 +146,11 @@ export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[]
 }
 
 /**
- * What an IFCX file lacks of the model's elements, one sentence each; empty when nothing is missing (#14869). A
+ * What an IFCX file lacks of the model's elements and georeferencing, one sentence each; empty when nothing is missing (#14869). A
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut'>,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut'>,
   changesOnly: boolean,
 ): string[] {
   const notes = [
@@ -159,7 +161,8 @@ export function ifcxElementNotes(
     ['notices.export.globalIdsLeftOut', globalIdsLeftOut],
     ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
   ] as const;
-  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut)];
+  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut),
+    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note))];
 }
 
 /** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */
@@ -174,7 +177,7 @@ export function skipReason(skipped: readonly SkippedModel[]): string {
 export function leftOutNote(
   files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
 ): string {
-  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)] : []),
+  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)].filter(note => !file.elementNotes.includes(note)) : []),
     ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
   return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
     + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('')

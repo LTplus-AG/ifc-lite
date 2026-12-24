@@ -127,6 +127,8 @@ export interface IfcDataStore extends IfcStoreBase {
     derivedEntities?: DerivedEntities;
     /** Immutable pre-extracted georeferencing for stores without STEP resource rows. */
     georeferencing?: GeoreferenceInfo | null;
+    /** What the file itself states, where a shared room replaced `georeferencing` with the value its members edited. */
+    sourceGeoreferencing?: GeoreferenceInfo | null;
 }
 
 /** Attach main-thread on-demand property/quantity readers to a store built by `buildColumnarStore`. */

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as t } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { modelExportFilename } from '@/lib/export/download';
 import { resolveExportVisibility } from '@/store/exportVisibility';
@@ -13,6 +14,7 @@ import { omittedCaptureCount } from '@/lib/export/capture-export';
 import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
+import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-changes';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 export const ifcxExportOperations = [
@@ -33,14 +35,15 @@ export const ifcxExportOperations = [
     if (i.include_geometry && !i.changes_only && model && hasRetainedShapeOnlyModel(new Map([[model.id, model]]))) throw unavailable('Native retained geometry is incomplete or shape-only for IFCX export.');
     // A changes-only file must not fall back to the full model, nor publish an empty one, when nothing is pending.
     const changedIds = i.changes_only ? changedEntityIds(id, view, useViewerStore) : undefined;
-    if (changedIds?.size === 0) throw unavailable('This model has no pending changes to export.');
+    const georefEdits = state.georefMutations.get(id), georef = pendingGeoreferencing('IFC5', c.model.store, georefEdits, view);
+    if (changedIds?.size === 0 && !georef.written) throw unavailable(`This model has no pending changes to export.${georef.leftOut ? ` ${t(georef.leftOut)}` : ''}`);
     const visibility = resolveExportVisibility(state, id);
     const { exportModelIfcx } = await import('@/lib/export/model-ifcx-export');
     const result = await exportModelIfcx({ modelId: id, dataStore: c.model.store, mutationView: view ?? undefined,
       geometryResult: model ? model.geometryResult : state.geometryResult, idOffset: model?.idOffset ?? 0,
       maxExpressId: model ? model.maxExpressId ?? 0 : undefined, models: state.models,
       options: { includeGeometry: i.changes_only ? false : i.include_geometry, includeProperties: true,
-        applyMutations: i.changes_only || i.apply_mutations,
+        applyMutations: i.changes_only || i.apply_mutations, georefMutations: ifcxGeorefEdits(c.model.store, georefEdits),
         visibleOnly: i.changes_only || i.visible_only, changesOnly: i.changes_only,
         hiddenEntityIds: !i.changes_only && i.visible_only ? visibility.hiddenLocalIds : undefined,
         isolatedEntityIds: changedIds

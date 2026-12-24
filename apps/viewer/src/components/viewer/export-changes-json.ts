@@ -85,7 +85,7 @@ export function changesJsonCount(
 }
 
 /** The elements a changes-only IFCX file holds: those with an edit still in effect (#14717).
- * Without georeference edits, which that file does not carry. */
+ * Edited georeferencing is no element: `pendingGeoreferencing` tells whether that file holds it (#14805). */
 export function changedEntityIds(
   modelId: string, view: MutablePropertyView | null | undefined, store: StoreApi<ViewerState>,
 ): Set<number> {

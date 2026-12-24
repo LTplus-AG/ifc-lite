@@ -132,9 +132,16 @@ export function mergeProjectedCRS(
   // Passing `undefined` as the fallback for an empty string routes it to the
   // absent path (scale 1). A non-empty but unparseable MapUnit keeps today's
   // length-unit fallback.
-  const mapUnitScale = mutations?.mapUnit !== undefined
+  //
+  // An undo leaves the old values behind as pending ones, and those are no edits: the unit keeps the scale of the file,
+  // and the reference system what else the file says about it (#14805).
+  const unitEdited = mutations?.mapUnit !== undefined && mutations.mapUnit !== original?.mapUnit;
+  const renamed = mutations?.name !== undefined && mutations.name !== original?.name;
+  const mapUnitScale = unitEdited
     ? inferMapUnitScale(mapUnit, mapUnit ? lengthUnitScale : undefined)
     : original?.mapUnitScale ?? inferMapUnitScale(mapUnit, undefined);
+  // The scale of a unit nobody could read is a guess, and stays marked as one until the unit is edited (#14805).
+  const mapUnitResolved = !unitEdited ? original?.mapUnitResolved : mapUnit && inferMapUnitScale(mapUnit, undefined) === undefined ? false : undefined;
   return {
     id: original?.id ?? 0,
     name: (mutations?.name ?? original?.name ?? '') as string,
@@ -145,10 +152,11 @@ export function mergeProjectedCRS(
     mapZone: mutations?.mapZone ?? original?.mapZone,
     mapUnit,
     mapUnitScale,
+    ...(mapUnitResolved !== undefined ? { mapUnitResolved } : {}),
     // An edited Name replaces the authored CRS, including its WKT definition
     // (which would otherwise stay authoritative in `resolveProjection`).
-    ...(mutations?.name === undefined && original?.wellKnownText ? { wellKnownText: original.wellKnownText } : {}),
-    ...(mutations?.name === undefined && original?.kind ? { kind: original.kind } : {}),
+    ...(!renamed && original?.wellKnownText ? { wellKnownText: original.wellKnownText } : {}),
+    ...(!renamed && original?.kind ? { kind: original.kind } : {}),
   };
 }
 
@@ -185,11 +193,27 @@ function finiteOr0(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
+const POSITION = ['eastings', 'northings', 'orthogonalHeight'] as const;
+
+/**
+ * The coordinates that nobody stated, which the merge shows as 0 (#14805). An edit that says what is shown anyway, as
+ * an undo leaves it behind, states none. `foreign`: the original is in degrees of another reference system.
+ */
+function unstatedPosition(original: MapConversion | undefined, mutations: Partial<MapConversion> | undefined, foreign: readonly string[] = []): NonNullable<MapConversion['unstated']> {
+  return POSITION.filter((field) => {
+    const value = mutations?.[field] ?? original?.[field];
+    if (typeof value !== 'number' || !Number.isFinite(value)) return true;
+    return value === original?.[field] && (foreign.includes(field) || original.unstated?.includes(field) === true);
+  });
+}
+
 export function mergeMapConversion(
   original: MapConversion | undefined,
   mutations: Partial<MapConversion> | undefined,
 ): MapConversion | undefined {
   if (!original && !mutations) return undefined;
+  const unstated = unstatedPosition(original, mutations);
+  const zeroFactors = original?.zeroFactors?.filter((field) => (mutations?.[field] ?? 1) === 1); // shown as 1
   return {
     id: original?.id ?? 0,
     // Still a pure translation only while nothing was edited.
@@ -205,6 +229,8 @@ export function mergeMapConversion(
     factorX: mutations?.factorX ?? original?.factorX,
     factorY: mutations?.factorY ?? original?.factorY,
     factorZ: mutations?.factorZ ?? original?.factorZ,
+    ...(unstated.length ? { unstated } : {}),
+    ...(zeroFactors?.length ? { zeroFactors } : {}),
   };
 }
 
@@ -254,6 +280,15 @@ export function getEffectiveGeoreference(
     );
   }
   const mapConversion = mergeMapConversion(original?.mapConversion, mutations?.mapConversion);
+
+  // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
+  // is a height in the unit of the old one, unless it is 0.
+  const degrees = original?.source === 'siteLocation' || (original?.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)
+    ? POSITION : original?.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
+  if (mapConversion && degrees.length && projectedCRS?.name !== original?.projectedCRS?.name) {
+    const unstated = unstatedPosition(original?.mapConversion, mutations?.mapConversion, degrees);
+    if (unstated.length) mapConversion.unstated = unstated;
+  }
 
   if (!projectedCRS && !mapConversion) return null;
   return {

@@ -66,7 +66,7 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
     let loose_scaled = scaled(&loose, metres);
     let loose_in_metres = loose_scaled.as_ref().unwrap_or(&loose);
     let mut needles: Vec<usize> =
-        (0..dropped.len()).filter(|&n| !loose_in_metres.a_cleanup_may_drop(triangle(n))).collect();
+        (0..dropped.len()).filter(|&n| !loose_in_metres.is_below_the_grid(triangle(n))).collect();
     if needles.is_empty() {
         return;
     }

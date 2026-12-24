@@ -109,8 +109,64 @@ impl Mesh {
                 .chunks_exact(3)
                 .any(|t| self.is_degenerate_triangle([t[0], t[1], t[2]]));
         if candidate && !crate::exact_topology::strict_closed_mesh(self) {
-            self.drop_degenerate_triangles();
+            self.drop_degenerate_triangles_that_close_nothing();
         }
+    }
+
+    /// [`Self::drop_degenerate_triangles`], but one whose every edge is used exactly
+    /// once each way stays, as long as the triangles beside it do. The edges it
+    /// leaves open are a subset of those that dropping all of them leaves open.
+    fn drop_degenerate_triangles_that_close_nothing(&mut self) {
+        let count = self.positions.len() / 3;
+        let key = |i: u32| {
+            let at = i as usize * 3;
+            crate::mesh_check::bits_zero_folded([self.positions[at], self.positions[at + 1], self.positions[at + 2]])
+        };
+        // Net uses `(along, against)` of each edge near a degenerate triangle.
+        let mut uses: rustc_hash::FxHashMap<_, (u32, u32)> = Default::default();
+        let sides = |t: [u32; 3]| {
+            let [a, b, c] = t.map(key);
+            [(a, b), (b, c), (c, a)].map(|(a, b)| if a < b { ((a, b), true) } else { ((b, a), false) })
+        };
+        let valid = |t: &[u32; 3]| t.iter().all(|&i| (i as usize) < count);
+        let all = || self.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]);
+        let mut waiting: Vec<(usize, [u32; 3])> =
+            all().enumerate().filter(|(_, t)| valid(t) && self.is_degenerate_triangle(*t)).collect();
+        for (edge, _) in waiting.iter().flat_map(|&(_, t)| sides(t)) {
+            uses.insert(edge, (0, 0));
+        }
+        for (edge, along) in all().filter(valid).flat_map(sides) {
+            if let Some((f, r)) = uses.get_mut(&edge) {
+                *if along { f } else { r } += 1;
+            }
+        }
+        loop {
+            let before = waiting.len();
+            let mut gone = Vec::new();
+            waiting.retain(|&(_, t)| {
+                let stays = sides(t).iter().all(|(edge, _)| edge.0 != edge.1 && uses[edge] == (1, 1));
+                if !stays {
+                    gone.push(t);
+                }
+                stays
+            });
+            for (edge, along) in gone.into_iter().flat_map(sides) {
+                if let Some((f, r)) = uses.get_mut(&edge) {
+                    *if along { f } else { r } -= 1;
+                }
+            }
+            if waiting.len() == before {
+                break;
+            }
+        }
+        let keep: rustc_hash::FxHashSet<usize> = waiting.iter().map(|&(n, _)| n).collect();
+        let kept: Vec<u32> = all()
+            .enumerate()
+            .filter(|(n, t)| keep.contains(n) || !self.is_degenerate_triangle(*t))
+            .flat_map(|(_, t)| t)
+            .collect();
+        self.forget_plane_tags_unless(kept.len() == self.indices.len());
+        self.indices = kept;
     }
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
@@ -149,11 +205,12 @@ impl Mesh {
     /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
     /// Both limits are doubled, because placing the mesh rounds its corners again.
     pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
-        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || {
-            let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
-            tjunction::height(a, b, c)
-                .is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
-        }
+        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
+    }
+
+    pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
+        let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
+        tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
     }
 
     /// Weld vertices that share a position, regardless of normal.

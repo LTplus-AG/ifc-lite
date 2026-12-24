@@ -157,7 +157,8 @@ console.log(view.getModifiedEntityCount());   // 1
 The history keeps every recorded edit. When an unrecorded write (`skipHistory`,
 `restoreSetOverlay` or one of the `remove…Mutation` methods) undoes an edit, its
 record gets `undone: true`; a redo clears it. Make such writes inside
-`view.replayRecord(record, 'undo' | 'redo', write)` to name the record. Otherwise
+`view.replayRecord(record, 'undo' | 'redo', write)` to name the record.
+`restoreSetOverlay` with a snapshot of the record itself names it too. Otherwise
 the view finds it by comparing values. `applyMutations` skips undone records,
 and `recordsInEffect(records)` lists the others. A rename writes two records per
 element and counts as undone on that element only when both are.

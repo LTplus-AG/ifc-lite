@@ -149,12 +149,21 @@ describe('streaming what the picture shows', () => {
   });
 
   it('does not load tiles at the edge again and again while the camera sways', async () => {
-    // Full memory, and each sway brings one tile into the picture on either side.
-    const s = streamed(around(), 7);
-    for (const degrees of [0, 3, 0, -3, 0]) await s.look(turned(degrees));
-    const settled = s.meshed.length;
-    for (let i = 0; i < 40; i++) await s.look(turned(3 * Math.sin(i)));
-    assert.equal(s.meshed.length, settled);
+    // Room for one of two equal tiles. Each sway takes one of them just out of the picture and leaves the other in it.
+    const tiles = [tile(1, -36, 100), tile(2, 36, 100)];
+    assert.deepEqual(order(tiles, { lens: LENS, forward: turned(-2) }), [1, 2]);
+    assert.deepEqual(order(tiles, { lens: LENS, forward: turned(2) }), [2, 1], 'the order changes with each sway');
+    const s = streamed(tiles, 1);
+    for (const degrees of [-2, 2, -2, 2, -2, 2]) await s.look(turned(degrees));
+    assert.deepEqual([...s.visible], [1]);
+    assert.deepEqual(s.meshed, [1]);
+    s.stop();
+  });
+
+  it('settles on a still view also when the lens is unusable', async t => {
+    const s = streamed(around(), 7), rank = t.mock.method(s.demand as unknown as { rankCameraTargets(view: unknown): unknown }, 'rankCameraTargets');
+    for (let i = 0; i < 4; i++) await s.look(turned(0), { ...LENS, up: [Number.NaN, 1, 0], fovY: Number.NaN });
+    assert.equal(rank.mock.callCount(), 1);
     s.stop();
   });
 
@@ -201,6 +210,12 @@ describe('the camera of the viewer', () => {
     camera.setOrthoSize(12);
     frame!([0, 0, 10], camera.getFOV(), 800);
     assert.equal((calls[1]![4] as DemandLens).orthoHalfHeight, 12);
+    camera.setProjectionMode('perspective');
+    for (const [x, y] of [[0.5, 0], [0, -0.25]] as const) {
+      camera.setLensShift(x, y);
+      frame!([0, 0, 10], camera.getFOV(), 800);
+      assert.deepEqual(calls.at(-1)!.slice(3), [[0, 0, -10], undefined], 'a shifted picture is not around the direction');
+    }
     controller.abort();
   });
 });

@@ -8,6 +8,7 @@
 use super::super::geom::{
     rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
+use super::super::flush::{flush_band_at, FLUSH_BAND};
 use super::super::hygiene;
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
@@ -25,6 +26,36 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> 
     }
     let mesh = execution.try_param_rect_cut(host, ctx)?;
     Some(Cut::Whole { mesh, residual: None })
+}
+
+/// Two authored coordinates this close are the same one.
+const TOUCH: f64 = 1.0e-6;
+
+/// Move an opening's end that lies on the host's face, or up to [`FLUSH_BAND`]
+/// short of it, clear of that face, so that rounding leaves no skin there. An
+/// end inside the material is the floor of a niche and stays where it is. An
+/// opening that only touches the host from outside must not enter it either.
+///
+/// The host's faces are at `half` on either side; the stored ones, `mesh`, are
+/// the same faces if they are within `rounding` of them. Asking where the file
+/// puts them keeps the band the same however far the wall is from the origin.
+fn clear_host_faces(opening: (f64, f64), mesh: (f64, f64), half: f64, rounding: f64) -> (f64, f64) {
+    let face = |stored: f64, authored: f64| {
+        if (stored - authored).abs() <= rounding { authored } else { stored }
+    };
+    let (low, high) = (face(mesh.0, -half), face(mesh.1, half));
+    let (mut near, mut far) = opening;
+    if far <= low + TOUCH {
+        far = far.min(mesh.0);
+    } else if far >= high - FLUSH_BAND {
+        far = far.max(mesh.1) + FLUSH_BAND;
+    }
+    if near >= high - TOUCH {
+        near = near.max(mesh.1);
+    } else if near <= low + FLUSH_BAND {
+        near = near.min(mesh.0) - FLUSH_BAND;
+    }
+    (near, far)
 }
 
 impl Execution {
@@ -77,6 +108,10 @@ impl Execution {
             }
         }
 
+        // How far storing the mesh in f32 can move the host's faces.
+        let (low, high) = mesh.bounds();
+        let rounding = flush_band_at(f64::from(low.coords.amax().max(high.coords.amax())));
+
         // Opening boxes in F with the in-bounds + through-cut handling.
         let mut boxes: Vec<([f64; 3], [f64; 3])> = Vec::with_capacity(param.openings.len());
         for op in &param.openings {
@@ -111,15 +146,14 @@ impl Execution {
                     return None;
                 }
             }
-            // Cut the box AS AUTHORED (it is reconciled to equal the opening void), with a
-            // tiny margin on the penetration axis to avoid a flush-face coincidence. The
-            // earlier full-thickness override over-cut multi-prism openings (each authored
-            // box is a thin slice; extending each to the full thickness removes too much).
-            let eps = 1.0e-4;
+            // Cut the box AS AUTHORED (it is reconciled to equal the opening void), moving
+            // only an end that is on a host face (`clear_host_faces`). The earlier
+            // full-thickness override over-cut multi-prism openings (each authored box is
+            // a thin slice; extending each to the full thickness removes too much).
             let mut bmin = [cf[0] - half_f[0], cf[1] - half_f[1], cf[2] - half_f[2]];
             let mut bmax = [cf[0] + half_f[0], cf[1] + half_f[1], cf[2] + half_f[2]];
-            bmin[pen] -= eps;
-            bmax[pen] += eps;
+            (bmin[pen], bmax[pen]) =
+                clear_host_faces((bmin[pen], bmax[pen]), (hmn[pen], hmx[pen]), host.half[pen], rounding);
             if bmin.iter().chain(&bmax).any(|v| !v.is_finite()) {
                 return None;
             }
@@ -158,3 +192,7 @@ impl Execution {
         Some(out)
     }
 }
+
+#[cfg(test)]
+#[path = "param_rect_tests.rs"]
+mod tests;

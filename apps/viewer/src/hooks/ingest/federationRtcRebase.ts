@@ -25,7 +25,7 @@ import {
   rebaseOriginByRtcDelta,
   rtcRebaseDeltaFor,
 } from '@ifc-lite/geometry/rtc-rebase';
-import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
+import { chooseSharedRtcOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import type { Vec3 } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
@@ -73,35 +73,26 @@ let lastRefusalKey = '';
  * no origin to translate. Copy the settled mesh-bearing model's full frame
  * instead of relying on an RTC offset, because native adapters may establish
  * a frame with `originShift` alone.
+ *
+ * Returns how far each adopted model's frame moved: a recorded pivot has to
+ * follow it, like that of a model that is moved (#14889).
  */
 function adoptMeshlessLandXmlFrame(
   settled: ReadonlyArray<readonly [string, FederatedModel]>,
-): string[] {
+): Map<string, Vec3> {
   const meshBearing = settled.filter(([, model]) => (model.geometryResult?.meshes.length ?? 0) > 0);
   const frame = sharedRenderFrame(meshBearing.map(([, model]) => model));
-  if (!frame) return [];
-  const adopted: string[] = [];
+  const adopted = new Map<string, Vec3>();
+  if (!frame) return adopted;
+  const to = totalYupOffset(frame);
   for (const [modelId, model] of settled) {
     const geometry = model.geometryResult;
     if (!model.sourceSchema || !isLandXmlSchema(model.sourceSchema) || !geometry || geometry.meshes.length !== 0) continue;
+    const from = totalYupOffset(geometry.coordinateInfo);
     geometry.coordinateInfo = structuredClone(frame);
-    adopted.push(modelId);
+    adopted.set(modelId, { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });
   }
   return adopted;
-}
-
-function settledModels(): Array<[string, FederatedModel]> {
-  return [...useViewerStore.getState().models].filter(
-    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
-  );
-}
-
-/** The settled models {@link convergeFederationRtcFrame} would move: until then they stand in a frame of their own. */
-export function modelsToConverge(): FederatedModel[] {
-  const settled = settledModels().map(([, model]) => model);
-  const anchor = chooseSharedRtcOffset(settled);
-  if (!anchor) return [];
-  return settled.filter((model) => rtcConvergeAction(model.geometryResult!, anchor, () => hasInstancedShards(model.id)) === 'move');
 }
 
 /**
@@ -114,11 +105,17 @@ export function modelsToConverge(): FederatedModel[] {
  * converges, so at most those models render apart.
  */
 export function convergeFederationRtcFrame(): void {
-  const settled = settledModels();
-  const adoptedIds = adoptMeshlessLandXmlFrame(settled);
+  const models = useViewerStore.getState().models;
+  const settled = [...models].filter(
+    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
+  );
+  const adopted = adoptMeshlessLandXmlFrame(settled);
+  const reframed = new Map([...adopted].filter(([, delta]) => delta.x !== 0 || delta.y !== 0 || delta.z !== 0));
+  for (const [modelId, delta] of reframed) modelRotationBaker.rebaseFrame(modelId, delta);
+  if (reframed.size > 0) useViewerStore.getState().rebasePlacementFrame(reframed);
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {
-    for (const modelId of adoptedIds) useViewerStore.getState().updateModel(modelId, {});
+    for (const modelId of adopted.keys()) useViewerStore.getState().updateModel(modelId, {});
     return;
   }
 
@@ -163,7 +160,7 @@ export function convergeFederationRtcFrame(): void {
     lastRefusalKey = key;
   }
   if (moved.length === 0) {
-    for (const modelId of adoptedIds) useViewerStore.getState().updateModel(modelId, {});
+    for (const modelId of adopted.keys()) useViewerStore.getState().updateModel(modelId, {});
     return;
   }
 
@@ -187,7 +184,7 @@ export function convergeFederationRtcFrame(): void {
   // the merged-mesh cache and GPU buffers rebuild from them.
   useViewerStore.getState().bumpGeometryContentVersion();
   for (const [modelId, model] of settled) {
-    if (!moved.includes(model.geometryResult!) && !adoptedIds.includes(modelId)) continue;
+    if (!moved.includes(model.geometryResult!) && !adopted.has(modelId)) continue;
     // Re-wrap the entry so subscribers keyed on `models` see the change.
     useViewerStore.getState().updateModel(modelId, {});
   }

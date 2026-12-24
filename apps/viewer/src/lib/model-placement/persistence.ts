@@ -1,14 +1,17 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { rtcConvergeAction } from '@ifc-lite/geometry/rtc-rebase';
 import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
-import type { ViewerState } from '@/store';
+import type { FederatedModel, ViewerState } from '@/store';
+import { hasInstancedShards } from '@/store/instancedShardModels';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
-import { makePlacementManifest, parsePlacementManifest, resolvePlacementManifest } from './manifest.js';
+import { makePlacementManifest, parsePlacementManifest, pivotFrameOffset, resolvePlacementManifest, type PlacementManifestEntry } from './manifest.js';
 import type { ModelPlacement } from './state.js';
+import { equalTranslation } from './translation.js';
 
 /** Only coordinate-defining values belong in a frame identity. Descriptions,
  * entity ids and other source metadata do not change the coordinate frame.
@@ -210,9 +213,13 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 const PREFIX = 'ifc-lite:placements:v1:';
 export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState): void {
   const frame = placementFrameKey(state), key = PREFIX + frame;
-  const manifest = makePlacementManifest(state.models, state.modelPlacement.placements, frame);
-  // Keep unloaded sources for later restoration, but replace all records for
-  // loaded fingerprints, including explicit zero/reset placements.
+  // A model without a place in this session was never moved, turned, locked or restored (undo and reset leave a zero
+  // place). What is saved for it may not have been read yet, so it stays (#14889).
+  const placed = new Set([...state.models].flatMap(([id, model]) => state.modelPlacement.placements.has(id) ? [model.sourceContentHash] : []));
+  const manifest = makePlacementManifest(new Map([...state.models].filter(([, model]) => placed.has(model.sourceContentHash))),
+    state.modelPlacement.placements, frame);
+  // Keep the other sources for later restoration, but replace all records for
+  // placed fingerprints, including explicit zero/reset placements.
   const previous = storage.getItem(key);
   const incoming = new Set(manifest.models.map((entry) => entry.sourceContentHash));
   if (previous) {
@@ -226,6 +233,30 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   for (const entry of manifest.models) counts.set(entry.sourceContentHash, (counts.get(entry.sourceContentHash) ?? 0) + 1);
   manifest.models = manifest.models.filter((entry) => entry.sourceContentHash !== null && counts.get(entry.sourceContentHash) === 1).slice(0, 1000);
   storage.setItem(key, JSON.stringify(manifest));
+}
+
+const isLoading = (model: FederatedModel) => model.loadState === 'pending' || model.loadState === 'streaming-geometry';
+
+/**
+ * `entry` with the offset its pivot was measured from, which records of earlier viewers do not have (#14889). They were
+ * saved while the model stood in the workspace's frame. Only a model that is not moved onto that frame, such as a
+ * GPU-instanced one, had its pivots in a frame of its own: they are taken as they are.
+ */
+function withPivotOffset(entry: PlacementManifestEntry, model: FederatedModel, state: ViewerState): PlacementManifestEntry {
+  const geometry = model.geometryResult;
+  if (entry.pivotOffset || !entry.rotation?.angle || !geometry) return entry;
+  const anchor = realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: placementFrameCoordinateInfo(state) } });
+  const moves = anchor && !model.gaussianSplat
+    && (isLoading(model) || rtcConvergeAction(geometry, anchor, () => hasInstancedShards(model.id)) === 'move');
+  return { ...entry, pivotOffset: pivotFrameOffset(moves
+    ? { geometryResult: { coordinateInfo: { ...geometry.coordinateInfo, wasmRtcOffset: { ...anchor } } } } : model) };
+}
+
+/** Whether the frame `model` will stand in is not known yet, while its saved heading was measured from another one than it has now. */
+function waitsForFrame(entry: PlacementManifestEntry, model: FederatedModel): boolean {
+  if (!entry.rotation?.angle || !isLoading(model)) return false;
+  const now = pivotFrameOffset(model);
+  return !now || !entry.pivotOffset || !equalTranslation(entry.pivotOffset, now);
 }
 
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState): Map<string, ModelPlacement> {
@@ -246,8 +277,12 @@ export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, st
   }
   if (!saved) return new Map();
   const manifest = parsePlacementManifest(saved);
-  manifest.models = manifest.models.filter((entry) => entry.sourceContentHash !== null &&
-    [...state.models].filter(([, model]) => model.sourceContentHash === entry.sourceContentHash).length === 1);
+  manifest.models = manifest.models.flatMap((saved) => {
+    const models = [...state.models.values()].filter((model) => model.sourceContentHash === saved.sourceContentHash);
+    if (saved.sourceContentHash === null || models.length !== 1) return [];
+    const entry = withPivotOffset(saved, models[0], state);
+    return waitsForFrame(entry, models[0]) ? [] : [entry];
+  });
   const restored = resolvePlacementManifest(manifest, state.models, resolveFrame);
   return new Map([...restored].filter(([id]) => !state.modelPlacement.placements.has(id)));
 }

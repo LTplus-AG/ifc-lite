@@ -4,7 +4,8 @@
 
 /**
  * #14889: places that were saved before pivots were converted between frames are read exactly as they are, when their
- * model stands in the frame they were saved for. The records are written out here as the released viewers wrote them.
+ * model stands in the frame they were saved for. The records are written out here as the released viewers wrote them, and
+ * as they are written now, with the offset of that frame. A released viewer reads both the same way: this file passes there.
  */
 
 import '@/test/setup-dom.js';
@@ -79,11 +80,11 @@ const MAPPED_1_47 = `{"crs":{"name":"EPSG:2056","mapUnitScale":1},"conversion":{
 const ROTATED = { wasmRtcOffset: RTC, buildingRotation: 0.5 };
 FRAMES.push(['with a map reference', MAPPED, MAPPED, true, ROTATED], ['with a map reference, saved by viewer 1.47', MAPPED, MAPPED_1_47, true, ROTATED]);
 
-for (const [name, key, written, georeferenced, frame] of FRAMES) for (const beside of [false, true]) {
-  it(`#14889 a place saved for the frame its model stands in is read as it is: ${name}${beside ? ', beside another model' : ''}`, async () => {
+for (const [name, key, written, georeferenced, frame] of FRAMES) for (const beside of [false, true]) for (const offset of [false, true]) {
+  it(`#14889 a place saved for the frame its model stands in is read as it is: ${name}${beside ? ', beside another model' : ''}${offset ? ', saved with its offset' : ''}`, async () => {
     // The first one gives the workspace its frame; the turned one stands in the same frame.
     const models = async () => beside ? [await model('other', 1, frame, georeferenced), await model('house', 2, frame)] : [await model('house', 1, frame, georeferenced)];
-    const text = record(written, ...(beside ? [entry('other')] : []), entry('house', PLACE));
+    const text = record(written, ...(beside ? [entry('other')] : []), entry('house', offset ? { ...PLACE, pivotOffset: frame.wasmRtcOffset ? [RTC.x, RTC.y, RTC.z] : [0, 0, 0] } : PLACE));
     open(await models());
     assert.equal(placementFrameKey(state()), key);
     const plain = drawn('house');

@@ -63,12 +63,13 @@ describe('a key that two sets share', () => {
     expect(listed(added)).toEqual({ 'Q:X': { A: 9 } });
   });
 
-  it('takes the value that a host writes into the recorded state', () => {
+  it.each(['in place', 'as a new row'])('takes the value that a host writes into the recorded state %s', how => {
     const view = open({ 'Q:X': { A: 2 } });
     view.setQuantity(1, 'Q:X', 'A', 9);
     const { after } = create(view, { B: 5 });
     if (after.kind !== 'quantity') throw new Error('Expected a quantity set');
-    after.entries = after.entries.map(([key, row]) => [key, { ...row, value: 7 }]);
+    if (how === 'in place') after.entries.forEach(([, row]) => { row.value = 7; });
+    else after.entries = after.entries.map(([key, row]) => [key, { ...row, value: 7 }]);
     view.restoreSetOverlay(after);
     expect(view.getQuantityMutation(1, 'Q', 'X:A')?.value).toBe(7);
   });

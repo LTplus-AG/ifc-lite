@@ -282,7 +282,7 @@ export class MutableOverlayState {
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, ...detached, ...(others.length > 0 && { otherSets: others.map(key => [key, this.quantityMutations.get(key)!]) }), masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, ...detached, ...(others.length > 0 && { otherSets: others.map(key => [key, { ...this.quantityMutations.get(key)! }]) }), masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });

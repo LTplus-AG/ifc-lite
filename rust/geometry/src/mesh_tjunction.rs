@@ -18,6 +18,8 @@ use crate::math::v3;
 use edges::{key_of, Edges, NONE};
 use plan::{Apex, Plan};
 
+#[path = "mesh_tjunction_doubled.rs"]
+mod doubled;
 #[path = "mesh_tjunction_edges.rs"]
 mod edges;
 #[path = "mesh_tjunction_opened.rs"]
@@ -96,7 +98,7 @@ impl Mesh {
             if repair != Repair::Watertight {
                 return tris.indices;
             }
-            let opened = opened::opened_edges(edges.folded(), &tris, &slivers);
+            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers);
             if opened.is_empty() {
                 return tris.indices;
             }

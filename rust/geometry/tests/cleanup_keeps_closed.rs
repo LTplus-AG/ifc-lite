@@ -96,6 +96,35 @@ fn a_finely_divided_bar_keeps_its_caps() {
     }
 }
 
+/// The bar once more, with every face twice in the file: four triangles meet at
+/// each edge (#15031). If the ears of a cap go, two are left at their edges,
+/// which walk them in the same direction.
+#[test]
+fn issue_15031_a_bar_whose_faces_are_there_twice_keeps_its_caps() {
+    for n in [36, 72, 108, 180] {
+        let angle = |k: usize| std::f64::consts::TAU * k as f64 / n as f64;
+        let outline: Vec<[f64; 2]> = (0..n).map(|k| [0.005 * angle(k).cos(), 0.005 * angle(k).sin()]).collect();
+        let faces = prism(&outline, 0.87);
+        let mesh = process(&brep(&[&faces[..], &faces[..]].concat()));
+        let ledger = EdgeLedger::build(&mesh, VertexKey::BitsZeroFolded, Degenerate::Reject);
+        assert!(!ledger.rejected(), "{n} corners: a triangle has two corners in one place");
+        assert_eq!(ledger.unbalanced().count(), 0, "{n} corners: closed");
+        assert_eq!(mesh.indices.len() / 3, 2 * (2 * (n - 2) + 2 * n), "{n} corners: every triangle");
+    }
+}
+
+/// A sheet and the flap of slivers along its border, both twice: nothing needs
+/// the flap, though two triangles are left at the border (#15031).
+#[test]
+fn issue_15031_a_flap_that_is_there_twice_still_goes() {
+    let mut mesh = Mesh::new();
+    mesh.positions = vec![0., 0., 0., 1., 0., 0., 0.5, 1., 0., 0.5, -5e-6, 0.];
+    mesh.normals = [0., 0., 1.].repeat(4);
+    mesh.indices = vec![0, 1, 2, 0, 1, 2, 1, 0, 3, 1, 0, 3];
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices, [0, 1, 2, 0, 1, 2]);
+}
+
 /// A step of 14.4 um in a covering, whose faces are thinner than the grid.
 #[test]
 fn a_step_thinner_than_the_grid_stays() {

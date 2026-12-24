@@ -5,7 +5,7 @@
 //! The places and edges around the slivers, as small numbers. A cleanup hashes
 //! each position and edge once; its rounds then read arrays.
 
-use super::Mesh;
+use super::{doubled, Mesh};
 use rustc_hash::FxHashMap;
 
 pub(super) type Key = [u32; 3];
@@ -37,25 +37,37 @@ pub(super) struct Table {
     pub(super) ends: Vec<[u32; 2]>,
     /// By triangle of the mesh, the numbers of its edges 0-1, 1-2 and 2-0.
     pub(super) sides: Vec<[u32; 3]>,
-    /// By edge, whether an odd number of the mesh's triangles meets there.
-    pub(super) odd: Vec<bool>,
+    /// By edge, how many of the mesh's triangles meet there.
+    uses: Vec<u32>,
+    /// By edge, whether the mesh is open there.
+    pub(super) open: Vec<bool>,
+    /// Whether the mesh has a triangle twice, so that counting them doesn't
+    /// tell which edges are open.
+    pub(super) doubled: bool,
 }
 
 impl Table {
     fn new(mesh: &Mesh, place: Vec<u32>, slivers: usize) -> Self {
         let number = FxHashMap::with_capacity_and_hasher(slivers * 6, Default::default());
         let sides = Vec::with_capacity(mesh.indices.len() / 3);
-        let (ends, odd) = (Vec::with_capacity(slivers * 6), Vec::with_capacity(slivers * 6));
-        let mut table = Self { place, number, ends, sides, odd };
+        let (ends, uses) = (Vec::with_capacity(slivers * 6), Vec::with_capacity(slivers * 6));
+        let mut table = Self { place, number, ends, sides, uses, open: Vec::new(), doubled: false };
         for t in mesh.indices.chunks_exact(3) {
             let sides = table.numbered([t[0], t[1], t[2]]);
             for edge in sides {
-                if let Some(odd) = table.odd.get_mut(edge as usize) {
-                    *odd ^= true;
+                if let Some(uses) = table.uses.get_mut(edge as usize) {
+                    *uses += 1;
                 }
             }
             table.sides.push(sides);
         }
+        let crowded = table.uses.iter().fold(false, |crowded, &n| crowded | (n > 2));
+        table.doubled = crowded && doubled::any(mesh, &table, &table.uses);
+        table.open = if table.doubled {
+            doubled::open_edges(mesh, &table, (0..table.sides.len() as u32).map(|k| (mesh.triangle(k), k)))
+        } else {
+            table.uses.iter().map(|n| n % 2 == 1).collect()
+        };
         table
     }
 
@@ -70,7 +82,7 @@ impl Table {
             let edge = *self.number.entry(pair(a, b)).or_insert(next);
             if edge == next {
                 self.ends.push([a, b]);
-                self.odd.push(false);
+                self.uses.push(0);
             }
             edge
         })

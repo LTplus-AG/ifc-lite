@@ -46,7 +46,7 @@ export interface DemandSelectionInput {
   inFlightCount: number;
   /** Tiles to leave out. */
   hasTile: (tileId: number) => boolean;
-  /** Tiles that take part and are on the GPU already. */
+  /** Tiles that take part and are on the GPU already. They count a little more, with a `lens` only. */
   isLoaded?: (tileId: number) => boolean;
   isInFlight: (tileId: number) => boolean;
   maxConcurrent?: number;
@@ -146,11 +146,11 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
     // enough to the tile sphere that orbiting could immediately expose it.
     if (weight) {
       score *= weight(dx, dy, dz, dist, radius);
+      if (input.isLoaded?.(t.tileId)) score *= LOADED_BONUS;
     } else if (hasFwd && dist > radius * 2) {
       const cosAngle = (dx * fx + dy * fy + dz * fz) / dist;
       if (cosAngle < -0.15) score *= BEHIND_CAMERA_PENALTY;
     }
-    if (input.isLoaded?.(t.tileId)) score *= LOADED_BONUS;
     candidates.push({ tile: t, score });
   }
 

@@ -163,7 +163,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       if (!geometryResult) return false;
       await loadCesiumModel({
         Cesium: C, viewer, lifetime, bridge, coordinateInfo, modelRef, glbCacheRef, loadedKey: null,
-        glbInput: { geometryResult, geometryContentVersion: state.geometryContentVersion, hiddenIds: state.hiddenEntities,
+        glbInput: { geometryResult, modelId: project.modelId, geometryContentVersion: state.geometryContentVersion, hiddenIds: state.hiddenEntities,
           isolatedIds: null, visibilityVersion: 0, ghostExceptIds: null, selectedIds: null, ghostVersion: 0 },
         isSuperseded: cancelled, onInstalled: () => scene.requestRender(),
       });

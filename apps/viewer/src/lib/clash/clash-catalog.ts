@@ -102,7 +102,7 @@ export async function buildClashCatalog(
   const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds);
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds, undefined, { stored: 'skip' });
   }
   return buildClashCatalogInner(signal, modelIds, undefined, stored);
 }
@@ -205,6 +205,8 @@ async function buildClashCatalogInner(
       ? withInstancedMeshes(stored ? { ...geometryResult, meshes: flatMeshes } : geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
       : flatMeshes;
     assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
+    // Fixed with the check above: an appearance preview that starts while this run yields must not take shapes out of it (#14770).
+    const suppressed = new Set(snap && [...snap.entityMap.keys()].filter((id) => snap.isSuppressed(id)));
 
     const survivingKeysByLocalRef = new Map<number, string[]>();
     const recordSurviving = (localRef: number, key: string) => {
@@ -281,7 +283,7 @@ async function buildClashCatalogInner(
       let instStep = 0;
       for (const [globalExpressId, occurrences] of snap.entityMap) {
         if ((instStep++ & 255) === 0) await maybeYield();
-        if (snap.isSuppressed(globalExpressId)) continue;
+        if (suppressed.has(globalExpressId)) continue;
         const local = localIdInParseRange(range, globalExpressId)
           ?? state.resolveGlobalIdInModel(modelId, globalExpressId)?.expressId
           ?? null;

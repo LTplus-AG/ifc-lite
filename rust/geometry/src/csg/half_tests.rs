@@ -105,11 +105,11 @@ fn issue_14768_two_layers_still_make_up_the_whole_bar() {
     }
 }
 
-/// Two bars in one mesh, the second beside the first in y.
-fn side_by_side(first: &Mesh, second: &Mesh) -> Mesh {
+/// Two meshes in one.
+fn together(first: &Mesh, second: &Mesh) -> Mesh {
     let mut both = first.clone();
     let from = first.positions.len() as u32 / 3;
-    both.positions.extend(second.positions.chunks_exact(3).flat_map(|p| [p[0], p[1] + 1., p[2]]));
+    both.positions.extend(&second.positions);
     both.indices.extend(second.indices.iter().map(|i| from + i));
     both
 }
@@ -122,14 +122,60 @@ fn issue_14768_bodies_that_touch_at_a_boundary_keep_their_own_slivers() {
         // Their slivers lie on each other, so four triangles share every outer edge.
         ([996., 1000., 1000. + STEP], [1000., 1000. + STEP, 1004.]),
     ] {
-        let (first, second) = (bar(&first), bar(&second));
-        for host in [side_by_side(&first, &second), side_by_side(&second, &first)] {
+        let (first, mut second) = (bar(&first), bar(&second));
+        second.positions.chunks_exact_mut(3).for_each(|p| p[1] += 1.);
+        for host in [together(&first, &second), together(&second, &first)] {
             assert_eq!(unmatched([&host]), 0);
             let kept = halves(&host, 1000. + 0.5 * f64::from(STEP));
             for (n, half) in kept.iter().enumerate() {
                 assert_eq!(half.triangle_count(), first.triangle_count(), "half {n}");
                 assert_eq!(unmatched([half]), 0, "half {n}");
             }
+        }
+    }
+}
+
+#[test]
+fn issue_14768_a_thin_wedge_is_not_two_faces_on_each_other() {
+    // 0.05 mm thick over 100 m. Its thin end is at the boundary, beside a box.
+    let mut wedge = Mesh::new();
+    for z in [0., 1.] {
+        for (x, y) in [(1000., 0.), (1100., -0.000_05), (1100., 0.), (1000. + STEP, 0.)] {
+            wedge.positions.extend([x, y, z]);
+        }
+    }
+    wedge.indices = vec![0, 3, 1, 1, 3, 2, 4, 5, 7, 5, 6, 7];
+    for a in 0..4 {
+        let b = (a + 1) % 4;
+        wedge.indices.extend([a, b, b + 4, a, b + 4, a + 4]);
+    }
+    let mut block = bar(&[996., 1000.]);
+    block.positions.chunks_exact_mut(3).for_each(|p| p[1] -= 1.);
+    for host in [together(&wedge, &block), together(&block, &wedge)] {
+        assert_eq!(unmatched([&host]), 0);
+        let kept = halves(&host, 1000. + 0.5 * f64::from(STEP));
+        for (n, (half, body)) in kept.iter().zip([&wedge, &block]).enumerate() {
+            assert_eq!(half.triangle_count(), body.triangle_count(), "half {n}");
+            assert_eq!(unmatched([half]), 0, "half {n}");
+        }
+    }
+}
+
+#[test]
+fn issue_14768_a_stray_face_at_an_edge_does_not_split_a_strip() {
+    let bar = bar(&[1000., 1000. + STEP, 1004.]);
+    let mut stray = Mesh::new();
+    stray.positions = vec![1000., 0., 0., 1000., 0., 1., 999., -1., 0.];
+    stray.indices = vec![0, 1, 2];
+    for turned in [false, true] {
+        if turned {
+            stray.indices.swap(0, 1);
+        }
+        for host in [together(&bar, &stray), together(&stray, &bar)] {
+            let [front, behind] = halves(&host, 1000. + 0.5 * f64::from(STEP));
+            assert_eq!(front.triangle_count(), bar.triangle_count(), "turned: {turned}");
+            assert_eq!(unmatched([&front]), 0, "turned: {turned}");
+            assert_eq!(behind.triangle_count(), 1, "turned: {turned}");
         }
     }
 }

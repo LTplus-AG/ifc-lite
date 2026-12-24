@@ -6,9 +6,11 @@
 
 use super::{ClippingProcessor, Plane, Triangle};
 use crate::error::Result;
+use crate::kernel::{predicates::orient3d_explicit, Sign};
 use crate::mesh::Mesh;
-use nalgebra::{Point3, Vector3};
+use nalgebra::Point3;
 use rustc_hash::FxHashMap;
+use std::cmp::Ordering;
 
 impl ClippingProcessor {
     /// One half of a closed mesh that is cut in two along `plane`: like
@@ -105,7 +107,7 @@ fn standing_in_front(mesh: &Mesh, triangles: &[([u32; 3], Side)], plane: &Plane)
         }
     }
 
-    let neighbours: Vec<[usize; 2]> = at_edge.values().flat_map(|uses| neighbours(mesh, uses)).collect();
+    let neighbours: Vec<[usize; 2]> = at_edge.iter().flat_map(|(edge, uses)| neighbours(edge, uses)).collect();
     let mut group: Vec<usize> = (0..triangles.len()).collect();
     for &[a, b] in neighbours.iter().filter(|pair| pair.iter().all(|&n| is_standing(n))) {
         let (a, b) = (root(&mut group, a), root(&mut group, b));
@@ -135,58 +137,75 @@ fn standing_in_front(mesh: &Mesh, triangles: &[([u32; 3], Side)], plane: &Plane)
         .collect()
 }
 
-/// A triangle at an edge: its number, its corners from the start of the edge on,
-/// and whether it runs along the edge from the lower end to the higher one.
+/// A triangle at an edge: its number, its corner off the edge, and whether it
+/// runs along the edge from the lower end to the higher one.
 #[derive(Clone, Copy)]
 struct Use {
     triangle: usize,
-    corners: [u32; 3],
+    apex: Key,
     upwards: bool,
 }
 
+/// A position, by the bits of its coordinates.
 type Key = [u32; 3];
 
-/// The edges of triangle `n`, by exact position.
-fn edges(mesh: &Mesh, n: usize, t: &[u32; 3]) -> [((Key, Key), Use); 3] {
-    let key = |i: u32| [0, 1, 2].map(|k| (mesh.positions[i as usize * 3 + k] + 0.0).to_bits());
-    [[t[0], t[1], t[2]], [t[1], t[2], t[0]], [t[2], t[0], t[1]]].map(|corners| {
-        let (a, b) = (key(corners[0]), key(corners[1]));
+/// The edges of triangle `n`, by exact position and from the lower end on.
+fn edges(mesh: &Mesh, n: usize, t: &[u32; 3]) -> [([Key; 2], Use); 3] {
+    let k = t.map(|i| [0, 1, 2].map(|k| (mesh.positions[i as usize * 3 + k] + 0.0).to_bits()));
+    [[k[0], k[1], k[2]], [k[1], k[2], k[0]], [k[2], k[0], k[1]]].map(|[a, b, apex]| {
         let upwards = a <= b;
-        (if upwards { (a, b) } else { (b, a) }, Use { triangle: n, corners, upwards })
+        (if upwards { [a, b] } else { [b, a] }, Use { triangle: n, apex, upwards })
     })
 }
 
 /// Which triangles at an edge follow each other on the surface of one body.
 ///
 /// Where bodies touch, more than two meet at an edge. Faces point away from their
-/// material, so from each face the next one of its body is the first that comes
-/// when turning round the edge through the material. A triangle without area has
-/// no direction to turn from and gets no neighbour at such an edge.
-fn neighbours(mesh: &Mesh, uses: &[Use]) -> Vec<[usize; 2]> {
+/// material, so round the edge the material of a body starts at a triangle that
+/// runs upwards and ends at the next one, which runs downwards. Where two starts or
+/// two ends follow each other, a face is missing or bodies overlap; what is beside
+/// that gets no neighbour here, and neither does a triangle without area.
+fn neighbours(edge: &[Key; 2], uses: &[Use]) -> Vec<[usize; 2]> {
     if let [a, b] = uses {
-        return vec![[a.triangle, b.triangle]];
+        return if a.upwards == b.upwards { Vec::new() } else { vec![[a.triangle, b.triangle]] };
     }
-    // The direction in which each triangle leaves the edge, and the edge upwards.
-    let leaves = |one: &Use| {
-        let [a, b, c] = one.corners.map(|i| corner(mesh, i));
-        let (a, b, c) = (a?, b?, c?);
-        let along = (b - a) * if one.upwards { 1.0 } else { -1.0 };
-        let out = (c - a) - along * ((c - a).dot(&along) / along.norm_squared());
-        (out.norm_squared() > 0.0).then(|| (out, along.normalize()))
+    let [low, high] = edge.map(point);
+    let side = |a: &Use, d| orient3d_explicit(low, high, point(a.apex), d);
+    // On which side of a triangle four points lie that share no plane. All on none:
+    // it has no area. Two triangles in one plane: the same if they leave the edge
+    // in the same direction, and otherwise the opposite.
+    let sides = |one: &Use| [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|d| side(one, d));
+    let mut around: Vec<(Use, [Sign; 4])> =
+        uses.iter().map(|one| (*one, sides(one))).filter(|(_, sides)| *sides != [Sign::Zero; 4]).collect();
+    let Some(&(first, first_sides)) = around.first() else {
+        return Vec::new();
     };
-    let around: Vec<(Use, _)> = uses.iter().filter_map(|one| Some((*one, leaves(one)?))).collect();
-    let mut pairs = Vec::new();
-    for (up, (from, along)) in around.iter().filter(|(one, _)| one.upwards) {
-        // Seen along the edge, the material of an upward triangle lies clockwise.
-        let turn = |(_, (to, _)): &&(Use, (Vector3<f64>, Vector3<f64>))| {
-            let angle = to.cross(from).dot(along).atan2(to.dot(from));
-            // Two faces on each other belong to two bodies: a full turn apart.
-            if angle < 1e-6 { angle + std::f64::consts::TAU } else { angle }
-        };
-        let next = around.iter().filter(|(one, _)| !one.upwards).min_by(|a, b| turn(a).total_cmp(&turn(b)));
-        pairs.extend(next.map(|(down, _)| [up.triangle, down.triangle]));
-    }
-    pairs
+    // Seen along the edge, clockwise from the first triangle. The signs are exact, so
+    // a wedge as thin as it may be is not taken for two faces lying on each other.
+    let part = |(one, sides): &(Use, [Sign; 4])| match side(&first, point(one.apex)) {
+        Sign::Zero if *sides == first_sides => 0,
+        Sign::Positive => 1,
+        Sign::Zero => 2,
+        Sign::Negative => 3,
+    };
+    around.sort_by(|a, b| {
+        part(a).cmp(&part(b)).then_with(|| match side(&a.0, point(b.0.apex)) {
+            Sign::Positive => Ordering::Less,
+            Sign::Negative => Ordering::Greater,
+            // Faces on each other belong to two bodies: one ends, then one starts.
+            Sign::Zero => a.0.upwards.cmp(&b.0.upwards),
+        })
+    });
+    let at = |n: usize| around[n % around.len()].0;
+    (0..around.len())
+        .map(|n| [at(n), at(n + 1), at(n + 2), at(n + 3)])
+        .filter(|four| four.map(|one| one.upwards) == [false, true, false, true])
+        .map(|[_, start, end, _]| [start.triangle, end.triangle])
+        .collect()
+}
+
+fn point(key: Key) -> [f64; 3] {
+    key.map(|bits| f64::from(f32::from_bits(bits)))
 }
 
 fn root(group: &mut [usize], mut n: usize) -> usize {

@@ -4,6 +4,7 @@
 
 import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
 import { withOlderAttributeEdits } from './older-attribute-edits.js';
+import { addRelationChildren, relationChildren } from './relation-children.js';
 
 function withCurrentAttributes(node: IfcxNode): IfcxNode {
   if (!node.attributes) return node;
@@ -13,11 +14,22 @@ function withCurrentAttributes(node: IfcxNode): IfcxNode {
 }
 
 /**
- * A room's snapshot with everything in the place an IFCX reader looks for it.
+ * A room's snapshot with everything in the place an IFCX reader looks for it: attribute edits of older viewers, and the
+ * place in the tree of elements added after sharing, which the room has as relationship records.
  *
  * `snapshotToIfcx` writes the document as it is, so that it can be seeded again. Some of what viewers put there is in a
  * form only they know: this is for a file, or a model, that something else reads.
  */
 export function readableSnapshot(file: IfcxFile): IfcxFile {
-  return { ...file, data: file.data.map(withCurrentAttributes) };
+  return addRelationChildren({ ...file, data: file.data.map(withCurrentAttributes) });
+}
+
+/**
+ * The same for `layer`, which has only a part of the entities in `whole`, both as `snapshotToIfcx` writes them. The
+ * parent of an element in the layer can be missing from it, as one that someone else made, so places are read off the
+ * whole room. The layer gets those that its own relationship records give.
+ */
+export function readableLayer(layer: IfcxFile, whole: IfcxFile): IfcxFile {
+  const own = new Set(layer.data.map(({ path }) => path));
+  return { ...layer, data: [...layer.data.map(withCurrentAttributes), ...relationChildren(whole, (relation) => own.has(relation))] };
 }

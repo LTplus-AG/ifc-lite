@@ -16,7 +16,7 @@ if (kind === 'vitest') {
     const bad = f.assertionResults.filter(a => a.status === 'failed');
     if (f.status === 'failed' && !bad.length) console.log('[#   LOAD ERROR ' + cut(f.message, 150));
     console.log(`[#   ${bad.length} red, ${f.assertionResults.filter(a => a.status === 'passed').length} green`);
-    for (const a of bad) console.log(`[#   RED ${a.title.slice(0, 95)} | ${cut(a.failureMessages[0], 75)}`);
+    bad.forEach((a, i) => console.log(`[#   RED ${a.title.slice(0, 95)}${i ? '' : ' | ' + cut(a.failureMessages[0], 75)}`));
   }
 } else {
   const lines = text.split('\n'); let red = 0; const out = [];
@@ -36,9 +36,9 @@ step() { # label, commit, test kind, test file, source files...
 }
 M=packages/mutations/src
 step "0 control, nothing put back (NOTHING PUT BACK is right here)" $HEADC vitest merge-compound-records.test.ts
+step 6-later $OLD vitest quantity-deletion-redo.test.ts $M/mutable-property-view.ts
+step 7-later $OLD vitest merge-compound-records.test.ts $M/merge-compound-records.ts
 step 1-14741 $MAIN vitest compound-order.test.ts $M/new-entity-map.ts $M/reference-slot-index.ts $M/sparse-overlay.ts
 step 2-14739 $MAIN vitest quantity-deletion-redo.test.ts $M/apply-mutations.ts $M/mutable-property-view.ts
 step 3-14779 $MAIN vitest merge-compound-records.test.ts $M/compound-recording.ts $M/cooperative-overlay-access.ts $M/merge-overlay-state.ts $M/mutable-property-view.ts
-step 6-later $OLD vitest quantity-deletion-redo.test.ts $M/mutable-property-view.ts
-step 7-later $OLD vitest merge-compound-records.test.ts $M/merge-compound-records.ts
 echo "[# END, tracked changes left: $(git status --porcelain | wc -l | tr -d ' ')"

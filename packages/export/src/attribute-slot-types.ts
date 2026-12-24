@@ -257,11 +257,12 @@ export function serializeEnumToken(value: string): string {
  * replaced to decide the form, so over a `$` slot it takes a value that merely
  * LOOKS like a token at face value: a `Tag` of `#12` became an entity
  * reference, `.FOO.` an enumeration. In a slot the schema declares as text, the
- * only legal tokens are a quoted string and the null/derived markers, so there
- * is nothing to infer.
+ * only legal tokens are a quoted string and the null marker, so there is
+ * nothing to infer.
  *
- * `$` and `*` keep their existing meaning as those markers, matching the
- * source file's own STEP tokens for "unset" and "derived". `''` does NOT fold
+ * `$` keeps its meaning as that marker. `*` is text (#14669): it stands for an
+ * attribute a subtype derives, and no IFC schema derives a text one, so a
+ * renamed element would lose the name its user typed. `''` does NOT fold
  * into `$`: STEP distinguishes a genuinely empty string (`''`) from an absent
  * one (`$`), IfcOpenShell preserves that distinction on read, and #4881/#4909
  * made the read side keep it too. Folding an edited `''` into `$` here made
@@ -271,6 +272,6 @@ export function serializeEnumToken(value: string): string {
  */
 export function serializeStringSlot(value: string): string {
   if ((value as unknown) instanceof TextEditValue) return `'${escapeStepString(value.toString())}'`;
-  if (value === '$' || value === '*') return value;
+  if (value === '$') return value;
   return `'${escapeStepString(value)}'`;
 }

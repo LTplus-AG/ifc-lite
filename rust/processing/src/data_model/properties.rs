@@ -10,6 +10,7 @@ use super::property_value::{
 };
 use ifc_lite_core::limits::{complex_property_listing_bytes, ComplexPropertyBudget};
 use ifc_lite_core::IfcType;
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Property, PropertySet};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -22,6 +23,7 @@ pub(super) fn extract_properties(
     jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<PropertySet> {
     // First, collect all PropertySet entities
     // PERF: Use eq_ignore_ascii_case to avoid string allocation per comparison
@@ -40,7 +42,7 @@ pub(super) fn extract_properties(
     let mut sets: Vec<(PropertySet, Vec<(usize, u32)>)> = pset_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let local_decoder = split.next_job(job);
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
@@ -104,7 +106,7 @@ pub(super) fn extract_properties(
         )
         .flatten()
         .collect();
-    resolve_complex_properties(&mut sets, content, entity_index);
+    resolve_complex_properties(&mut sets, content, entity_index, refused);
     sets.into_iter().map(|(set, _)| set).collect()
 }
 
@@ -120,6 +122,7 @@ fn resolve_complex_properties(
     sets: &mut [(PropertySet, Vec<(usize, u32)>)],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) {
     if sets.iter().all(|(_, complex)| complex.is_empty()) {
         return;
@@ -134,6 +137,7 @@ fn resolve_complex_properties(
             resolve_complex_into(&mut set.properties[index], prop_id, &mut decoder, &mut budget, &mut memo);
         }
     }
+    refused.collect(&decoder);
     if budget.cuts() > 0 {
         tracing::warn!(
             cuts = budget.cuts(),

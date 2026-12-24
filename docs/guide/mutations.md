@@ -180,6 +180,8 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
+To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves. After an unrecorded write that names no record, the view compares the values to find out which edit it undid or redid, which can be ambiguous.
+
 An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it, so a replayed journal gives the model the session shows. To filter records yourself, use `recordsInEffect(records)`: a rename has two records per element, and it is undone on that element only when both are. If your code takes back only one of the two without recording it, that record has the mark in `getMutations()`, but the export and a replay still contain the whole rename, whatever the session shows in between.
 
 Headless hosts that manage their own undo history can pass

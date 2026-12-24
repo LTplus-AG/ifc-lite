@@ -10,6 +10,7 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
+  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -33,5 +34,8 @@ export function replayQuantityMutation(
   const unit = direction === 'undo'
     ? mutation.oldUnit === null ? null : mutation.oldUnit ?? current?.unit
     : mutation.unitRemoved ? null : mutation.quantityType === undefined ? mutation.unit ?? current?.unit : mutation.unit;
-  target.setQuantity(mutation.entityId, mutation.psetName, mutation.propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory);
+  const { entityId, psetName, propName } = mutation;
+  const write = () => { target.setQuantity(entityId, psetName, propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory); };
+  if (skipHistory && target.replayRecord) target.replayRecord(mutation, direction, write);
+  else write();
 }

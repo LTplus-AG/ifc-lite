@@ -86,6 +86,12 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  // Named for the view's journal, which then need not find out what is undone or redone (#14640).
+  view.replayRecord(mutation, 'undo', () => writeUndo(get, set, modelId, view, mutation));
+  mirrorHistoryStep(get, set, modelId, mutation, 'undo');
+}
+
+function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
@@ -173,10 +179,9 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
       view.removeTypeMutation(mutation.entityId);
     }
     syncTypeOverride(get, modelId, mutation.entityId);
-  } else {
+  } else if (mutation.type !== 'SESSION_EDIT') {
     reportUnreplayable('undo', mutation.type, mutation.entityId);
   }
-  mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
@@ -187,6 +192,12 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  // Named for the view's journal, which then need not find out what is undone or redone (#14640).
+  view.replayRecord(mutation, 'redo', () => writeRedo(get, set, modelId, view, mutation));
+  mirrorHistoryStep(get, set, modelId, mutation, 'redo');
+}
+
+function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
     view.restoreSetOverlay(mutation.setOverlay.after);
@@ -256,8 +267,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
       view.setEntityType(mutation.entityId, newType, mutation.predefinedType ?? undefined, undefined, true);
     }
     syncTypeOverride(get, modelId, mutation.entityId);
-  } else {
+  } else if (mutation.type !== 'SESSION_EDIT') {
     reportUnreplayable('redo', mutation.type, mutation.entityId);
   }
-  mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }

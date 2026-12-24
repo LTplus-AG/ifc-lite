@@ -8,7 +8,7 @@ import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type 
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
-import { completesRecord, journalToExport, markRestored, writeUnrecorded, type JournalScope } from './settled-journal.js';
+import { completesRecord, journalToExport, markRestored, replayRecorded, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
 import { restorePropertyRow } from './property-replay.js';
@@ -163,10 +163,12 @@ export class MutablePropertyView extends MutableOverlayState {
     return resolvePropertyPath(this.overlayContext(), entityId, path).status;
   }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
-  renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void {
-    renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext());
-  }
+  renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void { renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext()); }
   private replaying = false; // A replay restores recorded sets, which undoes nothing.
+  /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640). */
+  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T {
+    return this.replaying ? write() : replayRecorded(() => this.overlayContext(), record, direction, write, on => { this.replaying = on; });
+  }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
   private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T): T {
     return unrecorded && !this.replaying ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit) : edit();
@@ -305,9 +307,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
     return readPropertyMutation(this.propertyMutations, this.propertyTargets, entityId, psetName, propName);
   }
-  hasChanges(entityId?: number): boolean {
-    return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges(this.overlayContext(), entityId);
-  }
+  hasChanges(entityId?: number): boolean { return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges(this.overlayContext(), entityId); }
   hasPendingChanges(): boolean { return this.getPendingWriteGroupCount() > 0; }
   getPendingWriteGroupCount(): number {
     return this.propertyMutations.size + this.quantityMutations.size + this.attributeMutations.size

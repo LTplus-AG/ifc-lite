@@ -5,8 +5,9 @@
 /**
  * Notices in the journal when an edit is undone or redone (#14640).
  *
- * The history is append-only, and hosts undo with ordinary writes that are not
- * recorded and do not say what they revert. So after every such write the edits
+ * The history is append-only. A host that undoes with `replayRecord` names the
+ * record. Others undo with ordinary writes that are not recorded and do not say
+ * what they revert. After every such write the edits
  * of the same scope (one attribute, the class, or one set of an element) are
  * compared with the overlay. An edit is undone, with all later ones, when the
  * overlay is back at the state before it. An undone edit is live again when the
@@ -176,13 +177,45 @@ export function completesRecord(history: Mutation[], snapshot: SetOverlaySnapsho
   return historyForEntity(history, snapshot.entityId).some(row => !row.undone && row.setOverlay?.after === snapshot);
 }
 
-/** Run a write that is not recorded, and mark the edits it undoes or redoes. */
-export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [kind, name, member]: JournalScope, write: () => T): T {
-  const overlay = context();
-  const edits = historyForEntity(overlay.mutationHistory, entityId).filter(row => {
+function recordsOf(overlay: Overlay, entityId: number, [kind, name]: JournalScope): Mutation[] {
+  return historyForEntity(overlay.mutationHistory, entityId).filter(row => {
     const scope = scopeOf(row);
     return scope !== null && scope[0] === kind && scope[1] === name;
-  }).map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
+  });
+}
+
+function setMark(history: Mutation[], { undone: _, ...row }: Mutation, undone: boolean): void {
+  replaceHistoryRow(history, undone ? { ...row, undone: true } : row);
+}
+
+/** Run the writes that undo or redo `record`, and mark it. `quiet` stops the comparison of those writes, also when they fail. */
+export function replayRecorded<T>(
+  context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, quiet: (on: boolean) => void,
+): T {
+  const scope = scopeOf(record), undo = direction === 'undo';
+  const known = () => scope ? recordsOf(context(), record.entityId, scope) : [];
+  if (!known().some(row => row.id === record.id)) return write();
+  let result: T;
+  quiet(true);
+  try { result = write(); } finally { quiet(false); }
+  const overlay = context(), rows = known(), at = rows.findIndex(row => row.id === record.id);
+  if (at < 0) return result;
+  setMark(overlay.mutationHistory, rows[at], undo);
+  // Out of order, the write also replaced what later edits of the same value had written.
+  const covered = (row: Mutation) => record.setOverlay !== undefined || (!row.setOverlay && row.propName === record.propName);
+  for (const later of rows.slice(at + 1)) if (!later.undone && covered(later)) setMark(overlay.mutationHistory, later, true);
+  // And an undone edit before it shows again when that is what the undo brought back.
+  const previous = undo ? rows.slice(0, at).reverse().find(covered) : undefined;
+  if (previous?.undone && writesOf(overlay, previous).every(({ slot, after }) => sameState(after, slot.row(), true))) {
+    setMark(overlay.mutationHistory, previous, false);
+  }
+  return result;
+}
+
+/** Run a write that is not recorded, and mark the edits it undoes or redoes. */
+export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T): T {
+  const [kind, , member] = scope, overlay = context();
+  const edits = recordsOf(overlay, entityId, scope).map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
   if (!edits.length) return write();
 
   const single = kind === 'attribute' || kind === 'type';
@@ -210,7 +243,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [ki
   const result = write();
 
   const mark = (rows: Edit[], undone: boolean) => {
-    for (const { row: { undone: _, ...row } } of rows) replaceHistoryRow(overlay.mutationHistory, undone ? { ...row, undone: true } : row);
+    for (const { row } of rows) setMark(overlay.mutationHistory, row, undone);
     return result;
   };
   const live = candidates(false);

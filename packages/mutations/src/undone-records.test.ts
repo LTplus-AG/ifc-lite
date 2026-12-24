@@ -2,15 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** What the journal and its replay hold after an undo or redo (#14640). */
+/** What the journal and its replay hold after an undo or redo that names its record (#14640). */
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 import { replayPropertyMutation } from './property-replay.js';
+import { replayQuantityMutation } from './quantity-replay.js';
 import type { Mutation } from './types.js';
 
-const PSET = 'Pset_A', WALL = 1, { Label, Real } = PropertyValueType, { Length } = QuantityType;
+const PSET = 'Pset_A', WALL = 1, { Label, Real, Integer } = PropertyValueType, { Length } = QuantityType;
 const FILE = [
   { name: 'Note', type: Label, value: 'good' },
   { name: 'Gap', type: Real, value: 20, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' },
@@ -28,6 +29,7 @@ function open({ ids = true, quantities = 2, onRead = () => {} } = {}): MutablePr
   });
   return view;
 }
+const journal = (view: MutablePropertyView): Mutation[] => JSON.parse(view.exportMutations()).mutations;
 const shown = (view: MutablePropertyView) => structuredClone([view.getForEntity(WALL).map(set => set.properties),
   view.getQuantitiesForEntity(WALL).map(set => [set.name, set.quantities.map(({ name, value }) => [name, value])])]);
 /** The session, and both ways to replay it, show the same. */
@@ -43,6 +45,18 @@ const names = (view: MutablePropertyView) => view.getForEntity(WALL).flatMap(set
 
 describe('undo and redo of an edit of a renamed property', () => {
   const rename = (view: MutablePropertyView, propName: string) => view.renameProperty([WALL], { psetName: PSET, propName }, { psetName: PSET, propName: 'Moved' });
+
+  it.each([true, false])('redoes its deletion, with record numbers: %s', ids => {
+    const view = open({ ids });
+    rename(view, 'Note');
+    const deletion = view.deleteProperty(WALL, PSET, 'Moved')!;
+    property(view, deletion, 'undo');
+    expect(names(view)).toContain('Moved');
+    expectReplay(view, 'after the undo');
+    property(view, deletion, 'redo');
+    expect(names(view)).toEqual(['Gap', 'Range']);
+    expectReplay(view, 'after the redo');
+  });
 
   it('keeps the removal of its unit', () => {
     const view = open();
@@ -71,6 +85,82 @@ describe('undo and redo of an edit of a renamed property', () => {
     expect(shown(view)).toEqual(before);
     property(view, edit, 'redo');
     expect(view.getPropertyMutation(WALL, PSET, 'Moved')).toEqual(edited);
+  });
+});
+
+describe('edits undone or redone in another order', () => {
+  const EDITS = {
+    property: { write: (view: MutablePropertyView, value: number) => view.setProperty(WALL, PSET, 'Count', value, Integer), replay: replayPropertyMutation,
+      read: (view: MutablePropertyView) => view.getPropertyValue(WALL, PSET, 'Count') },
+    quantity: { write: (view: MutablePropertyView, value: number) => view.setQuantity(WALL, 'Q', 'N0', value, Length), replay: replayQuantityMutation,
+      read: (view: MutablePropertyView) => view.getQuantitiesForEntity(WALL)[0].quantities[0].value },
+  };
+  it.each(['property', 'quantity'] as const)('replays what the session shows: %s', kind => {
+    const { write, replay, read } = EDITS[kind], view = open();
+    write(view, 0);
+    const first = write(view, 1), second = write(view, 2);
+    const check = (value: number, when: string) => { expect(read(view), when).toBe(value); expectReplay(view, when); };
+    replay(view, first, 'undo', true); check(0, 'the first one undone');
+    replay(view, second, 'redo', true); check(2, 'the second one redone');
+    replay(view, second, 'undo', true); check(1, 'the second one undone');
+    replay(view, second, 'redo', true); check(2, 'the second one redone again');
+    replay(view, first, 'redo', true); check(1, 'the first one redone');
+    replay(view, second, 'redo', true); check(2, 'and the second one after it');
+    // The undo of the first one takes the second one with it. Both come back in order.
+    replay(view, first, 'undo', true); check(0, 'the first one undone again');
+    replay(view, first, 'redo', true); check(1, 'the way back, first');
+    replay(view, second, 'redo', true); check(2, 'the way back, second');
+    expect(view.getMutations().filter(row => row.undone)).toEqual([]);
+  });
+});
+
+describe('replayRecord', () => {
+  const undone = (view: MutablePropertyView) => view.getMutations().filter(row => row.undone).map(row => row.newValue);
+  const write = (view: MutablePropertyView, value: string, name = 'Note', unrecorded = false) => view.setProperty(WALL, PSET, name, value, Label, undefined, unrecorded);
+
+  it('changes no mark when the write fails, and is over then', () => {
+    const view = open(), edit = write(view, 'new'), rows = structuredClone(view.getMutations());
+    expect(() => view.replayRecord(edit, 'undo', () => { throw new Error('refused'); })).toThrow('refused');
+    expect(view.getMutations()).toEqual(rows);
+    write(view, 'good', 'Note', true); // compared again, as it does not name its record
+    expect(undone(view)).toEqual(['new']);
+    expect(() => view.replayRecord(edit, 'redo', () => { throw new Error('refused'); })).toThrow('refused');
+    expect(undone(view)).toEqual(['new']);
+  });
+
+  it('marks only the record it names when the write makes others', () => {
+    const view = open(), other = write(view, 'other', 'Range'), edit = write(view, 'new');
+    view.replayRecord(edit, 'undo', () => {
+      write(view, 'good', 'Note', true);
+      write(view, '1 .. 9', 'Range', true); // would pass for the undo of the other one
+    });
+    expect(undone(view)).toEqual(['new']);
+    // One step of several records names each of them.
+    for (const row of [edit, other]) replayPropertyMutation(view, row, 'redo', true);
+    expect(undone(view)).toEqual([]);
+    view.replayRecord(edit, 'undo', () => {
+      replayPropertyMutation(view, edit, 'undo', true); // names it once more
+      write(view, 'recorded inside', 'Range');
+    });
+    expect(undone(view)).toEqual(['new']);
+    expect(view.getMutationCount()).toBe(3);
+  });
+
+  it('does not take an edit of someone else for the redo', () => {
+    const view = open(), edit = write(view, 'mine');
+    replayPropertyMutation(view, edit, 'undo', true);
+    write(view, 'theirs', 'Note', true); // arrives from a shared room, not recorded
+    expect(undone(view)).toEqual(['mine']);
+    replayPropertyMutation(view, edit, 'redo', true);
+    expect(undone(view)).toEqual([]);
+    expect(view.getPropertyValue(WALL, PSET, 'Note')).toBe('mine');
+    expectReplay(view);
+  });
+
+  it('leaves the comparison to a record that the view does not have', () => {
+    const view = open(), edit = write(view, 'new');
+    view.replayRecord({ ...edit, id: 'from-elsewhere' }, 'undo', () => write(view, 'good', 'Note', true));
+    expect(undone(view)).toEqual(['new']);
   });
 });
 

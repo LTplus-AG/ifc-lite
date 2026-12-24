@@ -12,6 +12,7 @@ type PropertyReplayTarget = {
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
   removePropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
   restoreRenamedRow?(mutation: Mutation, side: 'before' | 'after'): unknown;
+  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
 };
 
 /** Undo or redo a single property edit with the type and unit its record names (#14668). */
@@ -21,6 +22,12 @@ export function replayPropertyMutation(
   direction: 'undo' | 'redo' = 'redo',
   skipHistory = false,
 ): void {
+  const write = () => writeReplayed(target, mutation, direction, skipHistory);
+  if (skipHistory && target.replayRecord) target.replayRecord(mutation, direction, write);
+  else write();
+}
+
+function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, direction: 'undo' | 'redo', skipHistory: boolean): void {
   const { type, entityId, psetName, propName } = mutation, undo = direction === 'undo';
   if (!psetName || !propName) return;
   // A deletion or a value alone would lose the source of a renamed property, so its rows go back as they were (#14640).

@@ -117,5 +117,5 @@ function revertMutation(view: MutationView, mutation: Mutation): void {
 }
 
 export function undoPendingMutations(view: MutationView, n: number): number {
-  return undoRecordedMutationOperations(view, n, revertMutation);
+  return undoRecordedMutationOperations(view, n, (draft, mutation) => draft.replayRecord(mutation, 'undo', () => revertMutation(draft, mutation)));
 }

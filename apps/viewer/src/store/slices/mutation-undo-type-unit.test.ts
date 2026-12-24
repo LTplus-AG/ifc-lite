@@ -63,8 +63,8 @@ async function session() {
     undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), dirtyModels: new Set(), editEnabled: true, collabRoomId: null,
   });
   const state = useViewerStore.getState;
-  const file = () => {
-    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+  const file = (of = view) => {
+    const { content } = new StepExporter(store, of).export({ schema: 'IFC4', applyMutations: true });
     return typeof content === 'string' ? content : new TextDecoder().decode(content);
   };
   /** What a reader finds in the saved file, without record numbers and the order in a rewritten set. */
@@ -74,11 +74,18 @@ async function session() {
       .map(p => JSON.stringify([p.name, p.value, p.type, p.unit, p.unitSiScale, p.dataType, p.structure, p.values])).sort()]).sort();
   };
   /** The saved property records without their numbers, in a fixed order: a rewritten set lists them anew. */
-  const saved = () => {
-    return file().split('\n')
+  const saved = (of = view) => {
+    return file(of).split('\n')
       .flatMap(line => /^#\d+=\s*(IFCPROPERTY(?:SINGLE|BOUNDED|LIST|ENUMERATED)VALUE.*)$/.exec(line)?.[1] ?? []).sort();
   };
-  return { view, state, saved, reopened, edit: (change: Edit) => change(state(), view) };
+  /** The same file with the exported journal, or the view's own records, replayed on it. */
+  const replays = () => [(fresh: MutablePropertyView) => fresh.importMutations(view.exportMutations()), (fresh: MutablePropertyView) => fresh.applyMutations(view.getMutations())].map(replay => {
+    const fresh = new MutablePropertyView(null, 'm');
+    fresh.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+    replay(fresh);
+    return fresh;
+  });
+  return { view, state, saved, reopened, replays, edit: (change: Edit) => change(state(), view) };
 }
 
 /** What is there before, the edit, and the record it saves (null for a deletion). */
@@ -150,6 +157,25 @@ describe('Undo and Redo of a property edit in the saved file (#14668)', () => {
       });
     }
   }
+
+  it('undoes the first of two edits and redoes both, in the session, the saved file and a replay (#14640)', async () => {
+    const { view, saved, replays } = await session();
+    const first = view.setProperty(WALL, 'Pset_A', 'Count', 6, Type.Integer), second = view.setProperty(WALL, 'Pset_A', 'Count', 7, Type.Integer);
+    const check = (value: number, when: string) => {
+      assert.equal(view.getPropertyValue(WALL, 'Pset_A', 'Count'), value, when);
+      assert.ok(saved().includes(`IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(${value}),$);`), `saved: ${when}`);
+      for (const fresh of replays()) {
+        assert.equal(fresh.getPropertyValue(WALL, 'Pset_A', 'Count'), value, `replay: ${when}`);
+        assert.deepEqual(saved(fresh), saved(), `replay, saved: ${when}`);
+      }
+    };
+    check(7, 'both edits');
+    for (let round = 0; round < 2; round++) {
+      replayPropertyMutation(view, first, 'undo', true); check(5, 'the first one undone, and the second one with it');
+      replayPropertyMutation(view, first, 'redo', true); check(6, 'the first one redone');
+      replayPropertyMutation(view, second, 'redo', true); check(7, 'the second one redone');
+    }
+  });
 
   it('undoes a history of an earlier version, which names no type or unit', async () => {
     const { state, saved, edit } = await session(), old = saved();

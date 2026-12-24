@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { saveWorkspacePlacements, restoreWorkspacePlacements, placementFrameKey } from './persistence';
-import { emptyPlacementState, importPlacements, beginPlacement, previewPlacement } from './state';
+import { emptyPlacementState, importPlacements, beginPlacement, previewPlacement, resetPlacements } from './state';
 
 function storage() {
   const values = new Map<string, string>();
@@ -32,7 +32,8 @@ describe('workspace placement persistence (#4226)', () => {
     original.modelPlacement = previewPlacement(beginPlacement(original.modelPlacement, ['a'], new Set(['a'])), [100, 0, 0]);
     saveWorkspacePlacements(disk, original);
     assert.deepEqual(restoreWorkspacePlacements(disk, state('b')).get('b')?.translation, [2, 0, 0]);
-    saveWorkspacePlacements(disk, state('a'));
+    original.modelPlacement = resetPlacements(original.modelPlacement, ['a']);
+    saveWorkspacePlacements(disk, original);
     assert.deepEqual(restoreWorkspacePlacements(disk, state('b')).get('b')?.translation, [0, 0, 0]);
   });
 
@@ -42,6 +43,7 @@ describe('workspace placement persistence (#4226)', () => {
       const id = `old-${index}`;
       return [id, { ...fixtureModel(id), sourceContentHash: id }];
     }));
+    old.modelPlacement = importPlacements(old.modelPlacement, new Map([...old.models.keys()].map((id) => [id, { translation: [1, 0, 0], locked: false }])));
     saveWorkspacePlacements(disk, old);
     const current = state('current', 'new-source');
     current.modelPlacement = importPlacements(current.modelPlacement, new Map([['current', { translation: [42.001, 0, 0], locked: false }]]));
@@ -60,6 +62,22 @@ describe('workspace placement persistence (#4226)', () => {
     const edited = state('b');
     edited.modelPlacement = importPlacements(edited.modelPlacement, new Map([['b', { translation: [4, 0, 0], locked: false }]]));
     assert.equal(restoreWorkspacePlacements(disk, edited).size, 0);
+  });
+
+  it('keeps what is saved for a model that has no place in this session, and saves no copy that cannot be told apart (#14889)', () => {
+    const disk = storage(), original = state('a');
+    original.modelPlacement = importPlacements(original.modelPlacement, new Map([['a', { translation: [3, 0, 0], locked: false }]]));
+    saveWorkspacePlacements(disk, original);
+    const read = () => restoreWorkspacePlacements(disk, state('b')).get('b')?.translation;
+    saveWorkspacePlacements(disk, state('b'));
+    assert.deepEqual(read(), [3, 0, 0], 'it may not have been read yet');
+    const copies = state('b');
+    copies.models.set('c', { ...fixtureModel('c'), sourceContentHash: 'source-a' });
+    saveWorkspacePlacements(disk, copies);
+    assert.deepEqual(read(), [3, 0, 0]);
+    copies.modelPlacement = importPlacements(copies.modelPlacement, new Map([['c', { translation: [4, 0, 0], locked: false }]]));
+    saveWorkspacePlacements(disk, copies);
+    assert.equal(read(), undefined);
   });
 });
 

@@ -12,13 +12,13 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
-import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useModelPlacementPersistence } from '@/components/viewer/useModelPlacementPersistence';
 import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
-import { resolve as t } from '@/i18n/registry';
-import type { PlacementManifest, PlacementManifestEntry } from '@/lib/model-placement/manifest';
+import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, type PlacementManifestEntry } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import type { ModelRotation } from '@/lib/model-placement/rotation';
 import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { noteInstancedShardModel } from '@/store/instancedShardModels';
@@ -33,13 +33,34 @@ const QUARTER = Math.PI / 2;
 const state = () => useViewerStore.getState();
 const wait = (ms = 30) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** The far model's data when it has a map reference, which then names the workspace's frame. */
+let mapped: IfcDataStore | undefined;
+const MAPPED = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+#20=IFCUNITASSIGNMENT((#21));
+#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#30=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#21);
+#31=IFCMAPCONVERSION(#10,#30,2600000.,1200000.,400.,1.,0.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+/** The house as a LandXML file that has lines and no surface: it takes over the shared frame, and nothing of it is moved. */
+let meshless = false;
+
 /** A model with one triangle at its own origin. The house is drawn in the frame it is given, the far model always in its own. */
 function model(id: string, loadedAt: number, frame: typeof FAR | null): FederatedModel {
   const { x, y, z } = id === 'far' || !frame ? ZERO : { x: -frame.x, y: -frame.z, z: frame.y };
   const bounds = { min: { x, y, z: z - 1 }, max: { x: x + 3, y: y + 2, z } };
-  return { ...fixtureModel(id), idOffset: loadedAt * 100, maxExpressId: 9, loadedAt, loadState: 'complete', sourceContentHash: id, geometryResult: {
+  const lines = id === 'house' && meshless;
+  return { ...fixtureModel(id), ...(id === 'far' && mapped ? { ifcDataStore: mapped } : {}), ...(lines ? { sourceSchema: 'LandXML-1.2' as const } : {}), idOffset: loadedAt * 100, maxExpressId: 9, loadedAt, loadState: 'complete', sourceContentHash: id, geometryResult: {
     totalTriangles: 1, totalVertices: 3,
-    meshes: [{ expressId: loadedAt * 100 + 1, positions: new Float32Array([0, 0, 0, 3, 0, 0, 3, 2, -1]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], origin: [x, y, z] } as MeshData],
+    meshes: lines ? [] : [{ expressId: loadedAt * 100 + 1, positions: new Float32Array([0, 0, 0, 3, 0, 0, 3, 2, -1]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], origin: [x, y, z] } as MeshData],
     coordinateInfo: { originShift: ZERO, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: !!frame, ...(frame ? { wasmRtcOffset: { ...frame } } : {}) } as CoordinateInfo } };
 }
 
@@ -60,11 +81,11 @@ const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }, kept = react
 let unsubscribe = () => {};
 before(() => { unsubscribe = subscribeModelRotationSync(); });
 after(() => { unsubscribe(); });
-beforeEach(() => { localStorage.clear(); for (const { id } of [...getToasts()]) dismiss(id); beforeConverged = undefined; });
+beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; });
 afterEach(() => { react.IS_REACT_ACT_ENVIRONMENT = kept; cleanup(); localStorage.clear(); });
 
 /** Open one model in a fresh session, and add the other. React runs as in the browser: its effects follow each store change at once. */
-async function open(...ids: Array<'house' | 'far'>) {
+async function open(...ids: string[]) {
   react.IS_REACT_ACT_ENVIRONMENT = kept;
   cleanup();
   state().clearAllModels();
@@ -74,40 +95,45 @@ async function open(...ids: Array<'house' | 'far'>) {
   react.IS_REACT_ACT_ENVIRONMENT = false;
   state().addModel(model(ids[0], 1, ids[0] === 'far' ? FAR : null));
   await wait();
-  for (const id of ids.slice(1)) assert.equal(await federation.addModel(new File([id], `${id}.ifc`), { modelId: id, loadedAt: 2 }), id);
+  for (const [index, id] of ids.slice(1).entries()) await add(id, index + 2);
+}
+async function add(id: string, loadedAt = 2) {
+  assert.equal(await federation.addModel(new File([id], `${id}.ifc`), { modelId: id, loadedAt }), id);
   await wait();
 }
-/** The house's corners in the metres of its own file, whatever frame it is drawn in, to the millimetre. */
-function corners() {
-  const { meshes: [{ positions, origin = [0, 0, 0] }], coordinateInfo } = state().models.get('house')!.geometryResult!;
+/** A model's corners in the metres of its own file, whatever frame it is drawn in, to the millimetre. */
+function corners(id = 'house') {
+  const { meshes: [{ positions, origin = [0, 0, 0] }], coordinateInfo } = state().models.get(id)!.geometryResult!;
   const { x, y } = coordinateInfo.wasmRtcOffset ?? ZERO;
   return [0, 3, 6].map((i) => [positions[i] + origin[0] + x, y - positions[i + 2] - origin[2]].map((value) => Math.round(value * 1000) / 1000 || 0));
 }
-const heading = () => placementFor(state().modelPlacement, 'house').rotation;
+const heading = (id = 'house') => placementFor(state().modelPlacement, id).rotation;
 const key = () => `ifc-lite:placements:v1:${placementFrameKey(state())}`;
-const savedHouse = () => (JSON.parse(localStorage.getItem(key()) ?? '{"models":[]}') as PlacementManifest).models.find((one) => one.sourceContentHash === 'house');
-const turn = async (angle: number, pivot = PIVOT) => { state().setModelRotation(['house'], { angle, pivot }); await wait(); };
-const notices = () => getToasts().map(({ message }) => message);
-/** Turn the house beside the far model, which saves it. Returns its corners unturned and turned. */
+const saved = (id: string) => (JSON.parse(localStorage.getItem(key()) ?? '{"models":[]}') as PlacementManifest).models.find((one) => one.sourceContentHash === id);
+const savedHouse = () => saved('house');
+const turn = async (angle: number, pivot: ModelRotation['pivot'] = PIVOT) => { state().setModelRotation(['house'], { angle, pivot }); await wait(); };
+const PLAIN = [[0, 0], [3, 0], [3, 1]];
+/** Turn the house beside the far model, which saves it. Returns its corners then. */
 async function saveHeading() {
   await open('house', 'far');
-  const plain = corners();
-  assert.deepEqual(plain, [[0, 0], [3, 0], [3, 1]]);
+  assert.deepEqual(corners(), PLAIN);
   await turn(QUARTER);
-  return { plain, turned: corners() };
+  return corners();
 }
-/** Change what is saved for the house and the far model, as an earlier viewer or the user would have left it. */
+/** Change what is saved for the house. An earlier viewer did not save which frame a point was measured from. */
 function rewrite(change: Partial<PlacementManifestEntry>) {
   const manifest = JSON.parse(localStorage.getItem(key()) ?? '') as PlacementManifest;
   localStorage.setItem(key(), JSON.stringify({ ...manifest, models: manifest.models.map((one) => one.sourceContentHash === 'house' ? { ...one, ...change } : one) }));
 }
 
-for (const pause of [false, true]) for (const [name, rounds] of [
+for (const reference of [false, true]) for (const pause of [false, true]) for (const [name, rounds] of [
   ['the house first', ['house', 'house', 'house']], ['the far model first', ['far', 'far', 'far']], ['in changing order', ['house', 'far', 'house']],
 ] as const) {
-  it(`#14889 a turned house stands where it was turned every time it is opened again, ${name}${pause ? ', with a pause before it is moved' : ''}`, async () => {
+  it(`#14889 a turned house stands where it was turned every time it is opened again, ${name}${reference ? ', the far model with a map reference' : ''}${pause ? ', with a pause before it is moved' : ''}`, async () => {
+    if (reference) mapped = await new IfcParser().parseColumnar(new TextEncoder().encode(MAPPED).buffer as ArrayBuffer, { disableWorkerScan: true });
     if (pause) beforeConverged = () => wait(10);
-    const { turned } = await saveHeading();
+    const turned = await saveHeading();
+    assert.equal(key().includes('EPSG:2056'), reference, 'the map reference names the frame');
     assert.deepEqual(turned, [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
     for (const [round, first] of rounds.entries()) {
       await open(first, first === 'house' ? 'far' : 'house');
@@ -123,68 +149,167 @@ for (const pause of [false, true]) for (const [name, rounds] of [
   });
 }
 
-it('#14889 a heading the house has in its own frame is saved for the far one with its point in that frame, before the house is moved', async () => {
+it('#14889 a heading is saved with the frame its point was measured from, before and after the house is moved', async () => {
   await open('house');
   await turn(QUARTER, [4.1, 0.3, 0.2]);
   let early: PlacementManifestEntry | undefined;
   beforeConverged = async () => { await wait(); early = savedHouse(); assert.equal(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, undefined); };
-  assert.equal(await federation.addModel(new File(['far'], 'far.ifc'), { modelId: 'far', loadedAt: 2 }), 'far');
-  await wait();
-  assert.deepEqual(early?.rotation, { angle: QUARTER, pivot: PIVOT });
-  assert.deepEqual(savedHouse()?.rotation, early?.rotation);
+  await add('far');
+  assert.deepEqual([early?.rotation, early?.pivotOffset], [{ angle: QUARTER, pivot: [4.1, 0.3, 0.2] }, [0, 0, 0]]);
+  assert.deepEqual([savedHouse()?.rotation, savedHouse()?.pivotOffset], [{ angle: QUARTER, pivot: PIVOT }, [FAR.x, FAR.y, FAR.z]]);
   assert.deepEqual(corners(), [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
 });
 
-for (const first of ['house', 'far'] as const) for (const times of [1, 2, 3]) {
-  it(`#14889 a heading an earlier viewer saved about a point shifted ${times} times is not applied, and the user is told (${first} opened first)`, async () => {
-    const { plain, turned } = await saveHeading(), other = first === 'house' ? 'far' : 'house';
-    rewrite({ translation: [5, 0, 0], locked: true, rotation: { angle: QUARTER, pivot: [PIVOT[0] - times * FAR.x, PIVOT[1] - times * FAR.y, PIVOT[2] - times * FAR.z] } });
-    await open(first, other);
-    assert.deepEqual(corners(), plain);
-    const { translation, locked, rotation } = placementFor(state().modelPlacement, 'house');
-    assert.deepEqual([translation, locked, rotation.angle], [[5, 0, 0], true, 0], 'the rest of its place stays');
-    assert.deepEqual(notices(), [t('notices.placement.headingNotApplied', { model: 'house' })]);
+for (const first of ['house', 'far']) {
+  const other = first === 'house' ? 'far' : 'house';
+  it(`#14889 a heading an earlier viewer saved is read about the point it was turned about (${first} opened first)`, async () => {
+    const turned = await saveHeading();
+    for (let round = 0; round < 3; round++) {
+      rewrite({ pivotOffset: undefined });
+      await open(first, other);
+      assert.deepEqual(corners(), turned);
+      assert.deepEqual(heading(), { angle: QUARTER, pivot: PIVOT });
+      await turn(1); await turn(QUARTER);
+    }
+  });
 
-    state().setModelPositionLocked('house', false);
-    state().resetModelTranslations(['house']);
+  it(`#14889 a heading an earlier viewer saved about a wrong point stays the same, and clearing it brings the house back (${first} opened first)`, async () => {
+    const turned = await saveHeading();
+    const wrong = { angle: QUARTER, pivot: [PIVOT[0] - FAR.x, PIVOT[1] - FAR.y, PIVOT[2] - FAR.z] as const };
+    rewrite({ rotation: wrong, pivotOffset: undefined });
+    for (let round = 0; round < 3; round++) {
+      await open(first, other);
+      assert.deepEqual(heading(), wrong, 'not further away than before');
+      await turn(1, wrong.pivot); await turn(QUARTER, wrong.pivot);
+    }
+    await turn(0);
+    assert.deepEqual(corners(), PLAIN);
     await turn(QUARTER);
     await open(first, other);
-    assert.deepEqual(corners(), turned, 'turned again, it stays');
+    assert.deepEqual(corners(), turned);
   });
 }
 
-for (const [name, pivot, translation] of [
-  ['the centre of a group 900 m away', [PIVOT[0] - 700, PIVOT[1] - 550, 0]],
-  ['the far model itself', [1.5, 0.5, 0]],
-  ['a point half way between the two', [PIVOT[0] / 2, PIVOT[1] / 2, 0]],
-  ['a point typed in the coordinates of the map', [FAR.x, FAR.y, 0]],
-  ['a point 200 km away on the other side', [PIVOT[0] - 180_000, PIVOT[1] - 90_000, 0]],
-  // A quarter turn about the shifted point, and the move that brings the house back.
-  ['a shifted point, and the house moved back by hand', [PIVOT[0] - FAR.x, PIVOT[1] - FAR.y, 0], [FAR.x + FAR.y, FAR.y - FAR.x, 0]],
-] as Array<[string, [number, number, number], [number, number, number]?]>) {
-  it(`#14889 a heading saved about ${name} is applied as it is`, async () => {
+it('#14889 a far model that was turned together with the house, about the house, stays where it was turned', async () => {
+  const ids = ['house', 'far', 'third'];
+  await open(...ids);
+  state().setModelRotation(ids, { angle: QUARTER, pivot: PIVOT });
+  await wait();
+  const turned = ids.map(corners);
+  assert.ok(Math.hypot(...turned[1][0]) > 1_000_000, 'the far model stands far from where it was, as it was asked to');
+  for (const order of [ids, ['far', 'house', 'third'], ['third', 'far', 'house'], ['house', 'third', 'far']]) {
+    await open(...order);
+    assert.deepEqual(ids.map(corners), turned, order.join(', '));
+    for (const id of ids) assert.deepEqual(heading(id), { angle: QUARTER, pivot: PIVOT }, `${id} of ${order.join(', ')}`);
+    state().setModelPositionLocked('third', true); // saves the workspace
+    state().setModelPositionLocked('third', false);
+  }
+});
+
+it('#14889 the heading saved for a model is still there when it is added to a house that has a place of its own', async () => {
+  await open('house');
+  await turn(1, [4.1, 0.3, 0.2]);
+  await open('house', 'far');
+  state().setModelRotation(['far'], { angle: QUARTER, pivot: [2, 0, 0] });
+  await wait();
+  const turned = corners('far');
+  for (const pause of [false, true]) {
+    if (pause) beforeConverged = () => wait(10);
+    await open('house', 'far');
+    assert.notEqual(heading().angle, 0, 'the house had its own place before the far model came');
+    assert.deepEqual(heading('far'), { angle: QUARTER, pivot: [2, 0, 0] });
+    assert.deepEqual(saved('far')?.rotation, heading('far'));
+    assert.deepEqual(corners('far'), turned);
+  }
+});
+
+it('#14889 undoing or resetting the only change of a model is saved too', async () => {
+  for (const undo of [() => state().undoModelTranslation(), () => state().resetModelTranslations(['house'])]) {
     await saveHeading();
-    rewrite({ rotation: { angle: QUARTER, pivot }, ...(translation ? { translation } : {}) });
-    for (const ids of [['house', 'far'], ['far', 'house']] as const) {
-      await open(...ids);
-      const { angle, pivot: now } = heading();
-      assert.deepEqual([angle, now.map((value) => Math.round(value * 1e6))], [QUARTER, pivot.map((value) => Math.round(value * 1e6))]);
-      assert.deepEqual(notices(), []);
+    undo();
+    await wait();
+    await open('house', 'far');
+    assert.deepEqual([corners(), heading().angle], [PLAIN, 0]);
+  }
+});
+
+for (const first of ['house', 'far']) {
+  it(`#14889 a turned LandXML file that has no surface keeps the point it was turned about (${first} opened first)`, async () => {
+    meshless = true;
+    await open('house');
+    await turn(QUARTER, [4.1, 0.3, 0.2]);
+    await add('far');
+    assert.deepEqual(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
+    assert.deepEqual(heading(), { angle: QUARTER, pivot: PIVOT }, 'the same point in the frame it has taken over');
+    for (let round = 0; round < 3; round++) {
+      await open(first, first === 'house' ? 'far' : 'house');
+      assert.deepEqual(heading(), { angle: QUARTER, pivot: PIVOT });
+      assert.deepEqual(savedHouse()?.rotation, { angle: QUARTER, pivot: PIVOT });
     }
   });
 }
 
+/** The far model as a shared room brings it in: registered finished, and without the content hash that saved places need. */
+const roomModel = () => ({ ...model('far', 2, FAR), sourceContentHash: undefined });
+it('#14889 a house that is still loading when a room gives the workspace its frame gets its saved heading once it has finished', async () => {
+  const turned = await saveHeading(), before = savedHouse();
+  await open('house');
+  state().updateModel('house', { loadState: 'streaming-geometry' }); // its content hash is known while it is read
+  state().addModel(roomModel());
+  await wait();
+  assert.deepEqual([corners(), heading().angle], [PLAIN, 0], 'not before it is known where the house stands');
+  state().openReposition(['far']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation(); // saves the workspace
+  await wait();
+  assert.deepEqual(savedHouse()?.rotation, before?.rotation, 'what is saved for it stays');
+  state().updateModel('house', { loadState: 'complete' });
+  await wait();
+  assert.deepEqual(corners(), turned);
+  await add('more', 3); // moves the house onto the frame
+  assert.deepEqual(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
+  assert.deepEqual(corners(), turned);
+  assert.deepEqual([heading(), savedHouse()?.rotation], [before?.rotation, before?.rotation]);
+});
+
+it('#14889 a house that only loaded in part is turned about the same point, and stays where it was turned', async () => {
+  const turned = await saveHeading(), before = savedHouse();
+  await open('house');
+  state().updateModel('house', { loadState: 'error', loadError: 'broken' });
+  for (const id of ['far', 'more']) {
+    await add(id);
+    assert.deepEqual(corners(), turned);
+    assert.deepEqual(savedHouse()?.rotation, before?.rotation);
+  }
+});
+
 // Last: a model id that ever had instanced shapes counts as having them for good.
-it('#14889 a house that cannot be moved onto the shared frame keeps its heading about the point it was turned about', async () => {
+it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {
   noteInstancedShardModel('house');
   await open('house', 'far');
   assert.equal(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, undefined);
   await turn(QUARTER, [4.1, 0.3, 0.2]);
   const turned = corners();
-  for (let round = 0; round < 3; round++) {
-    await open('house', 'far');
-    assert.deepEqual(corners(), turned);
-    assert.deepEqual(heading().pivot, [4.1, 0.3, 0.2]);
-    assert.deepEqual(savedHouse()?.rotation?.pivot, [4.1, 0.3, 0.2]);
+  assert.deepEqual(turned, [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
+  const file = JSON.stringify(makePlacementManifest(state().models, state().modelPlacement.placements, placementFrameKey(state())));
+  for (const first of ['house', 'far', 'far', 'house', 'house']) {
+    await open(first, first === 'house' ? 'far' : 'house');
+    assert.deepEqual(corners(), turned, `${first} opened first`);
+    const micrometres = (point: readonly number[]) => point.map((value) => Math.round(value * 1e6));
+    assert.deepEqual(micrometres(heading().pivot), micrometres(first === 'house' ? [4.1, 0.3, 0.2] : PIVOT));
+    await turn(1, heading().pivot);
+    await turn(QUARTER, heading().pivot); // saved once more
   }
+  for (const first of ['house', 'far']) {
+    localStorage.clear();
+    await open(first, first === 'house' ? 'far' : 'house');
+    assert.deepEqual(corners(), PLAIN);
+    state().importModelPlacements(parsePlacementManifest(file), new Map());
+    await wait();
+    assert.deepEqual(corners(), turned, `imported, ${first} opened first`);
+  }
+  // An earlier viewer saved such a point in the house's own frame.
+  await open('house', 'far');
+  await turn(1, [4.1, 0.3, 0.2]); await turn(QUARTER, [4.1, 0.3, 0.2]);
+  rewrite({ pivotOffset: undefined });
+  await open('house', 'far');
+  assert.deepEqual(corners(), turned);
 });

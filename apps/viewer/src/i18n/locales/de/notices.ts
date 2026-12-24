@@ -157,7 +157,6 @@ export const noticesDe = {
   'notices.dxf.alignedToModel': 'Die Referenzebene ist an der Georeferenzierung des Modells ausgerichtet.',
   'notices.dxf.assumedMillimetres': 'Die Datei gibt keine Einheiten an, daher wurden Millimeter angenommen. Die Ausrichtung an der Georeferenzierung ist aus, weil eine falsche Einheit die Zeichnung weit verschieben würde; nach dem Prüfen der Einheiten manuell einschalten.',
   // Placement and federation
-  'notices.placement.headingNotApplied': 'Die gespeicherte Drehung von „{model}“ wurde nicht angewendet: Eine frühere Version des Viewers hatte sie um einen falschen, weit vom Modell entfernten Punkt gespeichert. Das Modell bitte neu drehen.',
   'notices.placement.notRestored': 'Gespeicherte Modellplatzierungen konnten nicht wiederhergestellt werden. Ein Platzierungsmanifest lässt sich importieren.',
   'notices.placement.notSaved': 'Die Modellplatzierung ist aktiv, konnte aber nicht gespeichert werden. Ein Platzierungsmanifest exportieren, um sie zu behalten.',
   'notices.placement.notStarted': 'Das Neupositionieren konnte nicht gestartet werden.',

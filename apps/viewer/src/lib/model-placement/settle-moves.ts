@@ -49,7 +49,7 @@ export function settleQueuedMoves(modelId: string): void {
   if (done.size === 0) return;
   state.dropPendingElementMoves(done);
   renderer?.clearCaches();
-  if (redraw) state.bumpGeometryContentVersion();
+  if (redraw) state.bumpGeometryContentVersion(true); // the repeated shapes and their stored moves hold
 }
 
 /**

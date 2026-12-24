@@ -371,9 +371,9 @@ describe('colours per triangle and textures', () => {
       const run = () => serializeEntitySubgraph(store, view, { targets: new Set([804]) });
       run(); // The file's maps are read once.
       editor.setPositionalAttribute(806, 3, [2, 1]);
-      const get = vi.spyOn(store.entityIndex.byId, 'get');
+      const reads = [vi.spyOn(store.entityIndex.byId, 'get'), vi.spyOn(view, 'getPositionalMutationsForEntity')];
       expect(held(run().ids)).toEqual(COLOURS);
-      return get.mock.calls.length;
+      return reads.reduce((sum, read) => sum + read.mock.calls.length, 0);
     };
     expect(await visits(2_000)).toBe(await visits(2));
   });

@@ -34,7 +34,7 @@ const rowsOf = (snapshot: { payload: string }): Row[] => JSON.parse(snapshot.pay
 /** A georeferenced real model, a real model without a georeference, and one whose data cannot say. */
 async function seed() {
   const [architecture, wall] = await Promise.all([parseSample('building-architecture.ifc'), parseSample('hello-wall.ifc')]);
-  useViewerStore.setState({ ...fixtureModels(parsed('arch', architecture, 0), parsed('wall', wall, 100_000), fixtureModel('streamed')),
+  useViewerStore.setState({ ...fixtureModels(parsed('arch', architecture, 0), parsed('wall', wall, 100_000), { ...fixtureModel('streamed'), ifcDataStore: { ...fixtureModel('streamed').ifcDataStore!, georeferencing: undefined } }),
     editEnabled: true, collabRole: null });
 }
 

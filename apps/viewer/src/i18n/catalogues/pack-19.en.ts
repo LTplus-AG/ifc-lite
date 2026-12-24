@@ -115,6 +115,8 @@ export const pack19En = {
   'properties.georef.showFullWellKnownText': 'Show full WKT definition',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenced by an IFC4X3 IfcRigidOperation or IfcWellKnownText CRS definition. This view is read-only.',
   'properties.georef.geographicCrsReadOnly': 'This model is placed on an IfcGeographicCRS (longitude and latitude). Changes to its coordinate system or height reference cannot be saved in the IFC file. The position can still be edited.',
+  'properties.georef.unknownInFile': 'The georeferencing in this model\'s file could not be read, so an edit could overwrite its coordinates. Open the IFC file itself to edit it.',
+  'properties.georef.unknownMapUnit': 'The map unit "{unit}" cannot be written to an IFC file. Choose another unit.',
   'properties.georef.noProjectedCrs': 'No projected CRS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. IFClite corrected it.',

@@ -72,6 +72,6 @@ export const placementOperations = [
     if (refusal?.kind === 'invalid') throw invalidInput('invalid-value', refusal.message);
     if (refusal?.kind === 'stale') throw stale(refusal.message);
     return out(c.commit(() => { const permission = mutationPermission(useViewerStore.getState(), c.model.id); if (!permission.allowed) throw mutationRefusal(permission.reason, c.model.id);
-      useViewerStore.getState().setGeorefFields(c.model.id, i.entity, i.fields.map(field => ({ ...field, oldValue: field.oldValue ?? undefined }))); return { changed: i.fields.length }; }));
+      const refused = useViewerStore.getState().setGeorefFields(c.model.id, i.entity, i.fields.map(field => ({ ...field, oldValue: field.oldValue ?? undefined }))); if (refused) throw unavailable(refused.reason); return { changed: i.fields.length }; }));
   }),
 ];

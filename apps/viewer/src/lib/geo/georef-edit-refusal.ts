@@ -1,0 +1,30 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Which georeferencing edits the viewer refuses because it could only save them wrongly (#14848).
+ *
+ * An edit is completed with what the file states (`complete-position.ts`), so a file whose georeferencing cannot be
+ * read would get a 0 for every coordinate that was not edited, although it may state another one.
+ */
+import { inferMapUnitScaleFromLabel, normalizeMapUnitName, type IfcDataStore } from '@ifc-lite/parser';
+import { refusal, type Refusal } from '@/lib/refusal';
+
+/** Without its STEP source (or a pre-extracted result, `null` for none) a store cannot say whether it is georeferenced. */
+export function georeferenceKnowable(store: IfcDataStore | null | undefined): store is IfcDataStore {
+  return Boolean(store && (store.georeferencing !== undefined || (store.source?.length && store.entityIndex)));
+}
+
+/** Why this edit cannot be saved correctly, or null. An empty map unit clears the attribute, which can be saved. */
+export function georefEditRefusal(
+  store: IfcDataStore | null | undefined,
+  fields: ReadonlyArray<{ field: string; value: string | number }> = [],
+): Refusal | null {
+  if (!georeferenceKnowable(store)) return refusal('properties.georef.unknownInFile');
+  const unit = fields.find(({ field }) => field === 'mapUnit')?.value;
+  if (unit === undefined || String(unit).trim() === '') return null;
+  // The names the reader resolves are the names the export writes; any other leaves MapUnit empty, which is the project unit.
+  return inferMapUnitScaleFromLabel(normalizeMapUnitName(String(unit))) === undefined
+    ? refusal('properties.georef.unknownMapUnit', { unit: String(unit) }) : null;
+}

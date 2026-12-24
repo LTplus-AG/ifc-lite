@@ -96,6 +96,8 @@ export function fixtureDataStore(
   return {
     entityIndex: { byType },
     spatialHierarchy: undefined,
+    // No STEP source to read it from: this store says it has no georeferencing, a server-processed one says nothing.
+    georeferencing: null,
     ...(aggregates
       ? {
           relationships: {

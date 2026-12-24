@@ -61,7 +61,8 @@ impl<'a> WalkState<'a> {
 
     fn visit_swept_disk(&mut self, product: &mut ProductWalk, node: WalkItem) {
         let item_id = node.item.id;
-        let raw = if let Some(disk) = self.cache.get(&item_id) {
+        let cache_key = (self.routers.group(), item_id);
+        let raw = if let Some(disk) = self.cache.get(&cache_key) {
             Ok(disk.clone())
         } else {
             extract_swept_disk(&node.item, &mut self.decoder).inspect(|disk| {
@@ -70,7 +71,7 @@ impl<'a> WalkState<'a> {
                         <= MAX_CACHED_SEGMENTS.saturating_sub(self.cached_segments)
                 {
                     self.cached_segments += disk.segments.len();
-                    self.cache.insert(item_id, disk.clone());
+                    self.cache.insert(cache_key, disk.clone());
                 }
             })
         };
@@ -156,7 +157,8 @@ impl<'a> WalkState<'a> {
 
     fn visit_extrusion(&mut self, product: &mut ProductWalk, node: WalkItem) {
         let item_id = node.item.id;
-        let (raw, segments) = if let Some(source) = self.extrusion_cache.get(&item_id) {
+        let cache_key = (self.routers.group(), item_id);
+        let (raw, segments) = if let Some(source) = self.extrusion_cache.get(&cache_key) {
             (source.clone(), profile_segment_count(source))
         } else {
             let source = extract_analytic_extrusion(&node.item, &mut self.decoder);
@@ -165,7 +167,7 @@ impl<'a> WalkState<'a> {
                 && segments <= MAX_CACHED_SEGMENTS.saturating_sub(self.cached_profile_segments)
             {
                 self.cached_profile_segments += segments;
-                self.extrusion_cache.insert(item_id, source.clone());
+                self.extrusion_cache.insert(cache_key, source.clone());
             }
             (source, segments)
         };

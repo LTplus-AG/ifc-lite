@@ -40,8 +40,10 @@ import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowHost, type Fl
 interface SandboxEntry {
   readonly sandbox: Promise<Sandbox>;
   requests: number;
-  /** Of the host that evaluates now; the sandbox outlives a run. */
+  /** Of the host whose script runs now; unset between scripts. Only {@link evalFor} sets it. */
   onExportWarnings?: FlowHost['onExportWarnings'];
+  /** Settles when the last script given to {@link evalFor} has ended. */
+  lastRun: Promise<unknown>;
 }
 
 /**
@@ -85,11 +87,34 @@ function sandboxFor(
       if (cache.get(key) === created) cache.delete(key);
       throw err;
     });
-    const created: SandboxEntry = { sandbox, requests: 0 };
+    const created: SandboxEntry = { sandbox, requests: 0, lastRun: Promise.resolve() };
     entry = created;
     cache.set(key, entry);
   }
   return entry;
+}
+
+/**
+ * Run `code`, with the export warnings going to `host`. Runs of several hosts
+ * can share a sandbox, which queues them, so the callback is set when this
+ * script's turn comes and not when it is asked for.
+ */
+function evalFor(entry: SandboxEntry, sandbox: Sandbox, host: FlowHost, code: string): ReturnType<Sandbox['eval']> {
+  const run = entry.lastRun.then(async () => {
+    entry.onExportWarnings = host.onExportWarnings;
+    try {
+      // Plain JavaScript by contract: skipping the TypeScript strip avoids
+      // initialising esbuild-wasm, which only works in the browser. It is also
+      // what keeps the wrapper in `evaluate` honest — the source reaches `eval`
+      // verbatim, not as something a transpiler rewrote.
+      return await sandbox.eval(code, { typescript: false });
+    } finally {
+      entry.onExportWarnings = undefined;
+    }
+  });
+  // A script that threw must not stop the ones behind it; its caller gets the error from `run`.
+  entry.lastRun = run.catch(() => undefined);
+  return run;
 }
 
 /** Evaluate `params.code` with `inputs` in scope and return its last expression. */
@@ -128,14 +153,9 @@ async function evaluate(ctx: Ctx, inputs: Readonly<Record<string, unknown>>, par
   const entry = sandboxFor(ctx.host.bim, permissions, Number(params.timeoutMs) || 30_000, networkGrants, ctx.host.networkTransport);
   const sandbox = await entry.sandbox;
   const requestsBefore = entry.requests;
-  entry.onExportWarnings = ctx.host.onExportWarnings;
   let result: Awaited<ReturnType<Sandbox['eval']>>;
   try {
-    // Plain JavaScript by contract: skipping the TypeScript strip avoids
-    // initialising esbuild-wasm, which only works in the browser. It is also
-    // what keeps the wrapper above honest — the source reaches `eval`
-    // verbatim, not as something a transpiler rewrote.
-    result = await sandbox.eval(code, { typescript: false });
+    result = await evalFor(entry, sandbox, ctx.host, code);
   } finally {
     // In `finally`: a lane that fetched and then threw yields null under
     // lifting, and that null must not be memoised either.

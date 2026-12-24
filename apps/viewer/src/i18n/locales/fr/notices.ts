@@ -161,6 +161,7 @@ export const noticesFr = {
   'notices.placement.notSaved': 'Le placement du modèle est actif mais n’a pas pu être enregistré. Exportez un manifeste de placement pour le conserver.',
   'notices.placement.notStarted': 'Impossible de démarrer le repositionnement.',
   'notices.placement.stillLoading': 'Ce modèle est encore en cours de chargement. Vous pourrez le déplacer, le tourner ou le verrouiller une fois chargé.',
+  'notices.placement.notExported': 'Les placements n’ont pas été exportés. « {model} » n’a pas été entièrement chargé, son placement enregistré n’est donc pas certain. Rechargez-le ou retirez-le d’abord.',
   'notices.federation.unknownCrs': 'SCR inconnu',
   'notices.federation.reprojected': '« {file} » reprojeté de {source} vers {target} pour l’alignement de la fédération.',
   'notices.federation.notAligned': 'Impossible d’aligner « {file} » sur l’ancrage de la fédération — {reason}. Le modèle est affiché dans son propre repère local et peut apparaître au mauvais endroit.',

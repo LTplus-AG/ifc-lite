@@ -232,6 +232,8 @@ describe('authoring operations write the named target (#10793)', () => {
       assert.match(result.text, /still loading/, id);
       assert.equal(useViewerStore.getState().modelPlacement, modelPlacement, id);
     }
+    useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([[SAMPLE_MODEL, { ...modelPlacement.placements.get(SAMPLE_MODEL)!, unread: 'failed' as const }]]) } });
+    assert.match((await invoke('placement.manifest.export')).text, /did not load completely/);
   });
 
   it('#60 undo, redo and reset keep another model\'s preview', async () => {

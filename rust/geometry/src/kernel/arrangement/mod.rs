@@ -39,6 +39,8 @@ mod ray_parity;
 pub(crate) use ray_parity::exact_ray_hits_tri;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod split_crossings_tests;
 
 pub use self::admission::{operands_admitted, MAX_OPERAND_COORD};
 pub use self::boolean::{
@@ -152,9 +154,15 @@ fn split_crossings(t: &Tri, raws: &[RawSeg]) -> Vec<mixed::Supported> {
         .map(|r| (super::interval::ilambda_cached(&r.a), super::interval::ilambda_cached(&r.b)))
         .collect();
     let mut splits: Vec<Vec<ImplicitPoint>> = vec![Vec::new(); n];
+    // Segments whose extents lie apart cannot cross (#14931). `after` keeps the order of the
+    // plain loop, which stays for the few segments an ordinary triangle has.
+    let near = (n > 64).then(|| mixed::Candidates::projected(&iv, axis));
     for k in 0..n {
+        // The caller drops a tripped cut, so the pairs still open cannot matter.
+        if super::budget::tripped() { return Vec::new(); }
         let (ka, kb) = ((&iv[k].0, &raws[k].a), (&iv[k].1, &raws[k].b));
-        for l in (k + 1)..n {
+        let rest = near.as_ref().map_or_else(|| ((k + 1)..n).collect(), |c| c.after(k));
+        for l in rest {
             let (la, lb) = ((&iv[l].0, &raws[l].a), (&iv[l].1, &raws[l].b));
             if segments_cross(ka, kb, la, lb, axis) {
                 let x = ImplicitPoint::Tpi(Tpi {

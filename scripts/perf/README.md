@@ -9041,3 +9041,11 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## Crossings of cut lines on one triangle skip pairs that lie apart (#14931)
+
+`split_crossings` compared every pair of cut lines on a triangle. A cutter with 24,576 arc segments puts 12,289 of them on one host triangle: 75,503,616 pairs, and only then did the budget (#1109) run out, in the step after it. From 65 cut lines on, the loop now takes its pairs from the same box tree as that step (`mixed_broadphase.rs`): 12,288 pairs. The boxes compare the two projected axes only, because a point welded onto the plane may lie a little off it.
+
+A check of the budget inside the loop does not help here: the loop of this cut spends none of it. Pieces of one straight line do spend it, one exact check per pair (31,653 checks before, 1,028 after, for a side in 100 pieces). A cut that was refused for those checks alone can now be accepted.
+
+**Open:** finding the triangle pairs is now the largest part of this refusal. It grows with the number of segments and spends no budget.

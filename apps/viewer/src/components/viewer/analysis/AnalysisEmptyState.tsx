@@ -21,6 +21,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
+import { OpenModelsKept } from '@/lib/load-request';
 import { demoKitReplacesNothing } from '@/lib/tours/demo-kit';
 import { useTranslation } from '@/i18n';
 
@@ -51,6 +52,7 @@ export function AnalysisEmptyState({ icon, title, description, hint, action, loa
     try {
       await loadDemo();
     } catch (err) {
+      if (err instanceof OpenModelsKept) return;
       console.error('[analysis] demo data failed to load', err);
       toast.error(t('analysisPanel.demo.failed'));
     } finally {

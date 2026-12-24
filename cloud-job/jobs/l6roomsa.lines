@@ -8,3 +8,8 @@ pnpm --filter @ifc-lite/cli test
 pnpm --filter @ifc-lite/rules test
 pnpm --filter @ifc-lite/mcp test
 VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='store-adapter-room|opfs-cache|utils/server|spatialHierarchy|lib/rooms' pnpm --filter @ifc-lite/viewer test
+(cd packages/parser && pnpm exec vitest run test/spatial-hierarchy-space-contained.test.ts --reporter=verbose 2>&1 | tee ~/parser-time.txt; grep -E "200,000|Duration" ~/parser-time.txt | sed "s/^/[# /")
+git checkout -q 3e7e98c329 -- packages/export/src/step-relation-splits.ts packages/parser/src/spatial-hierarchy-builder.ts || git fetch -q origin 3e7e98c329e18143987a641abfaaf1a38a4c8332 && git checkout -q 3e7e98c329 -- packages/export/src/step-relation-splits.ts packages/parser/src/spatial-hierarchy-builder.ts
+(cd packages/export && pnpm exec vitest run src/multi-set-relation-global-id.test.ts)
+(cd packages/parser && pnpm exec vitest run test/spatial-hierarchy-space-contained.test.ts)
+git checkout -q HEAD -- packages

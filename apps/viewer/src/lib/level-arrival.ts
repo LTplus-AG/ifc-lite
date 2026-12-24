@@ -6,6 +6,7 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
 import type { FederatedModel } from '@/store/types';
 import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
+import { missingLift } from './held-lift.js';
 import { placedMesh } from './model-placement/placed-geometry.js';
 
 /** Stable geometry identity for replacement detection. A second appended piece
@@ -42,35 +43,48 @@ export function currentLevelYForModels(
   return offsets;
 }
 
+/** What says how high the elements in the scene stand. */
+export interface SceneLevelState {
+  models: ReadonlyMap<string, FederatedModel>;
+  appliedEntityLevelOffsets: AppliedEntityLevelOffsets;
+  levelOffsetsBeforePending: AppliedEntityLevelOffsets | null;
+}
+
 /**
- * Apply current Exploded lifts to only the flat meshes arriving in this batch.
- * `placedMesh` makes a renderer-owned wrapper and leaves the source mesh and its
- * vertex arrays untouched. Translation keys are global IDs, as are mesh IDs.
+ * The lifts the scene holds now. A new lift is recorded as applied at once, but reaches the scene as a
+ * waiting move: an upload before that must arrive at the old height, or the move lifts it twice (#14935).
+ */
+export function sceneLevelY(state: SceneLevelState): Map<number, number> {
+  return currentLevelYForModels(state.models, state.levelOffsetsBeforePending ?? state.appliedEntityLevelOffsets);
+}
+
+/**
+ * Meshes read back from storage, at the current Exploded lift: what each one lacks of it goes into a
+ * renderer-owned wrapper, and the source mesh and its vertex arrays stay untouched. The store's own meshes
+ * are lifted in place instead (`bringToLevel`). Translation keys are global IDs, as are mesh IDs.
  */
 export function placeNewMeshesAtCurrentLevel(
   meshes: MeshData[],
   currentLevelY: ReadonlyMap<number, number>,
 ): MeshData[] {
-  if (currentLevelY.size === 0) return meshes;
   return meshes.map((mesh) => {
-    // The renderer cannot move one entity inside a color-merged mesh. Match its
-    // translation rule: skip pieces whose vertex IDs include another entity.
-    if (mesh.entityIds?.some((id) => id !== mesh.expressId)) return mesh;
-    const dy = currentLevelY.get(mesh.expressId);
-    return dy === undefined || dy === 0 ? mesh : placedMesh(mesh, [0, 0, dy]);
+    const dy = missingLift(mesh, currentLevelY);
+    return dy === 0 ? mesh : placedMesh(mesh, [0, 0, dy]);
   });
 }
 
 /** Apply Exploded lifts to instances in a newly decoded shard. IFNS transforms
  * are row-major IFC Z-up matrices; adding to translation[11] raises renderer Y.
- * IDs must be globalized before this is called.
+ * IDs must be globalized before this is called. Instances of `except` are left where they are.
  */
 export function liftNewInstancedOccurrences(
   shard: DecodedInstancedShard,
   currentLevelY: ReadonlyMap<number, number>,
+  except?: { has(id: number): boolean },
 ): void {
   if (currentLevelY.size === 0) return;
   for (const instance of shard.instances) {
+    if (except?.has(instance.entityId)) continue;
     const dy = currentLevelY.get(instance.entityId);
     if (dy !== undefined && dy !== 0) instance.transform[11] += dy;
   }

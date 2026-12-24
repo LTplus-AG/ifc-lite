@@ -64,6 +64,7 @@
  * rotation returns to zero.
  */
 
+import { copyLiftedPositions } from '../held-lift.js';
 import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/geometry';
 import { applyModelRotation } from './rotation-geometry.js';
 import {
@@ -161,14 +162,14 @@ export class ModelRotationBaker {
       // (equally empty) copy below rather than hand back the placement fields
       // as if they were a vertex baseline.
       if (mesh.positions.length !== pristine.positions.length || pristine.positions.length === 0) break;
-      const out: MeshData = { ...mesh, positions: new Float32Array(pristine.positions),
+      const out: MeshData = { ...mesh, positions: copyLiftedPositions(pristine.positions),
         normals: pristine.normals ? new Float32Array(pristine.normals) : mesh.normals };
       if (pristine.origin) out.origin = [...pristine.origin]; else delete out.origin;
       if (pristine.localToWorld) out.localToWorld = [...pristine.localToWorld]; else delete out.localToWorld;
       if (pristine.geometryAabb) out.geometryAabb = pristine.geometryAabb; else delete out.geometryAabb;
       return out;
     }
-    return { ...mesh, positions: new Float32Array(mesh.positions),
+    return { ...mesh, positions: copyLiftedPositions(mesh.positions),
       normals: mesh.normals ? new Float32Array(mesh.normals) : mesh.normals };
   }
 

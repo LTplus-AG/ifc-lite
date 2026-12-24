@@ -966,7 +966,7 @@ When `visibleOnly` is enabled, the exporter:
 2. Checks each product entity against `hiddenEntityIds` / `isolatedEntityIds`
 3. Walks `#ID` references transitively to include all dependent geometry, properties, and materials
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
-5. Propagates visibility to hosted openings (`IfcRelVoidsElement`) and projections (`IfcRelProjectsElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
+5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
 
 Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 

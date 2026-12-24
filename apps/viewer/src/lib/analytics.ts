@@ -18,7 +18,6 @@ import { scrubUiEvent, type UiEventName, type UiEventProperties } from './analyt
 import { scrubRenderEvent } from './analytics-render-events.js';
 import { scrubExportEvent, type ExportCompletedProperties } from './analytics-export-events.js';
 import { CAPTURE_DEVICE_EVENT, CAPTURE_LOAD_EVENT, scrubCaptureEvent, type CaptureDeviceProperties, type CaptureLoadProperties } from './analytics-capture-events.js';
-import { shouldSuppressWasmSkewNoise } from './wasm-version-skew.js';
 import { shouldSuppressChunkSkewNoise } from './chunk-version-skew.js';
 import { shouldSuppressForeignScriptNoise } from './foreign-script-noise.js';
 
@@ -28,7 +27,6 @@ export const beforeSend = <
   T extends { event?: string; properties?: Record<string, unknown> } | null,
 >(event: T): T | null => {
   if (isAnalyticsOptedOut()) return null;
-  if (shouldSuppressWasmSkewNoise(event)) return null;
   if (shouldSuppressChunkSkewNoise(event)) return null;
   if (shouldSuppressForeignScriptNoise(event)) return null;
   return scrubEvent(scrubRenderEvent(scrubExportEvent(scrubCaptureEvent(scrubUiEvent(event)))));

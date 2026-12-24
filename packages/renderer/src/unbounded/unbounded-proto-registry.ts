@@ -24,8 +24,6 @@ export interface PlannedPrototypeRegistration {
   ib?: GpuPageSlice;
 }
 
-const AMBIGUOUS_REP_MAP = -1;
-
 export function hashPairKey(hashLo: number, hashHi: number): string {
   return `${hashLo >>> 0}:${hashHi >>> 0}`;
 }
@@ -61,8 +59,11 @@ export class UnboundedPrototypeRegistry {
   private readonly pool: UnboundedGpuPagePool;
   readonly map = new Map<number, SharedPrototypeGpu>();
   private readonly hashToKey = new Map<string, number>();
-  private readonly repMapToKey = new Map<number, number>();
+  /** Several shapes for one `repMapId` mean that it does not identify any of them. */
+  private readonly repMapToKeys = new Map<number, Set<number>>();
   private readonly protoToRepMaps = new Map<number, Set<number>>();
+  /** Prototypes without a tile, the one without for longest first. */
+  private readonly unused = new Set<number>();
   private nextProtoKey = 1;
 
   constructor(pool: UnboundedGpuPagePool) {
@@ -71,13 +72,13 @@ export class UnboundedPrototypeRegistry {
 
   get size(): number { return this.map.size; }
   hasHash(hashLo: number, hashHi: number): boolean { return this.hashToKey.has(hashPairKey(hashLo, hashHi)); }
-  hasRepMap(repMapId: number): boolean { return this.repMapToKey.has(repMapId); }
+  hasRepMap(repMapId: number): boolean { return this.repMapToKeys.has(repMapId); }
   getKeyByHash(hashLo: number, hashHi: number): number | undefined { return this.hashToKey.get(hashPairKey(hashLo, hashHi)); }
 
   /** Resolve an unambiguous file-local `repMapId`, or `undefined` if unknown or collided across distinct hashes. */
   getUniqueKeyByRepMap(repMapId: number): number | undefined {
-    const k = this.repMapToKey.get(repMapId);
-    return k !== undefined && k > 0 ? k : undefined;
+    const keys = this.repMapToKeys.get(repMapId);
+    return keys?.size === 1 ? keys.values().next().value : undefined;
   }
 
   /** Interleaved `[hashLo, hashHi, ...]` pairs of currently resident prototypes only. */
@@ -95,6 +96,7 @@ export class UnboundedPrototypeRegistry {
    * Two-phase batch reservation: validates and allocates `protoPool` slices for
    * all new prototypes in `payloads` WITHOUT writing to the GPU or mutating the
    * registry. Returns `null` (releasing any partial reservations) on failure.
+   * Unused prototypes are then retired, so that a later attempt may find room.
    */
   planRegisterBatch(payloads: readonly UnboundedPrototypePayload[]): PlannedPrototypeRegistration[] | null {
     // Reject impossible batches (slice > slabCap or deduplicated batch > pool budget) before touching/evicting cached prototypes.
@@ -146,7 +148,6 @@ export class UnboundedPrototypeRegistry {
   /** Commit a reserved batch after every tile budget & slice check has succeeded. */
   commitPlannedBatch(
     plans: readonly PlannedPrototypeRegistration[],
-    frameCounter: number,
     pinRefs = true,
   ): number[] {
     const committedKeys: number[] = [];
@@ -154,10 +155,9 @@ export class UnboundedPrototypeRegistry {
       const hKey = hashPairKey(plan.payload.hashLo, plan.payload.hashHi);
       const existing = plan.existingKey ?? this.hashToKey.get(hKey);
       if (existing !== undefined) {
-        const p = this.map.get(existing);
-        if (p) p.lastUsedFrame = frameCounter;
         this.recordRepMap(plan.payload.repMapId, existing);
-        if (pinRefs) this.addRef(existing, frameCounter);
+        if (pinRefs) this.addRef(existing);
+        else if (this.unused.delete(existing)) this.unused.add(existing);
         committedKeys.push(existing);
         continue;
       }
@@ -175,20 +175,20 @@ export class UnboundedPrototypeRegistry {
         triangles: Math.floor(plan.payload.indices.length / 3),
         localBounds: computePrototypeLocalBounds(plan.payload),
         refCount: pinRefs ? 1 : 0,
-        lastUsedFrame: frameCounter,
       });
+      if (!pinRefs) this.unused.add(protoKey);
       this.hashToKey.set(hKey, protoKey);
       this.recordRepMap(plan.payload.repMapId, protoKey);
       committedKeys.push(protoKey);
     }
-    for (const key of committedKeys) this.reclaimToHighWater(key);
+    this.reclaimToHighWater(committedKeys.at(-1));
     return committedKeys;
   }
 
-  register(payload: UnboundedPrototypePayload, frameCounter: number): number | null {
+  register(payload: UnboundedPrototypePayload): number | null {
     const plan = this.planRegisterBatch([payload]);
     if (!plan) return null;
-    const [key] = this.commitPlannedBatch(plan, frameCounter, false);
+    const [key] = this.commitPlannedBatch(plan, false);
     return key ?? null;
   }
 
@@ -197,87 +197,87 @@ export class UnboundedPrototypeRegistry {
     this.pool.releaseUnused(slice);
   }
 
-  addRef(protoKey: number, frameCounter: number): void {
+  addRef(protoKey: number): void {
     const p = this.map.get(protoKey);
     if (!p) return;
     p.refCount++;
-    p.lastUsedFrame = frameCounter;
+    this.unused.delete(protoKey);
   }
 
   releaseRef(protoKey: number): void {
     const p = this.map.get(protoKey);
     if (!p) return;
     p.refCount = Math.max(0, p.refCount - 1);
-    if (p.refCount === 0 && this.pool.usedBytes >= Math.floor(this.pool.budgetBytes * 0.8)) {
-      this.reclaimToHighWater(-1);
+    if (p.refCount > 0) return;
+    this.unused.add(protoKey);
+    this.reclaimToHighWater();
+  }
+
+  /** Run `change` while these prototypes count as used, so that it reclaims none of them. */
+  hold<T>(protoKeys: Iterable<number>, change: () => T): T {
+    const held = [...protoKeys].flatMap((key) => this.map.get(key) ?? []);
+    for (const { protoKey } of held) this.addRef(protoKey);
+    try { return change(); } finally {
+      for (const p of held) if (!--p.refCount) this.unused.add(p.protoKey);
     }
   }
 
   /** Reclaim oldest unused (`refCount === 0`) prototypes until `retiringBytes >= neededBytes`. */
   retireUnusedForBytes(neededBytes: number): number {
     let reclaimed = 0;
-    while (this.pool.retiringBytes < neededBytes && this.reclaimOneUnused(-1)) {
+    while (this.pool.retiringBytes < neededBytes && this.reclaimOneUnused()) {
       reclaimed++;
     }
     return reclaimed;
   }
 
-  private reclaimToHighWater(protectKey: number): void {
+  /** Reclaim oldest unused prototypes while live ones take more than `bytes`. Returns whether there were any. */
+  retireUnusedAbove(bytes: number): boolean {
+    let any = false;
+    while (this.pool.usedBytes > bytes && this.reclaimOneUnused()) any = true;
+    return any;
+  }
+
+  private reclaimToHighWater(protectKey?: number): void {
     const high = Math.floor(this.pool.budgetBytes * 0.8);
     const low = Math.floor(this.pool.budgetBytes * 0.75);
     if (this.pool.usedBytes < high) return;
     while (this.pool.usedBytes > low && this.reclaimOneUnused(protectKey)) { /* free headroom */ }
   }
 
-  private reclaimOneUnused(protectKey: number): boolean {
-    let victim: SharedPrototypeGpu | null = null;
-    for (const p of this.map.values()) {
-      if (p.protoKey === protectKey || p.refCount > 0) continue;
-      if (!victim || p.lastUsedFrame < victim.lastUsedFrame) victim = p;
-    }
+  private reclaimOneUnused(protectKey?: number): boolean {
+    const [oldest] = this.unused;
+    const victim = oldest === protectKey ? undefined : this.map.get(oldest!);
     if (!victim) return false;
+    this.unused.delete(victim.protoKey);
     this.map.delete(victim.protoKey);
     this.hashToKey.delete(hashPairKey(victim.hashLo, victim.hashHi));
-    const aliases = this.protoToRepMaps.get(victim.protoKey);
-    this.protoToRepMaps.delete(victim.protoKey);
-    if (aliases) {
-      for (const repMapId of aliases) this.rebuildRepMapSlot(repMapId);
+    for (const repMapId of this.protoToRepMaps.get(victim.protoKey) ?? []) {
+      const keys = this.repMapToKeys.get(repMapId);
+      keys?.delete(victim.protoKey);
+      if (!keys?.size) this.repMapToKeys.delete(repMapId);
     }
+    this.protoToRepMaps.delete(victim.protoKey);
     this.pool.release(victim.vb);
     this.pool.release(victim.ib);
     return true;
   }
 
   private recordRepMap(repMapId: number, protoKey: number): void {
-    let aliases = this.protoToRepMaps.get(protoKey);
-    if (!aliases) {
-      aliases = new Set<number>();
-      this.protoToRepMaps.set(protoKey, aliases);
-    }
-    aliases.add(repMapId);
-    const prev = this.repMapToKey.get(repMapId);
-    if (prev === undefined || prev === protoKey) {
-      this.repMapToKey.set(repMapId, protoKey);
-    } else {
-      this.repMapToKey.set(repMapId, AMBIGUOUS_REP_MAP);
-    }
-  }
-
-  private rebuildRepMapSlot(repMapId: number): void {
-    let match: number | undefined;
-    for (const [protoKey, aliases] of this.protoToRepMaps) {
-      if (!aliases.has(repMapId)) continue;
-      if (match === undefined) match = protoKey;
-      else { this.repMapToKey.set(repMapId, AMBIGUOUS_REP_MAP); return; }
-    }
-    if (match !== undefined) this.repMapToKey.set(repMapId, match);
-    else this.repMapToKey.delete(repMapId);
+    const add = (map: Map<number, Set<number>>, key: number, value: number) => {
+      const values = map.get(key);
+      if (values) values.add(value);
+      else map.set(key, new Set([value]));
+    };
+    add(this.protoToRepMaps, protoKey, repMapId);
+    add(this.repMapToKeys, repMapId, protoKey);
   }
 
   clear(): void {
     this.map.clear();
     this.hashToKey.clear();
-    this.repMapToKey.clear();
+    this.repMapToKeys.clear();
+    this.unused.clear();
     this.protoToRepMaps.clear();
   }
 }

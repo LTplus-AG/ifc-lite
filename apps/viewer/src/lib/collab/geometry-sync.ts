@@ -23,6 +23,7 @@
  * bloat both — see the SAB/IFCX memory). The doc holds only the blob hash.
  */
 
+import { atLoadedHeight } from '../held-lift.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { BlobStore, CollabSession } from '@ifc-lite/collab';
 import { encodeMesh } from './mesh-codec';
@@ -153,7 +154,8 @@ export async function seedGeometryToRoom(
       const job = jobs[nextJob++];
       try {
         const texture = await uploadTexture(job.mesh);
-        const meta = await putBlobWithRetry(blobStore, encodeMesh(job.mesh, texture), retries, retryDelaysMs);
+        // The others in the room choose their own view. Asked now: Exploded can be switched during the uploads.
+        const meta = await putBlobWithRetry(blobStore, encodeMesh(atLoadedHeight(job.mesh), texture), retries, retryDelaysMs);
         refs.push({ path: job.path, hash: meta.hash, textureHash: texture?.hash });
         uploaded++;
         if (opts.onProgress && uploaded % 50 === 0) opts.onProgress(uploaded, jobs.length);

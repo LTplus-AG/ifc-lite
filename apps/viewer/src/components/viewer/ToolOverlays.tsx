@@ -32,10 +32,16 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { HudHint, HudItem } from '../viewport-ui/hud';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { TOOL_HUD, isToolId } from '@/lib/viewport-ui/tool-hud-registry';
-import { WorkplaneScene } from './model/WorkplaneScene';
-import { ModelOnboardingHint } from './model/ModelOnboardingHint';
 import { SnapCornerMarkers } from './tools/SnapCornerMarkers';
+
+const WorkplaneScene = lazyChunk(() =>
+  import('./model/WorkplaneScene').then((m) => ({ default: m.WorkplaneScene })),
+);
+const ModelOnboardingHint = lazyChunk(() =>
+  import('./model/ModelOnboardingHint').then((m) => ({ default: m.ModelOnboardingHint })),
+);
 
 const { Component: RepositionRuntimeHost, ready: loadRepositionTool } = lazyToolComponent(
   () => import('./reposition/RepositionRuntimeHost').then(m => m.RepositionRuntimeHost),
@@ -68,8 +74,12 @@ export function ToolOverlays(): ReactNode {
   return (
     <>
       {/* The Model workspace's own layer, under whatever tool runs in it (#6232). */}
-      {modelWorkspace && <WorkplaneScene />}
-      {modelWorkspace && <ModelOnboardingHint />}
+      {modelWorkspace && (
+        <Suspense fallback={null}>
+          <WorkplaneScene />
+          <ModelOnboardingHint />
+        </Suspense>
+      )}
       {entry?.Bar && (
         <HudItem region="top-center" order={0}>
           <Suspense fallback={null}><entry.Bar /></Suspense>

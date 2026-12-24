@@ -223,7 +223,22 @@ test('the boot group claims startup modules and leaves the groups it defers to, 
     'vite/preload-helper.js',
     // Reached only through a side-effect-free barrel.
     'packages/ids/src/validation/validator.ts', 'packages/ids/dist/validation/validator.js',
+    'packages/data/src/ifc-schema/generated/attributes.ts', 'packages/data/src/ifc-schema/generated/entities-ifc4x3.ts',
+    'packages/parser/src/generated/schema-registry.ts', 'packages/parser/src/ifc-parser.ts',
+    'packages/flow/dist/scheduler.js', 'packages/clash/dist/run-document.js',
+    'packages/rules/dist/filter/filter-evaluate-entity.js', 'packages/rules/dist/filter/filter-group-rule.js',
+    'packages/lists/src/engine.ts', 'packages/lens/src/engine.ts',
   ]) assert.equal(claims(id), false, id);
+  // Eager leaf helpers in those same packages stay in boot.
+  for (const id of [
+    'packages/data/src/ifc-schema/generated/entity-names.ts',
+    'packages/parser/src/schedule-task-products.ts',
+    'packages/flow/dist/document.js',
+    'packages/clash/dist/disciplines.js',
+    'packages/rules/dist/filter/empty-filter-group.js',
+    'packages/lists/src/legacy-condition-migration.ts',
+    'packages/lens/src/presets.ts',
+  ]) assert.ok(claims(id), id);
 
   const imports: Record<string, string[]> = {
     '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],

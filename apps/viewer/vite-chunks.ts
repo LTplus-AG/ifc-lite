@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { lazyBarrelChunkGroups } from './vite-chunks-lazy';
+export * from './vite-chunks-lazy';
+
 /** Group large third-party payloads without claiming their shared dependencies. */
 export function vendorChunk(id: string): string | undefined {
   // React and its DOM runtime in their own cacheable vendor chunk, outside the
@@ -273,14 +276,14 @@ const notBootCode = new RegExp([
 const bootDefersTo = new Set([
   ifcxParserChunkGroup, cacheIoChunkGroup, codemirrorStateChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup,
   semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup,
-  drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup, preloadHelperChunkGroup,
+  drawingLeavesChunkGroup, appearanceWorkflowsChunkGroup, preloadHelperChunkGroup, ...lazyBarrelChunkGroups,
 ]);
 
 /** Every group below the boot group, in declaration order (Rolldown's tie-break for equal priority). */
 const chunkGroups = [
   ifcxParserChunkGroup, cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
   quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup, mergedExportChunkGroup, stepExportChunkGroup,
-  preloadHelperChunkGroup, processedModelRefChunkGroup,
+  preloadHelperChunkGroup, processedModelRefChunkGroup, ...lazyBarrelChunkGroups,
   drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup, drawingLeavesChunkGroup,
   appearanceWorkflowsChunkGroup,
 ];

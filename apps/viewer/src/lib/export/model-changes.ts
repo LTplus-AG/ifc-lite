@@ -27,7 +27,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
-import { editsGeoreferencing } from '@/lib/geo/georef-changes';
+import { checkEditsGeoreferencing } from '@/store/slices/mutationRuntimeBridge.entry';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
@@ -181,7 +181,7 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
     // Distinct modified entities from the overlay, plus +1 when the model has
     // georeferencing edits, also beside an inspection-only view.
     let changeCount = view?.getModifiedEntityCount() ?? 0;
-    if (editsGeoreferencing(m.schemaVersion, m.ifcDataStore, state.georefMutations.get(id), view)) changeCount += 1;
+    if (checkEditsGeoreferencing(m.schemaVersion, m.ifcDataStore, state.georefMutations.get(id), view)) changeCount += 1;
 
     const isScheduleTarget = id === scheduleTargetModelId;
     if (isScheduleTarget) changeCount += scheduleCount;

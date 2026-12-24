@@ -6,8 +6,9 @@
  * Supports both IFC4 (STEP) and IFC5 (IFCX/JSON) formats
  */
 
-export { parseModel, IfcInputError, validateStepInput, assertParsedEntities } from './parse-model.js';
-export type { ParseModelOptions, ParsedModel, IfcInputErrorCode } from './parse-model.js';
+export { parseModel, validateStepInput, assertParsedEntities } from './parse-model.js';
+export type { ParseModelOptions, ParsedModel } from './parse-model.js';
+export { IfcInputError, type IfcInputErrorCode } from './ifc-input-error.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';
 // `unwrapIfcZip` unwraps an ArrayBuffer (no-op for non-zip); `unwrapIfcZipView`
@@ -78,7 +79,7 @@ export {
   type ResolvedUnit,
   type MeasureUnit,
 } from './project-units.js';
-export { quantitySiScale } from './quantity-collect.js';
+export { quantitySiScale } from './quantity-scale.js';
 export { scaleMeasureValue, scaledPropertyValue, roundToScale } from './measure-unit-scale.js';
 export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropertiesOnDemand, extractPredefinedPropertySetNames, extractQuantitiesOnDemand, extractEntityAttributesOnDemand, extractAllEntityAttributes, getRawNamedAttributes, extractRootAttributesFromEntity, extractClassificationsOnDemand, extractClassificationSystemsOnDemand, extractMaterialsOnDemand, extractAllMaterialsOnDemand, extractMaterialPropertiesOnDemand, extractMaterialPropertiesForMaterialId, resolveMaterialDefId, resolveAllMaterialDefIds, collectMaterialLeaves, buildMaterialUsageIndex, getMaterialDisplay, extractTypePropertiesOnDemand, extractTypeEntityOwnProperties, extractTypeQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractPsetMemberRows, mergeInheritedPropertySets, mergeInheritedQuantitySets, extractDocumentsOnDemand, extractRelationshipsOnDemand, extractExactRelatedIds, extractGroupMembersOnDemand, extractGroupAssignmentFactorOnDemand, extractGeoreferencingOnDemand, type ClassificationInfo, type ClassificationSystemNames, type MaterialInfo, type MaterialLayerInfo, type MaterialProfileInfo, type MaterialConstituentInfo, type MaterialPsetGroup, type MaterialLeaf, type MaterialUsage, type TypePropertyInfo, type TypeQuantityInfo, type DocumentInfo, type EntityRelationships, type GroupMember } from './columnar-parser.js';
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
@@ -138,7 +139,7 @@ export { buildClassificationUsageTree, type ClassificationEdition, type Classifi
 // 4D scheduling extractor: tasks, sequences, schedules, calendars and recurrence data.
 export {
   extractScheduleOnDemand,
-  parseIso8601Duration, taskProductExpressIds, taskProductGlobalIds,
+  parseIso8601Duration,
   type ScheduleExtraction,
   type ScheduleTaskInfo,
   type ScheduleTaskTimeInfo,
@@ -148,6 +149,7 @@ export {
   type SequenceTypeEnum,
   type TaskDurationType,
 } from './schedule-extractor.js';
+export { taskProductExpressIds, taskProductGlobalIds } from './schedule-task-products.js';
 
 // Structural analysis extractor: IfcStructuralAnalysisModel, the member,
 // connection and activity branches, load and result groups,

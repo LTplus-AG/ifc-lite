@@ -1,0 +1,116 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Cold-boot bridge for mutation-overlay-dependent helpers that are only needed
+ * once `ensureMutationAuthoringRuntime()` hydrates `mutationSlice.js`.
+ *
+ * Pure read-only cold-boot classification (`structural-view.ts` and
+ * `physical-objects.ts`) does NOT live here — it uses synchronous
+ * `ifc-class-roles.ts` so cold-boot selectors are exact on the first call.
+ */
+
+import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
+import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
+import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import type { Move } from '@/lib/model-placement/displayed-move';
+import type { ViewerState } from '@/store';
+
+type ImplMod = typeof import('./mutationRuntimeBridge.impl.js');
+
+let bridge: ImplMod | null = null;
+let loading: Promise<void> | null = null;
+
+const EMPTY_OVERLAY: EffectiveRelationshipOverlay = { relationships: [], supersededSourceIds: new Set() };
+
+export function isMutationRuntimeBridgeLoaded(): boolean {
+  return bridge !== null;
+}
+
+export function hydrateMutationRuntimeBridge(): Promise<void> {
+  if (bridge) return Promise.resolve();
+  loading ??= import('./mutationRuntimeBridge.impl.js').then(
+    (mod) => {
+      bridge = mod;
+    },
+    (error: unknown) => {
+      loading = null;
+      throw error;
+    },
+  );
+  return loading;
+}
+
+function kickOffHydration(caller: string): void {
+  void hydrateMutationRuntimeBridge().catch((error: unknown) => {
+    console.warn(`[mutationRuntimeBridge] Failed to hydrate for ${caller}:`, error);
+  });
+}
+
+export function readEffectiveMetadataRecord(
+  dataStore: IfcDataStore,
+  expressId: number,
+  mutationView?: MutablePropertyView | null,
+): ReturnType<ImplMod['effectiveMetadataRecord']> {
+  if (!bridge) {
+    kickOffHydration('readEffectiveMetadataRecord');
+    return null;
+  }
+  return bridge.effectiveMetadataRecord(dataStore, expressId, mutationView ?? undefined);
+}
+
+export function readEffectiveMutationRelationships(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+): EffectiveRelationshipOverlay {
+  if (!bridge) {
+    if (view.hasPendingChanges()) kickOffHydration('readEffectiveMutationRelationships');
+    return EMPTY_OVERLAY;
+  }
+  return bridge.effectiveMutationRelationships(store, view);
+}
+
+export function checkEditsGeoreferencing(
+  schemaVersion: string,
+  dataStore: IfcDataStore | null | undefined,
+  edits: GeorefMutationDataLike | undefined,
+  view: { isDeleted(id: number): boolean } | null | undefined,
+): boolean {
+  if (bridge) return bridge.editsGeoreferencing(schemaVersion, dataStore, edits, view);
+  if (edits) kickOffHydration('checkEditsGeoreferencing');
+  if (schemaVersion === 'IFC5' && dataStore?.sourceGeoreferencing !== undefined) {
+    const stated = dataStore.sourceGeoreferencing;
+    if (stated && !(stated.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326')) {
+      if ((Boolean(stated.mapConversion) && !dataStore.georeferencing?.mapConversion)
+        || (Boolean(stated.projectedCRS) && !dataStore.georeferencing?.projectedCRS)) {
+        return true;
+      }
+    }
+  }
+  return Boolean(edits);
+}
+
+export function runAuthoredResourceCleanupPlan(
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  candidates: ReadonlySet<number>,
+  protectedValues: Iterable<IfcAttributeValue>,
+): ReturnType<ImplMod['planAuthoredResourceCleanup']> {
+  if (!bridge) {
+    kickOffHydration('runAuthoredResourceCleanupPlan');
+    return { entityIds: new Set(), retainedImageUris: new Set() };
+  }
+  return bridge.planAuthoredResourceCleanup(dataStore, view, candidates, protectedValues);
+}
+
+export function resolveMoveInModelAxes(
+  state: Partial<Pick<ViewerState, 'models' | 'mutationViews'>>,
+  modelId: string,
+  expressId: number,
+  move: Move,
+): [number, number, number] {
+  if (bridge) return bridge.moveInModelAxes(state, modelId, expressId, move);
+  if (state.mutationViews?.get(modelId)) kickOffHydration('resolveMoveInModelAxes');
+  return [move[0], move[2], -move[1]];
+}

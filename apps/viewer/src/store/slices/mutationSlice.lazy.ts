@@ -18,6 +18,7 @@ import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_I
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
+import { hydrateMutationRuntimeBridge } from '@/store/slices/mutationRuntimeBridge.entry';
 
 type MutationModule = typeof import('./mutationSlice.js');
 type MutationViewModule = typeof import('@/sdk/adapters/mutation-view');
@@ -85,6 +86,7 @@ export function ensureMutationAuthoringRuntime(): Promise<void> {
     import('./mutationSlice.js'),
     import('@/sdk/adapters/mutation-view'),
     import('@/lib/commands/modeling/transaction'),
+    hydrateMutationRuntimeBridge(),
   ]).then(
     ([mod, viewMod]) => { loadedModule = mod; loadedViewModule = viewMod; hydratePendingBindings(mod); },
     (error: unknown) => { loadingPromise = null; throw error; },

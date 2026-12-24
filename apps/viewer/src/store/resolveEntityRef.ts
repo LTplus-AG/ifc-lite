@@ -12,7 +12,7 @@
  */
 
 import type { EntityRef } from './types.js';
-import { effectiveMetadataRecord } from '@ifc-lite/parser';
+import { readEffectiveMetadataRecord } from '@/store/slices/mutationRuntimeBridge.entry';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';
@@ -94,12 +94,12 @@ export function resolveEntityRefGlobalIdFromState(
   // current Root role and tombstones. Non-Root attribute 0 is never GlobalId.
   if (!dataStore) return null;
   // Immutable parsed columns already enforce the schema's Root-only identity
-  // contract. Source-only/cached identity reads need no graph hydration.
-  if (!mutationView) {
+  // contract. Source-only/cached or unedited inspection views need no graph hydration.
+  if (!mutationView || !mutationView.hasPendingChanges()) {
     const identity = dataStore.entities.getGlobalId(entityRef.expressId);
     return typeof identity === 'string' && identity.length > 0 ? identity : null;
   }
-  const record = effectiveMetadataRecord(dataStore, entityRef.expressId, mutationView);
+  const record = readEffectiveMetadataRecord(dataStore, entityRef.expressId, mutationView);
   if (!record || record.names[0] !== 'GlobalId') return null;
   const nativeIdentity = mutationView?.getNewEntity(entityRef.expressId)
     || mutationView?.getPositionalMutationsForEntity(entityRef.expressId)?.has(0)

@@ -9,6 +9,7 @@ import { RoomLayoutCache, roomWallsSignature } from '../../../../../packages/cre
 import { DEFAULT_ROOM_CREATION } from './room-creation-options';
 import type { ViewerState } from '@/store';
 import type { Pt } from '@/lib/rooms/plate-geometry';
+import { registerRoomLayoutClearers } from './room-layout-registry.js';
 export { readFaces, applyLayoutOp, type LayoutFace, type LayoutOp } from '../../../../../packages/create/src/in-store/room-layout-core.js';
 
 export const DEFAULT_WELD = .05;
@@ -38,3 +39,4 @@ export function fileLayout(s: ViewerState, modelId: string, storeyId: number, we
 }
 export const clearModelLayouts = (modelId: string) => cache.clearModel(modelId);
 export const clearRoomLayouts = () => cache.clear();
+registerRoomLayoutClearers(clearModelLayouts, clearRoomLayouts);

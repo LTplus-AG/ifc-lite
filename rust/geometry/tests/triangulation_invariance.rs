@@ -2166,62 +2166,6 @@ const ISSUE_068_MIN_HOSTS: usize = 341;
 /// panic that hides what that sibling actually measured.
 static CENSUS_SWEEP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// #5012: carrying #3914's plane tags through an intermediate batch
-/// difference made consolidation merge buckets that a later opening cut still
-/// needed separately. That changed this wall from 346 watertight triangles to
-/// 252 triangles with 40 unmatched edges.
-#[test]
-#[ignore = "focused ISSUE_068 fixture regression (#5012); fetch with `pnpm fixtures`"]
-fn issue_5012_intermediate_difference_keeps_host_53374_watertight() {
-    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(content) = ifc_lite_testkit::fixture_text(ISSUE_068_MODEL) else {
-        eprintln!(
-            "skipping #5012 regression: {ISSUE_068_MODEL} is absent; fetch it with `pnpm fixtures`"
-        );
-        return;
-    };
-    let frame = ModelFrame::new(&content);
-    let voids = void_index(&content);
-    let mesh = process(&frame, 53_374, &voids).expect("ISSUE_068 host #53374 must process");
-    let stats = edge_stats(&mesh);
-
-    assert_eq!(mesh.triangle_count(), 346, "#5012 must not discard wall geometry");
-    assert_eq!(stats.open, 0, "#5012 wall must have no unmatched boundary edges");
-    assert_eq!(stats.strict, 0, "#5012 wall must satisfy the strict manifold rule");
-}
-
-/// #7949: a noise-level "healthy fold" in a wall with many openings made the
-/// consolidation keep the fold's source cells and stop restoring the closed
-/// kernel output, so the wall came out as hairline cracks (open edges 0 -> 274,
-/// triangles 1170 -> 593). The fold may leave its own boundary open; it may not
-/// tear the rest of the host.
-#[test]
-#[ignore = "focused ISSUE_068 fixture regression (#7949); fetch with `pnpm fixtures`"]
-fn issue_7949_fold_retention_keeps_openings_walls_54549_and_43810_watertight() {
-    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(content) = ifc_lite_testkit::fixture_text(ISSUE_068_MODEL) else {
-        eprintln!(
-            "skipping #7949 regression: {ISSUE_068_MODEL} is absent; fetch it with `pnpm fixtures`"
-        );
-        return;
-    };
-    let frame = ModelFrame::new(&content);
-    let voids = void_index(&content);
-    // (host, strict ceiling): #43810 already read 16 strict pairs before the
-    // regression (the golden's #3435 population), #54549 was clean.
-    for (host, strict_ceiling) in [(54_549, 0), (43_810, 16)] {
-        let mesh = process(&frame, host, &voids).expect("ISSUE_068 host must process");
-        let stats = edge_stats(&mesh);
-        assert!(mesh.triangle_count() > 1000, "#7949 host #{host} must not lose its wall geometry");
-        assert_eq!(stats.open, 0, "#7949 host #{host} must have no unmatched boundary edges");
-        assert!(
-            stats.strict <= strict_ceiling,
-            "#7949 host #{host} reads {} strict pairs, above its pre-regression {strict_ceiling}",
-            stats.strict
-        );
-    }
-}
-
 /// Sweep one heavy fixture, report what it measured, and gate it against
 /// [`HEAVY_GOLDEN_PATH`].
 ///
@@ -2523,6 +2467,49 @@ fn the_heavy_golden_pins_the_known_3435_tear_population() {
             r.id,
             r.strict,
             r.open
+        );
+    }
+}
+
+/// The three ISSUE_068 walls that two earlier faults tore, by name.
+///
+/// - #5012: plane tags carried through an intermediate batch difference merged
+///   buckets a later opening cut still needed, and #53374 lost wall geometry
+///   (40 unmatched edges).
+/// - #7949: a noise-level "healthy fold" stopped consolidation restoring the
+///   closed kernel output, and #54549 and #43810 came out as hairline cracks.
+///
+/// The weekly heavy lane measures these walls and gates each one's open edges,
+/// strict pairs and volume against its golden row. This pins what a re-bless may
+/// write into those rows, so a returning tear cannot be blessed in. Lost
+/// geometry is read off the volume: the triangle counts two fixture tests used
+/// to expect here fell to a third when a better cut landed (#10435), with the
+/// walls still closed (#14758).
+#[test]
+fn the_heavy_golden_keeps_the_walls_of_5012_and_7949_whole() {
+    let rows = census_golden::parse(include_str!("manifests/watertightness_census_heavy.tsv"))
+        .expect("the checked-in heavy golden must parse");
+    // (host, strict ceiling, volume in cm3): #43810 already read 16 strict
+    // pairs before #7949 (the #3435 population), the other two were clean.
+    for (id, strict_ceiling, volume) in
+        [(53_374, 0, 22_344_874_i64), (54_549, 0, 92_452_948), (43_810, 16, 105_382_221)]
+    {
+        let row = rows
+            .iter()
+            .find(|r| r.model == ISSUE_068_MODEL && r.id == id)
+            .unwrap_or_else(|| panic!("the heavy golden lost host #{id}"));
+        assert_eq!(row.open, 0, "host #{id} must have no unmatched boundary edges");
+        assert!(
+            row.strict <= strict_ceiling,
+            "host #{id} reads {} strict pairs, above its ceiling {strict_ceiling}",
+            row.strict
+        );
+        // Every re-bless since both fixes moved these volumes by 0.002 % or less.
+        let recorded = row.vol.unwrap_or_else(|| panic!("host #{id} must have a volume"));
+        assert!(
+            (recorded - volume).abs() * 1000 <= volume,
+            "host #{id} has volume {recorded} cm3, more than 0.1 % from {volume}: wall geometry \
+             was lost or added"
         );
     }
 }

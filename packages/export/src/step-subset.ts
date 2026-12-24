@@ -20,9 +20,11 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { detectSchemaVersion, expandTypes, parseSourceHeader } from '@ifc-lite/parser';
 import { getIfcRootTypes } from './subset-roots.js';
 import { planSpatialRelations, refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError, type StepRecord, type Subset } from './step-subset-relations.js';
+import { HOSTING_RELATION_TYPES } from './host-feature-relations.js';
 import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
+import { findDataSection, firstStringSlot } from './step-subset-text.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
@@ -37,37 +39,7 @@ export interface ParsedStep {
   guidToId: Map<string, number>;
 }
 
-/** The first attribute's text when it is a string literal, read without splitting the whole body. */
-function firstStringSlot(body: string): string | null {
-  const start = skipStepTrivia(body, 0);
-  if (start < 0 || body[start] !== "'") return null;
-  const end = stepStringLiteralEnd(body, start);
-  if (end < 0) return null;
-  const after = skipStepTrivia(body, end);
-  return after === body.length || body[after] === ',' ? body.slice(start + 1, end - 1) : null;
-}
-
-/** Index after the DATA section opener, ignoring header strings and comments, or -1. */
-function findDataSection(text: string): number {
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "'") {
-      const end = stepStringLiteralEnd(text, i);
-      if (end < 0) return -1;
-      i = end - 1;
-    } else if (ch === '/' && text[i + 1] === '*') {
-      i = skipStepComment(text, i) - 1;
-    } else if (text.startsWith('DATA', i) && !/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) {
-      const end = skipStepTrivia(text, i + 4);
-      if (text[end] === ';') return end + 1;
-    }
-  }
-  return -1;
-}
-
-/** Voids, fills and projections: the relation pulls a feature in once its anchor (attribute 5) is kept. */
 const ASSEMBLY_RELATIONS = new Set(['IFCRELAGGREGATES', 'IFCRELNESTS']);
-const HOST_FEATURE_RELATIONS = new Set(['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT', 'IFCRELPROJECTSELEMENT']);
 
 /**
  * String-aware STEP DATA tokenizer. Splits the data section into instances at
@@ -230,22 +202,26 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   const keep = new Set<number>();
   forwardClosure(seedProducts, parsed, keep);
 
-  // Openings, fillers and physical assembly parts point back to the selected
-  // host through inverse relationships. Traverse them before adding spatial
-  // context, so selecting an assembly never pulls in the contents of a storey.
+  // Openings, fillers, projections, surface features and physical assembly
+  // parts point back to the selected host through inverse relationships.
+  // Traverse them before adding spatial context, so selecting an assembly
+  // never pulls in the contents of a storey.
   const inverse = new Map<number, number[]>();
   const narrowedAssemblies = new Set<number>();
   for (const inst of parsed.instances.values()) {
     const assembly = ASSEMBLY_RELATIONS.has(inst.type);
-    if (!assembly && !HOST_FEATURE_RELATIONS.has(inst.type)) continue;
+    if (!assembly && !HOSTING_RELATION_TYPES.has(inst.type)) continue;
     const args = splitTopLevelArgs(inst.body);
     if (!args || args.length !== STRUCTURE_RELATION_ATTRS) continue;
     const anchor = slotRef(args[4]);
     if (anchor === null) continue;
+    const members = refsOutsideStrings(args[5]);
+    // Nothing it names is in the file, so there is no relation to keep (#14567).
+    if (!members.some((member) => parsed.instances.has(member))) continue;
     if (assembly) {
       if (parsed.instances.get(anchor)?.type !== 'IFCELEMENTASSEMBLY') continue;
       // A selected part narrows all decomposition records on this assembly.
-      if (refsOutsideStrings(args[5]).some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
+      if (members.some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
     }
     const relations = inverse.get(anchor);
     if (relations) relations.push(inst.id);

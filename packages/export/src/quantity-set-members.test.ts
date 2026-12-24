@@ -27,6 +27,8 @@ const records = (schema: Schema) => {
 #14=IFCQUANTITYLENGTH('L',$,$,5.${formula('$')});
 #18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);
 `,
+    // In no set of the file.
+    loose: [`#23=IFCQUANTITYLENGTH('New','new',$,4.${formula('$')});`, `#24=IFCQUANTITYLENGTH('L','new l',$,8.${formula('$')});`],
     second: (name: string) => `#16=IFCQUANTITYLENGTH('L','second l',$,1.${formula("'x'")});
 #17=IFCELEMENTQUANTITY('${guid(17)}',$,'${name}','second','other',(#16));
 #22=IFCRELDEFINESBYPROPERTIES('${guid(22)}',$,$,$,(#1),#17);
@@ -34,8 +36,8 @@ const records = (schema: Schema) => {
   };
 };
 
-const model = (schema: Schema, options: { second?: string; walls?: string } = {}): string => {
-  const { area, group, set, rest, second } = records(schema);
+const model = (schema: Schema, options: { second?: string; walls?: string; loose?: boolean } = {}): string => {
+  const { area, group, set, rest, second, loose } = records(schema);
   const tag = schema === 'IFC2X3' ? '' : ',$';
   return `ISO-10303-21;
 HEADER;
@@ -51,7 +53,7 @@ ${area}
 ${group}
 ${set}
 ${rest}#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${options.walls ?? '#1'}),#15);
-${options.second ? second(options.second) : ''}ENDSEC;
+${options.second ? second(options.second) : ''}${options.loose ? loose.map(line => `${line}\n`).join('') : ''}ENDSEC;
 END-ISO-10303-21;
 `;
 };
@@ -82,7 +84,7 @@ const body = (line: string) => line.slice(line.indexOf('=') + 1);
 const readers: [string, boolean][] = [['the session', true], ['the file alone', false]];
 
 describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity set in %s', schema => {
-  const { area, group, set: sourceSet, second } = records(schema);
+  const { area, group, set: sourceSet, second, loose } = records(schema);
   const length = `IFCQUANTITYLENGTH('L',$,$,7.${schema === 'IFC2X3' ? '' : ',$'});`;
   const edit = (s: Session, set: string) => s.view.setQuantity(1, set, 'L', 7, QuantityType.Length);
 
@@ -178,5 +180,65 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
         expect(other.members[0]).toMatch(/=IFCQUANTITYLENGTH\('L',[^,]*,\$,7\./);
       }
     });
+  });
+
+  it.each(readers)('a set renamed away before its old name is deleted stays (view of %s)', async (_view, live) => {
+    const s = await open(model(schema, { second: 'Q' }), live);
+    s.view.setAttribute(15, 'Name', 'R');
+    s.view.deleteQuantitySet(1, 'Q');
+    const text = save(s, schema);
+    expect(setsOf(text)).toEqual([expect.objectContaining({ globalId: guid(15), says: "'R','first','method'" })]);
+    expect(setsOf(text)[0].members.slice(1)).toEqual([area, group]);
+    expect(text).toMatch(/^#14=IFCQUANTITYLENGTH\('L',\$,\$,5\./m);
+  });
+
+  // The file has a set `R` already, and a view of the file alone deletes there.
+  it.each(readers)('a quantity deleted under a name two sets have leaves one of them only (view of %s)', async (_view, live) => {
+    const s = await open(model(schema, { second: 'R' }), live);
+    s.view.setAttribute(15, 'Name', 'R');
+    s.view.deleteQuantity(1, 'R', 'L');
+    const left = setsOf(save(s, schema)).sort((a, b) => a.globalId.localeCompare(b.globalId));
+    expect(left.flatMap(set => set.members).filter(line => line.includes("('L',"))).toHaveLength(1);
+    expect(left[0]).toMatchObject({ globalId: guid(15), says: "'R','first','method'" });
+    expect(left[0].members.slice(-2)).toEqual([area, group]);
+  });
+
+  it('a set deleted under a name only another set has in the view stays', async () => {
+    const s = await open(model(schema, { second: 'R' }), false);
+    s.view.setAttribute(15, 'Name', 'R');
+    s.view.deleteQuantitySet(1, 'R');
+    expect(s.view.getQuantitiesForEntity(1).map(set => set.globalId)).toEqual([guid(15)]);
+    const left = setsOf(save(s, schema));
+    expect(left.map(set => [set.globalId, set.members.length])).toEqual([[guid(15), 3]]);
+  });
+
+  describe.each(readers)('members the session put into the set or took out (view of %s)', (_view, live) => {
+    const start = async (members: string[]) => {
+      const s = await open(model(schema, { loose: true }), live);
+      s.view.setPositionalAttribute(15, 5, members);
+      return s;
+    };
+
+    it('stay in and out after an edit of another one', async () => {
+      const s = await start(['#14', '#19', '#23']);
+      s.view.setQuantity(1, 'Q', 'L', 7, QuantityType.Length);
+      const [set] = setsOf(save(s, schema));
+      expect([body(set.members[0]), ...set.members.slice(1)]).toEqual([length, group, loose[0]]);
+    });
+
+    it('keep their own value where the one taken out had the same name', async () => {
+      const s = await start(['#13', '#19', '#24']);
+      s.view.setQuantity(1, 'Q', 'Untouched', 9, QuantityType.Area);
+      const [set] = setsOf(save(s, schema));
+      expect(set.members[0]).toMatch(/=IFCQUANTITYAREA\('Untouched',[^,]*,#18,9\./);
+      expect(set.members.slice(1)).toEqual([group, loose[1]]);
+    });
+  });
+
+  it.each(readers)('a unit named for one of two sets of one name leaves the other as it is (view of %s)', async (_view, live) => {
+    const s = await open(model(schema, { second: 'Q' }), live);
+    s.view.setQuantity(1, 'Q', 'L', 7, QuantityType.Length, 'cm');
+    const text = save(s, schema);
+    for (const line of second('Q').trim().split('\n')) expect(text).toContain(line);
   });
 });

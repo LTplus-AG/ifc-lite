@@ -78,6 +78,13 @@ impl Overlay {
         self.touch(e, set, true);
     }
 
+    /// Whether the log has given the set `id` a name so far.
+    fn renames(&self, id: u32) -> bool {
+        let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
+        self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
+            || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))
+    }
+
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
     pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) {
         if let Some(removed) = self.remove_new_qset(e, set) {
@@ -90,6 +97,9 @@ impl Overlay {
                 continue;
             }
             self.deleted_qsets.insert((e, set.to_string()));
+            if let Some(id) = qset.source.filter(|id| !self.renames(*id)) {
+                self.deleted_before_rename.insert((e, id));
+            }
             for q in qset.quantities {
                 self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
             }

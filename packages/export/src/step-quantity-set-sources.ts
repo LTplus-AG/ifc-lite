@@ -39,6 +39,7 @@ interface SourceSet { readonly setId: number; readonly relIds: number[]; readonl
 /** The quantity sets the element reaches, one entry per record. */
 function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly { relId: number; psetId: number }[], sets: readonly QuantitySet[]): SourceSet[] {
   const found = new Map<number, SourceSet>();
+  const names = new Set(rels.map(({ psetId }) => getElementQuantityName(ctx, psetId)));
   for (const { relId, psetId } of rels) {
     const known = found.get(psetId);
     if (known) { known.relIds.push(relId); continue; }
@@ -47,7 +48,7 @@ function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly 
     // A view of the file alone still gives a GlobalId the session has changed.
     const globalIds = new Set([entityLineText(ctx, psetId), readable(() => currentSetLine(ctx, psetId))]
       .map(line => line === null ? null : readLeadingGuid(line)).filter((guid): guid is string => guid !== null));
-    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets) });
+    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
   }
   return [...found.values()];
 }
@@ -90,7 +91,8 @@ function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet,
   }
   const members: QuantitySetMember[] = [];
   let changed = false;
-  for (const id of getPropertyIdsInSet(ctx, setId)) {
+  const ids = getPropertyIdsInSet(ctx, setId), inFileSet = new Set(membersInFile(ctx, setId));
+  for (const id of ids) {
     const record = quantityRecord(id, () => currentSetLine(ctx, id));
     const name = nameOf(record);
     if (!record || !name) {
@@ -99,12 +101,14 @@ function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet,
     }
     // A view of the file alone also has the old name and value of a member whose record the session edited.
     const inFile = quantityRecord(id, () => entityLineText(ctx, id));
-    const row = rows.get(name)?.shift() ?? rows.get(nameOf(inFile))?.shift();
+    // It has no row for a member the session put into the set; one of that name is about a member taken out.
+    const added = !inFileSet.has(id) && !editOf(name);
+    const row = added && rows.get(name)?.[0]?.value !== valueOf(record) ? undefined : rows.get(name)?.shift() ?? rows.get(nameOf(inFile))?.shift();
     // The session deleted the record itself, which such a view does not know.
     if (pass.effective.isDeleted(id)) { changed = true; continue; }
     if (!row) {
       // A value the reader cannot use never gets a row, and is still the file's. Any other one is gone from the set.
-      if (editOf(name)?.operation === 'DELETE' || valueOf(record) !== undefined) changed = true;
+      if (editOf(name)?.operation === 'DELETE' || (!added && valueOf(record) !== undefined)) changed = true;
       else members.push({ id });
     } else if (editOf(row.name) ? saysTheSame(record, row) : row.value === valueOf(record) || row.value === valueOf(inFile)) {
       members.push({ id, row });
@@ -113,11 +117,23 @@ function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet,
       changed = true;
     }
   }
+  // It also still has the rows of members the session took out of the set.
+  for (const id of inFileSet) {
+    const name = ids.includes(id) ? '' : nameOf(quantityRecord(id, () => entityLineText(ctx, id)));
+    if (name && !editOf(name)) rows.get(name)?.shift();
+  }
   for (const row of [...rows.values()].flat()) {
     members.push({ row });
     changed = true;
   }
   return { members, changed };
+}
+
+/** The members of the set as the file lists them. */
+function membersInFile(ctx: PropertySetContext, setId: number): number[] {
+  const line = entityLineText(ctx, setId);
+  const members = line === null ? null : decodeNativeSetLine(line, setId).attributes[5];
+  return Array.isArray(members) ? members.filter((member): member is number => typeof member === 'number') : [];
 }
 
 /** The quantity `line` holds; `null` for a complex one, whose parts no row can say. */
@@ -175,14 +191,14 @@ export function collectElementQuantitySets(
       const editOf: QuantityEdits = name => editIn(qset, name)
         ?? (oldName === qset.name ? undefined : ctx.mutationView?.getQuantityMutation?.(entityId, oldName, name));
       // A set created anew under the name of a deleted one owes the old one no member.
-      const plan = ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name) ? undefined
+      const plan = source.deleted ? undefined
         : written ? membersOf(pass, ctx, qset, source.setId, editOf) : readable(() => membersOf(pass, ctx, qset, source.setId, editOf)) ?? undefined;
       // The edit was about the other set of this name.
       if (plan && !plan.changed && sameName.length > 1 && !source.deleted) continue;
       const text = textOf(source);
       if (text) sourceText.set(qset.name, text);
       replaced.add(source);
-      pass.newQuantitySets.push({ ...entry, members: plan?.members, editOf });
+      pass.newQuantitySets.push({ ...entry, members: plan?.members, editOf: source.deleted ? undefined : editOf });
       continue;
     }
     // Nothing says which source this one replaces. They all go, and only a text they share stays.

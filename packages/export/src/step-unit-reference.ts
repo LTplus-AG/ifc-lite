@@ -331,8 +331,8 @@ export function keptQuantityUnits(
 ): (qset: QuantitySet) => (quantity: Quantity, ifcType: string) => number | undefined {
   return qset => {
     const setName = qset.name, setId = replaces.get(setName)?.setId;
-    // A set created anew under the name of a deleted one owes the old one nothing.
-    if (setId === undefined || !editOf || ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
+    // A set created anew under the name of a deleted one owes the old one nothing, and has no `editOf`.
+    if (setId === undefined || !editOf) return () => undefined;
     let units: ReturnType<typeof sourceQuantityUnits> | undefined;
     return (quantity, ifcType) => {
       const edit = editOf(quantity.name);

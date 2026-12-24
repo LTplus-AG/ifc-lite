@@ -4,7 +4,7 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import { readLeadingGuid } from './merged-guid.js';
-import { setNameOfLine } from './step-native-set-record.js';
+import { decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
 import { entityLineText, getElementQuantityName, type PropertySetContext } from './step-property-set-readers.js';
 
 /**
@@ -28,7 +28,8 @@ export function withCurrentSetNames(
   sets: QuantitySet[],
 ): QuantitySet[] {
   let result = sets;
-  for (const setId of new Set(relationships?.map(({ psetId }) => psetId))) {
+  const setIds = new Set(relationships?.map(({ psetId }) => psetId));
+  for (const setId of setIds) {
     const line = entityLineText(ctx, setId);
     if (line === null) continue;
     // The view lists a set without a name under the empty one.
@@ -38,16 +39,19 @@ export function withCurrentSetNames(
     if (name === null || name === before || globalId === null) continue;
     const stale = result.find(set => set.name === before && set.globalId === globalId);
     if (!stale) continue;
-    if (ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
+    // Such a view gives the edits under the new name to a set that has it in the file.
+    const namesakes = [...setIds].map(id => entityLineText(ctx, id))
+      .filter(text => text !== null && setNameOfLine(text, 'IFCELEMENTQUANTITY') === name).map(text => memberNames(ctx, text!));
+    if (!namesakes.length && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
       result = result.filter(set => set !== stale);
       continue;
     }
     // Without a GlobalId it holds the session's edits only, not another set of the file with that name.
-    const edits = result.find(set => set.name === name && !set.globalId);
+    const edits = namesakes.length ? undefined : result.find(set => set.name === name && !set.globalId);
     const quantities = new Map(stale.quantities.map(quantity => [quantity.name, quantity]));
     // One deleted under the new name in another session is still among those of the file.
     for (const quantity of quantities.keys()) {
-      if (ctx.mutationView?.getQuantityMutation?.(entityId, name, quantity)?.operation === 'DELETE') quantities.delete(quantity);
+      if (!namesakes.some(names => names.has(quantity)) && ctx.mutationView?.getQuantityMutation?.(entityId, name, quantity)?.operation === 'DELETE') quantities.delete(quantity);
     }
     for (const quantity of edits?.quantities ?? []) quantities.set(quantity.name, quantity);
     if (edited.has(before)) edited.add(name);
@@ -57,6 +61,15 @@ export function withCurrentSetNames(
   return result;
 }
 
+/** The names of the quantities a set record lists, as the file has them. */
+function memberNames(ctx: PropertySetContext, setLine: string): Set<unknown> {
+  const members = decodeNativeSetLine(setLine, 0).attributes[5];
+  return new Set((Array.isArray(members) ? members : []).map(member => {
+    const line = typeof member === 'number' ? entityLineText(ctx, member) : null;
+    return line === null ? undefined : decodeNativeSetLine(line, member as number).attributes[0];
+  }));
+}
+
 /**
  * Whether the session deleted the quantity set `setId` of an element. Its name
  * now is `name`, and `sets` are the sets the element still has.
@@ -64,7 +77,8 @@ export function withCurrentSetNames(
  * A deletion under the old name counts too when the set still had it then
  * (#14842): the rename does not bring the set back. A view that reads the file
  * alone goes on using the old name after the rename, so there the deletion also
- * counts when the view no longer gives the set.
+ * counts when the view no longer gives the set, unless another set has the old
+ * name (`names` are those of the element's sets): then it was about that one.
  */
 export function quantitySetDeleted(
   ctx: PropertySetContext,
@@ -72,16 +86,17 @@ export function quantitySetDeleted(
   setId: number,
   name: string | null,
   sets: readonly QuantitySet[],
+  names: ReadonlySet<string | null>,
 ): boolean {
   if (!name) return false;
   const deleted = (setName: string) => ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName) === true;
-  if (deleted(name)) return true;
   const line = entityLineText(ctx, setId);
   const before = setNameOfLine(line, 'IFCELEMENTQUANTITY');
-  if (line === null || !before || before === name || !deleted(before)) return false;
-  if (deletedBeforeRename(ctx, entityId, setId, before)) return true;
+  if (line === null || !before || before === name) return deleted(name);
   const globalId = readLeadingGuid(line);
-  return !sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
+  const given = sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
+  if (deleted(name) && !given) return true;
+  return deleted(before) && (deletedBeforeRename(ctx, entityId, setId, before) || (!given && !names.has(before)));
 }
 
 /** Whether the journal has the deletion of `name` ahead of the first new name for the set `setId`. */

@@ -13889,6 +13889,259 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "quantity-set-renamed-before-its-old-name-is-deleted",
+   "why": "#14842: the first Twin is R when Twin is deleted, so only the second one goes.",
+   "source": "quantity-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "attributeName": "Name",
+      "newValue": "R"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_QUANTITY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Twin",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+    "#10=IFCWALL('1AAAAAAAAAAAAAAAAAA010',$,'W1',$,$,$,$,$,$);",
+    "#11=IFCWALL('1AAAAAAAAAAAAAAAAAA011',$,'W2',$,$,$,$,$,$);",
+    "#12=IFCQUANTITYLENGTH('Inner',$,$,2.,$);",
+    "#13=IFCQUANTITYAREA('Untouched','keep',#18,3.,'A*B');",
+    "#14=IFCQUANTITYLENGTH('L',$,$,5.,$);",
+    "#15=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA015',$,'Q','first','method',(#14,#13,#19));",
+    "#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);",
+    "#19=IFCPHYSICALCOMPLEXQUANTITY('Group','grouped',(#12),'part',$,$);",
+    "#20=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA020',$,$,$,(#10),#15);",
+    "#21=IFCQUANTITYLENGTH('A','one',$,1.,$);",
+    "#22=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA022',$,'R','first','one',(#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA023',$,$,$,(#10),#22);",
+    "#30=IFCQUANTITYCOUNT('N',$,$,4.,$);",
+    "#31=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA031',$,'Shared','both',$,(#30,#13));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA032',$,$,$,(#10,#11),#31);",
+    "#33=IFCQUANTITYCOUNT('Alone',$,$,4.,$);",
+    "#34=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA034',$,'Single',$,$,(#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA035',$,$,$,(#11),#34);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "quantity-deleted-under-a-name-two-sets-have",
+   "why": "#14842: Q is called Twin now too; A deleted under Twin leaves the set that has it, and Q stays as it is.",
+   "source": "quantity-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 15,
+      "attributeName": "Name",
+      "newValue": "Twin"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Twin",
+      "propName": "A",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+    "#10=IFCWALL('1AAAAAAAAAAAAAAAAAA010',$,'W1',$,$,$,$,$,$);",
+    "#11=IFCWALL('1AAAAAAAAAAAAAAAAAA011',$,'W2',$,$,$,$,$,$);",
+    "#12=IFCQUANTITYLENGTH('Inner',$,$,2.,$);",
+    "#13=IFCQUANTITYAREA('Untouched','keep',#18,3.,'A*B');",
+    "#14=IFCQUANTITYLENGTH('L',$,$,5.,$);",
+    "#15=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA015',$,'Twin','first','method',(#14,#13,#19));",
+    "#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);",
+    "#19=IFCPHYSICALCOMPLEXQUANTITY('Group','grouped',(#12),'part',$,$);",
+    "#20=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA020',$,$,$,(#10),#15);",
+    "#24=IFCQUANTITYLENGTH('A','two',$,1.,$);",
+    "#25=IFCQUANTITYLENGTH('B',$,$,1.E400,$);",
+    "#26=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA026',$,'Twin','second','two',(#24,#25));",
+    "#27=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA027',$,$,$,(#10),#26);",
+    "#30=IFCQUANTITYCOUNT('N',$,$,4.,$);",
+    "#31=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA031',$,'Shared','both',$,(#30,#13));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA032',$,$,$,(#10,#11),#31);",
+    "#33=IFCQUANTITYCOUNT('Alone',$,$,4.,$);",
+    "#34=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA034',$,'Single',$,$,(#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA035',$,$,$,(#11),#34);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "quantity-deleted-under-a-name-the-file-has-too",
+   "why": "#14842: Shared is called Q now too and also has Untouched; the deletion under Q is about the set with that name in the file.",
+   "source": "quantity-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 31,
+      "attributeName": "Name",
+      "newValue": "Q"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Q",
+      "propName": "Untouched",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+    "#10=IFCWALL('1AAAAAAAAAAAAAAAAAA010',$,'W1',$,$,$,$,$,$);",
+    "#11=IFCWALL('1AAAAAAAAAAAAAAAAAA011',$,'W2',$,$,$,$,$,$);",
+    "#12=IFCQUANTITYLENGTH('Inner',$,$,2.,$);",
+    "#13=IFCQUANTITYAREA('Untouched','keep',#18,3.,'A*B');",
+    "#14=IFCQUANTITYLENGTH('L',$,$,5.,$);",
+    "#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);",
+    "#19=IFCPHYSICALCOMPLEXQUANTITY('Group','grouped',(#12),'part',$,$);",
+    "#21=IFCQUANTITYLENGTH('A','one',$,1.,$);",
+    "#22=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA022',$,'Twin','first','one',(#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA023',$,$,$,(#10),#22);",
+    "#24=IFCQUANTITYLENGTH('A','two',$,1.,$);",
+    "#25=IFCQUANTITYLENGTH('B',$,$,1.E400,$);",
+    "#26=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA026',$,'Twin','second','two',(#24,#25));",
+    "#27=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA027',$,$,$,(#10),#26);",
+    "#30=IFCQUANTITYCOUNT('N',$,$,4.,$);",
+    "#31=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA031',$,'Q','both',$,(#30,#13));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA032',$,$,$,(#10,#11),#31);",
+    "#33=IFCQUANTITYCOUNT('Alone',$,$,4.,$);",
+    "#34=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA034',$,'Single',$,$,(#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA035',$,$,$,(#11),#34);",
+    "#36=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA015',$,'Q','first','method',(#14,#19));",
+    "#37=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA020',$,$,$,(#10),#36);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "quantity-set-members-changed-then-edited",
+   "why": "#15056: A was put into Q and Untouched taken out; the edit of L brings neither change back.",
+   "source": "quantity-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 15,
+      "attributeName": "@5",
+      "newValue": [
+       "#14",
+       "#19",
+       "#21"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_QUANTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 10,
+      "psetName": "Q",
+      "propName": "L",
+      "newValue": 7,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('1AAAAAAAAAAAAAAAAAA001',$,'P',$,$,$,$,$,$);",
+    "#10=IFCWALL('1AAAAAAAAAAAAAAAAAA010',$,'W1',$,$,$,$,$,$);",
+    "#11=IFCWALL('1AAAAAAAAAAAAAAAAAA011',$,'W2',$,$,$,$,$,$);",
+    "#12=IFCQUANTITYLENGTH('Inner',$,$,2.,$);",
+    "#13=IFCQUANTITYAREA('Untouched','keep',#18,3.,'A*B');",
+    "#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);",
+    "#19=IFCPHYSICALCOMPLEXQUANTITY('Group','grouped',(#12),'part',$,$);",
+    "#21=IFCQUANTITYLENGTH('A','one',$,1.,$);",
+    "#22=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA022',$,'Twin','first','one',(#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA023',$,$,$,(#10),#22);",
+    "#24=IFCQUANTITYLENGTH('A','two',$,1.,$);",
+    "#25=IFCQUANTITYLENGTH('B',$,$,1.E400,$);",
+    "#26=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA026',$,'Twin','second','two',(#24,#25));",
+    "#27=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA027',$,$,$,(#10),#26);",
+    "#30=IFCQUANTITYCOUNT('N',$,$,4.,$);",
+    "#31=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA031',$,'Shared','both',$,(#30,#13));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA032',$,$,$,(#10,#11),#31);",
+    "#33=IFCQUANTITYCOUNT('Alone',$,$,4.,$);",
+    "#34=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA034',$,'Single',$,$,(#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA035',$,$,$,(#11),#34);",
+    "#36=IFCQUANTITYLENGTH('L',$,$,7.,$);",
+    "#37=IFCELEMENTQUANTITY('1AAAAAAAAAAAAAAAAAA015',$,'Q','first','method',(#36,#19,#21));",
+    "#38=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA020',$,$,$,(#10),#37);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [

@@ -36,8 +36,9 @@ it.each([true, false])('gives the warnings to onWarnings, with includeMutations 
 });
 
 it('prints them without onWarnings, and stays quiet when there are none', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const model = await openModel(new TextEncoder().encode(SOURCE));
+  // Opening the small file has notices of its own, so only the export is watched.
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   model.bim.export.ifc();
   expect(warn).not.toHaveBeenCalled();
   model.bim.export.ifc(undefined, { schema: 'IFC4' });

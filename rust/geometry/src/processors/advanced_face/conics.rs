@@ -33,6 +33,14 @@ pub(super) fn read_axis2_placement_frame(
     ))
 }
 
+/// How many segments an arc of `angle` radians is divided into, on an edge and
+/// inside a face alike: the one place this is decided. The angle is read back
+/// from coordinates, so what it lies over a whole number of segments by
+/// rounding adds none.
+pub(super) fn arc_segments(angle: f64, quality: TessellationQuality) -> usize {
+    scale_segments(((angle - tol::ANGLE_EPS) / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 2, 32, quality)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Conic {
     Circle,
@@ -69,6 +77,15 @@ impl Conic {
     ) -> Result<Vec<Point3<f64>>, Refused> {
         use std::f64::consts::TAU;
 
+        // The two faces at an edge walk it in opposite directions. It is
+        // always divided along the curve, so both get the same points to the
+        // last bit.
+        if let Span::Edge(start, end, false) = span {
+            let mut points = self.sample(curve, decoder, quality, Span::Edge(end, start, true))?;
+            points[0] = *start;
+            points[1..].reverse();
+            return Ok(points);
+        }
         let (r1, r2, position) = match self {
             Self::Circle => {
                 let r = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
@@ -123,7 +140,7 @@ impl Conic {
             (a - b).rem_euclid(TAU)
         };
         let sign = if forward { 1.0 } else { -1.0 };
-        let n = scale_segments((delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 2, 32, quality);
+        let n = arc_segments(delta, quality);
         let mut points = Vec::with_capacity(n + usize::from(matches!(span, Span::Trimmed(..))));
         points.push(*start);
         for i in 1..n {

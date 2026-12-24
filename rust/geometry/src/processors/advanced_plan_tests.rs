@@ -221,7 +221,7 @@ fn revolution_face_retains_generator_natural_angle_and_axial_extent() {
             p[0] >= -1e-6 && p[1] >= -1e-6,
             "negative-X generator must sweep into the boundary's first quadrant"
         );
-        assert!(p[2] == 0. || p[2] == 3.);
+        assert!(p[2] >= 0. && p[2] <= 3.);
     }
 }
 

@@ -4,8 +4,7 @@
 
 //! Shared advanced face processing logic.
 //!
-//! Handles `IfcAdvancedFace` and `IfcFaceSurface` with B-spline, planar, and
-//! cylindrical surface types. Used by B-rep processors and structural
+//! Handles `IfcAdvancedFace` and `IfcFaceSurface` on every surface type. Used by B-rep processors and structural
 //! reference topology.
 
 #[cfg(test)]
@@ -37,7 +36,10 @@ mod planar_slab;
 mod polyline;
 mod revolution;
 mod surfaces;
+mod sheet_mesh;
+mod sheet_rings;
 mod swept_basis;
+mod turned;
 mod uv_refine;
 
 pub(super) use bspline_parse::parse_rational_weights;
@@ -73,41 +75,41 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
     }
 }
 
-/// Bounded B-spline faces drawn untrimmed since the last
-/// [`take_untrimmed_bspline_faces`]. A process-global relaxed counter, like
+/// Bounded curved faces drawn untrimmed since the last
+/// [`take_untrimmed_faces`]. A process-global relaxed counter, like
 /// `cdt::take_cdt_recovery_fallbacks`: a stale read under concurrency
 /// mis-reports a count, never geometry.
-static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
+static UNTRIMMED_FACES: AtomicU64 = AtomicU64::new(0);
 
-/// Read and reset the count of bounded B-spline faces tessellated over their
-/// whole surface because their bounds could not be applied (a loop off the
+/// Read and reset the count of bounded curved faces tessellated without their
+/// bounds because their bounds could not be applied (a loop off the
 /// surface, on two sheets, wound round it alone, a failed triangulation, a
 /// spent work budget). Counted in every build, with or without diagnostics.
 /// Only tests read it for now; nothing surfaces it in a per-item report.
 #[cfg(test)]
-pub(crate) fn take_untrimmed_bspline_faces() -> u64 {
-    UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
+pub(crate) fn take_untrimmed_faces() -> u64 {
+    UNTRIMMED_FACES.swap(0, Ordering::Relaxed)
 }
 
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
-/// B-spline face tessellated over the surface's whole knot domain, its
-/// `Bounds` (outer trim and holes) not applied, so a trimmed NURBS patch
-/// renders untrimmed and its holes closed. A curved face reaches this only
-/// when its loops cannot be placed on its surface (`bspline_trim.rs`).
-fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
+/// curved face tessellated over its surface's whole knot domain, or over the
+/// parameter rectangle its loops span, its `Bounds` (outer trim and holes) not
+/// applied. A face reaches this only when its loops cannot be placed on its
+/// surface (`bspline_trim.rs`, `turned.rs`).
+fn note_untrimmed_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
-    UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
+    UNTRIMMED_FACES.fetch_add(1, Ordering::Relaxed);
     #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
     let _ = face_id;
     crate::diag::diag_debug!(
         { face_id = face_id, bounds = bound_count,
-          "advanced_face: B-spline face bounds not applied, tessellating the untrimmed surface" }
+          "advanced_face: face bounds not applied, tessellating the untrimmed surface" }
         else {
             #[cfg(feature = "debug_geometry")]
             eprintln!(
-                "[ifc-lite][advanced_face] B-spline face #{} untrimmed ({} bounds ignored)",
+                "[ifc-lite][advanced_face] face #{} untrimmed ({} bounds ignored)",
                 face_id, bound_count
             );
         }

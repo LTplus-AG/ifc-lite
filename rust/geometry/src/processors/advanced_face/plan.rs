@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned face surface inputs; curve sampling precedes triangle evaluation.
-use super::analytic_plan::{CylinderPlan, PlanarPlan, RevolutionPlan};
+use super::analytic_plan::PlanarPlan;
 use super::bspline_plan::BSplinePlan;
 use super::bspline_trim::TrimmedBSplinePlan;
 use super::extrusion::ExtrusionMesh;
-use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
+use super::turned::{lower_turned, Turned, TurnedPlan};
+use super::{bounds, note_untrimmed_face, parse_rational_weights};
 use crate::{Error, Mesh, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
@@ -27,9 +28,9 @@ pub(super) enum FaceGeometry {
     BSpline(BSplinePlan),
     /// A curved B-spline face and its loops, trimmed in parameter space.
     TrimmedBSpline(TrimmedBSplinePlan),
-    Cylinder(CylinderPlan),
     Patch(Box<super::parametric::Patch>),
-    Revolution(RevolutionPlan),
+    /// A face on a surface turned round an axis, meshed between its edges.
+    Turned(Box<TurnedPlan>),
     /// A face on a surface of linear extrusion, meshed on that surface.
     Extrusion(ExtrusionMesh),
 }
@@ -50,9 +51,8 @@ impl FaceGeometry {
             }
             Self::BSpline(plan) => plan.evaluate(),
             Self::TrimmedBSpline(plan) => plan.evaluate(),
-            Self::Cylinder(plan) => Ok(plan.evaluate()),
             Self::Patch(plan) => plan.evaluate(),
-            Self::Revolution(plan) => Ok(plan.evaluate()),
+            Self::Turned(plan) => plan.evaluate(),
             Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }
@@ -128,17 +128,19 @@ pub(crate) fn lower_face(
         geometry,
         // SameSense is relative to the face's own surface, whose normal a
         // bounded surface may reverse against the basis it is meshed on.
-        reverse: parameterized
-            && face
-                .get(slot::IfcFaceSurface::SAME_SENSE.index())
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true)
-                == flipped,
+        reverse: parameterized && same_sense(face) == flipped,
         #[cfg(any(feature = "debug_geometry", feature = "observability"))]
         face_id: face.id,
         #[cfg(any(feature = "debug_geometry", feature = "observability"))]
         surface_type,
     })
+}
+
+/// Whether the face looks along its surface's normal.
+pub(super) fn same_sense(face: &DecodedEntity) -> bool {
+    face.get(slot::IfcFaceSurface::SAME_SENSE.index())
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
 }
 
 /// The face's geometry on `surface`, whether its triangles follow the
@@ -209,13 +211,17 @@ fn lower_surface(
                 let plan = TrimmedBSplinePlan { surface: plan, rings, face_id: face.id, bound_count };
                 (FaceGeometry::TrimmedBSpline(plan), true)
             } else {
-                note_untrimmed_bspline_face(face.id, bound_count);
+                note_untrimmed_face(face.id, bound_count);
                 (FaceGeometry::BSpline(plan), true)
             }
         }
-        "IFCCYLINDRICALSURFACE" => (
-            super::surfaces::lower_cylindrical(face, surface, decoder, quality, rtc)?
-                .map_or(FaceGeometry::Empty, FaceGeometry::Cylinder),
+        // An unreadable placement or a radius that is no positive length
+        // refuses the face, counted (D3).
+        "IFCCYLINDRICALSURFACE" | "IFCCONICALSURFACE" | "IFCSPHERICALSURFACE" | "IFCTOROIDALSURFACE" => (
+            match bounds::noting_refusal(face, Turned::lower(surface, decoder))? {
+                Some(turned) => lower_turned(face, turned, same_sense(face), decoder, quality, rtc)?,
+                None => FaceGeometry::Empty,
+            },
             true,
         ),
         "IFCSURFACEOFREVOLUTION" => (
@@ -230,12 +236,6 @@ fn lower_surface(
                 Some(mesh) => FaceGeometry::Extrusion(mesh),
                 None => super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
             },
-            false,
-        ),
-        "IFCCONICALSURFACE"
-        | "IFCSPHERICALSURFACE"
-        | "IFCTOROIDALSURFACE" => (
-            super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
             false,
         ),
         _ => {

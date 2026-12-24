@@ -304,18 +304,18 @@ fn cylinder_face(surface: &str) -> String {
         #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));{surface}")
 }
 
-fn lower_cylinder(surface: &str) -> Result<Option<CylinderPlan>> {
+fn cylinder_triangles(surface: &str) -> Result<usize> {
     let source = cylinder_face(surface);
     let mut decoder = EntityDecoder::new(&source);
     let face = decoder.decode_by_id(1).unwrap();
-    let surface = decoder.decode_by_id(10).unwrap();
     let _ = crate::processors::take_face_refused();
-    lower_cylindrical(&face, &surface, &mut decoder, TessellationQuality::Medium, (0.0, 0.0, 0.0))
+    let plan = super::super::plan::lower_face(&face, &mut decoder, TessellationQuality::Medium, None)?;
+    Ok(plan.evaluate()?.1.len() / 3)
 }
 
 #[test]
 fn a_cylinder_whose_radius_is_not_a_positive_length_refuses_its_face_counted_a068() {
-    assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap().is_some());
+    assert!(cylinder_triangles("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap() > 0);
     assert!(crate::processors::take_face_refused().is_empty());
     // Zero divided the height-segment count by zero; a negative radius drew
     // the patch on the far side of the axis from its bounds; a missing one
@@ -325,14 +325,14 @@ fn a_cylinder_whose_radius_is_not_a_positive_length_refuses_its_face_counted_a06
         "#10=IFCCYLINDRICALSURFACE(#11,-2.);",
         "#10=IFCCYLINDRICALSURFACE(#11,$);",
     ] {
-        assert!(lower_cylinder(surface).is_err(), "{surface}");
+        assert!(cylinder_triangles(surface).is_err(), "{surface}");
         assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace], "{surface}");
     }
 }
 
 #[test]
 fn a_cylinder_whose_position_does_not_resolve_refuses_its_face_counted_a068() {
-    assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#999,2.);").is_err());
+    assert!(cylinder_triangles("#10=IFCCYLINDRICALSURFACE(#999,2.);").is_err());
     assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
 }
 
@@ -340,7 +340,7 @@ fn a_cylinder_whose_position_does_not_resolve_refuses_its_face_counted_a068() {
 fn missing_cylinder_placement_is_a_counted_refusal_14118() {
     for position in ["$", "42."] {
         let surface = format!("#10=IFCCYLINDRICALSURFACE({position},2.);");
-        assert!(lower_cylinder(&surface).is_err(), "{surface}");
+        assert!(cylinder_triangles(&surface).is_err(), "{surface}");
         assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
     }
 }

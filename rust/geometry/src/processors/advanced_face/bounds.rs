@@ -189,7 +189,7 @@ pub(super) fn segment_distance_2d(p: &Point2<f64>, a: Point2<f64>, b: Point2<f64
 }
 
 /// Whether segments `ab` and `cd` cross at a point interior to both (touching and overlapping do not count).
-fn segments_cross(a: &Point2<f64>, b: &Point2<f64>, c: &Point2<f64>, d: &Point2<f64>) -> bool {
+pub(super) fn segments_cross(a: &Point2<f64>, b: &Point2<f64>, c: &Point2<f64>, d: &Point2<f64>) -> bool {
     // 0 for a point on the line (`f64::signum` would call 0.0 positive, and a touch is no crossing). The test is
     // the sine of the angle at `p`, so it does not depend on the units: a tiny fixture crosses as surely as a large one.
     let side = |p: &Point2<f64>, q: &Point2<f64>, r: &Point2<f64>| {

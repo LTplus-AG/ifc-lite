@@ -24,7 +24,7 @@
 //! When the loops cannot be placed on the surface (a point off it or on two
 //! sheets, a ring wound round a closed direction alone, a triangulation that
 //! fails, a spent work budget) the face keeps the untrimmed grid and the
-//! fallback is counted (`take_untrimmed_bspline_faces`), never dropped.
+//! fallback is counted (`take_untrimmed_faces`), never dropped.
 
 use super::bounds::inside_2d;
 use super::bspline_invert::Sampler;
@@ -57,7 +57,7 @@ impl TrimmedBSplinePlan {
         match trim(&self.surface, &self.rings) {
             Some(mesh) => Ok(mesh),
             None => {
-                super::note_untrimmed_bspline_face(self.face_id, self.bound_count);
+                super::note_untrimmed_face(self.face_id, self.bound_count);
                 self.surface.evaluate()
             }
         }

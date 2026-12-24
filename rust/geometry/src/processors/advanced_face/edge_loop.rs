@@ -318,31 +318,3 @@ fn orient_and_trim_edge_polyline(
     pts.pop();
     Some(pts)
 }
-
-/// Helper that runs `extract_edge_loop_points` over every outer/inner bound of a
-/// face and concatenates the results. Used to recover boundary coverage when we
-/// need angular extents (e.g. for surfaces of revolution). A bound that does
-/// not resolve, or an edge loop refused by [`extract_edge_loop_points`],
-/// refuses the face (D14), the rule [`super::bounds::face_regions`]
-/// applies; non-edge loops add no points, as before.
-pub(super) fn extract_edge_loop_points_for_bounds(
-    face: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-    quality: TessellationQuality,
-) -> crate::Result<Vec<Point3<f64>>> {
-    let mut all = Vec::new();
-    let Some(bounds) = face.get_list(slot::IfcFace::BOUNDS.index()) else {
-        return Ok(all);
-    };
-    for bound in bounds {
-        let (_, loop_entity) = super::bounds::resolve_bound_loop(face, bound, decoder)?;
-        if loop_entity.ifc_type == ifc_lite_core::IfcType::IfcEdgeLoop {
-            all.extend(super::bounds::refuse_unreadable(
-                face,
-                &loop_entity,
-                extract_edge_loop_points(&loop_entity, decoder, quality),
-            )?);
-        }
-    }
-    Ok(all)
-}

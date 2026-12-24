@@ -2,19 +2,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! IfcSurfaceOfRevolution tessellation by sweeping the generator profile.
+//! Source admission for `IfcSurfaceOfRevolution`: its profile and axis.
 
 use crate::placement::{Axis1Placement, Axis2Placement};
-use crate::{scale_segments, Point3, Result, TessellationQuality};
+use crate::{Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::edge_loop::extract_edge_loop_points_for_bounds;
 use super::bounds::{note_face_refused, noting_refusal};
 use super::curves::{resolve_present, Refused};
 use super::polyline::try_sample_curve_polyline;
 use super::surfaces::lower_planar;
 use super::plan::FaceGeometry;
-use super::analytic_plan::RevolutionPlan;
+use super::plan::same_sense;
+use super::turned::{lower_turned, Turned};
+use nalgebra::Matrix4;
 
 /// The face's refusal (#7687), counted (D3).
 fn refused(face: &DecodedEntity) -> crate::Error {
@@ -34,10 +35,10 @@ fn present(
     resolve_present(attr, decoder).map_err(|Refused| refused(face))
 }
 
-/// Tessellate an `IfcSurfaceOfRevolution` face by sweeping its profile curve
-/// around the axis through the angular extent recovered from the face's edge
-/// loops. Falls back to the planar boundary approximation when the profile
-/// samples fewer than two points; unreadable data refuses the face.
+/// An `IfcSurfaceOfRevolution` face as its profile turned round the axis,
+/// between the face's loops (`turned.rs`). Falls back to the planar boundary
+/// approximation when the profile samples fewer than two points; unreadable
+/// data refuses the face.
 pub(super) fn lower_revolution(
     face: &DecodedEntity,
     surface: &DecodedEntity,
@@ -46,7 +47,6 @@ pub(super) fn lower_revolution(
     rtc: (f64, f64, f64),
 ) -> Result<FaceGeometry> {
     use nalgebra::Vector3;
-    use std::f64::consts::TAU;
 
     let swept = present(face, surface.get(slot::IfcSweptSurface::SWEPT_CURVE.index()), decoder)?;
     // IfcSurfaceOfRevolution inherits Position (optional IfcAxis2Placement3D)
@@ -127,117 +127,28 @@ pub(super) fn lower_revolution(
         .try_normalize(1e-12)
         .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
     let axis_y = axis_dir.cross(&axis_x);
+    let mut frame = Matrix4::identity();
+    for (column, axis) in [axis_x, axis_y, axis_dir, axis_origin.coords].iter().enumerate() {
+        frame.fixed_view_mut::<3, 1>(0, column).copy_from(axis);
+    }
 
-    // Determine angular extent from the boundary edge points. We project each
-    // boundary point's radial vector to a [0, TAU) angle, then find the
-    // *largest gap* between sorted angles — the face occupies the complement.
-    // This robustly handles faces that straddle the θ=π discontinuity (e.g.
-    // a fillet at θ=−π/2..π) where naive min/max gives 3π/2 instead of π/2.
-    let boundary = extract_edge_loop_points_for_bounds(face, decoder, quality)?;
-    let (a_min, span) = angular_extent(&boundary, axis_origin, axis_x, axis_y);
-    let n_angle = scale_segments((span / (TAU / 36.0)).ceil() as usize, 4, 48, quality);
-
-    // Preserve the profile's (rx, ry) — issue #674: collapsing to radius
-    // mirrored profiles on the −axis_x half to the +axis_x side, drifting
-    // door-handle SoR bulbs 180° away from their bar.
-    let local_profile: Vec<(f64, f64, f64)> = profile_pts
-        .iter()
-        .map(|p| {
-            let r = p - axis_origin;
-            (r.dot(&axis_x), r.dot(&axis_y), r.dot(&axis_dir))
-        })
-        .collect();
-
-    // Per IFC 4.3 IfcSurfaceOfRevolution: S(u, v) = R(v) * (SweptCurve(u) -
-    // AxisPosition.Location) + AxisPosition.Location, with v ∈ [0, 2π].
-    // R(0) = identity, so the swept curve is its *natural* position at v=0.
-    //
-    // `(a_min, span)` here is the angular range of the FACE BOUNDARY POINTS
-    // around the axis (computed by largest-gap detection above). For a
-    // planar profile, every profile point shares the same natural angle
-    // (the angle of the profile-plane around the axis), so the boundary
-    // angle of a point at parameter v on the swept curve is
-    //   boundary_angle = natural_angle + v
-    // and the v-range we actually need to sweep is
-    //   v ∈ [a_min − natural_angle, a_min − natural_angle + span].
-    //
-    // The previous fix dropped `a_min` and swept v ∈ [0, span] starting at
-    // the natural position — correct only when a_min happens to coincide
-    // with natural_angle. Door-handle bends (a_min = π/2, natural_angle =
-    // π) regressed: the bulb pivoted to the opposite quadrant, producing
-    // the "stem in wrong direction" defect issue #674 #674 reopened.
-    // Pick the first profile point that's clearly off-axis. atan2(0, 0)
-    // returns 0 even though the natural angle is undefined for a point
-    // sitting on the rotation axis, so a profile that starts on-axis (a
-    // common case for partial SoR faces where the profile touches the
-    // axis at one end) would skew the entire sweep by a wrong constant
-    // offset — Codex P1 on PR #799 follow-up.
-    let natural_angle = local_profile
-        .iter()
-        .find(|&&(rx, ry, _)| rx.hypot(ry) > 1e-9)
-        .map(|&(rx, ry, _)| ry.atan2(rx))
-        .unwrap_or(0.0);
-
-    Ok(FaceGeometry::Revolution(RevolutionPlan { axis_origin, axis_x, axis_y,
-        axis_dir, local_profile, n_angle, a_min, span, natural_angle, rtc }))
-}
-
-fn angular_extent(boundary: &[Point3<f64>], axis_origin: Point3<f64>,
-    axis_x: nalgebra::Vector3<f64>, axis_y: nalgebra::Vector3<f64>) -> (f64, f64) {
-    use std::f64::consts::TAU;
-    if boundary.is_empty() {
-        (0.0, TAU)
-    } else {
-        // A boundary point on the axis (a dome's apex, a cone's tip) has no
-        // angle: `atan2(0, 0)` is 0, a spurious sample at θ = 0 that splits
-        // the empty gap and rotates a partial span into it. It is skipped, as
-        // `natural_angle` skips an on-axis profile point, and so is a point
-        // whose angle is not finite, which made the span (NaN, NaN).
-        let mut angles: Vec<f64> = boundary
-            .iter()
-            .filter_map(|p| {
-                let v = p - axis_origin;
-                let (rx, ry) = (v.dot(&axis_x), v.dot(&axis_y));
-                if rx.hypot(ry) <= 1e-9 {
-                    return None;
-                }
-                let mut a = ry.atan2(rx);
-                if a < 0.0 {
-                    a += TAU;
-                }
-                a.is_finite().then_some(a)
-            })
-            .collect();
-        angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
-        angles.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-
-        if angles.len() < 2 {
-            (0.0, TAU)
-        } else {
-            let n = angles.len();
-            let mut max_gap = 0.0;
-            let mut max_gap_idx = 0usize;
-            for i in 0..n {
-                let next = if i + 1 < n { angles[i + 1] } else { angles[0] + TAU };
-                let gap = next - angles[i];
-                if gap > max_gap {
-                    max_gap = gap;
-                    max_gap_idx = i;
-                }
-            }
-            // The face occupies the complement of the largest gap. If the
-            // boundary samples are all on one side, the largest gap is on the
-            // other side, and the face spans angles[(idx+1)%n] → angles[idx]+TAU.
-            let start = angles[(max_gap_idx + 1) % n];
-            let end_raw = angles[max_gap_idx];
-            let end = if end_raw < start { end_raw + TAU } else { end_raw };
-            let s = end - start;
-            // If the gap is near zero or full, treat it as a full revolution.
-            if s < 1e-6 || s > TAU - 1e-6 {
-                (0.0, TAU)
-            } else {
-                (start, s)
-            }
+    // Turned all the way round, a profile sweeps the same surface as its
+    // distances from the axis do: which side of the axis it is drawn on, and
+    // whether it lies in one plane with it, makes no difference. The face's
+    // loops say how much of the turn is used.
+    let mut samples: Vec<[f64; 2]> = Vec::with_capacity(profile_pts.len());
+    for p in &profile_pts {
+        let r = p - axis_origin;
+        let sample = [r.dot(&axis_x).hypot(r.dot(&axis_y)), r.dot(&axis_dir)];
+        if samples.last() != Some(&sample) {
+            samples.push(sample);
         }
     }
+    if samples.len() < 2 {
+        return lower_planar(face, decoder, quality, Some(rtc));
+    }
+    // IFC runs `u` along the curve and `v` round the axis, so the surface
+    // normal, dS/du x dS/dv, looks against this sheet's.
+    let ccw = !same_sense(face);
+    lower_turned(face, Turned::sampled(samples, frame), ccw, decoder, quality, rtc)
 }

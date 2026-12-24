@@ -6,7 +6,7 @@ use super::swept_basis::SweptBasis;
 use crate::math::tol::SURFACE_ANGLE_LIMIT_EPS;
 use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use nalgebra::Matrix4;
+use nalgebra::{Matrix4, Vector3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 #[derive(Debug, Clone)]
@@ -19,7 +19,7 @@ pub(super) enum Elementary {
 }
 
 impl Elementary {
-    fn point(&self, u: f64, v: f64) -> Point3<f64> {
+    pub(super) fn point(&self, u: f64, v: f64) -> Point3<f64> {
         let (radius, z) = match *self {
             Self::Plane => return Point3::new(u, v, 0.0),
             Self::Cylinder(r) => (r, v),
@@ -28,6 +28,20 @@ impl Elementary {
             Self::Cone(r, a) => (r + v * a.sin(), v * a.cos()),
         };
         Point3::new(radius * u.cos(), radius * u.sin(), z)
+    }
+
+    /// The parameters of the point of the surface nearest to `p`, which is in
+    /// the surface's own frame.
+    pub(super) fn project(&self, p: Vector3<f64>) -> [f64; 2] {
+        let radius = p.x.hypot(p.y);
+        let v = match *self {
+            Self::Plane => return [p.x, p.y],
+            Self::Cylinder(_) => p.z,
+            Self::Sphere(_) => p.z.atan2(radius),
+            Self::Torus(major, _) => p.z.atan2(radius - major),
+            Self::Cone(_, angle) => p.z / angle.cos(),
+        };
+        [p.y.atan2(p.x), v]
     }
 }
 
@@ -120,15 +134,8 @@ impl Basis {
         };
         let rotation = frame.fixed_view::<3, 3>(0, 0);
         let p = rotation.transpose() * (world.coords - frame.fixed_view::<3, 1>(0, 3));
-        let radius = p.x.hypot(p.y);
-        let v = match *kind {
-            Elementary::Plane => return Ok(Point3::new(p.x, p.y, 0.0)),
-            Elementary::Cylinder(_) => p.z,
-            Elementary::Sphere(_) => p.z.atan2(radius),
-            Elementary::Torus(major, _) => p.z.atan2(radius - major),
-            Elementary::Cone(_, angle) => p.z / angle.cos(),
-        };
-        Ok(Point3::new(p.y.atan2(p.x), v, 0.0))
+        let [u, v] = kind.project(p);
+        Ok(Point3::new(u, v, 0.0))
     }
 }
 

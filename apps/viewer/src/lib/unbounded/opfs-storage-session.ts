@@ -123,11 +123,11 @@ export class OpfsStorageController {
     replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 
-  async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
+  async checkWarm(msg: { key: string; fileSize: number; lastModified: number; folder?: string }): Promise<WarmCheckResult> {
     this.close();
     let dir: OpfsDirLike;
     try {
-      dir = await this.host.getKeyDir(msg.key, false);
+      dir = await this.host.getKeyDir(msg.key, false, msg.folder);
     } catch {
       // swallow-ok: cold cache miss when directory does not exist yet
       return { hit: false };

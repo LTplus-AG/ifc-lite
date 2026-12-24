@@ -124,6 +124,7 @@ export class MemoryOpfs {
       trim: async () => {},
       markUsed: async () => {},
       getKeyDir: async () => dir,
+      folderFor: key => key,
       probeSyncAccessHandle: async () => ({ supported: true }),
     };
   }

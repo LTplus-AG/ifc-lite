@@ -134,6 +134,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
   async makeRoomAfterScan(): Promise<void> {}
   async trim(): Promise<void> {}
   async markUsed(): Promise<void> {}
+  folderFor(key: string): string { return key; }
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
     if (this.gateGetKeyDir) await this.gateGetKeyDir;

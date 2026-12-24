@@ -43,9 +43,12 @@ export interface OpfsStorageHost {
   markUsed(key: string): Promise<void>;
   /**
    * From the first call on, no tab removes this folder until the worker ends. While another tab is removing it, this is
-   * an empty folder of its own instead, so the file is read from its source.
+   * an empty folder of its own instead, so the file is read from its source. `folder` is the one that an earlier worker
+   * of this tab used.
    */
-  getKeyDir(key: string, create: boolean): Promise<OpfsDirLike>;
+  getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike>;
+  /** The name of the folder that this worker uses for `key`. */
+  folderFor(key: string): string;
   probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }>;
 }
 
@@ -237,8 +240,9 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
     makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
     trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
     async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
-    async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
-      let name = nameOf(key);
+    folderFor: nameOf,
+    async getKeyDir(key: string, create: boolean, folder?: string): Promise<OpfsDirLike> {
+      let name = names.get(key) ?? folder ?? folderOf(key);
       alive();
       if (!names.has(key)) {
         if (!(await holdFolder(env.locks, name))) {

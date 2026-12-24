@@ -18,11 +18,24 @@ use voids_common::production::build_void_index_like_production;
 /// A box in the wall's frame: `[min, max]` along the wall, across it and up.
 type Box3 = [[f64; 2]; 3];
 
-const WALL: Box3 = [[0.0, 4.0], [0.0, 0.2], [0.0, 3.0]];
+/// Hosts are small around their opening: the error a cut may have grows with
+/// the face, see [`GRID_STEP`].
+const WALL: Box3 = [[0.75, 2.25], [0.0, 0.2], [0.75, 2.25]];
 /// 1 m by 1 m, 0.1 m past either face.
 const WINDOW: Box3 = [[1.0, 2.0], [-0.1, 0.3], [1.0, 2.0]];
 /// 1 m by 1 m, 0.05 m deep from the outer face.
 const RECESS: Box3 = [[1.0, 2.0], [0.15, 0.2], [1.0, 2.0]];
+/// The same, 12 mm deep.
+const SHALLOW: Box3 = [[1.0, 2.0], [0.188, 0.2], [1.0, 2.0]];
+
+/// Across the wall: a 12 mm finish on the outer face of [`WALL`], its core.
+const FINISH: [f64; 2] = [0.2, 0.212];
+/// 1 m by 1 m through the finish, ending on the core.
+const TO_CORE: Box3 = [[1.0, 2.0], [0.2, 0.212], [1.0, 2.0]];
+/// The same, 0.1 m past the outer face.
+const PAST_FINISH: Box3 = [[1.0, 2.0], [0.2, 0.312], [1.0, 2.0]];
+/// 1 m by 1 m through core and finish.
+const THROUGH_BOTH: Box3 = [[1.0, 2.0], [-0.1, 0.312], [1.0, 2.0]];
 
 /// How a box is written: swept up, swept across the wall, or as triangles,
 /// which author no direction.
@@ -55,20 +68,7 @@ impl Body {
             Self::SweptAcross => {
                 swept([mid[0], b[1][0], mid[2]], "#15", "#17", [size[0], size[2]], size[1])
             }
-            Self::Triangles => {
-                let mut points = Vec::new();
-                for z in b[2] {
-                    for (x, y) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
-                        points.push(format!("({:?},{:?},{z:?})", b[0][x], b[1][y]));
-                    }
-                }
-                format!(
-                    "#{l}=IFCCARTESIANPOINTLIST3D(({}),$);\n\
-                     #{t}=IFCTRIANGULATEDFACESET(#{l},$,.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),(1,2,6),\
-                     (1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);\n",
-                    points.join(","), l = n(0), t = n(9),
-                )
-            }
+            Self::Triangles => face_set(id, &[*b]),
         }
     }
 
@@ -77,17 +77,51 @@ impl Body {
     }
 }
 
+/// One face set `#id+9` holding every box of `boxes` as a closed shell.
+fn face_set(id: u32, boxes: &[Box3]) -> String {
+    const SIDES: [[usize; 3]; 12] = [
+        [1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5],
+        [2, 3, 7], [2, 7, 6], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8],
+    ];
+    let (mut points, mut faces) = (Vec::new(), Vec::new());
+    for b in boxes {
+        let first = points.len();
+        faces.extend(SIDES.map(|t| format!("({},{},{})", t[0] + first, t[1] + first, t[2] + first)));
+        for z in b[2] {
+            for (x, y) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                points.push(format!("({:?},{:?},{z:?})", b[0][x], b[1][y]));
+            }
+        }
+    }
+    format!(
+        "#{id}=IFCCARTESIANPOINTLIST3D(({}),$);\n#{t}=IFCTRIANGULATEDFACESET(#{id},$,.T.,({}),$);\n",
+        points.join(","), faces.join(","), t = id + 9,
+    )
+}
+
 /// `host` with `openings`, each with its own turn against the host in degrees
 /// about the vertical through its centre. The host is turned by `turn`.
 fn model(turn: f64, element: &str, host: (Body, Box3), openings: &[(Body, Box3, f64)]) -> String {
+    let (body, solid) = host;
+    model_of(turn, element, &body.step(60, &solid), "(#69)", body.representation(), openings)
+}
+
+/// [`model`] for a host whose `items` are written in `records`.
+fn model_of(
+    turn: f64,
+    element: &str,
+    records: &str,
+    items: &str,
+    representation: &str,
+    openings: &[(Body, Box3, f64)],
+) -> String {
     let dir = |deg: f64| {
         let (s, c) = deg.to_radians().sin_cos();
         format!("({c:?},{s:?},0.)")
     };
-    let (body, solid) = host;
     let mut data = format!(
-        "#31=IFCDIRECTION({});\n{}#50=IFCSHAPEREPRESENTATION(#13,'Body','{}',(#69));\n",
-        dir(turn), body.step(60, &solid), body.representation(),
+        "#31=IFCDIRECTION({});\n{records}#50=IFCSHAPEREPRESENTATION(#13,'Body','{representation}',{items});\n",
+        dir(turn),
     );
     for (i, (body, cut, own_turn)) in openings.iter().enumerate() {
         let id = 200 + 100 * i as u32;
@@ -139,16 +173,31 @@ fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
     ((mesh_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count())
 }
 
+/// The kernel's grid in metres. Rounding to it moves a turned face by up to
+/// half a step, so the two faces of a host can be a whole step out: 0.034 l
+/// over the 1.5 m by 1.5 m wall here, 0.183 l over one of 4 m by 3 m. A cut
+/// may be off by that and no more. A 1 m recess cut as its bounds is 0.087 l
+/// too large at 0.01° already.
+const GRID_STEP: f64 = 1.0 / 65_536.0;
+
 /// Both vertex storages of one case: absolute (server) and relative to the
-/// element's own origin (browser). 0.05 l is a 0.06 mm band around a 1 m
-/// opening in a 0.2 m wall; the bounds of one turned by 0.01° gain 0.07 l.
-fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64) {
+/// element's own origin (browser). `face` is the area of the host's face the
+/// openings are in, in square metres.
+fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, face: f64) {
     for local_frame in [false, true] {
         let (litres, open) = cut_error(content, local_frame, expected);
-        if !litres.is_finite() || litres.abs() > 0.05 || open != 0 {
-            failures.push(format!("{case} local_frame={local_frame}: {litres:+.3} l, {open} open edges"));
+        let steps = litres.abs() / 1000.0 / face / GRID_STEP;
+        println!("{case} local_frame={local_frame}: {steps:.3} grid steps over {face} m2");
+        if steps.is_nan() || steps > 1.0 || open != 0 {
+            failures.push(format!("{case} local_frame={local_frame}: {litres:+.3} l, {steps:.2} grid steps, {open} open edges"));
         }
     }
+}
+
+/// The area of the largest face of `b`.
+fn face(b: &Box3) -> f64 {
+    let size = b.map(|[lo, hi]| hi - lo);
+    volume(b) / size.into_iter().fold(f64::INFINITY, f64::min)
 }
 
 const TURNS: [f64; 12] =
@@ -163,7 +212,7 @@ fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
                 for (name, cut, removed) in cuts {
                     let content = model(turn, element, (host_body, *host), &[(body, *cut, 0.0)]);
                     let case = format!("{turn}° {host_body:?} host, {body:?} {name}");
-                    check(&mut failures, &case, &content, volume(host) - removed);
+                    check(&mut failures, &case, &content, volume(host) - removed, face(host));
                 }
             }
         }
@@ -173,12 +222,45 @@ fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
 
 #[test]
 fn an_opening_turned_with_its_wall_removes_its_own_volume() {
-    turned_openings("IFCWALL", &WALL, &[("window", WINDOW, 0.2), ("recess", RECESS, 0.05)]);
+    let cuts = [("window", WINDOW, 0.2), ("recess", RECESS, 0.05), ("shallow recess", SHALLOW, 0.012)];
+    turned_openings("IFCWALL", &WALL, &cuts);
+}
+
+/// Core and finish as two shells of one face set, or as two face sets. The
+/// bounds of a recess that ends on the core reach into it, which cut the
+/// recess through the whole wall: 200 l at 0.5°.
+#[test]
+fn an_opening_turned_with_a_wall_of_two_layers_removes_its_own_volume() {
+    let cuts = [
+        ("recess to the core", TO_CORE, 0.012),
+        ("recess past the finish", PAST_FINISH, 0.012),
+        ("window", THROUGH_BOTH, 0.212),
+    ];
+    let mut failures = Vec::new();
+    for core in [WALL, [[0.0, 4.0], WALL[1], [0.0, 3.0]]] {
+        let finish = [core[0], FINISH, core[2]];
+        let whole = volume(&core) + volume(&finish);
+        let one_mesh = (face_set(60, &[core, finish]), "(#69)", "one mesh");
+        let two_items = (face_set(60, &[core]) + &face_set(70, &[finish]), "(#69,#79)", "two items");
+        for turn in TURNS {
+            for (records, items, layers) in [&one_mesh, &two_items] {
+                for body in [Body::SweptAcross, Body::SweptUp, Body::Triangles] {
+                    for (name, cut, removed) in cuts {
+                        let openings = [(body, cut, 0.0)];
+                        let content = model_of(turn, "IFCWALL", records, items, "Tessellation", &openings);
+                        let case = format!("{turn}° {layers}, {body:?} {name}");
+                        check(&mut failures, &case, &content, whole - removed, face(&core));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[test]
 fn an_opening_turned_with_its_slab_removes_its_own_volume() {
-    let slab = [[0.0, 5.0], [0.0, 4.0], [0.0, 0.3]];
+    let slab = [[0.75, 2.25], [0.75, 2.75], [0.0, 0.3]];
     let shaft = [[1.0, 2.0], [1.0, 2.5], [-0.1, 0.4]];
     turned_openings("IFCSLAB", &slab, &[("shaft", shaft, 0.45)]);
 }
@@ -189,6 +271,7 @@ fn an_opening_turned_with_its_slab_removes_its_own_volume() {
 /// thickness.
 #[test]
 fn an_opening_turned_against_its_wall_removes_its_own_volume() {
+    let wall = [[0.75, 3.75], WALL[1], WALL[2]];
     let second = [[2.5, 3.5], [-0.1, 0.3], [1.0, 2.0]];
     let mut failures = Vec::new();
     for turn in [0.0, 0.4, 30.0] {
@@ -196,13 +279,28 @@ fn an_opening_turned_against_its_wall_removes_its_own_volume() {
             for host_body in [Body::SweptUp, Body::Triangles] {
                 for body in [Body::SweptAcross, Body::Triangles] {
                     let openings = [(body, WINDOW, 0.0), (body, second, own_turn)];
-                    let content = model(turn, "IFCWALL", (host_body, WALL), &openings);
+                    let content = model(turn, "IFCWALL", (host_body, wall), &openings);
                     let removed = 0.2 + 0.2 / own_turn.to_radians().cos();
                     let case = format!("{turn}° {host_body:?} wall, {body:?} opening {own_turn}° off it");
-                    check(&mut failures, &case, &content, volume(&WALL) - removed);
+                    check(&mut failures, &case, &content, volume(&wall) - removed, face(&wall));
                 }
             }
         }
     }
     assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Every test above with the fast paths off, so that the exact kernel cuts.
+/// The switches are read once per process: this file runs again in its own.
+#[test]
+fn the_exact_route_removes_the_same_volumes() {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--nocapture", "--skip", "the_exact_route_removes_the_same_volumes"])
+        .envs(["IFC_LITE_RECT_FAST", "IFC_LITE_VOID_2D", "IFC_LITE_PRISM_CUT"].map(|switch| (switch, "0")))
+        .output()
+        .expect("the test file runs again");
+    let text = String::from_utf8_lossy(&run.stdout);
+    text.lines().filter(|line| line.contains("grid steps over")).for_each(|line| println!("exact {line}"));
+    let failed = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success() && text.contains(" 4 passed"), "{failed}");
 }

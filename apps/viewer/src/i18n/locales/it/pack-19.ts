@@ -213,6 +213,7 @@ export const pack19It = {
     many: '{countDisplay} entità sono state modificate',
     other: '{countDisplay} entità sono state modificate',
   },
+  'exportDialog.ifcxGeorefNote': 'Le modifiche alla georeferenziazione non fanno parte di un file IFCX.',
   'exportDialog.progressCount': '{processed} / {total} entità',
   'exportDialog.resultSuccessTitle': 'Operazione riuscita',
   'exportDialog.exportingLabel': 'Esportazione in corso...',

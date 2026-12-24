@@ -259,7 +259,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
         if (!firstBuild) noteRoomShapesChanged(deps.get(), modelId);
         applyRoomModelData(deps.get(), modelId, { geometryResult });
       };
-      const fromMeshes = (list: MeshData[]) => buildGeometryResultFromMeshes(rehome(list, idOffset), payload.geometryResult.coordinateInfo);
+      const fromMeshes = (list: readonly MeshData[]) => buildGeometryResultFromMeshes(rehome(list, idOffset), payload.geometryResult.coordinateInfo);
       const meshes = await hydrateGeometryFromRoom(slotApi, session, blobStore, payload.pathToId, {
         cache: geomCache,
         onFailure: (message) => {

@@ -10,84 +10,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
+import { BUILDING, MODEL, STOREY, candidate, containersOf, face, missingRefs, modelIn, open, wholesOf, type Schema, type Session } from './__test__/room-relations.oracle.js';
 import { splitElementInStore, type ElementSplitCut } from './element-split.js';
 import { addOrdinaryElementInStore, type OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
-import type { RoomCandidate } from './room-candidates.js';
-import type { LayoutFace, Pt } from './room-layout-core.js';
 import { createRoomsInStore, syncRoomLayoutInStore } from './room-store.js';
 import { reassignElementsToStoreyInStore } from './storey-reassignment.js';
 
-const BUILDING = 13, STOREY = 42;
-const MODEL = `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
-FILE_NAME('t.ifc','2026-12-23T00:00:00',(''),(''),'t','t','');
-FILE_SCHEMA(('IFC4'));
-ENDSEC;
-DATA;
-#1=IFCPROJECT('1CCCCCCCCCCCCCCCCCCCC1',$,'P',$,$,$,$,(#5),#2);
-#2=IFCUNITASSIGNMENT((#3,#4));
-#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
-#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
-#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#7,$);
-#6=IFCCARTESIANPOINT((0.,0.,0.));
-#7=IFCAXIS2PLACEMENT3D(#6,$,$);
-#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);
-#10=IFCLOCALPLACEMENT($,#7);
-#11=IFCSITE('1CCCCCCCCCCCCCCCCCCC11',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);
-#12=IFCLOCALPLACEMENT(#10,#7);
-#13=IFCBUILDING('1CCCCCCCCCCCCCCCCCCC13',$,'Building',$,$,#12,$,$,.ELEMENT.,$,$,$);
-#14=IFCLOCALPLACEMENT(#12,#7);
-#42=IFCBUILDINGSTOREY('1CCCCCCCCCCCCCCCCCCC42',$,'Storey',$,$,#14,$,$,.ELEMENT.,0.);
-#43=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC43',$,$,$,#1,(#11));
-#44=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC44',$,$,$,#11,(#13));
-#45=IFCRELAGGREGATES('1CCCCCCCCCCCCCCCCCCC45',$,$,$,#13,(#42));
-#50=IFCPERSON($,'Tester',$,$,$,$,$,$);
-#51=IFCORGANIZATION($,'Tests',$,$,$);
-#52=IFCPERSONANDORGANIZATION(#50,#51,$);
-#53=IFCAPPLICATION(#51,'1','Tests','tests');
-#54=IFCOWNERHISTORY(#52,#53,$,.ADDED.,$,$,$,1700000000);
-ENDSEC;
-END-ISO-10303-21;
-`;
-
-type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
-const modelIn = (schema: Schema) => MODEL.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema === 'IFC4X3' ? 'IFC4X3_ADD2' : schema}'))`);
-
-async function open(text: string) {
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
-  const view = new MutablePropertyView(null, 'm');
-  view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
-  const save = (schema: Schema = 'IFC4') => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
-  return { store, view, editor: new StoreEditor(store, view), save };
-}
-type Session = Awaited<ReturnType<typeof open>>;
 type Arrange = (s: Session, room: number, relation: number) => void;
 
-const ids = (list: string) => list.split(',').map(ref => Number(ref.trim().slice(1)));
-/** The `RelatingObject` of every IfcRelAggregates in the file that lists `id` as a part, once per listing. */
-const wholesOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELAGGREGATES\('[^']*',[^,]*,[^,]*,[^,]*,#(\d+),\(([^)]*)\)\);/gm)]
-  .flatMap(([, whole, parts]) => ids(parts).filter(part => part === id).map(() => Number(whole)));
-/** The `RelatingStructure` of every IfcRelContainedInSpatialStructure in the file that lists `id`. */
-const containersOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELCONTAINEDINSPATIALSTRUCTURE\('[^']*',[^,]*,[^,]*,[^,]*,\(([^)]*)\),#(\d+)\);/gm)]
-  .filter(([, elements]) => ids(elements).includes(id)).map(([, , container]) => Number(container));
-
-const face = (id: number, x0: number, x1: number): LayoutFace => {
-  const ring: Pt[] = [[x0, 20], [x1, 20], [x1, 23], [x0, 23]];
-  return { face: id, centre: ring, inner: ring, outer: ring };
-};
-const candidate = (id: number, x0: number, x1: number, expressId: number): RoomCandidate => ({
-  ...face(id, x0, x1), grossArea: 3 * (x1 - x0), netArea: 3 * (x1 - x0), interior: [(x0 + x1) / 2, 21.5], taken: true, room: { expressId, boundary: 'inner' },
-});
-/** Every reference in the file that points to a record it does not have. */
-const missingRefs = (text: string) => {
-  const records = new Set([...text.matchAll(/^#(\d+)=/gm)].map(([, id]) => id));
-  return [...text.replace(/'(?:[^']|'')*'/g, '').matchAll(/#(\d+)/g)].map(([, id]) => id).filter(id => !records.has(id));
-};
 /** Cut the 4 m room into 2.5 m, which stays the original, and 1.5 m. */
 const splitRoom = ({ store, view }: Session, room: number, draft = view) => {
   const { created } = syncRoomLayoutInStore(store, new StoreEditor(store, draft), [candidate(1, 20, 24, room)], [face(1, 20, 22.5), face(2, 22.5, 24)]);
@@ -194,16 +126,16 @@ describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s
   });
 
   it.each([
-    { parent: 'the merged room', grouped: false },
-    { parent: 'a space inside the merged room', grouped: true },
-  ])('keeps the new room on the storey when the same edit merges away $parent, which groups the original', async ({ grouped }) => {
-    let outer = 0, larger = 0;
+    { parent: 'itself', grouped: false },
+    { parent: 'the space around it', grouped: true },
+  ])('keeps the new room beside the original on the storey when the same edit merges away the room that holds $parent', async ({ grouped }) => {
+    let outer = 0, larger = 0, group: number | null = null;
     const { s, room } = await start(origin, ({ store, editor }, _room, relation) => {
       [outer, larger] = createRoomsInStore(store, editor, STOREY, [[19, 35], [35, 75]].map(([x0, x1], i) => (
         { outline: face(0, x0, x1).inner, height: 3, z: 0, Name: `Outer ${i}`, grossArea: 3 * (x1 - x0), netArea: 3 * (x1 - x0), derived: false })));
       let parent = outer;
       if (grouped) {
-        parent = editor.addEntity('IfcSpace', ['0000000000000000000C01', null, 'Group', null, null, null, null, null, '.COMPLEX.', null, null]).expressId;
+        group = parent = editor.addEntity('IfcSpace', ['0000000000000000000C01', null, 'Group', null, null, null, null, null, '.COMPLEX.', null, null]).expressId;
         editor.addEntity('IfcRelAggregates', ['0000000000000000000C02', null, null, null, `#${outer}`, [`#${parent}`]]);
       }
       editor.setPositionalAttribute(relation, 4, `#${parent}`);
@@ -215,7 +147,8 @@ describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s
     expect(deleted).toEqual([outer]);
     expect(created).toHaveLength(1);
     const text = s.save();
-    expect(wholesOf(text, created[0])).toEqual([STOREY]);
+    for (const id of [room, created[0]]) expect(wholesOf(text, id), `#${id}`).toEqual([group ?? STOREY]);
+    if (group !== null) expect(wholesOf(text, group)).toEqual([STOREY]);
     expect(wholesOf(text, larger)).toEqual([STOREY]);
     expect(missingRefs(text)).toEqual([]);
   });

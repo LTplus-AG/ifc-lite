@@ -238,6 +238,7 @@ export const pack29De = {
   "properties.panel.emptyHintMultiModel": "Modell oder Bauteil auswählen, um Details anzuzeigen",
   "properties.panel.emptyHintSingleModel": "Bauteil auswählen, um Details anzuzeigen",
   "properties.panel.layersMergedBadge": "Schichten zusammengeführt",
+  "properties.panel.backToPreviousSelection": "Zurück zur vorherigen Auswahl",
   "properties.panel.layersMergedTooltip": "Mehrschichtige Wandteile wurden mit dem übergeordneten Volumenkörper zusammengeführt.",
   "properties.panel.associatedTypeFallback": "Typ",
   "properties.panel.worldCoordinates": "Weltkoordinaten",

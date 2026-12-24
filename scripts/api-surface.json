@@ -10297,6 +10297,7 @@
     "positionalMetadataValue: function",
     "propertyDefinitionRefsOfValue: function",
     "propertyDefinitionsInModel: function",
+    "quantitySetsUnchanged: function",
     "quantitySiScale: function",
     "quantityUnitNeed: function",
     "readCurrentProjectUnits: function",

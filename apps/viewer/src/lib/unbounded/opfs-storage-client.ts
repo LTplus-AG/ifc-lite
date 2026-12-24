@@ -83,7 +83,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private countedAt = 0;
   /** Whether the page has been visible since `countedAt`. */
   private visible = true;
-  /** The file opened last, and whether its index is complete, so that another worker can open it. */
+  /** The file opened last, with its folder, and whether its index is complete, so that another worker can open it. */
   private index?: { file: Extract<Command, { kind: 'checkWarm' }>; complete: boolean };
   private replaced = false;
   /** While a new worker opens the index: the requests it gets afterwards. */
@@ -100,17 +100,17 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   private listen(worker: StorageWorker): void {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number; hit?: boolean }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number; hit?: boolean; folder?: string }>) => {
       this.started = true;
       this.heard(data.alive);
-      const { id, ok, error, name, ...payload } = data;
+      const { id, ok, error, name, folder, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
       this.pending.delete(id);
       this.rest();
       const { command } = request;
       if (!ok) return request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', command.kind, name));
-      if (command.kind === 'checkWarm') this.index = { file: command, complete: payload.hit === true };
+      if (command.kind === 'checkWarm') this.index = { file: { ...command, folder }, complete: payload.hit === true };
       else if (command.kind === 'finalizeCold' && this.index) this.index.complete = true;
       request.resolve(payload);
     };

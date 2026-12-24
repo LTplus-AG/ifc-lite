@@ -16,7 +16,7 @@ import { isQuotaExceededError } from './tile-cache-ring.js';
 export type OpfsWorkerRequest =
   | { id: number; kind: 'probeSyncAccessHandle' }
   | { id: number; kind: 'makeRoom'; key: string; requiredBytes: number }
-  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number }
+  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number; folder?: string }
   | { id: number; kind: 'beginCold'; key: string; requiredBytes: number }
   | ({ id: number; kind: 'appendScan' } & AppendScanPayload)
   | ({ id: number; kind: 'finalizeCold' } & FinalizeColdPayload)
@@ -53,7 +53,7 @@ export function createSerializedOpfsDispatcher(
       else if (msg.kind === 'makeRoom') { await controller.host.makeRoom(msg.key, msg.requiredBytes); post({ id, ok: true }); }
       else if (msg.kind === 'checkWarm') {
         const { transfers, ...rest } = await controller.checkWarm(msg);
-        post({ id, ok: true, ...rest }, transfers);
+        post({ id, ok: true, ...rest, folder: controller.host.folderFor(msg.key) }, transfers);
         // Not awaited: a load never waits for its date.
         if (rest.hit) controller.host.markUsed(msg.key).catch((error: unknown) => console.debug('[opfs-storage] last use not saved:', error));
       } else if (msg.kind === 'beginCold') { scanning = msg; await controller.beginCold(msg); post({ id, ok: true }); }

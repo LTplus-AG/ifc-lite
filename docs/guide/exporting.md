@@ -1669,8 +1669,10 @@ Rust writer derives instead of drawing at random, and except for
 `IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
 splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation. When `StepExporter` writes IFC2X3, it also joins the relations to one
-set that this export rewrites, including those that name a single set. And it keeps
+relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
+own, also when nobody edited it, while the Rust writer leaves the relation without
+a set and warns. `StepExporter` also joins the relations to one set that this export
+rewrites, including those that name a single set. And it keeps
 every `IfcRelDefinesByProperties` in file order, where the Rust writer sorts them
 by number: in a file whose relations are not in ascending order, that writer can
 change which of two sets with one name comes first. The shared parity fixture

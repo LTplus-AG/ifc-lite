@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { BimContext } from '@ifc-lite/sdk';
 import type { SandboxConfig, ScriptResult } from '@ifc-lite/sandbox';
+import { showExportWarnings } from '@/sdk/adapters/export-warnings-notice';
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
 import { disposeSandboxReportingAbort } from '@/lib/sandboxAbort';
 /** The panel's existing permission defaults, shared with parameterized native runners. */
@@ -15,6 +16,7 @@ export async function createViewerSandbox(bim: BimContext, config?: SandboxConfi
     permissions: { model: true, query: true, viewer: true, mutate: true, store: true, lens: true, export: true, files: true, ...config?.permissions },
     limits: { timeoutMs: 30_000, ...config?.limits },
     network: config?.network,
+    onExportWarnings: showExportWarnings,
   });
 }
 /** A fresh QuickJS VM with only query access; no host eval, files, network or model-loading namespace. */

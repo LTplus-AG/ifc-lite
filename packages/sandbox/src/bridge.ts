@@ -51,12 +51,14 @@ export function buildBridge(
 
   const hostWork = new HostWorkQueue();
   const surfaces = createScriptSurfaceCapture();
-  const bridgeContext = { ...context, appendUiSurface: surfaces.append };
+  const bridgeContext: BridgeCallContext = { ...context, appendUiSurface: surfaces.append };
   let decoder: ReturnType<HostWorkQueue['getValueDecoder']>;
   let resetLogs: () => void;
   try {
     decoder = hostWork.getValueDecoder(vm, maxDumpDepth);
-    resetLogs = buildConsole(vm, logs, decoder.decodeConsole);
+    const captured = buildConsole(vm, logs, decoder.decodeConsole);
+    resetLogs = captured.reset;
+    bridgeContext.logWarning = message => captured.log('warn', [message], message.length);
 
     const bimHandle = vm.newObject();
     try {
@@ -94,7 +96,7 @@ export function buildBridge(
 
 // ── Console ──────────────────────────────────────────────────
 
-function buildConsole(vm: QuickJSContext, logs: LogEntry[], decode: DecodeValue): () => void {
+function buildConsole(vm: QuickJSContext, logs: LogEntry[], decode: DecodeValue): { reset: () => void; log: (level: LogEntry['level'], args: unknown[], bytes: number) => void } {
   const consoleHandle = vm.newObject();
 
   // Decoding copies sandbox strings onto the host JS heap, which is NOT bound by
@@ -141,18 +143,37 @@ function buildConsole(vm: QuickJSContext, logs: LogEntry[], decode: DecodeValue)
     truncated = false;
   };
 
+  const truncate = (): void => {
+    truncated = true;
+    logs.push({ level: 'warn', args: ['[log output truncated: limit reached]'], timestamp: Date.now() });
+  };
+  // Entry-count is checked up front: it is a per-call increment of
+  // exactly 1, so overshoot is bounded to one entry past the cap. The
+  // byte budget cannot be checked this way — see `log`.
+  const hasRoom = (): boolean => {
+    if (!truncated && logs.length >= MAX_LOG_ENTRIES) truncate();
+    return !truncated;
+  };
+  const log = (level: LogEntry['level'], args: unknown[], bytes: number): void => {
+    if (!hasRoom()) return;
+    // Checked AGAINST the entry about to be added, before it is pushed
+    // (#2117): the old `totalBytes >= MAX_TOTAL_BYTES` check ran before
+    // this entry's size was even known, so a single oversized argument
+    // (e.g. a script logging one 40MB string) was retained in full — the
+    // check only caught up on the *next* call, by which point the
+    // overshoot had already happened and was bounded only by what the
+    // script chose to log. Refusing here means the ceiling is an actual
+    // ceiling: an entry that would push totalBytes over budget is dropped
+    // in favor of the truncation marker, not retained.
+    if (totalBytes + bytes > MAX_TOTAL_BYTES) { truncate(); return; }
+    totalBytes += bytes;
+    logs.push({ level, args, timestamp: Date.now() });
+  };
+
   try {
     for (const level of SANDBOX_CONSOLE_LEVELS) {
       const fn = vm.newFunction(level, (...args: QuickJSHandle[]) => {
-        if (truncated) return;
-        // Entry-count is checked up front: it is a per-call increment of
-        // exactly 1, so overshoot is bounded to one entry past the cap. The
-        // byte budget cannot be checked this way — see below.
-        if (logs.length >= MAX_LOG_ENTRIES) {
-          truncated = true;
-          logs.push({ level: 'warn', args: ['[log output truncated: limit reached]'], timestamp: Date.now() });
-          return;
-        }
+        if (!hasRoom()) return;
         const nativeArgs = args.map(a => decode(a));
         // Approximate host cost of retaining this entry.
         let entryArgs: unknown[] = nativeArgs;
@@ -176,22 +197,7 @@ function buildConsole(vm: QuickJSContext, logs: LogEntry[], decode: DecodeValue)
             );
           }
         }
-        // Checked AGAINST the entry about to be added, before it is pushed
-        // (#2117): the old `totalBytes >= MAX_TOTAL_BYTES` check ran before
-        // this entry's size was even known, so a single oversized argument
-        // (e.g. a script logging one 40MB string) was retained in full — the
-        // check only caught up on the *next* call, by which point the
-        // overshoot had already happened and was bounded only by what the
-        // script chose to log. Refusing here means the ceiling is an actual
-        // ceiling: an entry that would push totalBytes over budget is dropped
-        // in favor of the truncation marker, not retained.
-        if (totalBytes + entryBytes > MAX_TOTAL_BYTES) {
-          truncated = true;
-          logs.push({ level: 'warn', args: ['[log output truncated: limit reached]'], timestamp: Date.now() });
-          return;
-        }
-        totalBytes += entryBytes;
-        logs.push({ level, args: entryArgs, timestamp: Date.now() });
+        log(level, entryArgs, entryBytes);
       });
       try {
         vm.setProp(consoleHandle, level, fn);
@@ -205,7 +211,7 @@ function buildConsole(vm: QuickJSContext, logs: LogEntry[], decode: DecodeValue)
     consoleHandle.dispose();
   }
 
-  return resetLogs;
+  return { reset: resetLogs, log };
 }
 
 /**

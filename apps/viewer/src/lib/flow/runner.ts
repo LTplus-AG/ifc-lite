@@ -16,6 +16,7 @@
  *   generation and must not clear it.
  */
 
+import { showExportWarnings } from '@/sdk/adapters/export-warnings-notice';
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
 import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import { runFlow, checkAvailability, type FlowData, type HostFeatures, type FlowDocument, type MemoCache, type RunResult } from '@ifc-lite/flow';
@@ -147,6 +148,7 @@ export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult>
     grants: parsed.value,
     // External requests are approved above. Keep network.ai for the separate AI service.
     networkGrants: parsed.value,
+    onExportWarnings: showExportWarnings,
     defaultModelId: input.bim.model.activeId() ?? undefined,
     bcfWrites,
     review: { snapshot(request) {

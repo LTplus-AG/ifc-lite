@@ -19,10 +19,14 @@ export interface Ifc5EntityMaps {
   spatialNodeNames: Map<number, string>;
   /** Effective parent→children map, keyed by parent expressId (`undefined` for document-root bucket). */
   childrenOf: Map<number | undefined, number[]>;
-  /** Surviving entities whose ancestors were all omitted by a filter and must be rooted under document root. */
-  rootedByFiltering: Set<number>;
+  /** Emitted entities without an emitted parent, which the document root lists: a filter took the parent, or the model states none. */
+  rootIds: Set<number>;
   /** Unique child name per entity (with _<id> suffix when siblings collide) */
   childNames: Map<number, string>;
+  /** Path of the document root node, which is no entity's. */
+  rootPath: string;
+  /** A path no entity has, for a node that is none; a new one with every call, the same ones in every export. */
+  newPath: () => string;
 }
 
 /**
@@ -39,12 +43,18 @@ export interface Ifc5EntityMaps {
  *   tree). Every step below is driven by it rather than by the deletion
  *   check alone, so the maps can never describe a node `export` never wrote.
  * @param stripPathPrefix see {@link Ifc5ExportOptions.stripPathPrefix}.
+ * @param sourceIds every row of the source with its GlobalId, deleted ones too: they keep their paths. After them the
+ *   paths of its nodes that are no rows, with an id no row has: no element may take those.
+ * @param isElement whether an emitted row without a parent belongs under the document root (#14869); types and
+ *   relationships, emitted only without the tree filter, stay unlisted.
  */
 export function buildIfc5EntityMaps(
   rows: readonly Ifc5EntityRow[],
   isOmitted: (id: number) => boolean,
   treeScope: Ifc5TreeScope,
-  stripPathPrefix?: string,
+  stripPathPrefix: string | undefined,
+  isElement: (row: Ifc5EntityRow) => boolean,
+  sourceIds: Iterable<readonly [id: number, globalId: string]>,
 ): Ifc5EntityMaps {
   // --- 1. Assign UUID paths ---
   // An omitted entity gets no UUID entry. `getIfc5ChildrenForEntity`'s `addChild`
@@ -54,12 +64,28 @@ export function buildIfc5EntityMaps(
   // (computed once from the parsed source, not re-derived per export) may
   // still list it as contained (#2046, #2047).
   const entityUuids = new Map<number, string>();
+  // Nodes of one path are one element to a reader, so a GlobalId stands only for the first row of the source that has
+  // it, omitted or deleted or not: a path must depend neither on a filter nor on an edit of another element.
+  const owners = new Map<string, number>();
+  for (const [id, globalId] of sourceIds) {
+    const path = stripNodePathPrefix(globalId, stripPathPrefix);
+    if (path && !owners.has(path)) owners.set(path, id);
+  }
+  const claimed = new Set<string>();
+  const freePath = (id: number): string => {
+    let path = generateUuid(id);
+    for (let n = id + 2 ** 32; owners.has(path) || claimed.has(path); n += 2 ** 32) path = generateUuid(n);
+    return path;
+  };
+  const rootPath = freePath(0);
+  claimed.add(rootPath);
   for (const row of rows) {
     const id = row.expressId;
-    if (isOmitted(id)) continue;
-    // Use IFC GlobalId if available, otherwise generate a deterministic UUID
-    const globalId = row.globalId;
-    entityUuids.set(id, globalId ? stripNodePathPrefix(globalId, stripPathPrefix) : generateUuid(id));
+    // Use IFC GlobalId if available, otherwise generate a deterministic UUID.
+    const own = row.globalId ? stripNodePathPrefix(row.globalId, stripPathPrefix) : '';
+    const path = own && !claimed.has(own) && (owners.get(own) ?? id) === id ? own : freePath(id);
+    claimed.add(path);
+    if (!isOmitted(id)) entityUuids.set(id, path);
   }
 
   // --- 2. Build parent→children and spatial maps ---
@@ -87,7 +113,7 @@ export function buildIfc5EntityMaps(
   // — by deleting it, or by hiding it — must not strand its still-exported
   // contents; they move up to the nearest emitted ancestor). Returning
   // `undefined` means no ancestor was emitted; the caller records that in
-  // `rootedByFiltering` and `export` lists the child directly under the
+  // `rootIds` and `export` lists the child directly under the
   // document-root node, so it stays reachable. Bounded by a visited-set so
   // a cycle in `parentOf` (malformed or adversarial hierarchy) roots the
   // child the same way instead of spinning.
@@ -119,16 +145,20 @@ export function buildIfc5EntityMaps(
   // longer strands its children in an unread bucket: they're re-parented to
   // whatever emitted ancestor `resolveEmittedParent` finds.
   const childrenOf = new Map<number | undefined, number[]>();
-  const rootedByFiltering = new Set<number>();
+  const rootIds = new Set<number>();
+  const emittedParents = new Map<number, number | undefined>();
   for (const [childId] of parentOf) {
-    if (isOmitted(childId)) continue;
-    const effectiveParent = resolveEmittedParent(childId);
+    if (!entityUuids.has(childId)) continue;
+    emittedParents.set(childId, resolveEmittedParent(childId));
+  }
+  cutLoops(emittedParents);
+  for (const [childId, effectiveParent] of emittedParents) {
     // No emitted ancestor at all: the child had a place in the tree and a
     // filter took it away. Remember it so `export` can list it under the
     // document root — the `undefined` bucket itself is read only by the
     // collision-naming loop below, so bucket membership alone would leave
     // the child emitted but unreachable (#2047).
-    if (effectiveParent === undefined) rootedByFiltering.add(childId);
+    if (effectiveParent === undefined) rootIds.add(childId);
     if (!childrenOf.has(effectiveParent)) childrenOf.set(effectiveParent, []);
     childrenOf.get(effectiveParent)!.push(childId);
   }
@@ -136,6 +166,7 @@ export function buildIfc5EntityMaps(
     const id = row.expressId;
     if (isOmitted(id)) continue;
     if (!parentOf.has(id)) {
+      if (isElement(row)) rootIds.add(id);
       if (!childrenOf.has(undefined)) childrenOf.set(undefined, []);
       childrenOf.get(undefined)!.push(id);
     }
@@ -150,14 +181,39 @@ export function buildIfc5EntityMaps(
       const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
       nameCount.set(safe, (nameCount.get(safe) || 0) + 1);
     }
+    const taken = new Set<string>();
     for (const id of siblings) {
       const raw = entityNameById.get(id) || `e${id}`;
       const safe = raw.replace(/[/\\]/g, '_').replace(/\s+/g, '_');
-      childNames.set(id, nameCount.get(safe)! > 1 ? `${safe}_${id}` : safe);
+      let unique = nameCount.get(safe)! > 1 ? `${safe}_${id}` : safe;
+      while (taken.has(unique)) unique += `_${id}`; // a sibling can be named like a suffixed one
+      taken.add(unique);
+      childNames.set(id, unique);
     }
   }
 
-  return { entityUuids, spatialNodeNames, childrenOf, rootedByFiltering, childNames };
+  let made = 0;
+  const newPath = (): string => {
+    const path = freePath(2 ** 40 + made++);
+    claimed.add(path);
+    return path;
+  };
+  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames, rootPath, newPath };
+}
+
+/** Take the parent from one member of every loop, so that all of its members can be reached from the document root. */
+function cutLoops(parents: Map<number, number | undefined>): void {
+  const reachesRoot = new Set<number>();
+  for (const start of parents.keys()) {
+    const path = new Set<number>();
+    let id: number | undefined = start;
+    while (id !== undefined && !reachesRoot.has(id)) {
+      if (path.has(id)) { parents.set(id, undefined); break; }
+      path.add(id);
+      id = parents.get(id);
+    }
+    for (const member of path) reachesRoot.add(member);
+  }
 }
 
 /**
@@ -168,7 +224,7 @@ export function getIfc5ChildrenForEntity(
   maps: Pick<Ifc5EntityMaps, 'entityUuids' | 'childrenOf' | 'childNames'>,
   entityId: number,
 ): Record<string, string | null> {
-  const children: Record<string, string | null> = {};
+  const children: Record<string, string | null> = Object.create(null); // `__proto__` is a name like any other
 
   const addChild = (childId: number) => {
     const childUuid = maps.entityUuids.get(childId);
@@ -198,10 +254,10 @@ export function getIfc5ChildrenForEntity(
  * Build visible entity set if visibility filtering is requested.
  */
 export function buildIfc5VisibleSet(
-  options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
+  options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'changesOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
   rows: readonly Ifc5EntityRow[],
 ): Set<number> | null {
-  if (!options.visibleOnly) return null;
+  if (!options.visibleOnly && !options.changesOnly) return null;
 
   const hidden = options.hiddenEntityIds ?? new Set<number>();
   const isolated = options.isolatedEntityIds ?? null;

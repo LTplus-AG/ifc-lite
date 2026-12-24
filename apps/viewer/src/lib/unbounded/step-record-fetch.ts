@@ -11,6 +11,13 @@ export interface UnboundedFileReader {
   slice(start?: number, end?: number): { arrayBuffer(): Promise<ArrayBuffer> };
 }
 
+/** A record with its place in the file. */
+export type LocatedStepRecord = DecodedStepRecord & { byteOffset: number };
+
+export interface LocatedRecordBatchResult extends BudgetedRecordBatchResult {
+  records: Map<number, LocatedStepRecord>;
+}
+
 export const MAX_BLOCK_READ_BYTES = 2 * 1024 * 1024;
 
 /** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. An aborted `signal` stops it before the next read. */
@@ -20,8 +27,8 @@ export async function fetchStepRecords(
   ids: readonly number[],
   maxBytes: number,
   signal?: AbortSignal,
-): Promise<BudgetedRecordBatchResult> {
-  const records = new Map<number, DecodedStepRecord>();
+): Promise<LocatedRecordBatchResult> {
+  const records = new Map<number, LocatedStepRecord>();
   if (ids.length === 0) return { records, usedBytes: 0, truncated: false };
   const remaining = new Set<number>();
   for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
@@ -39,7 +46,7 @@ export async function fetchStepRecords(
     for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
       const recBytes = rec.body.length * 2 + 128;
       if (usedBytes + recBytes > maxBytes) { truncated = true; break; }
-      records.set(id, rec);
+      records.set(id, { ...rec, byteOffset: sp.start + rec.localOffset });
       remaining.delete(id);
       usedBytes += recBytes;
     }

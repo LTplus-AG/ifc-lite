@@ -335,6 +335,7 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
       timestamp: Date.now(),
       modelId: ctx.modelId,
       entityId: expressId,
+      undone: true, // Nothing is left to delete, and its number may be given again (#14640).
     });
     return true;
   }
@@ -349,11 +350,6 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     entityId: expressId,
   });
   return true;
-}
-
-/** Leaves out the deletion of a restored element: a replay would delete it again (#14584). */
-export function withoutRestoredDeletions(rows: Mutation[], tombstones: ReadonlySet<number>): Mutation[] {
-  return rows.filter(row => row.type !== 'DELETE_ENTITY' || tombstones.has(row.entityId));
 }
 
 /** Read current attribute overrides for one entity. */

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
-import { indexedHistory, historyForEntity, purgeEntityHistory } from './indexed-mutation-history.js';
+import {
+  finishHistory, forkHistory, historyBefore, historyForEntity, historyRow, indexedHistory, liveHistoryAfter, purgeEntityHistory, replaceHistoryRow, restoreEntityHistory,
+} from './indexed-mutation-history.js';
+import { replayPropertyMutation } from './property-replay.js';
+import type { Mutation } from './types.js';
 
 it('#8452 indexes single-row entity journals without allocating a Set per authored record', () => {
   const view = new MutablePropertyView(null, 'singleton-journal');
@@ -102,4 +107,104 @@ it('#8452 clones appended journal rows as one detached batch without visiting ol
   expect(retained).toBeDefined();
   retained!.attributeName = 'changed after publication';
   expect(view.getMutations().at(-1)?.attributeName).not.toBe('changed after publication');
+});
+
+describe('the rows of one element in order (#14640)', () => {
+  /** Ask for every element's rows before and after each of its rows, and compare with a plain walk over the journal. */
+  function expectCurrent(journal: Mutation[], when: string): void {
+    const rows = [...journal], ids = (list: Iterable<Mutation>) => Array.from(list, row => row.id);
+    for (const [at, row] of rows.entries()) {
+      const own = (list: Mutation[]) => list.filter(other => other.entityId === row.entityId);
+      expect(ids(historyForEntity(journal, row.entityId)), `rows, ${when}`).toEqual(ids(own(rows)));
+      expect(ids(historyBefore(journal, row)), `rows before ${at}, ${when}`).toEqual(ids(own(rows.slice(0, at))).reverse());
+      expect(ids(liveHistoryAfter(journal, row)), `live rows after ${at}, ${when}`).toEqual(ids(own(rows.slice(at + 1)).filter(other => !other.undone)));
+      expect(historyRow(journal, row.id)).toEqual(row);
+    }
+  }
+  const edit = (id: string, entityId = 1, undone?: true): Mutation => ({ id, type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: 'm', entityId, attributeName: 'Name', newValue: id, ...(undone && { undone }) });
+
+  it('stay current through every write to the journal', () => {
+    const journal = indexedHistory([edit('a'), edit('b'), edit('x', 2), edit('c')]);
+    const step = (when: string, write: (rows: Mutation[]) => unknown, rows = journal) => { write(rows); expectCurrent(rows, when); };
+    step('at the start', () => {});
+    step('a row is added', rows => rows.push(edit('d')));
+    step('an undone row is added', rows => rows.push(edit('e', 1, true), edit('y', 2)));
+    step('a row in the middle is undone', rows => replaceHistoryRow(rows, edit('b', 1, true)));
+    step('it is undone again', rows => replaceHistoryRow(rows, edit('b', 1, true)));
+    step('it is redone', rows => replaceHistoryRow(rows, edit('b')));
+    step('the last row is redone', rows => replaceHistoryRow(rows, edit('e')));
+    step('a row goes to another element', rows => replaceHistoryRow(rows, edit('c', 2)));
+    step('a row is deleted', rows => { delete rows[1]; });
+    step('a row is replaced by index', rows => { rows[0] = edit('f'); });
+    step('rows are spliced', rows => rows.splice(1, 1, edit('g'), edit('h', 2, true)));
+    step('a row of another type is added', rows => rows.push({ ...edit('t'), type: 'UPDATE_ENTITY_TYPE' }, edit('u')));
+    const draft = forkHistory(journal);
+    step('a draft begins', () => {}, draft);
+    step('the draft undoes a row', rows => replaceHistoryRow(rows, edit('f', 1, true)), draft);
+    step('the draft adds a row', rows => rows.push(edit('i')), draft);
+    let taken: Mutation[] = [];
+    step('the draft takes the rows of an element out', rows => { taken = purgeEntityHistory(rows, 2); }, draft);
+    expect(taken.length).toBeGreaterThan(1);
+    expectCurrent(journal, 'the draft is not published');
+    step('the draft puts them back', rows => restoreEntityHistory(rows, 2, taken), draft);
+    step('the draft takes one row of three out', rows => { taken = purgeEntityHistory(rows, 1, 'UPDATE_ENTITY_TYPE'); }, draft);
+    expect(taken.map(row => row.id)).toEqual(['t']);
+    step('the draft puts it back', rows => restoreEntityHistory(rows, 1, taken), draft);
+    step('the draft takes the other element out', rows => purgeEntityHistory(rows, 1), draft);
+    finishHistory(journal, draft)!.publish();
+    expectCurrent(journal, 'the draft is published');
+    expect(historyForEntity(journal, 1)).toEqual([]);
+    step('everything is taken out', rows => rows.splice(0));
+    step('rows are added again', rows => rows.push(edit('j'), edit('k')));
+  });
+
+  it('stay current through clear, import, transactions and a second model', () => {
+    const open = (model: string) => new MutablePropertyView(null, model), first = open('A'), second = open('B');
+    const journalOf = (view: MutablePropertyView) => cooperativeOverlay(view).capture().mutationHistory;
+    const check = (when: string) => { expectCurrent(journalOf(first), `first model, ${when}`); expectCurrent(journalOf(second), `second model, ${when}`); };
+    const write = (view: MutablePropertyView, value: string) => view.setProperty(1, 'Pset_A', 'Note', value, PropertyValueType.Label);
+    const undo = (view: MutablePropertyView, row: Mutation) => replayPropertyMutation(view, row, 'undo', true);
+    const rows = ['a', 'b', 'c'].map(value => write(first, value));
+    write(second, 'x'); write(second, 'y');
+    check('after edits');
+    undo(first, rows[2]); check('after an undo');
+    expect(first.getMutations().map(row => Boolean(row.undone))).toEqual([false, false, true]);
+    expect(second.getMutations().some(row => row.undone)).toBe(false);
+    const exported = first.exportMutations();
+    second.importMutations(exported); check('after an import');
+    first.clear(); check('after clear');
+    const again = [write(first, 'd'), write(first, 'e')]; check('after edits behind clear');
+    undo(first, again[1]); check('after an undo behind clear');
+    first.runAtomic(draft => { undo(draft, again[0]); write(draft, 'f'); }); check('after a transaction');
+    expect(first.getMutations().map(row => Boolean(row.undone))).toEqual([true, true, false]);
+    recordCompoundMutation(first, draft => { write(draft, 'g'); write(draft, 'h'); }); check('after a recorded transaction');
+    undoRecordedMutationOperations(first, 1, () => { throw Error('Expected compound undo'); }); check('after its undo');
+  });
+
+  const note = (value: string) => [{ name: 'Note', value, type: PropertyValueType.Label }];
+  it.each<[string, (view: MutablePropertyView, value: string) => Mutation]>([
+    ['one property', (view, value) => view.setProperty(1, 'Pset_A', 'Note', value, PropertyValueType.Label)],
+    ['a whole set', (view, value) => view.createPropertySet(1, 'Pset_A', note(value))],
+  ])('are not all visited by an undo or redo of %s', (_, write) => {
+    /** Steps per undone and redone edit, counted as look-ups in maps, so that a busy machine changes nothing. */
+    const stepsPerEdit = (edits: number) => {
+      const view = new MutablePropertyView(null, 'm');
+      const rows = Array.from({ length: edits }, (_, i) => write(view, `v${i}`));
+      const replay = (row: Mutation, direction: 'undo' | 'redo') => {
+        if (!row.setOverlay) return replayPropertyMutation(view, row, direction, true);
+        const { before, after } = row.setOverlay;
+        view.replayRecord(row, direction, () => view.restoreSetOverlay(direction === 'undo' ? before : after));
+      };
+      const lookUp = vi.spyOn(Map.prototype, 'get');
+      try {
+        for (const row of [...rows].reverse()) replay(row, 'undo');
+        for (const row of rows) replay(row, 'redo');
+        return lookUp.mock.calls.length / edits;
+      } finally { lookUp.mockRestore(); }
+    };
+    const few = stepsPerEdit(30);
+    expect(few).toBeGreaterThan(1);
+    // Finding a row's place takes a few steps more when there are more rows; visiting them all takes ten times as many.
+    expect(stepsPerEdit(300)).toBeLessThan(few * 3);
+  });
 });

@@ -13,7 +13,7 @@ import { isSourceBindingCurrent, writeBackModes, type WriteBackBinding } from '.
 export type SaveSourceOutcome =
   | { readonly kind: 'unavailable' | 'model-changed' | 'invalid-destination' }
   | { readonly kind: 'conflict'; readonly conflict: Extract<UploadResult, { ok: false }>['conflict'] }
-  | { readonly kind: 'saved'; readonly result: Extract<UploadResult, { ok: true }>; readonly linked: boolean };
+  | { readonly kind: 'saved'; readonly result: Extract<UploadResult, { ok: true }>; readonly linked: boolean; /** What the saved file could not hold. */ readonly warnings?: readonly string[] };
 
 /** A name the host will send: a bare `.ifc` file name. Length and other
  * character rules belong to the provider, which knows its own limits. */
@@ -43,7 +43,8 @@ export async function saveSourceModel(
   // Snapshot current edits synchronously at confirmation. Later edits stay in the
   // mutation view; a successful upload must never clear someone else's new work.
   const state = useViewerStore.getState();
-  const bytes = editedModelBytes(binding.store, state.mutationViews.get(binding.modelId) ?? null).slice().buffer;
+  const warnings: string[] = [];
+  const bytes = editedModelBytes(binding.store, state.mutationViews.get(binding.modelId) ?? null, message => warnings.push(message)).slice().buffer;
   const ctx = host.createContext(provider.manifest, loadResolvedSourcePrefs(provider.manifest));
   let result: UploadResult;
   try {
@@ -67,5 +68,5 @@ export async function saveSourceModel(
     if (file.containerId !== tag.containerId || file.id !== tag.fileId) store.setModelName(binding.modelId, file.name);
     recordDownloadedSourceFile(nextTag, file);
   }
-  return { kind: 'saved', result, linked };
+  return { kind: 'saved', result, linked, ...(warnings.length ? { warnings } : {}) };
 }

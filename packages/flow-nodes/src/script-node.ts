@@ -28,7 +28,7 @@
 import { createSandbox, type FetchTransport, type Sandbox } from '@ifc-lite/sandbox';
 import type { BimContext } from '@ifc-lite/sdk';
 import type { Capability } from '@ifc-lite/extensions';
-import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowNodeDef } from './host.js';
+import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowHost, type FlowNodeDef } from './host.js';
 
 /**
  * A cached sandbox plus the number of network requests it has sent — the
@@ -40,6 +40,8 @@ import { ANY_ITEM, ANY_LIST, requireCapability, type Ctx, type FlowNodeDef } fro
 interface SandboxEntry {
   readonly sandbox: Promise<Sandbox>;
   requests: number;
+  /** Of the host that evaluates now; the sandbox outlives a run. */
+  onExportWarnings?: FlowHost['onExportWarnings'];
 }
 
 /**
@@ -78,6 +80,7 @@ function sandboxFor(
     // the lifetime of the context, turning one hiccup into a dead node.
     const sandbox = createSandbox(bim, {
       permissions, limits: { timeoutMs }, network: { grants: networkGrants, transport: counting },
+      onExportWarnings: (warnings) => created.onExportWarnings?.(warnings),
     }).catch((err) => {
       if (cache.get(key) === created) cache.delete(key);
       throw err;
@@ -125,6 +128,7 @@ async function evaluate(ctx: Ctx, inputs: Readonly<Record<string, unknown>>, par
   const entry = sandboxFor(ctx.host.bim, permissions, Number(params.timeoutMs) || 30_000, networkGrants, ctx.host.networkTransport);
   const sandbox = await entry.sandbox;
   const requestsBefore = entry.requests;
+  entry.onExportWarnings = ctx.host.onExportWarnings;
   let result: Awaited<ReturnType<Sandbox['eval']>>;
   try {
     // Plain JavaScript by contract: skipping the TypeScript strip avoids

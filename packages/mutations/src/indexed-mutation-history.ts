@@ -6,6 +6,8 @@ import type { CompoundInverse } from './compound-inverse.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 
 type Node = { row: Mutation; previous: string | null; next: string | null; position: number };
+/** One entity's rows in journal order, and those of them that are not undone. */
+type EntityRows = { all: string[]; live: string[] };
 const stores = new WeakMap<Mutation[], History>();
 class History {
   readonly nodes = new Map<string, Node>();
@@ -14,6 +16,9 @@ class History {
   readonly entities = new Map<number, string | Set<string>>();
   readonly reads = new Map<string, Mutation>();
   readonly removed = new Map<string, { mutation: Mutation; beforeId: string | null }>();
+  /** The entities whose rows were asked for in order, so that an undo does not collect and sort them again.
+   * Every method that adds, removes or replaces a row keeps these current. */
+  private readonly ordered = new Map<number, EntityRows>();
   head: string | null = null;
   tail: string | null = null;
   length: number;
@@ -33,6 +38,8 @@ class History {
     if (!row) { row = structuredClone(this.base!.get(id)); this.reads.set(id, row); }
     return row;
   }
+  /** A row to look at only: reading it in a draft makes no copy. */
+  peek(id: string): Mutation { return this.nodes.get(id)?.row ?? this.reads.get(id) ?? this.base!.peek(id); }
   first(): string | null {
     let id = this.base?.first() ?? null;
     while (id !== null && this.removed.has(id)) id = this.base!.next(id);
@@ -86,6 +93,9 @@ class History {
     else this.head = row.id;
     this.tail = row.id; this.nodes.set(row.id, node);
     this.indexEntity(row.entityId, row.id); this.length++; this.order = undefined;
+    const rows = this.ordered.get(row.entityId);
+    rows?.all.push(row.id);
+    if (!row.undone) rows?.live.push(row.id);
   }
   /** Cancel the removal of a base row, so it never left its place. */
   reinstate(row: Mutation): boolean {
@@ -103,11 +113,12 @@ class History {
       if (gone.beforeId === null || !between.has(gone.beforeId)) gone.beforeId = id;
       between.add(at);
     }
-    this.length++; this.order = undefined;
+    this.length++; this.order = undefined; this.ordered.delete(row.entityId);
     return true;
   }
   erase(id: string): void {
     const own = this.nodes.get(id);
+    if (this.has(id)) this.ordered.delete(this.peek(id).entityId);
     if (own) {
       if (own.previous !== null) this.nodes.get(own.previous)!.next = own.next;
       else this.head = own.next;
@@ -126,7 +137,7 @@ class History {
     this.length--; this.order = undefined;
   }
   replaceRow(id: string, row: Mutation): void {
-    const own = this.nodes.get(id);
+    const own = this.nodes.get(id), { entityId } = this.peek(id);
     if (own) {
       if (own.row.entityId !== row.entityId) {
         this.unindexEntity(own.row.entityId, id);
@@ -134,13 +145,36 @@ class History {
       own.row = row;
     } else this.reads.set(id, row);
     this.indexEntity(row.entityId, id);
+    if (entityId !== row.entityId) { this.ordered.delete(entityId); this.ordered.delete(row.entityId); return; }
+    const live = this.ordered.get(entityId)?.live;
+    if (!live) return;
+    const at = this.placeOf(live, id), listed = live[at] === id;
+    if (listed && row.undone) live.splice(at, 1);
+    else if (!listed && !row.undone) live.splice(at, 0, id);
   }
-  entityIds(id: number): string[] {
-    const ids = new Set(this.base?.entityIds(id));
+  /** Where a row stands among `ids`, which are in journal order, or where it belongs. */
+  placeOf(ids: readonly string[], id: string): number {
+    const position = this.positionOf(id);
+    let low = 0, high = ids.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.positionOf(ids[middle]) < position) low = middle + 1; else high = middle;
+    }
+    return low;
+  }
+  rowsOf(id: number): Readonly<Record<keyof EntityRows, readonly string[]>> {
+    const known = this.ordered.get(id);
+    if (known) return known;
+    const all = this.entityIds(id), rows = { all, live: all.filter(key => !this.peek(key).undone) };
+    if (all.length > 1) this.ordered.set(id, rows); // Most entities have a single row (#8452).
+    return rows;
+  }
+  private entityIds(id: number): string[] {
+    const ids = new Set(this.base?.rowsOf(id).all);
     const bucket = this.entities.get(id);
     if (typeof bucket === 'string') ids.add(bucket);
     else for (const key of bucket ?? []) ids.add(key);
-    return [...ids].filter(key => this.has(key) && this.get(key).entityId === id)
+    return [...ids].filter(key => this.has(key) && this.peek(key).entityId === id)
       .sort((a, b) => this.positionOf(a) - this.positionOf(b));
   }
   positionOf(id: string): number { return this.nodes.get(id)?.position ?? this.base!.positionOf(id); }
@@ -168,7 +202,7 @@ class History {
     return out;
   }
   replace(rows: Mutation[]): void {
-    this.base = undefined; this.inheritedTail = null; this.nodes.clear(); this.entities.clear(); this.reads.clear(); this.removed.clear();
+    this.base = undefined; this.inheritedTail = null; this.nodes.clear(); this.entities.clear(); this.reads.clear(); this.removed.clear(); this.ordered.clear();
     this.head = this.tail = null; this.length = this.position = 0; this.order = undefined;
     for (const row of rows) this.append(row);
   }
@@ -222,23 +256,46 @@ export function indexedHistory(rows: Mutation[]): Mutation[] {
 export function materializeHistory(rows: Mutation[]): Mutation[] { return stores.has(rows) ? [...rows] : rows; }
 export function historyForEntity(rows: Mutation[], entityId: number): Mutation[] {
   const store = stores.get(rows);
-  return store ? store.entityIds(entityId).map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
+  return store ? store.rowsOf(entityId).all.map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
+}
+function storeOf(rows: Mutation[]): History {
+  const store = stores.get(rows);
+  if (!store) throw new Error('Expected an indexed mutation journal');
+  return store;
+}
+/** The journal's own row of that number, if it still has one. */
+export function historyRow(rows: Mutation[], id: string): Mutation | undefined {
+  const store = storeOf(rows);
+  return store.has(id) ? store.get(id) : undefined;
+}
+/** The rows of the same entity before `row`, newest first; only those asked for are visited. */
+export function* historyBefore(rows: Mutation[], { id, entityId }: Mutation): IterableIterator<Mutation> {
+  const store = storeOf(rows), { all } = store.rowsOf(entityId);
+  for (let at = store.placeOf(all, id) - 1; at >= 0; at--) yield store.get(all[at]);
+}
+/** The rows of the same entity after `row` that are not undone, without visiting the undone ones. */
+export function liveHistoryAfter(rows: Mutation[], { id, entityId }: Mutation): Mutation[] {
+  const store = storeOf(rows), { live } = store.rowsOf(entityId), at = store.placeOf(live, id);
+  return live.slice(live[at] === id ? at + 1 : at).map(key => store.get(key));
 }
 /** For each of one entity's rows, the next row of another entity; null at the end. */
 export function entityHistoryAnchors(rows: Mutation[], entityId: number): Array<string | null> {
-  const store = stores.get(rows);
-  if (!store) throw new Error('Expected an indexed mutation journal');
-  const ids = store.entityIds(entityId), own = new Set(ids), anchors = new Map<string, string | null>();
+  const store = storeOf(rows);
+  const ids = store.rowsOf(entityId).all, own = new Set(ids), anchors = new Map<string, string | null>();
   for (const id of [...ids].reverse()) {
     const next = store.next(id);
     anchors.set(id, next !== null && own.has(next) ? anchors.get(next) ?? null : next);
   }
   return ids.map(id => anchors.get(id) ?? null);
 }
+/** Exchange the row with the same id for `row`; its position stays. */
+export function replaceHistoryRow(rows: Mutation[], row: Mutation): void {
+  const store = storeOf(rows);
+  if (store.has(row.id)) store.replaceRow(row.id, row);
+}
 /** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
 export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
-  const store = stores.get(rows);
-  if (!store) throw new Error('Expected an indexed mutation journal');
+  const store = storeOf(rows);
   const removed = historyForEntity(rows, entityId).filter(row => type === undefined || row.type === type);
   for (const row of removed) store.erase(row.id);
   return removed;
@@ -275,8 +332,7 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
 /** Undo of a purge. Rows purged since the draft began return to their places;
  * older ones are new to the draft, so a recorded step owns them as its own. */
 export function restoreEntityHistory(rows: Mutation[], entityId: number, entries: Mutation[]): void {
-  const store = stores.get(rows);
-  if (!store) throw new Error('Expected an indexed mutation journal');
+  const store = storeOf(rows);
   purgeEntityHistory(rows, entityId, 'DELETE_ENTITY');
   for (const row of entries) if (!store.reinstate(row)) store.append(row);
 }

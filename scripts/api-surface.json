@@ -7357,6 +7357,12 @@
     "isTypeLibraryGeometryClass: function",
     "selectModelMeshes: function"
   ],
+  "@ifc-lite/geometry/linear-map": [
+    "LinearMap: type",
+    "linearDeterminant: function",
+    "normalMap: function",
+    "transformNormals: function"
+  ],
   "@ifc-lite/geometry/remesh": [
     "RemeshClient: class",
     "RemeshClientOptions: interface",

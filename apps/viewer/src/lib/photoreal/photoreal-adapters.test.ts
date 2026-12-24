@@ -482,6 +482,29 @@ describe('collectPhotorealScene', () => {
     assert.deepEqual(fresh(alphaScene).map((g) => g.material.color[3]).sort(), [0.9498, 0.9502]);
   });
 
+  it('turns the normals of an instanced piece that is stretched unevenly square to its face', () => {
+    const scene = collectPhotorealScene({
+      iterateMeshData() { throw new Error('the direct walk must be used'); },
+      *iterateFlatMeshData() {},
+      *iterateInstancedPieces() {
+        yield {
+          expressId: 2, modelIndex: 0, templateIndex: 0, byteOffset: 0,
+          positions: new Float32Array([1, 0, 0, 0, 1, 0, 1, 0, 1]),
+          normals: new Float32Array([1, 1, 0, 1, 1, 0, 1, 1, 0].map((v) => v * Math.SQRT1_2)),
+          indices: new Uint32Array([0, 1, 2]),
+          linear: [3, 0, 0, 0, 0.2, 0, 0, 0, 1] as const, origin: [0, 0, 0] as const, color: red, occurrenceKey: '2:inst:0:0',
+        };
+      },
+    });
+    const [group] = fresh(scene);
+    // The face x/3 + y/0.2 = 1.
+    const length = Math.hypot(1 / 3, 5);
+    for (let i = 0; i < 9; i += 3) {
+      assert.ok(Math.abs(group.normals[i] - 1 / 3 / length) < 1e-6, `x of normal ${i / 3} is ${group.normals[i]}`);
+      assert.ok(Math.abs(group.normals[i + 1] - 5 / length) < 1e-6, `y of normal ${i / 3} is ${group.normals[i + 1]}`);
+    }
+  });
+
   it('consumes iterateFlatMeshData + iterateInstancedPieces without materializing via iterateMeshData (#12881)', async () => {
     const flat = triangle(1, [0, 0, 0], grey);
     const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);

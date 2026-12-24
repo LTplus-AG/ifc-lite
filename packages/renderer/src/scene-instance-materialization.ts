@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import { normalMap, transformNormals, type LinearMap } from '@ifc-lite/geometry/linear-map';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
@@ -41,6 +42,14 @@ export const EMPTY_INSTANCED_CLASH_SNAPSHOT: InstancedClashSnapshot = {
   entityMap: new Map(),
   isSuppressed: () => false,
 };
+/** The upper 3x3 of the instance matrix at byte `b`. */
+function occurrenceLinear(b: number, dv: DataView): LinearMap {
+  return [
+    dv.getFloat32(b + 0, true), dv.getFloat32(b + 4, true), dv.getFloat32(b + 8, true),
+    dv.getFloat32(b + 16, true), dv.getFloat32(b + 20, true), dv.getFloat32(b + 24, true),
+    dv.getFloat32(b + 32, true), dv.getFloat32(b + 36, true), dv.getFloat32(b + 40, true),
+  ];
+}
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {
   const anchorOffset = (b / INSTANCE_STRIDE_BYTES) * 3;
   const raw12 = dv.getFloat32(b + 48, true), raw13 = dv.getFloat32(b + 52, true), raw14 = dv.getFloat32(b + 56, true);
@@ -59,7 +68,7 @@ export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [numbe
 /**
  * Walk every unsuppressed instanced occurrence without allocating world-space
  * position/normal copies (#12881). Consumers transform template-local vertices
- * on demand using `linear` and `origin`.
+ * on demand using `linear` and `origin`, and normals through `normalMap(linear)`.
  */
 export function* iterateInstancedPieces(
   entityMap: ReadonlyMap<number, readonly Occurrence[]>,
@@ -78,11 +87,7 @@ export function* iterateInstancedPieces(
         views[o.templateIndex] = dv;
       }
       const b = o.byteOffset;
-      const linear: readonly [number, number, number, number, number, number, number, number, number] = [
-        dv.getFloat32(b + 0, true), dv.getFloat32(b + 4, true), dv.getFloat32(b + 8, true),
-        dv.getFloat32(b + 16, true), dv.getFloat32(b + 20, true), dv.getFloat32(b + 24, true),
-        dv.getFloat32(b + 32, true), dv.getFloat32(b + 36, true), dv.getFloat32(b + 40, true),
-      ];
+      const linear = occurrenceLinear(b, dv);
       const origin = occurrenceOrigin(tpl, b, dv);
       const occurrenceKey = `${expressId}:inst:${o.templateIndex}:${o.byteOffset}`;
       yield {
@@ -113,9 +118,8 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       if (!tpl || tpl.positions.length === 0) continue;
       const dv = new DataView(tpl.instanceData);
       const b = o.byteOffset;
-      const m0 = dv.getFloat32(b + 0, true), m1 = dv.getFloat32(b + 4, true), m2 = dv.getFloat32(b + 8, true);
-      const m4 = dv.getFloat32(b + 16, true), m5 = dv.getFloat32(b + 20, true), m6 = dv.getFloat32(b + 24, true);
-      const m8 = dv.getFloat32(b + 32, true), m9 = dv.getFloat32(b + 36, true), m10 = dv.getFloat32(b + 40, true);
+      const linear = occurrenceLinear(b, dv);
+      const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = linear;
       const [m12, m13, m14] = occurrenceOrigin(tpl, b, dv);
       const n = tpl.positions.length;
       const positions = new Float32Array(n);
@@ -128,18 +132,9 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
         positions[i] = m0 * x + m4 * y + m8 * z;
         positions[i + 1] = m1 * x + m5 * y + m9 * z;
         positions[i + 2] = m2 * x + m6 * y + m10 * z;
-        if (i + 2 < tpl.normals.length) {
-          // Rotate normals by the upper-3×3 (instancing transforms are rigid +
-          // uniform scale, so this is correct up to a renormalize).
-          const nx = tpl.normals[i], ny = tpl.normals[i + 1], nz = tpl.normals[i + 2];
-          let rx = m0 * nx + m4 * ny + m8 * nz;
-          let ry = m1 * nx + m5 * ny + m9 * nz;
-          let rz = m2 * nx + m6 * ny + m10 * nz;
-          const len = Math.hypot(rx, ry, rz) || 1;
-          rx /= len; ry /= len; rz /= len;
-          normals[i] = rx; normals[i + 1] = ry; normals[i + 2] = rz;
-        }
       }
+      // A mapping may stretch unevenly, so normals do not go through the matrix itself.
+      transformNormals(normalMap(linear), tpl.normals, normals);
       const color: [number, number, number, number] = [...o.originalColor];
       // Per-occurrence key so CPU caches that would otherwise key on `expressId`
       // alone (measure-snap geometry cache) don't collide across occurrences of

@@ -178,7 +178,7 @@ export function useIfcLoader() {
 
     const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError, options?.siteContextArrival !== undefined);
-    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
+    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; if (initialized) updateModel(modelId, { loadState: 'error', loadError: 'declined' }); primarySession?.settle(false); settleLoadUi(); }, // a row begun before the prompt is discarded like a failed one
       onFailure: async error => {
         const candidate = useViewerStore.getState().models.get(modelId);
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
@@ -322,7 +322,7 @@ export function useIfcLoader() {
         setLoading(true);
         useViewerStore.getState().setLoadingFileName(file.name);
         loadedBufferByteLength = source.byteLength;
-        loadStage = 'server-fetch';
+        loadStage = 'server-fetch'; if (initialized) primarySession?.settle(true); // a withdrawn snapshot already reset the viewer
         return handleServerLoadAttempt(() => loadFromServer(file, source, () => isStale(), metadataAbort.signal, modelId, initialized ? undefined : initializeModel), isStale, completeServerLoad);
       };
       localAdmission.setServer(async parsedBytes => !serverAttempted && target.kind === 'primary' && !useViewerStore.getState().mergeLayers && serverUploadsEnabled() && geometryKernel.serverEnabled
@@ -330,7 +330,7 @@ export function useIfcLoader() {
       const beginLoad = (skipPickStart = false) => { // normal admission or a decoded snapshot may start the primary
         commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
-        initializeModel();
+        initializeModel(skipPickStart ? 'snapshot' : undefined);
       };
       // The hook's per-load bindings, for the local-file path (ingest/localSourceLoad.ts → ingest/wasmModelLoad.ts).
       const b: LoadBindings = {

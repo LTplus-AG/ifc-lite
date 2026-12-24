@@ -52,6 +52,7 @@ export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readon
 /** The part of `CoordinateHandler` a streamed batch goes through. */
 interface BatchBoundsHandler {
   processMeshesIncremental(batch: MeshData[]): void;
+  boundsLimits(): readonly number[];
   getOriginShift(): { x: number; y: number; z: number };
   shiftPositions(positions: Float32Array, shift: { x: number; y: number; z: number }): void;
 }

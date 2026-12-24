@@ -3,15 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #5210: once a producer is validated, `calculateBounds` samples each mesh's
- * first and last vertex without the per-vertex validity filter. One garbage
- * vertex used to widen the accumulated bounds for the rest of the load, and
- * every later clean batch compared against it and lost. The sampled per-batch
- * result is now checked once; a poisoned batch is recomputed through the
- * filtered path and counted in `boundsRecoveryFallbackCount`.
+ * #5210: one garbage vertex used to widen the accumulated bounds for the rest
+ * of the load, and every later clean batch compared against it and lost. A
+ * later batch now drops the garbage vertex, keeps the rest, and is counted in
+ * `boundsRecoveryFallbackCount`.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 
@@ -33,7 +31,7 @@ function meshAt(x: number, y: number, z: number): MeshData {
   return mesh(1, [x, y, z, x, y, z, x, y, z]);
 }
 
-/** A handler past its first-batch decision, on the sampling path (WASM RTC applied). */
+/** A handler past its first-batch decision, with a validated frame (WASM RTC applied). */
 function establishedHandler(): CoordinateHandler {
   const handler = new CoordinateHandler();
   handler.setWasmMetadata(1, { x: 2_600_000, y: 1_200_000, z: 0 });
@@ -56,16 +54,16 @@ describe('CoordinateHandler bounds recovery (#5210)', () => {
     expect(handler.getCurrentCoordinateInfo()?.boundsRecoveryFallbackCount).toBe(1);
   });
 
-  it('keeps the clean vertices of a batch whose sampled last vertex is garbage', () => {
+  it('keeps the clean vertices of a batch whose last vertex is garbage', () => {
     const handler = establishedHandler();
     handler.processMeshesIncremental([mesh(2, [300, 0, 0, 300, 0, 0, GARBAGE, GARBAGE, GARBAGE])]);
     expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(300);
   });
 
-  it('the recompute drops only the garbage, not geometry the sampling path keeps', () => {
+  it('drops only the garbage, not geometry past the 10 km threshold', () => {
     // A long infrastructure model can legitimately reach past the 10 km
-    // post-RTC threshold. The sampling path keeps such a vertex; a batch
-    // recomputed because of an unrelated garbage vertex must keep it too.
+    // post-RTC threshold. A later batch keeps such a vertex, also when an
+    // unrelated vertex of the same batch is garbage.
     const handler = establishedHandler();
     handler.processMeshesIncremental([meshAt(20_000, 0, 0), meshAt(GARBAGE, 0, 0)]);
     const info = handler.getFinalCoordinateInfo();
@@ -96,24 +94,27 @@ describe('CoordinateHandler bounds recovery (#5210)', () => {
     expect(handler.getFinalCoordinateInfo().boundsRecoveryFallbackCount).toBe(0);
   });
 
-  it('stays on the sampling path for clean batches at UTM-scale world coordinates', () => {
+  it('counts a garbage vertex in the middle of a mesh, which sampling missed (#14443)', () => {
+    const handler = establishedHandler();
+    handler.processMeshesIncremental([mesh(2, [10, 0, 0, GARBAGE, 0, 0, 300, 0, 0])]);
+    const info = handler.getFinalCoordinateInfo();
+    expect(info.originalBounds.max.x).toBe(300);
+    expect(info.boundsRecoveryFallbackCount).toBe(1);
+  });
+
+  it('does not count clean batches at UTM-scale world coordinates', () => {
     // world = origin + position. A native producer (no setWasmMetadata) with
-    // metre-scale positions is inferred RTC-applied and becomes eligible even
-    // though its world coordinates sit at real eastings/northings. A check
-    // against the 10 km threshold would fall back on every batch here.
+    // metre-scale positions is inferred RTC-applied even though its world
+    // coordinates sit at real eastings/northings. A check against the 10 km
+    // threshold would count every batch here.
     const handler = new CoordinateHandler();
     const utm = (id: number, e: number, n: number) =>
       mesh(id, [0, 0, 0, 1, 1, 0, 2, 0, 0.5], [e, n, 0]);
-    const fastSpy = vi.spyOn(
-      handler as unknown as { calculateBoundsFast: (m: MeshData[]) => unknown },
-      'calculateBoundsFast',
-    );
-    handler.processMeshesIncremental([utm(1, 500_000, 5_000_000)]);
-    fastSpy.mockClear();
-    for (let i = 0; i < 5; i++) {
-      handler.processMeshesIncremental([utm(2 + i, 500_000 + i * 10, 5_000_000 + i * 10)]);
+    for (let i = 0; i < 6; i++) {
+      handler.processMeshesIncremental([utm(1 + i, 500_000 + i * 10, 5_000_000 + i * 10)]);
     }
-    expect(fastSpy).toHaveBeenCalledTimes(5);
-    expect(handler.getFinalCoordinateInfo().boundsRecoveryFallbackCount).toBe(0);
+    const info = handler.getFinalCoordinateInfo();
+    expect(info.boundsRecoveryFallbackCount).toBe(0);
+    expect(info.originalBounds.max.x).toBe(500_052);
   });
 });

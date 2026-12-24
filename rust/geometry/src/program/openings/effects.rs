@@ -32,6 +32,10 @@ impl EffectSet {
         !self.0.iter().any(|effect| matches!(effect, Effect::Failures(..) | Effect::IncompleteCut))
     }
 
+    pub(crate) fn has_failures(&self) -> bool {
+        self.0.iter().any(|effect| matches!(effect, Effect::Failures(..)))
+    }
+
     pub(crate) fn attempted_rectangular_cut(&self) -> bool {
         self.0.iter().any(|effect| matches!(effect, Effect::Cut { rectangles, .. } if *rectangles > 0))
     }

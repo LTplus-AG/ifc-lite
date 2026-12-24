@@ -846,6 +846,30 @@ fn try_merge_prisms_basis_boundary_is_inclusive() {
     );
 }
 
+/// Two boxes of one slightly turned wall read their basis off their own sides
+/// (#14569). Merged, both must be written in the basis that is kept: 100 m from
+/// the origin a turn of 1e-5 is a millimetre.
+#[test]
+fn try_merge_prisms_writes_both_stacks_in_the_basis_it_keeps() {
+    let far = |frame: &mut PrismFrame| {
+        for q in frame.profiles[0].iter_mut().chain(&mut frame.slab_interior) {
+            q[0] += 100.0;
+        }
+    };
+    let mut a = square_frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, 1.0);
+    far(&mut a);
+    let (s, c) = 1.0e-5f64.sin_cos();
+    let mut b = square_frame([0.0, 0.0, 1.0], [c, s, 0.0], [-s, c, 0.0], 1.0, 2.0);
+    far(&mut b);
+    let corner = b.lift(b.profiles[0][0][0], b.profiles[0][0][1], 1.0);
+
+    let merged = try_merge_prisms(&a, &b, 1.0e-9).expect("abutting stacks merge");
+    assert_eq!(merged.profiles.len(), 2, "the turned square is not the same profile");
+    let kept = merged.lift(merged.profiles[1][0][0], merged.profiles[1][0][1], 1.0);
+    let moved = norm(sub(kept, corner));
+    assert!(moved < 1.0e-9, "the second stack moved by {moved} m");
+}
+
 /// `PrismFrame::contains` is documented as a "Strict interior test (open
 /// solid)": points exactly on the depth boundaries `d0`/`d1` must be
 /// classified as OUTSIDE, not inside. Every call site in this file only ever

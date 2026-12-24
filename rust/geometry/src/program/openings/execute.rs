@@ -52,6 +52,11 @@ impl Execution {
         self.effects.borrow_mut().append(child.finish());
     }
 
+    /// Whether the kernel gave up on part of this cut.
+    pub(crate) fn failed(&self) -> bool {
+        self.effects.borrow().has_failures()
+    }
+
     /// The current end of the effect buffer.
     pub(crate) fn mark(&self) -> usize {
         self.effects.borrow().len()
@@ -185,7 +190,7 @@ pub(crate) fn execute(
             }
             let measure = (context.rect_opening_count() > 0)
                 .then(|| CutMeasure::new(&mesh));
-            let cut = execution.apply_void_context(mesh, context, id);
+            let cut = crate::router::voids::closed_cut::cut(&execution, mesh, context, id);
             if let Some(measure) = measure.filter(|_| execution.effects.borrow().attempted_rectangular_cut()) {
                 let unchanged = measure.is_some_and(|before| before.matches(&cut));
                 execution.push(Effect::MeasuredRectangularCut(id, unchanged));

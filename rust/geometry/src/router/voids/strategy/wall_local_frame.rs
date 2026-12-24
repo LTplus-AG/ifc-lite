@@ -15,7 +15,8 @@ use super::super::geom::{
     rotate_mesh_from_frame, wall_frame_from_depth,
 };
 use super::super::local_frame::{
-    dominant_horizontal_normal, host_thickness_wall_frame, vertical_depth_wall_frame,
+    dominant_horizontal_normal, host_thickness_wall_frame, qualified_wall_frame,
+    vertical_depth_wall_frame,
 };
 use super::super::{CutterKind, VoidContext, NORMALIZE_EPSILON, WALL_NORMAL_DEPTH_COS};
 use crate::mesh_check::triangle_shape;
@@ -225,19 +226,27 @@ impl Execution {
                 _ => false,
             }
         };
-        let rotated_depth = |op: &CutterKind| {
+        // A box extruded upwards, or without an authored depth, carries the
+        // wall normal on one of its other axes. Those qualify the host as a
+        // thin wall too, as the selectors for larger turns do (#14569).
+        let turned_frame = |op: &CutterKind| {
             let depth = op.cutter().depth()?;
-            let near_axis_box = || matches!(op, CutterKind::DiagonalRectangular(mesh, frame)
-                if frame.is_axis_aligned() && !bounds_are_the_box(mesh));
-            (!is_axis_aligned_direction(&depth) || (near_axis_box() && host_turned_with(&depth)))
-                .then_some(depth)
+            if !is_axis_aligned_direction(&depth) {
+                return (depth.z.abs() <= 0.2).then(|| wall_frame_from_depth(depth)).flatten();
+            }
+            let CutterKind::DiagonalRectangular(cutter, frame) = op else { return None };
+            if !frame.is_axis_aligned() || bounds_are_the_box(cutter) {
+                return None;
+            }
+            if host_turned_with(&depth) {
+                return wall_frame_from_depth(depth);
+            }
+            [frame.cross_a, frame.cross_b]
+                .into_iter()
+                .find(host_turned_with)
+                .and_then(|normal| qualified_wall_frame(mesh, normal))
         };
-        let horizontal_axes = ctx
-            .merged_openings
-            .iter()
-            .filter_map(rotated_depth)
-            .find(|d| d.z.abs() <= 0.2)
-            .and_then(wall_frame_from_depth);
+        let horizontal_axes = ctx.merged_openings.iter().find_map(turned_frame);
         let axes = match horizontal_axes {
             Some(axes) => axes,
             None => vertical_depth_wall_frame(mesh, &ctx.merged_openings)

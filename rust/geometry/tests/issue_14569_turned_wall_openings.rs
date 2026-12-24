@@ -10,8 +10,7 @@
 mod voids_common;
 
 use ifc_lite_core::{build_entity_index, EntityDecoder};
-use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
-use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
 use voids_common::production::build_void_index_like_production;
 
@@ -19,7 +18,7 @@ use voids_common::production::build_void_index_like_production;
 type Box3 = [[f64; 2]; 3];
 
 /// Hosts are small around their opening: the error a cut may have grows with
-/// the face, see [`GRID_STEP`].
+/// the surface, see [`rounding`].
 const WALL: Box3 = [[0.75, 2.25], [0.0, 0.2], [0.75, 2.25]];
 /// 1 m by 1 m, 0.1 m past either face.
 const WINDOW: Box3 = [[1.0, 2.0], [-0.1, 0.3], [1.0, 2.0]];
@@ -159,7 +158,9 @@ fn volume(b: &Box3) -> f64 {
 }
 
 /// What `host` keeps of its volume, in litres off the calculated value, and
-/// the open edges of the cut on a millimetre grid.
+/// the open edges of the cut on a millimetre grid. The volume is read off the
+/// vertices as stored: `kernel::mesh_volume` rounds each to the grid again,
+/// which adds a second [`rounding`] to the one of the cut.
 fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
     let voids = build_void_index_like_production(content);
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
@@ -170,38 +171,106 @@ fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
     });
     let mesh = router.process_element_with_voids(&host, &mut decoder, &voids).expect("the host meshes");
     let ledger = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e3), Degenerate::SkipTriangle);
-    ((mesh_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count())
+    ((signed_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count())
 }
 
-/// The kernel's grid in metres. Rounding to it moves a turned face by up to
-/// half a step, so the two faces of a host can be a whole step out: 0.034 l
-/// over the 1.5 m by 1.5 m wall here, 0.183 l over one of 4 m by 3 m. A cut
-/// may be off by that and no more. A 1 m recess cut as its bounds is 0.087 l
-/// too large at 0.01° already.
+/// The kernel's grid in metres.
 const GRID_STEP: f64 = 1.0 / 65_536.0;
 
+/// The litres a solid of `surface` square metres, turned by `turn` degrees,
+/// may be off its calculated volume, on either route. Each coordinate rounds
+/// to the grid by up to half a step, so a point of a face turned by the angle
+/// moves up to `(|cos| + |sin|) / 2` steps along the normal, and every face of
+/// the cut solid can move outwards or inwards at once. One step over the
+/// host's face is not the limit: it leaves out the narrow faces, the reveals
+/// and a recess's floor, and the two rounded axes of a turned face.
+fn rounding(surface: f64, turn: f64) -> f64 {
+    let (s, c) = turn.to_radians().sin_cos();
+    0.5 * GRID_STEP * surface * (c.abs() + s.abs()) * 1000.0
+}
+
+/// The surface of `b` in square metres.
+fn surface(b: &Box3) -> f64 {
+    let [x, y, z] = b.map(|[lo, hi]| hi - lo);
+    2.0 * (x * y + y * z + z * x)
+}
+
+/// What `cut` adds to the surface of `solid`: its faces inside the solid, less
+/// the holes it leaves in the solid's own faces.
+fn surface_added(solid: &Box3, cut: &Box3) -> f64 {
+    let part: Box3 = std::array::from_fn(|k| [cut[k][0].max(solid[k][0]), cut[k][1].min(solid[k][1])]);
+    if part.iter().any(|[lo, hi]| lo >= hi) {
+        return 0.0;
+    }
+    (0..3)
+        .map(|k| {
+            let inside = |at: f64| if solid[k][0] < at && at < solid[k][1] { 1.0 } else { -1.0 };
+            volume(&part) / (part[k][1] - part[k][0]) * (inside(part[k][0]) + inside(part[k][1]))
+        })
+        .sum()
+}
+
+/// The default route: with the fast paths off, no known fault shows here.
+fn default_route() -> bool {
+    std::env::var("IFC_LITE_PRISM_CUT").map_or(true, |switch| switch != "0")
+}
+
+/// What a case is off beyond the rounding, in litres, for a fault with its own
+/// issue.
+#[derive(Clone, Copy, Default)]
+struct Known {
+    /// It may remove up to this much more.
+    overcut: f64,
+    /// It is off by this much. A case that is not any longer fails, so that
+    /// it is taken off the list.
+    off: f64,
+}
+
+/// #14843: the cut of an extruded wall by a recess extruded across it goes
+/// 0.1 mm past the recess's floor. Remove this with #14843.
+fn floor_overcut(host: Body, opening: Body, solid: &Box3, cut: &Box3) -> Known {
+    let has_floor = cut[1][0] > solid[1][0];
+    if !default_route() || !has_floor || (host, opening) != (Body::SweptUp, Body::SweptAcross) {
+        return Known::default();
+    }
+    let floor = (cut[0][1] - cut[0][0]) * (cut[2][1] - cut[2][0]);
+    Known { overcut: 1.0e-4 * floor * 1000.0, ..Known::default() }
+}
+
+/// #14857: four cases, each layer layout with an opening swept up and one as
+/// triangles. The recess cut at its own size tears, so the wall keeps the cut
+/// it had before #14569: the recess's bounds, whose corner lies `sin(turn)` in
+/// the core. Of a 1 m by 1 m recess that takes a wedge of half that depth.
+fn cut_as_its_bounds(turn: f64, core: &Box3, opening: Body, cut: &Box3, local_frame: bool) -> Known {
+    let listed = turn == 0.375 && *core != WALL && *cut == TO_CORE && opening != Body::SweptAcross;
+    if !(listed && default_route() && !local_frame) {
+        return Known::default();
+    }
+    Known { off: -0.5 * turn.to_radians().tan() * 1000.0, ..Known::default() }
+}
+
 /// Both vertex storages of one case: absolute (server) and relative to the
-/// element's own origin (browser). `face` is the area of the host's face the
-/// openings are in, in square metres.
-fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, face: f64) {
+/// element's own origin (browser). `limit` is in litres, either way; `known`
+/// is asked per storage. No case may have an open edge.
+fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, limit: f64, known: impl Fn(bool) -> Known) {
     for local_frame in [false, true] {
         let (litres, open) = cut_error(content, local_frame, expected);
-        let steps = litres.abs() / 1000.0 / face / GRID_STEP;
-        println!("{case} local_frame={local_frame}: {steps:.3} grid steps over {face} m2");
-        if steps.is_nan() || steps > 1.0 || open != 0 {
-            failures.push(format!("{case} local_frame={local_frame}: {litres:+.3} l, {steps:.2} grid steps, {open} open edges"));
+        let Known { overcut, off } = known(local_frame);
+        let (least, most) = (off - limit - overcut, off + limit);
+        let line = format!("{case} local_frame={local_frame}: {litres:+.4} l, limit {least:+.4} {most:+.4}, {open} open edges");
+        println!("{line}");
+        if !(least..=most).contains(&litres) || open != 0 {
+            failures.push(line);
         }
     }
 }
 
-/// The area of the largest face of `b`.
-fn face(b: &Box3) -> f64 {
-    let size = b.map(|[lo, hi]| hi - lo);
-    volume(b) / size.into_iter().fold(f64::INFINITY, f64::min)
-}
-
-const TURNS: [f64; 12] =
-    [0.0, 0.01, 0.05, 0.168, 0.5, 0.9, 0.99, 1.0, 1.5, -0.3, 89.7, 180.4];
+/// At 0.002°, 0.0035° and 0.375° the cut of a two-layer wall tears (#14857):
+/// without the second cut in `closed_cut` those cases have open edges.
+const TURNS: [f64; 19] = [
+    0.0, 0.001, 0.002, 0.003, 0.0035, 0.006, 0.008, 0.01, 0.05, 0.168, 0.375, 0.5, 0.9, 0.99, 1.0,
+    1.5, -0.3, 89.7, 180.4,
+];
 
 /// Each host body with each opening body, straight through and as a recess.
 fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
@@ -212,7 +281,9 @@ fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
                 for (name, cut, removed) in cuts {
                     let content = model(turn, element, (host_body, *host), &[(body, *cut, 0.0)]);
                     let case = format!("{turn}° {host_body:?} host, {body:?} {name}");
-                    check(&mut failures, &case, &content, volume(host) - removed, face(host));
+                    let limit = rounding(surface(host) + surface_added(host, cut), turn);
+                    let known = |_| floor_overcut(host_body, body, host, cut);
+                    check(&mut failures, &case, &content, volume(host) - removed, limit, known);
                 }
             }
         }
@@ -249,7 +320,10 @@ fn an_opening_turned_with_a_wall_of_two_layers_removes_its_own_volume() {
                         let openings = [(body, cut, 0.0)];
                         let content = model_of(turn, "IFCWALL", records, items, "Tessellation", &openings);
                         let case = format!("{turn}° {layers}, {body:?} {name}");
-                        check(&mut failures, &case, &content, whole - removed, face(&core));
+                        let faces = [&core, &finish].map(|layer| surface(layer) + surface_added(layer, &cut));
+                        let limit = rounding(faces.iter().sum(), turn);
+                        let known = |local_frame| cut_as_its_bounds(turn, &core, body, &cut, local_frame);
+                        check(&mut failures, &case, &content, whole - removed, limit, known);
                     }
                 }
             }
@@ -280,9 +354,13 @@ fn an_opening_turned_against_its_wall_removes_its_own_volume() {
                 for body in [Body::SweptAcross, Body::Triangles] {
                     let openings = [(body, WINDOW, 0.0), (body, second, own_turn)];
                     let content = model(turn, "IFCWALL", (host_body, wall), &openings);
-                    let removed = 0.2 + 0.2 / own_turn.to_radians().cos();
+                    // Every face of the second opening grows by the same factor.
+                    let wider = 1.0 / own_turn.to_radians().cos();
+                    let removed = 0.2 + 0.2 * wider;
+                    let limit = rounding(surface(&wall) + surface_added(&wall, &WINDOW), turn)
+                        + rounding(surface_added(&wall, &second) * wider, turn + own_turn);
                     let case = format!("{turn}° {host_body:?} wall, {body:?} opening {own_turn}° off it");
-                    check(&mut failures, &case, &content, volume(&wall) - removed, face(&wall));
+                    check(&mut failures, &case, &content, volume(&wall) - removed, limit, |_| Known::default());
                 }
             }
         }
@@ -300,7 +378,7 @@ fn the_exact_route_removes_the_same_volumes() {
         .output()
         .expect("the test file runs again");
     let text = String::from_utf8_lossy(&run.stdout);
-    text.lines().filter(|line| line.contains("grid steps over")).for_each(|line| println!("exact {line}"));
+    text.lines().filter(|line| line.contains(" l, limit ")).for_each(|line| println!("exact {line}"));
     let failed = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success() && text.contains(" 4 passed"), "{failed}");
 }

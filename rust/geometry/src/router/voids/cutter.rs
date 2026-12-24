@@ -42,6 +42,9 @@ pub(crate) struct OpeningFrame {
     pub(super) cross_b: Vector3<f64>,
     pub(super) depth_is_authored: bool,
     pub(crate) aligned_bodies: Option<std::sync::Arc<super::aligned_bodies::AlignedBodies>>,
+    /// The item's bounds as read from the file, for a box turned by less than
+    /// 1°: what `flat_contact` cuts instead when the box itself would tear.
+    pub(crate) near_axis_bounds: Option<(Point3<f64>, Point3<f64>)>,
 }
 
 impl OpeningFrame {
@@ -60,6 +63,7 @@ impl OpeningFrame {
             cross_b,
             depth_is_authored: true,
             aligned_bodies: None,
+            near_axis_bounds: None,
         })
     }
 
@@ -85,8 +89,8 @@ impl CutterKind {
     }
 
     /// Return a copy translated by `-origin` (world → host-local frame). Bounds
-    /// (`Point3`) shift; direction vectors and the oriented `OpeningFrame` are
-    /// translation-invariant and pass through unchanged.
+    /// (`Point3`) shift; direction vectors and the axes of the `OpeningFrame`
+    /// are translation-invariant and pass through unchanged.
     pub(super) fn translated(&self, origin: [f64; 3]) -> CutterKind {
         let sub = |p: &Point3<f64>| Point3::new(p.x - origin[0], p.y - origin[1], p.z - origin[2]);
         match self {
@@ -94,7 +98,9 @@ impl CutterKind {
                 CutterKind::Rectangular(sub(min), sub(max), *dir)
             }
             CutterKind::DiagonalRectangular(mesh, frame) => {
-                CutterKind::DiagonalRectangular(translate_cutter_mesh(mesh, origin), frame.clone())
+                let mut frame = frame.clone();
+                frame.near_axis_bounds = frame.near_axis_bounds.map(|(min, max)| (sub(&min), sub(&max)));
+                CutterKind::DiagonalRectangular(translate_cutter_mesh(mesh, origin), frame)
             }
             CutterKind::NonRectangular(mesh, min, max, dir) => CutterKind::NonRectangular(
                 translate_cutter_mesh(mesh, origin),

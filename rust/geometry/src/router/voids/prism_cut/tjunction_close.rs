@@ -11,8 +11,8 @@
 //! the small stored coordinates, left unmerged, plus T-junctions along the
 //! seam. This pass re-welds at the world quantum, then splits each open edge
 //! at the open-edge endpoints that lie on it, which makes the two subdivisions
-//! agree. For a world-frame material interface (#11604), keep the original
-//! positions and require balanced edges at f32 precision and on the 1 mm grid.
+//! agree. For a material interface (#11604), keep the original positions and
+//! require balanced edges at f32 precision and on the 1 mm grid.
 
 use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
@@ -28,7 +28,9 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     if host.origin == [0.0; 3] {
         return close_material_seams(cut, host);
     }
-    close_welded_seams(cut, host)
+    // The welded pass wants each edge used once each way. Two layers that share
+    // an interface never pass that, whichever frame they are stored in (#14569).
+    close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {

@@ -114,9 +114,12 @@ fn classify_item(
     let Some(mut frame) = infer_opening_frame(&mesh, dir.as_ref()) else {
         return CutterKind::NonRectangular(mesh, min, max, dir);
     };
-    if let Some((hosts, opening, true)) = aligned_wall_opening {
-        if along_axis && frame.is_axis_aligned() {
-            frame.aligned_bodies = AlignedBodies::for_opening(hosts, &opening);
+    if along_axis && frame.is_axis_aligned() {
+        match aligned_wall_opening {
+            Some((hosts, opening, true)) => frame.aligned_bodies = AlignedBodies::for_opening(hosts, &opening),
+            // Parallel to its host's bodies already.
+            Some(_) => {}
+            None => frame.near_axis_bounds = Some((min, max)),
         }
     }
     CutterKind::DiagonalRectangular(mesh, frame)

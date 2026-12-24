@@ -12,7 +12,7 @@ use super::slabs::{depth_planes, snap_profiles};
 use super::frame::{PrismFrame, MAX_PROFILE_VERTS};
 use super::kit::{cross, dot, normalize, sub, V2, V3};
 use super::profile::{
-    basis_from_depth, ccw_area, cross_section_ring, ring_interior, simplify_collinear, MAX_SLABS,
+    basis_along_sides, ccw_area, cross_section_ring, ring_interior, simplify_collinear, MAX_SLABS,
 };
 
 /// Detect that the (welded) cutter is a stepped extrusion and extract its
@@ -45,7 +45,7 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
         let Some(plane_ws) = depth_planes(verts, tris, &normals, d, plane_tol) else {
             continue;
         };
-        let (u, v) = basis_from_depth(d)?;
+        let (u, v) = basis_along_sides(d, verts, tris, &normals)?;
         // One cross-section ring per slab, sliced at the slab midpoint.
         let n_slabs = plane_ws.len() - 1;
         let mut raw_rings: Vec<Vec<V2>> = Vec::with_capacity(n_slabs);
@@ -172,6 +172,19 @@ pub(super) fn try_merge_prisms(a: &PrismFrame, b: &PrismFrame, tol: f64) -> Opti
     if dot(a.d, b.d) < BASIS_TOL || dot(a.u, b.u) < BASIS_TOL || dot(a.v, b.v) < BASIS_TOL {
         return None; // differing basis/frame ⇒ leave to the veto / exact path
     }
+    // Two boxes of one slightly turned wall read their basis off their own
+    // sides, so it can differ by storage noise. Write both in the first.
+    let same_basis;
+    let b = if a.d == b.d && (a.u != b.u || a.v != b.v) {
+        let mut moved = b.clone();
+        for q in moved.profiles.iter_mut().flatten().chain(&mut moved.slab_interior) {
+            *q = a.to2(b.lift(q[0], q[1], 0.0));
+        }
+        same_basis = moved;
+        &same_basis
+    } else {
+        b
+    };
     // Concatenate ONLY at a NUMERICALLY-COINCIDENT interface: depth ranges must
     // touch within PLANE JITTER (f32 + snap-grid roundoff), never the geometric
     // `tol`. A real gap back-fills cutter volume and a real overlap reassigns a

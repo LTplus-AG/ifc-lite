@@ -17,8 +17,9 @@ import type { EntityExtractor } from './entity-extractor.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { isUnrepresentableNumericValue, strictRef } from './attribute-helpers.js';
 import { resolveUnitByRef } from './project-units.js';
+import { QUANTITY_UNIT_TYPE } from './quantity-scale.js';
 
-export { quantitySiScale } from './quantity-scale.js';
+export { projectUnitSiScale, quantitySiScale } from './quantity-scale.js';
 
 /** Point records supplied by the native overlay path; source collection shares the same rules. */
 export interface QuantityEntityRecord {
@@ -219,9 +220,8 @@ function collectQuantitiesFromRefs(
         const resolvedUnit = typeof unitRef === 'number'
             ? resolveCurrentUnit ? resolveCurrentUnit(unitRef) : resolveUnitByRef(extractor, store.entityIndex, unitRef)
             : null;
-        const expectedUnitType = qtyType === QuantityType.Length ? 'LENGTHUNIT'
-            : qtyType === QuantityType.Area ? 'AREAUNIT'
-            : qtyType === QuantityType.Volume ? 'VOLUMEUNIT' : null;
+        // A weight in kN is no mass, so its factor would make a wrong number of kilograms (#14926).
+        const expectedUnitType = QUANTITY_UNIT_TYPE[qtyType];
         const unit = resolvedUnit && (!expectedUnitType || resolvedUnit.unitType === expectedUnitType)
             && Number.isFinite(resolvedUnit.resolved.siScale) && resolvedUnit.resolved.siScale > 0
             ? resolvedUnit : null;

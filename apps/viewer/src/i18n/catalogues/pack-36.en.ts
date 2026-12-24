@@ -101,6 +101,7 @@ export const pack36En = {
   'zonesPanel.volumeBreakdown.quantityUnitsUnavailable': 'Current quantity units are unavailable ({reason}).',
   'zonesPanel.volumeBreakdown.reason.precedence': 'Occurrence quantity precedence is unavailable',
   'zonesPanel.volumeBreakdown.reason.unitUnresolved': 'Explicit native quantity Unit cannot be resolved',
+  'zonesPanel.volumeBreakdown.reason.projectUnitUnresolved': 'A unit of the model cannot be read',
   'zonesPanel.volumeBreakdown.reason.unverified': 'unverified current data',
   'zonesPanel.volumeBreakdown.unknownReasonMessage': 'Its volume could not be split ({reason}).',
   'zonesPanel.volumeBreakdown.splitButton': 'Split volume by zone',

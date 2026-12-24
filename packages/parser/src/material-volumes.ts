@@ -19,7 +19,7 @@ import { selectionRelationshipEditIds } from './selection-relationship-edits.js'
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { ProjectUnits } from './project-units.js';
-import { missingMeasurements, quantitySiScale, type CollectedQuantity, type CollectedQuantitySet, type ComplexVisitor } from './quantity-collect.js';
+import { missingMeasurements, projectUnitSiScale, quantitySiScale, type CollectedQuantity, type CollectedQuantitySet, type ComplexVisitor } from './quantity-collect.js';
 
 export interface MaterialVolumeShare extends MaterialMember {
     /** Cubic metres, or null if the element has no convertible volume. */
@@ -159,7 +159,8 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     const volumeRefused = volumeCurrent.status === 'unavailable'
         || (!hasExplicitVolume && lengthCurrent.status === 'unavailable');
     const lengthUnits = lengthCurrent.status === 'available' ? lengthCurrent.value : null;
-    const lengthRefused = lengthCurrent.status === 'unavailable';
+    const lengthRefused = lengthCurrent.status === 'unavailable'
+        || (lengthUnits !== null && Number.isNaN(projectUnitSiScale(lengthUnits, 'LENGTHUNIT')));
     const result: ResolvedMaterialUnits = { volumeUnits, volumeRefused, lengthUnits, lengthRefused };
     cache.units.set(project, result);
     return result;
@@ -182,7 +183,8 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null, re
                 if (quantity.type !== QuantityType.Volume || quantity.name !== volumeSource) continue;
                 const elementVolume = siValue(quantity, units);
                 if (elementVolume !== undefined) return { elementVolume, volumeSource };
-                if (quantity.explicitUnitUnresolved) refuse();
+                // Neither is a volume whose unit, its own or the project's, cannot be read.
+                if (Number.isNaN(quantitySiScale(quantity, units ?? emptyUnits))) refuse();
             }
         }
     }
@@ -267,7 +269,7 @@ export function extractMaterialVolumes(
         }
     }
     const elementVolume = volume?.elementVolume ?? null;
-    const lengthScale = lengthUnits?.unitForMeasure('IfcLengthMeasure')?.siScale;
+    const lengthScale = lengthUnits && !lengthRefused ? projectUnitSiScale(lengthUnits, 'LENGTHUNIT') : undefined;
     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
         const { members, unresolved, widthRefused } = weightMaterialMembers(definition, lengthScale, collector?.widths);
         refused ||= widthRefused;

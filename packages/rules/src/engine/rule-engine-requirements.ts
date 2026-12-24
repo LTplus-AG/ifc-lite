@@ -178,7 +178,7 @@ function isElementRule(rule: FilterRule): rule is ElementRule {
 function checkFilterRule(rule: ElementRule, ctx: ReadSubjectContext, opts: ValidationOpts): RuleOutcome {
   // `valueUnit: 'si'` (#5225): compare SI values, the same reading search uses.
   const subject = (rule.kind === 'property' || rule.kind === 'quantity') && rule.valueUnit === 'si'
-    ? toSiValues(readSubject(rule, ctx))
+    ? toSiValues(readSubject(rule, ctx), rule)
     : readSubject(rule, ctx);
   const facetType = checkKindOf(rule.kind);
   const label = subjectLabel(rule);

@@ -1,0 +1,361 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14770: triangulated mesh areas in selection quantities on a model reopened
+ * from the browser's stored copy (OPFS). Flat meshes stay in OPFS on reopen, so
+ * they must be read on demand only when a non-resident flat element is selected,
+ * cached as per-entity areas without retaining MeshData[], and handle re-meshed,
+ * deleted, rotated, aligned/rescaled, loading, and unreadable cases honestly.
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { act } from 'react';
+import type { MeshData } from '@ifc-lite/geometry';
+import { seedSharedMeshedIds } from '@/lib/object-count';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { useViewerStore } from '@/store';
+import { entityRefToString, type EntityRef } from '@/store/types';
+import { discardInstancedShards } from '@/store/instancedShardQueue';
+import { cleanup, render, waitFor } from '@/test/render.js';
+import {
+  addStoredModel,
+  disk,
+  editable,
+  firstOpening,
+  installBrowser,
+  MODEL,
+  reopen,
+  restoreBrowser,
+  wall,
+} from '@/test/reopened-model-fixture';
+import { MeasureQuantities } from './MeasureQuantities';
+import { useSelectionQuantitySummary } from './measure-modes/use-selection-quantity-summary';
+
+before(installBrowser);
+after(restoreBrowser);
+beforeEach(() => {
+  discardInstancedShards();
+  useViewerStore.setState({
+    selectedEntity: null,
+    selectedEntitiesSet: new Set(),
+    mutationViews: new Map(),
+    mutationVersion: 0,
+    modelPlacement: emptyPlacementState(),
+  });
+});
+afterEach(() => { cleanup(); });
+
+const select = (...refs: EntityRef[]) => act(() => {
+  if (refs.length === 0) {
+    useViewerStore.setState({ selectedEntity: null, selectedEntitiesSet: new Set() });
+  } else if (refs.length === 1) {
+    useViewerStore.setState({ selectedEntity: refs[0], selectedEntitiesSet: new Set() });
+  } else {
+    useViewerStore.setState({
+      selectedEntity: refs[0],
+      selectedEntitiesSet: new Set(refs.map(entityRefToString)),
+    });
+  }
+});
+
+/** Wrap the model's OPFS analysis backing `readMeshes` to count reads (and optionally defer or fail). */
+function spyReadMeshes(modelId = MODEL, intercept?: (orig: () => Promise<MeshData[]>) => Promise<MeshData[]>): { count: () => number } {
+  const store = useViewerStore.getState().models.get(modelId)?.ifcDataStore;
+  assert.ok(store, `model ${modelId} has ifcDataStore`);
+  const backing = getOpfsAnalysisBacking(store);
+  assert.ok(backing, `model ${modelId} has OPFS analysis backing`);
+  const orig = backing.readMeshes.bind(backing);
+  let reads = 0;
+  setOpfsAnalysisBacking(store, {
+    ...backing,
+    readMeshes: () => {
+      reads += 1;
+      return intercept ? intercept(orig) : orig();
+    },
+  });
+  return { count: () => reads };
+}
+
+/** A 2x1x1 wall mesh whose total surface area is 10 m² (2*(2*1 + 2*1 + 1*1)). */
+function wideWall(expressId: number): MeshData {
+  const base = wall(expressId, 0, [1, 0, 0, 1]);
+  const positions = new Float32Array(base.positions);
+  for (let i = 0; i < positions.length; i += 3) {
+    positions[i] *= 2;
+  }
+  return { ...base, positions };
+}
+
+let latest: ReturnType<typeof useSelectionQuantitySummary> | null = null;
+function Probe() {
+  latest = useSelectionQuantitySummary();
+  return <MeasureQuantities />;
+}
+
+it('#14770 reopened model computes the same mesh areas as first opening, lazily and cached per store', async () => {
+  await firstOpening();
+  select({ modelId: MODEL, expressId: 1 });
+  let root = render(<Probe />);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+  select(
+    { modelId: MODEL, expressId: 1 },
+    { modelId: MODEL, expressId: 2 },
+    { modelId: MODEL, expressId: 5 },
+  );
+  assert.equal(latest?.summary?.meshArea.total, 18);
+  assert.equal(latest?.summary?.meshArea.withMesh, 3);
+  cleanup();
+
+  await reopen();
+  select();
+  const spy = spyReadMeshes();
+  root = render(<Probe />);
+  assert.equal(spy.count(), 0, 'no OPFS read at reopen or with empty selection');
+
+  // Selecting an instanced-only wall (Wall 3) must not read OPFS flat meshes and matches first opening.
+  select({ modelId: MODEL, expressId: 3 });
+  assert.equal(spy.count(), 0, 'instanced-only selection triggers no OPFS read');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 1);
+
+  // Selecting flat Wall 1 reads OPFS once and reports 6 m².
+  select({ modelId: MODEL, expressId: 1 });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'stored flat mesh area resolves', 2500);
+  assert.equal(spy.count(), 1, 'OPFS read ran once');
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+  assert.match(root.textContent ?? '', /6\s*m²/);
+
+  // Selecting Wall 2 hits the per-store area cache synchronously without re-reading OPFS.
+  select({ modelId: MODEL, expressId: 2 });
+  assert.equal(spy.count(), 1, 'cached areas reused without second OPFS read');
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+
+  // Multi-selection of flat walls matches first opening; mixed flat + instanced shows partial count.
+  select(
+    { modelId: MODEL, expressId: 1 },
+    { modelId: MODEL, expressId: 2 },
+    { modelId: MODEL, expressId: 5 },
+  );
+  assert.equal(latest?.summary?.meshArea.total, 18);
+  assert.equal(latest?.summary?.meshArea.withMesh, 3);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+
+  select({ modelId: MODEL, expressId: 1 }, { modelId: MODEL, expressId: 3 });
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 1);
+  assert.match(root.textContent ?? '', /1\/2/);
+  assert.equal(spy.count(), 1);
+});
+
+it('#14770 resident re-meshed elements override stored area and avoid reading OPFS when selected alone', async () => {
+  await firstOpening();
+  await reopen();
+  const spy = spyReadMeshes();
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[1, [wideWall(1)]]]));
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  assert.equal(spy.count(), 0, 'resident-only selection never reads OPFS');
+  assert.equal(latest?.summary?.meshArea.total, 10);
+  assert.equal(latest?.summary?.meshArea.withMesh, 1);
+
+  // Adding stored Wall 2 reads OPFS for Wall 2 (6 m²) while keeping resident Wall 1 (10 m²).
+  select({ modelId: MODEL, expressId: 1 }, { modelId: MODEL, expressId: 2 });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 2, 'stored sibling resolves beside resident', 2500);
+  assert.equal(spy.count(), 1);
+  assert.equal(latest?.summary?.meshArea.total, 16);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+});
+
+it('#14770 deleted stored elements report no mesh area and restore on undo', async () => {
+  await firstOpening();
+  await reopen();
+  const spy = spyReadMeshes();
+  const view = editable();
+  assert.ok(view.deleteEntity(1));
+  useViewerStore.setState({ mutationVersion: 1 });
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  assert.equal(spy.count(), 0, 'deleted stored element does not trigger OPFS read');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 1);
+
+  act(() => {
+    assert.ok(view.restoreFromTombstone(1));
+    useViewerStore.setState({ mutationVersion: 2 });
+  });
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'restored element reads stored area', 2500);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(spy.count(), 1);
+});
+
+it('#14770 loading state shows running and never renders 0 m² before stored readback settles', async () => {
+  await firstOpening();
+  await reopen();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  spyReadMeshes(MODEL, async (orig) => {
+    await gate;
+    return orig();
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root = render(<Probe />);
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0, 'loading element is not miscounted as withoutMesh');
+  assert.ok(root.querySelector('[data-status="running"]'), 'shows running status while reading stored meshes');
+  assert.doesNotMatch(root.textContent ?? '', /\b0\s*m²/, 'never reports 0 m² while loading');
+  assert.doesNotMatch(root.textContent ?? '', /no triangulated mesh to measure/);
+
+  release();
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'area appears once readback finishes', 2500);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.match(root.textContent ?? '', /6\s*m²/);
+});
+
+it('#14770 unreadable stored copy never reports 0 m² and surfaces an honest incomplete notice', async () => {
+  await firstOpening();
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  await reopen();
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root = render(<Probe />);
+  await waitFor(
+    () => !root.querySelector('[data-status="running"]') && /“house” could not be read/.test(root.textContent ?? ''),
+    'unreadable stored copy surfaces error notice',
+    2500,
+  );
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0, 'unreadable copy is not misreported as instanced-only');
+  assert.ok(root.querySelector('[data-status="partial"]'), 'coverage is partial');
+  assert.doesNotMatch(root.textContent ?? '', /\b0\s*m²/, 'never reports 0 m² on failure');
+  assert.doesNotMatch(root.textContent ?? '', /no triangulated mesh to measure/);
+
+  // Mixed federation: one readable reopened model + one unreadable reopened model.
+  cleanup();
+  await firstOpening();
+  await reopen();
+  addStoredModel('annex', null, true);
+  select({ modelId: MODEL, expressId: 1 }, { modelId: 'annex', expressId: 1 });
+  const mixed = render(<Probe />);
+  await waitFor(
+    () => latest?.summary?.meshArea.withMesh === 1 && /“annex” could not be read/.test(mixed.textContent ?? ''),
+    'mixed federation keeps readable area and flags unreadable sibling',
+    2500,
+  );
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.match(mixed.textContent ?? '', /1\/2/, 'partial coverage count shown when sibling failed');
+});
+
+it('#14770 rigid rotation preserves stored mesh area while federation alignment rescaling withholds stored area only', async () => {
+  await firstOpening();
+  await reopen();
+  useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([
+      [MODEL, { translation: [5, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }],
+    ])),
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  render(<Probe />);
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'rotated model still reports invariant stored area', 2500);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  cleanup();
+
+  // Federation alignment ('same-crs' / 'reprojected') scales resident geometry in place without updating OPFS.
+  await reopen();
+  const spy = spyReadMeshes();
+  const current = useViewerStore.getState().models.get(MODEL)!;
+  useViewerStore.setState(({ models }) => ({
+    models: new Map(models).set(MODEL, { ...current, federationAlignmentStatus: 'same-crs' }),
+  }));
+  // Re-mesh Wall 2 into resident memory (alignment re-bakes resident positions).
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[2, [wideWall(2)]]]));
+
+  select({ modelId: MODEL, expressId: 1 });
+  const rescaledRoot = render(<Probe />);
+  assert.equal(spy.count(), 0, 'rescaled model does not read stale pre-alignment OPFS copy');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.doesNotMatch(rescaledRoot.textContent ?? '', /\b0\s*m²/);
+  assert.ok(rescaledRoot.querySelector('[data-status="partial"]'));
+
+  select({ modelId: MODEL, expressId: 2 });
+  assert.equal(latest?.summary?.meshArea.withMesh, 1, 'resident mesh on aligned model is still measured');
+  assert.equal(latest?.summary?.meshArea.total, 10);
+});
+
+it('#14770 federated reopened model with non-zero idOffset resolves stored mesh areas', async () => {
+  await firstOpening();
+  await reopen();
+  addStoredModel('annex', [wall(1, 0, [1, 0, 0, 1])], true);
+  assert.ok((useViewerStore.getState().models.get('annex')?.idOffset ?? 0) > 0, 'annex has non-zero idOffset');
+
+  select({ modelId: 'annex', expressId: 1 });
+  const root = render(<Probe />);
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'federated reopened model resolves stored area', 2500);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.match(root.textContent ?? '', /6\s*m²/);
+});
+
+it('#14770 rapid selection changes deduplicate in-flight OPFS reads and ignore stale completions', async () => {
+  await firstOpening();
+  await reopen();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const spy = spyReadMeshes(MODEL, async (orig) => {
+    await gate;
+    return orig();
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root = render(<Probe />);
+  assert.equal(spy.count(), 1);
+  assert.ok(root.querySelector('[data-status="running"]'));
+
+  // Switch to another stored wall in the same model while readback is still in flight.
+  select({ modelId: MODEL, expressId: 2 });
+  assert.equal(spy.count(), 1, 'in-flight read for same store is deduplicated');
+
+  release();
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'deduplicated read settles for latest selection', 2500);
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  assert.equal(spy.count(), 1);
+});
+
+it('#14770 seeded snapshot with missing OPFS backing reports unreadable instead of 0 m²', async () => {
+  await firstOpening();
+  await reopen();
+  const current = useViewerStore.getState().models.get(MODEL)!;
+  const orphanedStore = { ...current.ifcDataStore! };
+  const orphanedGeometry = { ...current.geometryResult!, meshes: [] };
+  seedSharedMeshedIds(orphanedGeometry, new Set([1]));
+  useViewerStore.setState(({ models }) => ({
+    models: new Map(models).set(MODEL, {
+      ...current,
+      ifcDataStore: orphanedStore,
+      geometryResult: orphanedGeometry,
+    }),
+  }));
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root = render(<Probe />);
+  await waitFor(
+    () => !root.querySelector('[data-status="running"]') && /“house” could not be read/.test(root.textContent ?? ''),
+    'missing backing reports unreadable',
+    2500,
+  );
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+  assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+  assert.doesNotMatch(root.textContent ?? '', /\b0\s*m²/);
+});

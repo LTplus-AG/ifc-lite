@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Canonical native selection/summary lifetime retained from MeasureQuantities (#7184).
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { resolve as resolveI18n } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
@@ -12,13 +13,22 @@ import { extractMaterialPropertiesOnDemand, extractProjectUnits, ProjectUnits, t
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
+import {
+  loadStoredMeshAreas,
+  planStoredMeshAreaTargets,
+  resolveSelectionMeshAreas,
+  type StoredAreaModel,
+} from './stored-mesh-areas';
 import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { pickIfcDensity, resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
 import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quantity-source';
+
+const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 
 export function useSelectionQuantitySummary() {
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
@@ -59,17 +69,82 @@ export function useSelectionQuantitySummary() {
   // thread on every selection click.
   const residentAreasByModel = useMemo(() => {
     const sources = models.size > 0 ? models : new Map([['__legacy__', { geometryResult }]]);
-    return new Map([...sources].map(([id, model]) => [id, {
-      meshes: model.geometryResult?.meshes ?? [],
-      areas: collectMeshAreas([model.geometryResult?.meshes]),
-    }]));
+    return new Map([...sources].map(([id, model]) => {
+      const meshes = model.geometryResult?.meshes ?? [];
+      const residentIds = new Set<number>();
+      for (const mesh of meshes) residentIds.add(mesh.expressId);
+      return [id, {
+        meshes,
+        residentIds,
+        areas: collectMeshAreas([meshes]),
+      }];
+    }));
   }, [models, geometryResult]);
   // Moves on metadata notifications AND content-only bumps, which supersede the sealed backing in place.
   const releasedRevision = useReleasedGeometryRevision();
-  const meshAreasByModel = useMemo(() => new Map([...residentAreasByModel].map(([id, source]) => [id,
-    withReleasedMeshAreas(new Map(source.areas), id, source.meshes),
+  const meshAreasByModel = useMemo(() => new Map([...residentAreasByModel].map(([id, source]) => [id, {
+    residentIds: source.residentIds,
+    areas: withReleasedMeshAreas(new Map(source.areas), id, source.meshes),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- withReleasedMeshAreas reads the released-geometry backing, which is superseded in place; releasedRevision is its only change signal.
-  ])), [residentAreasByModel, releasedRevision]);
+  }])), [residentAreasByModel, releasedRevision]);
+
+  const legacyModel = useMemo<StoredAreaModel | undefined>(() => (
+    models.size === 0 && geometryResult
+      ? {
+          id: '__legacy__',
+          name: resolveI18n('measure.quantities.singleModelSource'),
+          ifcDataStore: (ifcDataStore as IfcDataStore | null) ?? null,
+          geometryResult,
+          federationAlignmentStatus: undefined,
+        }
+      : undefined
+  ), [models.size, ifcDataStore, geometryResult]);
+
+  // Identify reopened models whose OPFS flat meshes are needed for the current
+  // selection and not yet cached on their store. Never reads at reopen time,
+  // and skips resident, deleted, instanced-only, and alignment-rescaled models.
+  const storedAreaPlan = useMemo(() => ({
+    request: {},
+    targets: planStoredMeshAreaTargets({
+      refs,
+      models,
+      legacyModel,
+      residentByModel: residentAreasByModel,
+      mutationViews,
+    }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationViews is edited in place; mutationVersion signals deletions/restores.
+  }), [refs, models, legacyModel, residentAreasByModel, mutationViews, mutationVersion]);
+
+  const [storedReadOutcome, setStoredReadOutcome] = useState<{
+    request: object;
+    errors: ReadonlyMap<string, string>;
+    revision: number;
+  }>({ request: {}, errors: EMPTY_ERRORS, revision: 0 });
+
+  useEffect(() => {
+    if (storedAreaPlan.targets.size === 0) return undefined;
+    let cancelled = false;
+    const entries = [...storedAreaPlan.targets.entries()];
+    void Promise.allSettled(entries.map(([, model]) => loadStoredMeshAreas(model))).then((results) => {
+      if (cancelled) return;
+      const errors = new Map<string, string>();
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          const [key, model] = entries[index];
+          const reason = result.reason instanceof ModelShapesUnreadableError
+            ? result.reason.message
+            : new ModelShapesUnreadableError(model, result.reason).message;
+          errors.set(key, reason);
+        }
+      });
+      setStoredReadOutcome((prev) => ({
+        request: storedAreaPlan.request,
+        errors,
+        revision: prev.revision + 1,
+      }));
+    });
+    return () => { cancelled = true; };
+  }, [storedAreaPlan]);
 
   const summary = useMemo(() => {
     if (refs.length === 0) return null;
@@ -125,15 +200,27 @@ export function useSelectionQuantitySummary() {
 
     // Resolved directly from `refs`, BEFORE the store-dependent loop below —
     // not inside it — so no store-related branch in that loop can ever skip
-    // it again. `meshAreasByModel` needs no store to build or to read.
-    let meshAreaIncomplete = 0;
-    const meshAreas: Array<number | undefined> = refs.map((ref) => {
-      // The legacy slot is stored as `__legacy__`; a selection names it `legacy` (as PropertiesPanel normalizes).
-      const entry = meshAreasByModel.get(models.size === 0 || ref.modelId === 'legacy' ? '__legacy__' : ref.modelId)
-        ?.get(toGlobalIdFromModels(models, ref.modelId, ref.expressId));
-      if (!entry) return undefined;
-      if (entry.incomplete) meshAreaIncomplete += 1;
-      return entry.area;
+    // it again. `meshAreasByModel` needs no store to build or to read; reopened
+    // models whose flat meshes stay in OPFS resolve from their per-store area
+    // cache once loaded on demand (#14770).
+    const storedSettled = storedReadOutcome.request === storedAreaPlan.request;
+    const {
+      meshAreas,
+      meshAreaIncomplete,
+      meshAreaLoading,
+      meshAreaUnreadable,
+      meshAreaUnreadableReasons,
+      meshAreaRescaled,
+      meshAreaRescaledReasons,
+    } = resolveSelectionMeshAreas({
+      refs,
+      models,
+      legacyModel,
+      residentByModel: residentAreasByModel,
+      meshAreasByModel,
+      mutationViews,
+      storedSettled,
+      storedErrors: storedSettled ? storedReadOutcome.errors : EMPTY_ERRORS,
     });
 
     const unitsCache = new Map<string, ProjectUnits>();
@@ -267,12 +354,17 @@ export function useSelectionQuantitySummary() {
       meshArea: rollupMeshArea(meshAreas),
       weights: rollupWeights(weightOutcomes),
       meshAreaIncomplete,
+      meshAreaLoading,
+      meshAreaUnreadable,
+      meshAreaUnreadableReasons,
+      meshAreaRescaled,
+      meshAreaRescaledReasons,
       elements: refs.length,
       withoutStore,
       rescaled,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
-  }, [refs, models, ifcDataStore, geometryResult, meshAreasByModel, mutationViews, mutationVersion]);
+  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, storedAreaPlan, storedReadOutcome, mutationViews, mutationVersion]);
 
   return { summary, refs, models, activeModelId };
 }

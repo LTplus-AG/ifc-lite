@@ -34,7 +34,8 @@ export async function resolvePlanCutMeshes(
 ): Promise<{ meshes: readonly MeshData[]; stored: PlanCutStored | null }> {
   await awaitStoredSceneRead();
   if (!modelId) return { meshes: fallbackMeshes, stored: null };
-  const liveFallback = useViewerStore.getState().models.get(modelId)?.geometryResult?.meshes ?? fallbackMeshes;
+  const modelMeshes = useViewerStore.getState().models.get(modelId)?.geometryResult?.meshes;
+  const liveFallback = modelMeshes ? selectModelMeshes(modelMeshes) : fallbackMeshes;
   const bound = bindStoredModels([modelId]);
   if (!bound) return { meshes: liveFallback, stored: null };
 

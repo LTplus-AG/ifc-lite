@@ -14,6 +14,8 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
+import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -22,21 +24,24 @@ import type { Zone, ZoneSet } from '@/lib/zones';
 import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
 import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
-import { usePlanCut, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
+import { usePlanCut, usePlanCutDrawing, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store/index';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { cleanup, render, waitFor } from '@/test/render';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture';
+import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { useDrawingGeneration } from './useDrawingGeneration';
 import { useExtraSectionCaps } from './useExtraSectionCaps';
 import { useZoneApportionment } from './useZoneApportionment';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
+import { recomputeZoneAssignmentsNow, useZoneAssignmentSync } from './useZoneAssignmentSync';
 import { exportZoneGeometry } from './useZoneGeometrySplit';
 import { exportZoneTable } from './useZoneTableExport';
 
@@ -828,6 +833,418 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       assert.equal(planBox.latest?.polygons.length, 0);
     } finally {
       endRead(false);
+      cleanup();
+    }
+  });
+
+  it('zones.apportion waits for storedSceneRead, refreshes straddlers, and refuses as stale on withdrawal', async () => {
+    const apportionOp = zoneOperations.find((op) => op.id === 'zones.apportion');
+    assert.ok(apportionOp);
+    const makeCtx = (): OperationExecutionContext => ({
+      host: {} as OperationExecutionContext['host'],
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'application/octet-stream', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    });
+
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      let settled = false;
+      const opP = (apportionOp.execute({ set_id: ZONE_SET.id }, makeCtx()) as Promise<{ native_json: string }>)
+        .then((res) => { settled = true; return res; });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(settled, false, 'zones.apportion waits while storedSceneRead is active');
+
+      useViewerStore.setState({
+        models: new Map([[MODEL, reopenedModel]]),
+        ifcDataStore: reopenedModel.ifcDataStore,
+        geometryResult: reopenedModel.geometryResult,
+      });
+      endRead(true);
+
+      const raw = await opP;
+      const parsed = JSON.parse(raw.native_json) as { apportioned_count: number; refused_count: number };
+      assert.equal(parsed.apportioned_count, 1, 'Wall 2 is apportioned after storedSceneRead publishes');
+      assert.equal(parsed.refused_count, 0);
+      assert.ok(useViewerStore.getState().zoneApportionment.get(ZONE_SET.id)?.byElement.has(2));
+    } finally {
+      endRead(true);
+    }
+
+    // Withdrawn storedSceneRead must fail as stale without storing an empty apportionment entry.
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endWithdrawn = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const opP = apportionOp.execute({ set_id: ZONE_SET.id }, makeCtx());
+      endWithdrawn(false);
+      await assert.rejects(
+        opP,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+      );
+      assert.equal(useViewerStore.getState().zoneApportionment.size, 0);
+    } finally {
+      endWithdrawn(false);
+    }
+  });
+
+  it('zone table export waits for a second model in storedSceneRead even when the first model has a fresh cached entry', async () => {
+    await firstOpening([]);
+    const baseModelA = useViewerStore.getState().models.get(MODEL)!;
+    const wallA = { ...wall(102, 0.5, [0, 1, 0, 1]), geometryVolume: 1 };
+    const modelA = {
+      ...baseModelA,
+      id: 'model-a',
+      name: 'model-a',
+      idOffset: 100,
+      maxExpressId: 7,
+      geometryResult: { ...baseModelA.geometryResult!, meshes: [wallA] },
+    };
+
+    const reopenedScene = await reopen();
+    const reopenedModelB = useViewerStore.getState().models.get(MODEL)!;
+    const renderer = getGlobalRenderer()!;
+    reopenedScene.queueMeshes([wallA]);
+    reopenedScene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
+
+    const placeholderB = { ...reopenedModelB, ifcDataStore: null, geometryResult: null };
+    useViewerStore.setState({
+      models: new Map([['model-a', modelA], [MODEL, placeholderB]]),
+      ifcDataStore: modelA.ifcDataStore,
+      geometryResult: modelA.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+    const cachedBefore = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
+    assert.ok(cachedBefore?.byElement.has(102), 'Model A straddler is cached before Model B finishes reading');
+    assert.equal(cachedBefore?.byElement.has(2), false);
+
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      let csv = '';
+      let settled = false;
+      const exportP = exportZoneTable(ZONE_SET, 'mesh', 'csv', (bytes) => {
+        csv = new TextDecoder().decode(bytes);
+      }).then((res) => { settled = true; return res; });
+
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(settled, false, 'exportZoneTable must wait for Model B instead of serving Model A cached entry');
+
+      useViewerStore.setState({
+        models: new Map([['model-a', modelA], [MODEL, reopenedModelB]]),
+      });
+      endRead(true);
+
+      await exportP;
+      const entryAfter = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
+      assert.ok(entryAfter?.byElement.has(102), 'Model A straddler remains apportioned');
+      assert.ok(entryAfter?.byElement.has(2), 'Model B straddler is apportioned after storedSceneRead publishes');
+      assert.match(csv, /model-a/);
+      assert.match(csv, /house/);
+    } finally {
+      endRead(true);
+    }
+  });
+
+  it('zones.table.export waits before capturing export inputs so publish does not turn a valid export stale', async () => {
+    const tableExportOp = zoneOperations.find((op) => op.id === 'zones.table.export');
+    assert.ok(tableExportOp);
+    const created: Array<{ filename: string; data: Uint8Array | string }> = [];
+    const makeCtx = (): OperationExecutionContext => ({
+      host: {} as OperationExecutionContext['host'],
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: {
+        create: async (req: { filename: string; mimeType: string; data: Uint8Array | string }) => {
+          created.push({ filename: req.filename, data: req.data });
+          const bytes = typeof req.data === 'string' ? req.data.length : req.data.byteLength;
+          return { artifact_id: 'a-csv', filename: req.filename, mime_type: req.mimeType, bytes };
+        },
+      } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    });
+
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      let settled = false;
+      const opP = (tableExportOp.execute({ set_id: ZONE_SET.id, basis: 'mesh', format: 'csv' }, makeCtx()) as Promise<{ native_json: string }>)
+        .then((res) => { settled = true; return res; });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(settled, false, 'zones.table.export waits while storedSceneRead is active');
+
+      useViewerStore.setState((state) => ({
+        models: new Map([[MODEL, reopenedModel]]),
+        ifcDataStore: reopenedModel.ifcDataStore,
+        geometryResult: reopenedModel.geometryResult,
+        geometryContentVersion: state.geometryContentVersion + 1,
+      }));
+      endRead(true);
+
+      const raw = await opP;
+      const parsed = JSON.parse(raw.native_json) as { artifact: { artifact_id: string; bytes: number } | null };
+      assert.ok(parsed.artifact && parsed.artifact.bytes > 0);
+      assert.equal(created.length, 1);
+      const csv = typeof created[0].data === 'string' ? created[0].data : new TextDecoder().decode(created[0].data);
+      assert.match(csv, /Wall 2,Takt,Zone A,Zone A,true,0\.5,0\.5,1,mesh/);
+    } finally {
+      endRead(true);
+    }
+
+    // Withdrawn storedSceneRead must fail as stale without emitting an artifact.
+    created.length = 0;
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endWithdrawn = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const opP = tableExportOp.execute({ set_id: ZONE_SET.id, basis: 'mesh', format: 'csv' }, makeCtx());
+      endWithdrawn(false);
+      await assert.rejects(
+        opP,
+        (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STATE_CHANGED,
+      );
+      assert.equal(created.length, 0);
+    } finally {
+      endWithdrawn(false);
+    }
+  });
+
+  it('debounced useZoneAssignmentSync recompute past 200 ms does not falsely fail apportionment or write-back', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    const origBacking = getOpfsAnalysisBacking(reopenedModel.ifcDataStore)!;
+    let onReadDone: (() => void) | null = null;
+    setOpfsAnalysisBacking(reopenedModel.ifcDataStore, {
+      ...origBacking,
+      readMeshes: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 260));
+        const meshes = await origBacking.readMeshes();
+        queueMicrotask(() => { onReadDone?.(); });
+        return meshes;
+      },
+    });
+
+    const placeholder = { ...reopenedModel, ifcDataStore: null, geometryResult: null };
+    useViewerStore.setState({
+      editEnabled: true,
+      models: new Map([[MODEL, placeholder]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+      mutationViews: new Map(),
+    });
+
+    let computeSetFn!: ReturnType<typeof useZoneApportionment>['computeSet'];
+    function Harness() {
+      useZoneAssignmentSync();
+      computeSetFn = useZoneApportionment().computeSet;
+      return <TooltipProvider><ZoneWriteBackControl zoneSet={ZONE_SET} /></TooltipProvider>;
+    }
+    const rendered = render(<Harness />);
+
+    // Part 1: computeSet survives the 200 ms debounced zoneAssignments Map replacement mid-read.
+    const endRead1 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const apportionP = computeSetFn(ZONE_SET);
+      act(() => {
+        useViewerStore.setState({
+          models: new Map([[MODEL, reopenedModel]]),
+          ifcDataStore: reopenedModel.ifcDataStore,
+          geometryResult: reopenedModel.geometryResult,
+        });
+        endRead1(true);
+      });
+      const entry = await apportionP;
+      assert.ok(entry.byElement.has(2), 'apportionment succeeds across 200 ms debounced assignment sync');
+    } finally {
+      endRead1(true);
+    }
+
+    // Part 2: ZoneWriteBackControl Write survives the same 200 ms debounced recompute.
+    act(() => {
+      useViewerStore.setState({
+        models: new Map([[MODEL, placeholder]]),
+        ifcDataStore: null,
+        geometryResult: null,
+        zoneAssignments: new Map(),
+        zoneApportionment: new Map(),
+        mutationViews: new Map(),
+      });
+    });
+    const writeBtn = [...rendered.querySelectorAll('button')].find((b) => /write to model/i.test(b.textContent ?? ''));
+    assert.ok(writeBtn, 'Write to model button rendered');
+    const readSettled = new Promise<void>((resolve) => { onReadDone = resolve; });
+    const endRead2 = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      act(() => { writeBtn.click(); });
+      act(() => {
+        useViewerStore.setState({
+          models: new Map([[MODEL, reopenedModel]]),
+          ifcDataStore: reopenedModel.ifcDataStore,
+          geometryResult: reopenedModel.geometryResult,
+        });
+        endRead2(true);
+      });
+      await readSettled;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.ok(
+        (useViewerStore.getState().mutationViews.get(MODEL)?.getMutations().length ?? 0) > 0,
+        'ZoneWriteBackControl writes properties across 200 ms debounced assignment sync',
+      );
+    } finally {
+      endRead2(true);
+      cleanup();
+    }
+  });
+
+  it('plan cut excludes type-library shapes from meshLimit on a freshly opened model', async () => {
+    await firstOpening([]);
+    const current = model();
+    const typeShapes = Array.from({ length: 5 }, (_, idx) => ({
+      ...wall(100 + idx, 10 + idx, [0.5, 0.5, 0.5, 1]),
+      geometryClass: GEOM_CLASS_INSTANCED_TYPE,
+    }));
+    const combinedMeshes = [...current.geometryResult.meshes, ...typeShapes];
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...current, geometryResult: { ...current.geometryResult, meshes: combinedMeshes } }]]),
+      geometryResult: { ...current.geometryResult, meshes: combinedMeshes },
+    });
+    const placedOnly = selectModelMeshes(combinedMeshes);
+    assert.equal(placedOnly.length, 3);
+    assert.equal(combinedMeshes.length, 8);
+
+    let latest: PlanCutResult | null = null;
+    const req = {
+      key: 'type-library-limit-check',
+      scope: `${MODEL}:1`,
+      modelId: MODEL,
+      hasStoredMeshes: false,
+      meshes: placedOnly,
+      cutY: 0.5,
+      map: (x: number, z: number): [number, number] => [x, z],
+      meshLimit: 5,
+    };
+    function Harness(): null {
+      latest = usePlanCutDrawing(req);
+      return null;
+    }
+    render(<Harness />);
+    await waitFor(() => Boolean(latest?.settled && !latest.loading), 'plan cut settles with type shapes filtered', 3000);
+    assert.equal(latest!.simplified, false, 'type-library shapes must not trigger simplified fallback');
+    assert.equal(latest!.failed, false);
+    const cutIds = [...new Set(latest!.polygons.map((p) => p.entityId))].sort((a, b) => a - b);
+    assert.deepEqual(cutIds, [1, 2, 5]);
+    cleanup();
+  });
+
+  it('ZoneWriteBackControl spatial-zone emission waits during storedSceneRead and clears loading on withdrawal', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+    const placeholder = { ...reopenedModel, ifcDataStore: null, geometryResult: null };
+
+    useViewerStore.setState({
+      editEnabled: true,
+      models: new Map([[MODEL, placeholder]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+      mutationViews: new Map(),
+    });
+    const rendered = render(<TooltipProvider><ZoneWriteBackControl zoneSet={ZONE_SET} /></TooltipProvider>);
+    const emitBtn = [...rendered.querySelectorAll('button')].find((b) => /write zones to ifc/i.test(b.textContent ?? ''));
+    assert.ok(emitBtn, 'Write zones to IFC button rendered');
+
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      act(() => { emitBtn.click(); });
+      assert.equal(emitBtn.disabled, true, 'emit button disables while waiting for storedSceneRead');
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(useViewerStore.getState().mutationViews.size, 0, 'does not emit before storedSceneRead publishes');
+
+      act(() => {
+        useViewerStore.setState({
+          models: new Map([[MODEL, reopenedModel]]),
+          ifcDataStore: reopenedModel.ifcDataStore,
+          geometryResult: reopenedModel.geometryResult,
+        });
+        endRead(true);
+      });
+      await waitFor(() => !emitBtn.disabled, 'emit button re-enables after publish', 2000);
+      assert.ok(useViewerStore.getState().zoneAssignments.size > 0, 'assignments refreshed after storedSceneRead');
+      assert.ok(useViewerStore.getState().mutationViews.has(MODEL), 'spatial-zone emission reached published model');
+    } finally {
+      endRead(true);
+    }
+
+    // Withdrawn storedSceneRead clears emitting loading state without touching mutationViews.
+    act(() => {
+      useViewerStore.setState({
+        models: new Map([[MODEL, placeholder]]),
+        ifcDataStore: null,
+        geometryResult: null,
+        zoneAssignments: new Map(),
+        zoneApportionment: new Map(),
+        mutationViews: new Map(),
+      });
+    });
+    const endWithdrawn = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      act(() => { emitBtn.click(); });
+      assert.equal(emitBtn.disabled, true);
+      act(() => { endWithdrawn(false); });
+      await waitFor(() => !emitBtn.disabled, 'emit button clears loading state on withdrawal', 2000);
+      assert.equal(useViewerStore.getState().mutationViews.size, 0);
+    } finally {
+      endWithdrawn(false);
       cleanup();
     }
   });

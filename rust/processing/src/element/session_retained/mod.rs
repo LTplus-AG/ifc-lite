@@ -26,6 +26,7 @@ mod publication_mesh;
 pub(super) mod presentation;
 pub(super) mod model;
 mod restart_budget;
+mod unit_lanes;
 mod cancellation;
 mod drive;
 mod acceptance;

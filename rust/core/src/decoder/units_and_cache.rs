@@ -114,6 +114,16 @@ impl EntityDecoder<'_> {
     /// source authority like the other raw cache importers.
     pub fn seed_unit_scales(&mut self, length_unit_scale: f64, plane_angle_to_radians: f64) {
         self.revoke_cache_authority();
+        self.set_unit_scales(length_unit_scale, plane_angle_to_radians);
+    }
+
+    /// [`Self::seed_unit_scales`] with units of this decoder's own source: it
+    /// keeps its authority. What it derives stays apart from decoders in other units.
+    pub(crate) fn adopt_source_units(&mut self, units: &crate::UnitScales) {
+        self.set_unit_scales(units.geometry_length_scale(), units.plane_angle_to_radians);
+    }
+
+    fn set_unit_scales(&mut self, length_unit_scale: f64, plane_angle_to_radians: f64) {
         self.execution_owner.changed();
         if self.length_unit_scale_cache != Some(length_unit_scale)
             || self.plane_angle_to_radians_cache != Some(plane_angle_to_radians)

@@ -41,7 +41,7 @@ import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
-import { projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
+import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
 import { ownPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 
 type MeasureSubject = Omit<PropertyRule, 'op' | 'value' | 'valueKind'> | Omit<QuantityRule, 'op' | 'value'>;
@@ -51,6 +51,7 @@ export interface MeasureValue {
   values: ReadonlyArray<string | number>;
   unit?: string;
   valueUnits: ReadonlyArray<string | undefined>;
+  /** `NaN` for a value whose unit cannot be read. */
   valueSiScales: ReadonlyArray<number | undefined>;
   /** Properties only: one display value per matched property, a list or table as its joined text. */
   displayValues?: ReadonlyArray<string>;
@@ -109,9 +110,7 @@ function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, st
       // share the property's unit.
       const unit = p.unit ?? projectUnitSymbol(store, p.dataType);
       // A unit with an offset (°F) has no SI factor alone: the value stays as written.
-      const siScale = p.unit !== undefined
-        ? (p.unitSiOffset === undefined ? p.unitSiScale : undefined)
-        : projectSiScale(store, p.dataType);
+      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType);
       displayValues.push(stringifyValue(p.value));
       for (const value of propertyCandidates(p)) {
         values.push(value);

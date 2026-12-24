@@ -1377,6 +1377,15 @@ quantity retains `explicitUnitUnresolved: true`; its scale is unavailable
 (`NaN`), rather than silently inheriting a project scale. Consumers must not
 publish that raw value as a physical SI measurement.
 
+The same holds for the project's own unit. `ProjectUnits` tells two cases
+apart: a kind the file leaves out (`isOmitted`) may be taken as SI, or as the
+square and cube of the length unit, while a kind it declares in a way that
+cannot be read (`isUnreadable`) has no scale. `projectUnitSiScale` and
+`quantitySiScale` then answer `NaN`. To compare two files, `scaledPropertyValue`
+and `scaledQuantityValue` answer such a number as text together with how the
+file writes the unit, so that it equals neither the same number in metres nor
+one in another unknown unit.
+
 Structural reads via `extractStructuralOnDemand` preserve IFC2X3 action
 references (`CausedBy`, `VaryingAppliedLoadLocation`, ordered
 `SubsequentAppliedLoads`) and varying surface-member values

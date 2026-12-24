@@ -16,6 +16,7 @@ import {
 } from './project-units-symbols.js';
 import { ProjectUnits, declaredProjectUnits, type ResolvedUnit } from './project-unit-set.js';
 import { CONVERSION_BASED_UNIT_FACTORS } from './unit-extractor.js';
+import { unitRecordText } from './unit-record-text.js';
 import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitWalk } from './project-unit-walk.js';
 
 export type { MeasureUnit };
@@ -314,14 +315,19 @@ export function extractProjectUnits(
       ? 'Native project unit assignment is empty' : 'Native project unit assignment exceeds the read limit');
   }
 
-  // What is declared, but cannot be read. A member that does not even say its kind may be of any (#14923).
-  const unread = new Set<string>();
-  let broken = unitList.length === 0;
+  // What is declared, but cannot be read, as the file writes it. A member that does not even say its kind may be of
+  // any (#14923).
+  const unread = new Map<string, string>(), broken: string[] = [];
+  const cannotRead = (kind: string | null, id?: number): void => {
+    const text = id === undefined ? '?' : unitRecordText(source, entityIndex, id);
+    if (!kind) broken.push(text);
+    else if (!unread.has(kind)) unread.set(kind, text);
+  };
   for (const ref of unitList) {
     const unitRef = readEntity ? getReference(ref) : typeof ref === 'number' ? ref : undefined;
     if (unitRef === undefined) {
       if (readEntity) throw new ProjectUnitReadError('Native project unit assignment member is unreadable');
-      broken = true;
+      cannotRead(null);
       continue;
     }
     let reader = readEntity;
@@ -344,19 +350,19 @@ export function extractProjectUnits(
       // @raw-entity-enumeration-ok the kind of a parsed unit that has no usable scale
       const record = entityIndex.byId.get(unitRef), lost = record ? extractor.extractEntity(record) : null;
       const kind = lost && TYPED_UNITS.has(lost.type.toUpperCase()) ? cleanEnum(lost.attributes?.[1]) : null;
-      if (kind) unread.add(kind);
-      else broken = true;
+      cannotRead(kind, unitRef);
       continue;
     }
     if (entry.monetary) {
       monetary ??= entry.resolved;
     } else if (entry.unitType && !byType.has(entry.unitType)) {
       byType.set(entry.unitType, entry.resolved);
-      if (!entry.resolved) unread.add(entry.unitType);
+      if (!entry.resolved) cannotRead(entry.unitType, unitRef);
     } else if (readEntity && entry.unitType) {
       throw new ProjectUnitReadError('Native project unit assignment repeats a unit type');
-    } else if (!entry.unitType) broken = true;
+    } else if (!entry.unitType) cannotRead(null, unitRef);
   }
 
-  return new ProjectUnits(byType, monetary, broken ? 'rest' : unread);
+  const unreadable = broken.length > 0 || unitList.length === 0 ? 'rest' : new Set(unread.keys());
+  return new ProjectUnits(byType, monetary, unreadable, { written: unread.set('', broken.sort().join()) });
 }

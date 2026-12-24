@@ -80,7 +80,8 @@ function sourceUnitFor(pu: ProjectUnits, kind: ColumnUnitKind): (LinearUnit & { 
     return { scale: lin.scale, offset: lin.offset, symbol: declared.symbol };
   }
   const power = AREA_VOLUME_POWER[kind.unitType];
-  if (power === undefined) return undefined;
+  // An area unit that is declared but cannot be read is not the square of the length unit (#14926).
+  if (power === undefined || !pu.isOmitted(kind.unitType)) return undefined;
   // Derive only from a DECLARED length unit: `unitForMeasure` falls back to
   // the SI metre, which would label a unit-less file's areas `m²` (#4833).
   if (!pu.resolvedForUnitType('LENGTHUNIT')) return undefined;
@@ -205,7 +206,10 @@ function resolveTarget(
   return { scale: def.scale, offset: def.offset, symbol: kind.defaultSymbol };
 }
 
-/** Whether a number of `rows` was left without a unit in `converted`, and so out of every sum. */
-export function leavesOutNumbers(rows: readonly { values: CellValue[] }[], converted: readonly { values: CellValue[] }[]): boolean {
-  return rows.some((row, r) => row.values.some((value, i) => typeof value === 'number' && typeof converted[r]?.values[i] === 'string'));
+/** Whether a number of `rows` is without a known unit in `converted`, and so out of every sum. The list engine already
+ *  gives a quantity as text when its own unit has no place in the column. */
+export function leavesOutNumbers(rows: readonly { values: CellValue[] }[], converted: readonly { values: CellValue[] }[],
+  columns: readonly ColumnDefinition[]): boolean {
+  return rows.some((row, r) => row.values.some((value, i) => typeof converted[r]?.values[i] === 'string'
+    && (typeof value === 'number' || columns[i]?.quantityType !== undefined)));
 }

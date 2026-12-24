@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Canonical native selection/summary lifetime retained from MeasureQuantities (#7184).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { resolve as resolveI18n } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
@@ -24,6 +24,7 @@ import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { pickIfcDensity, resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
 import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quantity-source';
@@ -33,6 +34,7 @@ const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 export function useSelectionQuantitySummary() {
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
   const selectedEntitiesSet = useViewerStore((s) => s.selectedEntitiesSet);
+  const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const { models, ifcDataStore, geometryResult, activeModelId } = useIfc();
@@ -367,7 +369,7 @@ export function useSelectionQuantitySummary() {
       rescaled,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
-  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, storedAreaPlan, storedReadOutcome, mutationViews, mutationVersion]);
+  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, storedAreaPlan, storedReadOutcome, mutationViews, mutationVersion, sceneReadRev]);
 
   return { summary, refs, models, activeModelId };
 }

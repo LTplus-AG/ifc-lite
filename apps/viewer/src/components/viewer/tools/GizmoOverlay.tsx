@@ -50,6 +50,7 @@ import { canMutate } from '@/store/mutation-permission';
 import { useIfc } from '@/hooks/useIfc';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
 import { getEntityCenter } from '@/utils/viewportUtils';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { dragTranslation } from '@/lib/model-placement/drag';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { IFC_AXIS_COLORS } from '@/lib/viewport-ui/overlay-theme';
@@ -85,6 +86,7 @@ export function GizmoOverlay() {
   const translateEntity = useViewerStore((s) => s.translateEntity);
   const readEntityPosition = useViewerStore((s) => s.readEntityPosition);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const { models, geometryResult } = useIfc();
 
   // Drag state — refs instead of state to avoid re-render thrashing.
@@ -166,7 +168,11 @@ export function GizmoOverlay() {
   const axisPerMeter: Partial<Record<Axis, Vec2>> = {};
   const axisWorldLengths: Partial<Record<Axis, number>> = {};
   for (const axis of ['x', 'y', 'z'] as const) {
-    const off = AXIS_RENDERER_OFFSET[axis];
+    // The axes of the model's file, as they stand in the scene: the element
+    // stays under the pointer and the drag is saved in the file's axes (#14907).
+    const unit = AXIS_RENDERER_OFFSET[axis];
+    const [ox, oy, oz] = displayedMove({ models, modelPlacement }, ready.modelId, [unit.x, unit.y, unit.z]);
+    const off: Vec3 = { x: ox, y: oy, z: oz };
     // Probe at 1 metre to measure pixels-per-metre along this
     // axis. If the axis is nearly parallel to the camera view
     // direction the projected length is tiny — we clamp the

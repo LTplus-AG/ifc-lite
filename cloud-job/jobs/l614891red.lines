@@ -1,0 +1,1 @@
+bash ~/runner/cloud-job/red-14568.sh | tee ~/red-14568.txt

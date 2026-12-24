@@ -487,7 +487,7 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     assert.equal(sourceCreate?.args[6], 3);
   });
 
-  it('shares one bounded work budget across broad source reference attributes', () => {
+  it('leaves out a list of the file that is too long to follow, and publishes the edit (#14773)', () => {
     const broadStore = Object.create(dataStore) as IfcDataStore;
     const references = Array.from({ length: 5_000 }, () => '#4');
     Object.defineProperty(broadStore, 'getEntity', {
@@ -499,11 +499,10 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     });
     const { adapter, calls } = fixture(true, broadStore, () => true);
 
-    assert.throws(
-      () => adapter.setPositionalAttribute({ modelId: MODEL, expressId: 3 }, 1, '#4'),
-      /traversal work budget/,
-    );
-    assert.deepEqual(calls, [], 'budget exhaustion must happen before any room shell is published');
+    adapter.setPositionalAttribute({ modelId: MODEL, expressId: 3 }, 1, '#4');
+    const sent = calls.flatMap((call) => call.kind === 'attribute' && call.args[1] === 3 ? [call.args[2]] : []);
+    assert.ok(sent.includes('bsi::ifc::prop::FirstOperand'));
+    assert.ok(!sent.includes('bsi::ifc::prop::SecondOperand'));
   });
 
   for (const scope of ['single', 'private'] as const) {

@@ -11,10 +11,11 @@ import { createStyleEntityReader } from './style-entity-reader.js';
  * relationships still list them until export. A deletion by name hides every set
  * of that name; one by GlobalId hides only that set, so a derived element must
  * still get its namesakes (#14560). Neither applies to a predefined set, which
- * export keeps as well (#14584, #14924).
+ * export keeps as well (#14584, #14924). `sourceChanges` is the source's change list
+ * where the caller has it: making it reads every quantity of the source from the file (#14881).
  */
-export function deletedDefinitions(view: MutablePropertyView | null, source: number): (id: number, type: string | null | undefined, attributes: readonly unknown[]) => boolean {
-  const changes = (view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
+export function deletedDefinitions(view: MutablePropertyView | null, source: number, sourceChanges?: readonly EffectiveChange[]): (id: number, type: string | null | undefined, attributes: readonly unknown[]) => boolean {
+  const changes = (sourceChanges ?? view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
     && (change.kind === 'pset-deleted' || change.kind === 'qset-deleted'));
   return (id, type, [globalId, , name]) => {
     const definition = type?.toUpperCase();

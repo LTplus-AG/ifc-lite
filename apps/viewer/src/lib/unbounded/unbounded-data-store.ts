@@ -70,6 +70,7 @@ export class UnboundedDataStore implements IfcDataStore {
   private indexReadyResolve: (() => void) | null = null;
   private readonly indexReadyPromise: Promise<void>;
   private indexReady = false;
+  private ended = false;
   private hydrationGeneration = 0;
   private readonly hydrated = new Map<number, HydratedEntry>();
   /** Active single-slot fallback for an entry whose retained bytes exceed `MAX_HYDRATED_BYTES`. */
@@ -174,6 +175,7 @@ export class UnboundedDataStore implements IfcDataStore {
 
   /** Settle pending GUID queries when the owner abandons an unfinished scan. */
   endSession(): void {
+    this.ended = true;
     this.indexReady = false;
     this.indexReadyResolve?.();
     this.indexReadyResolve = null;
@@ -181,6 +183,8 @@ export class UnboundedDataStore implements IfcDataStore {
   }
 
   isIndexReady(): boolean { return this.indexReady; }
+  /** Nothing more can be read: unlike an index that is not ready yet, this is final (#14898). */
+  isSessionEnded(): boolean { return this.ended; }
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
   isEntitySetsTruncated(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.setsTruncated); }

@@ -280,7 +280,7 @@ export class Renderer extends RendererOverlaySurface {
             getDepthProbe: () => this.depthProbe, clearDepthProbe: () => { this.depthProbe = null; },
             getPostPasses: () => this.postPasses, clearPostPasses: () => { this.postPasses = null; },
             getRasterResolve: () => this.rasterResolve, clearRasterResolve: () => { this.rasterResolve = null; },
-            hoverMeshes: this.hoverMeshes, hoverBatches: this.hoverBatches,
+            hoverMeshes: this.hoverMeshes, hoverBatches: this.hoverBatches, entityLayers: this.entityLayers,
             getSkyPass: () => this.skyPass, clearSkyPass: () => { this.skyPass = null; },
             getShadowPass: () => this.shadowPass, clearShadowPass: () => { this.shadowPass = null; },
             drawStream: this.drawStream,

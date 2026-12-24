@@ -22,7 +22,7 @@ import type { SiteContextCategoryMessage } from './site-context-job';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
 
-export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival }) => Promise<string | null>;
+export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival; onError: (message: string) => void }) => Promise<string | null>;
 
 export interface LoadSiteContextOptions {
   anchorModelId: string;
@@ -79,8 +79,9 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     const file = new File([category.bytes.slice().buffer], siteContextFileName(kind));
     const siteContextArrival = { run: abort, anchorModelId: options.anchorModelId, isCurrent: current };
     let modelId: string | null;
+    let reason = '';
     try {
-      modelId = await options.addModel(file, { name: siteContextModelName(kind), siteContextArrival });
+      modelId = await options.addModel(file, { name: siteContextModelName(kind), siteContextArrival, onError: message => { reason = `: ${message}`; } });
     } catch (error) {
       // A load that throws fails this category only: the chain goes on to the next category and the
       // run still settles (an unhandled rejection here left the request running forever; #10481 review).
@@ -104,7 +105,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       const previous = [...store().siteContextModels].some(([, record]) => record.kind === kind);
       store().setSiteContextCategory(abort, kind, {
         status: 'error',
-        issues: [...(kept?.issues ?? []), { code: 'site-context-load-failed', severity: 'error', message: `the new ${kind} could not be loaded${previous ? '; the previous one is still shown' : ''}` }],
+        issues: [...(kept?.issues ?? []), { code: 'site-context-load-failed', severity: 'error', message: `the new ${kind} could not be loaded${previous ? '; the previous one is still shown' : ''}${reason}` }],
       });
       return;
     }

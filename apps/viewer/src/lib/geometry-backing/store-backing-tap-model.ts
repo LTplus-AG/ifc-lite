@@ -9,11 +9,13 @@ import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/i
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
 import type { ResupplyState } from './instanced-resupply';
+import type { Move, ShapeMoveListener } from './moved-shapes';
+import { newPlacement, type StoredPlacement } from './stored-placement';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 /** The store fields the tap reads. */
 export interface TapState {
-  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number }>;
+  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
   geometryContentVersion: number;
 }
 
@@ -23,7 +25,7 @@ export interface Tracked extends ResupplyState {
   backing?: ModelGeometryBacking;
   /** Per-model generation number (1 for a model's first generation). */
   number: number;
-  /** Generations kept until this one is acknowledged complete and current. */
+  /** Older generations: each stays durable until this one is acknowledged complete and current (`seal`). */
   retained: string[];
   meshes: MeshData[] | undefined;
   /** Immutable snapshot of the store meshes this generation holds, in record order. The store
@@ -48,6 +50,10 @@ export interface Tracked extends ResupplyState {
   registered?: boolean;
   /** A seal is closing and acknowledging this generation: its writer takes no more appends (r4647508608). */
   sealing?: boolean;
+  /** Flat arrays were moved in place since: nothing is released against it, and a seal stores the model again (#14895). */
+  rewritten?: boolean;
+  /** `ModelGeometryBacking.placement`, one for all generations of the model. */
+  placement: StoredPlacement;
   revision: number; // the model's shard revision (`holdsDrawnShards`) whose set this generation holds
 }
 
@@ -62,6 +68,16 @@ export interface ModelBackingStatus {
   complete: boolean;
   instancedLost: boolean;
   error?: string;
+}
+
+/** A generation record with nothing in it yet. */
+export function blankGeneration(
+  key: string, meshes: MeshData[] | undefined, revision: number, previous?: Tracked,
+  members: () => readonly MeshData[] = () => [], placement = previous?.placement,
+): Tracked {
+  return { key, number: (previous?.number ?? 0) + 1, meshes, members: [], consumed: 0, chain: Promise.resolve(),
+    instancedLost: false, shards: 0, occurrences: 0, sources: [], areas: new Map(), placement: placement ?? newPlacement(members),
+    retained: previous ? [...previous.retained, previous.key] : [], registered: previous?.registered, revision };
 }
 
 /** One model's status row; `missedShards`: shards were enqueued before the tap started. */
@@ -97,8 +113,51 @@ export function releaseCandidateOf(modelId: string, tracked: Tracked | undefined
   { backing: ModelGeometryBacking; meshes: MeshData[] } | undefined {
   const backing = tracked?.backing, meshes = tracked?.meshes;
   if (!tracked || !backing || !meshes || !tracked.registered || acknowledged !== tracked || tracked.stale
-    || tracked.failure || tracked.instancedLost || tracked.carrying || tracked.replaced || missedShards
+    || tracked.failure || tracked.rewritten || tracked.instancedLost || tracked.carrying || tracked.replaced || missedShards
     || hasPendingInstancedShards(modelId)) return undefined;
   if (!backing.isCurrent || !backing.isComplete || tracked.consumed !== meshes.length || meshes.some(isReleasedMesh)) return undefined;
   return { backing, meshes };
+}
+
+/**
+ * Writes what the scene moves into the tracked models it belongs to (#14895). A flat mesh is found by the array that was
+ * written, so elements made in the session, whose ids lie above the file's, count too. Repeated shapes come from the file
+ * alone (every `enqueueInstancedShards` is a loader's), so the file's id range finds them; ids two models share count for both.
+ */
+export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: () => TapState['models']): ShapeMoveListener {
+  let last: Move = [0, 0, 0];
+  /** Elements of a storey move alike: one tuple for all, as a model can hold several hundred thousand of them. */
+  const shared = (x: number, y: number, z: number): Move => (last[0] === x && last[1] === y && last[2] === z ? last : (last = [x, y, z]));
+  return {
+    rewritten(positions) {
+      const ids = new Set(positions.values());
+      for (const entry of tracked.values()) {
+        const directory = entry.backing?.directory;
+        // Asked on every step of a drag: a model without the element is not searched. One that is still being stored may not know it yet.
+        if (entry.rewritten || (directory && directory.meshCount >= entry.consumed && ![...ids].some((id) => directory.has(id)))) continue;
+        // A compact mesh was decoded before it was written.
+        entry.rewritten = entry.members.some((mesh) => !mesh.compact && positions.has(mesh.positions));
+      }
+    },
+    instancesMoved(moves) {
+      const now = models();
+      for (const [modelId, { placement }] of tracked) {
+        const model = now.get(modelId);
+        if (!model) continue;
+        const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
+        for (const [id, [x, y, z]] of moves) {
+          if (id < from || id > to) continue;
+          const [dx, dy, dz] = placement.instanceMoves.get(id) ?? [0, 0, 0];
+          placement.instanceMoves.set(id, shared(x + dx, y + dy, z + dz));
+          placement.revision++;
+        }
+      }
+    },
+    // An element that has moved already stands at its lift: a later part of it joins it there.
+    instancesLifted(modelId, lifts) {
+      const placement = tracked.get(modelId)?.placement;
+      if (placement) for (const [id, y] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(0, y, 0)); placement.revision++; }
+    },
+    movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
+  };
 }

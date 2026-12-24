@@ -15,11 +15,12 @@ const writesByEditor = new WeakMap<StoreEditor, number>();
 const MAX_EFFECTIVE_METADATA_WRITES = 10000;
 
 /** Atomic split/copy batches share one draft editor; the budget therefore covers
- * the complete operation, including assembly parts and repeated source copies. */
-export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore): void {
+ * the complete operation, including assembly parts and repeated source copies.
+ * `sourceChanges` is the source's change list where the caller has it (#14881). */
+export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore, sourceChanges?: readonly EffectiveChange[]): void {
   if (!view.hasChanges(source)) return;
   // Older structural implementations may ignore the new optional entity ID.
-  const changes = view.getEffectiveChanges(source).filter(row => row.entityId === source);
+  const changes = (sourceChanges ?? view.getEffectiveChanges(source)).filter(row => row.entityId === source);
   const propertyNames = new Set(changes.filter(row => row.kind === 'pset-added' || row.kind === 'property').map(row => row.setName));
   const quantityNames = new Set(changes.filter(row => row.kind === 'qset-added' || row.kind === 'quantity').map(row => row.setName));
   // Whole-set additions group their members in the change list. A prior copy

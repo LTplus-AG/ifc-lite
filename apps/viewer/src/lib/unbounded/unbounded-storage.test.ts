@@ -220,6 +220,32 @@ describe('unbounded external storage primitives', () => {
     assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
   });
 
+  it('SegmentedTileCacheRing lets the oldest tiles go when the browser gives no more space', () => {
+    const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    let quota = 100;
+    for (const seg of segs) {
+      const write = seg.write.bind(seg);
+      seg.write = (buf, opts) => {
+        const used = segs.reduce((n, other) => n + other.getSize(), 0);
+        if (used + Math.max(0, (opts?.at ?? 0) + buf.byteLength - seg.getSize()) > quota) throw new DOMException('no space', 'QuotaExceededError');
+        return write(buf, opts);
+      };
+    }
+    const ring = new SegmentedTileCacheRing(segs, 64), kept = () => [1, 2, 3, 4, 5].filter(id => ring.has(id));
+    const tile = (id: number) => new Uint8Array(40).fill(id).buffer;
+    // Two segments of 48 bytes fit, the third does not.
+    assert.deepEqual([ring.write(1, tile(1)), ring.write(2, tile(2))], [true, true]);
+    ring.write(3, tile(3));
+    ring.write(4, tile(4));
+    assert.ok(ring.has(4) && !ring.has(1), 'the newest is there, the oldest is gone: ' + kept().join());
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
+    // Nothing fits any more: no tile is stored, and none is read wrongly.
+    quota = 0;
+    assert.equal(ring.write(5, tile(5)), false);
+    assert.equal(ring.read(5), null);
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
+  });
+
   it('SegmentedTileCacheRing rotates across 3 segments and filters corrupt restore entries', () => {
     const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
     const ring = new SegmentedTileCacheRing(segs, 64);
@@ -317,16 +343,17 @@ describe('unbounded external storage primitives', () => {
     const badMagicMeta = new Uint32Array([0xdeadbeef, 0]).buffer;
     assert.equal(deserializeTilesMeta(badMagicMeta), null);
 
-    // TMT2 preserves suppressHlod flag, rejects unknown flag bits, and remains compatible with legacy TMT1.
+    // TMT2 preserves the suppressHlod and unplaced flags, rejects unknown flag bits, and remains compatible with legacy TMT1.
     const metasWithFlag = [
       metas[0]!,
       { ...metas[0]!, tileId: 8, suppressHlod: true },
+      { ...metas[0]!, tileId: 9, suppressHlod: true, unplaced: true },
     ];
     const tmt2Buf = serializeTilesMeta(metasWithFlag);
     assert.equal(new Uint32Array(tmt2Buf, 0, 1)[0], 0x544d5432, 'serializeTilesMeta emits TMT2');
     assert.deepEqual(deserializeTilesMeta(tmt2Buf), metasWithFlag);
     const badFlagTmt2 = tmt2Buf.slice(0);
-    new Uint32Array(badFlagTmt2)[2 + 10] = 0x2; // unknown bit
+    new Uint32Array(badFlagTmt2)[2 + 10] = 0x4; // unknown bit
     assert.equal(deserializeTilesMeta(badFlagTmt2), null, 'unknown TMT2 flag bits must be rejected');
     const legacyTmt1 = new ArrayBuffer(8 + 40);
     const t1u = new Uint32Array(legacyTmt1);

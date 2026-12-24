@@ -173,6 +173,9 @@ export const pack46Ru = {
   "viewerShell.staleDeployment.notice": "Доступна новая версия просмотрщика — перезагрузите для продолжения.",
   "viewerShell.staleDeployment.offline": "Нет подключения к интернету. Восстановите подключение, чтобы продолжить.",
   "viewerShell.staleDeployment.reconnected": "Подключение восстановлено. Перезагрузите страницу, чтобы продолжить.",
+  "viewerShell.staleDeployment.unsaved": "Несохранённые изменения будут потеряны.",
+  "viewerShell.staleDeployment.unsavedEntries": "Введённые, но ещё не сохранённые данные будут потеряны.",
+  "viewerShell.missingFile.message": "Эта функция сейчас недоступна: не удалось загрузить нужный файл. Всё, что открыто, останется открытым. Повторите попытку позже.",
   "viewerShell.staleDeployment.reopenPrompt": "Программа просмотра обновилась до новой версии и перезагрузилась. Откройте {files} снова, чтобы продолжить.",
   "viewerShell.staleDeployment.reopenAction": "Открыть файл…",
   "viewerShell.hostConfig.errorTitle": "Не удалось запустить средство просмотра",
@@ -204,5 +207,6 @@ export const pack46Ru = {
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Добавить и отменить изменения",
   "viewerShell.file.ifcxLayerEditedMeanwhile": "Открытая модель была изменена во время добавления '{name}', поэтому файл не добавлен. Экспортируйте изменения и добавьте файл ещё раз.",
+  "viewerShell.file.openEditedMeanwhile": "Открытые модели были изменены во время открытия '{name}', поэтому они остаются открытыми. Экспортируйте изменения, затем откройте файл снова.",
   "viewerShell.toast.dismiss": "Закрыть уведомление",
 } satisfies Catalogue;

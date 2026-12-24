@@ -72,7 +72,7 @@ describe('meshBounds folds MeshData.origin (#2529 regression)', () => {
     const ba = meshBounds([mesh(7, UNIT_CUBE, { origin: [10, 2, 3] })], 7, NO_SHIFT);
     const bb = meshBounds([mesh(7, UNIT_CUBE, { origin: [50, 2, 3] })], 7, NO_SHIFT);
     assert.ok(ba && bb, 'both sides must produce a box');
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.ok(
       Math.abs(summary.movedDistance - 40) < 1e-6,
       `element moved 40 m via origin only; got movedDistance = ${summary.movedDistance}`,
@@ -91,7 +91,7 @@ describe('meshBounds folds MeshData.origin (#2529 regression)', () => {
     ];
     const ba = meshBounds([mesh(7, UNIT_CUBE, { origin: [10, 2, 3] })], 7, NO_SHIFT);
     const bb = meshBounds([mesh(7, grown, { origin: [10, 2, 3] })], 7, NO_SHIFT);
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.strictEqual(summary.reshaped, true, 'the box grew 1 m in x - that is a reshape');
     assert.ok(Math.abs(summary.sizeDelta.x - 1) < 1e-6, `sizeDelta.x = ${summary.sizeDelta.x}`);
   });
@@ -102,7 +102,7 @@ describe('meshBounds folds MeshData.origin (#2529 regression)', () => {
     // a 40 m move readable next to a 4,200 km coordinate.
     const ba = meshBounds([mesh(7, UNIT_CUBE, { origin: [4200000, 30, 5100000] })], 7, NO_SHIFT);
     const bb = meshBounds([mesh(7, UNIT_CUBE, { origin: [4200040, 30, 5100000] })], 7, NO_SHIFT);
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.ok(
       Math.abs(summary.movedDistance - 40) < 1e-6,
       `expected 40 m at georef scale, got ${summary.movedDistance}`,
@@ -174,7 +174,7 @@ describe('mixed frames: one-sided geometryAabb on a georeferenced model (#2659)'
     );
     const bb = meshBounds([mesh(7, UNIT_CUBE, { origin: [12, 2, 3] })], 7, TO_WORLD);
     assert.ok(ba && bb, 'both sides must produce a box');
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.ok(
       Math.abs(summary.movedDistance - 2) < 1e-6,
       `element moved 2 m; a mixed-frame comparison fabricates the RTC offset instead - got movedDistance = ${summary.movedDistance}`,
@@ -190,7 +190,7 @@ describe('mixed frames: one-sided geometryAabb on a georeferenced model (#2659)'
     const toWorldB = { x: 2000, y: 0, z: 0 } as const;
     const ba = meshBounds([mesh(7, UNIT_CUBE, { origin: [5, 0, 0] })], 7, toWorldA); // abs 1005
     const bb = meshBounds([mesh(7, UNIT_CUBE, { origin: [-993, 0, 0] })], 7, toWorldB); // abs 1007
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.ok(
       Math.abs(summary.movedDistance - 2) < 1e-6,
       `element moved 2 m across differing RTC choices; got movedDistance = ${summary.movedDistance}`,
@@ -211,7 +211,7 @@ describe('mixed frames: one-sided geometryAabb on a georeferenced model (#2659)'
       7,
       TO_WORLD,
     );
-    const summary = summarizeGeometryChange(ba, bb)!;
+    const summary = summarizeGeometryChange(ba!, bb!);
     assert.ok(
       Math.abs(summary.movedDistance - 2) < 1e-6,
       `box-vs-box distance must stay 2 m; got ${summary.movedDistance}`,

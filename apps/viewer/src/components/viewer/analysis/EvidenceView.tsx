@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslatableMessage } from '@/i18n';
 import { adapterFor } from '@/lib/assistant/adapters/registry';
+import type { EvidenceAdapter } from '@/lib/assistant/adapters/types';
 import type { SavedConversation } from '@/lib/assistant/persistence';
 
 type PortableEvidence = SavedConversation['evidence'];
@@ -20,6 +21,15 @@ export function sourceAvailability(payload: string): 'available' | 'unavailable'
     return 'unknown';
   }
 }
+
+/** Why the captured source had no result. From the capture, not the live state: the evidence can be old. */
+export function unavailableMessage(adapter: EvidenceAdapter, payload: string): TranslatableMessage {
+  const general = { labelKey: adapter.unavailableKey };
+  if (!adapter.unavailableReason || sourceAvailability(payload) !== 'unavailable') return general;
+  const { evidence } = JSON.parse(payload) as { evidence?: { summary?: unknown } };
+  return adapter.unavailableReason(evidence?.summary) ?? general;
+}
+
 interface ModelMetadata { id: string; name: string; fingerprint?: string }
 
 function capturedModels(payload: string): { models: ModelMetadata[]; total: number; omitted: boolean } | null {
@@ -51,14 +61,14 @@ export function EvidenceView({ evidence, state }: {
   const { t } = useTranslation();
   const availability = useMemo(() => sourceAvailability(evidence.payload), [evidence.payload]);
   const metadata = useMemo(() => capturedModels(evidence.payload), [evidence.payload]);
-  const adapter = adapterFor(evidence.source);
+  const adapter = adapterFor(evidence.source), unavailable = unavailableMessage(adapter, evidence.payload);
   return <section aria-label={t('assistant.evidenceContext')} className="space-y-2 rounded border border-border p-2 text-xs">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <span className="font-semibold">{t(adapter.titleKey)}</span>
       <span className="text-muted-foreground">{t(state === 'historical' ? 'assistant.evidenceHistorical' : state === 'stale'
         ? 'assistant.evidenceStale' : 'assistant.evidenceCaptured')}</span>
     </div>
-    {availability === 'unavailable' ? <p>{t(adapter.unavailableKey)}</p> : <>
+    {availability === 'unavailable' ? <p>{t(unavailable.labelKey, unavailable.params)}</p> : <>
       {availability === 'unknown' && <p>{t('assistant.evidenceAvailabilityUnknown')}</p>}
       {availability === 'available' && evidence.totalRows === 0
         ? <p>{t('assistant.evidenceEmpty')}</p>

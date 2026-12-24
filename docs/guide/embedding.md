@@ -64,9 +64,9 @@ All options except `container`, `origin`, `token` and `timeout` go into the ifra
 
 | Method | Effect |
 |---|---|
-| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. A fetch failure rejects. A file that fails to parse can still resolve, so check the counts. |
+| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. Rejects with the reason when the file cannot be fetched or read, when only its geometry could be read, when the viewer cannot start its engine, and when a newer load replaces this one. |
 | `loadModelBuffer(buffer)` | Same, from an `ArrayBuffer`. The buffer is transferred, not copied. The viewer refuses buffers over 500 MB. |
-| `addModel(url, name?)` | Adds a model next to the loaded ones. Resolves to the stats plus `modelId`. |
+| `addModel(url, name?)` | Adds a model next to the loaded ones. Resolves to the stats plus `modelId`, and rejects with the reason when the model was not added. |
 | `removeModel(modelId)` | Removes a model. Rejects with `NOT_FOUND` for an unknown id. |
 | `select(ids)`, `clearSelection()` | Sets or clears the selection. An empty `ids` clears it. |
 | `selectByGuid(guids)` | Selects by IFC `GlobalId` across all loaded models. Resolves to `{ resolved }`, the viewer ids it found. Unknown GUIDs are skipped, so `resolved` can be empty; then the selection is left unchanged. |
@@ -93,8 +93,8 @@ Type-visibility toggles persist in `localStorage` on the embed's origin. Every h
 | SDK event | Payload |
 |---|---|
 | `model-loading` | `{ progress, phase }` |
-| `model-loaded` | `{ entities, triangles, vertices }`. The type has an optional `modelId`, but the embed does not send it. Take the model id from the `addModel()` result. |
-| `model-error` | `{ error: { code, message } }`. Sent with code `LOAD_FAILED` when the `modelUrl` auto-load cannot fetch the file (HTTP error, timeout). A file that downloads but fails to parse shows an error inside the viewer and sends no `model-error`. |
+| `model-loaded` | `{ entities, triangles, vertices }`. The type has an optional `modelId`, but the embed does not send it. Take the model id from the `addModel()` result. Sent once geometry is on screen, so also for a model whose data could not be read; its load still counts as failed. |
+| `model-error` | `{ error: { code, message } }`. Sent with code `LOAD_FAILED` when the `modelUrl` auto-load fails: the file cannot be fetched (HTTP error, timeout) or read, or a newer load replaces it. `loadModel()`, `loadModelBuffer()` and `addModel()` reject instead of sending it. |
 | `entity-selected` | `{ id, globalId?, modelId?, ifcType? }` |
 | `entity-deselected` | none |
 | `entity-hovered` | `{ id, globalId?, ifcType? }` |

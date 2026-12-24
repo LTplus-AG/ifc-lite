@@ -24,6 +24,7 @@ use super::{GeoRefExtractor, GeoRefSource, GeoReference};
 use crate::decoder::EntityDecoder;
 use crate::error::Result;
 use crate::generated::IfcType;
+use crate::parser::step_numeric_literal_len;
 use crate::schema_gen::DecodedEntity;
 use crate::slot;
 
@@ -48,6 +49,30 @@ fn pset_value_present(prop: &DecodedEntity) -> bool {
         Some(value) => !value.is_empty(),
         None => prop.real_at(nominal).is_some(),
     }
+}
+
+/// A placement property's number: a numeric value, or a label holding one
+/// (`IFCLABEL('160073.5')`), which some writers use and the TS twin's
+/// `getNumber` reads. A label that starts like a number but is not one whole
+/// finite STEP literal (`1.52.3`, `1.E400`) comes back non-finite, so the
+/// placement is refused as the TS twin's `isUnrepresentableNumericValue`
+/// refuses it. Any other label is `None`.
+fn pset_number(prop: &DecodedEntity) -> Option<f64> {
+    let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
+    prop.real_at(nominal)
+        .or_else(|| label_number(prop.string_at(nominal)?.trim()))
+}
+
+fn label_number(label: &str) -> Option<f64> {
+    if step_numeric_literal_len(label.as_bytes()) == Some(label.len()) {
+        return label.parse().ok();
+    }
+    let unsigned = label.strip_prefix(['+', '-']).unwrap_or(label);
+    let numeric_start = unsigned
+        .strip_prefix('.')
+        .unwrap_or(unsigned)
+        .starts_with(|c: char| c.is_ascii_digit());
+    (numeric_start || unsigned.starts_with("Infinity")).then_some(f64::NAN)
 }
 
 /// The members that place the model, mirroring the TS twin's
@@ -142,7 +167,7 @@ impl GeoRefExtractor {
         }
 
         let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
-        let real = |name: &str| props.get(name).and_then(|prop| prop.real_at(nominal));
+        let real = |name: &str| props.get(name).and_then(pset_number);
         let placed = !operation_psets.is_empty()
             && !placement_refused
             && if rigid {
@@ -211,16 +236,16 @@ impl GeoRefExtractor {
     }
 
     /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether the
-    /// placement is refused: a placement component the double range cannot hold (`IFCLENGTHMEASURE(1.E400)`)
-    /// refuses it whole, the rule the IfcMapConversion path and the TS twin (`extractEPSetMapConversion`,
-    /// `EPSET_TRANSFORM_PROPERTIES`) apply; it used to be assigned straight in as an infinite offset (#7678,
-    /// CORE-14). Checked per property, so a set naming a member twice is refused when either is. Only the
-    /// placement fields count, as in TS: an unrepresentable `TargetCRS` or other member does not.
+    /// placement is refused: a placement component the double range cannot hold (`IFCLENGTHMEASURE(1.E400)`), or
+    /// a label that only starts like a number ([`pset_number`]), refuses it whole, the rule the TS twin
+    /// (`extractEPSetMapConversion`, `EPSET_TRANSFORM_PROPERTIES`) applies; an overflow used to be assigned
+    /// straight in as an infinite offset (#7678, CORE-14). Checked per property, so a set naming a member twice is
+    /// refused when either is. Only the placement fields count, as in TS: an unrepresentable `TargetCRS` or other
+    /// member does not.
     fn read_operation_psets(
         decoder: &mut EntityDecoder,
         operation_psets: &[u32],
     ) -> Result<(HashMap<String, DecodedEntity>, bool)> {
-        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
         let mut props: HashMap<String, DecodedEntity> = HashMap::new();
         let mut placement_refused = false;
         for &pset_id in operation_psets {
@@ -233,7 +258,7 @@ impl GeoRefExtractor {
                 let prop = decoder.decode_by_id_lossless(prop_id)?;
                 if let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) {
                     placement_refused |= EPSET_PLACEMENT_FIELDS.contains(&name)
-                        && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
+                        && pset_number(&prop).is_some_and(|v| !v.is_finite());
                     // A copy with no value (nor an empty label) does not hide an earlier one: the
                     // copies that count are the TS twin's `scalarValues`, a number or a label.
                     if pset_value_present(&prop) {

@@ -114,6 +114,9 @@ export interface DecodedInstance {
   color: [number, number, number, number];
   /** Row-major mat4 mapping the template's world geometry onto this occurrence. */
   transform: Float32Array;
+  /** Added to the translation in f64, native IFC frame: a move of the occurrence that f32 could not hold at
+   *  national-grid coordinates. Never in a shard; set by a host that moved the occurrence since. */
+  offset?: readonly [number, number, number];
   /** The `IfcRepresentationItem` this occurrence's geometry was tessellated
    *  from, so a host can drill from a rendered instanced piece back to the
    *  entity in the IFC source. Undefined when the shard's stride declares no

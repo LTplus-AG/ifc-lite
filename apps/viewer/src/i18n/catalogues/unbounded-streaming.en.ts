@@ -27,4 +27,5 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.frame.noGeometry': 'The selection has no geometry of its own, so there is nothing to zoom to',
   'unboundedStreaming.frame.incomplete': 'Not every selected element could be measured, so some may be outside the view',
   'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
+  'unboundedStreaming.frame.ended': 'This model can no longer be read. Load the file again to zoom to elements',
 } as const;

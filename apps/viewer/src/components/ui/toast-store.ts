@@ -4,7 +4,13 @@
 
 // ─── Store (vanilla, framework-agnostic) ─────────────────────────────────
 
-interface ToastAction { label: string; onClick: () => void; dismiss?: boolean }
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+  dismiss?: boolean;
+  /** Work waits for this action, and this runs when the person closes the notice instead: the last notice to make room for others. */
+  onGivenUp?: () => void;
+}
 
 export interface Toast {
   id: number;
@@ -99,6 +105,7 @@ function clearTimer(id: number) {
  * make it the newest. `durationMs: null` keeps it until dismissed. Past
  * `MAX_VISIBLE` the oldest toasts are evicted, transient ones before errors:
  * an error stays until dismissed, so newer successes must not push it off.
+ * One that work waits for goes last.
  */
 function addToast(type: Toast['type'], message: string, durationMs: number | null, action?: Toast['action'], key?: string): number {
   const dialogId = currentDialog();
@@ -115,7 +122,8 @@ function addToast(type: Toast['type'], message: string, durationMs: number | nul
   const others = toasts.filter((t) => !replaced.has(t.id));
   const excess = Math.max(0, others.length - (MAX_VISIBLE - 1));
   // `others` is oldest-first, so this is oldest transient, then oldest error.
-  const evictOrder = [...others.filter((t) => t.type !== 'error'), ...others.filter((t) => t.type === 'error')];
+  const rank = (t: Toast) => givenUpWith(t).length > 0 ? 2 : t.type === 'error' ? 1 : 0;
+  const evictOrder = [0, 1, 2].flatMap((wanted) => others.filter((t) => rank(t) === wanted));
   const evicted = new Set(evictOrder.slice(0, excess).map((t) => t.id));
   for (const evictedId of evicted) clearTimer(evictedId);
   const kept = others.filter((t) => !evicted.has(t.id));
@@ -126,16 +134,23 @@ function addToast(type: Toast['type'], message: string, durationMs: number | nul
   return id;
 }
 
+/** What to do when the notice is closed instead of its action being used. */
+function givenUpWith({ action }: Toast): (() => void)[] {
+  return [action ?? []].flat().flatMap(({ onGivenUp }) => onGivenUp ?? []);
+}
+
 export function dismiss(id: number) {
+  const closed = toasts.find((t) => t.id === id);
   clearTimer(id);
   toasts = toasts.filter((t) => t.id !== id);
   notify();
+  if (closed) for (const giveUp of givenUpWith(closed)) giveUp();
 }
 
 /** Imperative toast API. Errors stay until the user dismisses them. */
 export const toast = {
   success: (message: string, action?: Toast['action'], key?: string): void => { addToast('success', message, action ? null : 3000, action, key); },
-  error: (message: string, key?: string): void => { addToast('error', message, null, undefined, key); },
+  error: (message: string, key?: string, action?: Toast['action']): void => { addToast('error', message, null, action, key); },
   info: (message: string, action?: Toast['action']): void => { addToast('info', message, action ? null : 3000, action); },
   /**
    * An error about an in-progress tool gesture, which means nothing once the

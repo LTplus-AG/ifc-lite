@@ -16,17 +16,26 @@ export function snapshotWallQuantities(store: IfcDataStore, view: MutablePropert
   const qto = view.getQuantitiesForEntity(wallId, base).find(set => set.name === WALL_QTO);
   // An edited member can carry just its unit name in the overlay. Resolve the
   // unchanged saved unit through the parser again, never by guessing its label.
+  // A set of the file that was deleted this session says nothing about the one that replaced it (#14883).
   let saved: ReturnType<typeof extractQuantitiesOnDemand> | undefined;
   return qto ? { ...qto, quantities: qto.quantities.map(quantity => {
     if (explicitScale(quantity) !== undefined) return { ...quantity };
     const override = view.getQuantityMutation(wallId, WALL_QTO, quantity.name);
     if (override?.unitRemoved) return { ...quantity };
-    saved ??= extractQuantitiesOnDemand(store, view.resolveBaseEntityId(wallId));
-    const original = saved.find(set => set.name === WALL_QTO)?.quantities.find(q => q.name === quantity.name);
+    saved ??= savedWallQuantitySets(store, view, wallId);
+    const original = saved[0]?.quantities.find(q => q.name === quantity.name);
     return original && (override?.unit === undefined || override.unit === original.explicitUnit)
       ? { ...original, ...quantity, explicitUnitSiScale: original.explicitUnitSiScale,
         explicitUnitUnresolved: original.explicitUnitUnresolved } : { ...quantity };
   }) } : null;
+}
+
+/** The file's wall quantity sets the session still has: not one deleted by name, nor one detached by its GlobalId. */
+function savedWallQuantitySets(store: IfcDataStore, view: MutablePropertyView, wallId: number): ReturnType<typeof extractQuantitiesOnDemand> {
+  const deleted = view.getEffectiveChanges(wallId)
+    .filter(change => change.entityId === wallId && change.kind === 'qset-deleted' && change.setName === WALL_QTO);
+  return extractQuantitiesOnDemand(store, view.resolveBaseEntityId(wallId)).filter(set => set.name === WALL_QTO
+    && !deleted.some(change => change.setGlobalId === undefined || change.setGlobalId === set.globalId));
 }
 
 /**

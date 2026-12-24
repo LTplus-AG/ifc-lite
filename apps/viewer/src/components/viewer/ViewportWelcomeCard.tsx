@@ -33,6 +33,7 @@ import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { trackUiEvent } from '@/lib/analytics';
 import { onFieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { markLoadIntent } from '@/lib/load-intent';
+import { OpenModelsKept } from '@/lib/load-request';
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const ACTION = `inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold whitespace-nowrap transition-colors ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
@@ -51,7 +52,7 @@ export interface ViewportWelcomeCardProps {
   /** Create an empty IFC and drop the user into the Model workspace's wall tool. */
   onStartBlank: () => void;
   recentFiles: RecentFileEntry[];
-  /** The canonical load path (`useIfcLoader.loadFile`) for a cached recent file. */
+  /** Opens a cached recent file or the sample; rejects with `OpenModelsKept` when it did not. */
   loadFile: (file: File) => Promise<void>;
 }
 
@@ -85,6 +86,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     try {
       await loadDemoProjectVia(loadFile);
     } catch (err) {
+      if (err instanceof OpenModelsKept) return;
       console.error('[welcome] demo project failed to load', err);
       toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
     } finally {
@@ -97,6 +99,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     void import('@/lib/layers/demo-stack')
       .then((m) => m.loadDemoLayerStack())
       .catch((err: unknown) => {
+        if (err instanceof OpenModelsKept) return;
         console.error('[welcome] layers demo stack failed to load', err);
         toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
       });
@@ -106,7 +109,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     markLoadIntent(); // read from the recent-file cache before the load starts
     const cached = await getCachedFile(file);
     if (cached) {
-      await loadFile(cached);
+      await loadFile(cached).catch((error: unknown) => { if (!(error instanceof OpenModelsKept)) throw error; });
       return;
     }
     onOpenClick();

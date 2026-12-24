@@ -2,6 +2,8 @@
 import { normalizeGaussianAttributes, type GaussianRowSource, type NormalizedGaussianAttributes } from '@ifc-lite/renderer/core';
 import type { GaussianDecoded } from './gaussianDecoded.js';
 import { GAUSSIAN_STREAM_ROWS, type GaussianCaptureSummary, type GaussianDecodeReply, type GaussianDecodeRequest } from './gaussianDecodeSession.js';
+import { resolve as translate } from '@/i18n/registry';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
 import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
 export { GAUSSIAN_STREAM_ROWS };
@@ -15,7 +17,7 @@ export function decodeGaussianInWorker(file: File, signal: AbortSignal): Promise
     createAbortError: () => new DOMException('Gaussian load cancelled.', 'AbortError'),
     createStartError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
     createTimeoutError: () => new Error('Gaussian decoding timed out.'),
-    createCrashError: () => new Error('Gaussian decoder worker failed.'),
+    createCrashError: ({ message }) => new Error(message || 'Gaussian decoder worker failed.'),
     createMessageError: () => new Error('Gaussian decoder transfer failed.'),
     createPostError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
     onMessage: (data, { resolve, reject }) => {
@@ -60,7 +62,11 @@ function openStreamWorker(file: File, signal?: AbortSignal, known?: GaussianCapt
     };
     const abort = () => fail(new DOMException('Gaussian load cancelled.', 'AbortError'));
     signal?.addEventListener('abort', abort, { once: true });
-    worker.onerror = () => fail(new Error('Gaussian decoder worker failed.'));
+    worker.onerror = (event) => {
+      if (!isMissingWorkerScript(event)) { fail(new Error(event.message || 'Gaussian decoder worker failed.')); return; }
+      void recoverMissingFile({ shownByCaller: true });
+      fail(new Error(translate('viewerShell.missingFile.message')));
+    };
     worker.onmessageerror = () => fail(new Error('Gaussian decoder transfer failed.'));
     worker.onmessage = (event: MessageEvent<GaussianDecodeReply>) => {
       const p = pending; pending = null;

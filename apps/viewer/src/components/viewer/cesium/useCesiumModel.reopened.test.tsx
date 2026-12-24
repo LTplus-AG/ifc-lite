@@ -19,10 +19,12 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { AppearancePreviewSession, type AppearancePreviewParts } from '@/lib/appearance/preview';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { modelIndices } from '@/lib/model-placement/model-indices';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
-import { addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, roomAndOpening, wall } from '@/test/reopened-model-fixture';
+import { fixtureModel } from '@/test/store-fixture';
+import { addOccurrences, addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, roomAndOpening, wall } from '@/test/reopened-model-fixture';
 import { useFilteredGeometry } from '../useFilteredGeometry';
 import { loadCesium } from './cesium-module';
 import { CesiumViewerLifetime } from './cesium-viewer-lifetime';
@@ -179,3 +181,26 @@ it('#14770 a building refused during an appearance preview is back on the map on
   await act(() => new Promise<void>((resolve) => { setTimer(resolve, 100); }));
   assert.equal(installed, before, 'a building that stayed on the map is not built again');
 });
+
+for (const opened of ['the first time', 'again'] as const) {
+  it(`#14811 the repeated shapes of a hidden model opened ${opened} leave the map with it, also when the model has no others`, async () => {
+    const scene = opened === 'again' ? await reopen() : getGlobalRenderer()!.getScene();
+    addStoredModel('annex', [wall(1, 100, [1, 0, 0, 1])]);
+    const { models } = useViewerStore.getState();
+    const annex = models.get('annex');
+    assert.ok(annex?.geometryResult);
+    const idOffset = (annex.idOffset ?? 0) + 1000;
+    useViewerStore.setState({ models: new Map(models).set('clones', { ...fixtureModel('clones', { idOffset }), maxExpressId: 7, geometryResult: { ...annex.geometryResult, meshes: [] } }) });
+    const index = modelIndices(useViewerStore.getState().models).get('clones');
+    assert.ok(index);
+    addOccurrences(scene, [[idOffset + 3, 200]], index);
+
+    const all = [0, 0.5, 10, 20, 100, 200];
+    assert.deepEqual(await rebuilt('all', () => root.render(<WorldView />)), all);
+    assert.deepEqual(await rebuilt('the model of repeated shapes hidden', () => setVisible('clones', false)), [0, 0.5, 10, 20, 100]);
+    assert.deepEqual(await rebuilt('shown again', () => setVisible('clones', true)), all);
+    assert.deepEqual(await rebuilt('the first model hidden', () => setVisible(MODEL, false)), [100, 200]);
+    assert.deepEqual(await rebuilt('only repeated shapes left', () => setVisible('annex', false)), [200]);
+    assert.deepEqual(getToasts(), []);
+  });
+}

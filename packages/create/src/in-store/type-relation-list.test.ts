@@ -142,7 +142,7 @@ it.each([
   ['an added row', 'a number', (id: number) => [id], false],
   ['an edited row', 'a reference', (id: number) => [`#${id}`], true],
   ['an added row', 'a reference', (id: number) => [`#${id}`], true],
-  // The export drops the spaces and the parser reads `#020` as 20.
+  // The export writes both as `#20`, which is how the parser reads them.
   ['an edited row', 'a reference with spaces', (id: number) => [` #${id} `], true],
   ['an added row', 'a reference with spaces', (id: number) => [` #${id} `], true],
   ['an edited row', 'a reference with a leading zero', (id: number) => [`#0${id}`], true],
@@ -159,6 +159,6 @@ it.each([
   else editor.addEntity('IfcRelDefinesByType', [generateIfcGuid(), null, null, null, [`#${wall}`], list(next)]);
   const shown = readRelatedLists(store, 'IfcRelDefinesByType', view).filter(list => list.relatedIds.includes(wall));
   expect(shown.map(list => list.relatingId)).toEqual(linked ? [next] : []);
-  expect(exportText({ store, view, schema: 'IFC4' })).toContain(`,(#${wall}),(${String(list(next)[0]).trim()}));`);
+  expect(exportText({ store, view, schema: 'IFC4' })).toContain(`,(#${wall}),(${linked ? '#' : ''}${next}));`);
   expect((await typesInFile())(wall)).toEqual(linked ? [next] : []);
 });

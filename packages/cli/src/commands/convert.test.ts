@@ -325,6 +325,25 @@ END-ISO-10303-21;`);
       ]);
     });
 
+    it('writes the georeferencing, and says why where it cannot (#14805)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-convert-georef-'));
+      tempDirs.push(dir);
+      const src = join(dir, 'in.ifc'), out = join(dir, 'out.ifcx');
+      for (const [name, warnings] of [
+        ['EPSG:2056', []],
+        ['LV95', ['The georeferencing is not written (preserved in STEP provenance): the name of the coordinate reference system has to hold one EPSG code and is "LV95".']],
+      ] as const) {
+        await writeFile(src, MODEL.replace("'IFC2X3'", "'IFC4'").replace('ENDSEC;\nEND-ISO', `#60=IFCPROJECTEDCRS('${name}',$,$,$,$,$,#31);
+#61=IFCMAPCONVERSION(#20,#60,2600000.,1200000.,400.,$,$,$);
+ENDSEC;\nEND-ISO`));
+        captureStdout();
+        captureStderr();
+        await convertCommand([src, '--schema', 'IFC5', '--out', out, '--json']);
+        expect(JSON.parse(stdoutBuf).warnings).toEqual(warnings);
+        expect((await readFile(out, 'utf8')).includes('"Eastings"')).toBe(warnings.length === 0);
+      }
+    });
+
     it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
       const { dir } = await makeInput();
       const ifc4Src = join(dir, 'in-ifc4.ifc');

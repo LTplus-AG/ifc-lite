@@ -9,6 +9,7 @@
 import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
 import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
+import type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
 
 /** Options for IFC5 export */
 export interface Ifc5ExportOptions {
@@ -36,7 +37,8 @@ export interface Ifc5ExportOptions {
    *  When false, all IFC4 properties are exported even if they lack
    *  an official IFC5 schema definition (viewer may show warnings). */
   onlyKnownProperties?: boolean;
-  /** Only export entities reachable from the spatial tree (default: true).
+  /** Only export the elements of the model and what hangs in its spatial tree (default: true).
+   *  An element without a container or parent is written at the top of the file (#14869).
    *  When true, relationship entities (IfcRel*), type objects, materials,
    *  and other non-spatial entities are excluded from the output. */
   onlyTreeEntities?: boolean;
@@ -67,6 +69,10 @@ export interface Ifc5ExportResult {
     unrepresentedPropertySets: UnrepresentedPropertySet[];
     /** Official-schema flat keys two psets on one entity disagreed on (#5376). With `onlyKnownProperties: false` every value also went out pset-qualified (`valueLost: false`). */
     propertyCollisions: PropertyCollision[];
+    /** Elements asked for that are not in the file, with the reason; what `visibleOnly` filters out is not listed (#14869). */
+    leftOutElements: Ifc5LeftOutElement[];
+    /** Elements in the file without the parametric data (`ifcxparam::*`) they have in the IFCX source (#14872). */
+    parametricDataLeftOut: Ifc5ElementRef[];
   };
 }
 

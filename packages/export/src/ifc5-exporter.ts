@@ -28,7 +28,8 @@ import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc
 import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
-import { ifc5EntityRows } from './ifc5-effective-rows.js';
+import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -109,13 +110,24 @@ export class Ifc5Exporter {
     // and a visible child under a hidden container went unreachable (#2047).
     // Which entities are filtered is unchanged; only the tree they leave
     // behind is.
+    const isFiltered = (id: number): boolean => effective.isDeleted(id) || (visibleIds !== null && !visibleIds.has(id));
+    // An element is written wherever it hangs, also without any parent; what is not written is reported (#14869).
+    const kindOf = ifc5ElementKinds(this.dataStore, effective);
+    const elementIds = new Set<number>();
+    const leftOutElements: Ifc5LeftOutElement[] = [];
+    for (const row of rows) {
+      const id = row.expressId, kind = kindOf(row);
+      if (kind === 'element') elementIds.add(id);
+      else if (treeIds === null || treeIds.has(id) || isFiltered(id)) continue;
+      else if (kind === 'opening' || (kind === 'type' && options.isolatedEntityIds?.has(id))) {
+        leftOutElements.push({ entityId: id, type: row.type, name: row.name, reason: kind });
+      }
+    }
     const isOmitted = (id: number): boolean =>
-      effective.isDeleted(id)
-      || (visibleIds !== null && !visibleIds.has(id))
-      || (treeIds !== null && !treeIds.has(id));
+      isFiltered(id) || (treeIds !== null && !treeIds.has(id) && !elementIds.has(id));
 
     // Build UUID paths and child-name maps from spatial hierarchy
-    const maps = buildIfc5EntityMaps(rows, isOmitted, treeScope, options.stripPathPrefix);
+    const maps = buildIfc5EntityMaps(rows, isOmitted, treeScope, options.stripPathPrefix, (row) => elementIds.has(row.expressId));
     this.entityUuids = maps.entityUuids;
 
     // Build mesh lookup by expressId
@@ -126,6 +138,7 @@ export class Ifc5Exporter {
     const nodes: IfcxNodeOutput[] = [];
     /** expressIds that actually became nodes — the root node may only point at these. */
     const emittedNodes = new Map<number, IfcxNodeOutput>();
+    const emittedRows: Ifc5EntityRow[] = [];
     let propertyCount = 0;
     let meshCount = 0;
     const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [] };
@@ -149,7 +162,9 @@ export class Ifc5Exporter {
         'IFC5',
       );
       // Convert back to PascalCase for IFCX
-      const ifc5Class = stepTypeToClassName(ifc5Type);
+      // A class in no schema keeps the spelling of the source; the rows have it in capitals.
+      const stated = this.dataStore.entities.getTypeName(expressId);
+      const ifc5Class = stepTypeToClassName(stated.toUpperCase() === ifc5Type ? stated : ifc5Type);
 
       if (ifc5Class === 'IfcProject') {
         projectExpressId = expressId;
@@ -227,6 +242,7 @@ export class Ifc5Exporter {
 
       nodes.push(node);
       emittedNodes.set(expressId, node);
+      emittedRows.push(row);
     }
 
     // Add a document root node that contains the project (IFCX convention).
@@ -238,8 +254,9 @@ export class Ifc5Exporter {
         rootChildren[projectName] = projectUuid;
       }
     }
-    // ...plus every emitted entity a filter severed from the tree. Without
-    // this they would be emitted as nodes that nothing lists as a child —
+    // ...plus every emitted entity without a parent in the file: a filter
+    // severed it from the tree, or the model states none (#14869). It is no
+    // child of the project then, and gets no container either. Without this they would be emitted as nodes that nothing lists as a child —
     // present in `data`, unreachable from the root — which is the same
     // orphaning the re-parenting walk exists to prevent, just in the branch
     // where no ancestor was emitted (#2047). Note the project itself may be
@@ -248,7 +265,7 @@ export class Ifc5Exporter {
     // Names come from the same `childNames` pass that named the project, and
     // that pass groups the whole root bucket together, so these keys cannot
     // collide with each other or with it.
-    for (const id of maps.rootedByFiltering) {
+    for (const id of maps.rootIds) {
       if (id === projectExpressId) continue;
       if (!emittedNodes.has(id)) continue;
       const uuid = maps.entityUuids.get(id);
@@ -298,6 +315,8 @@ export class Ifc5Exporter {
         skippedCount: sinks.unrepresentedPropertySets.length,
         unrepresentedPropertySets: sinks.unrepresentedPropertySets,
         propertyCollisions: sinks.propertyCollisions,
+        leftOutElements,
+        parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
       },
     };
   }

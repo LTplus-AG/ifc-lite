@@ -35,6 +35,7 @@ export type { StepRecord, Subset } from './step-subset-relations.js';
 
 export interface ParsedStep {
   header: string;
+  /** Every record by id, in the order of the file. */
   instances: Map<number, StepRecord>;
   /** 22-char GlobalId → expressId, for rooted entities. */
   guidToId: Map<string, number>;
@@ -57,8 +58,6 @@ export function parseStep(text: string): ParsedStep {
   const data = text;
 
   const instances = new Map<number, StepRecord>();
-  const rooted = getIfcRootTypes();
-  const guidToId = new Map<string, number>();
 
   let i = headerEnd;
   const n = data.length;
@@ -132,13 +131,17 @@ export function parseStep(text: string): ParsedStep {
     // A repeated id counts as its last record, in that record's place (#7682).
     instances.delete(id);
     instances.set(id, { id, type: upperType, body, full, bodyStart: bodyStart - hashStart });
+    i = semi + 1;
+  }
+  // Read from the records that are left, so none answers for a replaced one (#14744).
+  const guidToId = new Map<string, number>();
+  const rooted = getIfcRootTypes();
+  for (const { id, type, body } of instances.values()) {
     // Only IfcRoot records carry a GlobalId (their first attribute); a property
     // or material whose first string happens to be 22 characters must not answer for one.
-    if (rooted.has(upperType)) {
-      const guid = firstStringSlot(body);
-      if (guid?.length === 22) guidToId.set(guid, id);
-    }
-    i = semi + 1;
+    if (!rooted.has(type)) continue;
+    const guid = firstStringSlot(body);
+    if (guid?.length === 22) guidToId.set(guid, id);
   }
   return { header, instances, guidToId };
 }
@@ -309,14 +312,11 @@ export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subs
   return warnings.length ? { keep, rewritten, warnings } : { keep, rewritten };
 }
 
-/** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but
- * the property relations keep their order in the file, which orders the sets of an element (#14588). */
+/** Serialize the subset back into a valid STEP file (records in the order of the file, header preserved). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
-  const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
-  const relations = new Set<number>();
-  for (const [id, { type }] of parsed.instances) if (type === 'IFCRELDEFINESBYPROPERTIES' && keep.has(id)) relations.add(id);
-  const inFile = relations.values();
-  const lines = kept.map((id) => relations.has(id) ? inFile.next().value! : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
+  const lines: string[] = [];
+  // By file order, not by number: it is the order of an element's property sets (#14624).
+  for (const [id, record] of parsed.instances) if (keep.has(id)) lines.push(rewritten.get(id) ?? record.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

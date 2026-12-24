@@ -177,6 +177,7 @@ export const pack03En = {
     other: '{countDisplay} entities have been modified',
   },
   'exportDialog.ifcxGeorefNote': 'Georeferencing edits are not part of an IFCX file.',
+  'exportDialog.georefNotWrittenNote': 'Not all georeferencing edits can be written to the file.',
   'exportDialog.progressCount': '{processed} / {total} entities',
   'exportDialog.resultSuccessTitle': 'Success',
   'exportDialog.exportingLabel': 'Exporting...',

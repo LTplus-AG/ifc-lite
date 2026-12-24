@@ -32,6 +32,7 @@ export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
 export * from './types.js';
+export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';

@@ -12,7 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { ifcxElementNotes, lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -318,7 +318,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
           includeGeometry: changesOnly ? false : includeGeometry,
           includeProperties: true,
           applyMutations: effectiveApplyMutations,
-          visibleOnly: effectiveVisibleOnly,
+          visibleOnly: effectiveVisibleOnly, changesOnly,
           hiddenEntityIds: localHidden,
           isolatedEntityIds: localIsolated,
           onlyKnownProperties,
@@ -335,9 +335,9 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const { nodeCount: nodes, meshCount: meshes, propertyCount: properties } = result.stats;
       const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
       exportedFormat = 'ifcx';
-      if (georefNote) return stepExportResult(ifcxMsg, [georefNote], t);
-      if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
-      else toast.success(ifcxMsg);
+      const notes = [...ifcxElementNotes(result.stats, changesOnly), ...(georefNote ? [georefNote] : [])];
+      if (notes.length) return stepExportResult(ifcxMsg, notes, t);
+      toast[losses ? 'info' : 'success'](ifcxMsg); // #5201, #5376: not a plain success
       return { success: true, message: ifcxMsg };
 
     // ── Pre-IFC5 full export → STEP ──────────────────────────────────

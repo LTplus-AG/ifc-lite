@@ -34,19 +34,30 @@ export interface ClassificationInfo {
     unresolved?: boolean;
 }
 
+/** Association targets of one entity: its own, its base copy's and its types'. */
+export interface AssociatedClassificationIds {
+    /** Effective targets; on a source-empty store, the immutable source ones. */
+    references: number[];
+    /** Source-empty stores only: targets of associations written this session. */
+    authored: number[];
+    /** Source-empty stores only: targets of associations written this session on
+     *  the type the loaded model gave the entity. */
+    authoredOnLoadedType: number[];
+    /** Source-empty stores only: an edit touched source rows whose bytes are missing. */
+    unresolvedSource: boolean;
+}
+
 /**
- * Extract classifications for a single entity ON-DEMAND.
- * Uses the onDemandClassificationMap built during parsing.
- * Falls back to relationship graph when on-demand map is not available (e.g., server-loaded models).
- * Also checks type-level associations via IfcRelDefinesByType.
- * Returns an array of classification references with system info.
+ * The `IfcRelAssociatesClassification` targets that apply to one entity.
+ * The per-entity reader and the model-wide usage tree (#14504) share it, so
+ * they cannot disagree on what an element is classified as.
  */
-export function extractClassificationsOnDemand(
+export function associatedClassificationIds(
     store: IfcDataStore,
     entityId: number,
     view?: ClassificationReadView,
-): ClassificationInfo[] {
-    if (view?.isDeleted(entityId)) return [];
+): AssociatedClassificationIds {
+    if (view?.isDeleted(entityId)) return { references: [], authored: [], authoredOnLoadedType: [], unresolvedSource: false };
     const overlayEdges = view ? classificationEdges(store, view, entityId) : null;
     const effectiveEdges = store.source?.length ? overlayEdges : null;
     const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
@@ -86,11 +97,36 @@ export function extractClassificationsOnDemand(
         ? subjects.flatMap(id => [...(overlayEdges.references.get(id) ?? []),
             ...(overlayEdges.types.get(id) ?? []).flatMap(typeId => overlayEdges.references.get(typeId) ?? [])])
         : [];
-    const authored = authoredRefIds.flatMap(id => {
+    // Without source bytes the loaded type relations are only in the graph, not among the session's edges.
+    const authoredOnLoadedType = !store.source?.length && overlayEdges
+        ? (store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse') ?? [])
+            .filter(typeId => !subjects.some(id => overlayEdges.types.get(id)?.includes(typeId)))
+            .flatMap(typeId => overlayEdges.references.get(typeId) ?? [])
+        : [];
+    return { references: classRefIds ?? [], authored: authoredRefIds, authoredOnLoadedType, unresolvedSource: overlayEdges?.unresolvedSource ?? false };
+}
+
+/**
+ * Extract classifications for a single entity ON-DEMAND.
+ * Uses the onDemandClassificationMap built during parsing.
+ * Falls back to relationship graph when on-demand map is not available (e.g., server-loaded models).
+ * Also checks type-level associations via IfcRelDefinesByType.
+ * Returns an array of classification references with system info.
+ */
+export function extractClassificationsOnDemand(
+    store: IfcDataStore,
+    entityId: number,
+    view?: ClassificationReadView,
+): ClassificationInfo[] {
+    if (view?.isDeleted(entityId)) return [];
+    const { references: classRefIds, authored: authoredRefIds, authoredOnLoadedType, unresolvedSource } = associatedClassificationIds(store, entityId, view);
+    const authored = authoredRefIds.concat(unresolvedSource ? [] : authoredOnLoadedType).flatMap(id => {
         const info = classificationInfoForRef(store, id, view);
         return info ? [info] : [];
     });
-    if (!classRefIds || classRefIds.length === 0) return authored;
+    // An edited source relation may have taken the element off its type; its bytes are not here to tell.
+    if (unresolvedSource) authored.push(...authoredOnLoadedType.map((): ClassificationInfo => ({ unresolved: true })));
+    if (classRefIds.length === 0) return authored;
     if (!store.source?.length) {
         // Server-parsed / source-empty store: no source bytes to decode the
         // classification reference's own attributes. The relationship graph
@@ -115,7 +151,7 @@ export function extractClassificationsOnDemand(
             // The server resolves these rows from the same immutable input
             // as its graph. Repeated relationships emit repeated rows while
             // the graph deduplicates edges, so their counts need not match.
-            if (resolved.length > 0) return [...(overlayEdges?.unresolvedSource ? resolved.map((): ClassificationInfo => ({ unresolved: true })) : resolved), ...authored];
+            if (resolved.length > 0) return [...(unresolvedSource ? resolved.map((): ClassificationInfo => ({ unresolved: true })) : resolved), ...authored];
         }
         // No forwarded resolved data. Turning an id into
         // system/identification/name/path needs raw STEP bytes

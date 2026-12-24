@@ -34,8 +34,8 @@ export function ifcValueMemberRows({
   // Members whose type differs between schemas, with each schema's: the
   // table carries one type, so a difference is a gap a registry update must
   // not open silently. Any other difference, and any entry here that no longer
-  // differs, fails the generator. IfcCountMeasure's is the known gap the
-  // follow-up on fix/ifc4x3-count-measure closes.
+  // differs, fails the generator. `value_member` in `step_log/nominal.rs`
+  // gives IfcCountMeasure its IFC4X3 type (#14817).
   const EXPECTED_TYPE_DIFFERENCES = new Map([
     // IFC4 declares `IfcCountMeasure = NUMBER`, IFC4X3 `= INTEGER`.
     ['IFCCOUNTMEASURE', ['NUMBER', 'NUMBER', 'INTEGER']],

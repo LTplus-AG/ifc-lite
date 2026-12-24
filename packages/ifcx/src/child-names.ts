@@ -20,6 +20,8 @@ type Layers = readonly { nodesByPath: ReadonlyMap<string, readonly IfcxNode[]> }
 
 /** Characters compared to find the nodes one path starts with. */
 const MAX_PREFIX_WORK = 65_536;
+/** Nodes one reference is tried from. */
+const MAX_STARTS = 64;
 /** Templates read and asked for a name, for all entries together. */
 const MAX_INHERIT_WORK = 4_194_304;
 
@@ -54,15 +56,21 @@ export function slashNodes(paths: Iterable<string>): { has: Has['has']; lengths:
 }
 
 /**
- * Where the names in a reference can start: at the longest node with a slash in
- * its own path, such as `/wall` in `/wall/Window`, then at the text before the
- * first slash.
+ * Where the names in a reference can start: at each node with a slash in its own
+ * path, such as `/wall` in `/wall/Window`, the longest first, then at the text
+ * before the first slash. Going through all of them, a file is read the same
+ * when every path is put below another one, as a shared room does (#14951).
  */
 export function nameStarts(path: string, slashed: ReturnType<typeof slashNodes>): { root: string; segments: string[] }[] {
   const first = path.indexOf('/');
   if (first < 0) return [];
-  const node = longestNodeBefore(path, slashed, slashed.lengths);
-  return [...(node ? [node] : []), path.slice(0, first)].map((root) => ({ root, segments: splitNames(path.slice(root.length)) }));
+  const roots: string[] = [];
+  let node = longestNodeBefore(path, slashed, slashed.lengths);
+  while (node && roots.length < MAX_STARTS) {
+    roots.push(node);
+    node = longestNodeBefore(node, slashed, slashed.lengths);
+  }
+  return [...roots, path.slice(0, first)].map((root) => ({ root, segments: splitNames(path.slice(root.length)) }));
 }
 
 interface Edges {

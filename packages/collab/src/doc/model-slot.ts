@@ -24,10 +24,11 @@
  * encode the federation-global expressId, so two copies of one file carry
  * two blob sets.
  *
- * Known limit: an IFCX seed re-homes `children` / `inherits` references
- * under the slot but not path-valued ATTRIBUTES of a custom schema — the
- * runtime cannot tell those from strings, so they keep the file's
- * unqualified path (see `qualifyNode` in `snapshot/slot-ifcx.ts`).
+ * Known limit: an IFCX seed re-homes `children` / `inherits` references and
+ * the attributes our readers follow under the slot, but not path-valued
+ * ATTRIBUTES of a custom schema — the runtime cannot tell those from strings,
+ * so they keep the file's unqualified path (see `qualifyNode` in
+ * `snapshot/slot-ifcx.ts`).
  *
  * How the paths of an IFCX file are spelled in its slot is written into the
  * slot once, by whoever creates it (`paths`, #14966). Nobody works it out from

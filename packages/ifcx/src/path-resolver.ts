@@ -185,7 +185,11 @@ export class PathIndex {
     // The names start below a node with a slash in its path. The cache may hold
     // a shorter start under the same path, or nothing, so walk.
     if (starts.length > 1) {
-      return walkChildPath(starts[0], child) ?? walkChildPath(starts[1], child);
+      for (const start of starts) {
+        const found = walkChildPath(start, child);
+        if (found) return found;
+      }
+      return null;
     }
 
     // Try hierarchical path

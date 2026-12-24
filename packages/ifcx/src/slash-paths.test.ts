@@ -371,3 +371,16 @@ it('a path index built from the layers alone leaves out the same entries (#14937
   assert.deepEqual(index.getAllUuids(), ['/wall', 'win']);
   assert.equal(index.resolvePath('/wall/Window'), 'win');
 });
+
+it('names are followed from every node they can start at, also below a room slot (#14951)', () => {
+  for (const under of ['', '/', '/m0/', '/m0//']) {
+    const at = (path: string) => `${under}${path}`;
+    const stack = createLayerStack();
+    // `wall/Part` is a node of its own without a `Bolt`, so `wall/Part/Bolt` goes by the names below `wall`.
+    stack.addLayer({ data: [{ path: at('wall'), children: { Part: at('part') } }, { path: at('wall/Part'), attributes: { 'bsi::ifc::class': { code: 'IfcMember', uri: '' } } },
+      { path: at('part'), children: { Bolt: at('bolt') } }, { path: at('bolt') }] } as never, new ArrayBuffer(0), 'l', { type: 'file', filename: 'l' });
+    const { pathIndex } = composeFederated(stack);
+    assert.equal(pathIndex.resolvePath(at('wall/Part/Bolt')), at('bolt'), under);
+    assert.equal(pathIndex.resolvePath(at('wall/Part/Nut')), null, under);
+  }
+});

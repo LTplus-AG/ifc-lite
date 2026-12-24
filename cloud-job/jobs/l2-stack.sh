@@ -4,9 +4,11 @@ J=$(cd "$(dirname "$0")" && pwd); . "$J/l2-lib.sh"; B=07e45d1a4bf43aea67df426b06
 for c in $B $T; do git cat-file -e $c 2>/dev/null || git fetch -q origin $c; done
 echo "HEAD tree $(git rev-parse 'HEAD^{tree}'), tree of $T $(git rev-parse "$T^{tree}")"
 FE=$(touched $B $T export); FP=$(touched $B $T parser)
+if [ "${1:-}" != red ]; then
 part touched-export "pnpm --filter @ifc-lite/export exec vitest run $FE" & part touched-parser "pnpm --filter @ifc-lite/parser exec vitest run $FP" & wait
 V=$(git diff --name-only --diff-filter=d $B $T -- apps/viewer | grep -E '\.test\.tsx?$' | sed 's#apps/viewer/##' | tr '\n' ' ')
 part touched-viewer "cd apps/viewer && node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-reporter=tap $V"
+fi
 OLD=$(git diff --name-only --diff-filter=M $B $T -- 'packages/export/src/*.ts' 'packages/parser/src/*.ts' | grep -v '\.test\.ts$')
 git checkout -q $B -- $OLD; echo "source from before: $(echo "$OLD" | wc -l) files"
 part red-parser "pnpm --filter @ifc-lite/parser exec vitest run $FP" red

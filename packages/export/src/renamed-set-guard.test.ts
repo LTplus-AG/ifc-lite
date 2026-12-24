@@ -1,0 +1,160 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15089 Step 1 export integration tests:
+ * - Plain renames (once, twice, back) and property edit-after-rename export cleanly across IFC2X3, IFC4, IFC4X3.
+ * - Editing a property or quantity set then renaming refuses before writing (exported file unchanged); undoing the edit then renaming succeeds.
+ * - Journal import warning reaches `StepExporter.export().stats.warnings` with exact shared text.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+  IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, type IfcDataStore,
+} from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
+const guid = (id: number): string => `1${'A'.repeat(18)}${String(id).padStart(3, '0')}`;
+
+const model = (schema: Schema): string => {
+  const tag = schema === 'IFC2X3' ? '' : ',$';
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('t.ifc','2026-12-24T00:00:00',(''),(''),'t','t','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#1=IFCWALL('${guid(1)}',$,'W1',$,$,$,$,$${tag});
+#6=IFCPROJECT('${guid(6)}',$,'Proj',$,$,$,$,$,$);
+#9=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('kept'),$);
+#10=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('a'),$);
+#11=IFCPROPERTYSET('${guid(11)}',$,'P','P desc',(#10,#9));
+#12=IFCRELDEFINESBYPROPERTIES('${guid(12)}',$,$,$,(#1),#11);
+#13=IFCQUANTITYLENGTH('W',$,$,3.${tag});
+#14=IFCQUANTITYLENGTH('L',$,$,5.${tag});
+#15=IFCELEMENTQUANTITY('${guid(15)}',$,'Q','Q desc','BaseQuantities',(#14,#13));
+#16=IFCRELDEFINESBYPROPERTIES('${guid(16)}',$,$,$,(#1),#15);
+#28=IFCPROPERTYSINGLEVALUE('M',$,IFCLABEL('m'),$);
+#30=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('b'),$);
+#31=IFCPROPERTYSET('${guid(31)}',$,'P2',$,(#30,#28));
+#32=IFCRELDEFINESBYPROPERTIES('${guid(32)}',$,$,$,(#1),#31);
+#50=IFCWALLTYPE('${guid(50)}',$,'T',$,$,(#51,#53),$,$,$,.STANDARD.);
+#51=IFCPROPERTYSET('${guid(51)}',$,'P',$,(#10));
+#53=IFCELEMENTQUANTITY('${guid(53)}',$,'Q',$,$,(#14));
+ENDSEC;
+END-ISO-10303-21;
+`;
+};
+
+async function open(text: string) {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(
+    new TextEncoder().encode(text).buffer as ArrayBuffer,
+    { disableWorkerScan: true },
+  );
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor((id, live = view, owner = id) => extractPropertiesOnDemand(store, id, live, owner));
+  view.setQuantityExtractor((id, live = view) =>
+    id === 50 ? extractTypeEntityOwnQuantities(store, id, live) : extractQuantitiesOnDemand(store, id, live));
+  return { store, view };
+}
+
+const save = ({ store, view }: Awaited<ReturnType<typeof open>>, schema: Schema) => {
+  const res = new StepExporter(store, view).export({ schema, applyMutations: true, timeStamp: '2026-12-24T00:00:00' });
+  return { text: new TextDecoder().decode(res.content), warnings: res.stats.warnings };
+};
+
+const readProps = (s: Awaited<ReturnType<typeof open>>, id = 1): string[] =>
+  s.view.getForEntity(id).map(p => `${p.name}{${p.properties.map(x => `${x.name}=${String(x.value)}`).sort().join()}}`).sort();
+
+const readQuants = (s: Awaited<ReturnType<typeof open>>, id = 1): string[] =>
+  s.view.getQuantitiesForEntity(id).map(q => `${q.name}{${q.quantities.map(x => `${x.name}=${x.value}`).sort().join()}}`).sort();
+
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15089 Step 1 export (%s)', schema => {
+  it('plain renames (once, twice, back) and property edit-after-rename save cleanly', async () => {
+    const s = await open(model(schema));
+    s.view.setAttribute(11, 'Name', 'R1');
+    s.view.setAttribute(11, 'Name', 'R2');
+    s.view.setAttribute(15, 'Name', 'Q1');
+    s.view.setAttribute(15, 'Name', 'Q2');
+    let reopened = await open(save(s, schema).text);
+    expect(readProps(reopened)).toEqual(['P2{M=m,N=b}', 'R2{Keep=kept,N=a}']);
+    expect(readQuants(reopened)).toEqual(['Q2{L=5,W=3}']);
+
+    // Rename back to original names
+    s.view.setAttribute(11, 'Name', 'P');
+    s.view.setAttribute(15, 'Name', 'Q');
+    reopened = await open(save(s, schema).text);
+    expect(readProps(reopened)).toEqual(['P2{M=m,N=b}', 'P{Keep=kept,N=a}']);
+    expect(readQuants(reopened)).toEqual(['Q{L=5,W=3}']);
+
+    // Property set: rename P -> R, then edit R.N = 'z' -> saves cleanly with single R
+    s.view.setAttribute(11, 'Name', 'R');
+    s.view.setProperty(1, 'R', 'N', 'z', PropertyValueType.Label);
+    const out = save(s, schema).text;
+    reopened = await open(out);
+    expect(readProps(reopened)).toEqual(['P2{M=m,N=b}', 'R{Keep=kept,N=z}']);
+    expect(out.match(/IFCPROPERTYSET\([^)]*,'R',/g)?.length).toBe(1);
+  });
+
+  it('refuses edit-then-rename for properties and quantities without altering export, then succeeds after undo', async () => {
+    const s = await open(model(schema));
+    s.view.setProperty(1, 'P', 'N', 'z', PropertyValueType.Label);
+    const beforeP = save(s, schema).text;
+    expect(() => s.view.setAttribute(11, 'Name', 'R')).toThrow(/#1/);
+    expect(readProps(await open(save(s, schema).text))).toEqual(readProps(await open(beforeP)));
+
+    s.view.removePropertyMutation(1, 'P', 'N');
+    s.view.setAttribute(11, 'Name', 'R');
+    expect(readProps(await open(save(s, schema).text))).toEqual(['P2{M=m,N=b}', 'R{Keep=kept,N=a}']);
+
+    s.view.setQuantity(1, 'Q', 'L', 7, QuantityType.Length);
+    expect(() => s.view.setAttribute(15, 'Name', 'RQ')).toThrow(/#1/);
+    expect(readQuants(await open(save(s, schema).text))).toEqual(['Q{L=7,W=3}']);
+
+    s.view.removeQuantityMutation(1, 'Q', 'L');
+    s.view.setAttribute(15, 'Name', 'RQ');
+    expect(readQuants(await open(save(s, schema).text))).toEqual(['RQ{L=5,W=3}']);
+  });
+
+  it('journal import emits shared warning into StepExporter stats.warnings', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const s = await open(model(schema));
+      s.view.importMutations(JSON.stringify({
+        modelId: 'm',
+        mutations: [
+          { id: 'm1', type: 'UPDATE_PROPERTY', timestamp: 0, modelId: 'm', entityId: 1, psetName: 'P', propName: 'N', newValue: 'z', valueType: PropertyValueType.Label },
+          { id: 'm2', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: 'm', entityId: 11, attributeName: 'Name', newValue: 'R' },
+        ],
+      }));
+      const { warnings } = save(s, schema);
+      expect(warnings).toContain('Renamed set "P" (#11) to "R", leaving pending edits (N) on #1 under "P".');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('unbacked quantity view (no quantityExtractor) refuses prior edits at export but allows edit-after-rename', async () => {
+    const store: IfcDataStore = await new IfcParser().parseColumnar(
+      new TextEncoder().encode(model(schema)).buffer as ArrayBuffer,
+      { disableWorkerScan: true },
+    );
+    const view = new MutablePropertyView(null, 'm');
+    view.setQuantity(1, 'Q', 'L', 7, QuantityType.Length);
+    view.setAttribute(15, 'Name', 'R');
+    expect(() => new StepExporter(store, view).export({ schema, applyMutations: true, timeStamp: '2026-12-24T00:00:00' }))
+      .toThrow(/Cannot rename set "Q" \(#15\) to "R": #1 has pending edits \(L\)/);
+
+    // Rename first, then edit under the new name on an unbacked view: not refused.
+    const afterRename = new MutablePropertyView(null, 'm2');
+    afterRename.setAttribute(15, 'Name', 'R');
+    afterRename.setQuantity(1, 'R', 'L', 7, QuantityType.Length);
+    expect(() => new StepExporter(store, afterRename).export({ schema, applyMutations: true, timeStamp: '2026-12-24T00:00:00' }))
+      .not.toThrow();
+  });
+});

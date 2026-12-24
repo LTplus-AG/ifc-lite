@@ -82,6 +82,7 @@ export const noticesEn = {
   'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },
   'notices.export.openingsLeftOut': { one: '{count} opening is not written as an element, because the shape it cuts already has the hole: {names}', other: '{count} openings are not written as elements, because the shapes they cut already have the holes: {names}' },
   'notices.export.typesLeftOut': { one: '{count} changed type is not in the file, which holds only the elements themselves: {names}', other: '{count} changed types are not in the file, which holds only the elements themselves: {names}' },
+  'notices.export.typesNotWritten': { one: '{count} type is not in the file, which holds only the elements themselves: {names}', other: '{count} types are not in the file, which holds only the elements themselves: {names}' },
   'notices.export.parametricLeftOut': { one: '{count} element is in the file without its parametric data: {names}', other: '{count} elements are in the file without their parametric data: {names}' },
   'notices.export.ifcx': 'Exported IFCX: {nodes} nodes, {meshes} meshes, {properties} properties',
   'notices.export.csv.entities': 'Exported entities CSV',

@@ -15,6 +15,7 @@ import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, parseStep, seed, viewerHost } from '@/test/agent-tools-fixture';
 import { resolve } from '@/i18n/registry.js';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
+import { ifcxElementNotes } from '@/lib/export/changed-model-export';
 import { resetFeaturesForTest } from '@/lib/features';
 import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -132,5 +133,31 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     const result = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
     const { result: { files } } = result.structured as { result: { files: Array<{ elements_left_out: string[] }> } };
     assert.deepEqual(files.map(file => file.elements_left_out.map(note => note.split(' ')[0])), [['1'], ['2']]);
+  });
+
+  it('Export modified IFC with only a type edited: names it, in the result and in the operation', async () => {
+    await open(0);
+    edit(51);
+    render(<TooltipProvider><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+    click(button(resolve('exportChangesButton.buttonLabel')));
+    click([...document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] button')].find(node => node.textContent?.trim() === resolve('exportChangesReviewDialog.exportButton'))!);
+    await waitFor(() => said.length > 0, 'no result was shown');
+    const note = '1 changed type is not in the file, which holds only the elements themselves: Type W';
+    assert.ok(said[0].startsWith('info: ') && said[0].endsWith(` — ${note}`), said[0]);
+    const result = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
+    assert.deepEqual((result.structured as { result: { files: Array<{ elements_left_out: string[] }> } }).result.files.map(file => file.elements_left_out), [[note]]);
+  });
+
+  it('a type that was not edited is not called changed', () => {
+    const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [] }, false),
+      ['1 type is not in the file, which holds only the elements themselves: Type W']);
+  });
+
+  it('changes only: an edited wall gets no entry in the tree of the source', async () => {
+    await open(0);
+    edit(50);
+    await run(true);
+    assert.equal((await written[0].text()).includes('"children"'), false);
   });
 });

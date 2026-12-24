@@ -318,7 +318,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
           includeGeometry: changesOnly ? false : includeGeometry,
           includeProperties: true,
           applyMutations: effectiveApplyMutations,
-          visibleOnly: effectiveVisibleOnly,
+          visibleOnly: effectiveVisibleOnly, changesOnly,
           hiddenEntityIds: localHidden,
           isolatedEntityIds: localIsolated,
           onlyKnownProperties,

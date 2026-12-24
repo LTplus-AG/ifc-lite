@@ -68,14 +68,14 @@ export function StoredModelsSection() {
           {t('settings.storedModels.clear')}
         </Button>
       </div>
-      <div role="status" className="space-y-1 text-xs text-muted-foreground">
-        {busy === 'clearing' && <p>{t('settings.storedModels.clearing')}</p>}
-        {cleared === 'failed' && <p>{t('settings.storedModels.clearFailed')}</p>}
-        {outcome && <p>{t('settings.storedModels.freed', { size: formatSpace(locale, outcome.freed) })}</p>}
-        {outcome && outcome.failed > 0 && <p>{t('settings.storedModels.failed', localeCount(locale, outcome.failed))}</p>}
-        {stays && stays.inUse > 0 && <p>{t('settings.storedModels.inUse', localeCount(locale, stays.inUse))}</p>}
-        {stays && stays.unchecked > 0 && <p>{t('settings.storedModels.unchecked', localeCount(locale, stays.unchecked))}</p>}
-      </div>
+      <output className="block space-y-1 text-xs text-muted-foreground">
+        {busy === 'clearing' && <span className="block">{t('settings.storedModels.clearing')}</span>}
+        {cleared === 'failed' && <span className="block">{t('settings.storedModels.clearFailed')}</span>}
+        {outcome && <span className="block">{t('settings.storedModels.freed', { size: formatSpace(locale, outcome.freed) })}</span>}
+        {outcome && outcome.failed > 0 && <span className="block">{t('settings.storedModels.failed', localeCount(locale, outcome.failed))}</span>}
+        {stays && stays.inUse > 0 && <span className="block">{t('settings.storedModels.inUse', localeCount(locale, stays.inUse))}</span>}
+        {stays && stays.unchecked > 0 && <span className="block">{t('settings.storedModels.unchecked', localeCount(locale, stays.unchecked))}</span>}
+      </output>
     </SettingsGroup>
   );
 }

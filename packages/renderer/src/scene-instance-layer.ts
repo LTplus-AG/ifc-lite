@@ -118,9 +118,10 @@ export abstract class SceneInstanceLayer extends SceneCore {
    * with another model — the federated case before id offsetting — keep the
    * surviving model's occurrences.
    *
-   * `boundingBoxes` bookkeeping (#2073): an id that ALSO owns flat geometry is
-   * a mixed id — `removeMeshesForEntity` owns that cache, so it is left alone
-   * here even when the id's last instanced occurrence is pruned. An
+   * `boundingBoxes` bookkeeping (#2073, #15027): an id that ALSO owns flat
+   * geometry has its box recomputed from its surviving flat pieces when its
+   * last instanced occurrence is pruned (dropping the removed occurrence's
+   * extent without losing the flat box). An
    * instanced-only id that loses its last occurrence has nothing left to keep
    * a cached box for, so its entry is dropped — otherwise bbox-raycast and
    * `getBounds()` (post geometry-release) keep finding/sizing an element that

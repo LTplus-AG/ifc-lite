@@ -10,9 +10,9 @@ import { invalidInput, stale } from './refusals';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
 // A refusal throws inside commit, so it is not recorded as a committed write.
-const commitOrRefuse = (c: OperationContext, write: (onError: (reason: string) => void) => boolean, fallback: string) => c.commit(() => {
+const commitOrRefuse = (c: OperationContext, write: (onError: (refused: { reason: string }) => void) => boolean, fallback: string) => c.commit(() => {
   let refusal = fallback;
-  if (!write(reason => { refusal = reason; })) throw invalidInput('refused', refusal);
+  if (!write(({ reason }) => { refusal = reason; })) throw invalidInput('refused', refusal);
 });
 const meta = (id: string, description: string, write = false) => ({ id, owner: 'properties', description, effects: write ? ['model'] as const : ['read'] as const,
   capability: write ? 'commands-and-edits' as const : 'read' as const, implementation: 'native-store' as const, outputSchema, policy: write ? { model: 'native-reviewed' as const } : undefined });

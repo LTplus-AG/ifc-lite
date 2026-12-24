@@ -238,6 +238,7 @@ export class IfcCreatorState {
 
   definitionContext(): DefinitionContext {
     return {
+      schema: this.schema,
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
       ownerRef: this.ownerRef,

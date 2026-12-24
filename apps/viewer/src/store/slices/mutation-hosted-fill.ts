@@ -21,6 +21,7 @@
  * whole commit; on its own the action does it, for undo and redo too.
  */
 
+import { failedEdit, refusalFrom, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
 import {
   editHostedElementInStore,
   readHostedFill,
@@ -28,7 +29,7 @@ import {
   type HostedElementInStoreSpec,
 } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
@@ -39,7 +40,7 @@ export type HostedFillKind = HostedFillSpec['kind'];
 
 export type HostedFillOutcome =
   | { readonly expressId: number; readonly openingId: number; readonly hostId: number }
-  | { readonly error: string };
+  | FailedEdit;
 
 export interface HostedFillOptions {
   /** The modeling transaction's batch: it tags and re-meshes the commit, so the action does neither. */
@@ -49,12 +50,12 @@ export interface HostedFillOptions {
 const FILL_TYPE: Readonly<Record<'door' | 'window', string>> = { door: 'IFCDOOR', window: 'IFCWINDOW' };
 
 /** Why a model cannot take hosted elements at all (D2: IFC5 / IFCX models are refused), or null. */
-export function hostedFillRefusal(state: ViewerState, modelId: string): string | null {
+export function hostedFillRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
-  if (!dataStore) return `No model loaded for id "${modelId}"`;
+  if (!dataStore) return modelUnavailable(modelId);
   const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
   if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
-    return 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only';
+    return refusal('notices.edit.hostedSchema');
   }
   return null;
 }
@@ -67,8 +68,8 @@ export function addHostedFillIn(
   options: HostedFillOptions = {},
 ): HostedFillOutcome {
   const get = store.getState;
-  const refusal = mutationDenial(get(), modelId) ?? hostedFillRefusal(get(), modelId);
-  if (refusal) return { error: refusal };
+  const refusal = mutationRefusal(get(), modelId) ?? hostedFillRefusal(get(), modelId);
+  if (refusal) return failedEdit(refusal);
   const undoBefore = get().undoStacks.get(modelId)?.length ?? 0;
   let expressId: number;
   try {
@@ -78,7 +79,7 @@ export function addHostedFillIn(
       return methods.addOpening(modelId, hostExpressId, spec.params).expressId;
     });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return failedEdit(refusalFrom(error));
   }
 
   const state = get();
@@ -112,7 +113,7 @@ export interface HostedFillPosition {
 
 export type HostedFillMoveOutcome =
   | { readonly ok: true; readonly remesh: readonly number[] }
-  | { readonly ok: false; readonly reason: string };
+  | Refused;
 
 /**
  * Move a hosted opening (or its door/window) through the shared edit core.
@@ -126,14 +127,14 @@ export function moveHostedFillIn(store: ModellingStore, modelId: string, express
 /** Thin history adapter for the shared hosted params-to-commit core. The
  * outer command transaction tags these records and re-meshes the real cut. */
 export function editHostedFillIn(store: ModellingStore, modelId: string, expressId: number, patch: HostedElementEdit): HostedFillMoveOutcome {
-  const refusal = mutationDenial(store.getState(), modelId) ?? hostedFillRefusal(store.getState(), modelId);
-  if (refusal) return { ok: false, reason: refusal };
+  const refusal = mutationRefusal(store.getState(), modelId) ?? hostedFillRefusal(store.getState(), modelId);
+  if (refusal) return refused(refusal);
   const target = modelEditTarget(store.getState(), modelId);
-  if (!target) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+  if (!target) return refused(modelUnavailable(modelId));
   try {
     const read = recordModellingEdit(store, modelId, (_methods, draft) => editHostedElementInStore(target.dataStore, draft, expressId, patch));
     return { ok: true, remesh: [read.openingId, ...(read.fillingId === null ? [] : [read.fillingId]), read.hostId] };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }

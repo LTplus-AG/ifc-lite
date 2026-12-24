@@ -19,6 +19,7 @@
 import { trackExportCompleted } from '@/lib/analytics';
 import { escapeCsvCell } from '@ifc-lite/export';
 import type { DiffEntry, DiffState } from '@ifc-lite/diff';
+import { peekViewerStore } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareResult } from '../../store/slices/compareSlice.js';
 import type { CompareRef } from './buildFingerprints.js';
@@ -32,6 +33,7 @@ import {
   type CompareReportRow,
 } from './reportRows.js';
 import {
+  fromEntityAabb,
   meshBoundsIndex,
   placementMoveSummary,
   summarizeGeometryChange,
@@ -39,6 +41,7 @@ import {
 } from './geometrySummary.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
 import { downloadFile, sanitizeFilename } from '../export/download.js';
+import { storedFlatElements } from '../geometry-backing/stored-flat-evidence.js';
 
 export type { CompareReportRow } from './reportRows.js';
 
@@ -85,10 +88,16 @@ export interface CompareReport {
  *  other side (#2659). */
 function boundsIndex(model: FederatedModel | undefined): Map<number, WorldAabb> {
   if (!model?.geometryResult) return new Map();
-  return meshBoundsIndex(
+  const index = meshBoundsIndex(
     model.geometryResult.meshes,
     totalYupOffset(model.geometryResult.coordinateInfo),
   );
+  // Reopened from a stored copy (#14770): its flat elements have their boxes in the copy's table.
+  const state = peekViewerStore()?.getState();
+  for (const { globalId, worldBox } of state ? storedFlatElements(state, model) : []) {
+    if (worldBox) index.set(globalId, fromEntityAabb(worldBox));
+  }
+  return index;
 }
 
 /** The side actually reported for an entry: base for deletions, head otherwise. */

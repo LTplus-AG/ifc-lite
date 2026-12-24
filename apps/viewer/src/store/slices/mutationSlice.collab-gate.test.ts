@@ -363,7 +363,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
 
     assert.deepStrictEqual(
       s.duplicateEntity('m1', 1),
-      { error: ROLE_REASON },
+      { error: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
       'duplicateEntity creates an entity, like the gated addWall/addColumn',
     );
 
@@ -375,7 +375,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
     for (const [name, res] of splits) {
       assert.deepStrictEqual(
         res,
-        { ok: false, reason: ROLE_REASON },
+        { ok: false, reason: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
         `${name} must be gated like its resizeWall sibling, and say so`,
       );
     }

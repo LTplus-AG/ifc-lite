@@ -130,6 +130,33 @@ function objectsOf(expr, seen = new Set()) {
 
 const isToast = (expr) => (ts.isIdentifier(expr) ? expr : ts.isPropertyAccessExpression(expr) ? expr.name : null)?.text === 'toast';
 
+const isFalse = (expr) => expr.kind === ts.SyntaxKind.FalseKeyword || (ts.isAsExpression(expr) && isFalse(expr.expression));
+
+/** Whether `expr` is a `{ labelKey }` in every case, not only in one branch of it. */
+function isAlwaysTranslated(expr, seen = new Set()) {
+  if (ts.isObjectLiteralExpression(expr)) return Boolean(propertyNamed(expr, 'labelKey'));
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) return isAlwaysTranslated(expr.expression, seen);
+  if (ts.isConditionalExpression(expr)) return isAlwaysTranslated(expr.whenTrue, seen) && isAlwaysTranslated(expr.whenFalse, seen);
+  if (ts.isBinaryExpression(expr)) {
+    const { kind } = expr.operatorToken;
+    return (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken) && isAlwaysTranslated(expr.right, seen);
+  }
+  const declaration = ts.isIdentifier(expr) ? declarationOf(expr.text, expr) : null;
+  return Boolean(declaration) && !seen.has(declaration) && isAlwaysTranslated(declaration, new Set(seen).add(declaration));
+}
+
+/**
+ * The texts of `{ ok: false, reason }`, `{ ok: false, message }`, `{ error }` and `{ refused }`.
+ * English beside a `message: { labelKey }` is the script's copy of a translated refusal (#14777).
+ */
+function refusalTextsIn(object) {
+  const message = propertyNamed(object, 'message');
+  if (message && isAlwaysTranslated(message)) return [];
+  const ok = propertyNamed(object, 'ok') ?? propertyNamed(object, 'supported');
+  if (ok) return isFalse(ok) ? [propertyNamed(object, 'reason'), message].filter(Boolean) : [];
+  return [propertyNamed(object, 'error'), propertyNamed(object, 'refused')].filter(Boolean);
+}
+
 /** The expressions of `node` that a user reads, if it is one of the shapes above. */
 function messagesIn(node, refusals) {
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
@@ -141,16 +168,29 @@ function messagesIn(node, refusals) {
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NOTICE_HELPERS.has(node.expression.text)) {
     return [node.arguments[NOTICE_HELPERS.get(node.expression.text)]].filter(Boolean);
   }
-  if (refusals && ts.isObjectLiteralExpression(node)) {
-    const ok = propertyNamed(node, 'ok');
-    const reason = propertyNamed(node, 'reason');
-    const failed = ok && (ok.kind === ts.SyntaxKind.FalseKeyword || (ts.isAsExpression(ok) && ok.expression.kind === ts.SyntaxKind.FalseKeyword));
-    if (failed && reason) return [reason];
+  if (refusals && ts.isObjectLiteralExpression(node)) return refusalTextsIn(node);
+  if (refusals && ts.isThrowStatement(node) && ts.isNewExpression(node.expression)
+    && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Error') {
+    const [text] = node.expression.arguments ?? [];
+    // `new Error(`${what}: ${reason}`)` hands on a finished sentence; a fixed one is new English.
+    return refusals === 'thrown' && text ? [text] : [];
   }
   return [];
 }
 
-/** Fixed texts, each with its line. A message counts once however many pieces it has. */
+const hasSpace = (text) => /\s/.test(text.trim());
+
+/**
+ * A bare code (`'cap'`) names a refusal for the caller; a sentence is for the user.
+ * A placeholder can split one so that no piece has a space inside it: `Wall ${id} missing`.
+ */
+const sentenceIn = (texts) => texts.find(hasSpace) ?? (hasSpace(texts.join('')) ? texts.map((text) => text.trim()).join(' … ') : undefined);
+
+/**
+ * `refusals`: also the reasons an operation refuses with; `'thrown'` adds the
+ * errors it throws, for code whose caller shows them.
+ * Fixed texts, each with its line. A message counts once however many pieces it has.
+ */
 export function findNoticeLiterals(source, { fileName = 'fixture.ts', refusals = false } = {}) {
   const kind = fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
@@ -158,8 +198,7 @@ export function findNoticeLiterals(source, { fileName = 'fixture.ts', refusals =
   const visit = (node) => {
     for (const message of messagesIn(node, refusals)) {
       const texts = textsOf(message).filter((text) => !isAllowlistedLiteral(text));
-      // A bare code (`'cap'`) names a refusal for the caller; a sentence is for the user.
-      const text = refusals && ts.isObjectLiteralExpression(node) ? texts.find((t) => /\s/.test(t.trim())) : texts[0];
+      const text = refusals && !ts.isCallExpression(node) ? sentenceIn(texts) : texts[0];
       if (text) found.push({ line: sourceFile.getLineAndCharacterOfPosition(message.getStart()).line + 1, text: text.trim() });
     }
     ts.forEachChild(node, visit);

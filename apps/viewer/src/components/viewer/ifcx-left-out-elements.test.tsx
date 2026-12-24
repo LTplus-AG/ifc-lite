@@ -185,4 +185,60 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     await run(true);
     assert.equal((await written[0].text()).includes('"children"'), false);
   });
+
+  it('names selected hosted features omitted with their host in both IFCX and IFC exports (#15096)', async () => {
+    const one = { entityId: 42, type: 'IFCSURFACEFEATURE', name: 'Marking 1', reason: 'host-excluded' as const };
+    const two = { entityId: 41, type: 'IFCPROJECTIONELEMENT', name: 'Corbel 1', reason: 'host-excluded' as const };
+    const empty = { parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [] };
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [one], ...empty }, false),
+      ['1 feature is not in the file because its host element is not in the export: Marking 1']);
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [one, two], ...empty }, false),
+      ['2 features are not in the file because their host element is not in the export: Marking 1, Corbel 1']);
+
+    const hostedModel = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('hosted.ifc','2024-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'P',$,$,$,$,$,$);
+#10=IFCBUILDINGSTOREY('${guid(10)}',$,'S',$,$,$,$,$,$,0.);
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#1,(#10));
+#30=IFCWALL('${guid(30)}',$,'Host Wall',$,$,$,$,$,$);
+#31=IFCWALL('${guid(31)}',$,'Other Wall',$,$,$,$,$,$);
+#42=IFCSURFACEFEATURE('${guid(42)}',$,'Marking 1',$,$,$,$,$,$);
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(50)}',$,$,$,(#30,#31,#42),#10);
+#62=IFCRELADHERESTOELEMENT('${guid(62)}',$,$,$,#30,(#42));
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const runVisibleOnly = async (schemaVersion: 'IFC5' | 'IFC4X3'): Promise<void> => {
+      cleanup();
+      written = []; said = [];
+      seed([model('A', await parseStep(new TextEncoder().encode(hostedModel)), { schemaVersion })]);
+      act(() => { useViewerStore.setState({ isolatedEntities: new Set([31, 42]) }); });
+      render(<ExportDialog surface="ribbon" />);
+      click(button(resolve('exportDialog.trigger')));
+      const visibleSwitch = document.querySelector('[role="switch"]');
+      assert.ok(visibleSwitch, 'visible-only switch renders');
+      click(visibleSwitch);
+      click(button(resolve('exportDialog.exportButton')));
+      await waitFor(() => said.length > 0, 'no export result was shown');
+    };
+
+    await runVisibleOnly('IFC5');
+    assert.match(said[0], /^info: /);
+    await waitFor(
+      () => shell().includes('1 feature is not in the file because its host element is not in the export: Marking 1'),
+      `IFCX dialog did not show hosted feature notice: ${shell()}`,
+    );
+
+    await runVisibleOnly('IFC4X3');
+    assert.match(said[0], /^info: /);
+    await waitFor(
+      () => shell().includes("IfcSurfaceFeature #42 'Marking 1' was left out of the export because its host element is not in the export."),
+      `IFC dialog did not show hosted feature warning: ${shell()}`,
+    );
+  });
 });

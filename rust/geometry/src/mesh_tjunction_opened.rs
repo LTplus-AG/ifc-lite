@@ -55,19 +55,7 @@ pub(super) fn opened_edges(table: &mut Table, after: &Tris, slivers: &[u32]) -> 
         return Opened { patch_needed: Vec::new(), needed: Vec::new() };
     }
     let table = &*table;
-    // Join the slivers at each edge; the lowest index stands for the patch.
-    let mut patch: Vec<usize> = (0..slivers.len()).collect();
-    let mut owner = vec![NONE; table.ends.len()];
-    for (k, &sliver) in slivers.iter().enumerate() {
-        for edge in table.sides[sliver as usize] {
-            let owner = &mut owner[edge as usize];
-            if *owner == NONE {
-                *owner = k as u32;
-            }
-            let (a, b) = (first_of(&mut patch, *owner as usize), first_of(&mut patch, k));
-            patch[a.max(b)] = a.min(b);
-        }
-    }
+    let (mut patch, owner) = patches(table, slivers);
     // By corner, the sliver edges across from it. Few edges ask for them.
     let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut more_open = vec![0_i64; slivers.len()];
@@ -109,8 +97,26 @@ fn corner_across(table: &Table, sides: [u32; 3], e: usize) -> u32 {
     if ends.contains(&a) { b } else { a }
 }
 
+/// Join the slivers at each edge; the lowest index stands for the patch. By
+/// sliver, one of its patch, for [`first_of`]; and by edge, a sliver there.
+pub(super) fn patches(table: &Table, slivers: &[u32]) -> (Vec<usize>, Vec<u32>) {
+    let mut patch: Vec<usize> = (0..slivers.len()).collect();
+    let mut owner = vec![NONE; table.ends.len()];
+    for (k, &sliver) in slivers.iter().enumerate() {
+        for edge in table.sides[sliver as usize] {
+            let owner = &mut owner[edge as usize];
+            if *owner == NONE {
+                *owner = k as u32;
+            }
+            let (a, b) = (first_of(&mut patch, *owner as usize), first_of(&mut patch, k));
+            patch[a.max(b)] = a.min(b);
+        }
+    }
+    (patch, owner)
+}
+
 /// The lowest index of the patch `k` is in, with a shorter way there next time.
-fn first_of(patch: &mut [usize], mut k: usize) -> usize {
+pub(super) fn first_of(patch: &mut [usize], mut k: usize) -> usize {
     while patch[k] != k {
         patch[k] = patch[patch[k]];
         k = patch[k];

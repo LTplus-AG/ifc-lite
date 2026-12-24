@@ -7,6 +7,22 @@ export function literalText(value: unknown): string | undefined {
   return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
 }
 
+/** The text of a `{ literal }` value in a wrapper that a reader of `{ literal }` leaves alone. */
+class SealedText {
+  constructor(readonly text: string) {}
+}
+
+/** Put a `{ literal }` value into its wrapper; anything else stays as it is. */
+export function sealMark(value: unknown): unknown {
+  const text = literalText(value);
+  return text === undefined ? value : new SealedText(text);
+}
+
+/** Take a value out of the wrapper of {@link sealMark} again. */
+export function unsealMark(value: unknown): unknown {
+  return value instanceof SealedText ? { literal: value.text } : value;
+}
+
 /** Coerce one authored STEP attribute to the scalar shape used by queries. */
 export function authoredValue(value: unknown): string | number | boolean | undefined {
   if (typeof value === 'number' || typeof value === 'boolean') return value;

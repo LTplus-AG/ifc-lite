@@ -263,6 +263,17 @@ describe('schedule changes that cannot be exported', () => {
     }
   });
 
+  it('still refuses an edited IFC2X3 schedule after a script deleted its records', async () => {
+    const dataStore = await parse(WITH_SCHEDULE);
+    const scheduleState = editedSchedule(dataStore);
+    const mutationView = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(dataStore, mutationView);
+    for (const id of [26, 25, 22, 21]) editor.removeEntity(id);
+    const { content } = await exportModelStep({ modelId: 'm', dataStore, mutationView, options: { schema: 'IFC4' }, scheduleState });
+    assert.doesNotMatch(asText(content), /IFCTASK/);
+    assert.deepEqual(messages(), [DATES_LOST]);
+  });
+
   it('leaves the schedule out without a message when a script asks for no changes', async () => {
     for (const schema of ['IFC2X3', 'IFC4'] as const) {
       const dataStore = await parse(step(schema, PROJECT));

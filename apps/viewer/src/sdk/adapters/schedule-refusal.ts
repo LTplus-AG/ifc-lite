@@ -35,8 +35,9 @@ export function scheduleRefusal(
 ): ScheduleRefusal | null {
   if (/^IFC2X3/i.test(writtenSchema)) return 'notices.export.scheduleNotInIfc2x3';
   // Only an edited schedule replaces the one in the file; a new one is added next to it.
+  // The edited one can also hold tasks of the file that a script has deleted since: without `view` those count too.
   const replacesSource = scheduleIsEdited && source.schemaVersion === 'IFC2X3'
-    && hasRecordOf(SCHEDULE_TYPES, source, view);
+    && [view, null].some((edits) => hasRecordOf(SCHEDULE_TYPES, source, edits));
   return replacesSource ? 'notices.export.scheduleDatesFromIfc2x3' : null;
 }
 

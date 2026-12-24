@@ -25,20 +25,31 @@ const schedule: ScheduleExtraction = {
     productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }],
 };
 
-async function openWith(schemaVersion: 'IFC2X3' | 'IFC4', scheduleData: ScheduleExtraction | null): Promise<void> {
+async function openWith(schemaVersion: 'IFC2X3' | 'IFC4', scheduleData: ScheduleExtraction | null, onItsOwn = false): Promise<void> {
   const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion }),
     dirtyModels: new Set(), scheduleData, scheduleIsEdited: false, scheduleSourceModelId: scheduleData ? 'house.ifc' : null });
+  if (onItsOwn) useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore, scheduleSourceModelId: null });
   openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
 }
 
-afterEach(() => { cleanup(); useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null }); });
+afterEach(() => { cleanup(); useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null }); });
 
 describe('export dialog with schedule changes that cannot be written', () => {
   it('says so for an IFC2X3 export and does not count them as changes of the file', async () => {
     await openWith('IFC2X3', schedule);
     assert.match(shellText(), NOTE);
     assert.doesNotMatch(shellText(), /been modified/);
+  });
+
+  it('says and counts the same for a model opened on its own', async () => {
+    await openWith('IFC2X3', schedule, true);
+    assert.match(shellText(), NOTE);
+    assert.doesNotMatch(shellText(), /been modified/);
+    cleanup();
+    await openWith('IFC4', schedule, true);
+    assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
+    assert.match(shellText(), /been modified/);
   });
 
   it('says nothing for IFC4 and counts them', async () => {

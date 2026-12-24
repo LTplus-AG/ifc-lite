@@ -29,9 +29,16 @@ const SHAPELESS: Record<string, Edit> = {
   'name removed': (view) => view.removeAttributeMutation(1, 'Name'),
   'name written by position': (view) => view.setPositionalAttribute(1, 2, 'New'),
   'description removed by position': (view) => view.removePositionalMutation(1, 3),
+  'created element name written by position': (view) => view.setPositionalAttribute(902, 2, 'Renamed Wall'),
+  'created element description written by position': (view) => view.setPositionalAttribute(902, 3, 'New Desc'),
+  'created element description removed by position': (view) => view.removePositionalMutation(902, 3),
+  'created IFC2X3/IFC4 element name written by position': (view) => view.setPositionalAttribute(904, 2, 'Renamed StandardCase'),
+  'created property set description written by position': (view) => view.setPositionalAttribute(905, 3, 'Set Desc'),
+  'retyped created element name written by position': (view) => view.setPositionalAttribute(906, 2, 'Renamed Column'),
   'session history': (view) => recordSessionMutation(view, 1, 'room layout'),
   'transaction that only reads a created record': (view) => view.runAtomic((draft) => { draft.getNewEntity(901)!.attributes.slice(); draft.setQuantity(1, 'Qto', 'Length', 2); }),
   'transaction of names': (view) => view.runAtomic((draft) => { draft.setAttribute(1, 'Name', 'New'); draft.setPositionalAttribute(1, 2, 'New'); draft.getPositionalMutationsForEntity(1)!.set(3, 'New'); }),
+  'transaction of created element names by position': (view) => view.runAtomic((draft) => { draft.setPositionalAttribute(902, 2, 'Renamed'); draft.getPositionalMutationsForEntity(902)!.set(3, 'Renamed Desc'); }),
   'transaction of properties': (view) => view.runAtomic((draft) => { draft.setProperty(1, 'Pset', 'A', 1); draft.setProperty(1, 'Pset', 'B', 1); }),
 };
 const SHAPES: Record<string, Edit> = {
@@ -42,8 +49,14 @@ const SHAPES: Record<string, Edit> = {
   'type change undone': (view) => view.removeTypeMutation(3),
   'other attribute': (view) => view.setAttribute(1, 'PredefinedType', 'SOLIDWALL'),
   'other position': (view) => view.setPositionalAttribute(1, 6, null),
+  'other position of created element': (view) => view.setPositionalAttribute(902, 6, null),
   'other position undone': (view) => view.removePositionalMutation(1, 5),
   'third value of a record without a GlobalId': (view) => view.setPositionalAttribute(900, 2, 5),
+  'third value of a created record without a GlobalId': (view) => view.setPositionalAttribute(901, 2, 5),
+  'fourth value of a created record without a GlobalId': (view) => view.setPositionalAttribute(901, 3, 5),
+  'third value of a created property value record (NominalValue, no GlobalId)': (view) => view.setPositionalAttribute(907, 2, 'EI60'),
+  'third value of a created record of unknown type': (view) => view.setPositionalAttribute(903, 2, 'X'),
+  'transaction writing third value of a created record without a GlobalId': (view) => view.runAtomic((draft) => { draft.getPositionalMutationsForEntity(901)!.set(2, 5); }),
   'alias': (view) => view.setEntityAlias(4, 1),
   'edits cleared': (view) => view.clear(),
   // A caller can write into a draft's records; no writer reports that.
@@ -65,6 +78,14 @@ function prepared(): MutablePropertyView {
   view.deleteEntity(2);
   view.setEntityType(3, 'IfcSlab');
   expect(view.createEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId).toBe(901);
+  expect(view.createEntity('IfcWall', ['0222222222222222222222', null, 'Wall', 'Before']).expressId).toBe(902);
+  view.setPositionalAttribute(902, 3, 'Before');
+  expect(view.createEntity('IfcCustomUnknownRecord', []).expressId).toBe(903);
+  expect(view.createEntity('IfcWallStandardCase', ['0333333333333333333333', null, 'Wall', null]).expressId).toBe(904);
+  expect(view.createEntity('IfcPropertySet', ['0444444444444444444444', null, 'Pset', null]).expressId).toBe(905);
+  expect(view.createEntity('IfcWall', ['0555555555555555555555', null, 'Wall', null]).expressId).toBe(906);
+  view.setEntityType(906, 'IfcColumn');
+  expect(view.createEntity('IfcPropertySingleValue', ['FireRating', null, 'EI30', null]).expressId).toBe(907);
   return view;
 }
 

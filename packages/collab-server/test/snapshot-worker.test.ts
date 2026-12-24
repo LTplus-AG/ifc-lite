@@ -124,4 +124,19 @@ describe('SnapshotWorker', () => {
     expect(attributes).not.toHaveProperty('Name');
     await mgr.unloadAll();
   });
+
+  it('puts an element added after sharing under its storey (#14791)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const { doc } = await mgr.getOrCreate('added');
+    const create = (path: string, code: string, props: Record<string, unknown> = {}) => createEntity(doc, path, { attributes: { 'bsi::ifc::class': { code }, ...props } });
+    create('storey', 'IfcBuildingStorey');
+    create('wall', 'IfcWall');
+    create('relation', 'IfcRelContainedInSpatialStructure', {
+      'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': 'storey' }, 'bsi::ifc::prop::RelatedElements': [{ 'ifc-lite::entityPath': 'wall' }],
+    });
+    const [{ filePath }] = await new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, includeIdle: true }).runOnce();
+    const { data } = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { data: Array<{ path: string; children?: Record<string, string> }> };
+    expect(data.filter(({ path, children }) => path === 'storey' && children).map(({ children }) => children)).toEqual([{ wall: 'wall' }]);
+    await mgr.unloadAll();
+  });
 });

@@ -71,9 +71,11 @@ const NO_CLOSE: readonly WorkspacePanelId[] = [
 ];
 
 /**
- * Counts a panel's controls and names those that are cut off where nothing around them scrolls
- * sideways, and the buttons whose own text runs out of them (#15044, #15093). Sections that can be folded
- * are opened first. In a shared text button, a word may only break if it is too long for a full line.
+ * Counts a panel's controls and names those that are cut off unless they sit in
+ * a strip that shows it scrolls sideways (`data-scroll-strip` with a fade), and
+ * the buttons whose own text runs out of them (#15044, #15093, #15094). Sections
+ * that can be folded are opened first. In a shared text button, a word may only
+ * break if it is too long for a full line.
  */
 function readControls(): { count: number; hidden: string[] } {
   // A word split over two lines although it would fit on one, if the button took the whole row.
@@ -107,24 +109,30 @@ function readControls(): { count: number; hidden: string[] } {
   const hidden: string[] = [];
   let count = 0;
   for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role=switch], [role=tab], [role=combobox]')) {
-    const box = el.getBoundingClientRect();
+    let box = el.getBoundingClientRect();
     if (box.width < 4 || box.height < 4 || getComputedStyle(el).visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
     count++;
     let { left, right } = root.getBoundingClientRect();
     let scrolls = false;
-    for (let parent = el.parentElement; parent && root.contains(parent) && !scrolls; parent = parent.parentElement) {
+    for (let parent = el.parentElement; parent && root.contains(parent); parent = parent.parentElement) {
       const overflow = getComputedStyle(parent).overflowX;
       if (overflow === 'visible') continue;
       const clip = parent.getBoundingClientRect();
-      // Scrolling reaches what lies past the end, never what lies before the start.
-      scrolls = (overflow === 'auto' || overflow === 'scroll') && box.left - clip.left + parent.scrollLeft >= -1
-        && parent.scrollWidth > parent.clientWidth + 1;
+      // Only a strip marked to show a sideways fade counts as reachable by scrolling (#15094),
+      // and outer ancestors still have to keep the strip itself whole inside the panel.
+      if (!scrolls && parent.hasAttribute('data-scroll-strip') && parent.hasAttribute('data-scroll-fade')
+        && (overflow === 'auto' || overflow === 'scroll') && box.left - clip.left + parent.scrollLeft >= -1
+        && parent.scrollWidth > parent.clientWidth + 1) {
+        scrolls = true;
+        box = clip;
+        continue;
+      }
       left = Math.max(left, clip.left);
       right = Math.min(right, clip.right);
     }
     const shown = Math.min(box.right, right) - Math.max(box.left, left);
     const name = el.getAttribute('aria-label') || el.innerText.trim() || el.tagName;
-    if (!scrolls && shown < box.width - 2) hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
+    if (shown < box.width - 2) hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
     // `truncate` shortens a label on purpose, with an ellipsis.
     else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).textOverflow !== 'ellipsis') hidden.push(`${name} (text ${el.scrollWidth} of ${el.clientWidth} px)`);
     const word = el.matches('.button-label') ? brokenWord(el) : null;
@@ -189,7 +197,7 @@ test.describe('narrowest sidebar', () => {
   });
 
   for (const locale of ['en', 'de', 'fr', 'it', 'ru']) {
-    test(`every sidebar panel keeps Close and its other controls whole, ${locale} (#14795, #15044, #15093)`, async ({ page }) => {
+    test(`every sidebar panel keeps Close and its other controls whole, ${locale} (#14795, #15044, #15093, #15094)`, async ({ page }) => {
       await page.addInitScript((language) => {
         localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
         localStorage.setItem('ifc-lite:locale', language);

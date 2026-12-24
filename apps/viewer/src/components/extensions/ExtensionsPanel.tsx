@@ -141,9 +141,10 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
       </div>
 
       {/* Tab strip — its own row so the title row never crowds it.
-          Horizontally scrollable when the panel narrows. */}
+          Horizontally scrollable with edge fade when the panel narrows. */}
       <TabsList
-        className="flex h-auto items-center justify-start gap-0 rounded-none border-b bg-transparent overflow-x-auto px-1 py-0"
+        scrollable
+        className="flex h-auto w-full min-w-0 items-center justify-start gap-0 rounded-none border-b bg-transparent px-1 py-0"
         aria-label={t('extensionsFlavors.extensionsPanel.tabStripAriaLabel')}
       >
         {(

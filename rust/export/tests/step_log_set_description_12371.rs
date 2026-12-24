@@ -19,15 +19,20 @@ ENDSEC;\nEND-ISO-10303-21;\n";
 const EDIT_PROPERTY: &str = r#"{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_Described","propName":"A","newValue":"x","valueType":0}"#;
 const EDIT_QUANTITY: &str = r#"{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"Qto_Described","propName":"Length","newValue":4.5,"quantityType":0}"#;
 
-/// The regenerated property set and quantity set after `mutations`.
-fn regenerated(source: &str, mutations: &[&str]) -> [String; 2] {
+/// Asserts that after `mutations` the file has `count` property sets and as
+/// many quantity sets, and that each says `pset` or `qset` after its name.
+fn assert_regenerated(source: &str, mutations: &[&str], count: usize, pset: &str, qset: &str) {
     let log = MutationLog::from_json(&format!(r#"{{"mutations":[{}]}}"#, mutations.join(","))).expect("log");
     let (output, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export");
-    ["=IFCPROPERTYSET(", "=IFCELEMENTQUANTITY("].map(|class| {
+    let texts = [
+        ("=IFCPROPERTYSET(", format!("'Pset_Described',{pset},(")),
+        ("=IFCELEMENTQUANTITY(", format!("'Qto_Described',{qset},(")),
+    ];
+    for (class, text) in texts {
         let sets: Vec<&str> = output.lines().filter(|l| l.contains(class)).collect();
-        assert_eq!(sets.len(), 1, "one regenerated set replaces its sources:\n{output}");
-        sets[0].to_string()
-    })
+        assert_eq!(sets.len(), count, "{class}\n{output}");
+        assert!(sets.iter().all(|set| set.contains(&text)), "expected {text} in {sets:#?}");
+    }
 }
 
 /// `SOURCE` with a second pair of sets of the same names.
@@ -48,37 +53,29 @@ const SOURCE_DESCRIPTION: &str = "'Gr\\X2\\00F6\\X0\\e, with ''quote'''";
 
 #[test]
 fn an_edited_set_keeps_its_description_and_method() {
-    let [pset, qset] = regenerated(SOURCE, &[EDIT_PROPERTY, EDIT_QUANTITY]);
-    assert!(pset.contains(&format!("'Pset_Described',{SOURCE_DESCRIPTION},(")), "{pset}");
-    assert!(qset.contains("'Qto_Described','Quantity text','BaseQuantities',("), "{qset}");
+    assert_regenerated(SOURCE, &[EDIT_PROPERTY, EDIT_QUANTITY], 1, SOURCE_DESCRIPTION, "'Quantity text','BaseQuantities'");
 }
 
 #[test]
 fn a_text_edited_in_the_session_is_the_one_kept() {
-    let [pset, qset] = regenerated(
-        SOURCE,
-        &[
-            r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":31,"attributeName":"@3","newValue":"By index"}"#,
-            r#"{"type":"UPDATE_ATTRIBUTE","entityId":41,"attributeName":"MethodOfMeasurement","newValue":"Measured"}"#,
-            EDIT_PROPERTY,
-            EDIT_QUANTITY,
-        ],
-    );
-    assert!(pset.contains("'Pset_Described','By index',("), "{pset}");
-    assert!(qset.contains("'Qto_Described','Quantity text','Measured',("), "{qset}");
+    let edits = [
+        r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":31,"attributeName":"@3","newValue":"By index"}"#,
+        r#"{"type":"UPDATE_ATTRIBUTE","entityId":41,"attributeName":"MethodOfMeasurement","newValue":"Measured"}"#,
+        EDIT_PROPERTY,
+        EDIT_QUANTITY,
+    ];
+    assert_regenerated(SOURCE, &edits, 1, "'By index'", "'Quantity text','Measured'");
 }
 
+/// Two source sets of one name stay two sets (`readPropertiesForEntity`), and
+/// the text is known by set name only: both copies get it, or neither does.
 #[test]
 fn two_sets_of_one_name_keep_a_text_only_when_they_agree() {
     let agree = with_namesakes(SOURCE_DESCRIPTION, "'BaseQuantities'");
-    let [pset, qset] = regenerated(&agree, &[EDIT_PROPERTY, EDIT_QUANTITY]);
-    assert!(pset.contains(&format!("'Pset_Described',{SOURCE_DESCRIPTION},(")), "{pset}");
-    assert!(qset.contains("'Qto_Described','Quantity text','BaseQuantities',("), "{qset}");
+    assert_regenerated(&agree, &[EDIT_PROPERTY, EDIT_QUANTITY], 2, SOURCE_DESCRIPTION, "'Quantity text','BaseQuantities'");
 
     let differ = with_namesakes("'Second'", "'Other method'");
-    let [pset, qset] = regenerated(&differ, &[EDIT_PROPERTY, EDIT_QUANTITY]);
-    assert!(pset.contains("'Pset_Described',$,("), "{pset}");
-    assert!(qset.contains("'Qto_Described',$,$,("), "{qset}");
+    assert_regenerated(&differ, &[EDIT_PROPERTY, EDIT_QUANTITY], 2, "$", "$,$");
 }
 
 /// The set names an element the file does not hold, so no copy is written for

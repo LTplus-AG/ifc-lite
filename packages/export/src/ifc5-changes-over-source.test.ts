@@ -142,6 +142,17 @@ const cases: Case[] = [
   })),
   { name: 'below a node without a class, placed where it is', edit: (s) => s.put(s.id('wall'), s.id('one')),
     sources: { IFCX: ifcxFile({ one: { xform: 'xform' } }, { path: 'xform', children: { wall: 'wall' } }) } },
+  // The names the exporter gives new entries are taken in the source, in the node itself and in what it inherits.
+  ...(['itself', 'a template'] as const).flatMap((where): Case[] => {
+    const taken = { Wall_w: 'first', [`Wall_${guid(96)}`]: 'second' };
+    const [own, template] = where === 'itself' ? [taken, {}] : [{}, taken];
+    const sources = { IFCX: ifcxFile({ three: { Wall: 'w' } }, node('w', 'IfcWall', {}, 'Wall'), node('first', 'IfcWall'), node('second', 'IfcWall'),
+      { path: 'two', children: own, inherits: { template: 'template' } }, { path: 'template', children: template }) };
+    return [
+      { name: `moved to where ${where} has a child of that name`, edit: (s) => s.put(s.id('w'), s.id('two')), sources },
+      { name: `new where ${where} has a child of that name`, edit: (s) => s.put(s.add('IFCWALL', 96, 'Wall'), s.id('two')), sources },
+    ];
+  }),
 ];
 
 describe('a changes-only file over its source gives the tree of a full export (#14869)', () => {
@@ -158,6 +169,29 @@ describe('a changes-only file over its source gives the tree of a full export (#
       });
     }
   }
+
+  it.each([['with a node there', { path: ROOT, attributes: { note: 'transform' } }], ['with no node there', { path: 'unused' }]])(
+    'a new loose element does not get into a storey that lists the path of the root, %s (#14869)', async (_, extra) => {
+      const { store, text } = await ifcxFile({ one: { xform: ROOT, wall: 'wall' } }, extra)();
+      const session = new Session(store);
+      session.add('IFCWALL', 96, 'new');
+      const changes = session.changesOnly().content;
+      const over = await laidOver(text, changes);
+      expect(over).toContain('IfcWall new in nothing');
+      expect(over).toContain('IfcWall wall in one');
+      const { data } = JSON.parse(changes) as { data: { path: string; children?: Children }[] };
+      expect(data.filter(({ children }) => children).map(({ path }) => path)).not.toContain(ROOT);
+      expect(data.some(({ children }) => Object.values(children ?? {}).includes(guid(96)))).toBe(true);
+    });
+
+  it('a new element does not take the path of a node without a class', async () => {
+    const { store, text } = await ifcxFile({ one: { xform: guid(96) } }, { path: guid(96), children: { wall: 'wall' } })();
+    const session = new Session(store);
+    session.put(session.add('IFCWALL', 96, 'new'), session.id('two'));
+    const over = await laidOver(text, session.changesOnly().content);
+    expect(over).toContain('IfcWall new in two');
+    expect(over).toContain('IfcWall wall in one');
+  });
 
   it('an element with two parents that is edited, not placed, keeps both', async () => {
     const { store, text } = await ifcxFile({ one: { wall: 'wall' }, two: { wall: 'wall' } })();

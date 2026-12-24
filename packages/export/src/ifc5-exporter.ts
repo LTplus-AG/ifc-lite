@@ -30,7 +30,7 @@ import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
-import { changedPlaces, globalIdsLeftOut, rowsOfSource, sourceGlobalIds } from './ifc5-changes-only.js';
+import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
@@ -130,9 +130,11 @@ export class Ifc5Exporter {
     // A changes-only file is laid over the whole tree, so its maps describe that and not the elements it holds.
     const isOutside = (id: number): boolean => effective.isDeleted(id) || (treeIds !== null && !elementIds.has(id));
 
+    // Only what the session created can take a path or a name of the source, so its text is read for that alone.
+    const sourceTree = options.changesOnly && options.applyMutations !== false && this.mutationView?.getNewEntities?.().length ? ifcxSourceTree(this.dataStore) : undefined;
     // Build UUID paths and child-name maps from spatial hierarchy
     const maps = buildIfc5EntityMaps(options.changesOnly ? rowsOfSource(rows, this.dataStore) : rows, options.changesOnly ? isOutside : isOmitted, treeScope, options.stripPathPrefix,
-      (row) => elementIds.has(row.expressId), sourceGlobalIds(this.dataStore));
+      (row) => elementIds.has(row.expressId), sourcePaths(this.dataStore, sourceTree ?? null));
     this.entityUuids = maps.entityUuids;
 
     // Build mesh lookup by expressId
@@ -288,7 +290,7 @@ export class Ifc5Exporter {
     }
 
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
-      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null)) nodes.push(place);
+      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null, sourceTree)) nodes.push(place);
     }
     nodes.push(...appearance.images);
     const stepSchemas = options.preserveStep

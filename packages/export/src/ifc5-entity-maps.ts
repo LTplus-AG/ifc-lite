@@ -43,7 +43,8 @@ export interface Ifc5EntityMaps {
  *   tree). Every step below is driven by it rather than by the deletion
  *   check alone, so the maps can never describe a node `export` never wrote.
  * @param stripPathPrefix see {@link Ifc5ExportOptions.stripPathPrefix}.
- * @param sourceIds every row of the source with its GlobalId, deleted ones too: they keep their paths.
+ * @param sourceIds every row of the source with its GlobalId, deleted ones too: they keep their paths. After them the
+ *   paths of its nodes that are no rows, with an id no row has: no element may take those.
  * @param isElement whether an emitted row without a parent belongs under the document root (#14869); types and
  *   relationships, emitted only without the tree filter, stay unlisted.
  */

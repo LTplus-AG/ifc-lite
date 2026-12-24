@@ -21,7 +21,7 @@ import { markFlatParse } from './symbolic-parse-outcomes.js';
 import { ensureParseFor } from './symbolic-parse-cache.js';
 import { defineLazyOnDemandMaps, lazyOnDemandMapsBuilder } from './ifcCacheDecodeStore.js';
 import type { OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
-import { deleteOpfsSnapshotEntry, readOpfsCpuFile, type RetainedOpfsRead } from '../services/opfs-cache/opfs-store.js';
+import { deleteOpfsSnapshotEntry, readOpfsCpuFile } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { restoreInstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
@@ -45,17 +45,6 @@ export function decodeOpfsSections(metaBuf: ArrayBuffer, sourceBuf: ArrayBuffer,
     return null;
   }
   return { ...decoded, analysis: decoded.analysis };
-}
-
-/**
- * Lets go of a stored copy that was not used. A reopen can end before the whole copy was read, without WebGPU for
- * example (#14752): the read then ends on its own while the file loads, and `entry`'s generation is deleted if a part is missing.
- */
-export function endUnusedOpfsRead(read: RetainedOpfsRead, entry: OpfsManifestEntry | null): void {
-  if (!entry) { read.release(); return; }
-  void Promise.all([read.gpu, read.meta, read.source])
-    .then((parts) => (parts.includes(null) ? deleteOpfsSnapshotEntry(entry.key, entry.dirName) : undefined))
-    .finally(read.release);
 }
 
 /** Whether the model offers the World View, which needs CPU meshes. */

@@ -62,7 +62,14 @@ beforeEach(() => {
   modelRotationBaker.clear();
   for (const item of getToasts()) dismiss(item.id);
   useViewerStore.setState({
+    editEnabled: false,
+    hiddenEntities: new Set(),
     mutationViews: new Map(),
+    storeEditors: new Map(),
+    dirtyModels: new Set(),
+    mutationVersion: 0,
+    removedMeshes: new Map(),
+    removedNewEntities: new Map(),
     modelPlacement: emptyPlacementState(),
     georefMutations: new Map(),
     anchorModelIdOverride: null,
@@ -531,4 +538,82 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
   await reopen();
   const reopened = await runChangesExport();
   assert.deepEqual(reopened, first, 'export changes matches first opening on a reopened model');
+});
+
+it('#14770 deleting a wall, re-meshing another, and undoing twice restores the deleted wall mesh', async () => {
+  await firstOpening();
+  await reopen();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  assert.equal(state().removeEntity(MODEL, 1), true, 'deleting wall 1 on a reopened model succeeds');
+  assert.equal(state().removedMeshes.size, 0, 'nothing was resident in memory to stash at delete time');
+  assert.equal(state().hiddenEntities.has(1), true, 'wall 1 is hidden until hydration');
+
+  state().setAttribute(MODEL, 2, 'Name', 'Moved Wall 2');
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    const outcome = await requestRemesh(useViewerStore.getState, MODEL, [2], 'shape');
+    assert.equal(outcome.status, 'applied');
+  } finally {
+    mesher.restore();
+  }
+
+  assert.deepEqual(
+    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
+    [2, 5],
+    'deleted wall 1 is kept out of live geometryResult.meshes after hydration',
+  );
+  assert.equal(state().removedMeshes.get(`${MODEL}:1`)?.meshes.length, 1, 'deleted wall 1 was stashed during hydration');
+
+  state().undo(MODEL);
+  state().undo(MODEL);
+
+  assert.deepEqual(
+    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
+    [1, 2, 5],
+    'undoing twice restores wall 1 into geometryResult.meshes',
+  );
+  assert.equal(state().hiddenEntities.has(1), false, 'restored wall 1 is no longer hidden');
+  assert.equal(state().removedMeshes.has(`${MODEL}:1`), false, 'stash entry is consumed on restore');
+});
+
+it('#14770 deleting a wall, preparing appearance on another, and undoing twice restores the deleted wall mesh', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const renderer = getGlobalRenderer()!;
+  const device = renderer.getGPUDevice()!;
+  const pipeline = renderer.getPipeline()!;
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  assert.equal(state().removeEntity(MODEL, 1), true);
+  assert.equal(state().removedMeshes.size, 0);
+  assert.equal(state().hiddenEntities.has(1), true);
+
+  state().setAttribute(MODEL, 2, 'Name', 'Styled Wall 2');
+  const prep = ensureExactSourceGeometry(MODEL, [2], new AbortController().signal);
+  await waitFor(() => model().geometryResult.meshes.length === 2, 'hydration promotes remaining flat walls into the store');
+  scene.appendToBatches(model().geometryResult.meshes.filter((mesh) => mesh.expressId === 2), device, pipeline, false);
+  await prep;
+
+  assert.deepEqual(
+    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
+    [2, 5],
+    'deleted wall 1 is kept out of live geometryResult.meshes during appearance hydration',
+  );
+  assert.equal(state().removedMeshes.get(`${MODEL}:1`)?.meshes.length, 1, 'deleted wall 1 was stashed during appearance hydration');
+
+  state().undo(MODEL);
+  state().undo(MODEL);
+
+  assert.deepEqual(
+    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
+    [1, 2, 5],
+    'undoing twice restores wall 1 after an appearance-triggered hydration',
+  );
+  assert.equal(state().hiddenEntities.has(1), false);
+  assert.equal(state().removedMeshes.has(`${MODEL}:1`), false);
 });

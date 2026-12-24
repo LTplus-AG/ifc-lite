@@ -53,7 +53,6 @@ export class MutablePropertyView extends MutableOverlayState {
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
   protected override hasGlobalId(id: number): boolean { return Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
-  private expressIdFloor(): number { return Math.max(this.sourceWatermark + 1, this.minNextExpressId()); }
 
   constructor(private readonly baseTable: PropertyTable | null, private readonly modelId: string) {
     super();

@@ -333,5 +333,6 @@ export const pack46It = {
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Aggiungi e scarta modifiche",
   "viewerShell.file.ifcxLayerEditedMeanwhile": "Il modello aperto è stato modificato durante l’aggiunta di «{name}», quindi il file non è stato aggiunto. Esporta le modifiche, poi aggiungilo di nuovo.",
+  "viewerShell.file.openEditedMeanwhile": "I modelli aperti sono stati modificati durante l’apertura di «{name}», quindi restano aperti. Esporta le modifiche, poi apri di nuovo il file.",
   "viewerShell.toast.dismiss": "Chiudi la notifica",
 } satisfies Catalogue;

@@ -8,6 +8,7 @@ import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRo
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { useReloadResume } from '@/hooks/useReloadResume';
 import { startBlankModel } from '@/hooks/startBlankModel';
+import { useAskBeforeReplacing } from '@/hooks/useAskBeforeReplacing';
 import type { useIfc } from '@/hooks/useIfc';
 import type { useWebGpuOpenGuard } from '@/hooks/useWebGpuOpenGuard';
 import { useTranslation } from '@/i18n';
@@ -51,6 +52,7 @@ export function useViewportFileIngestion(
 ) {
   const { t } = useTranslation();
   const sourceHost = useOptionalSourceHost();
+  const askBeforeReplacing = useAskBeforeReplacing();
   const resetViewerState = useViewerStore((s) => s.resetViewerState);
   const viewerStoreApi = getViewerStoreApi();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -243,10 +245,18 @@ export function useViewportFileIngestion(
   }, [guardWebGpu, loadFile]);
 
   const serverProcessedNotice = useCallback(() => toast.info(t('mergeLayersBanner.serverProcessed')), [t]);
-  const handleGeometrySettingsReload = useCallback(
-    () => reloadActiveModelInPlace(loadFile, serverProcessedNotice),
-    [loadFile, serverProcessedNotice],
-  );
+  const handleGeometrySettingsReload = useCallback(() => {
+    const file = viewerStoreApi.getState().getActiveModel()?.sourceFile;
+    // Nothing is loaded in place of the model then: the page is, and it has a question of its own.
+    if (!file) { void reloadActiveModelInPlace(loadFile, serverProcessedNotice); return; }
+    const reload = (source: File, keepNewEdits: () => void): Promise<void> => loadFile(source, { kind: 'primary' }, {
+      beforePrimaryReset: keepNewEdits,
+      retryOperation: () => { void askBeforeReplacing([source], (keep) => { void reload(source, keep); }); },
+    });
+    void askBeforeReplacing([file], (keepNewEdits) => {
+      void reloadActiveModelInPlace((source) => reload(source, keepNewEdits), serverProcessedNotice);
+    });
+  }, [askBeforeReplacing, loadFile, serverProcessedNotice, viewerStoreApi]);
 
   return {
     fileInputRef,

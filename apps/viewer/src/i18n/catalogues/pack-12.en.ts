@@ -51,6 +51,7 @@ export const pack12En = {
   },
   'viewerShell.file.ifcxLayerDiscardConfirm': 'Add and discard changes',
   'viewerShell.file.ifcxLayerEditedMeanwhile': 'The open model was edited while "{name}" was being added, so the file was not added. Export the changes, then add it again.',
+  'viewerShell.file.openEditedMeanwhile': 'The open models were edited while "{name}" was being opened, so they stay open. Export the changes, then open it again.',
   'viewerShell.toast.dismiss': 'Dismiss notification',
   // Shared between ActivityBar.tsx / CustomizeSidebar.tsx / SidebarPanelHost.tsx
   'shellChrome.shared.customizeSidebar': 'Customize sidebar',

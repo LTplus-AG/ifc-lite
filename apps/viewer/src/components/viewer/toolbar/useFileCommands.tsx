@@ -33,8 +33,9 @@ import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/inge
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
-import { logRefusedComposition, useAddIfcxLayer } from './useAddIfcxLayer';
+import { useAddIfcxLayer } from './useAddIfcxLayer';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
+import { useOpenModels } from './useOpenModels';
 import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 import { FILE_ACCEPT, isModelSidecarFile, isSupportedModelFile } from '@/services/supported-model-files';
@@ -90,9 +91,9 @@ export function useFileCommands(): FileCommands {
   const { loadFile } = useIfcLoader();
   const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederation(loadFile);
   const addIfcxLayer = useAddIfcxLayer(addIfcxOverlays, loadFilesSequentially);
+  const { openFile, openPicked, openStack } = useOpenModels({ loadFile, loadFilesSequentially, loadFederatedIfcx });
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const clearAllModels = useViewerStore((s) => s.clearAllModels);
-  const resetViewerState = useViewerStore((state) => state.resetViewerState);
 
   // Share dialog host. Owned here (not by a toolbar or tab panel) because
   // this hook is mounted by the active toolbar for the whole session, while its
@@ -131,9 +132,7 @@ export function useFileCommands(): FileCommands {
           console.warn('[useFileCommands] ifc-lite:load-file ignored - a load is already in progress');
           return;
         }
-        if (refuseWhileWorkflowBusy(t)) return;
-        recordRecentFiles([{ name: file.name, size: file.size }]);
-        void loadFile(file);
+        void openFile(file);
       }
     };
     // Federation variant: ADD the file to the current set instead of
@@ -146,8 +145,8 @@ export function useFileCommands(): FileCommands {
     // (the Layers panel demo + tour dispatch this, see lib/layers/demo-stack).
     const stackHandler = (e: Event) => {
       const files = (e as CustomEvent<unknown>).detail;
-      if (Array.isArray(files) && files.every((f) => f instanceof File) && files.length > 0 && !refuseWhileWorkflowBusy(t)) {
-        loadFederatedIfcx(files as File[]).catch(logRefusedComposition);
+      if (Array.isArray(files) && files.every((f) => f instanceof File) && files.length > 0) {
+        void openStack(files as File[]);
       }
     };
     window.addEventListener('ifc-lite:load-file', handler);
@@ -158,28 +157,11 @@ export function useFileCommands(): FileCommands {
       window.removeEventListener('ifc-lite:add-model', addHandler);
       window.removeEventListener('ifc-lite:load-layer-stack', stackHandler);
     };
-  }, [loadFile, addModel, loadFederatedIfcx, t]);
+  }, [openFile, addModel, openStack, t]);
 
   useAgentModelLoader(loadFile, addModel, loadFederatedIfcx);
 
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
-
-  const routeOpenedFiles = useCallback((supportedFiles: File[], handles?: (FileSystemFileHandle | undefined)[]) => {
-    // Every branch's load is refused under a workflow lease; say so before any clear.
-    if (refuseWhileWorkflowBusy(t)) return;
-    if (supportedFiles.length === 1) {
-      void loadFile(supportedFiles[0], { kind: 'primary' }, { sourceHandle: handles?.[0] });
-      return;
-    }
-    // A stack is one primary loadFile, which resets the scene itself once it commits (#12217); a stack
-    // refused before that (not IFCX, a running workflow) leaves the open model in place.
-    if (supportedFiles.every(isIfcxModelFile)) { loadFederatedIfcx(supportedFiles).catch(logRefusedComposition); return; }
-    resetViewerState();
-    clearAllModels();
-    void loadFilesSequentially(supportedFiles, handles);
-  }, [loadFile, loadFilesSequentially, loadFederatedIfcx, resetViewerState, clearAllModels, t]);
-
-  const prepareAndOpen = usePreparedModelFileRoute(routeOpenedFiles);
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -187,22 +169,23 @@ export function useFileCommands(): FileCommands {
 
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles);
+    const addUnderlays = () => { if (dxfFiles.length > 0) ingestDxfFilesLazily(dxfFiles); };
 
     // Filter to supported files (IFC, IFCX, GLB, point clouds)
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
 
     if (supportedFiles.length === 0) {
+      addUnderlays();
       if (modelFiles.length > 0) reportFileOpenRejected(modelFiles);
       e.target.value = '';
       return;
     }
 
-    prepareAndOpen(supportedFiles);
+    void openPicked(supportedFiles, undefined, addUnderlays);
 
     // Reset input so same files can be selected again
     e.target.value = '';
-  }, [prepareAndOpen]);
+  }, [openPicked]);
 
   // Shared Add-Model routing. `handles` is positionally aligned with
   // `supportedFiles`, carrying a live FS Access handle per file (Chromium) so
@@ -279,14 +262,14 @@ export function useFileCommands(): FileCommands {
     if (!picked) return; // cancelled, unavailable, or picker failed
     // DXF reference underlays split off before model routing (issue #1782).
     const dxfPicked = picked.filter(o => isDxfFileName(o.file.name));
-    if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file));
+    const addUnderlays = () => { if (dxfPicked.length > 0) ingestDxfFilesLazily(dxfPicked.map(o => o.file)); };
     // The picker keeps an "all files" option, so drop anything unsupported
     // before it reaches the load pipeline (matches the <input> + Add Model paths).
     const opened = picked.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
-    if (opened.length === 0) return;
+    if (opened.length === 0) { addUnderlays(); return; }
 
-    prepareAndOpen(opened.map(o => o.file), opened.map(o => o.handle));
-  }, [prepareAndOpen]);
+    await openPicked(opened.map(o => o.file), opened.map(o => o.handle), addUnderlays);
+  }, [openPicked]);
 
   // Refresh re-reads files from disk and re-parses them. Offered when EVERY
   // loaded model has a live FS Access handle (a single model, or a federation

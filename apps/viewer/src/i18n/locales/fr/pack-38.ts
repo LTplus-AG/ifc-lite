@@ -300,5 +300,6 @@ export const pack38Fr = {
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Ajouter et abandonner les modifications",
   "viewerShell.file.ifcxLayerEditedMeanwhile": "Le modèle ouvert a été modifié pendant l’ajout de « {name} » ; le fichier n’a donc pas été ajouté. Exportez les modifications, puis ajoutez-le de nouveau.",
+  "viewerShell.file.openEditedMeanwhile": "Les modèles ouverts ont été modifiés pendant l’ouverture de « {name} » ; ils restent donc ouverts. Exportez les modifications, puis ouvrez de nouveau le fichier.",
   "viewerShell.toast.dismiss": "Ignorer la notification",
 } satisfies Catalogue;

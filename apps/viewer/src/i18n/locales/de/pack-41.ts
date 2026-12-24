@@ -337,5 +337,6 @@ export const pack41De = {
   },
   "viewerShell.file.ifcxLayerDiscardConfirm": "Hinzufügen und Änderungen verwerfen",
   "viewerShell.file.ifcxLayerEditedMeanwhile": "Das offene Modell wurde bearbeitet, während „{name}“ hinzugefügt wurde. Die Datei wurde deshalb nicht hinzugefügt. Exportiere die Änderungen und füge die Datei dann erneut hinzu.",
+  "viewerShell.file.openEditedMeanwhile": "Die offenen Modelle wurden bearbeitet, während „{name}“ geöffnet wurde. Sie bleiben deshalb geöffnet. Exportiere die Änderungen und öffne die Datei dann erneut.",
   "viewerShell.toast.dismiss": "Benachrichtigung schließen",
 } satisfies Catalogue;

@@ -10,6 +10,7 @@ import {
 } from './unbounded-demand-scheduler.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { FramedTiles } from './unbounded-framed-tiles.js';
+import { MissingTiles, type DemandView } from './unbounded-missing-tiles.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
@@ -24,8 +25,6 @@ const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 /** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
 
-interface View { eye: Point; height: number; forward?: Point; lens?: DemandLens }
-
 const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => Object.is(v, b[i]));
 const sameLens = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
   && Object.is(a.fovY, b.fovY) && Object.is(a.aspect, b.aspect) && Object.is(a.orthoHalfHeight, b.orthoHalfHeight);
@@ -39,6 +38,8 @@ interface DemandOptions {
   onUpload: (tile: UnboundedTilePayload) => void;
   /** The scan found no position at all, and this is the first tile that has one. */
   onFirstPlace?: (tile: UnboundedTilePayload) => void;
+  /** Whether parts of the picture stay out because there is no room for them. */
+  onPartsMissing?: (missing: boolean) => void;
 }
 
 /** Recompute the working set on view changes. At most two reads/meshes
@@ -62,14 +63,18 @@ export class TileDemand {
   private probeTile?: UnboundedTileMeta;
   private probeProduct?: number;
   private framed?: FramedTiles;
+  /** Tiles that could not be read or uploaded this time, though there was room. */
+  private readonly unread = new Set<number>();
+  private readonly missing: MissingTiles;
   private readonly bounds: BoundsProbe;
-  private last?: View;
+  private last?: DemandView;
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
-  private latest?: View;
+  private latest?: DemandView;
 
   constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
     this.places = new TilePlaces(tiles);
+    this.missing = new MissingTiles(options.onPartsMissing);
     this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
@@ -87,19 +92,19 @@ export class TileDemand {
       return;
     }
     clearTimeout(this.pending);
-    this.pending = undefined;
-    this.latest = undefined;
+    this.pending = this.latest = undefined;
     const last = this.last;
     if (last && last.height === height && samePoint(eye, last.eye) && samePoint(forward, last.forward) && sameLens(lens, last.lens)) return;
     this.last = { eye: [...eye], height, forward, lens };
     this.lastRefresh = now;
     if (this.framed?.isOver(eye, height, now)) this.framed = undefined;
     this.placedInVain = 0;
+    this.missing.viewChanged();
     this.cameraTargets = this.rankCameraTargets(this.last);
     this.refreshTargets();
   }
 
-  private rankCameraTargets({ eye, height, forward, lens }: View): UnboundedTileMeta[] {
+  private rankCameraTargets({ eye, height, forward, lens }: DemandView): UnboundedTileMeta[] {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
@@ -206,6 +211,7 @@ export class TileDemand {
   private refreshTargets(): void {
     this.targets = this.buildTargets();
     this.attempted.clear();
+    this.unread.clear();
     this.pump();
   }
 
@@ -219,6 +225,8 @@ export class TileDemand {
       const id = tile.tileId;
       if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.permanentFailed.has(id)) this.start(tile, this.load);
     }
+    this.missing.judge(this.last, this.places.known, this.running.size === Number(this.placing),
+      tile => this.partsOf(tile).some(({ tileId }) => !this.resident.has(tileId) && !this.unread.has(tileId)));
     // Everything the view asks for is there or on its way.
     if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
     const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
@@ -235,10 +243,12 @@ export class TileDemand {
     const { signal, onWarning } = this.options, id = tile.tileId;
     this.running.add(id);
     this.attempted.add(id);
+    this.unread.delete(id);
     void job.call(this, tile).catch(error => {
       if (signal.aborted) return;
       const err = error instanceof Error ? error : new Error(String(error));
       if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+      else this.unread.add(id);
       onWarning(err);
     }).finally(() => {
       this.running.delete(id);
@@ -261,6 +271,7 @@ export class TileDemand {
     const parts = this.parts.get(tile.tileId) ?? [tile];
     const first = !this.places.known.length;
     this.places.set(tile, parts[0]!, payload);
+    this.missing.viewChanged();
     for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
     this.rankAgain();
     if (first) this.options.onFirstPlace?.(payload);
@@ -311,7 +322,10 @@ export class TileDemand {
     if (done) this.placedInVain = 0;
     // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
     if (left) this.retryBelow(id);
-    if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+    if (!done && this.wanted(id) && !layer.isFull()) {
+      this.unread.add(id);
+      this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+    }
     return done;
   }
 
@@ -325,6 +339,7 @@ export class TileDemand {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
       this.resident.delete(id);
+      if (!this.options.layer.isFull()) this.unread.add(id);
       this.sizes.memoryChanged();
       this.retryBelow(id);
     }
@@ -340,8 +355,7 @@ export class TileDemand {
     const ready = await this.fetch(tile, () => this.wanted(id));
     if (!ready || !this.wanted(id)) return;
     if (await this.upload(id, ready.payload)) onUpload(ready.payload);
-    // Also without room: the next view asks for many of the same tiles.
-    // decodeTilePayload owns its page data, so the encoded bytes can move.
+    // Also without room, for the next view. decodeTilePayload owns its page data, so the encoded bytes can move.
     if (ready.save && !signal.aborted) await cache.writeCachedTile(id, ready.save, true);
   }
 
@@ -371,16 +385,12 @@ export class TileDemand {
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
-        const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
-          ' missing references, ' + result.missingProducts.length + ' missing products, ' +
-          result.failedProducts.length + ' failed products)';
+        const message = `Incomplete IFC tile ${id} (${result.missingDependencies} missing references, ${result.missingProducts.length} missing products, ${result.failedProducts.length} failed products)`;
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
-        if (!payload.flatTriangles && !payload.instanceCount) {
-          this.markPermanentFailure(id);
-          onWarning(new Error(message));
-          return;
-        }
+        const empty = !payload.flatTriangles && !payload.instanceCount;
+        if (empty) this.markPermanentFailure(id);
         onWarning(new Error(message));
+        if (empty) return;
       }
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));

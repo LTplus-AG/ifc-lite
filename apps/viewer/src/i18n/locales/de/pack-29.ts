@@ -73,6 +73,7 @@ export const pack29De = {
   'unboundedStreaming.chip.title': 'Streaming-Modus für große lokale IFC-Dateien (begrenzter RAM/VRAM). Bearbeitung, Modellexport, Kollisionsprüfung, Fangmessung und Föderation sind deaktiviert.',
   'unboundedStreaming.chip.aria': 'Schreibgeschützter Streaming-Modus für große Dateien',
   'unboundedStreaming.chip.ariaWithSize': 'Schreibgeschützter Streaming-Modus für große Dateien ({size})',
+  'unboundedStreaming.partsMissing': 'In dieser Ansicht fehlen Teile des Modells, weil der Grafikspeicher dafür nicht ausreicht. Näher herangehen, um mehr zu sehen.',
   'unboundedStreaming.schedule.reason': 'Im schreibgeschützten Streaming-Modus lässt sich aus diesem Modell kein Terminplan erstellen',
   'unboundedStreaming.schedule.title': 'Terminplan nicht gelesen',
   'unboundedStreaming.schedule.message': 'Im schreibgeschützten Streaming-Modus, der für große Dateien verwendet wird, liest der Viewer keine Terminpläne aus der Datei. Diese Datei kann {task}-Einträge enthalten, die hier nicht angezeigt werden. Aus demselben Grund lässt sich aus diesem Modell kein Terminplan erstellen.',

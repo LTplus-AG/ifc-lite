@@ -292,7 +292,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       {/* Federation alignment badge + anchor / re-align controls; hidden for one model (alignment is a federation concept). */}
       {modelId && models.size > 1 && <FederationAlignmentControls modelId={modelId} />}
       {/* CRS summary — always visible */}
-      <div className="px-3 py-1.5 flex items-center gap-2">
+      <div className="px-3 py-1.5 flex flex-wrap items-center gap-2">
         <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
         {mergedCRS?.name && (
           <span className="text-xs font-mono font-medium text-foreground">{mergedCRS.name}</span>
@@ -301,7 +301,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           <span className="text-xs text-muted-foreground">{t('properties.georef.noProjectedCrs')}</span>
         )}
         {mergedCRS?.description && (
-          <span className="text-xs font-mono text-muted-foreground truncate">{mergedCRS.description}</span>
+          <span className="min-w-12 flex-1 truncate text-xs font-mono text-muted-foreground">{mergedCRS.description}</span>
         )}
         {mergedCRS?.name && <><PrecisionGridBadge crsName={mergedCRS.name} /><CrsAssumedBadge crsName={mergedCRS.name} /></>}
         {editable && (

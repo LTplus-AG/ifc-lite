@@ -106,7 +106,7 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
         closeLabel={t('measure.panel.close')}
       />
 
-      <TabsList className="flex h-auto justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5" aria-label={t('measure.panel.title')}>
+      <TabsList scrollable className="flex h-auto shrink-0 justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5" aria-label={t('measure.panel.title')}>
         {TABS.map(({ id, labelKey, titleKey, icon: Icon }) => (
           <TabsTrigger
             key={id}

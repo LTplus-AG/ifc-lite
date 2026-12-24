@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '../../i18n/registry.js';
+import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
 import { OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
 import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
@@ -110,7 +112,11 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       request.resolve(payload);
     };
     // Not replaced: a crash is likely to come again on the same data, and a new worker would hide it.
-    worker.onerror = event => this.crashed(event.message || 'OPFS worker failed');
+    worker.onerror = event => {
+      if (!isMissingWorkerScript(event)) { this.crashed(event.message || 'OPFS worker failed'); return; }
+      void recoverMissingFile({ shownByCaller: true });
+      this.fail(new Error(translate('viewerShell.missingFile.message')));
+    };
     worker.onmessageerror = () => this.crashed('Could not deserialize OPFS worker reply');
   }
 

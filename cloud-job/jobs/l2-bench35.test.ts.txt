@@ -1,0 +1,58 @@
+import { it } from 'vitest';
+import { appendFileSync } from 'node:fs';
+import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+// 100,000 relations of an IFC4 file saved as IFC2X3, one shape per process.
+const N = 100_000, WALL = 1, SET = 1_000_000, PROP = 2_000_000, REL = 3_000_000;
+const guid = (id: number): string => `1${'A'.repeat(13)}${String(id).padStart(8, '0')}`;
+/** Relation i → the sets it names; and how many sets there are. */
+const shapes: Record<string, { sets: number; of: (i: number) => number[] }> = {
+  own: { sets: N, of: i => [i] },
+  shared: { sets: 1000, of: i => [i % 1000] },
+  one: { sets: 1, of: () => [0] },
+  // Long records: each set names 20 properties, and 10,000 sets are edited.
+  edited: { sets: N, of: i => [i] },
+  several: { sets: N / 2, of: i => [i % (N / 2), (i * 7 + 1) % (N / 2)] },
+};
+
+function model(shape: string): string {
+  const { sets, of } = shapes[shape];
+  const lines: string[] = [];
+  for (let i = 0; i < N; i++) lines.push(`#${WALL + i}=IFCWALL('${guid(WALL + i)}',$,'W',$,$,$,$,$,$);`);
+  const extra = Array.from({ length: 19 }, (_, p) => `#${PROP + N + p}`);
+  if (shape === 'edited') extra.forEach((id, p) => lines.push(`${id}=IFCPROPERTYSINGLEVALUE('E${p}',$,IFCLABEL('e'),$);`));
+  for (let s = 0; s < sets; s++) {
+    lines.push(`#${SET + s}=IFCPROPERTYSET('${guid(SET + s)}',$,'P${s % 5}',$,(${[`#${PROP + s}`, ...(shape === 'edited' ? extra : [])].join(',')}));`);
+    lines.push(`#${PROP + s}=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('v${s}'),$);`);
+  }
+  for (let i = 0; i < N; i++) {
+    const ids = of(i).map(s => `#${SET + s}`);
+    lines.push(`#${REL + i}=IFCRELDEFINESBYPROPERTIES('${guid(REL + i)}',$,$,$,(#${WALL + i}),${ids.length === 1 ? ids[0] : `IFCPROPERTYSETDEFINITIONSET((${ids.join(',')}))`});`);
+  }
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('b.ifc','2026-12-23T00:00:00',(''),(''),'t','t','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+}
+
+it('bench', async () => {
+  const shape = process.env.SHAPE!;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(model(shape)).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor((id, live = view, owner = id) => extractPropertiesOnDemand(store, id, live, owner));
+  if (shape === 'edited') for (let i = 0; i < 10_000; i++) view.setProperty(WALL + i, `P${i % 5}`, 'N', 'x');
+  const ms: number[] = [];
+  let relations = 0, warnings = 0;
+  const before = Math.round(process.resourceUsage().maxRSS / 1024);
+  for (let i = 0; i < 3; i++) {
+    globalThis.gc?.();
+    const start = performance.now();
+    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
+    ms.push(Math.round(performance.now() - start));
+    if (i === 0) {
+      relations = new TextDecoder().decode(content).split('=IFCRELDEFINESBYPROPERTIES(').length - 1;
+      warnings = stats.warnings.length;
+    }
+  }
+  const peak = Math.round(process.resourceUsage().maxRSS / 1024);
+  appendFileSync(process.env.OUT!, `${JSON.stringify({ tree: process.env.TREE, shape, ms, before, peak, relations, warnings })}\n`);
+}, 900_000);

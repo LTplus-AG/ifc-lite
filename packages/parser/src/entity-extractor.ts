@@ -8,7 +8,7 @@
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { decodeIfcString, stepRecordWidthRefusal, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { decodedStepArray } from './decoded-step-kind.js';
+import { decodedStepArray, keepIntegerDigits } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
@@ -230,7 +230,9 @@ export class EntityExtractor {
       const parsed = args && args.length > 1
         ? decodedStepArray(args.map((arg) => this.parseAttributeValue(arg, depth + 1)), false)
         : this.parseAttributeValue(innerValue, depth + 1);
-      return decodedStepArray([typeName, parsed], true);
+      const typed: [string, IfcAttributeValue] = [typeName, parsed];
+      keepIntegerDigits(typed, innerValue);
+      return decodedStepArray(typed, true);
     }
 
     // List/Array: (#123) or (#123, #456) or ()

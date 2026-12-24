@@ -93,6 +93,24 @@ describe('undo of a quantity that was not there before (#14666)', () => {
     expect(read(view)).toEqual(after);
   });
 
+  it('leaves the quantity of the file alone when its reader came after the edit', () => {
+    const view = new MutablePropertyView(null, 'model');
+    const edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    view.setQuantityExtractor(() => [{ name: 'Qto_Source', quantities: [{ name: 'Length', type: QuantityType.Length, value: 12 }] }]);
+    replayQuantityMutation(view, edit, 'undo', true);
+    expect(read(view)).toEqual([['Qto_Source', [['Length', 12]]]]);
+    expect(view.getQuantityMutation(7, 'Qto_Source', 'Length')).toBeUndefined();
+  });
+
+  it('deletes a quantity of a deleted set of the file again', () => {
+    const view = sourceView();
+    view.deleteQuantitySet(7, 'Qto_Source');
+    const edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    replayQuantityMutation(view, edit, 'undo', true);
+    expect(read(view)).toEqual([]);
+    expect(view.getQuantityMutation(7, 'Qto_Source', 'Length')).toEqual({ operation: 'DELETE' });
+  });
+
   it('undoes the record of an earlier version, which called it an update', () => {
     const view = sourceView();
     view.deleteQuantity(7, 'Qto_Source', 'Length');

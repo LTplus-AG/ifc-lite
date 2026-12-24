@@ -12,6 +12,7 @@
  * members, and all of them stay.
  */
 
+import { isReadOnly } from './detached-sets.js';
 import type { PropertyOverlayContext } from './property-overlay-ops.js';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
 import { targetedMutation } from './same-name-set-claims.js';
@@ -20,7 +21,8 @@ import { propertyKey, quantityKey } from './types.js';
 export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
   const replaced = ctx.newPsets.get(entityId)?.get(psetName);
   if (!replaced) return;
-  const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName);
+  // A read-only set stands beside an ordinary one of its name.
+  const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !isReadOnly('property', set));
   if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
   for (const { name } of replaced.properties) {
     const key = propertyKey(entityId, psetName, name);
@@ -40,6 +42,8 @@ export function dropReplacedQuantities(ctx: QuantityOverlayContext, entityId: nu
   if (inFile.length && !ctx.deletedQsets.has(`${entityId}:${qsetName}`)) return;
   for (const { name } of replaced.quantities) {
     const key = quantityKey(entityId, qsetName, name);
+    // `Q:X` with `A` has the key of `Q` with `X:A`, and may have written the row since.
+    if ((ctx.quantityTargets.get(key)?.[0] ?? qsetName) !== qsetName) continue;
     if (inFile.some(set => set.quantities.some(quantity => quantity.name === name))) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, name]);
     else ctx.deleteQuantityMutation(entityId, key);
   }

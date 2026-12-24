@@ -32,9 +32,13 @@ export function replayQuantityMutation(
   // There was no quantity before: it was new, or deleted in the session. Earlier
   // versions recorded the second case as an update without an old value (#14666).
   if (direction === 'undo' && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
-    // `null`: neither the file nor an added set has it, so only its own row has to go.
+    // Only a quantity of the file that was deleted before has an earlier type. Any other goes with its
+    // own row: a reader that came later may show one of the file, which must stay.
+    const onlyRow = skipHistory && mutation.type === 'CREATE_QUANTITY' && mutation.oldQuantityType === undefined
+      && target.removeQuantityMutation !== undefined;
     replay(() => {
-      if (!target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
+      // `null`: neither the file nor an added set has it.
+      if (onlyRow || !target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
         target.removeQuantityMutation?.(entityId, psetName, propName);
       }
     });

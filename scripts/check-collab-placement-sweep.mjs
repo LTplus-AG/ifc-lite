@@ -33,7 +33,7 @@
  *      sweep a no-op and *pins* the revert, which is why the clear has to
  *      happen at all. But clearing BEFORE the await opens a window: a remote
  *      placement event landing during `hydrateGeometryFromRoom`'s await calls
- *      `reconcilePlacementMesh` and re-stamps `applied` for a mesh this
+ *      `reconcilePlacement` and re-stamps `applied` for a mesh this
  *      replacement is about to discard, and the post-hydrate sweep then reads
  *      "already applied" and skips it — reverting a move it should have kept.
  *      Clearing after the await, in the same synchronous turn as the sweep

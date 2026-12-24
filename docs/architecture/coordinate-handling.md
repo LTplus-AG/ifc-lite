@@ -425,7 +425,10 @@ against `MAX_REASONABLE_COORD`.
 The handler decides that shift from the first batch with usable flat geometry: it shifts by
 the centre of that batch when WASM did not move the model and the centre distance or the
 size exceeds `NORMAL_COORD_THRESHOLD_M` (10 km). The shift therefore depends on which batch
-arrives first. Instanced shards take no part in it.
+arrives first. The occurrences in instanced shards and GPU-parametric blobs never cause a
+shift, but they take it: their transforms move by the same amount as the flat meshes. If a
+batch of them comes before the decision, they have gone out unshifted, and the model is not
+shifted at all.
 
 Native buffer streaming and adaptive native processing have no pre-pass decision and
 retain the legacy first-vertex vote; WASM callers set their authoritative frame first

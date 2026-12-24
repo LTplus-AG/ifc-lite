@@ -62,12 +62,13 @@ const AXIS = 20;
 const TOP = 'IfcGridAxis';
 
 /** Stream pairs are render (x, z), the plan cutter's frame. Each axis gets its two bubble texts, the glyph then the tag, as the stream writes them. */
-function symbolic(owners: Array<{ id: number; type: string; worldY: number; from: [number, number]; to: [number, number]; tag?: string }>) {
+function symbolic(owners: Array<{ id: number; type: string; worldY: number; from: [number, number]; via?: Array<[number, number]>; to: [number, number]; tag?: string }>) {
   const flat = createEmptyFlatSymbolic();
   flat.typeNames = ['IfcWall', TOP];
   const typeIndex = (t: string) => flat.typeNames.indexOf(t);
-  flat.polyPoints = Float32Array.from(owners.flatMap((o) => [...o.from, ...o.to]));
-  flat.polyStart = Uint32Array.from([0, ...owners.map((_, i) => (i + 1) * 2)]);
+  const courses = owners.map((o) => [o.from, ...(o.via ?? []), o.to]);
+  flat.polyPoints = Float32Array.from(courses.flat(2));
+  flat.polyStart = Uint32Array.from(courses.reduce((starts, course) => [...starts, starts[starts.length - 1] + course.length], [0]));
   flat.polyOwner = Uint32Array.from(owners.map((o) => o.id));
   flat.polyWorldY = Float32Array.from(owners.map((o) => o.worldY));
   flat.polyFlags = new Uint8Array(owners.length);
@@ -189,7 +190,7 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
   return drawing;
 }
 
-const grid = async (axis: typeof PLAN_AXIS, scene: Scene = {}) => (await drawingFor({ ...scene, flat: symbolic([WALL_LINE, axis]) })).gridSymbols ?? [];
+const grid = async (axis: typeof PLAN_AXIS & { via?: Array<[number, number]> }, scene: Scene = {}) => (await drawingFor({ ...scene, flat: symbolic([WALL_LINE, axis]) })).gridSymbols ?? [];
 
 describe('IfcGridAxis in the plan (#12776)', () => {
   it('draws a mesh-less axis with its tag and bubbles beside a normal wall cut', async () => {
@@ -257,6 +258,26 @@ describe('IfcGridAxis in the plan (#12776)', () => {
     assert.equal((await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS, twin]) })).gridSymbols?.length, 1);
   });
 
+  // #14579: the axis was drawn as the chord between its ends, with its bubbles beside the chord.
+  it('draws a curved axis along its course, with each bubble past the end it has there', async () => {
+    const [symbol] = await grid({ ...PLAN_AXIS, from: [0, 30], via: [[0, 34], [10, 34]], to: [10, 30] });
+    assert.deepEqual(symbol.line, { start: { x: 0, y: 30 }, end: { x: 10, y: 30 } });
+    assert.deepEqual(symbol.via, [{ x: 0, y: 34 }, { x: 10, y: 34 }]);
+    assert.deepEqual(symbol.bubbles.map(({ center }) => [center.x, center.y]), [[0, 29.6], [10, 29.6]]);
+  });
+
+  it('gives an axis that closes on itself one bubble', async () => {
+    const [symbol] = await grid({ ...PLAN_AXIS, from: [0, 30], via: [[5, 35], [10, 30], [5, 25]], to: [0, 30] });
+    assert.equal(symbol.bubbles.length, 1);
+    assert.equal(symbol.via?.length, 3);
+  });
+
+  it('keeps the course of an axis the stream carries twice', async () => {
+    const arc = { ...PLAN_AXIS, from: [0, 30] as [number, number], via: [[5, 35]] as Array<[number, number]>, to: [10, 30] as [number, number] };
+    const symbols = (await drawingFor({ flat: symbolic([WALL_LINE, arc, arc]) })).gridSymbols;
+    assert.deepEqual(symbols?.map(({ line, via }) => [line, via]), [[{ start: { x: 0, y: 30 }, end: { x: 10, y: 30 } }, [{ x: 5, y: 35 }]]]);
+  });
+
   it('draws no grid when the model has none', async () => {
     assert.deepEqual((await drawingFor()).gridSymbols, []);
   });
@@ -285,6 +306,13 @@ describe('IfcGridAxis in a vertical section (#12776)', () => {
     const [symbol] = await grid(CROSSING_AXIS, { plane: { ...FRONT, flipped: true } });
     assert.ok(symbol, 'the crossing axis is drawn');
     assert.equal(symbol.line.start.x, -1);
+  });
+
+  it('marks every place a curved axis crosses the plane, and not the crossing of its chord (#14579)', async () => {
+    // Its ends lie on one side of the front section at z = 1, its bulge on the other.
+    const arc = { ...CROSSING_AXIS, from: [0, -1] as [number, number], via: [[0, 3], [6, 3]] as Array<[number, number]>, to: [6, -1] as [number, number] };
+    const symbols = await grid(arc, { plane: FRONT });
+    assert.deepEqual(symbols.map((symbol) => symbol.line.start.x).sort((a, b) => a - b), [0, 6]);
   });
 
   it('draws nothing for an axis that does not cross the plane', async () => {

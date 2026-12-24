@@ -92,6 +92,16 @@ export function clearLandXmlRenderedLineUpdates(document: LandXmlTinDocument): L
   ];
 }
 
+/** Move the derived points with the origin they are drawn around. The authored records stay as they are. */
+export function shiftLandXmlRenderedLines(document: LandXmlTinDocument, from: CoordinateInfo | undefined, to: CoordinateInfo | undefined): void {
+  const a = totalYupOffset(from), b = totalYupOffset(to), by = [a.x - b.x, a.y - b.y, a.z - b.z];
+  if (by.every((v) => v === 0)) return;
+  const moved = ([x, y, z]: readonly number[]): [number, number, number] => [x + by[0], y + by[1], z + by[2]];
+  const curves = [...lines(document), ...document.alignments.flatMap(({ segments }) => segments), ...document.plan?.resolvedGeometry ?? []];
+  for (const curve of curves as { renderedPoints?: number[][] }[]) if (curve.renderedPoints) curve.renderedPoints = curve.renderedPoints.map(moved);
+  for (const point of planPoints(document)) if (point.renderedPoint) point.renderedPoint = moved(point.renderedPoint);
+}
+
 /** Apply a prepared result only after its whole rebuild has succeeded. */
 export function applyLandXmlRenderedLineUpdates(updates: readonly LandXmlRenderedLineUpdate[]): void {
   for (const update of updates) {

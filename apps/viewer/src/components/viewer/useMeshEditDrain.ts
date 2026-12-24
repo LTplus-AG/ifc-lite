@@ -32,6 +32,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { removeShapes } from '@/lib/geometry-backing/moved-shapes';
 import { watchModelUnloads } from '@/lib/remesh/remesh-service';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
@@ -87,7 +88,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     if (!device || !pipeline) return;
 
     if (pendingMeshRemovals.size > 0) {
-      scene.removeMeshesForEntities(pendingMeshRemovals);
+      removeShapes(scene, pendingMeshRemovals);
       // Keep the store's geometryResult.meshes (and totalTriangles /
       // totalVertices) in sync with what the scene just dropped — see
       // `pruneGeometryMeshes` in dataSlice.ts. Idempotent: a retry after a
@@ -127,7 +128,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     // Removing is idempotent (a retry after a failed upload finds nothing
     // left to remove); it also retires an instanced occurrence of the id,
     // whose re-mesh arrives as flat geometry.
-    scene.removeMeshesForEntities(ids);
+    removeShapes(scene, ids);
     const fresh: MeshData[] = [];
     const freshKeys: string[] = [];
     geometry.forEach((mesh, index) => {

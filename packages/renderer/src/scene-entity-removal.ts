@@ -64,6 +64,7 @@ export function removeInstancedEntityIn(scene: SceneEntityLayer, bridge: SceneEn
   scene.instancedHidden.delete(expressId);
   scene.instancedOverridden.delete(expressId);
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
   return true;
 }
 
@@ -77,6 +78,7 @@ export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEn
   const meshDataList = scene.meshDataMap.get(expressId);
   if (!meshDataList || meshDataList.length === 0) {
     scene.boundingBoxes.delete(expressId);
+    scene.flatBoundsUnfolded.delete(expressId);
     // Instanced-only entity (lives in the shard, not meshDataMap): without this
     // the GPU occurrence keeps rendering AND picking after delete/split. Tombstone
     // it on the GPU + drop its instanced state. (#1238 review)
@@ -121,6 +123,7 @@ export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEn
   scene.meshDataMap.delete(expressId);
   scene.bumpPickGeometryRevision();
   scene.boundingBoxes.delete(expressId);
+  scene.flatBoundsUnfolded.delete(expressId);
 
   // #961: textured meshes own GPU buffers outside the colour buckets, so the
   // bucket cleanup above never touches them. Destroy + drop them here or a

@@ -164,12 +164,10 @@ pub(crate) struct ReadyLayerSlice {
 
 impl ReadyLayerSlice {
     pub(crate) fn execute(mut self) -> LayerSliceResult {
-        // Which layer a face on an interface bounds is read from its winding. A
-        // closed face set that doesn't say it is closed keeps the authored one
-        // until the per-element pass, which can't orient the open slabs any more.
-        if slice::touches_interface(&self.host, &self.planes, 3) {
-            crate::orient_mesh_outward(&mut self.host);
-        }
+        // A brep, face set or surface model can still be wound inward here, wholly
+        // or in part. The per-element pass that turns it leaves open surfaces such
+        // as the slabs alone, so it has to happen before the cut.
+        crate::orient_mesh_outward(&mut self.host);
         let collection = slice::slice_mesh_into_layers(&self.host, &self.layers, &self.planes);
         // The other layers may only touch the host: then one slab is all of it.
         let sliced = match collection.sub_meshes.len() {

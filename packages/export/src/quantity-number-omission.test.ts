@@ -199,6 +199,13 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
     });
   }
 
+  it('names the quantity, its value, its set and its element when comments stand before them', async () => {
+    const commented = CONVERTED.replaceAll("NUMBER('", "NUMBER(/*n*/'").replace('0.5', '/*v*/0.5').replaceAll("$,'Qto_", "$,/*s*/'Qto_").replaceAll("IFCWALL('", "IFCWALL(/*g*/'");
+    const { stats } = new StepExporter(await parse(commented)).export({ schema: 'IFC4' });
+    expect(stats.warnings).toContain(`Quantity 'Ratio' in 'Qto_Mixed' of #8 (${WALL}) and 1 more: 0.5 was left out, because IFC4 has no IfcQuantityNumber.`);
+    expect(stats.warnings).toContain(`Quantity 'Only' in 'Qto_Only' of #8 (${WALL}): 3 was left out, because IFC4 has no IfcQuantityNumber.`);
+  });
+
   it('a merge names a quantity added in the session, and keeps it when the merged file is IFC4X3', async () => {
     const store = await parse(file('IFC4', wall('IFC4')));
     const view = viewOf(store);

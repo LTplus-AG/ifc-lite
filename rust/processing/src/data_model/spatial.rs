@@ -24,7 +24,9 @@ mod spatial_lookups;
 #[path = "spatial_tree.rs"]
 mod spatial_tree;
 
-use self::spatial_canonical_parent::resolve_aggregate_canonical_parents;
+use self::spatial_canonical_parent::{
+    count_nested_spaces_as_aggregated, resolve_aggregate_canonical_parents,
+};
 pub use self::spatial_elevation::extract_elevation_if_storey;
 use self::spatial_lookups::build_element_lookups;
 pub(super) use self::spatial_invariant::spatial_hierarchy_consistency_violations;
@@ -34,6 +36,7 @@ pub(super) use self::spatial_canonical_parent::{
     resolve_aggregate_canonical_parents_with_budget,
 };
 use self::spatial_tree::build_spatial_nodes_recursive;
+use super::refused::RefusedRecords;
 use super::types::{EntityMetadata, Relationship, SpatialHierarchyData, SpatialNode};
 use ifc_lite_core::EntityDecoder;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -46,13 +49,20 @@ pub(super) fn build_spatial_hierarchy(
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
     length_unit_scale: f64,
+    refused: &RefusedRecords,
 ) -> SpatialHierarchyData {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refused.watch(&mut decoder);
 
     // Build entity map for quick lookup
     let entity_map: FxHashMap<u32, &EntityMetadata> =
         entities.iter().map(|e| (e.entity_id, e)).collect();
 
+    let relationships = &*count_nested_spaces_as_aggregated(relationships, |id| {
+        entity_map
+            .get(&id)
+            .is_some_and(|e| is_space_like_spatial_type(&e.type_name.to_uppercase()))
+    });
     let maps = SpatialMaps::split(relationships, &entity_map);
 
     // Find project (root): the one locator's first project, 0 for none.
@@ -96,6 +106,7 @@ pub(super) fn build_spatial_hierarchy(
         &mut nodes_map,
         length_unit_scale,
     );
+    refused.collect(&decoder);
     // Check recursive links and rescued roots together. Skip the full tree scan in release.
     debug_assert!(
         {

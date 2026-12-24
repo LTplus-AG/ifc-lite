@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Quantity } from '@ifc-lite/data';
-import type { QuantityMutation } from './types.js';
+import { sameUnitSize, type RecordedUnit } from './quantity-unit-size.js';
+import type { Mutation, QuantityMutation } from './types.js';
 
 /**
  * The explicit `Unit` an edited quantity keeps (#11592). An edit changes the
@@ -22,4 +23,29 @@ export function keptExplicitUnit(base: Quantity, mutation: QuantityMutation): Pi
     ...(explicitUnitSiScale !== undefined ? { explicitUnitSiScale } : {}),
     ...(explicitUnitUnresolved ? { explicitUnitUnresolved } : {}),
   };
+}
+
+export const statesUnit = (own: Quantity | undefined): own is Quantity =>
+  own !== undefined && (own.explicitUnit !== undefined || own.explicitUnitUnresolved === true);
+
+/**
+ * What a history record says about the unit `own` has in the file while no edit names or removes one (#14755):
+ * its symbol, if it can be read, or `'unused'` while an edit gives the quantity another kind. `undefined` if an
+ * edit decides about the unit or the file states none.
+ */
+export function inheritedFileUnit(own: Quantity | undefined, type: Quantity['type'] | undefined, named: string | undefined, removed: boolean | undefined): { symbol?: string; fromFile: NonNullable<Mutation['unitFromFile']> } | undefined {
+  if (named !== undefined || removed || !statesUnit(own)) return undefined;
+  return own.type === type ? { symbol: own.explicitUnit, fromFile: true } : { fromFile: 'unused' };
+}
+
+/**
+ * Whether a record made by {@link inheritedFileUnit} means the unit `own` has in this file. A journal can be replayed
+ * on another file, where a unit that only happens to be there, or has the symbol but another size, would change the
+ * size of the value.
+ */
+export function isRecordedFileUnit(own: Quantity | undefined, type: Quantity['type'], { symbol, siScale }: RecordedUnit): boolean {
+  if (!statesUnit(own) || (own.type === type) === (symbol === undefined)) return false;
+  if (typeof symbol !== 'string') return symbol === undefined || own.explicitUnitUnresolved === true;
+  return own.explicitUnit === symbol
+    && (siScale === undefined || (own.explicitUnitSiScale !== undefined && sameUnitSize(own.explicitUnitSiScale, siScale)));
 }

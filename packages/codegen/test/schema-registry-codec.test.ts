@@ -11,8 +11,9 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
-import { parseExpressSchema } from '../src/index.js';
+import { generateTypeScript, parseExpressSchema } from '../src/index.js';
 import {
   buildSchemaRegistry,
   decodeSchemaRegistry,
@@ -22,7 +23,9 @@ import {
   type RegistryAttribute,
 } from '../src/schema-registry-codec.js';
 
-async function runEmitted(code: string): Promise<{ SCHEMA_REGISTRY: RegistryData; getSchemaRegistry(): RegistryData }> {
+interface RegistryModule { SCHEMA_REGISTRY: RegistryData; getSchemaRegistry(): RegistryData }
+
+async function runEmitted(code: string): Promise<RegistryModule> {
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   return await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 }
@@ -32,17 +35,27 @@ const attr = (name: string, extra: Partial<RegistryAttribute> = {}): RegistryAtt
 });
 
 describe('schema registry compact encoding', () => {
-  // The committed files are what every bundle ships. Decoding them through the
-  // EMITTED decoder (not the codec module's twin) must give the registry the
-  // .exp file describes, for each of the three schemas.
-  for (const [exp, dir] of [['IFC4_ADD2_TC1.exp', 'ifc4'], ['IFC4X3.exp', 'ifc4x3'], ['IFC2X3_TC1.exp', 'ifc2x3']] as const) {
-    it(`committed generated/${dir}/schema-registry.ts decodes to the registry of ${exp}`, async () => {
+  // The committed files are what every bundle ships: this package's own, and the
+  // parser's copies, where the three registries share one decoder. Decoding them
+  // through the EMITTED decoder (not the codec module's twin) must give the whole
+  // registry the .exp file describes, and so must the self-contained string
+  // `generateTypeScript` returns.
+  for (const [exp, dir, parserDir] of [
+    ['IFC4_ADD2_TC1.exp', 'ifc4', ''], ['IFC4X3.exp', 'ifc4x3', 'ifc4x3'], ['IFC2X3_TC1.exp', 'ifc2x3', 'ifc2x3'],
+  ] as const) {
+    it(`the committed ${dir} registries decode to the registry of ${exp}`, async () => {
       const schema = parseExpressSchema(readFileSync(join(process.cwd(), 'schemas', exp), 'utf-8').replace(/\r\n?/g, '\n'));
       const expected = buildSchemaRegistry(schema);
-      const mod = await runEmitted(readFileSync(join(process.cwd(), 'generated', dir, 'schema-registry.ts'), 'utf-8'));
-      expect(registryFingerprint(mod.SCHEMA_REGISTRY)).toBe(registryFingerprint(expected));
-      expect(mod.getSchemaRegistry()).toBe(mod.SCHEMA_REGISTRY);
       expect(Object.keys(expected.entities).length).toBeGreaterThan(600);
+      const committed = (path: string): Promise<RegistryModule> => import(pathToFileURL(join(process.cwd(), path, 'schema-registry.ts')).href);
+      for (const mod of [
+        await committed(join('generated', dir)),
+        await committed(join('../parser/src/generated', parserDir)),
+        await runEmitted(generateTypeScript(schema).schemaRegistry),
+      ]) {
+        expect(registryFingerprint(mod.SCHEMA_REGISTRY)).toBe(registryFingerprint(expected));
+        expect(mod.getSchemaRegistry()).toBe(mod.SCHEMA_REGISTRY);
+      }
     });
   }
 

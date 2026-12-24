@@ -113,6 +113,7 @@ fn symbolic(c: &[u8]) -> Rows {
 
 fn geometry(c: &[u8]) -> (Rows, Vec<String>) {
     let req = ProcessingRequest::full_pass()
+        .layer_slicing(true)
         .features(Features::default().quick_metadata_bootstrap(true).finishes(true));
     let mut sink = Sink::default();
     let r = process(c, &req, &mut sink);

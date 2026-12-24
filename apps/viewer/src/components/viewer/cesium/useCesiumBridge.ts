@@ -27,7 +27,7 @@ import {
   groundInModelFrame,
 } from '@/lib/geo/cesium-placement';
 import type { GroundHeight } from '@/lib/geo/ground-height';
-import { GroundHeightReader } from '@/lib/geo/ground-height-reader';
+import type { GroundHeightReader } from '@/lib/geo/ground-height-reader';
 import { egm96Undulation } from '@ifc-lite/geo';
 import { bendsAwayFromAnchorPlane } from '@/lib/geo/globe-placement';
 import { holdCameraY, type ViewerHeightFrame } from '@/lib/geo/viewer-up-scale';
@@ -37,6 +37,7 @@ import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 
 export interface UseCesiumBridgeParams {
   status: 'idle' | 'loading' | 'ready' | 'error';
+  groundReader: GroundHeightReader;
   viewerRef: RefObject<InstanceType<typeof import('cesium').Viewer> | null>;
   /** Synchronously retired before the Viewer owning async terrain work dies. */
   viewerLifetimeRef: RefObject<CesiumViewerLifetime | null>;
@@ -60,6 +61,7 @@ export interface UseCesiumBridgeResult {
 
 export function useCesiumBridge({
   status,
+  groundReader,
   viewerRef,
   viewerLifetimeRef,
   bridgeRef,
@@ -86,39 +88,7 @@ export function useCesiumBridge({
   // of the camera being dragged along.
   const prevPlacementRef = useRef<ViewerHeightFrame | null>(null);
 
-  const groundReaderRef = useRef<GroundHeightReader>(null);
-  groundReaderRef.current ??= new GroundHeightReader();
-
-  // The globe takes a second or more to start. The ground height is asked for
-  // meanwhile, so it is usually there when the model is placed.
-  useEffect(() => {
-    const reader = groundReaderRef.current;
-    const conversion = cameraMapConversion ?? mapConversion;
-    if (status === 'idle' || status === 'error') reader?.stop();
-    if (status !== 'loading' || !conversion || !projectedCRS) return;
-    let cancelled = false;
-    void createCesiumBridge(
-      conversion, projectedCRS, coordinateInfo, lengthUnitScale,
-      undefined, heightsAreEllipsoidal, globePlacement,
-    ).then((bridge) => {
-      if (!cancelled && bridge) reader?.at({ lat: bridge.modelOrigin.latitude, lon: bridge.modelOrigin.longitude });
-    }, (err) => { console.warn('[CesiumOverlay] could not locate the model for its ground height:', err); });
-    return () => { cancelled = true; };
-  }, [status, mapConversion, cameraMapConversion, projectedCRS, coordinateInfo, lengthUnitScale, heightsAreEllipsoidal, globePlacement]);
-  useEffect(() => () => groundReaderRef.current?.stop(), []);
-
-  // The suggestion is dropped as soon as the model has another position: the bridge there takes a
-  // moment to build and may never come (#14679). The model's own height does not move it.
   const suggestedAtRef = useRef<string>(null);
-  useEffect(() => {
-    const position = JSON.stringify([projectedCRS, { ...(cameraMapConversion ?? mapConversion), orthogonalHeight: 0 }]);
-    if (suggestedAtRef.current !== null && suggestedAtRef.current !== position) {
-      setCesiumTerrainSource(null);
-      setCesiumTerrainHeight(null);
-      setCesiumTerrainSaveHeight(null);
-    }
-    suggestedAtRef.current = position;
-  }, [mapConversion, cameraMapConversion, projectedCRS, setCesiumTerrainSource, setCesiumTerrainHeight, setCesiumTerrainSaveHeight]);
 
   // Tracks bridge readiness as state (not just a ref) so dependants re-run.
   const [bridgeVersion, setBridgeVersion] = useState(0);
@@ -132,15 +102,44 @@ export function useCesiumBridge({
   // still outstanding is filled in when it arrives. It feeds the suggestion, the
   // clip plane and the camera floor.
   useEffect(() => {
+    // Drop a suggestion before resolving a new position, even if that position
+    // proves invalid. Editing only the model height leaves its ground unchanged.
+    const cameraConversion = cameraMapConversion ?? mapConversion;
+    const position = JSON.stringify([projectedCRS, { ...cameraConversion, orthogonalHeight: 0 }]);
+    if (suggestedAtRef.current !== null && suggestedAtRef.current !== position) {
+      setCesiumTerrainSource(null);
+      setCesiumTerrainHeight(null);
+      setCesiumTerrainSaveHeight(null);
+    }
+    suggestedAtRef.current = position;
+
     if (status !== 'ready' || !mapConversion || !projectedCRS) {
       bridgeRef.current = null;
       cameraBridgeRef.current = null;
       prevPlacementRef.current = null;
       setGlobePlacementStatus(null);
+    }
+    if (status === 'idle' || status === 'error') {
+      groundReader.stop();
       return;
     }
+    if (!cameraConversion || !projectedCRS) return;
 
     let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    const locateCamera = () => createCesiumBridge(
+      cameraConversion, projectedCRS, coordinateInfo, lengthUnitScale,
+      undefined, heightsAreEllipsoidal, globePlacement,
+    );
+    if (status === 'loading') {
+      // Start the terrain request while the globe loads. The ready bridge
+      // reuses the pending read or its result at the same location.
+      void locateCamera().then((bridge) => {
+        if (!cancelled && bridge) groundReader.at({ lat: bridge.modelOrigin.latitude, lon: bridge.modelOrigin.longitude });
+      }, (err) => { console.warn('[CesiumOverlay] could not locate the model for its ground height:', err); });
+      return cancel;
+    }
+    if (!mapConversion) return;
 
     (async () => {
       const Cesium = getCesiumModule();
@@ -148,12 +147,8 @@ export function useCesiumBridge({
       const lifetime = viewerLifetimeRef.current;
       if (!Cesium || !viewer || !lifetime?.isLive(viewer)) return;
 
-      const cameraConversion = cameraMapConversion ?? mapConversion;
       const usesSeparateCameraBridge = cameraConversion !== mapConversion;
-      const cameraTentative = await createCesiumBridge(
-        cameraConversion, projectedCRS, coordinateInfo, lengthUnitScale,
-        undefined, heightsAreEllipsoidal, globePlacement,
-      );
+      const cameraTentative = await locateCamera();
       if (cancelled || !lifetime.isLive(viewer)) return;
       if (!cameraTentative) {
         bridgeRef.current = null;
@@ -191,7 +186,7 @@ export function useCesiumBridge({
       const bridge = modelTentative;
 
       const { latitude: lat, longitude: lon } = cameraTentative.modelOrigin;
-      const ground = groundReaderRef.current?.at({ lat, lon });
+      const ground = groundReader.at({ lat, lon });
       const publishGround = (found: GroundHeight | null, nearby: number | null) => {
         setCesiumTerrainSource(found);
         setCesiumTerrainHeight(found?.ok ? found.height : null);
@@ -215,8 +210,8 @@ export function useCesiumBridge({
           viewerUpScale: cameraTentative.viewerUpScale,
         }).terrainClipY);
       };
-      publishGround(ground?.known ?? null, ground?.nearby ?? null);
-      void ground?.later?.then((found) => {
+      publishGround(ground.known, ground.nearby);
+      void ground.later?.then((found) => {
         if (!cancelled && lifetime.isLive(viewer)) publishGround(found, ground.nearby);
       });
 
@@ -264,13 +259,13 @@ export function useCesiumBridge({
       setBridgeVersion((v) => v + 1);
     })();
 
-    const cancel = () => { cancelled = true; };
     const stop = lifetimeRefStop(viewerLifetimeRef, cancel);
     return () => { cancel(); stop(); };
     // The data source, terrain switch and ion token are omitted: Effect 1 owns
     // them (it recreates the viewer when they change, which moves `status`).
   }, [
     status,
+    groundReader,
     mapConversion,
     cameraMapConversion,
     projectedCRS,

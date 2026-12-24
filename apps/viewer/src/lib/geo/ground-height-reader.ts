@@ -48,9 +48,15 @@ export class GroundHeightReader {
     return { known: this.known, later: this.later, nearby: this.lent?.height ?? null };
   }
 
-  stop(): void {
+  /** A viewer can be replaced just to change the basemap. Keep any height already read. */
+  cancelPending(): void {
     this.request?.abort();
-    this.request = this.later = this.known = this.lent = this.place = null;
+    this.request = this.later = null;
+  }
+
+  stop(): void {
+    this.cancelPending();
+    this.known = this.lent = this.place = null;
   }
 
   private read(place: LatLon): void {

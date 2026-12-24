@@ -134,6 +134,33 @@ fn a_stored_mesh_returns_as_many_triangles_as_it_has() {
     assert_whole("slab", &process(&face_set(&points, &triangles)), 12, high);
 }
 
+/// The box of #14343, 3.8 m long: its top and one end carry an extra corner
+/// under a micrometre from a corner of the box, which the side face doesn't
+/// have. Their two ears at that corner are its only link to the side.
+#[test]
+fn issue_14343_a_corner_next_to_a_box_corner_keeps_its_ears() {
+    let (l, w, h, off) = (3.8, 0.045, 0.145, 0.000_000_75);
+    let (a, b, c, d) = ([0., 0., 0.], [l, 0., 0.], [l, w, 0.], [0., w, 0.]);
+    let (e, f, extra, g, i) = ([0., 0., h], [l, 0., h], [l, off, h], [l, w, h], [0., w, h]);
+    let faces = [
+        vec![a, d, c, b],
+        vec![e, f, extra, g, i],
+        vec![a, b, f, e],
+        vec![c, d, i, g],
+        vec![a, e, i, d],
+        vec![b, c, g, extra, f],
+    ];
+    // Upright, and turned about two axes, where no face is flat to the last bit.
+    for (about_z, about_x) in [(0.0_f64, 0.0_f64), (0.3, 0.0), (0.3, 0.2)] {
+        let turn = |[x, y, z]: P| {
+            let (x, y) = (x * about_z.cos() - y * about_z.sin(), x * about_z.sin() + y * about_z.cos());
+            [x, y * about_x.cos() - z * about_x.sin(), y * about_x.sin() + z * about_x.cos()]
+        };
+        let turned: Vec<Vec<P>> = faces.iter().map(|face| face.iter().map(|&p| turn(p)).collect()).collect();
+        assert_whole(&format!("turned {about_z} {about_x}"), &process(&brep(&turned)), 14, l * w * h);
+    }
+}
+
 /// What no neighbour needs still goes: a sliver lying loose on a face.
 #[test]
 fn a_loose_sliver_still_goes() {

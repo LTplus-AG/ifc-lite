@@ -164,6 +164,7 @@ export async function* processStreamingBytes(
       const batch = convertMeshCollectionToBatch(collection);
       if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
       coordinateHandler.processMeshesIncremental(batch);
+      if (gp.gpuParametricBlobs) coordinateHandler.processGpuParametricBlobs(gp.gpuParametricBlobs);
       totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
       const currentCoordinateInfo = coordinateHandler.getCurrentCoordinateInfo();
       const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;

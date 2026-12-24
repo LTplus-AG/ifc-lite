@@ -244,6 +244,67 @@ fn a_curve_that_cannot_be_followed_draws_no_axis() {
     }
 }
 
+/// Axis A as a composite of `(0,0) → (4,0)` and a second line between the points
+/// `from` and `to`, in the direction `sense` gives it.
+fn two_parts(from: &str, to: &str, sense: &str) -> String {
+    format!(
+        "#51=IFCCOMPOSITECURVE((#230,#231),.F.);\n#230=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#232);\n\
+         #231=IFCCOMPOSITECURVESEGMENT(.DISCONTINUOUS.,{sense},#233);\n\
+         #232=IFCPOLYLINE((#220,#221));\n#233=IFCPOLYLINE((#222,#223));\n\
+         #220=IFCCARTESIANPOINT((0.,0.));\n#221=IFCCARTESIANPOINT((4000.,0.));\n\
+         #222=IFCCARTESIANPOINT(({from}));\n#223=IFCCARTESIANPOINT(({to}));"
+    )
+}
+
+#[test]
+fn an_axis_whose_parts_do_not_meet_is_not_drawn() {
+    let indexed = |second: &str, rows: &str| {
+        format!(
+            "#51=IFCINDEXEDPOLYCURVE(#224,(IFCLINEINDEX((1,2)),IFCLINEINDEX({second})),.F.);\n\
+             #224=IFCCARTESIANPOINTLIST2D(((0.,0.),(4000.,0.),{rows}));"
+        )
+    };
+    // The file is in millimetres and states a precision of 1e-5.
+    for (name, curve, drawn) in [
+        ("parts that meet", two_parts("4000.,0.", "4000.,3000.", ".T."), true),
+        ("the second backwards", two_parts("4000.,3000.", "4000.,0.", ".F."), true),
+        ("a rounding error", two_parts("4000.05,0.", "4000.,3000.", ".T."), true),
+        ("a gap", two_parts("9000.,5000.", "9000.,9000.", ".T."), false),
+        ("a gap of a millimetre", two_parts("4001.,0.", "4001.,3000.", ".T."), false),
+        ("the wrong end first", two_parts("4000.,0.", "4000.,3000.", ".F."), false),
+        ("indices that meet", indexed("(2,3)", "(4000.,3000.)"), true),
+        ("a point listed twice", indexed("(3,4)", "(4000.,0.),(4000.,3000.)"), true),
+        ("indices that do not meet", indexed("(3,4)", "(9000.,5000.),(9000.,9000.)"), false),
+    ] {
+        let data = grid(&curve);
+        let course = course(&data);
+        assert_eq!(course.is_some(), drawn, "{name}: {course:?}");
+        if let Some(course) = course {
+            let want = [[0., 0.], [4., 0.], [4., 3.]];
+            let near = |(a, b): (&[f64; 2], [f64; 2])| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3;
+            let [first, .., last] = course.as_slice() else { panic!("{name}: {course:?}") };
+            assert!(near((first, want[0])) && near((last, want[2])), "{name}: {course:?}");
+        }
+        assert_eq!(data.grid_axes.len(), if drawn { 4 } else { 3 }, "{name}: its neighbours stay");
+    }
+}
+
+#[test]
+fn parts_meet_within_the_precision_the_file_states() {
+    let curve = two_parts("4001.,0.", "4001.,3000.", ".T.");
+    let content = GRID.replace("#51=IFCINDEXEDPOLYCURVE(#50,$,.F.);", &curve);
+    for (precision, drawn) in [("1.E-05", false), ("2.", true), ("5000.", true)] {
+        let content = content.replace("3,1.E-05,", &format!("3,{precision},"));
+        let data = extract_symbolic_data(&content).expect("symbolic extraction must complete");
+        assert_eq!(course(&data).is_some(), drawn, "{precision} mm");
+    }
+    let wide = GRID
+        .replace("#51=IFCINDEXEDPOLYCURVE(#50,$,.F.);", &two_parts("4020.,0.", "4020.,3000.", ".T."))
+        .replace("3,1.E-05,", "3,5000.,");
+    let data = extract_symbolic_data(&wide).expect("symbolic extraction must complete");
+    assert!(course(&data).is_none(), "a gap that can be seen is one at any precision");
+}
+
 /// `count` half circles in a row, which list few points and are drawn with many.
 fn waves(count: usize) -> String {
     let rows: Vec<String> = (0..=2 * count)

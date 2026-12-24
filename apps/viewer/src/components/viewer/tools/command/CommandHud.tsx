@@ -45,7 +45,7 @@ export function CommandBar() {
   const { measureRef, tier } = useHudBarTier(TIER_STACKED);
   const snapEnabled = useViewerStore((s) => s.snapEnabled);
   useAimKey(command);
-  const skippedAxes = useSkippedGridAxes(command, gesture, ctx?.workplane ?? null);
+  const skippedAxes = useSkippedGridAxes(command, gesture, ctx?.workplane ?? null, snap?.modifiers?.alt ?? false);
   if (!command || !ctx) return null;
   const hint = command.hud.hint?.(gesture);
   const aim = aimHint(command, gesture, ctx.workplane, snapEnabled, snap);

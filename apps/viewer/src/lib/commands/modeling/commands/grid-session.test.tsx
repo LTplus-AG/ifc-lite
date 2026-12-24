@@ -118,6 +118,11 @@ END-ISO`);
   it('says how many axes a tool does not snap to, while it snaps', async () => {
     const text = await hint(withGrid('#306'));
     assert.equal(text(), '1 grid axis on this storey is curved or unreadable: points do not snap to it');
+    const move = (alt: boolean) => act(() => commandPointerMove({ ...at(1, 1), modifiers: { shift: false, alt } }));
+    move(true);
+    assert.equal(text(), undefined, 'Alt suspends snapping');
+    move(false);
+    assert.ok(text(), 'and the note is back when Alt is released');
     act(() => useViewerStore.setState({ snapEnabled: false }));
     assert.equal(text(), undefined, 'nothing snaps, so there is nothing to say about the axis');
   });

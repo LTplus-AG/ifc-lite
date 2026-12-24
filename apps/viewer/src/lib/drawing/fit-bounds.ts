@@ -74,9 +74,11 @@ function union(a: Box, b: Box): void {
   a.maxY = Math.max(a.maxY, b.maxY);
 }
 
+const reachOf = (frame: Box): number => FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
+
 /** Adds to `frame` every box within reach of it, measured before any joins, and returns the rest. */
 function joinWithinReach(frame: Box, boxes: Box[]): Box[] {
-  const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(frame.maxX - frame.minX, frame.maxY - frame.minY);
+  const reach = reachOf(frame);
   const joined: Box[] = [];
   const rest: Box[] = [];
   for (const box of boxes) (gap(box, frame) <= reach ? joined : rest).push(box);
@@ -118,10 +120,16 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     pending = rest;
   }
 
-  // Grid bubbles: one pass against the settled model frame's reach.
-  const bubbleBoxes = (drawing.gridSymbols ?? []).flatMap(({ bubbles }) => bubbles.map(({ center, radius }) =>
-    ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius })));
-  joinWithinReach(frame, bubbleBoxes);
+  // Grid bubbles: one pass against the settled model frame's reach. A curved axis with all its
+  // bubbles in reach also brings the part of its bend that is; a site axis passing by does not.
+  const settled = { ...frame }, reach = reachOf(frame);
+  const near = (box: Box) => gap(box, settled) <= reach;
+  for (const { bubbles, via } of drawing.gridSymbols ?? []) {
+    const ends = bubbles.map(({ center, radius }) =>
+      ({ minX: center.x - radius, minY: center.y - radius, maxX: center.x + radius, maxY: center.y + radius }));
+    const bend = via && ends.every(near) ? via.map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })) : [];
+    for (const box of [...ends, ...bend]) if (near(box)) union(frame, box);
+  }
 
   if (referenceBounds) {
     const { min, max } = referenceBounds;

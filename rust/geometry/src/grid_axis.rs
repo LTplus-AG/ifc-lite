@@ -9,9 +9,10 @@
 //! much of the file one grid may read.
 
 use crate::curve_source::{circle_basis, line_basis, trim_point, CartesianTrimRead};
-use crate::profiles::{indexed_segment, ProfileProcessor};
+use crate::profiles::{indexed_segment, ProfileProcessor, MAX_CURVE_DEPTH};
 use crate::tessellation::TessellationQuality;
 use crate::trimmed_curve::TrimSelectors;
+use crate::Point3;
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use rustc_hash::FxHashSet;
 
@@ -24,6 +25,12 @@ const MAX_GRID_AXIS_POINTS: usize = 4096;
 /// Most points one reader reads and returns over all its axes. Many axes may
 /// reference one large curve, so the cap per axis alone does not bound a file.
 const MAX_GRID_POINTS: usize = 1 << 22;
+
+/// Widest gap, in metres, between two parts of a curve that still meet. The
+/// file's own `Precision` counts between these bounds: many files state 1e-5
+/// whatever their unit, less than the rounding of an arc given by its angles,
+/// and a gap wider than the upper one can be seen.
+const JOIN_GAP_M: std::ops::RangeInclusive<f64> = 1e-4..=1e-2;
 
 /// Reads the axis curves of one file.
 pub struct GridAxisReader {
@@ -53,8 +60,8 @@ impl GridAxisReader {
     /// `IfcTrimmedCurve` of a line, circle or ellipse, a whole `IfcCircle`, and
     /// an `IfcCompositeCurve` of these.
     ///
-    /// `None` for any other curve, for one with an unreadable part (#7779), and
-    /// for one past the point cap. An axis is never drawn along a guessed line.
+    /// `None` for any other curve, for one with an unreadable part (#7779), for
+    /// one whose parts do not meet, and for one past the point cap. An axis is never drawn along a guessed line.
     pub fn points(&mut self, curve: u32, decoder: &mut EntityDecoder) -> Option<Vec<[f64; 3]>> {
         // Nothing is decoded for an axis past the budget, or a second time for
         // a curve that was refused.
@@ -74,18 +81,50 @@ impl GridAxisReader {
 
     fn sample(&mut self, curve: u32, decoder: &mut EntityDecoder) -> Option<Vec<[f64; 3]>> {
         let curve = decoder.decode_by_id(curve).ok()?;
-        // The finest level: a radial grid runs over tens of metres, where the
-        // default arcs of a profile stand visibly off the curve.
-        let points = self
-            .sampler
-            .get_curve_points(&curve, decoder, TessellationQuality::Highest)
-            .ok()?;
+        let points = self.course(&curve, decoder, 0)?;
         self.points_left = self.points_left.saturating_sub(points.len());
         if points.len() < 2 || points.len() > MAX_GRID_AXIS_POINTS {
             return None;
         }
         let finite = points.iter().all(|p| p.iter().all(|c| c.is_finite()));
         finite.then(|| points.into_iter().map(Into::into).collect())
+    }
+
+    /// The sampled curve. The sampler joins the parts of a composite curve
+    /// wherever they lie, so they are joined here, and only where they meet.
+    fn course(
+        &self,
+        curve: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        depth: u32,
+    ) -> Option<Vec<Point3<f64>>> {
+        if curve.ifc_type != IfcType::IfcCompositeCurve {
+            // The finest level: a radial grid runs over tens of metres, where the
+            // default arcs of a profile stand visibly off the curve.
+            let quality = TessellationQuality::Highest;
+            return self.sampler.get_curve_points(curve, decoder, quality).ok();
+        }
+        if depth >= MAX_CURVE_DEPTH {
+            return None;
+        }
+        let gap = join_gap(decoder);
+        let mut course: Vec<Point3<f64>> = Vec::new();
+        for segment in curve.attr(slot::IfcCompositeCurve::SEGMENTS)?.as_list()? {
+            let segment = decoder.decode_by_id(segment.as_entity_ref()?).ok()?;
+            let parent = segment.ref_at(slot::IfcCompositeCurveSegment::PARENT_CURVE)?;
+            let parent = decoder.decode_by_id(parent).ok()?;
+            let mut part = self.course(&parent, decoder, depth + 1)?;
+            if segment.logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE) == Some(false) {
+                part.reverse();
+            }
+            let first = part.first()?;
+            let joined = course.last().map(|last| (first - last).norm() <= gap);
+            if joined == Some(false) || course.len() + part.len() > MAX_GRID_AXIS_POINTS + 1 {
+                return None;
+            }
+            course.extend(part.into_iter().skip(usize::from(joined.is_some())));
+        }
+        Some(course)
     }
 
     /// A record of the curve, unless it is known not to decode.
@@ -147,7 +186,8 @@ impl GridAxisReader {
     }
 
     /// Takes the points an indexed curve lists or runs through, whichever is
-    /// more. `None` also when a segment names a point that is not there.
+    /// more. `None` also when a segment names a point that is not there, or does
+    /// not start where the one before it ends.
     fn admit_indexed(
         &mut self,
         curve: &DecodedEntity,
@@ -160,7 +200,8 @@ impl GridAxisReader {
             IfcType::IfcCartesianPointList3D => slot::IfcCartesianPointList3D::COORD_LIST,
             _ => return None,
         };
-        let rows = list.attr(coord_slot)?.as_list()?.len();
+        let table = list.attr(coord_slot)?.as_list()?;
+        let rows = table.len();
         spend(left, rows.max(1))?;
         let Some(segments) = curve
             .attr(slot::IfcIndexedPolyCurve::SEGMENTS)
@@ -175,6 +216,7 @@ impl GridAxisReader {
         };
         // Adjoining segments share a point, so each one adds its indices less one.
         let mut run = 1;
+        let mut end: Option<&AttributeValue> = None;
         for segment in segments.as_list()? {
             let (is_arc, indices) = indexed_segment(segment);
             let indices = indices?;
@@ -187,9 +229,33 @@ impl GridAxisReader {
             if !indices.iter().all(known) {
                 return None;
             }
+            let start = indices.first()?;
+            if let Some(end) = end.filter(|end| end.as_float() != start.as_float()) {
+                let (from, to) = (row(table, end)?, row(table, start)?);
+                if (to - from).norm() > join_gap(decoder) {
+                    return None;
+                }
+            }
+            end = indices.last();
         }
         Some(())
     }
+}
+
+/// How far apart, in file units, two parts of a curve may lie and still meet.
+fn join_gap(decoder: &mut EntityDecoder) -> f64 {
+    let scale = decoder.length_unit_scale();
+    let stated = decoder.geometric_context_precision_range().ok().flatten();
+    let stated = stated.map_or(0.0, |(smallest, _)| smallest * scale);
+    stated.clamp(*JOIN_GAP_M.start(), *JOIN_GAP_M.end()) / scale
+}
+
+/// The point a 1-based `index` names in a point list.
+fn row(table: &[AttributeValue], index: &AttributeValue) -> Option<Point3<f64>> {
+    let row = table.get((index.as_float()? as usize).checked_sub(1)?)?;
+    crate::curve_source::point_values(row.as_list()?)
+        .ok()
+        .map(Point3::from)
 }
 
 /// Take `cost` of `left`, or all of it and `None` when that is not enough.

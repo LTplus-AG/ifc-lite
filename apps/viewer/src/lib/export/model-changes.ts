@@ -262,8 +262,8 @@ export interface ArtifactFile {
   content: string | Uint8Array;
   modelId: string;
   changeCount: number;
-  /** See {@link ChangesExportArtifact.skippedCount}. */
-  skippedCount: number; elementNotes: readonly string[];
+  /** See {@link ChangesExportArtifact}. */
+  skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
   georefLeftOut: TranslationKey | null;
 }
 
@@ -378,7 +378,7 @@ export async function buildChangedArtifacts(
         content: artifact.content,
         modelId: entry.id,
         changeCount,
-        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [],
+        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {

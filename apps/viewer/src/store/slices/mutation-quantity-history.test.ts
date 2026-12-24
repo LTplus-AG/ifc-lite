@@ -14,7 +14,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 
 const MODEL='quantity',ID=1222;
-async function seed(authored:boolean) {
+async function seed(authored:boolean,ownUnit=false) {
   const bytes=readFileSync(new URL('../../../public/samples/hello-wall.ifc',import.meta.url));
   let store=await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),{disableWorkerScan:true});
   const qset=authored?'Qto_Authored':'Qto_Source';
@@ -24,7 +24,10 @@ async function seed(authored:boolean) {
     const baseline=new MutablePropertyView(null,MODEL);
     new StoreEditor(store,baseline).addQuantitySet(ID,qset,[{name,value:12,quantityType:'AREA'}]);
     const exported=new StepExporter(store,baseline).export({schema:'IFC4',applyMutations:true}).content;
-    store=await new IfcParser().parseColumnar(exported.slice().buffer as ArrayBuffer,{disableWorkerScan:true});
+    const text=new TextDecoder().decode(exported);
+    const source=ownUnit?new TextEncoder().encode(text.replace("('Area',$,$,12.","('Area',$,#900001,12.")
+      .replace('DATA;\n','DATA;\n#900001=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);\n')):exported;
+    store=await new IfcParser().parseColumnar(source.slice().buffer as ArrayBuffer,{disableWorkerScan:true});
   }
   const view=new MutablePropertyView(null,MODEL);
   view.setQuantityExtractor(id=>extractQuantitiesOnDemand(store,id));
@@ -34,7 +37,8 @@ async function seed(authored:boolean) {
     const quantity=view.getQuantitiesForEntity(ID).find(set=>set.name===qset)!.quantities.find(quantity=>quantity.name===name)!;
     return structuredClone({...quantity,unit:quantity.unit});
   };
-  return {view,qset,name,read};
+  const save=()=>new TextDecoder().decode(new StepExporter(store,view).export({schema:'IFC4',applyMutations:true}).content);
+  return {view,qset,name,read,save};
 }
 
 for(const authored of [false,true]) it(`#6232 ${authored?'authored':'source'} quantity type and unit survive real viewer Undo/Redo`,async()=>{
@@ -58,4 +62,16 @@ it('#6232 legacy quantity history restores value while retaining effective metad
   useViewerStore.getState().undo(MODEL);
   assert.deepEqual(read(),{...effective,value:before.value});
   useViewerStore.getState().redo(MODEL);assert.deepEqual(read(),effective);
+});
+
+it('#14755 Undo in the viewer leaves a quantity in the unit the file gives it, also in the saved file',async()=>{
+  const {view,qset,name,read,save}=await seed(false,true),before=read();
+  assert.equal(before.explicitUnitSiScale,1e-6);
+  for(const unit of [undefined,'m²',null]) {
+    const mutation=view.setQuantity(ID,qset,name,7,QuantityType.Area,unit);
+    useViewerStore.getState().recordMutationBatch(MODEL,[mutation]);
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(read(),before);
+    assert.match(save(),/IFCQUANTITYAREA\('Area',\$,#900001,12\.,/);
+  }
 });

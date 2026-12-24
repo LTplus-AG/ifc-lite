@@ -388,8 +388,8 @@ arguments) and behind the CLI's `--format ifc`, which refuses a zero-match
 
 ### Warnings of an IFC export
 
-An export can leave out or change a value that the target schema cannot hold. Pass
-`onWarnings` to receive those messages:
+An export can leave out or change a value that the target schema cannot hold. In the
+headless SDK, pass `onWarnings` to receive those messages:
 
 ```ts
 bim.export.ifc(undefined, {
@@ -398,9 +398,16 @@ bim.export.ifc(undefined, {
 });
 ```
 
-Without it, the headless SDK and the viewer print each message with
-`console.warn`, and the viewer also shows a notice. `ifc-lite export` prints them
-to stderr.
+Without it, the headless SDK prints each message with `console.warn`.
+
+`onWarnings` does not exist in a script that runs in the viewer. There the export
+shows a notice and prints each message to the browser console. `ifc-lite export`
+prints them to stderr.
+
+The messages also name a value that was saved without its unit. A sandboxed script
+finds them in its log at level `warn`. Another host of the sandbox can receive them
+through `onExportWarnings` in the sandbox configuration. The MCP tools that write a
+file return them as `warnings`.
 
 ### Textured IFC exports in the web viewer
 

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "An IFCX file read with JSON.parse rounded an integer property beyond 2^53 to a double, so 1234567890123456789 became 1234567890123456800. (#14585)",
+  "key": "packages/ifcx/src/integer-json.ts",
+  "mutation": "tests/evidence/ifcx-integer-digits/behaviour.oracle.patch",
+  "test": "packages/ifcx/src/integer-json.test.ts"
+}

@@ -15,6 +15,9 @@ import { cleanup, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_WALL_B, parseFixtureModel } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { configureCrsLoaders } from '@ifc-lite/geo';
+import { restartCrsNetwork } from '@/lib/geo/crs-network';
+import { deferred } from '@/test/race.js';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
@@ -32,6 +35,7 @@ import { useViewerStore } from '@/store';
 import { useFederatedGeometry } from './useFederatedGeometry.js';
 import { useFilteredGeometry } from './useFilteredGeometry.js';
 import { DEFAULT_STREAMING_BOUNDS } from './sceneSnapshotOwnership.js';
+import { subscribeModelRotationSync } from './useModelRotationSync.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 
 const zero = { x: 0, y: 0, z: 0 }, one = { x: 1, y: 1, z: 1 };
@@ -185,6 +189,52 @@ it('a model that is hidden while the storeys move is read at the height it is sh
   assert.deepEqual([{ ...hidden, drawn: [] }, shown, back], [{ ...H(LIFT), drawn: [] }, H(LIFT), H(0)]);
 });
 
+const showOther = (visible: boolean) => change(() => state().setModelVisibility('other', visible));
+
+it('#14952 a move and a turn that arrive while the model is hidden are read and shown', async () => {
+  const h = await mount(), at = () => h.at(OTHER, 'other');
+  const turn = { angle: Math.PI / 2, pivot: [3, 0, 1] as [number, number, number] };
+  const vertices = (model: string) => Array.from(state().models.get(model)!.geometryResult!.meshes[0].positions, (v) => Math.round(v * 1000) / 1000 + 0);
+  const edit = (ids: number[]) => change(() => {
+    state().setPendingMeshTranslations(new Map(ids.map((id) => [id, [1, 0.5, 2]])));
+    state().setPendingMeshRotations(new Map(ids.map((id) => [id, turn])));
+  });
+  await showOther(false);
+  await edit([WALL, OTHER]); // `m` is drawn: the same edit must give the same place, once
+  const hidden = await at();
+  await showOther(true);
+  assert.deepEqual([hidden, await at(), await h.at()], [{ ...H(0.5), drawn: [] }, H(0.5), H(0.5)]);
+  assert.deepEqual(vertices('other'), vertices('m'));
+});
+
+it('#14952 a move by hand that cancels a waiting lift reaches a hidden model apart from the lift', async () => {
+  const h = await mount(), at = () => h.at(OTHER, 'other');
+  await showOther(false);
+  await h.connect(false);
+  await h.show('exploded');
+  await change(() => state().setPendingMeshTranslations(new Map([[OTHER, [0, -LIFT, 0]]])));
+  await h.connect(true);
+  const hidden = await at();
+  await showOther(true);
+  const shown = await at();
+  await h.show('stacked');
+  assert.deepEqual([hidden, shown, await at()], [{ ...H(0), drawn: [] }, H(0), H(-LIFT)]);
+});
+
+it('#14952 a turn that is undone while the model is hidden leaves it at the height of its storey', async () => {
+  const h = await mount(), unsubscribe = subscribeModelRotationSync();
+  try {
+    const turn = (angle: number) => change(() => state().setModelRotation(['other'], { angle, pivot: [0, 0, 0] }));
+    await turn(Math.PI / 2);
+    await showOther(false);
+    await h.show('exploded');
+    await turn(0);
+    const hidden = await h.at(OTHER, 'other');
+    await showOther(true);
+    assert.deepEqual([hidden, await h.at(OTHER, 'other')], [{ ...H(LIFT), drawn: [] }, H(LIFT)]);
+  } finally { unsubscribe(); }
+});
+
 it('an element of a hidden model that is meshed again is read at the height of the others', async () => {
   const h = await mount();
   await h.show('exploded');
@@ -274,14 +324,21 @@ for (const [what, take] of Object.entries(PUT_BACK)) for (const from of ['stacke
   });
 }
 
-/** `EPSG:32632` and its neighbour: aligning one to the other waits for the projection. */
+/** `EPSG:32633`, and one whose definition is downloaded first: aligning one to the other waits for it. */
 const utm = (zone: 32 | 33) => spatialReferenceFromIfc({ lengthUnitScale: 1,
   mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: zone === 32 ? 500_000 : 300_000, northings: 5_000_000, orthogonalHeight: 0, scale: 1 },
-  projectedCRS: { id: 4, name: `EPSG:326${zone}`, verticalDatum: 'EPSG:5729', mapUnitScale: 1 } as ProjectedCRS });
+  projectedCRS: { id: 4, name: zone === 32 ? 'EPSG:987654' : 'EPSG:32633', verticalDatum: 'EPSG:5729', mapUnitScale: 1 } as ProjectedCRS });
 for (const cancelled of [false, true]) {
-  it(`an alignment that fails${cancelled ? ', after the storeys moved during a first one that was cancelled' : ''} leaves the model at its height`, async () => {
-    const h = await mount();
-    let realign: () => Promise<void> = async () => {};
+  it(`an alignment that fails${cancelled ? ', after the storeys moved during a first one that was cancelled' : ''} leaves the model at its height`, async (t) => {
+    const h = await mount(), download = deferred();
+    let asked = 0;
+    restartCrsNetwork();
+    const loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async () => {
+      asked += 1; await download.promise;
+      return '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
+    } });
+    t.after(() => configureCrsLoaders(loaders));
+    let realign: () => Promise<unknown> = async () => {};
     function Realign() { realign = useIfcFederation(async () => {}).realignFederation; return null; }
     render(<Realign />);
     // A point far outside the zone cannot be reprojected.
@@ -291,11 +348,13 @@ for (const cancelled of [false, true]) {
     if (!cancelled) await h.show('exploded');
     const first = realign();
     if (cancelled) {
-      // The first one has saved the models and is preparing the projection when the storeys move.
-      for (let i = 0; i < 50 && state().models.get('other')!.federationAlignmentStatus !== 'anchor'; i++) await Promise.resolve();
+      // The first one has copied the models and is preparing the projection when the storeys move.
+      for (let i = 0; i < 50 && asked === 0; i++) await settle();
+      assert.equal(asked, 1);
       assert.equal(state().models.get('m')!.federationAlignmentStatus, undefined, 'setup: still waiting');
       act(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
     }
+    download.resolve();
     await act(async () => { await Promise.all([first, ...(cancelled ? [realign()] : [])]); });
     await settle();
     assert.equal(state().models.get('m')!.federationAlignmentStatus, 'failed', 'setup');

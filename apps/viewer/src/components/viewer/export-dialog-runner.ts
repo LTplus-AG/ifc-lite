@@ -12,7 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { ifcxElementNotes, lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { ifcxElementNotes, lostPropertyCollisionsNote, roundedIntegersNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -331,8 +331,8 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
-      const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
-      const { nodeCount: nodes, meshCount: meshes, propertyCount: properties } = result.stats;
+      const { nodeCount: nodes, meshCount: meshes, propertyCount: properties, skippedCount, propertyCollisions, roundedIntegers } = result.stats;
+      const losses = unrepresentedPsetsNote(skippedCount) + lostPropertyCollisionsNote(propertyCollisions) + roundedIntegersNote(roundedIntegers);
       const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
       exportedFormat = 'ifcx';
       const notes = [...ifcxElementNotes(result.stats, changesOnly), ...(georefNote ? [georefNote] : [])];

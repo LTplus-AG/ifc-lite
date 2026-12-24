@@ -743,10 +743,14 @@ for (const { entityId, message } of edited.stats.changedValues ?? []) console.wa
 `stats.changedValues` holds only these changes. `entityId` is the element or type
 of a property, or the record itself for a value set directly on one. `recordId`,
 `attribute` and `written` say where the value is and what was written (`null` if
-it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
+it was left out). The Rust writer returns the same lines from
+`exportStepWithWarnings`. `exportToStep` returns the text alone, so use `StepExporter` to
 see them. A merged export (`MergedExporter`) has these lines in `stats.warnings`
 only, without `changedValues`. It puts the name of the model in front of each line,
-and lists only values that are in the merged file.
+and lists only values that are in the merged file. In the same way it lists each edit
+of a model that was not written, and each relationship or style that was left out
+because a deleted entity left nothing it could refer to. If an edited model has two
+records under one id, a line says that only the last one was written.
 
 #### Quantities the target schema does not have
 
@@ -888,8 +892,9 @@ file, each relation keeps its record and `GlobalId` for the first of its sets
 that no earlier one took; the `Name` and `Description` of a relation that is
 left without a set are dropped with it, with a warning if the session edited
 them. An element's sets can change places when an earlier relation takes over
-one of them. If two sets with the same name swap, an edit by that name can reach
-a different one, and `stats.warnings` names the elements and the set. In IFC4
+one of them. If they have the same name, later relations that keep their order
+take them instead, where the file has them. Otherwise an edit by that name can
+reach a different one, and `stats.warnings` names the elements and the set. In IFC4
 and IFC4X3, a relation the session created or edited (a copied, mirrored or
 split element or room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 
@@ -1264,6 +1269,25 @@ materials, property sets, and georeferencing) plus a compact
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
 
+A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
+digit; a bounded value is written as `null`. Under a pset-qualified key
+(`onlyKnownProperties: false`) the file holds the integer as text,
+`{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
+`bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
+all digits. `JSON.parse` rounds such a number, so `result.stats.roundedIntegers`
+lists each one; `valueLost: true` marks an integer that the session itself held
+only as a rounded number.
+
+`parseIfcxJson` from `@ifc-lite/ifcx` reads such integers with all digits, where
+`JSON.parse` rounds them. It does so for properties: `bsi::ifc::prop::*` and
+`user::*` keys, and integer records under pset-qualified keys. Quantities, also
+those under a flat key such as `bsi::ifc::prop::Count`, and values under any
+other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
+`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
+`ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
+keeps the digits of a pset-qualified property, but not those of a flat one
+([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional
@@ -1616,6 +1640,7 @@ The Rust exporter crate backs several more one-call formats on `GeometryProcesso
 | `exportKmzFromMeshes(meshes, latitude, longitude, altitude, xAxisAbscissa?, xAxisOrdinate?, name?, altitudeMode?)` | Google Earth KMZ with a supported COLLADA `model.dae`; preserves each mesh origin and accepts IFC map-conversion grid-north components |
 | `exportJson(bytes, pretty?, includeProperties?, includeQuantities?)` | Plain JSON entity dump |
 | `exportStep(bytes, schema?, included?, mutationsJson?)` | STEP/IFC re-export (Rust path) |
+| `exportStepWithWarnings(bytes, schema?, included?, mutationsJson?)` | The same, returned as `{ content, warnings }` |
 | `exportHbjson(bytes, name)` | Honeybee HBJSON energy/daylight model built from the `IfcSpace` volumes |
 | `exportDfjson(bytes, name)` | Dragonfly DFJSON energy model (extruded `Room2D` plates) built from the `IfcSpace` volumes |
 | `exportMerged(buffers, schema?)` | Merge several IFC byte buffers into one STEP file (Rust path) |
@@ -1740,6 +1765,15 @@ await gp.ensureExtras();
 const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 ```
 
+`exportStepWithWarnings` takes the same arguments and also returns the warnings,
+for example that `2.5` was written as `3` because the property holds whole
+numbers only:
+
+```typescript
+const saved = gp.exportStepWithWarnings(bytes, '', undefined, view.exportMutations());
+for (const warning of saved?.warnings ?? []) console.warn(warning);
+```
+
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
@@ -1763,6 +1797,9 @@ created entities, whose payloads travel in the log's `newEntities` member
 const log = { ...JSON.parse(view.exportMutations()), newEntities: view.getNewEntities() };
 const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(log));
 ```
+
+Units differ as well: the Rust writer resolves only the project's length units by
+IFC name (`METRE`) and writes a regenerated quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
@@ -1902,9 +1939,9 @@ success. Images use the existing inventory limits (32 MiB per encoded image,
 
 Default-history `MutablePropertyView.setQuantity` edits on an `IfcTypeObject` subtype save the replacement `IfcElementQuantity` in the type's `HasPropertySets`. A type is never placed in `IfcRelDefinesByProperties.RelatedObjects`. When another type shares the original definition, it retains that definition. Untouched physical quantity members retain their native IDs and attributes, including complex quantities; edited scalar members retain their source description, native unit reference and Formula when those fields were not edited. Unrelated property sets, including one with the same name as a quantity set, keep their ownership. Ordinary occurrence quantity edits continue to use `IfcRelDefinesByProperties`.
 
-Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. A change of quantity dimension refuses export when that retained unit is incompatible with the new IFC measure type. Explicit unit removal remains intentional; compatible same-dimension edits preserve the native unit.
+Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. When the quantity changes to another kind, that unit is left out, the value reads in the project's unit, and `stats.warnings` says so.
 
-New type-owned scalar quantity members with explicit unit intent must resolve a native unit reference before export. The new-member resolver currently supports assigned Length units; an unassigned requested Length unit or an explicit unit of another quantity dimension refuses instead of saving the value in implicit project units. This applies both to new type-owned sets and members copied into existing type-owned sets; ordinary occurrence serialization retains its existing contract. Adding the first scalar member to a native complex-only set is associated with that set through its source GlobalId, and its opaque members remain unchanged. Like every edited type-owned quantity set, the saved copy receives a fresh GlobalId, so look up the edited set on the type's `HasPropertySets` rather than by the source GlobalId. An edited native definition without a readable GlobalId is unavailable to the current reader and refuses export; an unchanged source definition is not made unreadable merely by lacking export identity.
+A unit named for a type-owned scalar quantity, in a new or an existing set, is written as on an occurrence, or left out and reported in the same way. It still stops the export in one case: it is the unit the project had in the file, the session has given the project another one, and no record of the former unit is left that a quantity could reference. Adding the first scalar member to a native complex-only set is associated with that set through its source GlobalId, and its opaque members remain unchanged. Like every edited type-owned quantity set, the saved copy receives a fresh GlobalId, so look up the edited set on the type's `HasPropertySets` rather than by the source GlobalId. An edited native definition without a readable GlobalId is unavailable to the current reader and refuses export; an unchanged source definition is not made unreadable merely by lacking export identity.
 
 ### Export a section crop
 

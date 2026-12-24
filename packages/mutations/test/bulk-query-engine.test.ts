@@ -667,4 +667,66 @@ describe('BulkQueryEngine: created entities follow the model schema (#14984)', (
     view.removeTypeMutation(created);
     expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
   });
+
+  it('positional overrides (including null clears) and retypes win over named edits on parsed source entities', () => {
+    const entities = makeEntities(1);
+    entities.getTypeName = () => 'IfcWall';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const engine = new BulkQueryEngine(
+      entities,
+      view,
+      null,
+      { get: () => 'OriginalWall' },
+      undefined,
+      'IFC2X3',
+    );
+
+    view.setPositionalAttribute(1, 2, 'PositionalWall');
+    view.setAttribute(1, 'Name', 'NamedWall');
+    expect(engine.select({ namePattern: '^PositionalWall$' })).toEqual([1]);
+    expect(engine.select({ namePattern: '^NamedWall$' })).toEqual([]);
+
+    view.setPositionalAttribute(1, 2, null);
+    expect(engine.select({ namePattern: '^PositionalWall$' })).toEqual([]);
+    expect(engine.select({ namePattern: '^NamedWall$' })).toEqual([]);
+
+    view.removePositionalMutation(1, 2);
+    expect(engine.select({ namePattern: '^NamedWall$' })).toEqual([1]);
+
+    view.setEntityType(1, 'IfcMaterialLayer');
+    expect(engine.select({ namePattern: '^NamedWall$' })).toEqual([]);
+    view.removeTypeMutation(1);
+    expect(engine.select({ namePattern: '^NamedWall$' })).toEqual([1]);
+  });
+
+  it('unedited source entities never ask for their class and keep table values', () => {
+    const entities = makeEntities(1);
+    let typeLookups = 0;
+    entities.getTypeName = () => {
+      typeLookups += 1;
+      return 'IfcMaterialLayer';
+    };
+    entities.getExactTypeName = () => {
+      typeLookups += 1;
+      return 'IfcMaterialLayer';
+    };
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const engine = new BulkQueryEngine(
+      entities,
+      view,
+      null,
+      { get: () => 'Layer-1' },
+      undefined,
+      'IFC2X3',
+    );
+
+    expect(engine.select({ namePattern: '^Layer-1$' })).toEqual([1]);
+    expect(typeLookups).toBe(0);
+
+    view.setAttribute(1, 'Name', 'Layer-2');
+    expect(engine.select({ namePattern: '^Layer-2$' })).toEqual([1]);
+    expect(typeLookups).toBe(0);
+  });
 });

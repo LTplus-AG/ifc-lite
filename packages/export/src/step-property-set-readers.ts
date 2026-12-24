@@ -21,14 +21,15 @@ import type { IfcDataStore, IfcAttributeValue, EntityExtractor } from '@ifc-lite
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
-import { findLengthUnitReference, normalizeMapUnitName } from './step-map-unit.js';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
 import { HAS_PROPERTY_SETS_SLOT } from './type-owned-psets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js';
 import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName, setNameOfLine } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
+import { withoutComments } from './step-comment-skip.js';
 import type { SourceLineMutations } from './step-exporter.js';
+import type { UnitWriter } from './step-unit-reference.js';
 
 /**
  * The exporter state these phases cannot read off the {@link ExportPass}.
@@ -57,6 +58,10 @@ export interface PropertySetContext {
   /** `() => this.nextExpressId++` on the exporter. */
   readonly allocateExpressId: () => number;
   readonly ownerHistory: OwnerHistoryCache;
+  /** Resolves the units generated records name; set while property and quantity sets are generated (#14672). */
+  readonly units?: UnitWriter;
+  /** The schema the file is written in; set together with `units`. */
+  readonly targetSchema?: string;
   /** `step-attribute-mutations.ts`'s `applySourceLineMutations`: the ONE
    *  pipeline the source-iteration pass and the type-object rewrite share, so
    *  it belongs to neither phase and is injected. */
@@ -69,6 +74,8 @@ export interface PropertySetContext {
     overlayActive: boolean,
     onRejected?: (attrName: string, reason: string) => void,
   ) => SourceLineMutations;
+  /** `ExportPass.countSchema`: whether a count set directly on a member is whole (#15053). */
+  readonly countSchema?: IfcSchemaVersion;
 }
 
 /**
@@ -173,9 +180,10 @@ function propertyIdsFromLine(entityText: string | null): number[] {
   if (entityText === null) return [];
 
   // Parse: IFCPROPERTYSET(...,(#prop1,#prop2,...)); - Last argument is properties
-  // list, read up to the record's own close (`stepRecordFrame`, #7682).
+  // list, read up to the record's own close (`stepRecordFrame`, #7682) and
+  // without comments: a `#3` in one names nothing (#14842).
   const frame = stepRecordFrame(entityText);
-  const match = frame === null ? null : frameArgs(entityText, frame).match(/\(\s*(#[^)]+)\s*\)\s*$/);
+  const match = frame === null ? null : withoutComments(frameArgs(entityText, frame)).match(/\(\s*(#[^)]+)\s*\)\s*$/);
   if (!match) return [];
 
   const propsList = match[1];
@@ -363,11 +371,4 @@ export function resolveFallbackOwnerHistoryRef(ctx: PropertySetContext, willBeEm
     ctx.ownerHistory.fallbackRef = firstWrittenOwnerHistoryRef(ctx.dataStore.entityIndex.byType.get('IFCOWNERHISTORY'), (id) => isWrittenOwnerHistory(id, willBeEmitted, effective), 0);
   }
   return ctx.ownerHistory.fallbackRef;
-}
-
-/**
- * Find a unit entity ID by name (simplified - returns null for now)
- */
-export function findUnitId(ctx: PropertySetContext, unitName: string, effective: EffectiveEntityIndex): number | null {
-  return findLengthUnitReference(normalizeMapUnitName(unitName), effective, { dataStore: ctx.dataStore, entityExtractor: ctx.entityExtractor });
 }

@@ -28,14 +28,9 @@ import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
-import {
-  collectChangedModels,
-  exportableChangeCount,
-  totalChangeCount,
-  buildChangedArtifacts,
-  type ChangedModelsResult,
-} from '@/lib/export/model-changes';
+import { collectChangedModels, exportableChangeCount, totalChangeCount, buildChangedArtifacts, type ChangedModelsResult } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
+import { toastExportWarnings } from './export-step-result';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -292,6 +287,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         // Not a plain success when part of the edits could not be written (#5201).
         toast[leftOut ? 'info' : 'success'](exported + leftOut);
       }
+      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
@@ -355,11 +351,10 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     return null;
   }
 
-  const tooltip = totalCount === 0 // only edits that no file holds
-    ? t('exportDialog.ifcxGeorefNote')
-    : modelCount > 1
-      ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
-      : t('exportChangesButton.tooltipSingle', { count: totalCount });
+  const onlyLeftOut = totalCount === 0 ? [...new Set(changed.models.flatMap(model => model.georefLeftOut ?? []))].map(key => t(key)).join(' ') : '';
+  const tooltip = onlyLeftOut || (modelCount > 1
+    ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
+    : t('exportChangesButton.tooltipSingle', { count: totalCount }));
 
   return (
     <>

@@ -15,7 +15,7 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number; elementNotes?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869)
+  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
   /** Whether the changes of the schedule are in the file. */
   scheduleWritten?: boolean;
 }

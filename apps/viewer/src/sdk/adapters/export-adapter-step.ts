@@ -9,15 +9,14 @@ import { prepareAppearanceSerialization } from '../../lib/appearance/serializati
 import { packagePortableIfc } from '../../lib/export/portable-ifc.js';
 import { resolveExportVisibility } from '../../store/exportVisibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '../../store/unboundedStreaming.js';
-import { localeCount } from '../../i18n/intlFormat.js';
-import { getLocale, resolve as t } from '../../i18n/registry.js';
-import { toast } from '@/components/ui/toast-store';
+import { resolve as t } from '../../i18n/registry.js';
 import type { StoreApi } from './types.js';
 import { getDefaultModelId, getModelForRef } from './model-compat.js';
 import { getMutationViewForModel } from './mutation-view.js';
 import { spliceScheduleIntoExport } from './export-schedule-splice.js';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
 import { isEntityRefArray, normalizeRefs } from './export-entity-refs.js';
+import { showExportWarnings } from './export-warnings-notice.js';
 
 /** Options for IFC STEP export */
 interface IfcExportOptions {
@@ -30,11 +29,7 @@ interface IfcExportOptions {
 
 /** The caller gets only the file's text, so the export's warnings go to `onWarnings`, or on screen and to the console (#14882). */
 function reportWarnings(warnings: readonly string[], onWarnings: IfcExportOptions['onWarnings']): void {
-  if (warnings.length === 0) return;
-  if (onWarnings) return onWarnings(warnings);
-  for (const warning of warnings) console.warn(`[bim.export.ifc] ${warning}`);
-  const shown = warnings.slice(0, 5).map((warning) => warning.slice(0, 300)).join('\n');
-  toast.info(`${t('geometryExport.shell.warningsSummary', localeCount(getLocale(), warnings.length))}\n${shown}`);
+  if (warnings.length > 0) (onWarnings ?? showExportWarnings)(warnings);
 }
 
 /** Validate that a value is an IfcExportOptions object. */
@@ -95,7 +90,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: first argument must be an array of entity references');
     }
     if (!isIfcExportOptions(candidateOptions)) {
-      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
+      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean, onWarnings?: (warnings: readonly string[]) => void }');
     }
     const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);

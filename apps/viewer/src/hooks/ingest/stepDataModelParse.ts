@@ -16,7 +16,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
-import type { ViewerState } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
 import { calculateStoreyHeights } from '../../utils/localParsingUtils.js';
@@ -58,7 +58,7 @@ export interface StepDataModelParseContext {
   sharedSource(): SharedArrayBuffer | null;
   scanOutcome: ReturnType<typeof createStepScanOutcome>;
   modelCompletion: ReturnType<typeof createModelLoadCompletion> | undefined;
-  setIfcDataStore: ViewerState['setIfcDataStore'];
+  setIfcDataStore: ModelDataWriters['setIfcDataStore'];
 }
 
 /** Starts the parse (or schedules it behind an out-of-core source) and returns what the geometry stream needs. */
@@ -68,8 +68,11 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
     parserBrowser, useParserWorker, loadedBufferByteLength, willUseWorkerPool, sourceBuffer, sharedSource, scanOutcome, modelCompletion, setIfcDataStore,
   } = ctx;
   const marks: DataModelMarks = { metadataStartMs: null, spatialReadyMs: null, metadataCompleteMs: null, metadataFailedMs: null };
+  // Without the parser worker a parse goes on after its load has failed. By then the model owns only the ids it had
+  // drawn, and other models may follow them, so what arrives late is dropped, as the worker's result is (#14847).
+  const isOver = () => isStale() || metadataAbort.signal.aborted;
   const onPartialDataStore = (partialStore: IfcDataStore) => {
-    if (isStale()) return;
+    if (isOver()) return;
     if (marks.spatialReadyMs === null) {
       marks.spatialReadyMs = trace.milestone('parser.spatialReady');
       console.log(`[useIfc] Spatial tree ready for ${file.name} at ${marks.spatialReadyMs.toFixed(0)}ms`);
@@ -80,14 +83,13 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
         partialStore.spatialHierarchy.storeyHeights.set(storeyId, height);
       }
     }
-    // PRIMARY only: setIfcDataStore writes the ACTIVE model. A federated
-    // add must not touch model #1's store — it wires its own via
-    // finalizeModel → addModel once dataStorePromise resolves.
+    // PRIMARY only: a federated add has no record yet — it wires its own
+    // store via finalizeModel → addModel once dataStorePromise resolves.
     if (target.kind === 'primary') setIfcDataStore(partialStore);
   };
 
   const onFullDataStore = (dataStore: IfcDataStore) => {
-    if (isStale()) return;
+    if (isOver()) return;
     marks.metadataCompleteMs = trace.milestone('parser.complete');
     if (dataStore.spatialHierarchy && dataStore.spatialHierarchy.storeyHeights.size === 0 && dataStore.spatialHierarchy.storeyElevations.size > 1) {
       const calculatedHeights = calculateStoreyHeights(dataStore.spatialHierarchy.storeyElevations);
@@ -95,7 +97,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
         dataStore.spatialHierarchy.storeyHeights.set(storeyId, height);
       }
     }
-    // PRIMARY only (active-model write); federated wires via finalizeModel.
+    // PRIMARY only; federated wires via finalizeModel.
     if (target.kind === 'primary') setIfcDataStore(dataStore);
     console.log(`[useIfc] Data model parsing complete for ${file.name}: ${marks.metadataCompleteMs.toFixed(0)}ms`);
     memoryAccounting.endPhase('parser-worker');
@@ -163,7 +165,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
         memoryAccounting.recordPhase({ phase: 'parser-worker-fallback' });
         return runMainThreadParser();
       })
-      .then(dataStore => { if (!isStale()) scanOutcome.settle(dataStore, toast.info); onFullDataStore(dataStore); })
+      .then(dataStore => { if (!isOver()) scanOutcome.settle(dataStore, toast.info); onFullDataStore(dataStore); })
       .catch((err) => {
         if (metadataAbort.signal.aborted || isStale()) return;
         marks.metadataFailedMs = trace.milestone('parser.failed');

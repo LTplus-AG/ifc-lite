@@ -19,6 +19,8 @@ use crate::math::v3::{cross, dot, norm, scale, sub, V3};
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
 
+pub(super) use gate::NEAR;
+
 mod clear;
 mod cut;
 mod emit;

@@ -8,10 +8,14 @@
 use super::super::admission::min_opening_volume;
 use super::super::hygiene::clean_void_output;
 use super::super::prism_cut::checks::{consolidated_change_is_measurable, result_volume_within_bounds};
-use super::super::{face_cut, prism_cut, world_host_bounds, CutterKind};
+use super::super::geom::wall_frame_from_depth;
+use super::super::{face_cut, prism_cut, world_host_bounds, CutterKind, NORMALIZE_EPSILON};
 use super::{Cut, VoidContext};
 use crate::program::openings::execute::Execution;
-use crate::Mesh;
+use crate::math::aabb::Aabb3;
+use crate::{Mesh, Point3, Vector3};
+
+type Axes = [Vector3<f64>; 3];
 
 /// Takes a host with all its openings or not at all: `None` whenever one of
 /// them cannot be decided or the result cannot be shown to be closed, and the
@@ -20,6 +24,9 @@ use crate::Mesh;
 /// are passed on, for the exact path to report.
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
     if !prism_cut::enabled() || ctx.merged_openings.is_empty() || host.is_empty() {
+        return None;
+    }
+    if one_ends_short(execution, host, &ctx.merged_openings) {
         return None;
     }
     let mut outcome = face_cut::run::cut(host, ctx, min_opening_volume(execution.tessellation_quality))?;
@@ -63,6 +70,57 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         );
     }
     Some(Cut::Whole { mesh: outcome.mesh, residual })
+}
+
+/// Some programs write a window that ends short of both faces of its wall. The
+/// later stages lengthen it to them; cut as drawn it would be a closed hollow.
+/// Whether they would is asked of their own rule, in the frames they cut in, and
+/// the host is then left to them. Less than a millimetre is not short: the face
+/// cut takes such an end for flush or refuses it.
+fn one_ends_short(execution: &Execution, host: &Mesh, openings: &[CutterKind]) -> bool {
+    const WORLD: Axes = [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0), Vector3::new(0.0, 0.0, 1.0)];
+    let of_host = |axes: &Axes| bounds(points(host), axes);
+    let world = of_host(&WORLD);
+    // Most openings of a wall share its frame.
+    let mut last = (WORLD, world);
+    openings.iter().any(|opening| {
+        let corners: Vec<Vector3<f64>> = match opening {
+            CutterKind::Rectangular(lo, hi, _) => {
+                (0..8).map(|c| Vector3::from_fn(|k, _| if c >> k & 1 == 0 { lo[k] } else { hi[k] })).collect()
+            }
+            CutterKind::DiagonalRectangular(mesh, _) | CutterKind::NonRectangular(mesh, ..) => points(mesh).collect(),
+        };
+        let short_in = |axes: &Axes, wall: (Point3<f64>, Point3<f64>), depth: Vector3<f64>| {
+            let (min, max) = bounds(corners.iter().copied(), axes);
+            let depth = Vector3::from_fn(|k, _| axes[k].dot(&depth));
+            let longer = execution.extend_opening_along_direction(min, max, wall.0, wall.1, depth);
+            (min - longer.0).max().max((longer.1 - max).max()) >= face_cut::NEAR
+        };
+        let boxed = matches!(opening, CutterKind::Rectangular(..));
+        let depth = opening.cutter().depth().and_then(|d| d.try_normalize(NORMALIZE_EPSILON));
+        depth.map_or(WORLD.to_vec(), |d| vec![d]).into_iter().any(|depth| {
+            let turned = wall_frame_from_depth(depth);
+            if (boxed || turned.is_none()) && short_in(&WORLD, world, depth) {
+                return true;
+            }
+            turned.is_some_and(|axes| {
+                if last.0 != axes {
+                    last = (axes, of_host(&axes));
+                }
+                short_in(&axes, last.1, depth)
+            })
+        })
+    })
+}
+
+fn points(mesh: &Mesh) -> impl Iterator<Item = Vector3<f64>> + '_ {
+    mesh.positions.chunks_exact(3).map(move |c| Vector3::from_fn(|k, _| f64::from(c[k]) + mesh.origin[k]))
+}
+
+/// The box around `points` along `axes`.
+fn bounds(points: impl Iterator<Item = Vector3<f64>>, axes: &Axes) -> (Point3<f64>, Point3<f64>) {
+    let bounds = Aabb3::from_points(points.map(|p| axes.map(|axis| axis.dot(&p))));
+    (bounds.min.into(), bounds.max.into())
 }
 
 #[cfg(test)]

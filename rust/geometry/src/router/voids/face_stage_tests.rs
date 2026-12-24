@@ -206,3 +206,26 @@ fn an_opening_that_ends_on_the_walls_bottom_leaves_it_unchanged() {
     let out = GeometryRouter::new().try_face_cut(&block(WALL), &context(vec![below])).expect("taken");
     assert_eq!((out.positions, out.indices), (block(WALL).positions, block(WALL).indices));
 }
+
+/// A window that ends short of both faces of its wall, straight or slightly
+/// turned, as a box or as a mesh, is lengthened by the later stages. A niche, a
+/// window as deep as the wall, and a duct along the wall are cut as drawn.
+#[test]
+fn a_window_short_of_both_faces_is_handed_on() {
+    if !prism_cut::enabled() {
+        return;
+    }
+    let router = GeometryRouter::new();
+    let taken = |opening: CutterKind| router.try_face_cut(&block(WALL), &context(vec![opening])).is_some();
+    let window = |centre: f64, half: f64, degrees: f64| {
+        Turned { centre: [2.0, centre, 1.5], half: [0.5, half, 0.5], degrees }.cutter()
+    };
+    let boxed = |lo: P, hi: P, depth| CutterKind::Rectangular(lo.into(), hi.into(), Some(depth));
+    for degrees in [0.0, 0.5] {
+        assert!(!taken(window(0.1, 0.08, degrees)), "20 mm short on both sides, {degrees} degrees");
+    }
+    assert!(!taken(boxed([1.0, 0.005, 1.0], [2.0, 0.195, 2.0], Vector3::y())), "5 mm short on both sides");
+    assert!(taken(window(0.1, 0.1, 0.0)), "as deep as the wall");
+    assert!(taken(window(0.05, 0.05, 0.0)), "a niche");
+    assert!(taken(boxed([1.0, 0.05, 0.5], [1.1, 0.15, 2.5], Vector3::z())), "a closed duct up the wall");
+}

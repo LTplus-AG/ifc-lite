@@ -19,7 +19,7 @@ use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::v3::{dot, norm, scale, sub, V3};
 
 /// From this distance on, one millimetre, two things are apart.
-pub(super) const NEAR: f64 = 1.0e-3;
+pub(in crate::router::voids) const NEAR: f64 = 1.0e-3;
 
 /// Files write lengths to about this much.
 const AUTHORED: f64 = 1.0e-6;

@@ -69,7 +69,7 @@ const ADDED = 201, HIGH = 301;
 const FILE_IDS = [101, 102, 103];
 const fileModel = () => {
   const model = fixtureModel('A');
-  Object.assign(model.ifcDataStore!, { source: new Uint8Array(), entityIndex: { byType: new Map(),
+  Object.assign(model.ifcDataStore!, { source: new Uint8Array(), getEntity: () => null, entityIndex: { byType: new Map(),
     byId: new Map(FILE_IDS.map(expressId => [expressId, { expressId, type: 'IFCWALL' }])) } });
   return model;
 };

@@ -93,8 +93,11 @@ function bringBack(target: Map<unknown, unknown>, entries: Entries, current: Map
 
 /** All that undo of the records brings back, as one state. `clear()` leaves it nowhere else. */
 function broughtBack(state: OverlaySnapshot, records: readonly CompoundRecord[]): OverlaySnapshot {
-  const result = Object.fromEntries(Object.entries(state).map(([field, value]) => [field,
-    value instanceof Map ? new Map() : value instanceof Set ? new Set() : value])) as unknown as OverlaySnapshot;
+  const result: OverlaySnapshot = { ...state };
+  for (const [field, value] of Object.entries(state)) {
+    if (value instanceof Map) Object.assign(result, { [field]: new Map() });
+    else if (value instanceof Set) Object.assign(result, { [field]: new Set() });
+  }
   result.mutationHistory = records.flatMap(({ inverse }) => inverse.history.map(row => row.mutation));
   for (const { inverse } of records) {
     for (const { field, entries } of inverse.maps) {

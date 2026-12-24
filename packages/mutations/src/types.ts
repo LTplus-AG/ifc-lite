@@ -43,9 +43,9 @@ export interface Mutation {
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
-   * write: the paths it moved between, so a replay repeats the rename and
-   * keeps the source record's provenance. */
-  renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
+   * write: the paths it moved between, so a replay repeats the rename and keeps the source record's
+   * provenance. `rows`: the property's overlay row on both sides, for undo and redo; not in an exported journal. */
+  renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string; rows?: Record<'before' | 'after', PropertyMutation | null> };
   /** Property set or quantity set name */
   psetName?: string;
   setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).

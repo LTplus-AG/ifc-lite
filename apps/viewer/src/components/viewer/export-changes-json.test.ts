@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
+import { MutablePropertyView, replayPropertyMutation, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
 import { configureMutationView } from '@/utils/configureMutationView';
@@ -47,6 +47,47 @@ test('#5902 JSON delta follows top Undo/Redo and excludes a discarded redo branc
   assert.equal(view.getMutations().at(-1)?.undone, true);
   assert.deepEqual(active().map(mutation => mutation.id), [next.id, direct.id], 'a direct write that was undone does not (#14640)');
   assert.ok(active().every(mutation => !('undone' in mutation)));
+});
+
+test('#14640 a direct rename of two elements that is undone on one stays in the JSON delta for the other', () => {
+  const view = new MutablePropertyView(null, 'A');
+  view.setOnDemandExtractor(id => [{ name: 'Pset_Test', globalId: `g${id}`, properties: [{ name: 'Status', type: PropertyValueType.Label, value: 'draft' }] }]);
+  useViewerStore.setState({ models: new Map([['A', fixtureModel('A')]]), activeModelId: 'A', mutationViews: new Map([['A', view]]),
+    undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), collabRoomId: null });
+  view.renameProperty([101, 102], { psetName: 'Pset_Test', propName: 'Status' }, { psetName: 'Pset_Test', propName: 'Phase' });
+  const active = () => activeChangesJsonMutations('A', view.getMutations(), useViewerStore);
+  assert.deepEqual(active().map(mutation => mutation.entityId), [101, 101, 102, 102]);
+  for (const mutation of view.getMutations().filter(row => row.entityId === 101).reverse()) replayPropertyMutation(view, mutation, 'undo', true);
+  assert.deepEqual(view.getForEntity(101)[0].properties.map(property => property.name), ['Status']);
+  assert.deepEqual(active().map(mutation => mutation.entityId), [102, 102]);
+});
+
+test('#14640 Undo and Redo of a rename of several elements never leave one half of it', () => {
+  for (const ids of [false, true]) { // Properties of a real file know their record.
+    const view = new MutablePropertyView(null, 'A'), elements = [101, 102, 103];
+    view.setOnDemandExtractor(id => [{ name: 'Pset_Test', globalId: `g${id}`, properties: [
+      { name: 'Status', type: PropertyValueType.Label, value: 'draft', ...(ids && { expressId: 1000 + id }) }] }]);
+    useViewerStore.setState({ models: new Map([['A', fixtureModel('A')]]), activeModelId: 'A', mutationViews: new Map([['A', view]]),
+      undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), editEnabled: true, collabRoomId: null });
+    const names = () => elements.map(id => view.getForEntity(id).flatMap(set => set.properties.map(property => property.name)).join());
+    const active = () => activeChangesJsonMutations('A', view.getMutations(), useViewerStore).length;
+    const marks = () => view.getMutations().filter(mutation => mutation.undone).length;
+    view.renameProperty(elements, { psetName: 'Pset_Test', propName: 'Status' }, { psetName: 'Pset_Test', propName: 'Phase' });
+    useViewerStore.getState().recordMutationBatch('A', view.getMutations());
+    for (let round = 0; round < 2; round++) {
+      assert.deepEqual([names(), active(), marks()], [['Phase', 'Phase', 'Phase'], 6, 0]);
+      useViewerStore.getState().undo('A');
+      assert.deepEqual([names(), active(), marks()], [['Status', 'Status', 'Status'], 0, 6]);
+      useViewerStore.getState().redo('A');
+    }
+    assert.deepEqual([names(), active(), marks()], [['Phase', 'Phase', 'Phase'], 6, 0]);
+    // The rows for Undo stay in the session: neither recorded nor direct renames bring them into the file.
+    view.renameProperty([101], { psetName: 'Pset_Test', propName: 'Phase' }, { psetName: 'Pset_Test', propName: 'Step' });
+    assert.ok(view.getMutations().every(mutation => mutation.renamedPath?.rows));
+    const written = activeChangesJsonMutations('A', view.getMutations(), useViewerStore);
+    assert.equal(written.length, 8);
+    assert.ok(written.every(mutation => mutation.renamedPath && !('rows' in mutation.renamedPath)));
+  }
 });
 
 /** The elements both changes-only exports hold: the JSON delta and the IFCX file. */

@@ -11,6 +11,7 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { recordsInEffect } from './settled-journal.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
@@ -89,7 +90,7 @@ export function applyMutationsBatch(
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
-  mutations = mutations.filter(row => !row.undone); // From getMutations(); an exported journal has none (#14640).
+  mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {

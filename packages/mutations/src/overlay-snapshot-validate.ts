@@ -83,6 +83,8 @@ function journal(value: unknown): void {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
+    const rows = row.renamedPath === undefined ? undefined : record(row.renamedPath).rows;
+    if (rows !== undefined) for (const side of [record(rows).before, record(rows).after]) if (side !== null) { edit(side); if (record(side).operation === 'SET') propertyValue(record(side).value); }
     // Undo and redo restore these sides (#13912).
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);

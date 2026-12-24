@@ -15,20 +15,24 @@ const PSET = 'Pset_A', QSET = 'Qto_A', WALL = 1, OTHER = 2;
 const { Label, Integer, Real } = PropertyValueType;
 const { Length, Area } = QuantityType;
 
-function open(): MutablePropertyView {
+/** Views whose file properties know their record. A renamed property then claims its source, also without the removal. */
+const numbered = new WeakSet<MutablePropertyView>();
+function open(ids = false): MutablePropertyView {
   const view = new MutablePropertyView(null, 'm');
+  if (ids) numbered.add(view);
   view.setExpressIdWatermark(10);
   view.setOnDemandExtractor(id => id > 2 ? [] : [{ name: PSET, globalId: `p${id}`, properties: [
     ...['Note', 'Keep'].map(name => ({ name, type: Label, value: 'good' })),
     { name: 'Gap', type: Real, value: 20, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' },
-    { name: 'Count', type: Integer, value: 5, dataType: 'IFCINTEGER' }] }]);
+    { name: 'Count', type: Integer, value: 5, dataType: 'IFCINTEGER' },
+  ].map((property, index) => ids ? { ...property, expressId: 100 * id + index } : property) }]);
   view.setQuantityExtractor(id => id > 2 ? [] : [{ name: QSET, globalId: `q${id}`, quantities: ['Long', 'Wide'].map(name => ({ name, type: Length, value: 1 })) }]);
   return view;
 }
 
 /** Undo and redo as a host writes them: the inverse edit, not recorded, and no word to the journal. */
 class Host {
-  readonly view = open();
+  constructor(readonly view = open()) {}
   private readonly undoStack: Mutation[][] = [];
   private readonly redoStack: Mutation[][] = [];
   private readonly removed = new Map<number, NewEntity>();
@@ -47,6 +51,15 @@ class Host {
     if (!edit) return;
     for (const row of [...edit].reverse()) this.apply(row, 'undo');
     this.redoStack.push(edit);
+  }
+  /** Take back only what the last edit did to its first element. */
+  undoFirstOwner(): void {
+    const edit = this.undoStack.at(-1), id = edit?.[0].entityId;
+    if (!edit || edit.every(row => row.entityId === id)) return this.undo();
+    const own = edit.filter(row => row.entityId === id);
+    for (const row of [...own].reverse()) this.apply(row, 'undo');
+    this.undoStack.splice(-1, 1, edit.filter(row => row.entityId !== id));
+    this.redoStack.push(own);
   }
   redo(): void {
     const edit = this.redoStack.pop();
@@ -92,10 +105,15 @@ class Host {
   }
 }
 
-function replay(view: MutablePropertyView): MutablePropertyView {
-  const fresh = open();
+/** The two ways a host replays a session: the exported journal, and the records of the view with their marks. */
+const WAYS = {
+  exported: (view: MutablePropertyView, fresh: MutablePropertyView) => fresh.importMutations(view.exportMutations()),
+  records: (view: MutablePropertyView, fresh: MutablePropertyView) => fresh.applyMutations(view.getMutations()),
+};
+function replay(view: MutablePropertyView, way: keyof typeof WAYS = 'exported'): MutablePropertyView {
+  const fresh = open(numbered.has(view));
   for (const entity of view.getNewEntities()) fresh.restoreNewEntity(structuredClone(entity));
-  fresh.importMutations(view.exportMutations());
+  WAYS[way](view, fresh);
   return fresh;
 }
 const journal = (view: MutablePropertyView): Mutation[] => JSON.parse(view.exportMutations()).mutations;
@@ -261,6 +279,109 @@ describe('exported journal after undo and redo (#14640)', () => {
     expect(names(again(view))).toEqual(['PanelWidth']);
   });
 
+  it.each([
+    ['a property', { psetName: PSET, propName: 'Note' }, { psetName: PSET, propName: 'Remark' }],
+    ['a property into another set', { psetName: PSET, propName: 'Note' }, { psetName: 'Pset_New', propName: 'Note' }],
+    ['a property set', { psetName: PSET }, { psetName: 'Pset_B' }],
+  ])('keeps the rename of %s on the other elements when it is undone on one', (_what, from, to) => {
+    const host = new Host();
+    host.edit(v => v.renameProperty([WALL, OTHER], from, to));
+    const renamed = shown(host.view);
+    host.undoFirstOwner();
+    expect(shown(host.view)).not.toEqual(renamed);
+    expect(journal(host.view).map(row => row.entityId)).toEqual([OTHER, OTHER]);
+    expect(shown(replay(host.view))).toEqual(shown(host.view));
+    expect(shown(replay(host.view, 'records'))).toEqual(shown(host.view));
+    host.redo();
+    expect(shown(replay(host.view))).toEqual(renamed);
+    expect(shown(replay(host.view, 'records'))).toEqual(renamed);
+  });
+
+  describe('a rename of which only one half was taken back', () => {
+    const compound = [
+      { name: 'Range', type: PropertyValueType.String, value: '1 .. 9', values: ['1', '9'], structure: 'bounded' as const },
+      { name: 'List', type: PropertyValueType.String, value: 'a, b', values: ['a', 'b'], structure: 'list' as const },
+      { name: 'State', type: PropertyValueType.String, value: 'NEW', values: ['NEW'], structure: 'enumerated' as const },
+      { name: 'Gap', type: Real, value: 20, unit: 'MILLIMETRE', unitSiScale: 0.001, dataType: 'IFCLENGTHMEASURE' },
+    ].map((property, index) => ({ ...property, expressId: 10 + index }));
+    const file = () => {
+      const view = new MutablePropertyView(null, 'm');
+      view.setOnDemandExtractor(id => id > 2 ? [] : [{ name: PSET, globalId: `p${id}`, properties: compound }]);
+      return view;
+    };
+    const again = (view: MutablePropertyView, way: keyof typeof WAYS) => { const fresh = file(); WAYS[way](view, fresh); return fresh; };
+    const sets = (view: MutablePropertyView) => [WALL, OTHER].map(id => view.getForEntity(id).map(set => set.properties));
+
+    it('leaves a property deleted that had the new name before', () => {
+      const view = file();
+      view.deleteProperty(WALL, PSET, 'List');
+      const before = structuredClone(sets(view));
+      view.renameProperty([WALL], { psetName: PSET, propName: 'Range' }, { psetName: PSET, propName: 'List' });
+      const pair = view.getMutations().slice(-2);
+      for (const order of [[1, 0], [0, 1]]) {
+        for (const index of order) replayPropertyMutation(view, pair[index], 'undo', true);
+        expect(sets(view)).toEqual(before);
+        for (const way of ['exported', 'records'] as const) expect(sets(again(view, way)), way).toEqual(before);
+        for (const row of pair) replayPropertyMutation(view, row, 'redo', true);
+      }
+    });
+
+    it('can be undone after the session was saved and restored, which checks its rows', () => {
+      const view = file(), before = structuredClone(sets(view)), sourceContentHash = 'a'.repeat(64);
+      view.renameProperty([WALL], { psetName: PSET, propName: 'Range' }, { psetName: PSET, propName: 'Moved' });
+      const saved = snapshotOverlay(view, { sourceContentHash }), restored = file();
+      restoreOverlay(restored, saved, { sourceContentHash });
+      expect(sets(restored)).toEqual(sets(view));
+      expect(restored.getMutations()).toEqual(view.getMutations());
+      for (const row of restored.getMutations().reverse()) replayPropertyMutation(restored, row, 'undo', true);
+      expect(sets(restored)).toEqual(before);
+      expect(restored.hasPendingChanges()).toBe(false);
+      const spoil = (change: (rows: Record<string, unknown>) => void) => JSON.stringify(JSON.parse(saved, (key, value) => {
+        if (key === 'rows' && value && typeof value === 'object' && 'after' in value) change(value);
+        return value;
+      }));
+      for (const change of [
+        (rows: Record<string, unknown>) => { rows.after = { operation: 'MOVE' }; },
+        (rows: Record<string, unknown>) => { rows.after = { operation: 'SET', value: { no: 'value' } }; },
+        (rows: Record<string, unknown>) => { rows.after = { operation: 'SET', value: 1, unit: 5 }; },
+        (rows: Record<string, unknown>) => { delete rows.before; },
+      ]) expect(() => restoreOverlay(file(), spoil(change), { sourceContentHash })).toThrow();
+    });
+
+    const ORDERS = { 'removal first': [1, 0], 'write first': [0, 1] } as const;
+    const CASES = compound.flatMap(({ name }) => [PSET, 'Pset_New'].flatMap(target => [false, true].flatMap(edited =>
+      (['removal first', 'write first'] as const).map(order => [name, target, edited ? 'edited before' : 'as in the file', order, edited] as const))));
+    it.each(CASES)('is replayed whole, and undone without a trace: %s to %s, %s, %s', (name, target, _state, order, edited) => {
+      const view = file(), from = { psetName: PSET, propName: name }, to = { psetName: target, propName: 'Moved' };
+      if (edited) view.setProperty(WALL, PSET, name, 7, Real, 'METRE');
+      const rows = () => structuredClone([from, to].map(path => view.getPropertyMutation(WALL, path.psetName, path.propName)));
+      const before = structuredClone(sets(view)), rowsBefore = rows();
+      view.renameProperty([WALL, OTHER], from, to);
+      const records = structuredClone(view.getMutations()), renamed = structuredClone(sets(view)), rowsAfter = rows();
+      const pair = records.filter(row => row.entityId === WALL).slice(-2);
+      const replayed = (state: unknown, when: string) => {
+        for (const way of ['exported', 'records'] as const) expect(sets(again(view, way)), `${way}, ${when}`).toEqual(state);
+      };
+      for (let round = 0; round < 2; round++) {
+        const [first, second] = ORDERS[order];
+        replayPropertyMutation(view, pair[first], 'undo', true);
+        // Within its set the renamed property still has the file's record, and the session shows no second one.
+        if (order === 'removal first' && target === PSET && !edited) expect(sets(view)).toEqual(renamed);
+        replayed(renamed, 'one half undone');
+        replayPropertyMutation(view, pair[second], 'undo', true);
+        expect(rows(), 'rows of the session').toEqual(rowsBefore);
+        expect(sets(view)).toEqual([before[0], renamed[1]]);
+        replayed([before[0], renamed[1]], 'undone');
+        for (const row of pair) replayPropertyMutation(view, row, 'redo', true);
+        expect(rows(), 'rows of the session').toEqual(rowsAfter);
+        expect(sets(view)).toEqual(renamed);
+        replayed(renamed, 'redone');
+      }
+      expect(journal(view).some(row => 'undone' in row || (row.renamedPath && 'rows' in row.renamedPath))).toBe(false);
+      expect(view.getMutations(), 'the history keeps what it recorded').toEqual(records);
+    });
+  });
+
   it('follows the example of the issue', () => {
     const { view } = new Host();
     view.setProperty(WALL, PSET, 'Note', 'new');
@@ -325,6 +446,12 @@ describe('random edits, undos and redos (#14640)', () => {
       v => v.deleteQuantity(id, qset, quantity),
       v => { if (!['Long', 'Wide', 'A'].some(name => v.getQuantityMutation(id, qset, name))) v.createQuantitySet(id, qset, [{ name: quantity, value: size, quantityType: type }]); },
       v => v.deleteQuantitySet(id, qset),
+      v => { // A rename that cannot be done throws and changes nothing.
+        const whole = random() < 0.3, set = pick([PSET, 'Pset_New', 'Pset_B']), member = pick(['Note', 'Gap', 'A', 'Remark']);
+        try {
+          v.renameProperty(pick([[id], [WALL, OTHER], [OTHER, WALL]]), whole ? { psetName: pset } : { psetName: pset, propName: name }, whole ? { psetName: set } : { psetName: set, propName: member });
+        } catch (error) { if (!(error instanceof Error)) throw error; }
+      },
       v => v.setAttribute(id, attribute, String(value), v.getAttributeMutationsForEntity(id).find(row => row.name === attribute)?.value),
       v => v.setPositionalAttribute(id, size, String(value)),
       v => v.setEntityType(id, pick(['IfcSlab', 'IfcColumn'])),
@@ -334,14 +461,16 @@ describe('random edits, undos and redos (#14640)', () => {
   }
 
   it.each(Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, run) => run + Number(process.env.JOURNAL_SEED ?? 0)))('replays the session, seed %i', seed => {
-    const random = generator(seed), host = new Host(), steps: string[] = [];
+    const random = generator(seed), host = new Host(open(seed % 2 === 1)), steps: string[] = [];
     for (let step = 0; step < 40; step++) {
       const kind = random();
       if (kind < 0.5) host.edit(randomEdit(random, host.view));
+      else if (kind < 0.6) host.undoFirstOwner();
       else if (kind < 0.8) host.undo();
       else host.redo();
-      steps.push(kind < 0.5 ? host.view.getMutations().at(-1)?.type ?? 'nothing' : kind < 0.8 ? 'undo' : 'redo');
+      steps.push(kind < 0.5 ? host.view.getMutations().at(-1)?.type ?? 'nothing' : kind < 0.6 ? 'undo on one element' : kind < 0.8 ? 'undo' : 'redo');
       expect(shown(replay(host.view)), steps.join(', ')).toEqual(shown(host.view));
+      expect(shown(replay(host.view, 'records')), steps.join(', ')).toEqual(shown(host.view));
     }
   });
 });

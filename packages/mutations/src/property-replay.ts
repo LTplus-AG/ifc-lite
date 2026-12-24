@@ -2,14 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PropertyValueType } from '@ifc-lite/data';
-import type { Mutation, PropertyValue } from './types.js';
+import { PropertyValueType } from '@ifc-lite/data';
+import { removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { propertyKey, type Mutation, type PropertyValue } from './types.js';
 
 type PropertyReplayTarget = {
   setProperty(entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType?: PropertyValueType, unit?: string | null, skipHistory?: boolean, dataType?: string): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
   removePropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
+  restoreRenamedRow?(mutation: Mutation, side: 'before' | 'after'): unknown;
 };
 
 /** Undo or redo a single property edit with the type and unit its record names (#14668). */
@@ -21,6 +23,11 @@ export function replayPropertyMutation(
 ): void {
   const { type, entityId, psetName, propName } = mutation, undo = direction === 'undo';
   if (!psetName || !propName) return;
+  // A deletion or a value alone would lose the source of a renamed property, so its rows go back as they were (#14640).
+  if (skipHistory && mutation.renamedPath?.rows && target.restoreRenamedRow) {
+    target.restoreRenamedRow(mutation, undo ? 'before' : 'after');
+    return;
+  }
   if (type === (undo ? 'CREATE_PROPERTY' : 'DELETE_PROPERTY')) {
     target.deleteProperty(entityId, psetName, propName, skipHistory);
     return;
@@ -39,4 +46,18 @@ export function replayPropertyMutation(
     target.setProperty(entityId, psetName, propName, value, mutation.valueType,
       undo && mutation.oldUnit !== undefined ? mutation.oldUnit : mutation.unit, skipHistory, mutation.dataType);
   }
+}
+
+/** Put the overlay row of one record of a rename back as it was before or after. Without one, nothing of the session is left there. */
+export function restorePropertyRow(ctx: PropertyOverlayContext, { entityId, psetName, propName, renamedPath }: Mutation, side: 'before' | 'after'): void {
+  const row = renamedPath?.rows?.[side];
+  if (row === undefined || !psetName || !propName) return;
+  const key = propertyKey(entityId, psetName, propName);
+  if (row?.operation === 'SET') {
+    ctx.deletePropertyMutation(entityId, key);
+    // Also writes the member of a set that was added in the session.
+    writePropertyOverlay(ctx, entityId, psetName, propName, row.value ?? null, row.valueType ?? PropertyValueType.String, row.unit, true, row.dataType, row.renamedFrom);
+  } else removePropertyOverlay(ctx, entityId, psetName, propName, true);
+  if (row) ctx.setPropertyMutation(entityId, key, structuredClone(row), [psetName, propName]);
+  else ctx.deletePropertyMutation(entityId, key);
 }

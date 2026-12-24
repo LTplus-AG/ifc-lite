@@ -8,7 +8,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType as Type } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, replayPropertyMutation, type Mutation } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -63,13 +63,22 @@ async function session() {
     undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), dirtyModels: new Set(), editEnabled: true, collabRoomId: null,
   });
   const state = useViewerStore.getState;
+  const file = () => {
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    return typeof content === 'string' ? content : new TextDecoder().decode(content);
+  };
+  /** What a reader finds in the saved file, without record numbers and the order in a rewritten set. */
+  const reopened = async () => {
+    const again = await new IfcParser().parseColumnar(new TextEncoder().encode(file()).buffer as ArrayBuffer);
+    return extractPropertiesOnDemand(again, WALL).map(set => [set.name, ...set.properties
+      .map(p => JSON.stringify([p.name, p.value, p.type, p.unit, p.unitSiScale, p.dataType, p.structure, p.values])).sort()]).sort();
+  };
   /** The saved property records without their numbers, in a fixed order: a rewritten set lists them anew. */
   const saved = () => {
-    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
-    return (typeof content === 'string' ? content : new TextDecoder().decode(content)).split('\n')
+    return file().split('\n')
       .flatMap(line => /^#\d+=\s*(IFCPROPERTY(?:SINGLE|BOUNDED|LIST|ENUMERATED)VALUE.*)$/.exec(line)?.[1] ?? []).sort();
   };
-  return { view, state, saved, edit: (change: Edit) => change(state(), view) };
+  return { view, state, saved, reopened, edit: (change: Edit) => change(state(), view) };
 }
 
 /** What is there before, the edit, and the record it saves (null for a deletion). */
@@ -114,6 +123,29 @@ describe('Undo and Redo of a property edit in the saved file (#14668)', () => {
         assert.deepEqual(saved(), changed, 'after Redo');
       }
     });
+  }
+
+  for (const target of ['Pset_A', 'Pset_New']) for (const edited of [false, true]) for (const order of ['removal first', 'write first']) {
+    for (const name of ['Count', 'Gap', 'Load', 'Range', 'List', 'State']) {
+      it(`${name} renamed into ${target}, ${edited ? 'edited before' : 'as in the file'}, undone ${order}, saved and read again (#14640)`, async () => {
+        const { view, saved, reopened } = await session();
+        if (edited) view.setProperty(WALL, 'Pset_A', name, 7, Type.Real, 'METRE');
+        const old = saved(), sets = await reopened();
+        assert.ok(sets.flat().some(property => property.startsWith(`["${name}"`)), 'the file has it');
+        view.renameProperty([WALL], { psetName: 'Pset_A', propName: name }, { psetName: target, propName: 'Moved' });
+        const pair = view.getMutations().slice(-2), changed = saved(), renamed = await reopened();
+        assert.notDeepEqual(renamed, sets);
+        for (let round = 0; round < 2; round++) {
+          for (const row of order === 'removal first' ? [...pair].reverse() : pair) replayPropertyMutation(view, row, 'undo', true);
+          assert.deepEqual(saved(), old, 'after Undo');
+          assert.deepEqual(await reopened(), sets, 'read again after Undo');
+          if (!edited) assert.equal(view.hasPendingChanges(), false);
+          for (const row of pair) replayPropertyMutation(view, row, 'redo', true);
+          assert.deepEqual(saved(), changed, 'after Redo');
+          assert.deepEqual(await reopened(), renamed, 'read again after Redo');
+        }
+      });
+    }
   }
 
   it('undoes a history of an earlier version, which names no type or unit', async () => {

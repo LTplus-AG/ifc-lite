@@ -8846,6 +8846,7 @@
     "quantityKey: function",
     "recordCompoundMutation: function",
     "recordSessionMutation: function",
+    "recordsInEffect: function",
     "removedMemberIds: function",
     "renameHiddenIds: function",
     "replayPropertyMutation: function",

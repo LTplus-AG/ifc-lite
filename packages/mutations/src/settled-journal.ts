@@ -31,8 +31,8 @@ type State = { row: 'none' | 'absent' } | { row: 'set'; value: unknown; detail?:
 interface Slot { key: string; row(): State; shown?(): State }
 /** `before` is undefined where the record does not know it. */
 interface Edit { row: Mutation; writes: Write[] }
-/** `file`: before it the file's own member showed, without a row. */
-interface Write { slot: Slot; before: State | undefined; after: State; file?: true }
+/** `file`: before it the file's own member showed, without a row. `rows`: the exact rows, where the record has them. */
+interface Write { slot: Slot; before: State | undefined; after: State; file?: true; rows?: Record<'before' | 'after', State> }
 
 type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs;
 
@@ -137,6 +137,7 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
   // A deletion names the type and unit of what it deleted as its own.
   const deleted = type === 'DELETE_PROPERTY' && record.valueType !== undefined;
+  const rows = record.renamedPath?.rows;
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
     before: type.startsWith('CREATE') ? ABSENT
@@ -147,6 +148,7 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
       : kind === 'quantity' ? set(newValue, record.quantityType, record.unit)
         : set(newValue ?? null, record.valueType, record.unit, record.dataType),
     file: record.oldFromFile,
+    ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),
   }];
 }
 
@@ -200,6 +202,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [ki
   /** Whether the overlay is at that side of an edit, as exactly as the record knows it. */
   const at = (side: 'before' | 'after', { writes }: Edit, byValue = false) => writes.every(write => {
     const state = write[side];
+    if (write.rows && sameState(write.rows[side], write.slot.row(), true)) return true;
     return !state || (side === 'before' && write.file && write.slot.row().row === 'none') || holds(write.slot, state, !byValue && knowsDetail(state));
   });
   // Only from the state before it can an edit be redone, and the oldest one first.
@@ -242,11 +245,24 @@ export function markRestored(history: Mutation[], entityId: number): void {
   }
 }
 
-/** The records an exported journal lists: without undone edits and without the
+/** The records that a replay applies: all but the undone ones. A rename is a removal and a write per element, and
+ * undone on that element only when both are: with one of them taken back, the renamed property still has its source. */
+export function recordsInEffect(rows: Mutation[]): Mutation[] {
+  const pairOf = ({ renamedPath, entityId }: Mutation) => renamedPath && `${entityId}:${renamedPath.operation}`;
+  const live = new Set(rows.map(row => row.undone ? undefined : pairOf(row)));
+  live.delete(undefined);
+  return rows.filter(row => !row.undone || live.has(pairOf(row))).map(row => {
+    if (!row.undone && !row.renamedPath?.rows) return row;
+    const { undone: _, ...edit } = row;
+    if (!edit.renamedPath) return edit;
+    const { rows: _rows, ...renamedPath } = edit.renamedPath; // A replay writes its own.
+    return { ...edit, renamedPath };
+  });
+}
+
+/** The records an exported journal lists: those in effect, without the
  * deletion of an element that is not deleted or never was in the file. */
 export function journalToExport(rows: Mutation[], { tombstones, forgottenCreatedEntities }: EntityOverlayStateRefs): Mutation[] {
-  // Both records of a rename are one edit.
-  const undoneRenames = new Set(rows.flatMap(row => row.undone && row.renamedPath ? [row.renamedPath.operation] : []));
-  return rows.filter(row => !row.undone && !(row.renamedPath && undoneRenames.has(row.renamedPath.operation))
-    && (row.type !== 'DELETE_ENTITY' || (tombstones.has(row.entityId) && !forgottenCreatedEntities.has(row.entityId))));
+  return recordsInEffect(rows).filter(row => row.type !== 'DELETE_ENTITY'
+    || (tombstones.has(row.entityId) && !forgottenCreatedEntities.has(row.entityId)));
 }

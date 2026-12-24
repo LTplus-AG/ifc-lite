@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { downloadFile, modelExportFilename } from '@/lib/export/download.js';
-import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
+import { recordsInEffect, type MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { changeOperations } from '@/lib/changes/change-operations.js';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
@@ -45,9 +45,14 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // Retain its raw record; only stack-tracked records have a known replay state.
   const reverted = revertedMutationIds(store, modelId), isVoid = voidDeletions(modelId, state);
   // The view marks what it saw undone (#14640). For tracked records the stacks decide.
-  const records = raw.filter(mutation => !isVoid(mutation) && (visible.has(mutation.id)
-    || (!mutation.undone && !tracked.has(mutation.id) && !reverted.has(mutation.id))))
-    .map(({ undone: _, ...mutation }): Mutation => mutation);
+  const inEffect = new Map(recordsInEffect(raw).map(mutation => [mutation.id, mutation]));
+  const records = raw.flatMap((mutation): Mutation[] => {
+    if (isVoid(mutation)) return [];
+    const { undone: _, ...record } = mutation;
+    if (visible.has(mutation.id)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
+    const direct = inEffect.get(mutation.id);
+    return direct && !tracked.has(mutation.id) && !reverted.has(mutation.id) ? [direct] : [];
+  });
   // Redo deletes the element once more in the view, which records it once more. The last record is the deletion in
   // effect: the element can have been restored and edited after an earlier one.
   const lastDeletion = new Map(records.filter(({ type }) => type === 'DELETE_ENTITY').map(({ entityId, id }) => [entityId, id]));

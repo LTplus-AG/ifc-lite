@@ -763,6 +763,7 @@ describe('entry checksums (#14998)', () => {
     const result = await unwrapIfcZipWithResources(damageStored(zip, 'brick'));
     expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
     expect([...result.resources.keys()]).toEqual(['good.png']);
+    expect(new TextDecoder().decode(result.resources.get('good.png'))).toBe('roof texture');
     expect(result.resourcesIncomplete).toBe(true);
   });
 

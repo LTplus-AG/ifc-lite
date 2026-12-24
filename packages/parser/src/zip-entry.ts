@@ -32,7 +32,8 @@ function zipEntryData(entry: JSZip.JSZipObject) {
   if (typeof data !== 'object' || data === null) return undefined;
   // JSZip drops the metadata of a zero-length entry and keeps its (empty)
   // content as a promise. Sizing it as 0 is safe: any streamed byte would
-  // overrun the empty output and be refused.
+  // overrun the empty output and be refused. Its CRC is dropped too, so 0, the
+  // CRC of no bytes, stands in: an empty entry has no content to be altered.
   if ('then' in data && typeof data.then === 'function') {
     return { compressedSize: 0, uncompressedSize: 0, crc32: 0, magic: STORE_MAGIC };
   }

@@ -93,6 +93,7 @@ export const pack33It = {
   "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",
   "modelLoad.shapesUnreadable": "Alcune forme di “{model}” non sono state lette, quindi non c’è un risultato completo. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file e riprova.",
   "modelLoad.noDaylight": "L’illuminazione non ha luce diurna. {reason}",
+  "modelLoad.storedGeometryUnavailable": "Impossibile leggere la geometria salvata del modello. Prova ad aprire di nuovo il file.",
   "modelLoad.storeysKeptMoving": "I piani hanno continuato a spostarsi durante il controllo, quindi non c’è un risultato. Ripetilo quando sono fermi.",
   "modelLoad.modelsChanged": "I modelli sono cambiati durante il controllo, quindi non c’è un risultato. Ripetilo.",
   "newIfc.title": "Revisiona nuovo file IFC",

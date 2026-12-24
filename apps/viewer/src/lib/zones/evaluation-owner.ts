@@ -5,7 +5,7 @@ import type { ViewerState } from '@/store';
 import { shallow } from 'zustand/shallow';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { gatherZoneElementBounds } from '@/hooks/useZoneAssignmentSync';
+import { gatherZoneElementBounds } from './element-bounds';
 import type { ElementAABB } from './types';
 /** #7322: ownership of the actual native Scene evaluation, never inferred from a timestamp. */
 const owners = new WeakMap<ViewerState['zoneAssignments'], { id: string; signature: string; scene: unknown; bounds: string }>();
@@ -37,8 +37,8 @@ export function zoneEvaluationIsCurrent(state: ViewerState, initializingModel?: 
       if ((key === 'view' || key === 'revision') && row.id === initializingModel && !row.view && !state.mutationViews.get(row.id)?.getEffectiveChanges().length) return false;
       return row[key as keyof typeof row] !== next.models[index][key as keyof typeof row];
     }))) return false;
-  const elements = gatherZoneElementBounds(state, scene);
-  if (elements.length > 10000) return false;
+  const elements = gatherZoneElementBounds(state, scene, 10000);
+  if (!elements) return false;
   return JSON.stringify(elements) === owner.bounds;
 }
 

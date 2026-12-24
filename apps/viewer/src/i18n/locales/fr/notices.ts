@@ -170,6 +170,7 @@ export const noticesFr = {
   'notices.load.storedShapeKept': 'La géométrie paramétrique a conservé sa forme enregistrée : {reason}',
   'notices.load.storedShapesKept': 'La géométrie paramétrique a conservé sa forme enregistrée : {reason} (autres : {more}, voir la console)',
   'notices.load.partialIndex': 'Index IFC partiel. Identifiants trop grands : {oversized}, emplacements aux enregistrements absents ou incomplets : {incomplete}.',
+  'notices.load.unreadStoreys': 'Étages dont la hauteur n’a pas pu être lue : {count}. Les identifiants de ce fichier indiquent trop mal l’emplacement d’un enregistrement.',
   'notices.load.rasterOrphans': '{files} : aucune image du même nom n’a été sélectionnée avec.',
   // DXF
   'notices.dxf.unreadable': 'Impossible de lire « {file} ».',

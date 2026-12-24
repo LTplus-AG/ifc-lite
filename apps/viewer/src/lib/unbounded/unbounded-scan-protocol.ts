@@ -46,10 +46,13 @@ export interface ScanCompletePayload {
   boundsMinYup: Point;
   boundsMaxYup: Point;
   spatialTree: UnboundedSpatialTreeData;
+  /** Set when the heights of storeys are looked up. */
+  unreadStoreys?: number;
 }
 
 // The hot tables live in OPFS. Bound the remaining resident metadata too,
 // including adversarial input with a decreasing ID on every record.
+// An index with MAX_BLOCKS joins neighbouring blocks and goes on.
 export const MAX_BLOCKS = 2 ** 21;
 export const MAX_MAPS = 2 ** 18;
 export const MAX_TILES = 2 ** 19;

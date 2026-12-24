@@ -170,6 +170,7 @@ export const noticesIt = {
   'notices.load.storedShapeKept': 'La geometria parametrica ha mantenuto la forma salvata: {reason}',
   'notices.load.storedShapesKept': 'La geometria parametrica ha mantenuto la forma salvata: {reason} (altri: {more}, vedi console)',
   'notices.load.partialIndex': 'Indice IFC parziale. ID troppo grandi: {oversized}, punti con record mancanti o incompleti: {incomplete}.',
+  'notices.load.unreadStoreys': 'Piani di cui non è stato possibile leggere l’altezza: {count}. Gli ID di questo file dicono troppo poco sulla posizione di un record.',
   'notices.load.rasterOrphans': '{files}: non è stata selezionata alcuna immagine con lo stesso nome.',
   // DXF
   'notices.dxf.unreadable': 'Impossibile leggere "{file}".',

@@ -172,6 +172,7 @@ export const noticesRu = {
   'notices.load.storedShapeKept': 'Параметрическая геометрия сохранила прежнюю форму: {reason}',
   'notices.load.storedShapesKept': 'Параметрическая геометрия сохранила прежнюю форму: {reason} (ещё {more}, см. консоль)',
   'notices.load.partialIndex': 'Неполный индекс IFC. Слишком больших идентификаторов: {oversized}, мест с отсутствующими или неполными записями: {incomplete}.',
+  'notices.load.unreadStoreys': 'Этажи, высоту которых не удалось прочитать: {count}. Идентификаторы в этом файле слишком мало говорят о месте записи.',
   'notices.load.rasterOrphans': '{files}: изображение с таким же именем не выбрано.',
   // DXF
   'notices.dxf.unreadable': 'Не удалось прочитать «{file}».',

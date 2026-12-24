@@ -21,7 +21,16 @@
 import type { UnboundedTileMeta } from './tile-codec.js';
 
 const MAX_ACTIVE_CELLS = 40_000;
-const PRODUCT_HALF_EXTENT_M = 1.5;
+export const PRODUCT_HALF_EXTENT_M = 1.5;
+
+/** Size of a cell and most products of a tile. Larger files have larger ones, so that the number of tiles stays limited. */
+export function tileGrid(fileSizeBytes: number): { cellMetres: number; maxProducts: number } {
+  const safeBytes = Number.isFinite(fileSizeBytes) && fileSizeBytes >= 0 ? fileSizeBytes : 0;
+  return {
+    cellMetres: safeBytes > 40e9 ? 128 : (safeBytes > 16e9 ? 64 : (safeBytes > 4e9 ? 32 : 16)),
+    maxProducts: safeBytes > 25e9 ? 2048 : 1024,
+  };
+}
 
 export class SpatialTileBinner {
   private readonly all: UnboundedTileMeta[] = [];
@@ -38,11 +47,9 @@ export class SpatialTileBinner {
   private totalProductsCount = 0;
 
   constructor(fileSizeBytes: number) {
-    const safeBytes = Number.isFinite(fileSizeBytes) && fileSizeBytes >= 0 ? fileSizeBytes : 0;
-    this.tileCellMetres = safeBytes > 40e9
-      ? 128
-      : (safeBytes > 16e9 ? 64 : (safeBytes > 4e9 ? 32 : 16));
-    this.maxProductsPerTile = safeBytes > 25e9 ? 2048 : 1024;
+    const { cellMetres, maxProducts } = tileGrid(fileSizeBytes);
+    this.tileCellMetres = cellMetres;
+    this.maxProductsPerTile = maxProducts;
   }
 
   get totalProducts(): number { return this.totalProductsCount; }

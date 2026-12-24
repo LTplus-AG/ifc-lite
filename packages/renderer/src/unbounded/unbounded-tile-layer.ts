@@ -34,7 +34,7 @@ import {
   isTileUploadComplete, type UniformRingState,
 } from './unbounded-tile-pass.js';
 import type {
-  ResidentUnboundedTile, UnboundedHlodBoxRecord, UnboundedPrototypePayload, UnboundedTilePayload, UnboundedTileStats,
+  ResidentUnboundedTile, UnboundedBounds, UnboundedHlodBoxRecord, UnboundedPrototypePayload, UnboundedTilePayload, UnboundedTileStats,
 } from './unbounded-tile-types.js';
 import {
   assertHlodIdsDisjointAcrossModels, assertTileIdsDisjointAcrossModels, captureEffectivePickVisibility,
@@ -102,10 +102,10 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   hasPrototypeHash(hashLo: number, hashHi: number): boolean { return this.protos.hasHash(hashLo, hashHi); }
   getBuiltProtoHashes(): Uint32Array { return this.protos.getBuiltProtoHashes(); }
   canAcceptUpload(byteLength: number): boolean { return this.tilePool.canAcceptUpload(byteLength); }
-  setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void {
+  setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number], modelBounds?: UnboundedBounds): void {
     if (this.destroyed) return;
     assertHlodIdsDisjointAcrossModels(boxes, this.defaultModelIndex, this.tiles, this.stagedTiles);
-    this.hlodBoxes.setBoxes(boxes, originYup, this.defaultModelIndex);
+    this.hlodBoxes.setBoxes(boxes, originYup, this.defaultModelIndex, modelBounds);
     this.lastColorHlodDrawn = 0;
     this.tileEpoch++;
   }

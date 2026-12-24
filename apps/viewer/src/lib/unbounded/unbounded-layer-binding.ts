@@ -164,7 +164,9 @@ export function bindTileLayerIndex(args: {
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
-  layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
+  // Not every tile has a box, and Home shows the whole model. Without any known position its place is not known either.
+  layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup),
+    tiles.some(tile => !tile.unplaced) ? { min: boundsMinYup, max: boundsMaxYup } : undefined);
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal,
     onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),

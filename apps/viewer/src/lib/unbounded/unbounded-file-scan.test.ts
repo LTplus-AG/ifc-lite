@@ -224,12 +224,14 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     const first = await scan.next();
     assert.equal(first.done, false);
     const batch = first.value.batch;
-    assert.deepEqual(batch.tileProductIds, Uint32Array.of(20));
-    assert.deepEqual(batch.tileKeys, Uint32Array.of(1));
+    assert.equal(batch.tileKeys, undefined, 'tiles are only known at the end');
     assert.deepEqual(batch.guidIds, Uint32Array.of(20));
     assert.deepEqual(batch.propKeys, Uint32Array.of(20));
     assert.deepEqual(batch.propVals, Uint32Array.of(30));
     structuredClone(batch, { transfer: scanTransfers(batch) });
+    const tiles = await scan.next();
+    assert.equal(tiles.done, false);
+    assert.deepEqual(tiles.value.batch, { tileKeys: Uint32Array.of(1), tileProductIds: Uint32Array.of(20) });
     const done = await scan.next();
     assert.equal(done.done, true);
     const result = done.value;
@@ -342,17 +344,40 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     const first = await scan.next();
     assert.equal(first.done, false);
     assert.equal(first.value.bytesScanned, 8 * 1024 * 1024);
-    const second = await scan.next();
-    assert.equal(second.done, false);
-    assert.deepEqual(second.value.batch.tileProductIds, new Uint32Array(), 'its placement can still come');
+    assert.equal((await scan.next()).done, false);
     const rest = await scan.next();
     assert.equal(rest.done, false);
-    assert.deepEqual(rest.value.batch.tileProductIds, Uint32Array.of(22));
+    assert.deepEqual(rest.value.batch.tileProductIds, Uint32Array.of(20, 22), 'the one whose placement could still come is last');
     const done = await scan.next();
     assert.equal(done.done, true);
     assert.equal(done.value.truncatedRecordCount, 1);
     assert.equal(done.value.oversizedIdCount, 1);
     assert.equal(done.value.totalProducts, 2);
+  });
+
+  it('frames and tiles objects by their points when all have one placement (#14545)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    // A city in millimetres: the list, the face set, the shape and the product of one object after the other.
+    const object = (id: number, x: number, y: number) => `#${id}=IFCCARTESIANPOINTLIST3D(((${x}.,${y}.,0.),(${x + 9000}.,${y}.,0.),(${x}.,${y + 9000}.,3000.)));\n` +
+      `#${id + 1}=IFCTRIANGULATEDFACESET(#${id},$,.T.,((1,2,3)),$);\n#${id + 2}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#${id + 1}));\n` +
+      `#${id + 3}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 2}));\n#${id + 4}=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#${id + 3},$,$);\n`;
+    const unit = '#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n';
+    const side = 30, objects = Array.from({ length: side ** 2 }, (_, i) => object(10 + 10 * i, 400_000 * (i % side) - 6_000_000, 400_000 * Math.floor(i / side)));
+    const file = new File([header, unit, ...objects, end], 'city.ifc');
+    const frame = await scoutFile(file), city = [[-6000, 0, -11_609], [5609, 3, 0]];
+    assert.deepEqual([frame.window0BoundsMin, frame.window0BoundsMax].map(corner => corner.map(v => Math.round(v) || 0)), city, 'the first view shows the city');
+    assert.equal(frame.needsShift, false);
+    const tileOf = new Map<number, number>(), scan = scanFile(file, frame);
+    let step = await scan.next();
+    for (; !step.done; step = await scan.next()) {
+      const { tileKeys, tileProductIds } = step.value.batch;
+      tileProductIds?.forEach((id, i) => { assert.ok(!tileOf.has(id)); tileOf.set(id, tileKeys![i]!); });
+    }
+    const { tiles, boundsMinYup, boundsMaxYup, totalProducts } = step.value;
+    assert.deepEqual([boundsMinYup, boundsMaxYup].map(corner => corner.map(v => Math.round(v) || 0)), city, 'and so does the view after the scan');
+    assert.deepEqual([tileOf.size, totalProducts], [side ** 2, side ** 2]);
+    // One tile is enough. It was 900 of them on the grid, and all at the origin before.
+    assert.deepEqual(tiles.map(tile => tile.productCount), [side ** 2]);
   });
 
   it('rejects incomplete full scans and short reads instead of yielding a final manifest', async () => {

@@ -45,22 +45,22 @@ describe('placements the scanner cannot follow', { skip }, () => {
     return import('./unbounded-file-scan.js');
   }
 
-  /** `batches` holds the products of each batch, `at` the middle of the tile of a product, IFC axes, `lost` those without a position. */
+  /** `batches` holds the products that were put on the grid together, `at` the middle of the tile of a product, IFC axes, `lost` those without a position. */
   async function scan(file: Pick<File, 'size' | 'slice'>) {
     const { scanFile } = await load();
     const { SpatialTileBinner } = await import('./unbounded-tile-binning.js');
     const original = SpatialTileBinner.prototype.assignBatch;
-    const lost = new Set<number>(), spy = mock.method(SpatialTileBinner.prototype, 'assignBatch', function (this: InstanceType<typeof SpatialTileBinner>, args: Parameters<typeof SpatialTileBinner.prototype.assignBatch>[0]) {
+    const batches: number[][] = [], lost = new Set<number>(), spy = mock.method(SpatialTileBinner.prototype, 'assignBatch', function (this: InstanceType<typeof SpatialTileBinner>, args: Parameters<typeof SpatialTileBinner.prototype.assignBatch>[0]) {
       args.prodIds.forEach((id, i) => { if (args.prodUnresolvedParent[i]) lost.add(id); });
+      batches.push([...args.prodIds]);
       return original.call(this, args);
     });
-    const batches: number[][] = [], tileOf = new Map<number, number>();
+    const tileOf = new Map<number, number>();
     const steps = scanFile(file, frame);
     let step = await steps.next();
     for (; !step.done; step = await steps.next()) {
       const { tileKeys, tileProductIds } = step.value.batch;
-      assert.ok(tileKeys && tileProductIds);
-      batches.push([...tileProductIds]);
+      if (!tileKeys || !tileProductIds) continue;
       tileProductIds.forEach((id, i) => {
         assert.ok(!tileOf.has(id), `product ${id} is assigned twice`);
         tileOf.set(id, tileKeys[i]!);

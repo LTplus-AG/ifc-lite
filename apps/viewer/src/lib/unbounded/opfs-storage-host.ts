@@ -19,8 +19,10 @@ export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
  * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
  * for each such product, at the origin.
  * 5: products without a known position share tiles that are marked as such.
+ * 6: products are assigned to tiles by their points where the placements of the file do not say where they are, and
+ * tiles of a widely spread model are joined (#14545).
  */
-export const UNBOUNDED_MANIFEST_VERSION = 5;
+export const UNBOUNDED_MANIFEST_VERSION = 6;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

@@ -945,6 +945,21 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     prodBudgetLayer.destroy();
   });
 
+  it('has the box of the whole model, also where no HLOD box and no tile stands (#14545)', () => {
+    const layer = new UnboundedTileLayer(createFakeGpuDevice().device, { tilePoolBytes: 16 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const model = { min: [-6000, 0, -9000], max: [9000, 540, 6000] } as const;
+    const box = { tileId: 7, min: [9000, 0, 0], max: [9010, 10, 10], rgba8: 0, sampleProductId: 7 } as const;
+    layer.setHlodBoxes([], [0, 0, 0]);
+    assert.equal(layer.getBounds(), null);
+    layer.setHlodBoxes([], [0, 0, 0], model);
+    assert.deepEqual(layer.getBounds(), model);
+    layer.setHlodBoxes([box], [0, 0, 0], model);
+    assert.deepEqual(layer.getBounds(), { min: model.min, max: [9010, 540, 6000] });
+    layer.setHlodBoxes([box], [0, 0, 0]);
+    assert.deepEqual(layer.getBounds(), { min: box.min, max: box.max }, 'the box of an earlier index is gone');
+    layer.destroy();
+  });
+
   it('patches visibility without re-meshing, preserves direct setVisibilityState, and clears omitted filters through encodeExternalTileLayer', async () => {
     const { Camera } = await import('./camera.js');
     const { encodeExternalTileLayer } = await import('./external-tile-layer.js');

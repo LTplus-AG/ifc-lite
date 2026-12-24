@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it, mock } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Renderer } from '@ifc-lite/renderer';
+import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { Camera } from '../../../../../../packages/renderer/src/camera.js';
 import { toast } from '@/components/ui/toast.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
@@ -95,6 +96,34 @@ it('Home follows a streamed model that has grown since the last time (#14545)', 
   view.box.current = CITY;
   view.callbacks.home?.();
   assert.deepEqual(view.settledTarget(), [5000, 150, 5000]);
+});
+
+/** A GPU for a layer that draws nothing. */
+function standInGpu(): GPUDevice {
+  const g = globalThis as Record<string, unknown>, made = () => ({});
+  g.GPUBufferUsage ??= { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
+  g.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
+  return {
+    limits: { maxBufferSize: 2 ** 28 }, createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+    createBindGroupLayout: made, createPipelineLayout: made, createShaderModule: made, createRenderPipeline: made, createBindGroup: made,
+    queue: { writeBuffer() {}, onSubmittedWorkDone: async () => {} },
+  } as unknown as GPUDevice;
+}
+
+it('Home frames the whole streamed model while no tile is loaded and none has a stand-in box (#14545)', () => {
+  const lost = { tileId: 1, min: CITY.min, max: CITY.max, productCount: 9, rgba8: 0, sampleProductId: 1, suppressHlod: true };
+  for (const [tiles, target] of [[[lost], [5000, 150, 5000]], [[{ ...lost, unplaced: true }], [0, 0, 0]]] as const) {
+    const layer = new UnboundedTileLayer(standInGpu());
+    const view = setup(null);
+    bindTileLayerIndex({
+      layer, renderer: { requestRender() {} }, isActiveLayer: () => true, store: {}, tiles,
+      boundsMinYup: CITY.min, boundsMaxYup: CITY.max, meshers: {}, opfs: {}, signal: new AbortController().signal, onWarning: assert.fail, onStorageLost: assert.fail,
+    } as unknown as Parameters<typeof bindTileLayerIndex>[0]);
+    view.box.current = layer.getBounds();
+    view.callbacks.home?.();
+    assert.deepEqual(view.settledTarget().map(v => v || 0), target, 'a model whose place nobody knows says nothing');
+    layer.destroy();
+  }
 });
 
 it('without a streamed model Home keeps the box of the loaded geometry', () => {

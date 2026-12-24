@@ -22,7 +22,9 @@ import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm'
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { findBlocks, GrowingBlockIndex, MAX_BLOCK_BYTES, Part, reads, type BlockRecords, type FindBlocks } from './late-placement-blocks.js';
 
-export type ProductColumns = Pick<UnboundedScanChunk, 'prodIds' | 'prodRgba8' | 'prodWorldXyz' | 'prodUnresolvedParent'>;
+export type ProductColumns = Pick<UnboundedScanChunk, 'prodIds' | 'prodRgba8' | 'prodWorldXyz' | 'prodUnresolvedParent'>
+  /** Not known of a product whose placement is only found here. */
+  & Partial<Pick<UnboundedScanChunk, 'prodPoints'>>;
 type Read = (start: number, end: number) => Promise<Uint8Array>;
 type Find = (id: number) => Uint8Array | undefined;
 interface Limits { read: number; records: number; shared: number }
@@ -97,11 +99,14 @@ function follow(open: Iterable<number>, records: Followed, find: Find, keep = (_
 
 function pick(columns: ProductColumns, rows: readonly number[]): ProductColumns {
   const one = (from: Uint32Array) => Uint32Array.from(rows, row => from[row]!);
-  const prodWorldXyz = new Float32Array(3 * rows.length);
-  rows.forEach((row, i) => prodWorldXyz.set(columns.prodWorldXyz.subarray(3 * row, 3 * row + 3), 3 * i));
+  const several = (from: Float32Array, n: number) => {
+    const all = new Float32Array(n * rows.length);
+    rows.forEach((row, i) => all.set(from.subarray(n * row, n * row + n), n * i));
+    return all;
+  };
   return {
     prodIds: one(columns.prodIds), prodRgba8: one(columns.prodRgba8), prodUnresolvedParent: one(columns.prodUnresolvedParent),
-    prodWorldXyz,
+    prodWorldXyz: several(columns.prodWorldXyz, 3), prodPoints: columns.prodPoints && several(columns.prodPoints, 9),
   };
 }
 
@@ -196,7 +201,7 @@ export class LatePlacements {
     place(out, rows, records);
     const left = rows.filter(row => out.prodUnresolvedParent[row]);
     if (!left.length || this.waitingCount + left.length > MAX_WAITING) return out;
-    this.waiting.push(pick(out, left));
+    this.waiting.push(pick({ ...out, prodPoints: undefined }, left));
     this.waitingCount += left.length;
     return pick(out, Array.from(out.prodIds.keys()).filter(row => !out.prodUnresolvedParent[row]));
   }

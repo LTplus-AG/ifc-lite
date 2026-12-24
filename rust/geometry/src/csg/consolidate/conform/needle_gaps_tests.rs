@@ -1,0 +1,349 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14623: a dropped needle whose neighbours keep all three edges left a gap.
+
+use super::*;
+use crate::csg::consolidate::{
+    conform::{count_open_boundary_edges_at, dropped_needles, emit_plans},
+    plan::append_baseline_plan,
+    plane_merge::PlaneTri,
+    plans::ConsolidationUse,
+    tri_is_needle,
+};
+use crate::csg::ClippingProcessor;
+use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+use crate::mesh_check::{is_watertight, signed_volume, strictly_paired_at};
+use nalgebra::Point2;
+
+/// The flange corner of beam #796414 in `S_Office`, in millimetres: `A`-`B` is the
+/// short piece of the cut's rim, `C` the far corner, `D` closes the solid.
+const A: [f64; 3] = [125.0, -125.0, 4577.585];
+const B: [f64; 3] = [125.0, -124.573, 4577.722];
+const C: [f64; 3] = [125.0, -99.7, 125.001];
+const D: [f64; 3] = [-125.0, -110.0, 2000.0];
+/// Between `A` and `B`, 0.21 mm from one and 0.24 mm from the other.
+const E: [f64; 3] = [125.0, -124.8, 4577.649];
+
+fn needle(v: [[f64; 3]; 3]) -> Needle {
+    (v.map(Point3::from), Vector3::x())
+}
+
+fn mesh(tris: &[[[f64; 3]; 3]]) -> Mesh {
+    let mut mesh = Mesh::new();
+    for t in tris {
+        supported_cells::append(&mut mesh, &t.map(Point3::from), &Vector3::x());
+    }
+    mesh
+}
+
+fn open_edges(mesh: &Mesh) -> usize {
+    count_open_boundary_edges_at(mesh, 1.0e4)
+}
+
+#[test]
+fn a_needle_whose_three_edges_are_open_closes_the_gap() {
+    let gap = needle([A, C, B]);
+    assert!(tri_is_needle(&gap.0));
+    let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
+    assert_eq!(open_edges(&output), 3);
+
+    close_needle_gaps(&mut output, &[gap]);
+
+    assert_eq!((output.triangle_count(), open_edges(&output)), (4, 0));
+}
+
+/// Two buckets lift the same corner from different bases.
+#[test]
+fn a_neighbour_a_few_steps_off_still_counts() {
+    let near = |p: [f64; 3]| [p[0], p[1], f64::from((p[2] as f32).next_up())];
+    let mut output = mesh(&[[A, B, D], [near(B), near(C), D], [near(C), near(A), D]]);
+
+    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+
+    assert_eq!(output.triangle_count(), 4);
+}
+
+/// The original case: the neighbour has only one of the two rim vertices.
+#[test]
+fn a_needle_no_neighbour_waits_for_stays_out() {
+    let mut output = mesh(&[[A, C, D], [C, A, D]]);
+    let before = output.indices.clone();
+
+    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+
+    assert_eq!(output.indices, before);
+}
+
+/// The #1007 flap sat alone on its plane, so it is no candidate at all: the plane
+/// never becomes a region, and only regions report what they drop. Two needles on
+/// one plane do report.
+#[test]
+fn issue_1007_a_needle_alone_on_its_plane_is_never_a_candidate() {
+    let dropped = |tris: &[[[f64; 3]; 3]]| {
+        let tris: Vec<PlaneTri> = tris
+            .iter()
+            .map(|t| {
+                let v = t.map(Point3::from);
+                PlaneTri { v, normal: (v[1] - v[0]).cross(&(v[2] - v[0])).normalize(), tag: None }
+            })
+            .collect();
+        let mut plans = Vec::new();
+        append_baseline_plan(&tris, false, &mut 0, 1.0, &mut plans, ConsolidationUse::ClosedOutput);
+        let (output, complete) = emit_plans(&mut plans, false);
+        assert!(complete);
+        (output.triangle_count(), dropped_needles(&plans).len())
+    };
+
+    let [p, q, far] = FLAP;
+    assert_eq!(dropped(&[[p, far, q]]), (0, 0), "dropped, and not reported");
+
+    // A strip 0.449 x 4500 mm.
+    let [a, b, c, d] = [[0.0, 0.0], [0.449, 0.0], [0.449, 4500.0], [0.0, 4500.0]].map(|[y, z]| [0.0, y, z]);
+    assert_eq!(dropped(&[[a, b, c], [a, c, d]]), (0, 2), "a region reports its needles");
+}
+
+/// The #1007 flap: two rim vertices 5.7 um apart in x, and the far corner.
+const FLAP: [[f64; 3]; 3] = [
+    [4.672253608703613, -1.0, 12.385885238647461],
+    [4.672259330749512, -1.0, 12.385882377624512],
+    [1.047027587890625, -5.0, 14.07635498046875],
+];
+
+/// How many triangles the #1007 needle adds between the given faces, after a move
+/// by `by`. The faces are over `p`, `q`, `far` and two corners `inner`, `outer`.
+fn added_by_the_1007_needle(by: [f64; 3], faces: fn([[f64; 3]; 5]) -> [[[f64; 3]; 3]; 3]) -> usize {
+    let moved = |c: [f64; 3]| [c[0] + by[0], c[1] + by[1], c[2] + by[2]];
+    let [p, q, far] = FLAP.map(moved);
+    let (inner, outer) = (moved([3.0, 2.0, 12.0]), moved([2.0, -6.0, 12.5]));
+    let flap = needle([p, far, q]);
+    assert!(tri_is_needle(&flap.0));
+    let mut output = mesh(&faces([p, q, far, inner, outer]));
+    close_needle_gaps(&mut output, &[flap]);
+    output.triangle_count() - 3
+}
+
+/// Where the model has it, and moved so that no coordinate of the needle is over
+/// 2.1 m. There `reach` is 1 um and the two rim vertices are two corners; at 14 m it
+/// is 6.7 um and they are one.
+const AS_MODELLED: [f64; 3] = [0.0; 3];
+const NEAR_THE_ORIGIN: [f64; 3] = [-3.0, 3.0, -12.0];
+
+/// Two faces that meet along a long edge of the #1007 needle need no third one
+/// there, however far the model is from the origin.
+#[test]
+fn issue_1007_a_needle_on_an_edge_two_faces_share_stays_out() {
+    for by in [AS_MODELLED, NEAR_THE_ORIGIN] {
+        let added = added_by_the_1007_needle(by, |[p, _, far, inner, outer]| {
+            [[far, p, inner], [p, far, outer], [inner, p, outer]]
+        });
+        assert_eq!(added, 0, "moved by {by:?}");
+    }
+}
+
+/// With a face on each of its edges the same needle is no flap: its neighbours lie
+/// along both long sides, and without it the mesh has a gap 6 um wide. Known limit:
+/// at 14 m its two rim vertices count as one, so that gap stays.
+#[test]
+fn issue_1007_the_same_needle_closes_a_gap_where_its_corners_are_apart() {
+    for (by, expected) in [(AS_MODELLED, 0), (NEAR_THE_ORIGIN, 1)] {
+        let added = added_by_the_1007_needle(by, |[p, q, far, inner, outer]| {
+            [[far, p, inner], [q, far, outer], [p, q, inner]]
+        });
+        assert_eq!(added, expected, "moved by {by:?}");
+    }
+}
+
+/// The rim is open, but one long edge already has both its triangles.
+#[test]
+fn a_needle_never_becomes_the_third_triangle_on_an_edge() {
+    let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D], [A, C, D]]);
+
+    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+
+    assert_eq!(output.triangle_count(), 4);
+}
+
+/// Side by side, two needles close one gap, and neither closes it alone.
+#[test]
+fn neighbouring_needles_close_a_gap_together() {
+    let pair = [needle([A, C, E]), needle([E, C, B])];
+    let sides = [[A, E, D], [E, B, D], [B, C, D], [C, A, D]];
+    let mut output = mesh(&sides);
+    close_needle_gaps(&mut output, &pair);
+    assert_eq!((output.triangle_count(), open_edges(&output)), (6, 0));
+
+    let mut output = mesh(&sides);
+    close_needle_gaps(&mut output, &pair[..1]);
+    assert_eq!(output.triangle_count(), 4);
+}
+
+/// Two consolidations of one input can report the same needle, and a needle that
+/// does not fit can share an edge with the one that does.
+#[test]
+fn other_dropped_needles_do_not_keep_the_right_one_out() {
+    let (fits, does_not) = (needle([A, C, B]), needle([A, C, E]));
+    for dropped in [
+        vec![fits, fits],
+        vec![needle([C, B, A]), fits],
+        vec![does_not, fits],
+        vec![fits, does_not],
+    ] {
+        let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
+        close_needle_gaps(&mut output, &dropped);
+        assert_eq!((output.triangle_count(), open_edges(&output)), (4, 0));
+    }
+}
+
+/// Two faces of a sheet without thickness close each other: every edge is used
+/// once each way, and none of them by the mesh, which has the corners but no edge
+/// between two of them. They were never part of its surface, so they stay out.
+#[test]
+fn needles_that_only_close_each_other_stay_out() {
+    let mut output = mesh(&[[A, D, E], [B, E, D], [C, D, E]]);
+
+    close_needle_gaps(&mut output, &[needle([A, C, B]), needle([A, B, C])]);
+
+    assert_eq!(output.triangle_count(), 3);
+}
+
+/// One plane tag per triangle, or none (`Mesh::plane_tags`).
+#[test]
+fn a_filled_gap_clears_the_plane_tags() {
+    let mut output = tris_to_mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
+    assert!(output.plane_tags.is_some());
+
+    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+
+    assert_eq!(output.triangle_count(), 4);
+    assert!(output.plane_tags.is_none());
+}
+
+// ---- whole consolidations ----
+
+/// Exact in f32 in both units, so no rounding moves an end off its grid cell.
+const LENGTH: f64 = 4.5;
+/// Cells per metre of the one-micrometre grid the closure is checked on.
+const MICROMETRES: f64 = 1.0e6;
+
+/// A 4.5 m flat bar, 100 x 50 mm, whose upper side goes up by `rise` metres
+/// `steps` times on its way across. Every riser, and every tread between two of
+/// them, is a face `rise` wide and as long as the bar: two needles each. `unit` is
+/// how many mesh units make a metre.
+fn stepped_bar(rise: f64, steps: usize, unit: f64) -> Mesh {
+    let mut section = vec![[0.0, 0.0], [0.1, 0.0], [0.1, 0.05]];
+    for step in 0..steps {
+        let (x, y) = (0.05 - step as f64 * rise, 0.05 + step as f64 * rise);
+        section.extend([[x, y], [x, y + rise]]);
+    }
+    section.push([0.0, 0.05 + steps as f64 * rise]);
+    let at = |i: usize, z: f64| [section[i][0] * unit, section[i][1] * unit, z * unit];
+    let outline: Vec<Point2<f64>> = section.iter().map(|p| Point2::new(p[0], p[1])).collect();
+    let (points, caps) = crate::cdt::triangulate_constrained(&outline, &[]).expect("a simple outline");
+    assert_eq!(points, outline, "the caps use the outline's own corners");
+    let mut tris = Vec::new();
+    for t in caps.chunks_exact(3) {
+        tris.push([at(t[0], LENGTH), at(t[1], LENGTH), at(t[2], LENGTH)]);
+        tris.push([at(t[0], 0.0), at(t[2], 0.0), at(t[1], 0.0)]);
+    }
+    for i in 0..section.len() {
+        let j = (i + 1) % section.len();
+        tris.push([at(i, 0.0), at(j, 0.0), at(j, LENGTH)]);
+        tris.push([at(i, 0.0), at(j, LENGTH), at(i, LENGTH)]);
+    }
+    let mut bar = tris_to_mesh(&tris);
+    bar.plane_tags = None; // as the output of a cut
+    assert!(strictly_paired_at(&bar, MICROMETRES / unit), "the bar itself is closed");
+    bar
+}
+
+fn consolidated(bar: Mesh, unit: f64) -> Mesh {
+    ClippingProcessor::with_unit_scale(1.0 / unit).consolidate(bar)
+}
+
+/// The steel beam's 0.449 mm and down to the kernel's 15.3 um grid, in a metre file
+/// and in a millimetre file. A 0.6 mm riser is above the needle limit in both and
+/// shows what the others are held to. Below the grid only the millimetre file keeps
+/// the face: in metres the conformed result, closed at 0.1 mm, is taken before any
+/// needle is looked at, as on main.
+#[test]
+fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
+    let rises = [600.0e-6, 449.0e-6, 100.0e-6, 16.0e-6, 15.0e-6, 9.0e-6];
+    for (unit, rises) in [(1.0, &rises[..4]), (1000.0, &rises[..])] {
+        for &rise in rises {
+            let output = consolidated(stepped_bar(rise, 1, unit), unit);
+            assert!(
+                strictly_paired_at(&output, MICROMETRES / unit),
+                "a {} um riser, 1 m = {unit} units: {} triangles",
+                rise * 1.0e6,
+                output.triangle_count()
+            );
+        }
+    }
+}
+
+/// Three narrow faces side by side: each needs the next one's needles.
+#[test]
+fn narrow_faces_in_a_row_survive_together() {
+    for unit in [1.0, 1000.0] {
+        let output = consolidated(stepped_bar(449.0e-6, 2, unit), unit);
+        assert!(strictly_paired_at(&output, MICROMETRES / unit), "1 m = {unit} units");
+    }
+}
+
+/// Known limit: the source cleanup in metres drops triangles lower than
+/// `SNAP_GRID`, 15.3 um, whoever needs them. A riser just above it stays.
+#[test]
+fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
+    for unit in [1.0, 1000.0] {
+        for (rise, stays) in [(16.0e-6, true), (15.0e-6, false)] {
+            let mut output = consolidated(stepped_bar(rise, 1, unit), unit);
+            crate::router::processing::scale_positions(&mut output, 1.0 / unit);
+            output.clean_degenerate_watertight();
+            assert_eq!(strictly_paired_at(&output, MICROMETRES), stays, "{rise} m, 1 m = {unit} units");
+        }
+    }
+}
+
+/// The bar's far end cut off square, then an opening through its lower half. The
+/// riser runs past both, and the opening stays open. (After a sloped cut the raw
+/// kernel mesh is the cleaner one and is kept, so no needle is dropped there.)
+#[test]
+fn a_narrow_face_survives_a_square_cut_and_an_opening() {
+    for unit in [1.0, 1000.0] {
+        let clipper = ClippingProcessor::with_unit_scale(1.0 / unit);
+        let scaled = |mut tris: Vec<[[f64; 3]; 3]>| {
+            for p in tris.iter_mut().flatten() {
+                *p = p.map(|c| c * unit);
+            }
+            tris_to_mesh(&tris)
+        };
+        let cut = |host: &Mesh, cutter: &Mesh| {
+            let mut out = clipper.subtract_mesh(host, cutter).into_mesh().expect("the cutter meets the bar");
+            let raw = out.clone();
+            crate::router::processing::scale_positions(&mut out, 1.0 / unit);
+            assert!(is_watertight(&out), "1 m = {unit} units");
+            assert!(riser_area(&out) > 0.95 * 460.0e-6 * 4.4, "{} m2", riser_area(&out));
+            (raw, signed_volume(&out))
+        };
+        let end = scaled(box_mesh([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0]));
+        let opening = scaled(box_mesh([0.06, -0.1, 1.0], [0.09, 0.2, 2.0]));
+
+        let (shortened, before) = cut(&stepped_bar(460.0e-6, 1, unit), &end);
+        let (_, after) = cut(&shortened, &opening);
+
+        assert!((before - after - 0.03 * 0.05).abs() < 5.0e-6, "the opening is {} m3", before - after);
+    }
+}
+
+/// Area of the faces on the plane x = 50 mm of a mesh in metres.
+fn riser_area(mesh: &Mesh) -> f64 {
+    let corner = |i: u32| Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k])));
+    mesh.indices
+        .chunks_exact(3)
+        .map(|t| [corner(t[0]), corner(t[1]), corner(t[2])])
+        .filter(|t| t.iter().all(|p| (p.x - 0.05).abs() < 1.0e-4))
+        .map(|t| 0.5 * (t[1] - t[0]).cross(&(t[2] - t[0])).norm())
+        .sum()
+}

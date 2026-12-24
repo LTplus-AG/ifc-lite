@@ -149,7 +149,7 @@ impl EdgeLedger {
     }
 
     #[inline]
-    fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
         let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
         if forward {
@@ -313,6 +313,12 @@ impl EdgeLedger {
     pub fn net(&self, a: Key3, b: Key3) -> i64 {
         let (lo, hi, sign) = if a < b { (a, b, 1) } else { (b, a, -1) };
         self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| sign * (i64::from(f) - i64::from(r)))
+    }
+
+    /// How often the edge is used `(a -> b, b -> a)`.
+    pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
+        let (f, r) = self.uses.get(&(a.min(b), a.max(b))).copied().unwrap_or_default();
+        if a < b { (f, r) } else { (r, f) }
     }
 
     /// Edges with a net directed tally, oriented so the tally is positive.

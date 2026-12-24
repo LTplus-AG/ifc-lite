@@ -41,8 +41,8 @@ use ring_ops::{ring_is_noise, weld_near_coincident_2d};
 /// needle cannot open a gap: the hole/seam is already framed by the neighbouring
 /// non-degenerate triangles, exactly as Manifold (which welds the near-duplicate)
 /// produces. That holds for a short edge on a region's ring only: a needle whose
-/// short edge is shared inside a triangulated region spans a real neck, and
-/// `conform::emit`'s region path keeps it (#8156).
+/// short edge is shared inside a region spans a real neck and is kept (#8156), and
+/// one whose neighbours keep all three edges is put back (`conform::needle_gaps`).
 ///
 /// The cost of scale-relativity, documented behaviour rather than a defect
 /// (#4698): a REAL face thinner than `floor_pow2(max_edge) / 8192` is dropped
@@ -167,8 +167,8 @@ impl ClippingProcessor {
     /// Keep ordinary consolidation unchanged; source provenance is available
     /// only to the existing bounded remote-plane recovery (#7633).
     pub(crate) fn consolidate_prism_cut(mesh: Mesh, host: &Mesh) -> ConsolidationOutcome {
-        Self::consolidate_with_outcome(mesh, 1.0, true, true,
-            ConsolidationUse::ClosedOutput, true, Some(host), &mut Default::default())
+        Self::consolidate_closing_gaps(mesh, 1.0, true, true,
+            ConsolidationUse::ClosedOutput, true, Some(host))
     }
 
     /// IFC boolean operands receive source hygiene after scaling to metres;
@@ -179,14 +179,14 @@ impl ClippingProcessor {
     }
 
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {
-        Self::consolidate_with_outcome(mesh, length_unit_scale, preserve_supported, preserve_folds,
-            ConsolidationUse::ClosedOutput, true, prism_host, &mut Default::default()).mesh
+        Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
+            ConsolidationUse::ClosedOutput, true, prism_host).mesh
     }
 
     fn consolidate_with_use(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool) -> Mesh {
-        Self::consolidate_with_outcome(mesh, length_unit_scale, preserve_supported, preserve_folds,
-            usage, preserve_connected, None, &mut Default::default()).mesh
+        Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
+            usage, preserve_connected, None).mesh
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -213,6 +213,7 @@ impl ClippingProcessor {
             return ConsolidationOutcome::established(mesh);
         };
         if output.is_empty() { return ConsolidationOutcome::established(mesh); }
+        subs.dropped.append(&mut planned.dropped);
         let output = candidates::prefer_raw_if_cleaner(&mesh, output, buckets, &supported);
         // Fold retention may leave the fold's own boundary open, never the rest
         // of the host: where it does, the fold-free result is the better one.

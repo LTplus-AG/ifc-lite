@@ -13,7 +13,7 @@ use super::BooleanClippingProcessor;
 use crate::diagnostics::{BoolFailureReason, BoolOp};
 use crate::router::builtin_processor;
 use crate::{Error, Mesh, Point3, Result, TessellationQuality, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Boolean/CSG operand nodes one `process` call (one representation item)
 /// may ENTER, every path counted.
@@ -102,6 +102,7 @@ impl BooleanClippingProcessor {
         let plane = HalfSpacePlan::lower(half_space, decoder)
             .map(HalfSpacePlan::components)
             .ok();
+        self.doubt_unread_side(half_space);
         if plane.is_none() {
             self.record_failure(
                 BoolOp::Difference,
@@ -109,6 +110,14 @@ impl BooleanClippingProcessor {
             );
         }
         plane
+    }
+
+    /// A half-space without a readable AgreementFlag is cut on the default side,
+    /// which the file does not say.
+    pub(crate) fn doubt_unread_side(&self, half_space: &DecodedEntity) {
+        if half_space.get_bool(slot::IfcHalfSpaceSolid::AGREEMENT_FLAG.index()).is_none() {
+            self.doubt();
+        }
     }
 
     /// Mesh one non-recursive operand with a FRESH built-in processor, never a

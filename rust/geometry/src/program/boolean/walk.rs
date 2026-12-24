@@ -96,11 +96,11 @@ impl BooleanMachine {
     /// The batched chain's base is meshed: admit its cutters, or return an
     /// empty base. Reads no source.
     pub(super) fn after_batch(&mut self, walk: Walk, cutters: Vec<DecodedEntity>, mark: usize) -> Result<()> {
-        let (base, loss_recorded) = self.take_value()?;
+        let (base, explained) = self.take_value()?;
         if base.is_empty() {
             // Nothing to cut. Returned, not deferred (a deferral re-meshes the
             // base at every spine level), with the flag the one-record rule needs.
-            self.frames.push(Frame::Steps(walk.steps((base, loss_recorded), true)));
+            self.frames.push(Frame::Steps(walk.steps((base, explained), true)));
             return Ok(());
         }
         let prisms = Vec::with_capacity(cutters.len());
@@ -118,6 +118,7 @@ impl BooleanMachine {
         let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
             return self.defer(batch, recorder);
         };
+        recorder.doubt_unread_side(cutter);
         let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
             return self.defer(batch, recorder);
         };

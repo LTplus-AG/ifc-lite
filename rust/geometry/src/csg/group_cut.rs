@@ -108,7 +108,26 @@ pub enum GroupReject {
 /// arrangement.
 const MAX_CUTTERS_PER_ARRANGEMENT: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// How many of the next cuts a test wants seen as not conforming.
+    pub(crate) static CUTS_NONCONFORMING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ClippingProcessor {
+    /// Note whether a pairwise cut's arrangement conformed within its budget.
+    pub(super) fn note_conformity(&self, conforming: bool) {
+        #[cfg(test)]
+        let conforming = conforming && CUTS_NONCONFORMING.replace(CUTS_NONCONFORMING.get().saturating_sub(1)) == 0;
+        self.unproven.set(self.unproven.get() || !conforming);
+    }
+
+    /// Whether any pairwise cut so far did not conform: its result may miss a
+    /// part, so nothing that follows from it is certain (#14799).
+    pub(crate) fn is_unproven(&self) -> bool {
+        self.unproven.get()
+    }
+
     /// Subtract a GROUP of pairwise-disjoint opening cutters from the host in
     /// ONE conforming arrangement per chunk (disjoint-cutter batching).
     ///

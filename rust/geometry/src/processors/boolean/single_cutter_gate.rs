@@ -91,7 +91,7 @@ impl BooleanClippingProcessor {
         // empty/kernel-error/degenerate triggers BEFORE draining them, so
         // only the #3923 gate check takes the `solo_step` carve-out.
         let gate_rejected = checked.is_none() && clipper.has_accept_gate_rejection_since(mark);
-        self.absorb_failures(clipper.take_failures());
+        self.absorb(&clipper);
         if let Some(clipped) = checked {
             return SingleCutterSubtract::Clipped(clipped);
         }

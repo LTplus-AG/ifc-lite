@@ -39,11 +39,18 @@ pub(super) fn full_turn_angle(y: f64, x: f64) -> f64 {
 /// The first angle a face covers and how far it goes on from there.
 pub(super) fn angular_extent(loops: &[BoundaryLoop], polar: impl Fn(&Point3<f64>) -> Polar) -> (f64, f64) {
     let polars: Vec<Vec<Polar>> = loops.iter().map(|l| l.iter().map(|p| polar(&p.point)).collect()).collect();
+    extent(loops, &polars)
+}
+
+/// [`angular_extent`] once every point has its place round the axis. Not
+/// generic and not inlined: one copy serves every surface.
+#[inline(never)]
+fn extent(loops: &[BoundaryLoop], polars: &[Vec<Polar>]) -> (f64, f64) {
     let mut angles: Vec<f64> = polars.iter().flatten().filter_map(|p| p.angle).collect();
     angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
     let on_axis = polars.iter().flatten().fold(0.0, |far: f64, p| far.max(p.radius)) * ON_AXIS_REL;
     let mut runs = Vec::new();
-    for (points, polars) in loops.iter().zip(&polars) {
+    for (points, polars) in loops.iter().zip(polars) {
         unbroken_runs(points, polars, on_axis, &mut runs);
     }
     // Each run gets its real ends before one is chosen, and nothing is as good

@@ -178,3 +178,18 @@ it('gives no id the model may not have, from any editor or draft, and says so (#
   expect(view.getNewEntityCount()).toBe(2);
   expect(view.peekNextExpressId()).toBe(8);
 });
+
+it('tells nobody of a trial that is refused inside an edit, and once of the edit itself (#14699)', () => {
+  const view = new MutablePropertyView(null, 'm');
+  let told = 0;
+  view.configureExpressIdAllocator(() => 1, undefined, { mayGive: (id) => id <= 1, onDraftRefused: () => { told++; } });
+  view.runAtomic((edit) => {
+    edit.createEntity('IfcWall', []);
+    expect(() => edit.prepareAtomic((trial) => trial.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+    expect(() => edit.runAtomic((trial) => trial.runAtomic((inner) => inner.createEntity('IfcWall', [])), 'trial')).toThrow(ExpressIdsExhaustedError);
+  });
+  expect(told).toBe(0);
+  expect(view.getNewEntityCount()).toBe(1);
+  expect(() => view.runAtomic((edit) => edit.runAtomic((inner) => inner.createEntity('IfcWall', [])))).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(1);
+});

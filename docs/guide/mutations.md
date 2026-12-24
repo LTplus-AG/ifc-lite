@@ -539,6 +539,9 @@ A new entity gets the next number above every id in the store. When the store re
 
 ```typescript
 import { MutablePropertyView, reserveExpressIds, StoreEditor } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+
+declare const nextStore: IfcDataStore, highestIdEverUsed: number;
 
 reserveExpressIds(nextStore, highestIdEverUsed);
 const editor = new StoreEditor(nextStore, new MutablePropertyView(propertyTable, modelId));
@@ -548,10 +551,15 @@ editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
 Where several models share one range of numbers, tell the view which ids its model owns. Creating an entity past the last of them throws `ExpressIdsExhaustedError` and changes nothing:
 
 ```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+declare const lastIdOfThisModel: number;
+
+const view = new MutablePropertyView(propertyTable, modelId);
 view.configureExpressIdAllocator(() => 1, undefined, {
   mayGive: id => id <= lastIdOfThisModel,
   message: () => 'No ids left in this model', // the text of the error
-  onDraftRefused: () => log('refused'),       // an edit in runAtomic needed one more
+  onDraftRefused: () => console.log('refused'), // an edit in runAtomic needed one more
 });
 ```
 

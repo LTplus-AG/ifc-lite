@@ -118,7 +118,7 @@ export function collectTypeQuantitySources(
   const view = ctx.mutationView;
   if (view) {
     // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
-    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
     const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
     for (const name of unchanged) raw.delete(name);
     qsets = qsets.filter(set => !unchanged.has(set.name));

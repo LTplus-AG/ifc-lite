@@ -50,11 +50,12 @@ export function buildOwnerSeedDeps(wiring: OwnerSeedWiring): OwnerSeedDeps {
     // Record the placement each entity's blob is baked at, so every client
     // (incl. late joiners) can render `blob + (current usd::xformop −
     // baseline)`. The blob is baked at whatever placement the doc holds now:
-    // the seeded `usd::xformop` for IFCX models, identity for legacy STEP
-    // (geometry baked world-absolute).
-    stampBaseline: (path) => {
+    // the seeded `usd::xformop` for IFCX models. A STEP mesh has the element in
+    // its place already (`inPlace`), so it starts at zero, even when a move by
+    // someone else came in while the room was filled.
+    stampBaseline: (path, inPlace) => {
       if (path) {
-        const current = collab.getEntityPlacement(session.doc, path);
+        const current = inPlace ? null : collab.getEntityPlacement(session.doc, path);
         collab.setPlacementBaseline(session.doc, path, current ?? { location: [0, 0, 0] });
       }
       return path;

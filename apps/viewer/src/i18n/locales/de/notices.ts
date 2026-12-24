@@ -33,6 +33,7 @@ export const noticesDe = {
   'notices.edit.undoNotWhole': 'Diese Änderung konnte nicht rückgängig gemacht werden, und ein Teil davon ließ sich im geteilten Raum nicht zurücksetzen. Den Raum neu laden, um zu sehen, was die anderen sehen.',
   'notices.edit.redoNotWhole': 'Diese Änderung konnte nicht wiederhergestellt werden, und ein Teil davon ließ sich im geteilten Raum nicht zurücksetzen. Den Raum neu laden, um zu sehen, was die anderen sehen.',
   'notices.collab.editsNotShared': 'Einige eigene Änderungen sind nur auf diesem Gerät und wurden nicht an den Raum gesendet.',
+  'notices.collab.placementNotInFile': '„{name}“ wurde von jemand anderem verschoben oder gedreht. Das ist hier zu sehen, konnte aber nicht in die eigene Datei geschrieben werden: Dort bleibt das Bauteil am alten Platz.',
   'notices.collab.editsDropped': { one: '{count} nicht geteilte Änderung ließ sich nach einer Änderung im Raum nicht behalten: {edits}', other: '{count} nicht geteilte Änderungen ließen sich nach einer Änderung im Raum nicht behalten: {edits}' },
   'notices.collab.changesNotShown': 'Die neuesten Änderungen in diesem Raum konnten nicht angezeigt werden: {reason}. Mit der nächsten Änderung wird es erneut versucht.',
   'notices.collab.modelNotShown': 'Das Modell dieses Raums konnte nicht angezeigt werden: {reason}. Mit der nächsten Änderung im Raum wird es erneut versucht.',

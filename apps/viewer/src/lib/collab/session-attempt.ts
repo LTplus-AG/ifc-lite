@@ -110,6 +110,14 @@ export class CollabAttempt {
   readonly placementAppliedLoc = new Map<number, [number, number, number]>();
   /** Companion to `placementAppliedLoc`: renderer-frame yaw (radians). */
   readonly placementAppliedYaw = new Map<number, number>();
+  /**
+   * What the edits of the model hold of the room's moves (same keys and axes),
+   * where the model has a file of its own. Not always what is drawn: the file
+   * can refuse a move, and an element without a mesh cannot be turned on screen.
+   */
+  readonly placementInFile = new Map<number, { move: [number, number, number]; yaw: number }>();
+  /** The names of the elements (same keys) whose placement by others is not in that file. */
+  readonly placementLeftOut = new Map<number, string>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;

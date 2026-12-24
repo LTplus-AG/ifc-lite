@@ -15,6 +15,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { hasOwnFile } from '@/lib/collab/placement-into-file';
+import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
 import type { CollabRole, CollabSessionRuntime } from './collabSlice.types.js';
@@ -79,9 +81,8 @@ export function applyMirroredPlacementEdit(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
+  const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
-  const prev =
-    placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
   const next = composePlacement(prev, deltaIfc, deltaYaw);
   const sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
   // The local mesh was already moved/rotated by the edit path; record the
@@ -90,6 +91,11 @@ export function applyMirroredPlacementEdit(params: {
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
   attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
   attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+  if (hasOwnFile(store)) {
+    // The own edit alone went into the file, whatever else the room holds.
+    const { move, yaw } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
+    attempt.placementInFile.set(globalId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
+  }
   return sent;
 }
 
@@ -103,6 +109,21 @@ function currentPlacement(
 ): LocalPlacement {
   return placementApi.getEntityPlacement(session.doc, path) ??
     placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
+}
+
+/**
+ * The same for an edit, which adds to it. An element without a mesh got no
+ * baseline at the share: what it has before its first move is where it starts.
+ * Left to whoever receives the move, the start would be the place after it.
+ */
+function placementToMoveFrom(
+  placementApi: CollabAttemptApis['placement'],
+  session: CollabSession,
+  path: NonNullable<ReturnType<typeof pathForEntity>>,
+): LocalPlacement {
+  const placement = currentPlacement(placementApi, session, path);
+  if (!placementApi.getPlacementBaseline(session.doc, path)) placementApi.setPlacementBaseline(session.doc, path, placement);
+  return placement;
 }
 
 export function readRoomEntityPlacement(
@@ -130,7 +151,7 @@ export function applyCollabTranslateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev = currentPlacement(placementApi, session, path);
+  const prev = placementToMoveFrom(placementApi, session, path);
   const next: LocalPlacement = {
     location: [
       prev.location[0] + deltaIfc[0],
@@ -158,7 +179,7 @@ export function applyCollabRotateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev = currentPlacement(placementApi, session, path);
+  const prev = placementToMoveFrom(placementApi, session, path);
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
   rt.mirrorPlacement(docApi, session, store, entityId, next);
   reconcile(next);
@@ -244,14 +265,25 @@ export function runMirrorEntityGeometry(params: {
   const path = pathForEntity(store, entityId);
   if (!path) return;
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.delete(globalId);
-  attempt.placementAppliedYaw.delete(globalId);
+  let shape = meshes;
+  if (!hasOwnFile(store)) {
+    // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
+    attempt.placementAppliedLoc.delete(globalId);
+    attempt.placementAppliedYaw.delete(globalId);
+  } else {
+    // It has the moves the file has. Everyone applies all of them on top of the shape in the room (#14949).
+    const { move, yaw } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0], yaw: 0 };
+    shape = withoutPlacement(meshes, move, yaw);
+    attempt.placementAppliedLoc.set(globalId, move);
+    attempt.placementAppliedYaw.set(globalId, yaw);
+    attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
+  }
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
-      const report = await rt.seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
+      const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
         replace: true,
       });
       if (!attempt.live) return;

@@ -26,15 +26,36 @@ pub(crate) fn are_whole(schema: &str) -> bool {
     schema == "IFC4X3"
 }
 
-/// The INTEGER form of slot `index` of `upper` in `schema` (`getWholeTypedSlots`).
+/// How a record is written: `schema` is the source's and gives the attributes
+/// and their order. Whether a count is whole is up to the finished file (#15053).
+#[derive(Clone, Copy)]
+pub(crate) struct WriteAs {
+    pub(crate) schema: &'static str,
+    pub(crate) whole_counts: bool,
+}
+
+impl WriteAs {
+    /// As a file of `schema` itself, which is what the session reads.
+    pub(crate) fn own(schema: &'static str) -> Self {
+        Self { schema, whole_counts: are_whole(schema) }
+    }
+}
+
+/// The attributes declared as `IfcCountMeasure`. They have the same place in every schema.
+pub(crate) const COUNT_SLOTS: [(&str, usize); 2] = [("IFCQUANTITYCOUNT", 3), ("IFCREINFORCEMENTBARPROPERTIES", 5)];
+
+/// The INTEGER form of slot `index` of `upper` (`getWholeTypedSlots`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Whole {
     Scalar,
     List,
 }
 
-pub(crate) fn whole_slot(upper: &str, index: usize, schema: &str) -> Option<Whole> {
-    let column = match schema {
+pub(crate) fn whole_slot(upper: &str, index: usize, to: WriteAs) -> Option<Whole> {
+    if COUNT_SLOTS.contains(&(upper, index)) {
+        return to.whole_counts.then_some(Whole::Scalar);
+    }
+    let column = match to.schema {
         "IFC2X3" => 0,
         "IFC4X3" => 2,
         _ => 1,
@@ -107,7 +128,7 @@ pub(crate) fn property_token(pass: &mut Pass<'_, '_>, host: u32, record: u32, se
         .filter(|(_, inner)| is_digits(inner));
     let changed = match digits {
         Some((count, digits)) => (count || prop.ty == pvt::INTEGER) && !is_given(&prop.value, digits),
-        None => token == "$" && (prop.ty == pvt::INTEGER || prop.ty == pvt::REAL && json_number(&prop.value).is_some_and(f64::is_finite)),
+        None => token == "$" && (prop.ty == pvt::INTEGER || prop.ty == pvt::REAL && json_number(&prop.value).is_some()),
     };
     if changed && !prop.value.is_null() {
         let written = digits.map(|(_, digits)| digits.to_string());

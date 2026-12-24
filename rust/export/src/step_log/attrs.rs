@@ -15,7 +15,7 @@ use super::lines::split_args;
 use crate::step_record_frame::{opens_record, record_frame, RecordFrame};
 use crate::step_text::quoted;
 
-use super::counts::{integer_digits, whole_slot, Whole};
+use super::counts::{integer_digits, whole_slot, Whole, WriteAs, COUNT_SLOTS};
 use super::jsval::{format_step_real, integral_token, step_integer, to_step_real};
 use super::rounded::{note, Notes, Rounded};
 
@@ -49,27 +49,6 @@ pub(crate) fn attr_index(upper: &str, name: &str, schema: &str) -> Option<usize>
         return None;
     }
     NAME_LISTS[usize::from(list)].iter().position(|n| *n == name)
-}
-
-/// The declared attribute names `attrIndex` resolves against, for readers
-/// that need a name by position.
-pub(crate) fn attr_names(upper: &str, schema: &str) -> &'static [&'static str] {
-    let Some(row) = row(upper) else { return &[] };
-    let column = match schema {
-        "IFC2X3" => 0,
-        "IFC4" => 1,
-        "IFC4X3" => 2,
-        _ => 3,
-    };
-    let list = match row.1[column] {
-        NONE => row.1[3],
-        i => i,
-    };
-    if list == NONE {
-        &[]
-    } else {
-        NAME_LISTS[usize::from(list)]
-    }
 }
 
 /// `getAttributeNamesForSchema(type, schema)`: the schema registry's list
@@ -212,15 +191,15 @@ fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> Strin
 /// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
 /// that is not a number. An error is a number no whole one can be written for.
 /// `name` is the attribute that was set: `index` can be the place of another one
-/// in `schema`, and that one is not rounded.
-pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, schema: &str, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
+/// in its schema, and that one is not rounded.
+pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, to: WriteAs, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
     if is_enum_slot(upper, index) {
         return Ok(Some(enum_token(value)));
     }
     if is_string_slot(upper, index) {
         return Ok(Some(string_slot(value)));
     }
-    if is_real_slot(upper, index, schema) {
+    if is_real_slot(upper, index, to.schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
@@ -228,8 +207,29 @@ pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str
         let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
         return Ok(to_step_real(n).ok());
     }
-    if whole_slot(upper, index, schema) == Some(Whole::Scalar) && is_step_number(value.trim()) && attr_index(upper, name, schema) == Some(index) {
-        let digits = integer_digits(&Value::from(value.trim()))?;
+    let whole = whole_slot(upper, index, to) == Some(Whole::Scalar);
+    // Before IFC4X3 a count may have a fraction, but it is a number there too.
+    if (whole || COUNT_SLOTS.contains(&(upper, index))) && attr_index(upper, name, to.schema) == Some(index) {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(Some("$".to_string()));
+        }
+        if trimmed == "$" || trimmed == "*" {
+            return Ok(Some(trimmed.to_string()));
+        }
+        // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
+        if !is_step_number(trimmed) {
+            return Ok(None);
+        }
+        if !whole {
+            // No double holds `1e400`: refused, as in a REAL slot.
+            if ifc_lite_core::parse_step_real(trimmed.as_bytes()).is_none() {
+                return Ok(None);
+            }
+            // Only a number tells how to write another one: `$` would have it quoted.
+            return Ok(Some(attribute_value(value, if is_step_number(current.trim()) { current } else { "0." }, notes)));
+        }
+        let digits = integer_digits(&Value::from(trimmed))?;
         note(notes, &Value::from(value), &digits);
         return Ok(Some(digits));
     }
@@ -255,42 +255,54 @@ pub(crate) fn argument_list_scans(text: &str) -> bool {
     }
 }
 
-/// `applyAttributeMutations`: `(text, rejected attribute names)`.
+/// `notANumber`: why [`named_attribute`] refuses a value.
+pub(crate) fn not_a_number(value: &str, real: bool) -> String {
+    format!("{} is not a number and the slot {}", Value::from(value), if real { "is REAL-typed" } else { "holds numbers only" })
+}
+
+/// `noSuchAttribute`: why a name `upper` does not have in `schema` is not written.
+pub(crate) fn no_such_attribute(value: &str, upper: &str, schema: &str) -> String {
+    let class = ifc_lite_core::IfcType::from_str(upper);
+    format!("{} has no place, because {} has no such attribute in {schema}", Value::from(value), class.name())
+}
+
+/// `applyAttributeMutations`: the text, and each attribute it refused with the reason.
 pub(crate) fn apply_named(
     text: &str,
     upper: &str,
     edits: &[(String, String)],
-    schema: &str,
+    to: WriteAs,
     is_text: &dyn Fn(&str) -> bool,
     rounded: &mut Rounded,
-) -> Result<(String, Vec<(String, String)>), super::values::Unwritable> {
-    let Some((frame, mut args)) = split_record(text) else { return Ok((text.to_string(), Vec::new())) };
-    let lookup_schema = match schema {
-        "IFC2X3" | "IFC4" | "IFC4X3" => schema,
+) -> (String, Vec<(String, String)>) {
+    let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
+    let lookup_schema = match to.schema {
+        "IFC2X3" | "IFC4" | "IFC4X3" => to.schema,
         _ => "",
     };
     let mut changed = false;
     let mut rejected = Vec::new();
     for (name, value) in edits {
-        let Some(index) = attr_index(upper, name, lookup_schema) else { continue };
+        let Some(index) = attr_index(upper, name, lookup_schema) else {
+            rejected.push((name.clone(), no_such_attribute(value, upper, to.schema)));
+            continue;
+        };
         if index >= args.len() {
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        let mut notes = Notes::new();
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, name, index, value, &args[index], schema, &mut notes)? } {
+        match rounded.slot(index, |notes| if is_text(name) { Ok(Some(quoted(value))) } else { named_attribute(upper, name, index, value, &args[index], to, notes) }) {
             Some(serialized) => {
                 args[index] = serialized;
-                rounded.set(index, notes);
                 changed = true;
             }
-            None => rejected.push((name.clone(), value.clone())),
+            None => rejected.push((name.clone(), not_a_number(value, is_real_slot(upper, index, to.schema)))),
         }
     }
     if !changed {
-        return Ok((text.to_string(), rejected));
+        return (text.to_string(), rejected);
     }
-    Ok((frame.with_args(text, &args.join(",")), rejected))
+    (frame.with_args(text, &args.join(",")), rejected)
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
@@ -299,24 +311,24 @@ pub(crate) fn apply_positional(
     text: &str,
     upper: &str,
     positionals: &[(usize, Value)],
-    schema: &str,
+    to: WriteAs,
     rounded: &mut Rounded,
-) -> Result<String, super::values::Unwritable> {
-    let Some((frame, mut args)) = split_record(text) else { return Ok(text.to_string()) };
+) -> String {
+    let Some((frame, mut args)) = split_record(text) else { return text.to_string() };
     let mut changed = false;
     for (index, value) in positionals {
         if *index >= args.len() {
             continue;
         }
-        let mut notes = Notes::new();
-        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], schema, &mut notes)?;
-        rounded.set(*index, notes);
-        changed = true;
+        if let Some(token) = rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes).map(Some)) {
+            args[*index] = token;
+            changed = true;
+        }
     }
     if !changed {
-        return Ok(text.to_string());
+        return text.to_string();
     }
-    Ok(frame.with_args(text, &args.join(",")))
+    frame.with_args(text, &args.join(","))
 }
 
 #[cfg(test)]

@@ -99,7 +99,7 @@ export function applyOverlayEntityOverrides(
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index], notANumber(value));
+      onRejected?.(attrNames[index], notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;

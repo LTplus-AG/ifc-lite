@@ -27,7 +27,7 @@ struct StepResultHook {
 }
 impl Walk {
     pub(super) fn retained_steps(self, value: LogicalRetainedValue) -> Result<Steps> {
-        let mut steps = self.steps((crate::Mesh::default(), false), false);
+        let mut steps = self.steps(super::lost::Operand::Solid((crate::Mesh::default(), false)), false);
         steps.retained = Some(boxed(value)?);
         Ok(steps)
     }

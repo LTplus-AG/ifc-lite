@@ -134,7 +134,9 @@ pub enum BoolFailureReason {
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
     /// in `BooleanClippingProcessor::leaf_operand`, so the operand
-    /// resolved to an EMPTY mesh. Carries the operand's IFC type name.
+    /// resolved to an EMPTY mesh. In the hole of a cutter it then counts as
+    /// everything, so that the cutter never cuts too much (#14734). Carries the
+    /// operand's IFC type name.
     ///
     /// As a FIRST operand this is a real element-geometry loss: the base solid
     /// is empty, the whole boolean result is empty, and the element renders

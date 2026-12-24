@@ -8,6 +8,8 @@ export const BIM_DERIVED_TYPE_GROUPS = [
     title: 'STEP export options', namespace: 'BimExport',
     sources: ['packages/data/src/file-schema-identifier.ts', 'packages/sdk/src/namespaces/export.ts'],
     roots: ['ExportStepOptions'],
+    // The script bridge passes options as JSON, which drops a callback (#15019).
+    omit: { ExportStepOptions: ['onWarnings'] },
   },
   {
     title: 'Script result surface types', namespace: 'BimUi',

@@ -107,8 +107,10 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       continue;
     }
     const { schema, result } = exported ?? bake(sourceSchema);
+    // An edit the bake refused is in neither store, so only the bake can name it (#15019).
     // A converting bake reports its conversion warnings too: the merge loop sees an already-converted store.
-    const reported = schema !== sourceSchema ? result.stats.warnings : result.stats.georeferencingWarnings ?? [];
+    const reported = schema !== sourceSchema ? result.stats.warnings
+      : [...result.stats.georeferencingWarnings ?? [], ...result.stats.refusedEditWarnings ?? []];
     const changed = result.stats.changedValues ?? [];
     changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
     const changedMessages = new Set(changed.map(({ message }) => message));

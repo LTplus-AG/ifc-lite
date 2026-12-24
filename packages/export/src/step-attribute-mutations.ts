@@ -25,7 +25,7 @@ import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
-import { unreadableRecordEditsDroppedWarning } from './step-export-types.js';
+import { unreadableRecordEditsDroppedWarning, type ExportPass } from './step-export-types.js';
 import type { SourceLineMutations } from './step-exporter.js';
 import { noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 
@@ -227,6 +227,12 @@ export function applySourceLineMutationsReported(
     warnings.push(unreadableRecordEditsDroppedWarning(expressId, recordType));
   }
   return mutated;
+}
+
+/** Adds `messages` about edits that are not written to the warnings, and to those a merge passes on (#15019). */
+export function reportRefusedEdits(pass: Pick<ExportPass, 'warnings' | 'refusedEditWarnings'>, messages: readonly string[]): void {
+  pass.warnings.push(...messages);
+  pass.refusedEditWarnings.push(...messages);
 }
 
 /**

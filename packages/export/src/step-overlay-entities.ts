@@ -47,6 +47,7 @@ import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
+import { reportRefusedEdits } from './step-attribute-mutations.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
@@ -199,7 +200,7 @@ export function writeOverlayCreatedEntities(
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
+        (attr, reason) => reportRefusedEdits(pass, [`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`]),
         rounded,
       );
     }

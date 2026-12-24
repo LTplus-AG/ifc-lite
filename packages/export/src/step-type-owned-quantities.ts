@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
+import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
 import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
@@ -117,6 +117,14 @@ export function collectTypeQuantitySources(
     }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
+  const view = ctx.mutationView;
+  if (view) {
+    // What an undone edit left as the file has it is not written again, and so needs no GlobalId to find it by.
+    const base = canonical.map(set => ({ ...set, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
+    const unchanged = new Set([...raw.keys()].filter(name => quantitySetsUnchanged(view, entityId, name, base, qsets)));
+    for (const name of unchanged) raw.delete(name);
+    qsets = qsets.filter(set => !unchanged.has(set.name));
+  }
   const byGuid = new Map<string, TypeQuantitySource>();
   for (const sources of raw.values()) for (const source of sources) {
     const guid = source.entity.attributes[0];

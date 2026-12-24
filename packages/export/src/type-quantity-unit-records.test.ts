@@ -225,3 +225,32 @@ describe('a deleted or unreadable unit that no quantity needs any more (#14775)'
     expect(readOnly(session)).toEqual(REFUSED);
   });
 });
+
+describe('a set that cannot be told apart by its GlobalId, once its edit is undone (#15006)', () => {
+  it.each<[string, Parameters<typeof open>[0], (session: Session) => unknown, RegExp]>([
+    ['it has none', undefined, s => s.view.setPositionalAttribute(23, 0, null), /identity is missing/],
+    ['another set has the same', { extra: [`#90=IFCELEMENTQUANTITY('0QuantitySetGlobalId23',$,'${SET}',$,$,(#91));`, "#91=IFCQUANTITYLENGTH('Far',$,#30,8.,$);"] },
+      s => s.view.setPositionalAttribute(TYPE, 5, ['#23', '#90']), /ambiguous/],
+  ])('%s: refused while edited, read and saved again after the undo', async (_, options, prepare, refusal) => {
+    const session = await open(options), { store, view } = session;
+    view.setQuantityExtractor(id => extractTypeEntityOwnQuantities(store, id, view));
+    prepare(session);
+    const before = await both(session);
+    agree(before);
+    const written = edits(session, () => view.setQuantity(TYPE, SET, 'Stated', 35, Length));
+    expect(readOnly(session).reason).toMatch(refusal);
+    await expect(both(session)).rejects.toThrow(/ambiguous/);
+    step(session, written, 'undo');
+    expect(view.getQuantityMutation(TYPE, SET, 'Stated')).toBeDefined();
+    expect(await both(session)).toEqual(before);
+    step(session, written, 'redo');
+    expect(readOnly(session).reason).toMatch(refusal);
+  });
+
+  it('still refuses a unit that cannot be read in the set', async () => {
+    const session = await openKnown();
+    session.view.setEntityType(30, 'IfcContextDependentUnit');
+    step(session, edits(session, () => session.view.setQuantity(TYPE, SET, 'Plain', 35, Length)), 'undo');
+    expect(readOnly(session)).toEqual(REFUSED);
+  });
+});

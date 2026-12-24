@@ -9,13 +9,13 @@ use super::{pos_of, Mesh, Repair};
 use crate::math::v3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-type Key = [u32; 3];
+pub(super) type Key = [u32; 3];
 
 /// The apexes to split at, by long edge.
 type Splits = FxHashMap<(Key, Key), Vec<Apex>>;
 
 /// Canonical (sorted) form of an undirected edge.
-fn canon(a: Key, b: Key) -> (Key, Key) {
+pub(super) fn canon(a: Key, b: Key) -> (Key, Key) {
     if a <= b {
         (a, b)
     } else {
@@ -31,7 +31,7 @@ fn folded(key: Key) -> Key {
 
 /// Vertex `i`'s identity across faces: its position's bits, [`folded`] or as
 /// they are spelled.
-fn key_of(mesh: &Mesh, i: u32, fold: bool) -> Key {
+pub(super) fn key_of(mesh: &Mesh, i: u32, fold: bool) -> Key {
     let b = i as usize * 3;
     let p = [
         mesh.positions[b],

@@ -246,7 +246,9 @@ impl Mesh {
     /// untextured void-cut output: drops the same slivers, then splits the triangle
     /// across each dropped sliver's long edge at the sliver's apex whenever a
     /// kept triangle still uses that apex and the split is representable
-    /// (#5313). Void outputs additionally check exact closure before adopting
+    /// (#5313). A sliver whose place no split can close stays, so an edge two
+    /// triangles met at is never left with one: a fine round or a face
+    /// thinner than the grid is real there. Void outputs additionally check exact closure before adopting
     /// cleanup (#7292). May append vertices (an apex copy carrying the
     /// split face's normal), so it is only for meshes with no parallel
     /// per-vertex array outside `Mesh` (the textured channel's UVs rule it out

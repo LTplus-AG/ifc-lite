@@ -1,0 +1,149 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A solid that is closed in the file leaves the router closed, however thin
+//! its triangles are: the cleanup of slivers takes none away that leaves a
+//! hole. Thin means under the 15.3 um grid of the kernel.
+
+use std::collections::HashMap;
+
+use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::{GeometryRouter, Mesh};
+
+type P = [f64; 3];
+
+/// The product #1 whose one Body item is #10, in metres.
+fn process(item: &str) -> Mesh {
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCBUILDINGELEMENTPROXY('1',$,$,$,$,$,#2,$,$);\n\
+         #2=IFCPRODUCTDEFINITIONSHAPE($,$,(#3));\n#3=IFCSHAPEREPRESENTATION($,'Body','Brep',(#10));\n\
+         {item}ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let mut decoder = EntityDecoder::with_index(&content, build_entity_index(&content));
+    let element = decoder.decode_by_id(1).expect("decode");
+    GeometryRouter::new().process_element(&element, &mut decoder).expect("mesh")
+}
+
+fn triple(p: P) -> String {
+    let text = p.map(|c| format!("{c:?}").replace('e', "E"));
+    format!("({},{},{})", text[0], text[1], text[2])
+}
+
+/// An `IfcFacetedBrep` (#10) of polygons.
+fn brep(faces: &[Vec<P>]) -> String {
+    let (mut data, mut next, mut face_ids) = (String::new(), 100, Vec::new());
+    let mut add = |record: String| {
+        next += 1;
+        data.push_str(&format!("#{next}={record};\n"));
+        format!("#{next}")
+    };
+    for face in faces {
+        let points: Vec<String> = face.iter().map(|&p| add(format!("IFCCARTESIANPOINT({})", triple(p)))).collect();
+        let ring = add(format!("IFCPOLYLOOP(({}))", points.join(",")));
+        let bound = add(format!("IFCFACEOUTERBOUND({ring},.T.)"));
+        face_ids.push(add(format!("IFCFACE(({bound}))")));
+    }
+    format!("#10=IFCFACETEDBREP(#11);\n#11=IFCCLOSEDSHELL(({}));\n{data}", face_ids.join(","))
+}
+
+/// An `IfcTriangulatedFaceSet` (#10).
+fn face_set(points: &[P], triangles: &[[usize; 3]]) -> String {
+    let points: Vec<String> = points.iter().map(|&p| triple(p)).collect();
+    let triangles: Vec<String> =
+        triangles.iter().map(|t| format!("({},{},{})", t[0] + 1, t[1] + 1, t[2] + 1)).collect();
+    format!(
+        "#10=IFCTRIANGULATEDFACESET(#11,$,.T.,({}),$);\n#11=IFCCARTESIANPOINTLIST3D(({}));\n",
+        triangles.join(","),
+        points.join(",")
+    )
+}
+
+/// Edges, by the exact coordinates of their ends, that are not walked once in
+/// each direction.
+fn open_edges(mesh: &Mesh) -> usize {
+    let key = |i: u32| [0, 1, 2].map(|axis| (mesh.positions[i as usize * 3 + axis] + 0.0).to_bits());
+    let mut walks: HashMap<_, [usize; 2]> = HashMap::new();
+    for t in mesh.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (key(a), key(b));
+            let (edge, way) = if a <= b { ((a, b), 0) } else { ((b, a), 1) };
+            walks.entry(edge).or_default()[way] += 1;
+        }
+    }
+    walks.values().filter(|&&ways| ways != [1, 1]).count()
+}
+
+fn volume(mesh: &Mesh) -> f64 {
+    let at = |i: u32| [0, 1, 2].map(|axis| f64::from(mesh.positions[i as usize * 3 + axis]));
+    let six = mesh.indices.chunks_exact(3).map(|t| {
+        let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
+        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    });
+    six.sum::<f64>() / 6.0
+}
+
+/// The faces of a prism over `outline`, counter-clockwise from above.
+fn prism(outline: &[[f64; 2]], height: f64) -> Vec<Vec<P>> {
+    let n = outline.len();
+    let at = |k: usize, z: f64| [outline[k % n][0], outline[k % n][1], z];
+    let mut faces = vec![(0..n).rev().map(|k| at(k, 0.0)).collect(), (0..n).map(|k| at(k, height)).collect()];
+    faces.extend((0..n).map(|k| vec![at(k, 0.0), at(k + 1, 0.0), at(k + 1, height), at(k, height)]));
+    faces
+}
+
+fn assert_whole(name: &str, mesh: &Mesh, triangles: usize, expected: f64) {
+    assert_eq!(open_edges(mesh), 0, "{name} is closed");
+    assert_eq!(mesh.indices.len() / 3, triangles, "{name} has every triangle");
+    let found = volume(mesh);
+    assert!((found - expected).abs() <= 1e-4 * expected, "{name}: {found}, expected {expected}");
+}
+
+/// A 10 mm bar divided so finely that an ear of its cap is 8 um high.
+#[test]
+fn a_finely_divided_bar_keeps_its_caps() {
+    for n in [36, 72, 108, 180] {
+        let angle = |k: usize| std::f64::consts::TAU * k as f64 / n as f64;
+        let outline: Vec<[f64; 2]> = (0..n).map(|k| [0.005 * angle(k).cos(), 0.005 * angle(k).sin()]).collect();
+        let mesh = process(&brep(&prism(&outline, 0.87)));
+        let area = 0.5 * n as f64 * 0.005 * 0.005 * angle(1).sin();
+        assert_whole(&format!("{n} corners"), &mesh, 2 * (n - 2) + 2 * n, area * 0.87);
+    }
+}
+
+/// A step of 14.4 um in a covering, whose faces are thinner than the grid.
+#[test]
+fn a_step_thinner_than_the_grid_stays() {
+    let outline = [[0., 0.], [1., 0.], [1., 0.5], [0.0000144, 0.5], [0.0000144, 0.25], [0., 0.25]];
+    let mesh = process(&brep(&prism(&outline, 0.01)));
+    assert_whole("step", &mesh, 20, (0.5 - 0.0000144 * 0.25) * 0.01);
+}
+
+#[test]
+fn a_stored_mesh_returns_as_many_triangles_as_it_has() {
+    // A 1 m slab 10 um thick: all eight side triangles are under the grid.
+    let (low, high) = (0.0, 0.00001);
+    let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let points: Vec<P> = [low, high].iter().flat_map(|&z| corners.map(|[x, y]| [x, y, z])).collect();
+    let mut triangles = vec![[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]];
+    for k in 0..4 {
+        let next = (k + 1) % 4;
+        triangles.extend([[k, next, next + 4], [k, next + 4, k + 4]]);
+    }
+    assert_whole("slab", &process(&face_set(&points, &triangles)), 12, high);
+}
+
+/// What no neighbour needs still goes: a sliver lying loose on a face.
+#[test]
+fn a_loose_sliver_still_goes() {
+    let mut points: Vec<P> = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut triangles = vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+    let whole = process(&face_set(&points, &triangles)).indices.len() / 3;
+    points.push([0.5, 0.000005, 0.]);
+    triangles.push([0, 1, 4]);
+    let mesh = process(&face_set(&points, &triangles));
+    assert_eq!(whole, 4);
+    assert_eq!(mesh.indices.len() / 3, whole);
+    assert_eq!(open_edges(&mesh), 0);
+}

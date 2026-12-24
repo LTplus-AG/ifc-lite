@@ -1,7 +1,6 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
 import { carryDetectedLift } from '@/lib/clash/level-shift';
 import { atOneStoreyHeight, ClashRunInterruptedError } from '@/lib/clash/one-storey-height';
@@ -338,7 +337,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (workerOut === 'empty') return state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
           if (workerOut === 'incomplete') return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           guard.track(workerOut.federationIdentity);
-          if (workerOut.geometryRevision !== releasedGeometryMetadataVersion()) return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           const hostInputs = buildWorkerHostInputs(workerOut, null, []);
           if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
           elementsByIdentity.current = new Map();

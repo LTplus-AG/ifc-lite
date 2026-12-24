@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { StateCreator } from 'zustand';
-import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
@@ -12,6 +11,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../types.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
+import { modelDataPatch, modelGeometry, recolouredGeometry } from './dataSlice.modelWrites.js';
 
 /**
  * Cross-slice state that dataSlice reads/writes via the combined store.
@@ -59,8 +59,12 @@ export interface DataSlice {
   meshColorBackup: Map<number, [number, number, number, number]> | null;
 
   // Actions
-  setIfcDataStore: (result: IfcDataStore | null) => void;
-  setGeometryResult: (result: GeometryResult | null) => void;
+  /**
+   * Give a model its data. `modelId` is the model the data was read from, never "the active one"
+   * (#14847); `null` only in a store without models. Data of a removed model is dropped.
+   */
+  setIfcDataStore: (modelId: string | null, result: IfcDataStore | null) => void;
+  setGeometryResult: (modelId: string | null, result: GeometryResult | null) => void;
   setBoundedGeometryMode: (enabled: boolean) => void;
   /**
    * Append newly created meshes to the geometry of the model that OWNS
@@ -85,6 +89,7 @@ export interface DataSlice {
    * later reset strip the model's styling.
    */
   updateMeshColors: (
+    modelId: string | null,
     updates: Map<number, [number, number, number, number]>,
     options?: { override?: boolean },
   ) => void;
@@ -156,27 +161,7 @@ export interface DataSlice {
    * would destroy a claim this subsystem never made.
    */
   resetMeshColors: () => void;
-  updateCoordinateInfo: (coordinateInfo: CoordinateInfo) => void;
-}
-
-/**
- * Patch that writes `geometryResult` to the top-level mirror AND the active
- * model's record, as ONE shared object. Every action that replaces the mirror
- * must go through here: `appendGeometryBatch` builds on the model record
- * (#4922) and `pruneMeshesFromGeometry` prunes each shared object once, so a
- * mirror-only write (e.g. a recolor) would be silently reverted by the next
- * append or active-model switch.
- */
-function withActiveModelGeometry(
-  state: Pick<DataCrossSliceState, 'activeModelId' | 'models'>,
-  geometryResult: GeometryResult | null,
-): { geometryResult: GeometryResult | null; models?: Map<string, FederatedModel> } {
-  const modelId = state.activeModelId;
-  const model = modelId ? state.models.get(modelId) : undefined;
-  if (!modelId || !model) return { geometryResult };
-  const models = new Map(state.models);
-  models.set(modelId, { ...model, geometryResult });
-  return { geometryResult, models };
+  updateCoordinateInfo: (modelId: string | null, coordinateInfo: CoordinateInfo) => void;
 }
 
 export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], [], DataSlice> = (set, _get) => ({
@@ -196,23 +181,11 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   pendingMeshRotations: null,
 
   // Actions
-  setIfcDataStore: (ifcDataStore) => set((state) => {
-    const modelId = state.activeModelId;
-    if (!modelId) {
-      return { ifcDataStore };
-    }
+  setIfcDataStore: (modelId, ifcDataStore) => set((state) => modelDataPatch(state, modelId, { ifcDataStore }) ?? {}),
 
-    const model = state.models.get(modelId);
-    if (!model) {
-      return { ifcDataStore };
-    }
-
-    const models = new Map(state.models);
-    models.set(modelId, { ...model, ifcDataStore });
-    return { ifcDataStore, models };
-  }),
-
-  setGeometryResult: (geometryResult) => set((state) => {
+  setGeometryResult: (modelId, geometryResult) => set((state) => {
+    const patch = modelDataPatch(state, modelId, { geometryResult });
+    if (!patch) return {};
     // Replacing the geometry invalidates the colour backup: it maps global
     // express id -> the element's ORIGINAL colour, and the incoming meshes
     // reuse those ids for different elements. `useIfcFederation` calls this on
@@ -222,9 +195,9 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     // Keyed on IDENTITY, not on every call: a redundant set of the same object
     // changes nothing, and dropping the backup there would destroy a live undo
     // for no gain -- the mistake this fix already made once, in `removeModel`.
-    const backup = geometryResult !== state.geometryResult ? { meshColorBackup: null } : {};
+    const backup = 'geometryResult' in patch && geometryResult !== state.geometryResult ? { meshColorBackup: null } : {};
 
-    return { ...withActiveModelGeometry(state, geometryResult), geometryUpdateTick: state.geometryUpdateTick + 1, ...backup };
+    return { ...patch, geometryUpdateTick: state.geometryUpdateTick + 1, ...backup };
   }),
 
   setBoundedGeometryMode: (boundedGeometryMode) => set({ boundedGeometryMode }),
@@ -248,42 +221,27 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
       ...state.geometryResult,
       meshes,
     };
-    return { ...withActiveModelGeometry(state, geometryResult), geometryUpdateTick: state.geometryUpdateTick + 1 };
+    return { ...modelDataPatch(state, state.activeModelId, { geometryResult }), geometryUpdateTick: state.geometryUpdateTick + 1 };
   }),
 
-  updateMeshColors: (updates, options) => set((state) => {
+  updateMeshColors: (modelId, updates, options) => set((state) => {
+    const geometry = modelGeometry(state, modelId);
+    if (geometry === undefined) return {}; // the model is gone, and with it what these colors are for
     // Clone the Map to prevent external mutation
-    const clonedUpdates = new Map(updates);
-
-    if (!state.geometryResult) {
-      // Federation mode: no local geometryResult (geometry lives in models Map).
-      // Still queue renderer updates for scene batch recoloring.
-      return { pendingMeshColorUpdates: clonedUpdates };
-    }
+    const pendingMeshColorUpdates = new Map(updates);
+    // No geometry in the store yet: still queue the renderer's recoloring.
+    if (!geometry) return { pendingMeshColorUpdates };
 
     // Capture the displaced color for every entity this call overrides that
     // isn't already backed up — first write wins, so repeated overrides don't
     // clobber the ORIGINAL color with an intermediate one. Only for override
     // callers: see `meshColorBackup`.
-    const meshColorBackup = options?.override
-      ? new Map(state.meshColorBackup ?? [])
-      : null;
-
-    // New array reference so useGeometryStreaming's useEffect detects the change.
-    // Only runs once at 'complete' (not per-batch), so O(n) .map() is fine.
-    const updatedMeshes = state.geometryResult.meshes.map(mesh => {
-      const newColor = clonedUpdates.get(mesh.expressId);
-      if (newColor) {
-        if (meshColorBackup && !meshColorBackup.has(mesh.expressId)) {
-          meshColorBackup.set(mesh.expressId, mesh.color);
-        }
-        return carryReleasedMesh(mesh, { ...mesh, color: newColor });
-      }
-      return mesh;
-    });
+    const meshColorBackup = options?.override ? new Map(state.meshColorBackup ?? []) : null;
+    const geometryResult = recolouredGeometry(geometry, pendingMeshColorUpdates, meshColorBackup
+      ? (id, color) => { if (!meshColorBackup.has(id)) meshColorBackup.set(id, color); } : undefined);
     return {
-      ...withActiveModelGeometry(state, { ...state.geometryResult, meshes: updatedMeshes }),
-      pendingMeshColorUpdates: clonedUpdates,
+      ...modelDataPatch(state, modelId, { geometryResult }),
+      pendingMeshColorUpdates,
       ...(meshColorBackup ? { meshColorBackup } : {}),
     };
   }),
@@ -310,13 +268,8 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
       return { pendingMeshColorUpdates: new Map(backup), meshColorBackup: null };
     }
 
-    const restoredMeshes = state.geometryResult.meshes.map(mesh => {
-      const original = backup.get(mesh.expressId);
-      return original ? carryReleasedMesh(mesh, { ...mesh, color: original }) : mesh;
-    });
-
     return {
-      ...withActiveModelGeometry(state, { ...state.geometryResult, meshes: restoredMeshes }),
+      ...modelDataPatch(state, state.activeModelId, { geometryResult: recolouredGeometry(state.geometryResult, backup) }),
       pendingMeshColorUpdates: new Map(backup),
       meshColorBackup: null,
     };
@@ -375,12 +328,9 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   clearPendingMeshRotations: () => set({ pendingMeshRotations: null }),
 
-  updateCoordinateInfo: (coordinateInfo) => set((state) => {
-    if (!state.geometryResult) return {};
-    const geometryResult = {
-      ...state.geometryResult,
-      coordinateInfo,
-    };
-    return { ...withActiveModelGeometry(state, geometryResult), geometryUpdateTick: state.geometryUpdateTick + 1 };
+  updateCoordinateInfo: (modelId, coordinateInfo) => set((state) => {
+    const geometry = modelGeometry(state, modelId);
+    if (!geometry) return {};
+    return { ...modelDataPatch(state, modelId, { geometryResult: { ...geometry, coordinateInfo } }), geometryUpdateTick: state.geometryUpdateTick + 1 };
   }),
 });

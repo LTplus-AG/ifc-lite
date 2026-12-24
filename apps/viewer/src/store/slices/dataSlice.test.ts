@@ -323,7 +323,7 @@ describe('DataSlice', () => {
     it('keeps colors from updateMeshColors when a later batch is appended to the active model', () => {
       seedTwoModels();
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(1), createMockMesh(2)] as any);
-      state.updateMeshColors(new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]));
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]));
 
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(3)] as any);
 
@@ -338,7 +338,7 @@ describe('DataSlice', () => {
     it('keeps colors restored by resetMeshColors when a later batch is appended to the active model', () => {
       seedTwoModels();
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(1)] as any);
-      state.updateMeshColors(new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(2)] as any);
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 0, 1, 1], 'override survived the first append');
 
@@ -494,7 +494,7 @@ describe('DataSlice', () => {
       state.setBoundedGeometryMode(true);
       seedSplit();
       state.releaseGeometryMemory();
-      state.updateMeshColors(new Map([[1, [0, 1, 0, 1]]]));
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1]]]));
       assert.notStrictEqual(state.geometryResult?.meshes[0].color[0], 1, 'recolour replaced the mesh (fixture can fail)');
 
       state.pruneGeometryMeshes(new Set([1]));
@@ -654,7 +654,7 @@ describe('DataSlice', () => {
       const updates = new Map<number, [number, number, number, number]>();
       updates.set(1, [0, 1, 0, 1]); // Change to green
 
-      state.updateMeshColors(updates);
+      state.updateMeshColors(state.activeModelId, updates);
 
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 1, 0, 1]);
       assert.strictEqual(state.pendingColorUpdates, null);
@@ -668,7 +668,7 @@ describe('DataSlice', () => {
       const updates = new Map<number, [number, number, number, number]>();
       updates.set(1, [0, 1, 0, 1]);
 
-      state.updateMeshColors(updates);
+      state.updateMeshColors(state.activeModelId, updates);
 
       // Mutate the original map
       updates.set(1, [1, 1, 1, 1]);
@@ -683,7 +683,7 @@ describe('DataSlice', () => {
       const updates = new Map<number, [number, number, number, number]>();
       updates.set(1, [0, 1, 0, 1]);
 
-      state.updateMeshColors(updates);
+      state.updateMeshColors(state.activeModelId, updates);
 
       assert.strictEqual(state.geometryResult, null);
       assert.strictEqual(state.pendingColorUpdates, null);
@@ -698,10 +698,79 @@ describe('DataSlice', () => {
       const updates = new Map<number, [number, number, number, number]>();
       updates.set(1, [0, 1, 0, 1]); // Only update mesh 1
 
-      state.updateMeshColors(updates);
+      state.updateMeshColors(state.activeModelId, updates);
 
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 1, 0, 1]);
       assert.deepStrictEqual(state.geometryResult?.meshes[1].color, [0, 0, 1, 1]);
+    });
+  });
+
+  /** #14847: a file is still being read while another model is active, or after its own model was removed. */
+  describe('data of a model that is not the active one', () => {
+    const geometry = (id: number) => ({ meshes: [createMockMesh(id)], totalTriangles: 1, totalVertices: 3, coordinateInfo: { originShift: { x: id, y: 0, z: 0 } } }) as unknown as GeometryResult;
+    const dataStore = (name: string) => ({ name }) as unknown as FederatedModel['ifcDataStore'];
+    const model = (id: string, n: number) => ({ id, ifcDataStore: dataStore(id), geometryResult: geometry(n) }) as unknown as FederatedModel;
+    const WRITES = {
+      setIfcDataStore: (id: string | null) => state.setIfcDataStore(id, dataStore('late')),
+      setGeometryResult: (id: string | null) => state.setGeometryResult(id, geometry(9)),
+      updateMeshColors: (id: string | null) => state.updateMeshColors(id, new Map([[1, [0, 1, 0, 1]], [2, [0, 1, 0, 1]]])),
+      updateCoordinateInfo: (id: string | null) => state.updateCoordinateInfo(id, { originShift: { x: 7, y: 7, z: 7 } } as never),
+    };
+    const NAMES = Object.keys(WRITES) as (keyof typeof WRITES)[];
+    /** What each write leaves in a record that held `model(id, n)`. */
+    const WRITTEN: Record<keyof typeof WRITES, (id: string, n: number) => Pick<FederatedModel, 'ifcDataStore' | 'geometryResult'>> = {
+      setIfcDataStore: (id, n) => ({ ...model(id, n), ifcDataStore: dataStore('late') }),
+      setGeometryResult: (id, n) => ({ ...model(id, n), geometryResult: geometry(9) }),
+      updateMeshColors: (id, n) => ({ ...model(id, n), geometryResult: { ...geometry(n), meshes: geometry(n).meshes.map(mesh => ({ ...mesh, color: [0, 1, 0, 1] })) } as GeometryResult }),
+      updateCoordinateInfo: (id, n) => ({ ...model(id, n), geometryResult: { ...geometry(n), coordinateInfo: { originShift: { x: 7, y: 7, z: 7 } } } as unknown as GeometryResult }),
+    };
+    beforeEach(() => {
+      const active = model('active', 1);
+      state = { ...state, activeModelId: 'active', models: new Map([['active', active], ['loading', model('loading', 2)]]),
+        ifcDataStore: active.ifcDataStore, geometryResult: active.geometryResult };
+    });
+
+    for (const name of NAMES) {
+      it(`${name} writes it into its own record only`, () => {
+        const before = state;
+        WRITES[name]('loading');
+        assert.deepStrictEqual(state.models.get('loading'), WRITTEN[name]('loading', 2));
+        assert.strictEqual(state.models.get('active'), before.models.get('active'));
+        assert.deepStrictEqual(state.models.get('active'), model('active', 1));
+        assert.strictEqual(state.ifcDataStore, before.ifcDataStore);
+        assert.strictEqual(state.geometryResult, before.geometryResult);
+      });
+
+      it(`${name} drops it once the model is removed`, () => {
+        const models = new Map(state.models);
+        models.delete('loading');
+        state = { ...state, models };
+        const before = state;
+        WRITES[name]('loading');
+        assert.deepStrictEqual(state, before);
+      });
+
+      it(`${name} drops it when no model is left at all`, () => {
+        state = { ...state, activeModelId: null, models: new Map(), ifcDataStore: null, geometryResult: null };
+        const before = state;
+        WRITES[name]('loading');
+        assert.deepStrictEqual(state, before);
+      });
+
+      it(`${name} still serves a store without models`, () => {
+        state = { ...state, activeModelId: null, models: new Map() };
+        const { ifcDataStore, geometryResult } = state;
+        WRITES[name](null);
+        assert.ok(state.ifcDataStore !== ifcDataStore || state.geometryResult !== geometryResult);
+        assert.strictEqual(state.models.size, 0);
+      });
+    }
+
+    it('keeps the colour backup of the active model', () => {
+      state.updateMeshColors('active', new Map([[1, [0, 0, 1, 1]]]), { override: true });
+      state.setGeometryResult('loading', geometry(9));
+      state.resetMeshColors();
+      assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [1, 0, 0, 1]);
     });
   });
 
@@ -727,7 +796,7 @@ describe('DataSlice', () => {
 
       const updates = new Map<number, [number, number, number, number]>();
       updates.set(1, [0, 1, 0, 1]);
-      state.updateMeshColors(updates);
+      state.updateMeshColors(state.activeModelId, updates);
 
       state.clearPendingMeshColorUpdates();
 
@@ -750,7 +819,7 @@ describe('DataSlice', () => {
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
 
       const updates = new Map<number, [number, number, number, number]>([[1, [0, 1, 0, 1]]]);
-      state.updateMeshColors(updates, { override: true }); // SET_COLORS: green
+      state.updateMeshColors(state.activeModelId, updates, { override: true }); // SET_COLORS: green
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 1, 0, 1]);
 
       state.resetMeshColors();
@@ -764,8 +833,8 @@ describe('DataSlice', () => {
       const mesh = createMockMesh(1, [1, 0, 0, 1]); // original: red
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
 
-      state.updateMeshColors(new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
-      state.updateMeshColors(new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
 
       state.resetMeshColors();
 
@@ -780,7 +849,7 @@ describe('DataSlice', () => {
       const mesh = createMockMesh(1, [0.5, 0.5, 0.5, 1]); // pre-style default
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
 
-      state.updateMeshColors(new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
 
       state.resetMeshColors();
 
@@ -792,8 +861,8 @@ describe('DataSlice', () => {
       const mesh = createMockMesh(1, [0.5, 0.5, 0.5, 1]);
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
       // Load-time style pass, then a host override on top of it.
-      state.updateMeshColors(new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
-      state.updateMeshColors(new Map([[1, [1, 0, 0, 1] as [number, number, number, number]]]), { override: true });
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
+      state.updateMeshColors(state.activeModelId, new Map([[1, [1, 0, 0, 1] as [number, number, number, number]]]), { override: true });
 
       state.resetMeshColors();
 
@@ -806,7 +875,7 @@ describe('DataSlice', () => {
 
       // Another subsystem's claim on the overlay channel.
       state.setPendingColorUpdates(new Map([[1, [1, 1, 0, 1] as [number, number, number, number]]]));
-      state.updateMeshColors(new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
 
       state.resetMeshColors();
 
@@ -818,7 +887,7 @@ describe('DataSlice', () => {
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
       // A load-time style bake still queued for the renderer must survive: a
       // reset that clears it would drop the model's colors mid-load.
-      state.updateMeshColors(new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
+      state.updateMeshColors(state.activeModelId, new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
 
       state.resetMeshColors();
 
@@ -863,7 +932,7 @@ describe('DataSlice', () => {
         hasLargeCoordinates: true,
       };
 
-      state.updateCoordinateInfo(newCoordInfo);
+      state.updateCoordinateInfo(state.activeModelId, newCoordInfo);
 
       assert.deepStrictEqual(state.geometryResult?.coordinateInfo, newCoordInfo);
     });
@@ -876,7 +945,7 @@ describe('DataSlice', () => {
         hasLargeCoordinates: true,
       };
 
-      state.updateCoordinateInfo(newCoordInfo);
+      state.updateCoordinateInfo(state.activeModelId, newCoordInfo);
 
       assert.strictEqual(state.geometryResult, null);
     });

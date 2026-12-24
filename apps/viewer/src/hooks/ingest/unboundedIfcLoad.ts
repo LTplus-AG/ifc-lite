@@ -141,9 +141,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         const geometryResult: GeometryResult = {
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
-        state.setIfcDataStore(dataStore);
-        state.setGeometryResult(geometryResult);
-        state.updateCoordinateInfo(coordinateInfo);
+        state.setIfcDataStore(modelId, dataStore);
+        state.setGeometryResult(modelId, geometryResult);
+        state.updateCoordinateInfo(modelId, coordinateInfo);
         state.updateModel(modelId, {
           isUnboundedStreaming: true, geometryResult, ifcDataStore: dataStore,
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
@@ -167,8 +167,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         if (current?.geometryResult) {
           const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, current.geometryResult.coordinateInfo);
           const geometryResult = { ...current.geometryResult, coordinateInfo };
-          state.setGeometryResult(geometryResult);
-          state.updateCoordinateInfo(coordinateInfo);
+          state.setGeometryResult(modelId, geometryResult);
+          state.updateCoordinateInfo(modelId, coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
           // The preview only covers the start of the file. Show the whole model unless the user has moved.

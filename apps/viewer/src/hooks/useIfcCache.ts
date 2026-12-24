@@ -22,6 +22,7 @@ import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
+import { modelDataWriters } from './ingest/modelDataWriters.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
@@ -75,14 +76,10 @@ export interface CacheGeometryResult {
 export function useIfcCache() {
   const {
     setProgress,
-    setIfcDataStore,
-    setGeometryResult,
     appendGeometryBatch,
     setGeometryStreamingActive,
   } = useViewerStore(useShallow((s) => ({
     setProgress: s.setProgress,
-    setIfcDataStore: s.setIfcDataStore,
-    setGeometryResult: s.setGeometryResult,
     appendGeometryBatch: s.appendGeometryBatch,
     setGeometryStreamingActive: s.setGeometryStreamingActive,
   })));
@@ -117,6 +114,7 @@ export function useIfcCache() {
     isStale?: () => boolean,
     trace: LoadTrace = NOOP_LOAD_TRACE, // #6956: the J2 (warm open) spans land on the caller's load trace
   ): Promise<CacheLoadResult> => {
+    const { setIfcDataStore, setGeometryResult } = modelDataWriters(modelId);
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (!instancedShardModelRemoved(modelId, shardGeneration) ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
@@ -314,7 +312,7 @@ export function useIfcCache() {
       inflater.close();
       snapMod?.abandonAdoptedSceneSnapshot(adopted);
     }
-  }, [setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, setGeometryStreamingActive]);
+  }, [setProgress, appendGeometryBatch, setGeometryStreamingActive]);
 
   /**
    * Save parsed data and geometry to cache

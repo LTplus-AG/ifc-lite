@@ -232,7 +232,7 @@ export async function handleBridgeCommand(
       const updates = resolvePresentationColorMap(state.cameraCallbacks.resolveHighlightIds, entries);
       // `override` so the displaced colors are captured and RESET_COLORS can
       // put them back.
-      state.updateMeshColors(updates, { override: true });
+      state.updateMeshColors(state.activeModelId, updates, { override: true });
       if (requestId) emitToParent(createResponse(requestId));
       return;
     }

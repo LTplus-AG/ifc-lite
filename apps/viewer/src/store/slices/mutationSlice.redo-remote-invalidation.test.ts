@@ -17,8 +17,11 @@ const MODEL = 'm1';
 
 function buildSlice() {
   const view = new MutablePropertyView(null, MODEL);
+  const model = fixtureModel(MODEL);
+  // Every real store reads records; the one of this fixture has none.
+  Object.assign(model.ifcDataStore!, { getEntity: () => null });
   let state: Record<string, unknown> = {
-    models: new Map([[MODEL, fixtureModel(MODEL)]]),
+    models: new Map([[MODEL, model]]),
     editEnabled: true,
     activeModelId: MODEL,
     mutationViews: new Map([[MODEL, view]]),

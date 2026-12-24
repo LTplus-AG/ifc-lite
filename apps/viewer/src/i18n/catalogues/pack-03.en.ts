@@ -76,6 +76,8 @@ export const pack03En = {
   'anonymizedExport.relations.connectedAriaLabel': 'Connected elements',
   'anonymizedExport.relations.connectedDepthLabel': 'Connected, depth',
   'anonymizedExport.relations.openingsLabel': 'Openings',
+  'anonymizedExport.relations.projectionsLabel': 'Projections',
+  'anonymizedExport.relations.surfaceFeaturesLabel': 'Surface features',
   'anonymizedExport.relations.fillingsLabel': 'Fillings & host',
   'anonymizedExport.relations.aggregatesLabel': 'Aggregates & nesting (parents/children)',
   'anonymizedExport.relations.typeObjectsLabel': 'Type objects',

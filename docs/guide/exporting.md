@@ -1167,9 +1167,9 @@ specific to IFC4X3 (alignment / linear referencing) may not be rescaled — a
 Some parsing or geometry bugs only reproduce on a client's actual model, which
 cannot be shared for debugging. The anonymized isolated export picks the
 offending object(s), expands the selection to the context a reproduction
-needs (host wall, openings/fillers, the storey/building/site/project chain,
-type objects, materials, aggregate parents/children), and exports **only**
-that subset with every project-identifying signal removed — while keeping
+needs (host wall, openings/fillers, projections, surface features, the
+storey/building/site/project chain, type objects, materials, aggregate
+parents/children), and exports **only** that subset with every project-identifying signal removed — while keeping
 the geometry-relevant local transformations (placement rotations,
 non-orthogonal cuts) so the bug still reproduces:
 
@@ -1179,8 +1179,9 @@ import { collectRelatedEntities, exportAnonymizedSubset } from '@ifc-lite/export
 // Seed selection: e.g. the window an offending model fails to parse around.
 const seeds = new Set([312]); // expressId(s) of the seed entity/entities
 
-// Expand by relationship context: host, openings/fillers, type, materials,
-// and the spatial containment chain up to IfcProject (all on by default).
+// Expand by relationship context: host, openings/fillers, projections,
+// surface features, type, materials, and the spatial
+// containment chain up to IfcProject (all on by default).
 const related = collectRelatedEntities(store, seeds);
 
 // Export exactly that subset, anonymized.
@@ -1192,7 +1193,8 @@ console.log(result.guidMap.size, result.stats.warnings);
 ```
 
 `RelatedEntityOptions` toggles which relationship kinds `collectRelatedEntities`
-expands (`IfcRelVoidsElement`, `IfcRelFillsElement`, `IfcRelAggregates`,
+expands (`IfcRelVoidsElement`, `IfcRelProjectsElement`,
+`IfcRelAdheresToElement`, `IfcRelFillsElement`, `IfcRelAggregates`,
 `IfcRelNests`, `IfcRelDefinesByType`, `IfcRelAssociatesMaterial`,
 `IfcRelContainedInSpatialStructure`, `IfcRelDefinesByProperties`, and a
 bounded `IfcRelConnectsPathElementsDepth`) and how far; `IfcProject` is
@@ -1268,6 +1270,12 @@ materials, property sets, and georeferencing) plus a compact
 `Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
+
+With `visibleOnly`, openings, projections and surface features follow their host
+as in the [visible-only export](#visible-only-export) of an IFC file. An opening
+itself is written only with `onlyTreeEntities: false`. Otherwise
+`stats.leftOutElements` names it, also when it was selected without its host.
+With `changesOnly` each edited element counts for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
 digit; a bounded value is written as `null`. Under a pset-qualified key

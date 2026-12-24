@@ -9,7 +9,11 @@ import {
 } from '@ifc-lite/parser';
 import { roomSymbolicSource } from './room-symbolic-source';
 
+/** A file without any unit is read in SI, also by its owner. Naming the metre keeps it apart from one we know nothing about. */
+const NONE_DECLARED: SlotUnits = { LENGTHUNIT: { symbol: 'm', siScale: 1 } };
+
 function unitTable(units: ProjectUnits): SlotUnits {
+  if (units.declaredCount === 0) return NONE_DECLARED;
   const table: SlotUnits = {};
   for (const type of measureUnitTypes()) {
     const unit = units.resolvedForUnitType(type);

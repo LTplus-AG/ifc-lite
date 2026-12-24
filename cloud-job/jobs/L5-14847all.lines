@@ -1,0 +1,6 @@
+bash ~/runner/cloud-job/jobs/l5-suite.sh 0 1 2
+pnpm --filter @ifc-lite/viewer-embed test
+pnpm --filter @ifc-lite/embed-sdk test
+pnpm --filter @ifc-lite/viewer typecheck
+pnpm --filter @ifc-lite/viewer-embed typecheck
+pnpm --filter @ifc-lite/embed-sdk exec tsc --noEmit

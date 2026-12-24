@@ -39,6 +39,13 @@ import { setRemeshClientFactory } from '@/lib/remesh/remesh-service';
 import { withInstancedMeshes } from '@/utils/instancedExport';
 import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDrain';
+import { StepExporter } from '@ifc-lite/export';
+import { GeometryEditCard } from '@/components/viewer/GeometryEditCard';
+import { GizmoOverlay } from '@/components/viewer/tools/GizmoOverlay';
+import { resolve } from '@/i18n/registry';
+import { cleanup, click, render } from '@/test/render';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -77,6 +84,8 @@ function ifc(name: string, body: Body): File {
 const AT = [20, 30, 0] as const; // IFC metres
 const positions = (size: number) => Float32Array.of(0, 0, 0, size, 0, 0, size, 0.2, 3, 0, 0.2, 3);
 const shape = { normals: new Float32Array(12), indices: Uint32Array.of(0, 1, 2, 0, 2, 3) };
+/** The same body as an ordinary mesh, Y-up, where the file places its element. */
+const meshAt = (size: number, { x, y, z }: Point) => ({ ...meshOf(size), origin: [AT[0] + x, AT[2] + z, -AT[1] - y] as [number, number, number] });
 /** The same body as an ordinary mesh, Y-up. */
 function meshOf(size: number): Pick<MeshData, 'positions' | 'normals' | 'indices' | 'origin' | 'color'> {
   const p = positions(size), up = new Float32Array(p.length);
@@ -84,19 +93,28 @@ function meshOf(size: number): Pick<MeshData, 'positions' | 'normals' | 'indices
   return { positions: up, ...shape, origin: [AT[0], AT[2], -AT[1]], color: [1, 1, 1, 1] };
 }
 
+/** Where the file places an element, IFC metres. It starts at zero; an edit that was saved moves it. */
+function placed(text: string, id: number): Point {
+  const refs = (at: string) => (new RegExp(`${at}\\s*=\\s*IFC\\w+\\((.*)\\);`).exec(text)![1]);
+  const placement = [...refs(`#${id}`).matchAll(/#\d+/g)].map(([ref]) => refs(ref)).find((row) => /^(#\d+|\$),#\d+$/.test(row))!;
+  const point = refs(/^#\d+/.exec(refs(placement.split(',')[1]))![0]);
+  const [x, y, z] = point.replace(/[()]/g, '').split(',').map(Number);
+  return { x, y, z };
+}
+
 async function* kernel(this: GeometryProcessor, bytes: Uint8Array): AsyncGenerator<StreamingGeometryEvent> {
   const text = new TextDecoder().decode(new Uint8Array(bytes));
   const [, body] = [...bodies].find(([name]) => text.includes(`'${name}'`))!;
   const size = body.size ?? 6;
   yield { type: 'start', totalEstimate: 1 };
-  const { rtc } = body;
+  const { rtc } = body, part = placed(text, body.id!);
   yield { type: 'rtcOffset', rtcOffset: rtc ?? { x: 0, y: 0, z: 0 }, hasRtc: !!rtc };
   const box = { min: { x: 20, y: 0, z: -30.2 }, max: { x: 20 + size, y: 3, z: -30 } };
   const coordinateInfo: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box,
     hasLargeCoordinates: false, wasmRtcFrame: { ...(rtc ?? { x: 0, y: 0, z: 0 }), needsShift: !!rtc }, ...(rtc ? { wasmRtcOffset: rtc } : {}) };
   const shard = encodeInstancedShard([{ positions: positions(size), ...shape, origin: [5, 0, 0] }],
-    [{ templateIndex: 0, entityId: body.id!, color: [1, 1, 1, 1], transform: [1, 0, 0, AT[0] - 5, 0, 1, 0, AT[1], 0, 0, 1, AT[2], 0, 0, 0, 1] }]);
-  const meshes = body.mesh === false ? [] : [{ expressId: body.wall!, ...meshOf(size) }];
+    [{ templateIndex: 0, entityId: body.id!, color: [1, 1, 1, 1], transform: [1, 0, 0, AT[0] - 5 + part.x, 0, 1, 0, AT[1] + part.y, 0, 0, 1, AT[2] + part.z, 0, 0, 0, 1] }]);
+  const meshes = body.mesh === false ? [] : [{ expressId: body.wall!, ...meshAt(size, placed(text, body.wall!)) }];
   yield { type: 'batch', meshes, instancedShards: [shard], coordinateInfo, totalSoFar: 1 };
   await body.end?.promise;
   yield { type: 'complete', totalMeshes: meshes.length, coordinateInfo };
@@ -106,7 +124,7 @@ let native: ReturnType<typeof appearanceInstanceScene>, renderer: Renderer, root
 let toolbar: ReturnType<typeof useIfcLoader>, federation: ReturnType<typeof useIfcFederation>;
 let FIRST: string, ADDED: string, test = 0;
 /** The shard bytes each load handed over, copied when they were queued. */
-let handedOver: Map<string, { live: ArrayBuffer; then: Uint8Array }>;
+let handedOver: Map<string, { live: ArrayBuffer; copy: Uint8Array }>;
 const remeshed: RemeshRequest[] = [];
 
 function Viewer(): null {
@@ -136,7 +154,7 @@ beforeEach(async () => {
     setModelInstanceFrame: scene.setModelInstanceFrame?.bind(scene) } as unknown as Renderer;
   setGlobalRendererRef({ current: renderer });
   stops = [subscribeModelRotationSync(), subscribeInstancedShards((event) => {
-    if (event.kind === 'enqueued') for (const { modelId, bytes } of event.shards ?? []) handedOver.set(modelId, { live: bytes, then: new Uint8Array(bytes.slice(0)) });
+    if (event.kind === 'enqueued') for (const { modelId, bytes } of event.shards ?? []) handedOver.set(modelId, { live: bytes, copy: new Uint8Array(bytes.slice(0)) });
   })];
   setRemeshClientFactory(async () => ({
     alive: true, setConfig() {}, dispose() {},
@@ -144,8 +162,9 @@ beforeEach(async () => {
       materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
     remesh: async (request) => {
       remeshed.push(request);
-      const [id] = request.targets, size = [...bodies.values()].find((body) => body.id === id && (body.size ?? 0) > 50)!.size!;
-      return { meshes: [{ expressId: id, ...meshOf(size) }], csgFailures: 0, ms: { prepass: 0, produce: 0 } } as unknown as RemeshResult;
+      const { size = 6 } = [...bodies.values()].find((body) => body.id === request.targets[0] && (body.size ?? 0) > 50) ?? {};
+      const text = new TextDecoder().decode(new Uint8Array(request.buffer));
+      return { meshes: [...request.targets].map((id) => ({ expressId: id, ...meshAt(size, placed(text, id)) })), csgFailures: 0, ms: { prepass: 0, produce: 0 } } as unknown as RemeshResult;
     },
   }));
   root = createRoot(document.createElement('div'));
@@ -156,6 +175,7 @@ afterEach(async () => {
   state().activeLoadCanceller?.();
   for (const { end } of bodies.values()) end?.resolve();
   await act(async () => { root.unmount(); });
+  cleanup();
   for (const stop of stops) stop();
   state().setIfcSharedVerticalDatum(false);
   setGlobalRendererRef(null); setRemeshClientFactory(null); discardInstancedShards();
@@ -196,15 +216,15 @@ async function together(id: string, tolerance: number): Promise<void> {
   const exported = withInstancedMeshes({ meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: {} as never }, null)
     .meshes.filter((m) => m.expressId === globalId(id));
   assert.ok(furthest(vertices(exported), mesh) < tolerance, 'exported');
-  const shard = decodeInstancedShard(handedOver.get(id)!.then.slice().buffer);
+  const shard = decodeInstancedShard(handedOver.get(id)!.copy.slice().buffer);
   for (const instance of shard.instances) instance.entityId = globalId(id);
   const backing = { modelId: id, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0] },
     reader: { async *instancedShards() { yield shard; } } } as unknown as ModelGeometryBacking;
   const read = await readInstancedOccurrences(backing, new Set([globalId(id)]), 1);
   assert.ok(furthest(vertices(read), mesh) < tolerance, 'read back from storage');
   for await (const group of materializeBackedOccurrences(backing, 1, () => true)) assert.ok(furthest(vertices(group), mesh) < tolerance, 'in a 2D drawing');
-  const { live, then } = handedOver.get(id)!;
-  assert.deepEqual(new Uint8Array(live), then, 'the bytes the cache stores are as the kernel made them');
+  const { live, copy } = handedOver.get(id)!;
+  assert.deepEqual(new Uint8Array(live), copy, 'the bytes the cache stores are as the kernel made them');
 }
 
 it('moves the parts with the walls when both files use one coordinate system', async () => {
@@ -374,14 +394,114 @@ for (const [what, frame, turned] of [['aligned by its map position', LV95_ACROSS
   });
 }
 
+/** What the geometry stream does with a queued move; this harness mounts the shard drain alone, so the scene holds the parts only. */
+function draw(): void {
+  const pending = state().pendingMeshTranslations ?? new Map<number, [number, number, number]>();
+  for (const { geometryResult } of state().models.values()) for (const { expressId, positions } of geometryResult!.meshes) {
+    pending.get(expressId)?.forEach((by, axis) => { for (let i = axis; i < positions.length; i += 3) positions[i] += by; });
+  }
+  native.scene.translateMeshesForEntities(pending);
+  state().clearPendingMeshTranslations();
+}
+/** Panels show an edit up to 250 ms after it was made. */
+const panels = () => act(() => new Promise<void>((done) => setTimeout(done, 300)));
+const turn = (angle: number) => act(async () => { state().setModelRotation([ADDED], { angle, pivot: [0, 0, 0] }); await settle(); });
+const standing = () => ({ wall: flat(ADDED), part: parts(ADDED) });
+const same = (now: ReturnType<typeof standing>, then: ReturnType<typeof standing>, tolerance: number, when: string) => {
+  for (const what of ['wall', 'part'] as const) assert.ok(furthest(now[what], then[what]) < tolerance, `${what} ${furthest(now[what], then[what])} m away ${when}`);
+};
+
+for (const [what, frame, angle] of [['a map position turns', LV95_ACROSS, 0], ['is turned by hand', LV95, 0.7], ['a projection stretches', WEB, 0], ['a projection stretches and is turned by hand', WEB, 0.7]] as const) {
+  it(`keeps a moved element in place in a model that ${what} (#14907)`, async () => {
+    await both({ frame: LV95 }, { frame });
+    if (angle) await turn(angle);
+    state().setEditEnabled(true);
+    const { id, wall } = bodies.get(ADDED)!, before = standing();
+    for (const local of [wall!, id!]) assert.ok(state().translateEntity(ADDED, local, [3, 2, 0.5]).ok);
+    draw();
+    const moved = standing();
+    assert.ok(furthest(moved.wall, before.wall) > 2);
+    same(moved, { wall: moved.part, part: moved.wall }, 0.001, 'from each other');
+
+    await alignTo(ADDED);
+    await alignTo(FIRST);
+    same(standing(), moved, 0.001, 'after changing the reference model and back');
+    await turn(1.2);
+    await turn(angle);
+    same(standing(), moved, 0.001, 'after turning the model and back');
+
+    const store = model(ADDED).ifcDataStore!, saved = new StepExporter(store, state().mutationViews.get(ADDED)!).export({ schema: 'IFC4', applyMutations: true }).content;
+    await act(async () => { state().clearAllModels(); discardInstancedShards(); native.scene.clear(); await openFirst({ frame: LV95 }); });
+    await act(async () => { await federation.addModel(new File([saved as Uint8Array<ArrayBuffer>], `${ADDED}.ifc`), { modelId: ADDED }); await settle(); });
+    if (angle) await turn(angle);
+    same(standing(), moved, 0.001, 'after saving and opening again');
+  });
+}
+
+it('shows what a script moved along the axes of the file (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_ACROSS });
+  await turn(0.7);
+  state().setEditEnabled(true);
+  const { id, wall } = bodies.get(ADDED)!, before = standing().wall;
+  const meshesOf = (local: number) => vertices(model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === model(ADDED).idOffset + local)); // check-ok: the test's own expectation
+  createStoreAdapter(useViewerStore).transformElements!(ADDED, [wall!, id!], { kind: 'move', delta: [3, 2] });
+  await act(async () => { for (let i = 0; i < 40 && !state().pendingMeshEdits; i++) await settle(); await settle(); });
+  const [x, , z] = displayedMove(state(), ADDED, [3, 0, -2]);
+  assert.ok(Math.abs(x - 3) > 1, 'the scene shows it elsewhere than along its own axes');
+  for (const local of [wall!, id!]) assert.ok(furthest(meshesOf(local), before.map((p) => [p[0] + x, p[1], p[2] + z])) < 1e-3, `${local}`);
+});
+
 it('undoes a move the way the model stands by then (#14907)', async () => {
   await both({ frame: LV95 }, { frame: LV95_ACROSS });
   state().setEditEnabled(true);
-  const { id } = bodies.get(ADDED)!, before = parts(ADDED);
-  const draw = () => { native.scene.translateMeshesForEntities(state().pendingMeshTranslations!); state().clearPendingMeshTranslations(); };
-  assert.ok(state().translateEntity(ADDED, id!, [1, 0, 0]).ok); draw();
+  const { id, wall } = bodies.get(ADDED)!, before = standing();
+  for (const local of [wall!, id!]) assert.ok(state().translateEntity(ADDED, local, [1, 0, 0]).ok);
+  draw();
   await alignTo(ADDED); // the added model now stands in its own axes
-  state().undo(ADDED); isMove(shownMove(id!), [-1, 0, 0]); draw();
+  state().undo(ADDED); state().undo(ADDED);
+  isMove(shownMove(id!), [-1, 0, 0]);
+  draw();
   await alignTo(FIRST);
-  assert.ok(furthest(parts(ADDED), before) < 1e-4, `${furthest(parts(ADDED), before)}`);
+  same(standing(), before, 1e-4, 'after undo');
+});
+
+it('moves only the height when only the height is edited, as a wall offset does (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_ACROSS });
+  state().setEditEnabled(true);
+  assert.ok(state().translateEntity(ADDED, bodies.get(ADDED)!.wall!, [0, 0, 0.4]).ok);
+  isMove(shownMove(bodies.get(ADDED)!.wall!), [0, 0.4, 0]);
+});
+
+it('drags an element along the arrow that is drawn, and saves it in the axes of its file (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_ACROSS });
+  const { wall } = bodies.get(ADDED)!, scale = 10; // pixels per metre, seen from above
+  useViewerStore.setState({ workspaceMode: 'view', editEnabled: true });
+  state().translateEntity(ADDED, wall!, [0, 0, 0]); // opens the editor
+  state().clearPendingMeshTranslations();
+  state().setCameraCallbacks({ projectToScreen: (p) => ({ x: p.x * scale, y: p.z * scale }) });
+  useViewerStore.setState({ activeTool: 'select', selectedEntityId: model(ADDED).idOffset + wall!, selectedEntity: { modelId: ADDED, expressId: wall! } }); // check-ok: the test's own expectation
+  await panels();
+  const ui = render(<GizmoOverlay />), x = ui.querySelector('line[stroke="transparent"]')!;
+  assert.ok(x, 'the arrows are drawn');
+  const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((name) => Number(x.getAttribute(name)));
+  assert.ok(Math.abs(x2 - x1) < 0.01 && y2 < y1, 'the file\'s x arrow points north');
+  const pointer = (type: string, clientY: number) => act(() => { x.dispatchEvent(new window.PointerEvent(type, { bubbles: true, clientX: 0, clientY, pointerId: 1 })); });
+  pointer('pointerdown', 0); pointer('pointermove', -20); pointer('pointerup', -20);
+  isMove(shownMove(wall!), [0, 0, -2], 1e-4);
+  assert.ok(Math.abs(state().readEntityPosition(ADDED, wall!)![0] - 2) < 1e-4);
+});
+
+it('says on the edit card that the axes are those of the file, only where the model is turned (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_ACROSS });
+  state().setEditEnabled(true);
+  for (const id of [FIRST, ADDED]) assert.ok(state().translateEntity(id, bodies.get(id)!.wall!, [0, 0, 0]).ok); // opens the editor
+  state().clearPendingMeshTranslations();
+  await panels();
+  const card = (id: string) => render(<GeometryEditCard modelId={id} entityId={bodies.get(id)!.wall!} />);
+  const hint = resolve('geometryExport.editCard.turnedModelHint');
+  const turnedCard = card(ADDED);
+  assert.ok(turnedCard.textContent!.includes(hint));
+  click([...turnedCard.querySelectorAll('button')].find((button) => button.textContent === '+')!);
+  isMove(shownMove(bodies.get(ADDED)!.wall!), [0, 0, -0.5]);
+  assert.ok(!card(FIRST).textContent!.includes(hint));
 });

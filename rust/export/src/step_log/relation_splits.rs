@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use ifc_lite_core::slot;
 
 pub(crate) use crate::relation_settlement::DefinedRelation;
-use crate::relation_settlement::{involved, set_label, shared_sets, NamedSets, Settlement};
+use crate::relation_settlement::{involved, lists_all, set_label, shared_sets, NamedSets, Settlement};
 use crate::step_reference_list::{reference_list, slot_references, typed_property_definitions, unique, with_property_definitions};
 
 use super::cow::attribute_edit;
@@ -207,11 +207,9 @@ pub(crate) fn split_for_ifc2x3(pass: &mut Pass<'_, '_>, index: &RelationIndex) {
             continue;
         };
         let carriers: HashSet<u32> = own.related.iter().copied().collect();
-        let listed: HashSet<u32> = relation.related.iter().copied().collect();
-        let complete = listed.len() == relation.related.len() && carriers.is_subset(&listed);
         let split = RelationSplit {
-            leaving: listed.difference(&carriers).copied().collect(),
-            related: (!complete).then(|| own.related.clone()),
+            leaving: relation.related.iter().copied().filter(|id| !carriers.contains(id)).collect(),
+            related: (!lists_all(&relation.related, own)).then(|| own.related.clone()),
             set_ids: Some(own.set_ids.clone()),
             parts: settlement.added(*rel).map(|part| (ids.mint(pass, *rel, part), part.clone())).collect(),
         };

@@ -103,7 +103,7 @@ pub(super) fn has_measurable_region(inside: &[PTri], caps: &[PTri]) -> bool {
 /// cancels untouched hairline flux; the AABB drift bounds any dependence left
 /// in the before/after difference. Reject only when the ENTIRE change interval
 /// is below the established 1e-9 m³ measurable-removal threshold.
-pub(super) fn consolidated_change_is_measurable(before: &Mesh, after: &Mesh) -> bool {
+pub(in crate::router::voids) fn consolidated_change_is_measurable(before: &Mesh, after: &Mesh) -> bool {
     let (_, delta, drift) = mesh_change_interval(before, after);
     delta.is_finite() && drift.is_finite() && delta.abs() + drift >= 1.0e-9
 }
@@ -135,7 +135,7 @@ pub(super) fn mesh_change_interval(before: &Mesh, after: &Mesh) -> (f64, f64, f6
 /// The local quantization model documented by `kernel::mesh_volume::mesh_volume`
 /// is surface_area * SNAP_GRID. Both boundaries can move, so their areas add;
 /// no world-coordinate magnitude or candidate-fragment envelope sets this bound.
-pub(super) fn result_volume_within_bounds(before: &Mesh, after: &Mesh, cutter_volume: f64) -> bool {
+pub(in crate::router::voids) fn result_volume_within_bounds(before: &Mesh, after: &Mesh, cutter_volume: f64) -> bool {
     let (volume, raw_delta, drift) = mesh_change_interval(before, after);
     let delta = raw_delta * volume.signum();
     let area = |mesh: &Mesh| {

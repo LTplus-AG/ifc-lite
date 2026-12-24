@@ -26,6 +26,10 @@ fn context(bounds: Option<(Point3<f64>, Point3<f64>)>) -> VoidContext {
     let (y, z) = (0.15 + 1.3e-4, 1.0 + 1.7e-4);
     let mut cutter = boxed([-1.3, -y, -z], [-0.3, y, z]);
     cutter.merge(&boxed([0.3, -y, -z], [1.3, y, z]));
+    // Hollow, or the face cut would take it, and rightly.
+    let mut hollow = boxed([-0.9, -0.05, -0.05], [-0.8, 0.05, 0.05]);
+    hollow.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    cutter.merge(&hollow);
     let mut frame = OpeningFrame::from_depth(Vector3::y()).unwrap();
     frame.near_axis_bounds = bounds;
     let opening = CutterKind::DiagonalRectangular(cutter, frame);

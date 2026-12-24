@@ -244,7 +244,7 @@ pub use diag::{take_prism_defers, take_prism_stats};
 
 mod cap_cdt;
 mod caps;
-mod checks;
+pub(super) mod checks;
 mod cut;
 mod decompose;
 mod detect;

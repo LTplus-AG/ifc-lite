@@ -23,6 +23,7 @@ use crate::Mesh;
 
 mod bool2d;
 mod exact;
+mod faces;
 mod inner;
 mod param_rect;
 mod partition;
@@ -37,6 +38,7 @@ pub(super) enum HostStage {
     Partition,
     ParamRect,
     Bool2d,
+    Faces,
     Prism,
 }
 
@@ -45,10 +47,11 @@ pub(super) enum HostStage {
 /// Reordering this list changes which cut a host gets, and so its geometry
 /// and diagnostics: it is a determinism-contract change, not a refactor
 /// (`docs/architecture/mesh-determinism.md`).
-pub(super) const HOST_STAGES: [HostStage; 4] = [
+pub(super) const HOST_STAGES: [HostStage; 5] = [
     HostStage::Partition,
     HostStage::ParamRect,
     HostStage::Bool2d,
+    HostStage::Faces,
     HostStage::Prism,
 ];
 
@@ -101,6 +104,7 @@ impl HostStage {
             Self::Partition => partition::try_cut(execution, host, ctx, element_id),
             Self::ParamRect => param_rect::try_cut(execution, host, ctx),
             Self::Bool2d => bool2d::try_cut(execution, host, ctx, element_id),
+            Self::Faces => faces::try_cut(execution, host, ctx, element_id),
             Self::Prism => prism::try_cut(execution, host, ctx, element_id),
         }
     }

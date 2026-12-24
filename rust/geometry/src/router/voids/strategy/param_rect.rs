@@ -6,11 +6,12 @@
 //! own placement frame, when the parametrics were captured and reconcile.
 
 use super::super::geom::{
-    rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
+    corner_shift, rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
 use super::super::flush::{flush_band_at, FLUSH_BAND};
 use super::super::hygiene;
 use super::{Cut, VoidContext};
+use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::aabb::Aabb3;
 use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
@@ -128,7 +129,13 @@ impl Execution {
         // Axes on which storage may have moved a host face onto or past a floor.
         let mut unclear = [false; 3];
         for op in &param.openings {
-            let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
+            let turned = rt * op.r;
+            let map = signed_permutation_map(&turned, 1.0e-3)?;
+            // The boxes below drop this turn. With the half step the grid adds, no
+            // corner may end up more than one step off.
+            if corner_shift(&turned, &map, &op.half) > 0.5 * SNAP_GRID {
+                return None;
+            }
             let cf = rotate_point(
                 &rt,
                 op.center.x - host.center.x,

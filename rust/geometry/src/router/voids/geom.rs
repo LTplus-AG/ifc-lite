@@ -210,7 +210,7 @@ pub(super) fn extent_along_axis(mesh: &Mesh, axis: &Vector3<f64>) -> Option<f64>
 
 pub(crate) use frame_rotate::signed_permutation_map;
 pub(super) use frame_rotate::{
-    rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, thin_axis,
+    corner_shift, rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, thin_axis,
 };
 pub(crate) use opening_frame::{bounds_are_the_box, infer_opening_frame, is_rectangular_box_mesh};
 pub(super) use opening_frame::box_in_frame;

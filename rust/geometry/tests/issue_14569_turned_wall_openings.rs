@@ -210,63 +210,22 @@ fn surface_added(solid: &Box3, cut: &Box3) -> f64 {
         .sum()
 }
 
-/// The default route: with the fast paths off, no known fault shows here.
-fn default_route() -> bool {
-    std::env::var("IFC_LITE_PRISM_CUT").map_or(true, |switch| switch != "0")
-}
-
-/// What a case is off beyond the rounding, in litres, for a fault with its own
-/// issue.
-#[derive(Clone, Copy, Default)]
-struct Known {
-    /// It may remove up to this much more.
-    overcut: f64,
-    /// It is off by this much. A case that is not any longer fails, so that
-    /// it is taken off the list.
-    off: f64,
-}
-
-/// #14843: the cut of an extruded wall by a recess extruded across it goes
-/// 0.1 mm past the recess's floor. Remove this with #14843.
-fn floor_overcut(host: Body, opening: Body, solid: &Box3, cut: &Box3) -> Known {
-    let has_floor = cut[1][0] > solid[1][0];
-    if !default_route() || !has_floor || (host, opening) != (Body::SweptUp, Body::SweptAcross) {
-        return Known::default();
-    }
-    let floor = (cut[0][1] - cut[0][0]) * (cut[2][1] - cut[2][0]);
-    Known { overcut: 1.0e-4 * floor * 1000.0, ..Known::default() }
-}
-
-/// #14857: four cases, each layer layout with an opening swept up and one as
-/// triangles. The recess cut at its own size tears, so the wall keeps the cut
-/// it had before #14569: the recess's bounds, whose corner lies `sin(turn)` in
-/// the core. Of a 1 m by 1 m recess that takes a wedge of half that depth.
-fn cut_as_its_bounds(turn: f64, core: &Box3, opening: Body, cut: &Box3, local_frame: bool) -> Known {
-    let listed = turn == 0.375 && *core != WALL && *cut == TO_CORE && opening != Body::SweptAcross;
-    if !(listed && default_route() && !local_frame) {
-        return Known::default();
-    }
-    Known { off: -0.5 * turn.to_radians().tan() * 1000.0, ..Known::default() }
-}
-
 /// Both vertex storages of one case: absolute (server) and relative to the
-/// element's own origin (browser). `limit` is in litres, either way; `known`
-/// is asked per storage. No case may have an open edge.
-fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, limit: f64, known: impl Fn(bool) -> Known) {
+/// element's own origin (browser). `limit` is in litres, either way. No
+/// case may have an open edge.
+fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, limit: f64) {
     for local_frame in [false, true] {
         let (litres, open) = cut_error(content, local_frame, expected);
-        let Known { overcut, off } = known(local_frame);
-        let (least, most) = (off - limit - overcut, off + limit);
-        let line = format!("{case} local_frame={local_frame}: {litres:+.4} l, limit {least:+.4} {most:+.4}, {open} open edges");
+        let line = format!("{case} local_frame={local_frame}: {litres:+.4} l, limit {limit:.4}, {open} open edges");
         println!("{line}");
-        if !(least..=most).contains(&litres) || open != 0 {
+        if !(litres.abs() <= limit) || open != 0 {
             failures.push(line);
         }
     }
 }
 
-/// At 0.002°, 0.0035° and 0.375° the cut of a two-layer wall tears (#14857):
-/// without the second cut in `closed_cut` those cases have open edges.
+/// 0.002°, 0.0035° and 0.375° are where the exact kernel's cut of a two-layer
+/// wall tears (#14857).
 const TURNS: [f64; 19] = [
     0.0, 0.001, 0.002, 0.003, 0.0035, 0.006, 0.008, 0.01, 0.05, 0.168, 0.375, 0.5, 0.9, 0.99, 1.0,
     1.5, -0.3, 89.7, 180.4,
@@ -282,8 +241,7 @@ fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
                     let content = model(turn, element, (host_body, *host), &[(body, *cut, 0.0)]);
                     let case = format!("{turn}° {host_body:?} host, {body:?} {name}");
                     let limit = rounding(surface(host) + surface_added(host, cut), turn);
-                    let known = |_| floor_overcut(host_body, body, host, cut);
-                    check(&mut failures, &case, &content, volume(host) - removed, limit, known);
+                    check(&mut failures, &case, &content, volume(host) - removed, limit);
                 }
             }
         }
@@ -322,8 +280,7 @@ fn an_opening_turned_with_a_wall_of_two_layers_removes_its_own_volume() {
                         let case = format!("{turn}° {layers}, {body:?} {name}");
                         let faces = [&core, &finish].map(|layer| surface(layer) + surface_added(layer, &cut));
                         let limit = rounding(faces.iter().sum(), turn);
-                        let known = |local_frame| cut_as_its_bounds(turn, &core, body, &cut, local_frame);
-                        check(&mut failures, &case, &content, whole - removed, limit, known);
+                        check(&mut failures, &case, &content, whole - removed, limit);
                     }
                 }
             }
@@ -360,7 +317,7 @@ fn an_opening_turned_against_its_wall_removes_its_own_volume() {
                     let limit = rounding(surface(&wall) + surface_added(&wall, &WINDOW), turn)
                         + rounding(surface_added(&wall, &second) * wider, turn + own_turn);
                     let case = format!("{turn}° {host_body:?} wall, {body:?} opening {own_turn}° off it");
-                    check(&mut failures, &case, &content, volume(&wall) - removed, limit, |_| Known::default());
+                    check(&mut failures, &case, &content, volume(&wall) - removed, limit);
                 }
             }
         }

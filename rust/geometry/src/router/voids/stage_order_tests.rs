@@ -12,6 +12,7 @@
 //!
 //! - Partition before ParamRect on the finish of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
+//! - Faces before Prism (`face_stage_tests`);
 //! - malformed recut before the flap clip;
 //! - a rejected frame retry restoring the first run's diagnostics;
 //! - the coaxial union before the disjoint-batch plan;
@@ -239,10 +240,13 @@ fn prism_residual_restarts_at_partition() {
     assert_eq!(rest.openings.len(), 1);
     assert_eq!(trimmed.triangle_count(), 12, "the trim restores a complete cuboid");
     assert!((mesh_signed_volume(&trimmed).abs() - 2.4).abs() < 0.0001);
-    let out = router.apply_void_context(host, &ctx, 100);
-    assert_eq!(out.origin, trimmed.origin);
-    assert_eq!(out.positions, trimmed.positions);
-    assert_eq!(out.indices, trimmed.indices);
+    // The face cut, tried first, finds the flush recess clear of the core.
+    let faces = router.try_face_cut(&host, &ctx).expect("the face cut takes both openings");
+    assert_eq!(faces.triangle_count(), 12);
+    assert!((mesh_signed_volume(&faces).abs() - 2.4).abs() < 0.0001);
+    // The residual alone, back at partitioning, changes nothing.
+    assert!(same_mesh(&router.apply_void_context(trimmed.clone(), &rest, 100), &trimmed));
+    assert!(same_mesh(&router.apply_void_context(host, &ctx, 100), &faces));
 }
 
 /// Two recesses across the interface of three touching solids. There is no

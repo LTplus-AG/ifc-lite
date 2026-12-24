@@ -10,6 +10,8 @@ use crate::program::openings::execute::execute;
 // Declared here, not in `mod.rs`, which is at its size budget.
 #[path = "host_frame_tests.rs"]
 mod host_frame_tests;
+#[path = "face_stage_tests.rs"]
+mod face_stage_tests;
 #[path = "stage_order_tests.rs"]
 mod stage_order_tests;
 
@@ -52,6 +54,11 @@ impl GeometryRouter {
         ctx: &VoidContext,
     ) -> Option<(Mesh, Option<VoidContext>)> {
         self.test_execution(|e| e.try_prism_cut(mesh, ctx))
+    }
+
+    pub(super) fn try_face_cut(&self, mesh: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+        let floor = admission::min_opening_volume(self.tessellation_quality());
+        face_cut::run::cut(mesh, ctx, floor).map(|out| out.mesh)
     }
 
     pub(super) fn try_staged_bool2d(

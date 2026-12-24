@@ -17,8 +17,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { cpus, loadavg, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { cpus, homedir, loadavg, tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -62,9 +62,21 @@ process.exit(0);
 `;
 const NAMES = { write: 'write 100,000 edits', record: 'record 100,000 edits', undo: 'undo 10,000 edits', redo: 'redo 10,000 edits' };
 
-function run(command, argv, cwd) {
+/** The package build compiles Rust when it finds wasm-pack, also in ~/.cargo. It gets a search path and a home
+ * folder without it, and then uses the prebuilt engine. */
+function withoutRust() {
+  const bin = join(root, 'bin'), home = join(root, 'home');
+  for (const dir of [bin, home]) mkdirSync(dir, { recursive: true });
+  const pnpm = (process.env.PATH ?? '').split(delimiter).map((dir) => join(dir, 'pnpm')).find((file) => existsSync(file));
+  if (!pnpm) throw new Error('pnpm is not on the search path');
+  for (const [name, file] of [['node', process.execPath], ['pnpm', pnpm]]) writeFileSync(join(bin, name), `#!/bin/sh\nexec "${file}" "$@"\n`, { mode: 0o755 });
+  return { ...process.env, HOME: home, PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
+    COREPACK_HOME: process.env.COREPACK_HOME ?? join(homedir(), '.cache/node/corepack') };
+}
+
+function run(command, argv, cwd, env = process.env) {
   console.log(`> ${command} ${argv.join(' ')}`);
-  const { status, error } = spawnSync(command, argv, { cwd, stdio: 'inherit' });
+  const { status, error } = spawnSync(command, argv, { cwd, env, stdio: 'inherit' });
   if (error || status !== 0) throw new Error(`${command} ${argv[0]} failed: ${error?.message ?? `exit ${status}`}`);
 }
 
@@ -76,7 +88,7 @@ function prepare() {
     run('git', ['worktree', 'add', '-q', '--detach', dir, sha]);
     run('pnpm', ['install', '--frozen-lockfile'], dir);
     run('node', ['scripts/fetch-prebuilt-wasm.mjs'], dir);
-    run('pnpm', ['exec', 'turbo', 'run', 'build', '--filter=@ifc-lite/viewer^...'], dir);
+    run('pnpm', ['exec', 'turbo', 'run', 'build', '--filter=@ifc-lite/viewer^...'], dir, withoutRust());
   }
 }
 
@@ -124,6 +136,7 @@ function measure() {
 
 function clean() {
   for (const { dir } of checkouts) if (existsSync(dir)) run('git', ['worktree', 'remove', '--force', dir]);
+  for (const name of ['bin', 'home']) rmSync(join(root, name), { recursive: true, force: true });
 }
 
 const started = Date.now();

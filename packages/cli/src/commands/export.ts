@@ -17,7 +17,7 @@ import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
-import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
+import { getFlag, fatal, writeOutput, writeWarnings, validateLimit } from '../output.js';
 import { outputOverInput } from '../same-file.js';
 import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
@@ -209,7 +209,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     if (requestedSchema === undefined || requestedSchema.family === store.schemaVersion) {
       if (!outPath) fatal('--out is required for IFC export');
       const result = new StepExporter(store).export({ schema: requestedIfcSchema ?? store.schemaVersion, preserveSource: true });
-      await writeFile(outPath, result.content);
+      await writeFile(outPath, result.content); writeWarnings(result.stats.warnings);
       process.stderr.write(`Written to ${outPath}\n`);
       return;
     }
@@ -333,7 +333,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
         fatal('Filter matched 0 entities — nothing to export. Check --type/--storey/--where/--limit.');
       }
       const exportRefs = filterRequested ? refs : undefined;
-      const content = bim.export.ifc(exportRefs, requestedIfcSchema ? { schema: requestedIfcSchema } : {}) as string;
+      const content = bim.export.ifc(exportRefs, { ...(requestedIfcSchema ? { schema: requestedIfcSchema } : {}), onWarnings: writeWarnings }) as string;
       if (!outPath) fatal('--out is required for IFC export');
       await writeFile(outPath, content, 'utf-8');
       if (filterRequested) {

@@ -71,7 +71,8 @@ pub(crate) enum Route {
     /// reports it (#9668), and an `IfcPresentationStyleAssignment` on an
     /// IFC4X3 target by style flattening (D57).
     Handled,
-    /// Withheld by the whole-file reference pass (#10970, #10971).
+    /// Withheld by the whole-file reference pass (#10970, #10971), as is an
+    /// IfcQuantityNumber below IFC4X3 (#14882).
     Omitted,
     /// A type the source declares and the target does not, written as it is
     /// and named in the warnings: the unresolved types in [`VERBATIM_UPGRADE`].
@@ -87,6 +88,9 @@ pub(crate) enum Route {
 pub(crate) fn missing_type_route(entity_type: &str, new_type: &str, from: &str, to: &str, declared_in_source: bool) -> Route {
     if !matches!(to, "IFC2X3" | "IFC4" | "IFC4X3") || schema_attribute_names(to, new_type).is_some() {
         return Route::Written;
+    }
+    if crate::schema_quantity_number::omits(entity_type, to) {
+        return Route::Omitted;
     }
     match (from, to) {
         (_, "IFC2X3") => Route::Unrepresented,

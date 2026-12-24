@@ -9,7 +9,9 @@ import { prepareAppearanceSerialization } from '../../lib/appearance/serializati
 import { packagePortableIfc } from '../../lib/export/portable-ifc.js';
 import { resolveExportVisibility } from '../../store/exportVisibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '../../store/unboundedStreaming.js';
-import { resolve as t } from '../../i18n/registry.js';
+import { localeCount } from '../../i18n/intlFormat.js';
+import { getLocale, resolve as t } from '../../i18n/registry.js';
+import { toast } from '@/components/ui/toast-store';
 import type { StoreApi } from './types.js';
 import { getDefaultModelId, getModelForRef } from './model-compat.js';
 import { getMutationViewForModel } from './mutation-view.js';
@@ -23,6 +25,16 @@ interface IfcExportOptions {
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
+  onWarnings?: (warnings: readonly string[]) => void;
+}
+
+/** The caller gets only the file's text, so the export's warnings go to `onWarnings`, or on screen and to the console (#14882). */
+function reportWarnings(warnings: readonly string[], onWarnings: IfcExportOptions['onWarnings']): void {
+  if (warnings.length === 0) return;
+  if (onWarnings) return onWarnings(warnings);
+  for (const warning of warnings) console.warn(`[bim.export.ifc] ${warning}`);
+  const shown = warnings.slice(0, 5).map((warning) => warning.slice(0, 300)).join('\n');
+  toast.info(`${t('geometryExport.shell.warningsSummary', localeCount(getLocale(), warnings.length))}\n${shown}`);
 }
 
 /** Validate that a value is an IfcExportOptions object. */
@@ -33,6 +45,7 @@ function isIfcExportOptions(v: unknown): v is IfcExportOptions {
   if (options.filename !== undefined && typeof options.filename !== 'string') return false;
   if (options.includeMutations !== undefined && typeof options.includeMutations !== 'boolean') return false;
   if (options.visibleOnly !== undefined && typeof options.visibleOnly !== 'boolean') return false;
+  if (options.onWarnings !== undefined && typeof options.onWarnings !== 'function') return false;
   return true;
 }
 
@@ -161,6 +174,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     // in lockstep with the viewer's ExportDialog / ExportChangesButton
     // so bugs can't differ across surfaces.
     const exportResult = exporter.export(exportOptions);
+    reportWarnings(exportResult.stats.warnings, options.onWarnings);
     const spliced = spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,

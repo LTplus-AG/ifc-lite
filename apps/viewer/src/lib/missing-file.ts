@@ -41,8 +41,9 @@ export interface MissingFileOptions {
 }
 
 // ../components/StaleDeploymentNotice.tsx connects the store, so this module stays free of it.
-// Until then everything counts as open: no reload takes away what nobody could look at.
-let readOpenWork: () => boolean = () => true;
+// Until then everything counts as open: no reload takes away what nobody could look at. An app that
+// never connects it has no notice either (the embedded viewer), so a failure there is its caller's to show.
+let readOpenWork: (() => boolean) | null = null;
 export function setOpenWorkSource(read: () => boolean): void {
   readOpenWork = read;
 }
@@ -81,7 +82,7 @@ export async function recoverMissingFile({ failure, reload, shownByCaller = fals
       return 'unavailable';
     }
     // Asked after the check: a model may have been opened meanwhile.
-    if (reload && !readOpenWork()) {
+    if (reload && readOpenWork && !readOpenWork()) {
       reload();
       return 'reload';
     }
@@ -112,9 +113,10 @@ export function describeMissingFile(err: unknown): string | null {
 /**
  * Load-failure routing for the model loader: `true` when a notice tells the user
  * what to do (a newer version, or no connection), so the caller skips its error
- * card. Otherwise the card reports the failure, worded by ./load-error-message.ts.
+ * card. Otherwise the card reports the failure, worded by ./load-error-message.ts:
+ * also in an app without the notice, where nobody else would say it (#14899).
  */
 export async function surfaceStaleDeployment(err: unknown): Promise<boolean> {
   if (!isStaleDeploymentError(err)) return false;
-  return await recoverMissingFile({ failure: err, shownByCaller: true }) !== 'unavailable';
+  return await recoverMissingFile({ failure: err, shownByCaller: true }) !== 'unavailable' && readOpenWork !== null;
 }

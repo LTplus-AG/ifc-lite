@@ -217,10 +217,10 @@ export interface CollabSlice {
    * for stores with no STEP placement chain (a recipient's reconstructed IFCX
    * model). Returns null outside a session or when the entity has no placement.
    *
-   * Also the gizmo's "is this entity movable?" gate, via `readEntityPosition` —
-   * so `modelId` is load-bearing twice over: without it the gizmo appears on a
+   * Also the "is this entity movable?" gate, via `readEntityPosition` —
+   * so `modelId` is load-bearing twice over: without it the edit card opens on a
    * PRIVATE model's entities (the room's dense `idToPath` resolves any id), and
-   * dragging it runs the corruption.
+   * using it runs the corruption.
    */
   readCollabPlacement: (modelId: string, entityId: number) => LocalPlacement | null;
   /**

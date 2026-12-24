@@ -25,12 +25,12 @@ import { GeometryUnavailableError } from './geometry-readback';
 // One field list and one semantics for every readback.
 import { mergeReleased } from './store-mesh-readback';
 import { turnRecord } from './turned-records';
-import type { ModelHeading } from '@/lib/model-placement/rotation-geometry';
+import type { MeshPlace, ModelTurn } from '@/lib/model-placement/rotation-bake';
 
 export interface PreviousGeneration {
   meshes: readonly MeshData[] | undefined; backing: ModelGeometryBacking | undefined;
-  /** The heading its flat records hold, and the one the model has when it is asked (#14908). */
-  heading?: ModelHeading | null; headingNow?: () => ModelHeading | null;
+  /** How the model was turned when it was stored, and where a mesh stands when it is asked (#14908). */
+  turn?: ModelTurn | null; placeOf?: (mesh: MeshData) => MeshPlace;
 }
 
 /** Batches of the next generation's meshes, in store order. */
@@ -84,8 +84,11 @@ export async function* replayStoreList(
       else {
         const at = previousIndex(mesh);
         if (at === undefined) throw new GeometryUnavailableError(`Released mesh of entity ${mesh.expressId} has no backed record to carry`);
-        const record = await recordAt(at);
-        batch.push(turnRecord(mergeReleased(mesh, record), record, previous.heading, previous.headingNow?.()));
+        const record = await recordAt(at), merged = mergeReleased(mesh, record), { turn, placeOf } = previous;
+        const member = previous.meshes![at];
+        if (turn && !turn.origins.has(member)) throw new GeometryUnavailableError(`The place of entity ${mesh.expressId} was not kept with its record`);
+        const stored = turn ? { heading: turn.heading, origin: turn.origins.get(member) } : { heading: null, origin: record.origin };
+        batch.push(placeOf ? turnRecord(merged, record, stored, placeOf(mesh)) : merged);
       }
       if (batch.length >= batchSize) { yield batch; batch = []; }
     }

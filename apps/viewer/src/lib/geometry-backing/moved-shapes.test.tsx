@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import { rebaseOriginByRtcDelta } from '@ifc-lite/geometry/rtc-rebase';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
@@ -22,6 +23,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { subscribeModelRotationSync, withModelRotationsUnbaked } from '@/components/viewer/useModelRotationSync';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { useViewerStore } from '@/store';
@@ -203,6 +205,32 @@ it('#14908 a copy that is being written while models are aligned is stored at th
   assert.deepEqual(await read(), turned);
   await turn(0);
   assert.deepEqual(await read(), straight);
+});
+
+it('#14908 a model released turned is read back in place after the federation moves to another anchor', async (t) => {
+  const loaded = await load(t), { model, tap } = loaded, { getState } = useViewerStore, delta = { x: 10, y: 0, z: 0 };
+  t.after(subscribeModelRotationSync());
+  const turn = (degrees: number) => act(async () => getState().setModelRotation([model.id], { angle: degrees * Math.PI / 180, pivot: [5 - (moved ? 10 : 0), 0, 0] }));
+  const read = async () => { await tap.seal(); return (await exported(loaded))[FLAT]; };
+  let moved = false;
+  const straight = await read();
+  await turn(90);
+  const turned = await read();
+  assert.deepEqual([straight, turned], [[0, 0, 0], [5, 0, 5]], 'setup');
+  await loaded.release();
+  assert.equal(loaded.mesh.positions.length, 0, 'setup: released');
+  await act(async () => { // what `convergeFederationRtcFrame` does; it leaves models with repeated shapes alone, so theirs are kept here
+    moved = true;
+    for (const mesh of getState().models.get(model.id)!.geometryResult!.meshes) mesh.origin = rebaseOriginByRtcDelta(mesh.origin, delta);
+    modelRotationBaker.rebaseFrame(model.id, delta);
+    getState().rebasePlacementFrame(new Map([[model.id, delta]]));
+    getState().bumpGeometryContentVersion(true);
+  });
+  assert.deepEqual(await read(), [-5, 0, 5]);
+  await turn(0);
+  assert.deepEqual(await read(), [-10, 0, 0]);
+  await turn(90);
+  assert.deepEqual(await read(), [-5, 0, 5]);
 });
 
 it('#14895 nothing is released while a move has not reached the shapes', async (t) => {

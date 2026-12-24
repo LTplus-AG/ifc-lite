@@ -82,6 +82,10 @@ export interface RotationTarget {
   rotation: ModelRotation;
 }
 
+/** Where a mesh stands: the heading of its model (null: not turned), and the origin the mesh has without it. */
+export interface MeshPlace { heading: ModelHeading | null; origin: MeshData['origin'] }
+export interface ModelTurn { heading: ModelHeading; origins: ReadonlyMap<MeshData, MeshData['origin']> }
+
 interface Entry {
   geometry: Geometry;
   baseline: RotationBaseline;
@@ -129,7 +133,7 @@ export class ModelRotationBaker {
       // A bounded-mode release can free a mesh's live buffers between bakes;
       // trim this baseline's own copy of the same memory whenever it is
       // visited, whether or not the angle changed this pass.
-      dropReleasedVertexBaselines(geometry, entry.baseline, entry.applied);
+      dropReleasedVertexBaselines(geometry, entry.baseline);
       if (!appended && equalRotation(entry.applied, target.rotation)) continue;
       applyModelRotation(geometry, entry.baseline, target.rotation);
       moved.push(modelId);
@@ -141,12 +145,23 @@ export class ModelRotationBaker {
     return moved;
   }
 
-  /** The heading the model's vertices hold now, in the renderer's frame. Null while it is not turned. */
-  headingOf(modelId: string): ModelHeading | null {
-    const applied = this.entries.get(modelId)?.applied;
-    if (!applied || isZeroRotation(applied)) return null;
-    const [px, , pz] = toRenderTranslation(applied.pivot);
-    return { angle: applied.angle, px, pz };
+  /** Where `mesh` stands now. */
+  placeOf(modelId: string, mesh: MeshData): MeshPlace {
+    const entry = this.entries.get(modelId);
+    return { heading: this.headingOf(entry), origin: (entry?.baseline.meshes.get(mesh) ?? mesh).origin };
+  }
+
+  /** Where all meshes of a turned model stand now, to be kept: a change of anchor replaces the origins. Null: not turned. */
+  turnOf(modelId: string): ModelTurn | null {
+    const entry = this.entries.get(modelId), heading = this.headingOf(entry);
+    if (!entry || !heading) return null;
+    return { heading, origins: new Map([...entry.baseline.meshes].map(([mesh, { origin }]) => [mesh, origin])) };
+  }
+
+  private headingOf(entry: Entry | undefined): ModelHeading | null {
+    if (!entry || isZeroRotation(entry.applied)) return null;
+    const [px, , pz] = toRenderTranslation(entry.applied.pivot);
+    return { angle: entry.applied.angle, px, pz };
   }
 
   /**
@@ -205,7 +220,6 @@ export class ModelRotationBaker {
     const moved: string[] = [];
     for (const [modelId, entry] of this.entries) {
       if (geometryFor(modelId) === entry.geometry && !isZeroRotation(entry.applied)) {
-        dropReleasedVertexBaselines(entry.geometry, entry.baseline, entry.applied);
         applyModelRotation(entry.geometry, entry.baseline, ZERO_ROTATION);
         moved.push(modelId);
       }

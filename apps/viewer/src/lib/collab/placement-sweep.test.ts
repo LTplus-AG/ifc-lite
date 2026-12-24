@@ -25,7 +25,7 @@
  * deleting the sweep: the "before" expectation is a permanent part of the test.
  *
  * Note on scope: the sweep hands each drifted entity to `collabSlice`'s
- * `reconcilePlacementMesh`, which resolves the moved mesh's `globalId` — that
+ * `reconcilePlacement`, which resolves the moved mesh's `globalId` — that
  * resolution is #2706's subject and is pinned there
  * (`room-model-target.test.ts` + `scripts/check-collab-room-model-target.mjs`).
  * Here the reconciler stands in as a recorder built from the same exported
@@ -109,7 +109,7 @@ function fakeSession(doc: ReturnType<typeof createCollabDoc>): CollabSession {
 }
 
 /**
- * Stands in for `collabSlice`'s `reconcilePlacementMesh`: pushes the
+ * Stands in for `collabSlice`'s `reconcilePlacement`: pushes the
  * *incremental* renderer delta since this client last reconciled the entity,
  * and records the new absolute target in the applied maps. The arithmetic and
  * the maps are the production ones (same module, same functions) — only the

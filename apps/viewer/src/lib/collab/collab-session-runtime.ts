@@ -51,6 +51,7 @@ export {
 export { noteSent, noteTheirs } from './sent-edits';
 export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
+export { hasOwnFile } from './placement-into-file';
 export {
   applyCollabRotateEntity,
   applyCollabTranslateEntity,
@@ -58,6 +59,11 @@ export {
   runMirrorEntityGeometry,
   runMirrorEntityRestore,
 } from '@/store/slices/collabSlice.mirrors';
+export {
+  moveAlongModel,
+  reconcilePlacement,
+  takeEarlierPlacements,
+} from '@/store/slices/collabSlice.placement';
 
 export async function runOwnerSeedPhase(params: {
   bootstrapped: BootstrappedCollabSession;

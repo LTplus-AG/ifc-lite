@@ -65,10 +65,9 @@ export function yawOf(placement: LocalPlacement | null): number {
 /**
  * Renderer-frame (Y-up) translation that positions an entity's mesh per
  * `placement`, measured from its baked `baseline`. The mesh is baked at the
- * baseline, so only the difference is applied. IFC is Z-up storey-local; the
- * renderer is Y-up: (x, y, z) → (x, z, -y). (This matches the owner's existing
- * `translateEntity` mapping, and shares its "parent placement is unrotated"
- * simplification — fine for storey-local edits.)
+ * baseline, so only the difference is applied. The room holds moves along the
+ * model's axes, IFC Z-up (rooms of an older version may hold a storey's); the
+ * renderer is Y-up: (x, y, z) → (x, z, -y).
  */
 export function rendererDeltaForPlacement(
   baseline: LocalPlacement | null,
@@ -81,6 +80,25 @@ export function rendererDeltaForPlacement(
   const dy = placement.location[1] - by;
   const dz = placement.location[2] - bz;
   return [dx, dz, -dy];
+}
+
+/**
+ * What `placement` adds to what is already applied (nothing by default), or
+ * null when that is not worth pushing. `move` and `yaw` are zero where only the
+ * other one changed; `target` and `targetYaw` are the new totals to remember.
+ */
+export function placementChange(
+  baseline: LocalPlacement | null,
+  placement: LocalPlacement,
+  appliedLoc: readonly [number, number, number] = [0, 0, 0],
+  appliedYaw = 0,
+): { target: [number, number, number]; targetYaw: number; move: [number, number, number]; yaw: number } | null {
+  const target = rendererDeltaForPlacement(baseline, placement);
+  const move: [number, number, number] = [target[0] - appliedLoc[0], target[1] - appliedLoc[1], target[2] - appliedLoc[2]];
+  const targetYaw = yawOf(placement) - yawOf(baseline), by = targetYaw - appliedYaw;
+  const yaw = by - 2 * Math.PI * Math.round(by / (2 * Math.PI)); // never a full turn
+  const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
+  return moved || turned ? { target, targetYaw, move: moved ? move : [0, 0, 0], yaw: turned ? yaw : 0 } : null;
 }
 
 /** The doc reads the sweep needs, injected exactly as `collabSlice` wires them. */
@@ -139,18 +157,8 @@ export function collectPlacementDrift(
     const baseline = api.getPlacementBaseline(doc, path);
     if (!baseline) continue;
 
-    const target = rendererDeltaForPlacement(baseline, placement);
     const key = keyFor(entityId);
-    const applied = appliedLoc?.get(key) ?? [0, 0, 0];
-    const movedEnough =
-      Math.abs(target[0] - applied[0]) >= PLACEMENT_EPS ||
-      Math.abs(target[1] - applied[1]) >= PLACEMENT_EPS ||
-      Math.abs(target[2] - applied[2]) >= PLACEMENT_EPS;
-
-    const targetYaw = yawOf(placement) - yawOf(baseline);
-    const turnedEnough = Math.abs(targetYaw - (appliedYaw?.get(key) ?? 0)) >= YAW_EPS;
-
-    if (movedEnough || turnedEnough) out.push({ path, entityId, placement });
+    if (placementChange(baseline, placement, appliedLoc?.get(key), appliedYaw?.get(key))) out.push({ path, entityId, placement });
   }
   return out;
 }

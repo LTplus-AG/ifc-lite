@@ -21,9 +21,17 @@ const releasedCounts = new WeakMap<MeshData, ReleasedCounts>();
 
 export interface MeshGeometryCounts { triangles: number; vertices: number }
 
+let anyReleased = false;
+/**
+ * Whether shapes were ever released on this page. From then on the scene may hold only some shapes of a model it shows. The
+ * scene cannot say so itself: it calls itself resident again as soon as it holds one shape.
+ */
+export const shapesWereReleased = (): boolean => anyReleased;
+
 export function retainReleasedMeshProvenance(
   mesh: MeshData, cleared: { positions?: Float32Array; indices?: Uint32Array } = {},
 ): void {
+  anyReleased = true;
   if (nonempty(mesh)) released.set(mesh, { owner: mesh.expressId, item: mesh.geometryItemId });
   // Only a populated mesh has counts to retain: releasing an already-released
   // mesh must not overwrite them with zero.

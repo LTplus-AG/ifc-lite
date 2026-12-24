@@ -55,6 +55,11 @@ export interface OpfsManifestEntry {
   sourceContentKey?: string;
   /** Renderer policy key (`sceneSnapshotKey`) the stored `gpu.bin` was captured under. */
   sceneSnapshotKey: string;
+  /**
+   * `false`: the writer checked that this model offers no World View, so its scene can draw before the
+   * metadata decodes. Absent on entries written before the check was recorded: every section is validated first.
+   */
+  worldView?: false;
   /** Total OPFS disk footprint of this entry in bytes (metadata, GPU, source, and CPU geometry). */
   totalBytes: number;
   createdAt: number;

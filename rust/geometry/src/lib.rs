@@ -243,7 +243,9 @@ pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};
 pub use float_order::cmp_f64_nan_last;
+#[allow(deprecated)]
 pub use grid_axis::grid_axis_endpoints;
+pub use grid_axis::GridAxisReader;
 pub use indexed_curve::sample_indexed_segments;
 pub use geom_hash::{
     hash_mesh_world, GeometryClosure, GeometryHasher, DEFAULT_GEOM_HASH_TOLERANCE,

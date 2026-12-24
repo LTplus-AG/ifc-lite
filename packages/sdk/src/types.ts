@@ -304,6 +304,10 @@ export type BimEventType =
 export type BimEventData = {
   'selection:changed': { refs: EntityRef[] };
   'visibility:changed': Record<string, never>;
+  /**
+   * Sent once per model, when its data can be read. A viewer may draw and list the model earlier; until this event,
+   * calls that read or change model data can throw. Models without IFC data (GLB, terrain, point cloud) are announced too.
+   */
   'model:loaded': { model: ModelInfo };
   'model:removed': { modelId: string };
   'mutation:changed': { modelId: string; count: number };

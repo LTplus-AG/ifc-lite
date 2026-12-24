@@ -210,19 +210,20 @@ copies of one file, so that every IFC identity collides on purpose:
 3. Rejoin: close the recipient, open the link again — still two models.
 4. Export on the recipient: the Export dialog lists both `room:*` models
    like any federation. Room models are IFC5, and merged export is STEP-only,
-   so export each to its own `.ifcx`. Inside, the entity paths are the model's
-   own `/<GlobalId>` paths — the room's slot (`/m0/…`, `/m1/…`) is stripped on
-   export, so either copy's file reads like a single-model room export and
-   diffs against the other where the copies actually differ (here: the
-   member's texture).
+   so export each to its own `.ifcx`. Inside, the entity paths are those of the
+   original file, bare GlobalIds for a STEP model — the room's slot (`/m0/…`,
+   `/m1/…`) is stripped on export, so either copy's file can be laid over the
+   original and diffs against the other where the copies actually differ
+   (here: the member's texture).
 
 What to look for in the doc (DevTools, `session.doc`): the `models` map holds
 `m0` and `m1`, and every entity path is `/m0/<GlobalId>` or `/m1/<GlobalId>`.
 The recipient's own store keys entities by that room path too (the inspector
 shows `/m1/<GlobalId>` as the GlobalId); only the exported file is un-homed.
 
-Known limit: an IFCX seed re-homes `children` / `inherits` references under
-the slot, but not path-valued *attributes* of a custom schema — the runtime
+Known limit: an IFCX seed re-homes `children` / `inherits` references, the image
+of a texture, space boundaries and system memberships under the slot, but not
+path-valued *attributes* of a custom schema — the runtime
 cannot tell a path-typed attribute from a string. Such an attribute keeps the
 file's unqualified path and dangles on a recipient. STEP seeds are unaffected.
 

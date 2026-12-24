@@ -27,16 +27,16 @@ export function nodesByPath(data: readonly IfcxNode[]): Iterable<IfcxNode[]> {
  */
 export function mergeNodes(first: IfcxNode, later: readonly IfcxNode[]): IfcxNode {
   const attributes = { ...first.attributes };
-  const inherits = { ...first.inherits };
+  const inherits = new Map(Object.entries(first.inherits ?? {}));
   for (const node of later) {
     Object.assign(attributes, node.attributes);
     for (const [role, target] of Object.entries(node.inherits ?? {})) {
       // The last template wins, so one that is set again after a `null` goes last.
-      if (target === null) delete inherits[role];
-      else inherits[role] = target;
+      if (target === null) inherits.delete(role);
+      else inherits.set(role, target);
     }
   }
-  return { ...first, attributes, inherits };
+  return { ...first, attributes, inherits: Object.fromEntries(inherits) };
 }
 
 /**
@@ -78,6 +78,15 @@ interface RawIfcxNode {
   inherits?: Record<string, unknown>;
 }
 
+/** The edges a node sets, and the names it removes. `fromEntries` keeps one that is called `__proto__`. */
+function decodeEdges(edges: Record<string, unknown> | undefined): [set: Record<string, string>, removed: string[]] {
+  const entries = Object.entries(edges ?? {});
+  return [
+    Object.fromEntries(entries.filter((edge): edge is [string, string] => typeof edge[1] === 'string')),
+    entries.filter(([, target]) => target === null).map(([name]) => name),
+  ];
+}
+
 /**
  * `stripTombstone` splits the two readers apart. The overlay applier
  * acts on `ifclite::deleted` and must not leave the marker behind as an
@@ -111,18 +120,8 @@ export function decodeNode(node: IfcxNode, stripTombstone: boolean): DecodedNode
   // in the flat attributes branch.
   const inflated = inflateStructuredAttributes(rawAttributes);
 
-  const children: Record<string, string> = {};
-  const removedChildren: string[] = [];
-  for (const [role, target] of Object.entries(rawNode.children ?? {})) {
-    if (typeof target === 'string') children[role] = target;
-    else if (target === null) removedChildren.push(role);
-  }
-  const inherits: Record<string, string> = {};
-  const removedInherits: string[] = [];
-  for (const [role, target] of Object.entries(rawNode.inherits ?? {})) {
-    if (typeof target === 'string') inherits[role] = target;
-    else if (target === null) removedInherits.push(role);
-  }
+  const [children, removedChildren] = decodeEdges(rawNode.children);
+  const [inherits, removedInherits] = decodeEdges(rawNode.inherits);
 
   return {
     path,

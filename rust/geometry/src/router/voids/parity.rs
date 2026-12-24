@@ -268,12 +268,15 @@ const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.53
 /// enclose the point in exactly one layer, or when two independent rays
 /// disagree (see [`point_inside_mesh_agreed`], which this implies).
 pub(in crate::router::voids) fn enclosing_winding_agreed(mesh: &Mesh, point: Point3<f64>) -> Option<i32> {
-    let along = |dir: Vector3<f64>| -> i32 {
-        let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
-        crossings(mesh, &ray).map(|t| if ray.leaves_through(&t) { 1 } else { -1 }).sum()
-    };
-    let winding = along(PARITY_DIR_A);
-    (winding.abs() == 1 && along(PARITY_DIR_B) == winding).then_some(winding)
+    let winding = winding_along(mesh, point, PARITY_DIR_A);
+    (winding.abs() == 1 && winding_along(mesh, point, PARITY_DIR_B) == winding).then_some(winding)
+}
+
+/// Shells the ray leaves less those it enters.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn winding_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> i32 {
+    let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
+    crossings(mesh, &ray).map(|t| if ray.leaves_through(&t) { 1 } else { -1 }).sum()
 }
 
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {

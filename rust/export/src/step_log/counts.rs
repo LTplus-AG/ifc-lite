@@ -107,7 +107,7 @@ pub(crate) fn property_token(pass: &mut Pass<'_, '_>, host: u32, record: u32, se
         .filter(|(_, inner)| is_digits(inner));
     let changed = match digits {
         Some((count, digits)) => (count || prop.ty == pvt::INTEGER) && !is_given(&prop.value, digits),
-        None => token == "$" && (prop.ty == pvt::INTEGER || prop.ty == pvt::REAL && json_number(&prop.value).is_some_and(f64::is_finite)),
+        None => token == "$" && (prop.ty == pvt::INTEGER || prop.ty == pvt::REAL && json_number(&prop.value).is_some()),
     };
     if changed && !prop.value.is_null() {
         let written = digits.map(|(_, digits)| digits.to_string());

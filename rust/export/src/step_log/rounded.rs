@@ -12,13 +12,14 @@ use super::finished::Changed;
 use super::jsval::{js_number_to_string, json_number};
 use super::pass::Pass;
 
-/// The values rounded in one slot: each as given, and the digits written.
-pub(crate) type Notes = Vec<(String, String)>;
+/// The values rounded in one slot: each as given, and the digits written, or
+/// `None` for a number that is not finite, which leaves the slot without a value.
+pub(crate) type Notes = Vec<(String, Option<String>)>;
 
 /// `noteSlot`'s filter: keeps `value` if `digits` is another number.
 pub(crate) fn note(notes: &mut Notes, value: &Value, digits: &str) {
     if !is_given(value, digits) {
-        notes.push((shown(value), digits.to_string()));
+        notes.push((shown(value), Some(digits.to_string())));
     }
 }
 
@@ -76,6 +77,8 @@ pub(crate) fn is_given(value: &Value, digits: &str) -> bool {
 pub(crate) fn message(place: &str, given: &str, digits: Option<&str>, holder: &str) -> String {
     match digits {
         Some(digits) => format!("{place}: {given} was written as {digits}, because this {holder} holds whole numbers only."),
+        // Text is shown in quotes, so these are numbers.
+        None if matches!(given, "Infinity" | "-Infinity" | "NaN") => format!("{place}: {given} is not a finite number, so the {holder} was written without a value."),
         None => format!("{place}: {given} cannot be written as a whole number, so the {holder} was written without a value."),
     }
 }
@@ -114,8 +117,8 @@ impl Rounded {
             pass.rounded.extend(notes.into_iter().map(|(given, digits)| Changed {
                 record: id,
                 attribute: attribute.clone(),
-                message: message(&place, &given, Some(&digits), "attribute"),
-                written: Some(digits),
+                message: message(&place, &given, digits.as_deref(), "attribute"),
+                written: digits,
             }));
         }
     }
@@ -147,16 +150,16 @@ mod tests {
     #[test]
     fn an_edit_of_a_slot_replaces_its_notes_14870() {
         let mut rounded = Rounded::default();
-        rounded.set(8, vec![("2.5".into(), "3".into())]);
-        rounded.set(9, vec![("1.5".into(), "2".into())]);
+        rounded.set(8, vec![("2.5".into(), Some("3".into()))]);
+        rounded.set(9, vec![("1.5".into(), Some("2".into()))]);
         rounded.set(8, Notes::new());
-        assert_eq!(rounded.0, [(9, vec![("1.5".to_string(), "2".to_string())])]);
+        assert_eq!(rounded.0, [(9, vec![("1.5".to_string(), Some("2".to_string()))])]);
     }
 
     #[test]
     fn a_retype_moves_the_notes_with_the_attribute_14870() {
         let mut rounded = Rounded::default();
-        rounded.set(8, vec![("2.5".into(), "3".into())]);
+        rounded.set(8, vec![("2.5".into(), Some("3".into()))]);
         assert!(rounded.clone().retyped("IFCSTAIRFLIGHT", "IFCWALL", "IFC4").0.is_empty());
         assert_eq!(rounded.retyped("IFCSTAIRFLIGHT", "IFCSTAIRFLIGHT", "IFC4").0.len(), 1);
     }

@@ -115,3 +115,15 @@ fn a_merge_names_a_refused_edit_15019() {
         assert_eq!(about(&warnings, "not written"), [&message]);
     }
 }
+
+#[test]
+fn a_merge_names_a_model_without_an_id_by_its_number_15029() {
+    let edit = log(json!({ "type": "UPDATE_ATTRIBUTE", "entityId": 40, "attributeName": "LengthValue", "newValue": "long" }), json!([]));
+    let source = file("IFC4");
+    let other = source.replace("0OSu", "1OSu");
+    let models = [&source, &other].map(|text| MergedModel { content: text.as_bytes(), id: String::new(), included: None });
+    let options = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+    let (_, stats) = export_merged_models_with_logs(&models, &[Some(&edit), Some(&edit)], &options).unwrap();
+    let message = |model| format!("Model {model}: entity #40: attribute LengthValue not written - \"long\" is not a number and the slot is REAL-typed");
+    assert_eq!(about(&stats.warnings, "not written"), [&message(0), &message(1)]);
+}

@@ -78,11 +78,11 @@ export class LocalBackendCore implements BimBackend {
     this.selection = tracked(createSelectionAdapter(store));
     this.visibility = tracked(createVisibilityAdapter(store));
     this.viewer = tracked(createViewerAdapter(store));
-    this.mutate = refusingUnreadModel(store, createMutateAdapter(store));
+    this.mutate = refusingUnreadModel(store, createMutateAdapter(store), ['batchBegin', 'batchEnd']);
     this.store = reading(createStoreAdapter(store));
     this.spatial = reading(createSpatialAdapter(store));
     this.lens = tracked(createLensAdapter(store));
-    this.export = reading(exportAdapter);
+    this.export = tracked(refusingUnreadModel(store, exportAdapter, ['download'])); // saves what the caller has already
     this.files = tracked(createFilesAdapter(store));
     this.schedule = reading(createScheduleAdapter(store));
     this.structural = reading(createStructuralAdapter(store));

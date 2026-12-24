@@ -16,6 +16,8 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { createBimContext } from '@ifc-lite/sdk';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
+import { LocalBackend } from '../local-backend.js';
 import { createMutateAdapter } from './mutate-adapter.js';
 
 const MODEL_ID = 'batch-model';
@@ -158,5 +160,26 @@ describe('bim.mutate.batch through the viewer mutate adapter', () => {
     mutate.batchBegin('a');
     assert.throws(() => mutate.batchEnd('b'), /does not match the open batch "a"/);
     mutate.batchEnd('a');
+  });
+
+  it('closes when another model is drawn but not read yet, as one undo step, and leaves the next batch its own (#14752)', async () => {
+    const bim = createBimContext({ backend: new LocalBackend(useViewerStore) }), { undo } = useViewerStore.getState();
+    let read: ReturnType<typeof storedSceneDrawn> | undefined;
+    const done = await bim.mutate.batchAsync('first', async () => {
+      bim.mutate.setProperty(ref(50), 'Pset_WallCommon', 'FireRating', 'EI30');
+      bim.mutate.setProperty(ref(51), 'Pset_WallCommon', 'FireRating', 'EI30');
+      useViewerStore.setState(({ models }) => ({ models: new Map(models).set('drawn', { ...fixtureModel('drawn'), ifcDataStore: null }) }));
+      read = storedSceneDrawn({ id: 'drawn', name: 'drawn.ifc' });
+      assert.throws(() => bim.mutate.setProperty(ref(52), 'Pset_WallCommon', 'FireRating', 'EI30'), /still being read/);
+      return 'the work';
+    });
+    assert.equal(done, 'the work', 'its result is not lost to the end of the batch');
+    bim.mutate.batch('in between', () => {});
+    read?.(true);
+    bim.mutate.setProperty(ref(52), 'Pset_WallCommon', 'FireRating', 'EI60'); // on its own
+    bim.mutate.batch('second', () => { for (const id of walls) bim.mutate.setProperty(ref(id), 'Pset_WallCommon', 'FireRating', 'EI90'); });
+    const steps = [walls.map(rating)];
+    for (let i = 0; i < 3; i++) { undo(MODEL_ID); steps.push(walls.map(rating)); }
+    assert.deepEqual(steps, [['EI90', 'EI90', 'EI90'], ['EI30', 'EI30', 'EI60'], ['EI30', 'EI30', null], [null, null, null]]);
   });
 });

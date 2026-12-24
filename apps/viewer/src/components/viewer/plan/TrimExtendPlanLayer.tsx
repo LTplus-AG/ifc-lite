@@ -9,12 +9,15 @@
  */
 
 import type { CommandPlanProps } from '@/lib/commands/modeling/types';
+import { useTranslation } from '@/i18n';
+import { shownRefusal } from '@/lib/refusal';
 import type { TrimExtendGesture } from '@/lib/commands/modeling/commands/trim-extend';
 import { boundarySegment } from '@/lib/commands/modeling/commands/trim-extend-model';
 
 const MARKER_RADIUS_PX = 5;
 
 export function TrimExtendPlanLayer({ gesture, toScreen }: CommandPlanProps<TrimExtendGesture>) {
+  const { t } = useTranslation();
   const picked = gesture.boundary;
   const shown = picked ?? gesture.hover;
   const { preview } = gesture;
@@ -40,7 +43,7 @@ export function TrimExtendPlanLayer({ gesture, toScreen }: CommandPlanProps<Trim
           strokeWidth={refused ? 2 : 3} strokeDasharray={refused ? '6 4' : undefined} strokeLinejoin="round"
           data-trim-mark={refused ? 'refused' : 'target'}
         >
-          {preview && !preview.ok && <title>{preview.reason}</title>}
+          {preview && !preview.ok && <title>{shownRefusal(preview.refusal, t)}</title>}
         </path>
       )}
       {removed.length >= 3 && (

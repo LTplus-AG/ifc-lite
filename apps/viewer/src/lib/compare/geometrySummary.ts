@@ -116,7 +116,7 @@ function finishBox(box: Box): WorldAabb | null {
 /** The wasm pass's whole-entity ABSOLUTE world box as a {@link WorldAabb}
  *  copy. Already absolute at the source (see `MeshData.geometryAabb`), so no
  *  shift is applied here. */
-function fromEntityAabb(aabb: { min: readonly number[]; max: readonly number[] }): WorldAabb {
+export function fromEntityAabb(aabb: { min: readonly number[]; max: readonly number[] }): WorldAabb {
   return {
     frame: 'world',
     min: [aabb.min[0], aabb.min[1], aabb.min[2]],

@@ -24,6 +24,8 @@
  * refuse IFC5 themselves, an IFCX file has no STEP source to write into.
  */
 
+import { editRefusal } from '@/lib/edit-refusals';
+import { failedEdit, refusalFrom, type FailedEdit, type Refusal } from '@/lib/refusal';
 import {
   addRailingToStore,
   addStairToStore,
@@ -34,14 +36,14 @@ import {
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import type { ViewerState } from '../index.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 import { ensureStoreyPlacement } from './storeyPlacement.js';
 
 export type StairRailingOutcome =
   | { readonly expressId: number; readonly flightId?: number }
-  | { readonly error: string };
+  | FailedEdit;
 
 export interface StairRailingOptions {
   /** The modeling transaction's batch: it tags and re-meshes the commit, so the action does neither. */
@@ -49,12 +51,12 @@ export interface StairRailingOptions {
 }
 
 /** Why a model cannot take a stair or a railing at all, or null. */
-export function stairRailingRefusal(state: ViewerState, modelId: string): string | null {
+export function stairRailingRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
-  if (!dataStore) return `No model loaded for id "${modelId}"`;
+  if (!dataStore) return modelUnavailable(modelId);
   const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
   if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
-    return 'Stairs and railings are authored in IFC2X3, IFC4 and IFC4X3 models only';
+    return editRefusal('editRefusal.stairSchema');
   }
   return null;
 }
@@ -70,8 +72,8 @@ function write(
   build: (draft: StoreEditor, anchor: ReturnType<typeof resolveSpatialAnchor>) => Written,
 ): StairRailingOutcome {
   const get = store.getState;
-  const refusal = mutationDenial(get(), modelId) ?? stairRailingRefusal(get(), modelId);
-  if (refusal) return { error: refusal };
+  const refusal = mutationRefusal(get(), modelId) ?? stairRailingRefusal(get(), modelId);
+  if (refusal) return failedEdit(refusal);
   const undoBefore = get().undoStacks.get(modelId)?.length ?? 0;
   let written: Written;
   try {
@@ -83,7 +85,7 @@ function write(
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return failedEdit(refusalFrom(error));
   }
 
   const state = get();

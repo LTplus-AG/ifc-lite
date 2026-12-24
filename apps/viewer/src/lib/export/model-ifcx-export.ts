@@ -7,6 +7,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport'; // not awaited: the model is bound when the export is asked for
 type IfcxModelInput = {
   modelId: string; geometryResult: GeometryResult | null | undefined; idOffset: number; maxExpressId?: number;
   models: ReadonlyMap<string, FederatedModel>;
@@ -21,7 +22,6 @@ type IfcxModelInput = {
 export async function withIfcxModelGeometry<T>(input: IfcxModelInput,
   produce: (geometry: GeometryResult | null | undefined) => T | Promise<T>): Promise<T> {
   const rendererModelIndex = modelIndices.assignedIndex(input.modelId);
-  const { withInstancedMeshes, withReleasedExportGeometry } = await import('../../utils/instancedExport.js');
   return withReleasedExportGeometry((context) => {
     // A model the store knows always gets its own range; only the legacy single model (not in the map) keeps the
     // unscoped one, as before.
@@ -40,7 +40,10 @@ export async function exportModelIfcx(input: IfcxModelInput & {
   /** Loaded models, to resolve this model's renderer index: it separates a collab-joined model from one with an overlapping id range. */
   options: Ifc5ExportOptions;
 }) {
+  const write = (geometry: GeometryResult | null | undefined) =>
+    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+  // A file without geometry needs no shape, so none is read, and one that cannot be read is no reason to refuse it (#14770).
+  if (input.options.includeGeometry === false) return write(null);
   // Released CPU geometry (#10264) is read back first; resident geometry exports as before.
-  return withIfcxModelGeometry(input, (geometry) =>
-    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options));
+  return withIfcxModelGeometry(input, write);
 }

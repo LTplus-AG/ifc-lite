@@ -104,6 +104,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'titleBlockEditorVisible', 'typeViewMode',
   'structuralViewMode', 'typeVisibility', 'undoStacks', 'visualEnhancementsEnabled', 'zoneApportionment',
   'zoneAssignmentTiming', 'zoneAssignments',
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: the next file gives the ids out again
   'analysisRunGeneration', // A1/A2: a session reset ends every in-flight analysis run
 ];
 

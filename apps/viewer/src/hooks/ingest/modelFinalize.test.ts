@@ -6,6 +6,9 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { CoordinateInfo, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
+import { configureCrsLoaders } from '@ifc-lite/geo';
+import { restartCrsNetwork } from '@/lib/geo/crs-network';
+import { deferred } from '@/test/race';
 import { fixtureModel } from '@/test/store-fixture';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
@@ -27,7 +30,7 @@ const geometryAt = (x: number): GeometryResult => ({ totalVertices: 3, totalTria
   positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1], origin: [x, 0, 0] }] });
 const xOf = (id: string) => { const [{ origin, positions }] = useViewerStore.getState().models.get(id)!.geometryResult!.meshes; return (origin?.[0] ?? 0) + positions[0]; };
 
-it('aligns a streamed document again whose reference was changed before it was complete (#14950)', async () => {
+for (const [open, how] of [[false, 'before it was complete'], [true, 'before it was complete, while another change fails']] as const) it(`aligns a streamed document again whose reference was changed ${how} (#14950)`, async (t) => {
   const entry = (id: string, eastings: number, idOffset: number): FederatedModel => ({ ...fixtureModel(id, { idOffset }), geometryResult: geometryAt(0), spatialReference: at(eastings) });
   useViewerStore.setState({ models: new Map([['a', entry('a', 0, 0)], ['b', entry('b', 100, 1000)]]), georefMutations: new Map(), anchorModelIdOverride: null });
   assert.equal(await realignLoadedFederation(), true);
@@ -45,7 +48,25 @@ it('aligns a streamed document again whose reference was changed before it was c
     setProgress: () => undefined, registerModelOffset: () => 5000, updateModel: useViewerStore.getState().updateModel,
     live: { placementIdentity: Promise.resolve(undefined), modelSourceIdentity: 'terrain', loadedBufferByteLength: 1, loadDiagnostics: null, format: 'landxml', shardGeneration: instancedShardSupplyToken('terrain') },
   } as unknown as ModelFinalizerContext);
+  let failing: Promise<boolean> | undefined;
+  const definition = deferred<void>();
+  if (open) {
+    const loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async () => { await definition.promise; return '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs'; } });
+    t.after(() => { configureCrsLoaders(loaders); restartCrsNetwork(); });
+    restartCrsNetwork();
+    const elsewhere = { ...at(465_130), horizontal: { id: 'EPSG:987654', provenance: { source: 'test' as const } } };
+    useViewerStore.getState().addModel({ ...entry('c', 0, 2000), spatialReference: elsewhere });
+    useViewerStore.getState().setAnchorModelIdOverride('c');
+    failing = realignLoadedFederation();
+  }
   await finalize(fixtureModel('terrain').ifcDataStore, aligned, 'IFC4', { spatialReference: at(30), federatedLandXmlStreamingPlan: plan } as never);
+  if (open) {
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(xOf('terrain'), 30, 'fixture: the change is still open');
+    useViewerStore.getState().removeModel('c');
+    definition.resolve();
+    assert.equal(await failing, false);
+  }
   await new Promise((done) => setTimeout(done, 20));
   assert.equal(xOf('terrain'), -70, 'beside the others, around the reference chosen meanwhile');
   assert.deepEqual(useViewerStore.getState().models.get('terrain')!.alignmentReference, useViewerStore.getState().models.get('a')!.alignmentReference);

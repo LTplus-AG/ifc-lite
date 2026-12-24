@@ -214,13 +214,14 @@ export function sourceDisplacement(map: InstancePointMap, p: readonly [number, n
   return moved;
 }
 
-/** The inverse of a column-major 3x3 matrix, by rows; null where it has none. */
+/** The inverse of a column-major 3x3 matrix, by rows; null where it has none. Measured against its own scale, which a map may choose freely. */
 function inverted(j: readonly number[]): number[] | null {
   const cross = (a: number, b: number) => [
     j[a + 1] * j[b + 2] - j[a + 2] * j[b + 1], j[a + 2] * j[b] - j[a] * j[b + 2], j[a] * j[b + 1] - j[a + 1] * j[b]];
   const rows = [...cross(3, 6), ...cross(6, 0), ...cross(0, 3)];
   const det = j[0] * rows[0] + j[1] * rows[1] + j[2] * rows[2];
-  return Math.abs(det) > 1e-9 ? rows.map((v) => v / det) : null;
+  const scale = Math.hypot(j[0], j[1], j[2]) * Math.hypot(j[3], j[4], j[5]) * Math.hypot(j[6], j[7], j[8]);
+  return Math.abs(det) > 1e-9 * scale ? rows.map((v) => v / det) : null;
 }
 
 /** Write a decoded shard template's records into the mapped frame, before anything placed them. */

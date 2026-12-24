@@ -48,6 +48,10 @@ export const dataTeardown = defineSliceTeardown(
       // surviving a swap made RESET_COLORS paint the old model's colours onto
       // the new one; first-write-wins made every later reset wrong too.
       meshColorBackup: null,
+      // Moves and lifts still to be drawn, for the same reason.
+      pendingMeshTranslations: null,
+      pendingElementMoves: null,
+      levelOffsetsBeforePending: null,
       // Undrained GPU-instancing shards are not store state; the entry point
       // discards them (`discardInstancedShards`, a side effect).
       // `ifcDataStore` / `geometryResult` are deliberately absent: a session

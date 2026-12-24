@@ -195,6 +195,7 @@ export const noticesEn = {
   'notices.federation.noGeoreference': 'Cannot re-align: no model with valid georeferencing.',
   'notices.federation.realigned': 'Federation re-aligned against "{crs}": {summary}.',
   'notices.federation.notRealigned': 'The federation was not re-aligned: models changed while the alignment was being calculated, or the anchor model was closed. All models stay where they were, with the previous anchor.',
+  'notices.federation.lateModelNotAligned': 'A model finished loading while the federation was being re-aligned and could not be aligned with the others. It may stand in the wrong place. Re-align the federation to try again.',
   'notices.federation.anchorChanged': 'The federation was not re-aligned: another anchor was chosen while the alignment was being calculated. All models stay where they were.',
   'notices.federation.anchorNotGeoreferenced': 'Cannot re-align: the chosen anchor has no valid georeferencing. All models stay where they were, with the previous anchor.',
   'notices.federation.count.aligned': '{number} aligned',

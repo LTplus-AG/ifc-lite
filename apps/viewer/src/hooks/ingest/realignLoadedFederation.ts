@@ -23,6 +23,8 @@ import { chooseAlignedReference, ownPlacement, reportNotRealigned } from './real
 let latestRequest = 0;
 /** The request that has published nothing yet, or 0. */
 let openRequest = 0;
+/** Models that finished loading beside another reference while a request was open. */
+const lateModels = new Set<string>();
 
 /**
  * Re-apply federation alignment using the currently selected anchor
@@ -47,6 +49,17 @@ let openRequest = 0;
  * meanwhile (#14950).
  */
 export async function realignLoadedFederation(requiredAnchorId?: string): Promise<boolean> {
+  try { return await realign(requiredAnchorId); } finally {
+    // The request it relied on published nothing: it still stands beside the former reference.
+    if (openRequest === 0) {
+      const late = [...lateModels].find((id) => useViewerStore.getState().models.has(id));
+      lateModels.clear();
+      if (late !== undefined) realignLateModel(late);
+    }
+  }
+}
+
+async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
   const request = ++latestRequest;
   const state = useViewerStore.getState();
   if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return false; }
@@ -78,7 +91,7 @@ export async function realignLoadedFederation(requiredAnchorId?: string): Promis
     georefEdits: () => useViewerStore.getState().georefMutations,
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.
-    commit: (patches, anchorGeoref) => { openRequest = 0; commitRealignmentFrame(anchorGeoref, patches); },
+    commit: (patches, anchorGeoref) => { openRequest = 0; lateModels.clear(); commitRealignmentFrame(anchorGeoref, patches); },
     prepare: (anchorGeoref) => realignPointCloudsToAnchor(getGlobalRenderer(), anchorGeoref),
     isCurrent: () => isLatest() && stillChosen(),
   })).finally(liftStoreToScene).catch((error: unknown) => {
@@ -132,12 +145,16 @@ export async function realignLoadedFederation(requiredAnchorId?: string): Promis
 /**
  * A model that was aligned while it loaded was registered after the others had
  * moved to another reference: align it with them. A request that is still
- * waiting starts over with the new model by itself.
+ * waiting starts over with the new model by itself; if it ends without having
+ * moved anything, the model is aligned then.
  */
-export function realignLateModel(): void {
-  if (openRequest !== 0) return;
+export function realignLateModel(modelId: string): void {
+  if (openRequest !== 0) { lateModels.add(modelId); return; }
   void realignLoadedFederation().catch((error: unknown) => {
     console.error('[federation] a model that loaded during a re-alignment was not aligned:', error);
-    toast.error(translate('notices.federation.notRealigned'));
+    return false;
+  }).then((aligned) => {
+    // While another request is open, that one brings the model along.
+    if (!aligned && openRequest === 0) toast.error(translate('notices.federation.lateModelNotAligned'));
   });
 }

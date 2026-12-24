@@ -256,7 +256,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       if (instancedShards.length > 0) enqueueInstancedShards(modelId, instancedShards, live.shardGeneration);
       if (gpuParametricBlobs.length > 0) enqueueGpuParametricBlobs(modelId, gpuParametricBlobs, live.gpuParamGen, live.gpuParamModelGen);
       completeInstancedShardSupply(modelId, instancedShards.length, live.shardGeneration); // the whole set, zero included
-      if (late) realignLateModel(); // a streamed LandXML keeps the reference it began with (#14950)
+      if (late) realignLateModel(modelId); // a streamed LandXML keeps the reference it began with (#14950)
       return;
     }
 

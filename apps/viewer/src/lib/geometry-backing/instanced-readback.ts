@@ -17,6 +17,7 @@ import { instanceFrameAt } from '@/lib/geo/instance-alignment';
 import type { ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 import { GeometryUnavailableError } from './geometry-readback';
+import { ShapesMovedError } from './shapes-moved';
 
 export const DEFAULT_INSTANCED_READ_BYTES = 64 * 1024 * 1024;
 
@@ -37,17 +38,19 @@ export async function readInstancedOccurrences(
   const budget = options.budgetBytes ?? DEFAULT_INSTANCED_READ_BYTES;
   // NaN or negative would make every comparison false and pass any size: not a bound.
   if (!(budget >= 0)) throw new GeometryUnavailableError(`Instanced readback bound ${budget} is not a byte count`);
+  const frame = instanceFrameAt(modelIndex);
   const out: MeshData[] = [];
   let bytes = 0;
   let index = 0;
   for await (const shard of backing.reader.instancedShards(options)) {
     const current = index++;
     if (needed.has(current)) {
+      if (instanceFrameAt(modelIndex) !== frame) throw new ShapesMovedError(); // aligned anew meanwhile
       let meshes: MeshData[];
       try {
         // Charged per occurrence before it is expanded: an over-budget read is refused without allocating it.
         meshes = materializeShardOccurrences(shard, modelIndex, `readback:${backing.generation}:${current}:`,
-          (id) => entityIds.has(id), budget - bytes, instanceFrameAt(modelIndex));
+          (id) => entityIds.has(id), budget - bytes, frame);
       } catch (error) {
         if (error instanceof RangeError) throw new GeometryUnavailableError(`Instanced readback exceeds its ${budget}-byte bound`);
         throw error;

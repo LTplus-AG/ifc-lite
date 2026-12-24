@@ -85,6 +85,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
     // `gpuRecoveryEpoch`, which re-subscribes and drains again.
     if (!renderer || !device) return;
     const scene = renderer.getScene();
+    const drained = new Set<string>();
     try {
       drainInstancedShards((shards, settle) => {
         const trace = activeLoadTrace(); // #6979: shards only arrive while a load streams
@@ -138,7 +139,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
-        for (const modelId of new Set(shards.map((shard) => shard.modelId))) remeshOversizedInstances(modelId);
+        for (const { modelId } of shards) drained.add(modelId);
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
         for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);
@@ -157,6 +158,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         }
         renderer.requestRender();
       });
+      // Only now is a shard that still waits back in the queue, where this looks for it.
+      for (const modelId of drained) remeshOversizedInstances(modelId);
       failures = 0;
     } catch (err) {
       // The queue restored every shard the drain had not settled. Retry a few

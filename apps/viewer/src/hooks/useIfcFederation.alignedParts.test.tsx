@@ -37,6 +37,7 @@ import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { pruneRemovedInstancedModels } from '@/components/viewer/geometry-rebuild';
 import { materializeBackedOccurrences } from '@/lib/drawing/drawing-instanced-readback';
 import { readInstancedOccurrences } from '@/lib/geometry-backing/instanced-readback';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
 import { releaseVerifiedGeometry, startGeometryBacking, stopGeometryBacking } from '@/lib/geometry-backing/active-backing';
@@ -171,6 +172,9 @@ const remeshClient = async () => ({
   },
 });
 
+/** A model the drain does not know the place of yet, as before React has committed it. */
+let unlisted: string | null = null;
+
 function Viewer(): null {
   toolbar = useIfcLoader();
   const panel = useIfcLoader();
@@ -179,7 +183,7 @@ function Viewer(): null {
   const models = useViewerStore((s) => s.models);
   const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
   useInstancedShardDrain({ rendererRef: useRef(renderer), isInitialized: true, gpuRecoveryEpoch: 0, geometryKernel: 'exact', geometry: null,
-    modelIdToIndex: modelIndices(models), modelIdToOffset: new Map([...models].map(([id, model]) => [id, model.idOffset])),
+    modelIdToIndex: new Map([...modelIndices(models)].filter(([id]) => id !== unlisted)), modelIdToOffset: new Map([...models].map(([id, model]) => [id, model.idOffset])),
     cameraFittedRef: useRef(true), cameraSnapshotRef: useRef(null), geometryBoundsRef: useRef(box),
     finalBoundsRefittedRef: useRef(true), lastFitPolicyKindRef: useRef(null), lastGeometryRef: useRef(null) });
   return null;
@@ -188,7 +192,7 @@ function Viewer(): null {
 beforeEach(async () => {
   state().resetViewerState(); state().clearAllModels(); state().clearPendingMeshTranslations();
   test += 1; FIRST = `first-${test}`; ADDED = `added-${test}`;
-  bodies.clear(); handedOver = new Map(); remeshed.length = 0;
+  unlisted = null; bodies.clear(); handedOver = new Map(); remeshed.length = 0;
   for (const level of ['log', 'info', 'warn', 'error'] as const) mock.method(console, level, () => undefined);
   mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
   mock.method(GeometryProcessor.prototype, 'processAdaptive', kernel);
@@ -334,6 +338,34 @@ it('draws a part too large for one transform as a mesh, and keeps the small ones
   const replacement = model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === globalId(ADDED));
   assert.ok(furthest(vertices(replacement), flat(ADDED)) < 1e-4, 'its vertices are reprojected one by one');
   assert.ok(state().pendingMeshEdits?.ids.has(globalId(ADDED)), 'the scene is told to swap it in');
+});
+
+it('asks for a part too large for one transform only once it has arrived', async () => {
+  unlisted = `added-${test}`;
+  await both({ frame: LV95 }, { frame: WEB, size: 400 });
+  assert.ok(model(ADDED).instanceAlignment!.oversized.size > 0 && hasPendingInstancedShards(ADDED), 'fixture: the large part waits');
+  for (let i = 0; i < 5; i++) await act(settle);
+  assert.equal(remeshed.length, 0);
+  unlisted = null;
+  await act(async () => { state().updateModel(ADDED, {}); });
+  await act(async () => { for (let i = 0; i < 40 && remeshed.length === 0; i++) await settle(); });
+  assert.ok(!hasPendingInstancedShards(ADDED), 'fixture: it was drawn');
+  assert.deepEqual(remeshed.map((request) => [...request.targets]), [[bodies.get(ADDED)!.id]]);
+});
+
+it('never gives parts from before and after a re-alignment in one read', async () => {
+  await both({ frame: LV95 }, { frame: LV95_NEXT_DOOR });
+  const shard = decodeInstancedShard(handedOver.get(ADDED)!.copy.slice().buffer), index = modelIndices(state().models).get(ADDED)!;
+  for (const instance of shard.instances) instance.entityId = globalId(ADDED);
+  const again = () => useViewerStore.setState(({ models }) => ({ models: new Map([...models].map(([id, m]) => [id,
+    m.instanceAlignment ? { ...m, instanceAlignment: { ...m.instanceAlignment, frame: { map: (x: number, y: number, z: number): [number, number, number] => [x + 5, y, z] } } } : m])) }));
+  const backing = (between: () => void) => ({ modelId: `${ADDED}\u00011`, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0, 1] },
+    reader: { async *instancedShards() { yield shard; between(); yield shard; } } } as unknown as ModelGeometryBacking);
+  const drawing = async (between: () => void) => { let count = 0; for await (const group of materializeBackedOccurrences(backing(between), index, () => true)) count += group.length; return count; };
+  assert.equal((await readInstancedOccurrences(backing(() => undefined), new Set([globalId(ADDED)]), index)).length, 2);
+  assert.equal(await drawing(() => undefined), 2);
+  await assert.rejects(readInstancedOccurrences(backing(again), new Set([globalId(ADDED)]), index), ShapesMovedError);
+  await assert.rejects(drawing(again), ShapesMovedError);
 });
 
 // In their own files both parts lie in the same place, so only the alignment tells the two cases apart.

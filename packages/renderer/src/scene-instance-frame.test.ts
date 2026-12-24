@@ -67,6 +67,27 @@ describe('the frame of a model\'s instanced occurrences (#14862)', () => {
     assert.deepEqual(vertices(copies), drawn(after), 'copies made from the bytes stand where the scene draws them');
   });
 
+  it('writes the moved records to the graphics card', () => {
+    /** A scene and what its buffers hold on the card. */
+    const onCard = () => {
+      const held: ArrayBuffer[] = [], out = new Scene();
+      const card = { ...device,
+        createBuffer: ({ size }: GPUBufferDescriptor) => { const data = new ArrayBuffer(size); held.push(data); return { size, data, getMappedRange: () => data, unmap() {}, destroy() {} }; },
+        queue: { writeBuffer: ({ data }: { data: ArrayBuffer }, at: number, from: ArrayBuffer | ArrayBufferView) => {
+          new Uint8Array(data, at).set(ArrayBuffer.isView(from) ? new Uint8Array(from.buffer, from.byteOffset, from.byteLength) : new Uint8Array(from));
+        } } } as unknown as GPUDevice;
+      return { out, card, held: () => held.map((data) => [...new Uint8Array(data)]) };
+    };
+    const after = onCard(), before = onCard(), frame = affine();
+    after.out.addInstancedShard(after.card, shard(), MODEL);
+    const unmoved = after.held();
+    after.out.setModelInstanceFrame(MODEL, frame);
+    before.out.setModelInstanceFrame(MODEL, frame);
+    before.out.addInstancedShard(before.card, shard(), MODEL);
+    assert.notDeepEqual(after.held(), unmoved);
+    assert.deepEqual(after.held(), before.held(), 'as if they had arrived in the frame');
+  });
+
   it('takes the bounds along, for this model only', () => {
     const s = scene(), frame = affine();
     s.addInstancedShard(device, { ...shard(), instances: [{ ...shard().instances[0], entityId: 91 }] }, MODEL + 1);
@@ -195,4 +216,14 @@ it('finds the way back of a long move through a curved map (#14907)', () => {
   const map = (x: number, y: number, z: number) => [x + 1e-7 * x * x, y, z] as const;
   const [x] = sourceDisplacement(map, [1000, 0, 0], [100.021, 0, 0]);
   assert.ok(Math.abs(x - 100) < 1e-6, `${x} m`); // 100.001 with the derivative alone
+});
+
+it('takes a move back through a map that scales everything down', () => {
+  for (const scale of [1e-4, 1, 1e4]) {
+    const map = (x: number, y: number, z: number) => [scale * x, scale * y, scale * z] as const;
+    const moved = sourceDisplacement(map, [10, 20, 30], [3 * scale, 2 * scale, scale]);
+    [3, 2, 1].forEach((v, axis) => assert.ok(Math.abs(moved[axis] - v) < 1e-6, `${scale}: ${moved}`));
+  }
+  const flat = (x: number, _y: number, z: number) => [x, 0, z] as const;
+  assert.deepEqual(sourceDisplacement(flat, [0, 0, 0], [1, 2, 3]), [1, 2, 3], 'no way back from a flat map');
 });

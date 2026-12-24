@@ -219,10 +219,10 @@ it('an ordinary and a repeated shape that are settled together both keep the mov
     moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 2, 3]);
     settleQueuedMoves(model.id);
   });
-  const before = await both();
-  assert.ok(before.some((place) => String(place) === String(plus(start, [1, 2, 3]))), `setup: ${before}`);
+  const places = [[1, 2, 3], plus(start, [1, 2, 3])].sort(); // the ordinary one starts at the origin
+  assert.deepEqual(await both(), places, 'before the release');
   await assert.doesNotReject(loaded.release(), 'the stored copy still holds the repeated shape');
-  assert.deepEqual(await both(), before, 'after the release');
+  assert.deepEqual(await both(), places, 'after the release');
 });
 
 it('a shape of an aligned model that is turned and then moved stands in one place before and after the release', async (t) => {

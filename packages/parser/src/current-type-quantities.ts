@@ -14,7 +14,7 @@ import { CurrentQuantityRefusal, currentTypeRelationships, refIds, type CurrentT
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import { MAX_QUANTITY_REFERENCES, readQuantitySetRecord, unresolvedUnitRefs, type ComplexSource, type ComplexVisitor, type GroupReader, type QuantityEntityReader, type CollectedQuantity } from './quantity-collect.js';
-import { createQuantityJournalIndex, deletedQuantitySets, detachedQuantitySets, editedQuantitySets, editsInSets, journalRows, type QuantityJournalView } from './quantity-journal-match.js';
+import { createQuantityJournalIndex, deletedQuantitySets, detachedQuantitySets, editedQuantitySets, editsInSets, journalRows, quantitySetsUnchanged, type QuantityJournalView } from './quantity-journal-match.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { editedTypeQuantity, namedUnitReader, refusedUnits, requireUnit, type NamedUnitReader } from './current-type-quantity-edit.js';
@@ -24,6 +24,7 @@ const MAX_TYPE_DEFINITIONS = 256;
 const MAX_UNIT_READS = 512;
 const TOP_LEVEL_MEMBER_REFUSAL = 'Native type quantity references are unreadable';
 const COMPLEX_CHILD_REFUSAL = 'Native complex quantity children are unreadable';
+const IDENTITY_REFUSAL = 'Native quantity definition identity is missing';
 
 export interface CurrentTypeQuantityResult {
     status: 'available' | 'unavailable';
@@ -243,6 +244,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const names = editedQuantitySets(journal, typeId, rows);
     // A journal-deleted set keeps its native record; its complex groups must not reach the caller.
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
+    const unidentified = new Set<string>();
     const isDetached = detachedQuantitySets(typeId, rows);
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
@@ -261,11 +263,11 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         }
         if (isDetached(id, record.attributes[2], record.attributes[0])) return [];
         // Admission concerns the native definition, including sets with no numeric
-        // projection (complex-only quantities). An edited set still needs identity.
-        if (journal.getQuantitiesForEntity && typeof record.attributes[2] === 'string'
-            && names.has(record.attributes[2]) && !record.attributes[0]) {
-            throw new CurrentQuantityRefusal('Native quantity definition identity is missing');
-        }
+        // projection (complex-only quantities). An edited set still needs identity,
+        // but whether its edit was undone shows only once the sets are read (#15006).
+        const lacksIdentity = journal.getQuantitiesForEntity && typeof record.attributes[2] === 'string'
+            && names.has(record.attributes[2]) && !record.attributes[0];
+        if (lacksIdentity) unidentified.add(record.attributes[2] as string);
         let hadInvalid = false;
         const refs = refIds(record.attributes[5], MAX_QUANTITY_REFERENCES - quantityReferences, true,
             admitComplex ? () => { hadInvalid = true; } : undefined);
@@ -273,7 +275,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         for (const ref of refs) {
             if (view.isDeleted(ref)) continue;
             const refusal = typeQuantityMemberRefusal(readEntity(ref), admitComplex);
-            if (refusal) throw new CurrentQuantityRefusal(refusal);
+            if (refusal) throw new CurrentQuantityRefusal(lacksIdentity ? IDENTITY_REFUSAL : refusal);
         }
         // The collector consumes parsed numeric reference lists; normalize only
         // this already validated schema slot, without changing native metadata.
@@ -316,6 +318,12 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         base.push(...emptyRelated.values());
         const projected = journal.getQuantitiesForEntity(typeId, () => base);
         const editOf = editsInSets(journal, typeId, projected);
+        for (const name of names) {
+            if (!quantitySetsUnchanged(journal, typeId, name, base, projected)) continue;
+            names.delete(name);
+            for (const set of quantities) if (set.name === name) set.quantities.forEach(requireUnit);
+        }
+        if ([...unidentified].some(name => names.has(name)) || quantities.some(set => names.has(set.name) && !set.globalId)) throw new CurrentQuantityRefusal(IDENTITY_REFUSAL);
         const ownedKeys = new Set(ownQuantities.map(setIdentityKey));
         for (const set of base) {
             if (ownedKeys.has(setIdentityKey(set)) || !names.has(set.name)) continue;
@@ -324,12 +332,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                 throw new CurrentQuantityRefusal('Relationship-attached Type quantity edits are unsupported');
             }
         }
-        if (quantities.some(set => names.has(set.name) && !set.globalId)) {
-            throw new CurrentQuantityRefusal('Native quantity definition identity is missing');
-        }
         const identified = quantities.filter(set => set.globalId);
         const nativeByGuid = new Map(identified.map(set => [set.globalId, set]));
-        if (nativeByGuid.size !== identified.length) throw new CurrentQuantityRefusal('Native quantity definition identities are ambiguous');
+        if (names.size && nativeByGuid.size !== identified.length) throw new CurrentQuantityRefusal('Native quantity definition identities are ambiguous');
         const updated = projected.filter(set => set.quantities.length && names.has(set.name) && !emptyRelated.has(setIdentityKey(set))).map(set => {
             const native = set.globalId ? nativeByGuid.get(set.globalId) : undefined;
             if (set.globalId && !native) throw new CurrentQuantityRefusal('Current quantity definition identity is unavailable');

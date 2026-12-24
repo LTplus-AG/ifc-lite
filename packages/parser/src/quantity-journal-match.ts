@@ -84,6 +84,23 @@ export function deletedQuantitySets(
         .map(row => row.psetName as string));
 }
 
+/**
+ * Whether the sets of one name say what the file says. An undone edit keeps its
+ * row in the view, with the value and the unit of the file, and a set that is
+ * not changed any more needs no identity to write it by (#15006).
+ */
+export function quantitySetsUnchanged(
+    view: Pick<QuantityJournalView, 'getQuantityMutation' | 'isQuantitySetDeleted'>, entityId: number, name: string, base: readonly QuantitySet[], current: readonly QuantitySet[],
+): boolean {
+    // A deleted set may have no quantity to compare, and a view that cannot tell is not trusted.
+    if (!view.getQuantityMutation || (view.isQuantitySetDeleted?.(entityId, name) ?? true)) return false;
+    const members = (sets: readonly QuantitySet[]) => JSON.stringify(sets.filter(set => set.name === name && set.quantities.length)
+        .map(set => [set.globalId ?? null, set.quantities.map(q => [q.name, q.type, q.value, q.unit ?? null])]));
+    return members(base) === members(current)
+        // A unit that cannot be read has no symbol to compare, so its removal shows in the edit only (#14672).
+        && !base.some(set => set.name === name && set.quantities.some(q => view.getQuantityMutation?.(entityId, name, q.name)?.unitRemoved));
+}
+
 /** Whether the session took one set off the entity by its GlobalId. Other sets of its name stay. */
 export function detachedQuantitySets(entityId: number, rows: readonly QuantityJournalRow[]): (id: number, name: unknown, globalId: unknown) => boolean {
     const detached = rows.filter(row => row.entityId === entityId && row.type === 'DETACH_QUANTITY_SET');

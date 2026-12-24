@@ -1,0 +1,78 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { setLocale } from '@/i18n';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
+import { FolderOpfs } from '@/test/folder-opfs.js';
+import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { StoredModelsSection } from './StoredModelsSection.js';
+
+const MIB = 1024 ** 2;
+const [A, B, C] = ['a', 'b', 'c'].map(name => Buffer.from(name).toString('hex').padEnd(64, '0')) as [string, string, string];
+let opfs: FolderOpfs;
+
+const button = (label: string, root: ParentNode = document) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button')].find(each => each.textContent === label);
+const dialog = () => document.querySelector('[role="alertdialog"]');
+const says = (text: string) => waitFor(() => document.body.textContent!.includes(text), text);
+
+/** Opens the page with 3 MiB stored in two folders nobody uses, and 5 MiB in one that another tab has open. */
+async function openPage(): Promise<void> {
+  opfs.seed(A, MIB, 1); opfs.seed(B, 2 * MIB, 2); opfs.seed(C, 5 * MIB, 3);
+  void opfs.env({}).locks.request(`ifc-lite:unbounded:m_${C}`, { mode: 'shared' }, () => new Promise(() => {}));
+  render(<><StoredModelsSection /><ConfirmDialogHost /></>);
+  await says('8 MB used, 3 MB of it can be cleared');
+}
+async function pressClear(): Promise<void> {
+  click(button('Clear stored models')!);
+  await waitFor(() => dialog() !== null, 'the question');
+}
+
+beforeEach(() => {
+  setLocale('en');
+  opfs = new FolderOpfs();
+  const page = opfs.env({});
+  for (const name of ['storage', 'locks'] as const) Object.defineProperty(navigator, name, { configurable: true, value: page[name] });
+});
+afterEach(() => {
+  cleanup();
+  for (const name of ['storage', 'locks']) Reflect.deleteProperty(navigator, name);
+});
+
+describe('Settings > Privacy > Stored models (#14851)', () => {
+  it('asks with the space it frees, then says what was freed and what stays', async () => {
+    await openPage();
+    await pressClear();
+    assert.match(dialog()!.textContent!, /frees 3 MB\. Your IFC files and unsaved edits are not affected/);
+    assert.equal(opfs.removed.length, 0, 'nothing goes before the answer');
+    click(button('Clear stored models', dialog()!)!);
+    await says('3 MB freed.');
+    await says('1 entry stays because its model is open');
+    await says('5 MB used, 0 MB of it can be cleared');
+    assert.deepEqual(opfs.keys(), [C]);
+    assert.equal(button('Clear stored models')!.disabled, true);
+  });
+
+  it('Cancel deletes nothing', async () => {
+    await openPage();
+    await pressClear();
+    click(button('Cancel', dialog()!)!);
+    await waitFor(() => dialog() === null && !button('Clear stored models')!.disabled, 'the page is ready again');
+    assert.deepEqual([opfs.keys(), opfs.removed], [[A, B, C], []]);
+  });
+
+  it('says what could not be deleted, and deletes the rest', async () => {
+    await openPage();
+    opfs.onRemove = path => { if (path.includes(A)) throw new Error('refused'); };
+    await pressClear();
+    click(button('Clear stored models', dialog()!)!);
+    await says('1 entry could not be deleted');
+    await says('2 MB freed.');
+    assert.deepEqual(opfs.keys(), [A, C]);
+  });
+});

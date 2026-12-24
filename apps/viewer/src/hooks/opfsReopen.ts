@@ -179,11 +179,13 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
+    let unreadable = false; // then the file is read anew, which need not wait for the 3D view
+    const needed = async (part: Promise<ArrayBuffer | null>) => { const buffer = await part; unreadable ||= !buffer; return buffer; };
     const [gpuBuf, metaBuf, sourceBuf, renderer] = await Promise.all([
-      trace.span('cache.snapshotRead', () => stream.gpu),
-      trace.span('cache.read', () => stream.meta),
-      stream.source,
-      waitRendererReady(isStale, trace),
+      needed(trace.span('cache.snapshotRead', () => stream.gpu)),
+      needed(trace.span('cache.read', () => stream.meta)),
+      needed(stream.source),
+      waitRendererReady(() => unreadable || isStale(), trace),
     ]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();

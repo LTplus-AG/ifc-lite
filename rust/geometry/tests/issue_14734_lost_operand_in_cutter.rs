@@ -136,7 +136,9 @@ fn issue_14734_a_union_loses_only_the_lost_operand_in_either_order() {
         // As the cutter it still cuts C.
         let cutter = format!("{union}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#39);\n");
         assert_one_loss(&cutter, 16.0 - C, &union);
-        // As the hole of a cutter it would be too small a hole.
+        // As the hole of a cutter it would be too small a hole. 16 is no value
+        // from the file, which does not say how large the hole is: it is the
+        // one that never cuts too much.
         let hole = format!(
             "{union}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
         );
@@ -213,6 +215,37 @@ fn issue_14734_a_union_in_the_hole_of_a_hole_keeps_its_other_operand() {
     }
 }
 
+/// An INTERSECTION is no larger than the operand that was read, whichever
+/// comes first. As the hole of a cutter: empty where that operand is empty, so
+/// that all of A cuts, and B where it is B.
+#[test]
+fn issue_14734_an_intersection_with_a_lost_operand_is_its_other_operand() {
+    // B less a bounded half-space around all of it (#14808).
+    let covered = "#71=IFCCARTESIANPOINT((0.,0.,-2.));\n#72=IFCAXIS2PLACEMENT3D(#71,#2,#3);\n#73=IFCPLANE(#72);\n\
+#74=IFCCARTESIANPOINT((-1.,-1.));\n#75=IFCCARTESIANPOINT((1.,-1.));\n#76=IFCCARTESIANPOINT((1.,1.));\n\
+#77=IFCCARTESIANPOINT((-1.,1.));\n#78=IFCPOLYLINE((#74,#75,#76,#77,#74));\n\
+#70=IFCPOLYGONALBOUNDEDHALFSPACE(#73,.F.,#4,#78);\n#38=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#70);\n";
+    let apart = "#38=IFCBOOLEANRESULT(.INTERSECTION.,#16,#19);\n";
+    let whole = "#38=IFCEXTRUDEDAREASOLID(#15,#12,#2,3.);\n";
+    for (what, read, expected) in [("B and C apart", apart, 12.0), ("B clipped away", covered, 12.0), ("B", whole, 13.0)] {
+        // `UNION(B, lost)`, and the lost operand itself.
+        for lost in ["#37", "#99"] {
+            for operands in [format!("#38,{lost}"), format!("{lost},#38")] {
+                let tail = format!(
+                    "{read}#37=IFCBOOLEANRESULT(.UNION.,#16,#99);\n#39=IFCBOOLEANRESULT(.INTERSECTION.,{operands});\n\
+#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+                );
+                let (volume, failures) = mesh(&tail, 50);
+                let volume = volume.unwrap_or_else(|error| panic!("{what}, {operands}: {error}; {failures:?}"));
+                assert!(
+                    (volume - expected).abs() < 1e-3,
+                    "{what}, {operands}: volume {volume}, expected {expected}; {failures:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A polygonal half-space whose boundary does not read clips by its whole
 /// plane. That is too much off the hole of a cutter, which then cuts too much.
 #[test]
@@ -241,7 +274,9 @@ fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
     for z in ["-1.002", "-2."] {
         let plane = format!("#31=IFCCARTESIANPOINT((0.,0.,{z}));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n");
         let cut = "#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#30);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n";
-        // Without its boundary the half-space clips by its whole plane.
+        // Without its boundary the half-space clips by its whole plane. How
+        // much of A the file leaves is not known: 16 is our cautious choice,
+        // which never cuts too much, and no value from the file.
         let tail = format!("{plane}#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#99);\n{cut}");
         let reason = assert_one_loss(&tail, 16.0, z);
         assert_eq!(reason, BoolFailureReason::PolygonalBoundedHalfSpaceFallback, "{z}");
@@ -273,12 +308,16 @@ fn issue_14734_a_clip_that_empties_the_item_or_a_hole_is_exact() {
     }
 }
 
-/// A half-space with a boundary that covers only part of a cutter: the four
-/// columns beside A go, and A stays. That result has a fifth of the triangles
-/// and is refused, and the clip by the whole plane then empties the cutter. It
-/// comes back whole, columns included, as before.
+/// KNOWN LIMIT, not what the file says. A half-space with a boundary that covers
+/// only part of a cutter: the four columns beside A go, and A stays. That result
+/// has a fifth of the triangles and is refused, and the clip by the whole plane
+/// then empties the cutter. It comes back whole, columns included, as on main
+/// before #14734: 88 where the file leaves 92.
+///
+/// As the hole of a cutter the same solid also stays whole, on a record that
+/// does not call the half-space unreadable: 8 where the file leaves 4.
 #[test]
-fn issue_14734_a_cutter_comes_back_where_its_bounded_clip_is_refused() {
+fn issue_14734_known_limit_a_refused_bounded_clip_leaves_its_host_whole() {
     let mut tail = String::from(
         "#31=IFCCARTESIANPOINT((0.,0.,-1.002));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
 #34=IFCCARTESIANPOINT((3.,-2.));\n#35=IFCCARTESIANPOINT((11.,-2.));\n#36=IFCCARTESIANPOINT((11.,2.));\n\
@@ -297,16 +336,28 @@ fn issue_14734_a_cutter_comes_back_where_its_bounded_clip_is_refused() {
         cutter = id + 3;
     }
     tail += &format!("#40=IFCBOOLEANRESULT(.DIFFERENCE.,#{cutter},#30);\n");
-    // Host #6 reaches A alone; #8, 24 long, reaches the columns too.
-    for (host, expected) in [(6, 12.0), (8, 96.0 - 4.0 - 4.0)] {
+    // Host #6 reaches A alone, and 12 is exact. #8, 24 long, reaches the columns
+    // too, each 1 of its volume.
+    let columns = 4.0;
+    for (host, exact, over_cut) in [(6, 12.0, 0.0), (8, 92.0, columns)] {
         let (volume, failures) = mesh(&format!("{tail}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#{host},#40);\n"), 50);
         let volume = volume.expect("meshes");
-        assert!((volume - expected).abs() < 1e-3, "host #{host}: volume {volume}, expected {expected}; {failures:?}");
+        let today = exact - over_cut;
+        assert!((volume - today).abs() < 1e-3, "host #{host}: volume {volume}, today {today}, exact {exact}; {failures:?}");
         assert!(
             failures.contains(&BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
             "host #{host}: {failures:?}"
         );
     }
+    // The hole of a 26 x 5 column around #8, which is then left with that hole.
+    tail += "#80=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,26.,5.);\n#81=IFCEXTRUDEDAREASOLID(#80,#12,#2,3.);\n\
+#82=IFCBOOLEANRESULT(.DIFFERENCE.,#81,#40);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#8,#82);\n";
+    let (volume, failures) = mesh(&tail, 50);
+    let volume = volume.expect("meshes");
+    let (exact, today) = (4.0, 4.0 + columns);
+    assert!((volume - today).abs() < 1e-3, "as a hole: volume {volume}, today {today}, exact {exact}; {failures:?}");
+    assert!(!failures.iter().any(|reason| matches!(reason, BoolFailureReason::UnsupportedOperand(_))), "{failures:?}");
+    assert!(failures.iter().any(|reason| matches!(reason, BoolFailureReason::KernelError(_))), "{failures:?}");
 }
 
 /// A bounded half-space around all of a hole leaves nothing of it, and A cuts

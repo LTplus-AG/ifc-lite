@@ -31,6 +31,7 @@ mod spine;
 mod retained;
 mod state;
 mod walk;
+use lost::Operand;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step
@@ -39,7 +40,7 @@ pub(crate) struct BooleanMachine {
     visited: OperandPath,
     quality: TessellationQuality,
     frames: Vec<Frame>,
-    value: Option<Value>,
+    value: Option<Operand>,
     retained: crate::program::retained::RetainedSlot<retained::RetainedState>,
 }
 
@@ -100,7 +101,11 @@ impl BooleanMachine {
         if !self.frames.is_empty() {
             return Err(stale());
         }
-        self.take_value()
+        match self.take_value()? {
+            Operand::Solid(value) => Ok(value),
+            // Only the hole of a cutter is ever everything.
+            Operand::Everything => Err(stale()),
+        }
     }
 
     /// Drive every step synchronously with one recorder and decoder: the
@@ -187,7 +192,7 @@ impl BooleanMachine {
                         self.operand_meshed(value, recorder);
                         Ok(())
                     }
-                    Err(error) => self.drop_cutter(error, &entity, recorder),
+                    Err(error) => self.drop_operand(error, &entity, recorder),
                 }
             }
             Frame::Walk(walk) => self.walk(walk, recorder, decoder),
@@ -195,10 +200,13 @@ impl BooleanMachine {
             Frame::PolygonalPrism { cut, cutter, plane } => self.polygonal_prism(cut, cutter, plane, recorder, decoder),
             Frame::BatchLower(batch) => self.batch_lower(batch, recorder, decoder),
             Frame::Defer(walk) => self.next_first(walk, recorder, decoder),
-            Frame::AfterStep { steps, operator, host, .. } => {
+            Frame::AfterStep { steps, operator, host, mark } => {
                 // The unit scale is read after the operand: it can be
                 // discovered late. The boolean itself is the next, numerical step.
-                let second = self.take_value()?;
+                let second = match self.take_value()? {
+                    Operand::Solid(second) if !steps.everything => second,
+                    second => return self.with_everything(steps, operator, host, second, mark, recorder),
+                };
                 let plan = SolidBooleanPlan {
                     operator,
                     length_unit_scale: decoder.length_unit_scale(),
@@ -275,7 +283,7 @@ impl BooleanMachine {
         }
         let root = match resolve_tree_root(&entity, decoder) {
             Ok(root) => root,
-            Err(error) => return self.drop_cutter(error, &entity, recorder),
+            Err(error) => return self.drop_operand(error, &entity, recorder),
         };
         match root.ifc_type {
             IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult => {
@@ -286,7 +294,7 @@ impl BooleanMachine {
                 if self.retained.is_some() { return Err(Error::geometry("retained CSG primitive unsupported")); }
                 match primitive_root_mesh(&root, decoder, recorder.schema(), self.quality) {
                     Ok(mesh) => self.operand_meshed((mesh, false), recorder),
-                    Err(error) => return self.drop_cutter(error, &root, recorder),
+                    Err(error) => return self.drop_operand(error, &root, recorder),
                 }
             }
         }
@@ -304,7 +312,7 @@ impl BooleanMachine {
         }
     }
 
-    fn take_value(&mut self) -> Result<Value> {
+    fn take_value(&mut self) -> Result<Operand> {
         self.value
             .take()
             .ok_or_else(|| Error::geometry("Boolean continuation completed without a value"))

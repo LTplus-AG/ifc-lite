@@ -15,6 +15,7 @@
 //! batched and is applied one cutter at a time. It gates the
 //! accept-gate-rejection fallback (see `single_cutter_gate.rs`).
 use super::state::{Cut, CutPlane, Frame, Steps};
+use super::lost::Operand;
 use super::BooleanMachine;
 use crate::processors::boolean::{
     boolean_operator, half_space_covers_host, host_stays_on_kept_side, BoundedPrismPlan, HalfSpacePlan,
@@ -30,10 +31,20 @@ impl BooleanMachine {
         decoder: &mut EntityDecoder) -> Result<()> {
         if steps.retained.is_some() { return self.retained_steps(steps, recorder, decoder); }
         let Some(node) = steps.nodes.pop() else {
-            self.value = Some((steps.mesh, steps.empty_recorded));
+            self.value = Some(match steps.everything {
+                true => Operand::Everything,
+                false => Operand::Solid((steps.mesh, steps.empty_recorded)),
+            });
             return Ok(());
         };
-        if steps.mesh.is_empty() {
+        if steps.everything {
+            // Everything stays that under a UNION, and under a DIFFERENCE as
+            // far as is known: an INTERSECTION alone reads its second operand.
+            if let Ok(BoolOp::Difference | BoolOp::Union) = boolean_operator(&node) {
+                self.frames.push(Frame::Steps(steps));
+                return Ok(());
+            }
+        } else if steps.mesh.is_empty() {
             match boolean_operator(&node) {
                 // DIFFERENCE or INTERSECTION of nothing is nothing: skip the
                 // step (a UNION higher up still gets its second operand).
@@ -164,8 +175,11 @@ impl BooleanMachine {
         // host stays whole (#14734), unless the bounded cut took all but such
         // a layer, which the plane clip then leaves.
         if self.cuts_a_hole() && !covered {
-            let kind = IfcType::IfcPolygonalBoundedHalfSpace.to_string();
-            recorder.record_failure(BoolOp::Difference, BoolFailureReason::UnsupportedOperand(kind));
+            let reason = match bounded {
+                true => BoolFailureReason::KernelError("bounded half-space cut refused, hole kept whole".into()),
+                false => BoolFailureReason::UnsupportedOperand(IfcType::IfcPolygonalBoundedHalfSpace.to_string()),
+            };
+            recorder.record_failure(BoolOp::Difference, reason);
             return self.applied(steps, (host, false));
         }
         // Elsewhere the unbounded plane clip IS applied, but it is a strict

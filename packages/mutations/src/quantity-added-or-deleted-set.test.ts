@@ -9,12 +9,12 @@ import { MutablePropertyView } from './mutable-property-view.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 
 const ID = 1, SET = 'Qto_Own';
-const useFile = (view: MutablePropertyView) => view.setQuantityExtractor(() => [{ name: SET, quantities: [
+const attachFile = (view: MutablePropertyView) => view.setQuantityExtractor(() => [{ name: SET, quantities: [
   { name: 'Length', type: QuantityType.Length, value: 30, unit: 'mm' }, { name: 'Area', type: QuantityType.Area, value: 5 },
 ] }]);
 function open() {
   const view = new MutablePropertyView(null, 'm');
-  useFile(view);
+  attachFile(view);
   return view;
 }
 const read = (view: MutablePropertyView, set = SET) => view.getQuantitiesForEntity(ID).filter(q => q.name === set)
@@ -41,7 +41,7 @@ describe('deleting a quantity the session added (#14826)', () => {
     view.setQuantity(ID, set, 'Added', 1);
     view.deleteQuantity(ID, set, 'Added');
     copy.applyMutations(view.getMutations());
-    useFile(copy);
+    attachFile(copy);
     const before = read(copy, set), edit = copy.setQuantity(ID, set, 'Added', 2);
     expect(edit).toMatchObject({ type: 'CREATE_QUANTITY', oldValue: null });
     const after = read(copy, set);
@@ -57,7 +57,7 @@ describe('deleting a quantity the session added (#14826)', () => {
     view.setQuantity(ID, SET, 'Length', 1);
     view.deleteQuantity(ID, SET, 'Length');
     copy.applyMutations(view.getMutations());
-    useFile(copy);
+    attachFile(copy);
     expect(read(copy)).toEqual([{ Area: 5 }]);
   });
 

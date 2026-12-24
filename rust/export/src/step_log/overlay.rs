@@ -75,6 +75,8 @@ pub(crate) struct Overlay {
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
     pub(crate) deleted_qsets: HashSet<(u32, String)>,
+    /// The quantity-set records of the file deleted before the log gave them a new name.
+    pub(crate) deleted_before_rename: HashSet<(u32, u32)>,
     /// Named attribute edits, per entity in insertion order (last value wins
     /// in place, as `Map.set` on an existing key does).
     pub(crate) attributes: HashMap<u32, Vec<(String, String)>>,

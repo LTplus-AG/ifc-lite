@@ -1,0 +1,208 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14569: a box opening turned by less than 1° against the project axes was
+//! cut as its bounds along those axes, which gain `size · sin(angle)`: 17 mm on
+//! a 1 m opening at 1°, 8.8 l out of a 0.2 m wall. Every case here compares the
+//! cut wall with its calculated volume.
+
+mod voids_common;
+
+use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::{GeometryRouter, RouterConfig};
+use voids_common::production::build_void_index_like_production;
+
+/// A box in the wall's frame: `[min, max]` along the wall, across it and up.
+type Box3 = [[f64; 2]; 3];
+
+const WALL: Box3 = [[0.0, 4.0], [0.0, 0.2], [0.0, 3.0]];
+/// 1 m by 1 m, 0.1 m past either face.
+const WINDOW: Box3 = [[1.0, 2.0], [-0.1, 0.3], [1.0, 2.0]];
+/// 1 m by 1 m, 0.05 m deep from the outer face.
+const RECESS: Box3 = [[1.0, 2.0], [0.15, 0.2], [1.0, 2.0]];
+
+/// How a box is written: swept up, swept across the wall, or as triangles,
+/// which author no direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Body {
+    SweptUp,
+    SweptAcross,
+    Triangles,
+}
+
+impl Body {
+    /// The records of `b` from `#id`, its item last at `#id+9`.
+    fn step(self, id: u32, b: &Box3) -> String {
+        let n = |k: u32| id + k;
+        let size = b.map(|[lo, hi]| hi - lo);
+        let mid = b.map(|[lo, hi]| (lo + hi) * 0.5);
+        let swept = |origin: [f64; 3], axis: &str, x: &str, dims: [f64; 2], depth: f64| {
+            format!(
+                "#{p}=IFCCARTESIANPOINT(({:?},{:?},{:?}));\n\
+                 #{a}=IFCAXIS2PLACEMENT3D(#{p},{axis},{x});\n\
+                 #{r}=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{:?},{:?});\n\
+                 #{e}=IFCEXTRUDEDAREASOLID(#{r},#{a},#14,{depth:?});\n",
+                origin[0], origin[1], origin[2], dims[0], dims[1],
+                p = n(0), a = n(1), r = n(2), e = n(9),
+            )
+        };
+        match self {
+            Self::SweptUp => swept([mid[0], mid[1], b[2][0]], "#14", "#17", [size[0], size[1]], size[2]),
+            // Local z runs across the wall (+y), so local y runs down.
+            Self::SweptAcross => {
+                swept([mid[0], b[1][0], mid[2]], "#15", "#17", [size[0], size[2]], size[1])
+            }
+            Self::Triangles => {
+                let mut points = Vec::new();
+                for z in b[2] {
+                    for (x, y) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                        points.push(format!("({:?},{:?},{z:?})", b[0][x], b[1][y]));
+                    }
+                }
+                format!(
+                    "#{l}=IFCCARTESIANPOINTLIST3D(({}),$);\n\
+                     #{t}=IFCTRIANGULATEDFACESET(#{l},$,.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),(1,2,6),\
+                     (1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);\n",
+                    points.join(","), l = n(0), t = n(9),
+                )
+            }
+        }
+    }
+
+    fn representation(self) -> &'static str {
+        if self == Self::Triangles { "Tessellation" } else { "SweptSolid" }
+    }
+}
+
+/// `host` with `openings`, each with its own turn against the host in degrees
+/// about the vertical through its centre. The host is turned by `turn`.
+fn model(turn: f64, element: &str, host: (Body, Box3), openings: &[(Body, Box3, f64)]) -> String {
+    let dir = |deg: f64| {
+        let (s, c) = deg.to_radians().sin_cos();
+        format!("({c:?},{s:?},0.)")
+    };
+    let (body, solid) = host;
+    let mut data = format!(
+        "#31=IFCDIRECTION({});\n{}#50=IFCSHAPEREPRESENTATION(#13,'Body','{}',(#69));\n",
+        dir(turn), body.step(60, &solid), body.representation(),
+    );
+    for (i, (body, cut, own_turn)) in openings.iter().enumerate() {
+        let id = 200 + 100 * i as u32;
+        let mid = [(cut[0][0] + cut[0][1]) * 0.5, (cut[1][0] + cut[1][1]) * 0.5];
+        let about = [cut[0].map(|v| v - mid[0]), cut[1].map(|v| v - mid[1]), cut[2]];
+        data += &format!(
+            "{records}#{a}=IFCCARTESIANPOINT(({:?},{:?},0.));\n#{b}=IFCDIRECTION({});\n\
+             #{c}=IFCAXIS2PLACEMENT3D(#{a},#14,#{b});\n#{d}=IFCLOCALPLACEMENT(#33,#{c});\n\
+             #{e}=IFCSHAPEREPRESENTATION(#13,'Body','{}',(#{item}));\n\
+             #{f}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{e}));\n\
+             #{id}=IFCOPENINGELEMENT('0TurnedOpening00000{id}',$,$,$,$,#{d},#{f},$,.OPENING.);\n\
+             #{g}=IFCRELVOIDSELEMENT('0TurnedVoids0000000{id}',$,$,$,#100,#{id});\n",
+            mid[0], mid[1], dir(*own_turn), body.representation(),
+            records = body.step(id + 20, &about), item = id + 29,
+            a = id + 1, b = id + 2, c = id + 3, d = id + 4, e = id + 5, f = id + 6, g = id + 7,
+        );
+    }
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+         #1=IFCPROJECT('0TurnedWall00000000001',$,'P',$,$,$,$,(#10),#7);\n#7=IFCUNITASSIGNMENT((#8));\n\
+         #8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+         #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);\n\
+         #11=IFCAXIS2PLACEMENT3D(#12,$,$);\n#12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #13=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);\n\
+         #14=IFCDIRECTION((0.,0.,1.));\n#15=IFCDIRECTION((0.,1.,0.));\n#17=IFCDIRECTION((1.,0.,0.));\n\
+         #30=IFCCARTESIANPOINT((3.,2.274,0.5));\n#32=IFCAXIS2PLACEMENT3D(#30,#14,#31);\n\
+         #33=IFCLOCALPLACEMENT($,#32);\n{data}#51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));\n\
+         #100={element}('0TurnedWall00000000002',$,'Host',$,$,#33,#51,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+fn volume(b: &Box3) -> f64 {
+    b.iter().map(|[lo, hi]| hi - lo).product()
+}
+
+/// What `host` keeps of its volume, in litres off the calculated value, and
+/// the open edges of the cut on a millimetre grid.
+fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
+    let voids = build_void_index_like_production(content);
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let host = decoder.decode_by_id(100).unwrap();
+    let router = GeometryRouter::from_config(RouterConfig {
+        local_frame: Some(local_frame),
+        ..RouterConfig::default()
+    });
+    let mesh = router.process_element_with_voids(&host, &mut decoder, &voids).expect("the host meshes");
+    let ledger = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e3), Degenerate::SkipTriangle);
+    ((mesh_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count())
+}
+
+/// Both vertex storages of one case: absolute (server) and relative to the
+/// element's own origin (browser). 0.05 l is a 0.06 mm band around a 1 m
+/// opening in a 0.2 m wall; the bounds of one turned by 0.01° gain 0.07 l.
+fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64) {
+    for local_frame in [false, true] {
+        let (litres, open) = cut_error(content, local_frame, expected);
+        if !litres.is_finite() || litres.abs() > 0.05 || open != 0 {
+            failures.push(format!("{case} local_frame={local_frame}: {litres:+.3} l, {open} open edges"));
+        }
+    }
+}
+
+const TURNS: [f64; 12] =
+    [0.0, 0.01, 0.05, 0.168, 0.5, 0.9, 0.99, 1.0, 1.5, -0.3, 89.7, 180.4];
+
+/// Each host body with each opening body, straight through and as a recess.
+fn turned_openings(element: &str, host: &Box3, cuts: &[(&str, Box3, f64)]) {
+    let mut failures = Vec::new();
+    for turn in TURNS {
+        for host_body in [Body::SweptUp, Body::Triangles] {
+            for body in [Body::SweptAcross, Body::SweptUp, Body::Triangles] {
+                for (name, cut, removed) in cuts {
+                    let content = model(turn, element, (host_body, *host), &[(body, *cut, 0.0)]);
+                    let case = format!("{turn}° {host_body:?} host, {body:?} {name}");
+                    check(&mut failures, &case, &content, volume(host) - removed);
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn an_opening_turned_with_its_wall_removes_its_own_volume() {
+    turned_openings("IFCWALL", &WALL, &[("window", WINDOW, 0.2), ("recess", RECESS, 0.05)]);
+}
+
+#[test]
+fn an_opening_turned_with_its_slab_removes_its_own_volume() {
+    let slab = [[0.0, 5.0], [0.0, 4.0], [0.0, 0.3]];
+    let shaft = [[1.0, 2.0], [1.0, 2.5], [-0.1, 0.4]];
+    turned_openings("IFCSLAB", &slab, &[("shaft", shaft, 0.45)]);
+}
+
+/// The wall frame is taken from one opening. A second one turned against it
+/// by less than 1° was cut as its bounds along that frame. An opening through
+/// both faces removes its width over the cosine of its turn, times the
+/// thickness.
+#[test]
+fn an_opening_turned_against_its_wall_removes_its_own_volume() {
+    let second = [[2.5, 3.5], [-0.1, 0.3], [1.0, 2.0]];
+    let mut failures = Vec::new();
+    for turn in [0.0, 0.4, 30.0] {
+        for own_turn in [0.1, 0.5, 0.9, 1.1] {
+            for host_body in [Body::SweptUp, Body::Triangles] {
+                for body in [Body::SweptAcross, Body::Triangles] {
+                    let openings = [(body, WINDOW, 0.0), (body, second, own_turn)];
+                    let content = model(turn, "IFCWALL", (host_body, WALL), &openings);
+                    let removed = 0.2 + 0.2 / own_turn.to_radians().cos();
+                    let case = format!("{turn}° {host_body:?} wall, {body:?} opening {own_turn}° off it");
+                    check(&mut failures, &case, &content, volume(&WALL) - removed);
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}

@@ -63,19 +63,12 @@ impl OpeningFrame {
         })
     }
 
+    /// Whether every axis points along a world axis to within 1°. A box in
+    /// this frame can still be turned: see [`is_axis_aligned_direction`].
     pub(crate) fn is_axis_aligned(&self) -> bool {
         is_axis_aligned_direction(&self.depth)
             && is_axis_aligned_direction(&self.cross_a)
             && is_axis_aligned_direction(&self.cross_b)
-    }
-
-    /// [`Self::is_axis_aligned`] with every axis first expressed in `axes`
-    /// (its components along them), evaluated in the same short-circuit order.
-    pub(super) fn is_axis_aligned_in(&self, axes: &[Vector3<f64>; 3]) -> bool {
-        let in_axes = |v: Vector3<f64>| Vector3::new(v.dot(&axes[0]), v.dot(&axes[1]), v.dot(&axes[2]));
-        is_axis_aligned_direction(&in_axes(self.depth))
-            && is_axis_aligned_direction(&in_axes(self.cross_a))
-            && is_axis_aligned_direction(&in_axes(self.cross_b))
     }
 }
 

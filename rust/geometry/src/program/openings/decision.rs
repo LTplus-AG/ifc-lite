@@ -91,9 +91,12 @@ impl Iterator for Decisions {
     }
 }
 
-/// The frame-based DiagonalRectangular path handles tilted rectangular
-/// openings, including rotated-footprint floor openings, so NonRectangular is
-/// reserved for genuinely curved or arched voids.
+/// An opening is cut as its bounds only when it is a box, points along an axis
+/// and fills those bounds. A box turned by less than 1° does not: its bounds
+/// are larger by `size · sin(angle)` (#14569). The frame-based
+/// DiagonalRectangular path handles every other box, including
+/// rotated-footprint floor openings, so NonRectangular is reserved for
+/// genuinely curved or arched voids.
 fn classify_item(
     min: Point3<f64>,
     max: Point3<f64>,
@@ -101,25 +104,20 @@ fn classify_item(
     mesh: Mesh,
     aligned_wall_opening: Option<(&Arc<[RectParam]>, RectParam, bool)>,
 ) -> CutterKind {
-    let frame = infer_opening_frame(&mesh, dir.as_ref());
-    let diagonal = dir.map(|d| !is_axis_aligned_direction(&d)).unwrap_or(false);
-    let clean_box = is_rectangular_box_mesh(&mesh);
-    if let Some(mut frame) = frame {
-        if !clean_box {
-            CutterKind::NonRectangular(mesh, min, max, dir)
-        } else if diagonal || !frame.is_axis_aligned() {
-            CutterKind::DiagonalRectangular(mesh, frame)
-        } else if let Some((hosts, opening, partition)) = aligned_wall_opening.filter(|_| !bounds_are_the_box(&mesh)) {
-            if partition {
-                frame.aligned_bodies = AlignedBodies::for_opening(hosts, &opening);
-            }
-            CutterKind::DiagonalRectangular(mesh, frame)
-        } else {
-            CutterKind::Rectangular(min, max, dir)
-        }
-    } else if clean_box {
-        CutterKind::Rectangular(min, max, dir)
-    } else {
-        CutterKind::NonRectangular(mesh, min, max, dir)
+    if !is_rectangular_box_mesh(&mesh) {
+        return CutterKind::NonRectangular(mesh, min, max, dir);
     }
+    let along_axis = dir.is_none_or(|d| is_axis_aligned_direction(&d));
+    if along_axis && bounds_are_the_box(&mesh) {
+        return CutterKind::Rectangular(min, max, dir);
+    }
+    let Some(mut frame) = infer_opening_frame(&mesh, dir.as_ref()) else {
+        return CutterKind::NonRectangular(mesh, min, max, dir);
+    };
+    if let Some((hosts, opening, true)) = aligned_wall_opening {
+        if along_axis && frame.is_axis_aligned() {
+            frame.aligned_bodies = AlignedBodies::for_opening(hosts, &opening);
+        }
+    }
+    CutterKind::DiagonalRectangular(mesh, frame)
 }

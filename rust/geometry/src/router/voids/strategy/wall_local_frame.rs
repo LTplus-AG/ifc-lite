@@ -11,8 +11,8 @@
 use super::super::flush::recess_face_tol;
 use super::super::frame_snap;
 use super::super::geom::{
-    bounds_are_the_box, is_axis_aligned_direction, mesh_to_frame,
-    project_aabb_in_frame, rotate_mesh_from_frame, wall_frame_from_depth,
+    bounds_are_the_box, box_in_frame, is_axis_aligned_direction, mesh_to_frame,
+    rotate_mesh_from_frame, wall_frame_from_depth,
 };
 use super::super::local_frame::{
     dominant_horizontal_normal, host_thickness_wall_frame, vertical_depth_wall_frame,
@@ -282,7 +282,7 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
         let opening = op.cutter();
         // An AABB-only `Rectangular` opening has no mesh to carry into the frame.
         let cutter = opening.mesh()?;
-        let (lmn, lmx) = project_aabb_in_frame(cutter, axes, center)?;
+        let (lmn, lmx, fills_bounds) = box_in_frame(cutter, axes, center)?;
         let in_frame =
             |v: Vector3<f64>| Vector3::new(v.dot(&axes[0]), v.dot(&axes[1]), v.dot(&axes[2]));
         // The cutter's own penetration (depth) axis expressed in the wall
@@ -296,12 +296,11 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
         // wall frame. The frame is seeded from the FIRST rotated opening
         // (#1167); a second opening tilted differently *in plane* is NOT
         // axis-aligned here, so projecting its frame AABB would over-cut it
-        // (#1259 review). Only a clean box whose full frame aligns with the
-        // wall frame may take the fast rectangular cut; everything else —
-        // brep/curved voids and frame-misaligned boxes alike — keeps its
-        // exact (un-rotated, centred) mesh for the subtract.
-        let frame_aligned = opening.frame().is_some_and(|frame| frame.is_axis_aligned_in(axes));
-        if frame_aligned {
+        // (#1259 review), by any angle (#14569). Only a clean box that fills
+        // its bounds in the wall frame may take the fast rectangular cut;
+        // everything else — brep/curved voids and frame-misaligned boxes
+        // alike — keeps its exact (un-rotated, centred) mesh for the subtract.
+        if opening.frame().is_some() && fills_bounds {
             // Preserve THIS cutter's authored penetration axis. The new
             // #3977 selector also admits vertically extruded strips, whose
             // local depth is +Y rather than the wall normal (+Z). Extending

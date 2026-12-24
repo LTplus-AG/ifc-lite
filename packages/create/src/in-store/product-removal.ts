@@ -23,15 +23,16 @@ const MATERIAL_RELATING_SLOT = 5;
 const MATERIAL_USAGES = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']);
 
 /** Placements named by a feature's placement as PlacementRelTo, with the frame they get once the feature's is gone.
- * When nothing but those features is relative to the deleted host's placement either, they skip it too, so it can retire. */
-function reparentPlan(reader: AnchorEntityReader, featurePlacements: readonly number[], hostPlacement: number | null) {
+ * When nothing but those features is relative to the deleted host's placement either, they skip it too, so it can retire.
+ * `hostStays`: only the features go. */
+function reparentPlan(reader: AnchorEntityReader, featurePlacements: readonly number[], hostPlacement: number | null, hostStays: boolean) {
   const plan: { placementId: number; parent: number | null; frame: NonNullable<ReturnType<typeof axis3d>> }[] = [];
   // A feature may share its host's placement, which stays while another product is relative to it.
   const targets = new Set(featurePlacements.filter(id => id !== hostPlacement));
   if (targets.size === 0) return plan;
   const placements = [...reader.ids('IFCLOCALPLACEMENT')].map(id => ({ id, entity: reader.entity(id) }));
   const relTo = (entity: { attributes: unknown[] } | null | undefined) => refId(entity?.attributes[0]);
-  const hostHeld = hostPlacement !== null && placements.some(p => relTo(p.entity) === hostPlacement && !targets.has(p.id));
+  const hostHeld = hostStays || hostPlacement !== null && placements.some(p => relTo(p.entity) === hostPlacement && !targets.has(p.id));
   const host = hostPlacement === null ? null : reader.entity(hostPlacement);
   for (const { id, entity } of placements) {
     const featureId = relTo(entity);
@@ -55,11 +56,16 @@ function refs(value: unknown): number[] {
   return (Array.isArray(value) ? value : [value]).map(refId).filter((id): id is number => id !== null);
 }
 
-/** The features (openings, projections, surface features) that lose their host with `productId`, innermost first, and the
- * relationships that tie them to it. A feature another host still has through the same kind of relationship stays, as in
- * the Rust delete (`plan/delete/unhost.rs`). So does the feature of a relationship the file's schema does not declare
- * (`IfcRelAdheresToElement` before IFC4X3), where nothing says that it needs a host. */
-function hostedFeatures(reader: AnchorEntityReader, productId: number): { features: number[]; relationships: number[] } {
+/** Which relationship between features and their host `entity` is, when it is one and the file's schema declares it. */
+const featureTie = (reader: AnchorEntityReader, entity: { readonly type: string }) =>
+  HOST_FEATURE_RELATIONS.find(({ type }) => type === entity.type.toUpperCase() && reader.declares(type));
+
+/** The features (openings, projections, surface features) that lose their host with `removedId`, innermost first, and the
+ * relationships that tie them to it. `removedId` is the host, or one of these relationships itself (#14854). A feature
+ * another host still has through the same kind of relationship stays, as in the Rust delete (`plan/delete/unhost.rs`). So
+ * does the feature of a relationship the file's schema does not declare (`IfcRelAdheresToElement` before IFC4X3), where
+ * nothing says that it needs a host. */
+function hostedFeatures(reader: AnchorEntityReader, removedId: number): { features: number[]; relationships: number[] } {
   const ties = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
     const entity = reader.entity(id);
     if (!entity) return [];
@@ -67,21 +73,22 @@ function hostedFeatures(reader: AnchorEntityReader, productId: number): { featur
     return [{ id, type, host: refId(slot(hostAttr)), features: new Set(refs(slot(featureAttr))) }];
   }));
   const relationships: number[] = [];
-  const gone = new Set([productId]);
+  const gone = new Set([removedId]);
   // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
   for (const host of gone) for (const tie of ties) {
-    if (tie.host !== host) continue;
-    relationships.push(tie.id);
+    if (tie.host !== host && tie.id !== host) continue;
+    if (tie.id !== removedId) relationships.push(tie.id);
     for (const feature of tie.features) {
-      if (!ties.some(other => other.type === tie.type && other.features.has(feature) && !gone.has(other.host ?? -1))) gone.add(feature);
+      if (!ties.some(other => other.type === tie.type && other.features.has(feature) && other.id !== removedId && !gone.has(other.host ?? -1))) gone.add(feature);
     }
   }
-  gone.delete(productId);
+  gone.delete(removedId);
   return { features: [...gone].reverse(), relationships };
 }
 
 /** Removes `productId`, and what only it used; returns every removed id (empty when `productId` was not live).
- * A non-product record is removed alone. */
+ * A relationship that ties an opening, a projection or surface features to their host takes those that no other host has
+ * (#14854). Any other non-product record is removed alone. */
 export function removeProductInStore(store: IfcDataStore, editor: StoreEditor, productId: number): number[] {
   return editor.runAtomic(draft => removeProductFromDraft(store, draft, productId));
 }
@@ -99,7 +106,9 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
   const reader = new AnchorEntityReader(store, draft.getMutationView());
   const entity = reader.entity(productId);
   if (!entity) return [];
-  if (!entity.names.includes('ObjectPlacement')) return draft.removeEntity(productId) ? [productId] : [];
+  const isProduct = entity.names.includes('ObjectPlacement');
+  const tie = isProduct ? undefined : featureTie(reader, entity);
+  if (!isProduct && !tie) return draft.removeEntity(productId) ? [productId] : [];
 
   const { features, relationships } = hostedFeatures(reader, productId);
   const featureSet = new Set(features);
@@ -110,11 +119,13 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
   });
   // A feature goes before its host so the host's placement, which the feature's is relative to, is free to retire.
   const doomed = [...features, productId];
-  const owned = doomed.map(id => {
+  const owned = (isProduct ? doomed : features).map(id => {
     const record = reader.entity(id);
     return { id, placement: refId(record?.attributes[PLACEMENT_SLOT]), shape: refId(record?.attributes[REPRESENTATION_SLOT]) };
   });
-  const reparent = reparentPlan(reader, owned.slice(0, features.length).flatMap(o => o.placement === null ? [] : [o.placement]), owned[owned.length - 1]!.placement);
+  const hostId = tie ? refId(entity.attributes[entity.names.indexOf(tie.hostAttr)]) : productId;
+  const hostPlacement = hostId === null ? null : refId(reader.entity(hostId)?.attributes[PLACEMENT_SLOT]);
+  const reparent = reparentPlan(reader, owned.slice(0, features.length).flatMap(o => o.placement === null ? [] : [o.placement]), hostPlacement, !isProduct);
   const gone = new Set(doomed);
   const materialRels = [...reader.ids('IFCRELASSOCIATESMATERIAL')].map(id => ({ id, entity: reader.entity(id) }))
     .filter(rel => rel.entity && refs(rel.entity.attributes[MATERIAL_RELATED_SLOT]).some(id => gone.has(id)));

@@ -122,6 +122,23 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
     assert.deepEqual(drawn(), [OTHER_WALL, SHARED_MARKING]);
   });
 
+  it('drops the features whose only relationship to a host is deleted, not the host; undo brings them back (#14854)', async () => {
+    await seed();
+    assert.equal(remove(62), true);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL, MARKING, SHARED_MARKING], 'the projection');
+    assert.equal(remove(74), true);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL, SHARED_MARKING], 'the marking, not the one another wall still has');
+    assert.equal(remove(75), true);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL]);
+    assert.ok(![PROJECTION, MARKING, SHARED_MARKING].some(id => hidden().includes(id)), 'they left the scene, so they do not count as hidden');
+
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL, SHARED_MARKING]);
+    useViewerStore.getState().undo(MODEL);
+    useViewerStore.getState().undo(MODEL);
+    assert.deepEqual(drawn(), [WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING]);
+  });
+
   it('drops a shared surface feature with its last host', async () => {
     await seed();
     remove(WALL);

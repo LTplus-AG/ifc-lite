@@ -322,3 +322,60 @@ describe('removing a product takes the features it hosts (#14626)', () => {
     expect(s.exported()).toMatch(/^#230=IFCRELADHERESTOELEMENT\(.*,#20,\(#224\)\);$/m);
   });
 });
+
+// Twin of `an_opening_goes_once_nothing_it_voids_is_left` in rust/export/src/plan/delete_tests.rs.
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('removing only the relationship to the host (#14854, %s)', schema => {
+  const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
+
+  it('takes the opening that no other element has, and keeps the host and the door, in one undo step', async () => {
+    const s = await open(model(schema, { doorOnOpening: true, rotated: true }), schema);
+    const world = () => placementInAncestor(new AnchorEntityReader(s.store, s.view), 61, null) as Frame3;
+    const before = s.exported(), frame = world();
+    const removed = s.remove(50);
+    expect(removed).toEqual(expect.arrayContaining([40, 41, 43, 44, 45, 46, 47, 48, 50, 70]));
+    for (const id of [10, 11, 20, 21, 22, 30, 60, 61, 63]) expect(s.has(id), `#${id} kept`).toBe(true);
+    for (const key of ['o', 'x', 'y', 'z'] as const) for (let i = 0; i < 3; i++) {
+      expect(Math.abs(world()[key][i] - frame[key][i]), `${key}[${i}]`).toBeLessThan(1e-3);
+    }
+    expect(s.exported()).not.toMatch(/IFCOPENINGELEMENT|IFCRELVOIDSELEMENT|IFCRELFILLSELEMENT/);
+    s.undo();
+    expect(s.exported()).toBe(before);
+  });
+
+  it('keeps the opening while another element has it, whichever relationship goes first', async () => {
+    const second = `#51=IFCRELVOIDSELEMENT(${guid(51)},$,$,$,#90,#40);\nENDSEC;\nEND-ISO`;
+    for (const [first, last] of [[50, 51], [51, 50]]) {
+      const s = await open(model(schema).replace('ENDSEC;\nEND-ISO', second), schema);
+      expect(s.remove(first)).toEqual([first]);
+      expect(s.has(40)).toBe(true);
+      expect(s.remove(last)).toEqual(expect.arrayContaining([last, 40, 43]));
+      expect([20, 90].map(s.has)).toEqual([true, true]);
+    }
+  });
+});
+
+describe('removing only the relationship of a projection or a surface feature (#14854)', () => {
+  it('takes the projection with the surface feature on it', async () => {
+    const s = await open(hostedModel({ nested: true }), 'IFC4X3');
+    const removed = s.remove(210);
+    expect([...removed].sort((a, b) => a - b)).toEqual([200, 201, 202, 203, 210, 240, 241, 242, 243, 250]);
+  });
+
+  it('takes the surface features of the SET that no other element has, and moves nothing placed on the host', async () => {
+    const s = await open(hostedModel({ secondHost: true }), 'IFC4X3');
+    // #224 is on the wall's own placement #10, which the opening, the projection and wall #21 are relative to.
+    const relative = () => s.exported().match(/^#\d+=IFCLOCALPLACEMENT\(#10,.*$/gm);
+    const before = relative();
+    const known = s.ids();
+    expect([...s.remove(230)].sort((a, b) => a - b)).toEqual([224, 230]);
+    expect(relative()).toEqual(before);
+    expect([...s.ids()].filter(id => !known.has(id))).toEqual([]);
+    s.remove(231);
+    expect([220, 221, 222, 223].map(s.has)).toEqual([false, false, false, false]);
+  });
+
+  it('removes the relationship alone in an IFC4 file, whose schema does not have it', async () => {
+    const s = await open(hostedModel({}, 'IFC4'), 'IFC4');
+    expect(s.remove(230)).toEqual([230]);
+  });
+});

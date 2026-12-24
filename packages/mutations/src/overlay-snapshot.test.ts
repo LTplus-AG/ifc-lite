@@ -39,6 +39,28 @@ describe('versioned overlay persistence (#8453)', () => {
     expect(new Set(seen)).toEqual(new Set([2]));
   });
 
+  it('#14806 counts a restore on a prepared draft from its commit on, and takes it back with a rollback', () => {
+    const saved = snapshotOverlay(fixture().view, options), { view } = fixture(), replace = { ...options, replace: true };
+    restoreOverlay(view, saved, replace);
+    const prepare = () => view.prepareAtomic(draft => { restoreOverlay(draft, saved, replace); restoreOverlay(draft, saved, replace); });
+    const seen: number[] = [];
+    view.subscribeOverlayChanges(() => seen.push(overlayRestoreCount(view)));
+    const pending = prepare();
+    expect(overlayRestoreCount(view)).toBe(1);
+    pending.commit();
+    pending.commit();
+    expect(overlayRestoreCount(view)).toBe(3);
+    expect(new Set(seen)).toEqual(new Set([3]));
+    seen.length = 0;
+    pending.rollback();
+    expect(overlayRestoreCount(view)).toBe(1); // the edits of the first restore are back
+    expect(new Set(seen)).toEqual(new Set([1]));
+    prepare().commit();
+    expect(overlayRestoreCount(view)).toBe(5); // 3 stood for other edits
+    view.prepareAtomic(draft => draft.setAttribute(42, 'Name', 'Wall')).commit();
+    expect(overlayRestoreCount(view)).toBe(5);
+  });
+
   it('#12464 atomically restores entity collections without cloning live map metadata', () => {
     const { view, id } = fixture();
     view.setAttribute(42, 'Name', 'Edited wall', 'Old wall');

@@ -15,6 +15,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactMeshBounds, copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { SceneContents } from '@ifc-lite/renderer';
+import { resolve as t } from '@/i18n/registry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementFor } from '@/lib/model-placement/state';
 import {
@@ -30,6 +31,7 @@ import {
 } from '@/lib/geometry-backing/stored-flat-meshes';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import type { WalkBounds, WalkGeometrySource, WalkPiece } from './walkCollisionWorld.js';
+import { walkStatusStore } from './walkStatusStore.js';
 
 export interface LoadedStoredWalk {
   readonly bound: StoredBinding;
@@ -117,12 +119,20 @@ function sceneModelRotated(scene: object, modelIndex: number): boolean {
  * Throws {@link ModelShapesUnreadableError} / {@link ModelShapesChangedError} on refusal.
  */
 export async function loadStoredWalkMeshes(scene: SceneContents): Promise<LoadedStoredWalk | null> {
-  const initial = getViewerState();
-  const visibleIds = [...initial.models.values()].filter(drawsStoredMeshes).map((model) => model.id);
+  const visibleNow = () => [...getViewerState().models.values()].filter(drawsStoredMeshes).map((model) => model.id);
+  const visibleIds = visibleNow();
   if (visibleIds.length === 0) return null;
   const bound = bindStoredModels(visibleIds);
   if (!bound) return null;
+  const firstModel = bound.values().next().value?.model ?? { name: '' };
+  const assertSameRoster = () => {
+    const now = visibleNow();
+    if (now.length !== visibleIds.length || now.some((id, i) => id !== visibleIds[i])) {
+      throw new ModelShapesChangedError(firstModel);
+    }
+  };
   const stored = await readStoredModels(bound);
+  assertSameRoster();
   assertBoundInPlace(bound);
 
   const state = getViewerState();
@@ -159,6 +169,7 @@ export async function loadStoredWalkMeshes(scene: SceneContents): Promise<Loaded
       boundsById.set(placed.expressId, prev ? unionWalkBounds(prev, box) : box);
     }
   }
+  assertSameRoster();
   assertBoundInPlace(bound);
   return { bound, meshesById, boundsById };
 }
@@ -186,4 +197,136 @@ export function combinedWalkSource(base: WalkGeometrySource, stored: LoadedStore
       return [...resident, ...flat];
     },
   };
+}
+
+/**
+ * Coalesced single-flight loader for Walk mode's stored flat shapes:
+ * keeps at most one OPFS read in flight, rechecks live state before publishing,
+ * and never mutates the camera directly (the controller's tick builds and spawns).
+ */
+export class StoredWalkLoader {
+  private seq = 0;
+  private loading = false;
+  private failed = false;
+  private failedSig = '';
+  private loadedSig = '';
+  private builtSig = '';
+  private data: LoadedStoredWalk | null = null;
+  private disposed = false;
+
+  constructor(private readonly scene: SceneContents, private readonly onRefused: () => void) {}
+
+  get current(): LoadedStoredWalk | null { return this.data; }
+
+  /**
+   * Synchronize stored-shape readiness on each animation frame.
+   * Returns `'wait'` while reading or refused, `'rebuild'` when the collision
+   * world should be built with {@link current}, or `'ready'` when up to date.
+   */
+  sync(hasWorld: boolean): 'wait' | 'rebuild' | 'ready' {
+    const sig = storedWalkSignature();
+    if (sig) {
+      if (this.loadedSig !== sig) {
+        if (!this.loading && (!this.failed || this.failedSig !== sig)) this.start();
+        return 'wait';
+      }
+      if (this.data) {
+        try {
+          assertBoundInPlace(this.data.bound);
+        } catch {
+          this.loadedSig = '';
+          this.data = null;
+          if (!this.loading) this.start();
+          return 'wait';
+        }
+      }
+      return !hasWorld || this.builtSig !== sig ? 'rebuild' : 'ready';
+    }
+    if (this.loading) {
+      this.seq++;
+      this.loading = false;
+      walkStatusStore.set({ loading: false, error: null });
+    }
+    if (this.data !== null || this.failed || this.builtSig !== '') {
+      this.clearState();
+      walkStatusStore.set({ loading: false, error: null });
+      return 'rebuild';
+    }
+    return hasWorld ? 'ready' : 'rebuild';
+  }
+
+  /** Record that the collision world was built from {@link current}. */
+  markBuilt(): void { this.builtSig = this.data ? this.loadedSig : ''; }
+
+  dispose(): void {
+    this.disposed = true;
+    this.seq++;
+    this.loading = false;
+    this.clearState();
+  }
+
+  private clearState(): void {
+    this.failed = false;
+    this.failedSig = '';
+    this.loadedSig = '';
+    this.builtSig = '';
+    this.data = null;
+  }
+
+  private start(retries = 1): void {
+    if (this.loading || this.disposed) return;
+    const targetSig = storedWalkSignature();
+    if (!targetSig) {
+      this.clearState();
+      walkStatusStore.set({ loading: false, error: null });
+      return;
+    }
+    const mine = ++this.seq;
+    this.loading = true;
+    this.failed = false;
+    this.failedSig = '';
+    walkStatusStore.set({ loading: true, error: null });
+    void loadStoredWalkMeshes(this.scene).then((loaded) => {
+      if (this.disposed || mine !== this.seq) return;
+      this.loading = false;
+      const liveSig = storedWalkSignature();
+      if (liveSig !== targetSig) {
+        if (liveSig) this.start(1);
+        else { this.clearState(); walkStatusStore.set({ loading: false, error: null }); }
+        return;
+      }
+      if (loaded) assertBoundInPlace(loaded.bound);
+      this.data = loaded;
+      this.loadedSig = targetSig;
+      this.failed = false;
+      this.failedSig = '';
+      walkStatusStore.set({ loading: false, error: null });
+    }).catch((error: unknown) => {
+      if (this.disposed || mine !== this.seq) return;
+      this.loading = false;
+      const liveSig = storedWalkSignature();
+      if (liveSig !== targetSig) {
+        if (liveSig) this.start(1);
+        else { this.clearState(); walkStatusStore.set({ loading: false, error: null }); }
+        return;
+      }
+      if (error instanceof ModelShapesChangedError && retries > 0) {
+        this.start(retries - 1);
+        return;
+      }
+      this.failed = true;
+      this.failedSig = targetSig;
+      this.data = null;
+      this.loadedSig = '';
+      this.builtSig = '';
+      this.onRefused();
+      const message = error instanceof ModelShapesUnreadableError
+        ? error.message
+        : t('modelLoad.storedGeometryUnavailable');
+      if (!(error instanceof ModelShapesUnreadableError)) {
+        console.error('[Walk] Stored geometry could not be read back', error);
+      }
+      walkStatusStore.set({ loading: false, error: message });
+    });
+  }
 }

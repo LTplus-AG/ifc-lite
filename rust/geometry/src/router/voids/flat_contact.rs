@@ -1,0 +1,105 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A box opening turned by less than 1° against a host face it touches.
+//!
+//! An opening turned with its host is cut as its own box (#14569): its faces
+//! are parallel to the host's or well clear of them. A recess turned against
+//! its host is not: its floor or its open end crosses a host face at a flat
+//! angle, the cut leaves a wedge thinner than the grid there, and the host
+//! comes back torn (#11604). Such a box keeps the cut it had, as its bounds,
+//! which removes too much but stays closed (#14853).
+
+use super::geom::{is_axis_aligned_direction, project_aabb_in_frame};
+use super::{CutterKind, VoidContext};
+use crate::{GeometryRouter, Mesh, Point3, Vector3};
+
+/// `ctx` with every such box replaced by its bounds, or `None` when it has
+/// none and stays as it is.
+pub(super) fn as_bounds(host: &Mesh, ctx: &VoidContext) -> Option<VoidContext> {
+    let crosses = |op: &CutterKind| crosses_host_face(host, op);
+    ctx.openings.iter().any(crosses).then(|| with_bounds(ctx, &crosses))
+}
+
+/// `ctx` with each box that `picked` names replaced by its bounds, if it is one
+/// turned by less than 1°. Such a box was cut that way before #14569.
+pub(super) fn with_bounds(ctx: &VoidContext, picked: &dyn Fn(&CutterKind) -> bool) -> VoidContext {
+    let openings: Vec<CutterKind> = ctx
+        .openings
+        .iter()
+        .map(|op| match op.cutter().frame().and_then(|frame| frame.near_axis_bounds) {
+            Some((min, max)) if picked(op) => {
+                CutterKind::Rectangular(min, max, op.cutter().authored_depth())
+            }
+            _ => op.clone(),
+        })
+        .collect();
+    VoidContext {
+        merged_openings: GeometryRouter::merge_rectangular_openings(&openings),
+        openings,
+        param: ctx.param.clone(),
+        bool2d: ctx.bool2d.clone().map(|mut cut| {
+            cut.residual = cut.residual.map(|rest| Box::new(with_bounds(&rest, picked)));
+            cut
+        }),
+    }
+}
+
+fn crosses_host_face(host: &Mesh, op: &CutterKind) -> bool {
+    let CutterKind::DiagonalRectangular(cutter, frame) = op else { return false };
+    if frame.near_axis_bounds.is_none() {
+        return false;
+    }
+    let axes = [frame.depth, frame.cross_a, frame.cross_b];
+    // Into the host's frame: `p - center` folds both origins.
+    let center = Vector3::from(host.origin) - Vector3::from(cutter.origin);
+    let Some((min, max)) = project_aabb_in_frame(cutter, &axes, center) else { return false };
+    // What f32 storage can move a corner or a host vertex. The grid would be
+    // too wide: a box turned by less than a grid step still tears.
+    let stored = [cutter.bounds(), host.bounds()];
+    let magnitude = stored.iter().flat_map(|(lo, hi)| [lo.coords.amax(), hi.coords.amax()]).fold(1.0f32, f32::max);
+    let noise = 4.0 * f64::from(f32::EPSILON) * f64::from(magnitude);
+    // Whether `values` reach zero without all lying on it.
+    let crosses_zero = |values: &[f64]| {
+        let (lo, hi) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        lo <= noise && hi >= -noise && hi - lo > noise
+    };
+    let vertex = |i: u32| {
+        let at = i as usize * 3;
+        let p = host.positions.get(at..at + 3)?;
+        Some(Vector3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
+    };
+    host.indices.chunks_exact(3).any(|t| {
+        let (Some(a), Some(b), Some(c)) = (vertex(t[0]), vertex(t[1]), vertex(t[2])) else { return false };
+        let Some(normal) = (b - a).cross(&(c - a)).try_normalize(super::NORMALIZE_EPSILON) else { return false };
+        // The triangle and its normal along the box's axes.
+        let in_box = |v: Vector3<f64>| Vector3::from(axes.map(|axis| v.dot(&axis)));
+        let normal = in_box(normal);
+        if !is_axis_aligned_direction(&normal) {
+            return false;
+        }
+        let k = normal.iamax();
+        let points = [a, b, c].map(in_box);
+        let [u, v] = [(k + 1) % 3, (k + 2) % 3];
+        let beside = |axis: usize| {
+            points.iter().all(|p| p[axis] <= min[axis]) || points.iter().all(|p| p[axis] >= max[axis])
+        };
+        if beside(u) || beside(v) {
+            return false;
+        }
+        [min[k], max[k]].into_iter().any(|side| {
+            let corner = |at_u: f64, at_v: f64| {
+                let mut p = Point3::origin();
+                (p[k], p[u], p[v]) = (side, at_u, at_v);
+                (p.coords - points[0]).dot(&normal)
+            };
+            // Both ways round: a small triangle gives a poor normal, a long
+            // one a poor distance to the box's plane.
+            crosses_zero(&points.map(|p| p[k] - side))
+                && crosses_zero(&[
+                    corner(min[u], min[v]), corner(max[u], min[v]), corner(max[u], max[v]), corner(min[u], max[v]),
+                ])
+        })
+    })
+}

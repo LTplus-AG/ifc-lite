@@ -26,6 +26,13 @@ import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { deferred, type Deferred } from '@/test/race.js';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { createClashEngine } from '@ifc-lite/clash';
+import { createSectionConfig, Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+import { buildClashCatalog } from '@/lib/clash/clash-catalog';
+import { gatherClashElements } from '@/lib/clash/gather-elements';
+import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
+import { pruneRemovedInstancedModels } from '@/components/viewer/geometry-rebuild';
+import { pendingInstancedShardBytes } from '@/store/instancedShardQueue';
 import { materializeBackedOccurrences } from '@/lib/drawing/drawing-instanced-readback';
 import { readInstancedOccurrences } from '@/lib/geometry-backing/instanced-readback';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
@@ -40,6 +47,8 @@ interface MapFrame { crs: string; east: number; north: number; /** Direction of 
 /** One place near Zurich in the Swiss grid and in UTM 32, which differ by a turn, a scale and a curve. */
 const LV95: MapFrame = { crs: 'EPSG:2056', east: 2_683_000, north: 1_248_000 };
 const LV95_NEXT_DOOR: MapFrame = { crs: 'EPSG:2056', east: 2_683_100, north: 1_247_960, axis: [0.8, 0.6] };
+/** Turned a quarter, so that the added part crosses the first one at (21, 30) of the first model's plan. */
+const LV95_ACROSS: MapFrame = { crs: 'EPSG:2056', east: 2_683_051, north: 1_248_008, axis: [0, 1] };
 const UTM32: MapFrame = { crs: 'EPSG:25832', east: 465_130, north: 5_247_760, axis: [0.96, 0.28] };
 const WEB: MapFrame = { crs: 'EPSG:3857', east: 950_700, north: 6_003_300 };
 
@@ -264,4 +273,51 @@ it('draws a part too large for one transform as a mesh, and keeps the small ones
   const replacement = model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === globalId(ADDED));
   assert.ok(furthest(vertices(replacement), flat(ADDED)) < 1e-4, 'its vertices are reprojected one by one');
   assert.ok(state().pendingMeshEdits?.ids.has(globalId(ADDED)), 'the scene is told to swap it in');
+});
+
+// In their own files both parts lie in the same place, so only the alignment tells the two cases apart.
+for (const [what, frame, found] of [['finds the clash of repeated parts that cross', LV95_ACROSS, 1], ['finds none where the alignment parts them', LV95_NEXT_DOOR, 0]] as const) it(what, async () => {
+  await both({ frame: LV95, mesh: false }, { frame, mesh: false });
+  const { elements, exclusions } = await gatherClashElements();
+  const { clashes } = await createClashEngine({ backend: 'ts' }).run(elements, [{ id: 'all', name: 'All', a: '*', mode: 'hard' }], { exclusions });
+  assert.equal(elements.length, 2);
+  assert.equal(clashes.length, found);
+  const { count, refs, aabbs } = await buildClashCatalog(); // the boxes the app's own detection starts from
+  const at = Array.from({ length: count }, (_, i) => i).find((i) => refs[i] === globalId(ADDED))!;
+  const own = parts(ADDED);
+  for (const axis of [0, 1, 2]) {
+    assert.ok(Math.abs(aabbs[at * 6 + axis] - Math.min(...own.map((p) => p[axis]))) < 0.001);
+    assert.ok(Math.abs(aabbs[at * 6 + 3 + axis] - Math.max(...own.map((p) => p[axis]))) < 0.001);
+  }
+});
+
+it('cuts the part and the wall in one place on a section', async () => {
+  await both({ frame: LV95 }, { frame: UTM32 });
+  const { meshes } = model(ADDED).geometryResult!, wall = meshes[0].expressId;
+  const geometry = await liveDrawingGeometry(meshes, () => true, renderer);
+  const drawing = await new Drawing2DGenerator().generateFromSource(geometry.source(() => true, { instanced: true }), createSectionConfig('y', 1.5));
+  const cut = (id: number) => drawing.lines.filter((line) => line.category === 'cut' && line.entityId === id)
+    .flatMap(({ line: { start, end } }) => [start, end].sort((a, b) => a.x - b.x).map((p) => [p.x, p.y]));
+  assert.ok(furthest(cut(globalId(ADDED)), cut(wall)) < 0.001);
+});
+
+it('leaves nothing of a model that was aligned, hidden and removed', async () => {
+  await both({ frame: LV95 }, { frame: UTM32 });
+  const { scene } = native, id = globalId(ADDED), index = modelIndices(state().models).get(ADDED)!, first = parts(FIRST);
+  assert.ok(scene.modelTranslations.getInstanceFrame(index));
+  await act(async () => { state().setModelVisibility(ADDED, false); await settle(); });
+  await act(async () => {
+    federation.removeModel(ADDED);
+    // What the geometry stream does on the next render; this harness mounts the shard drain alone.
+    pruneRemovedInstancedModels(scene, new Set(modelIndices(state().models).values()));
+    await settle();
+  });
+  assert.deepEqual(scene.getInstancedModelIndices(), [modelIndices(state().models).get(FIRST)]);
+  assert.equal(scene.modelTranslations.getInstanceFrame(index), null);
+  assert.equal(scene.getInstancedMeshDataPieces(id)?.length ?? 0, 0);
+  assert.equal(scene.getInstancedEntityBounds(id) ?? null, null);
+  assert.ok(![...scene.getInstancedEntityIds()].includes(id));
+  assert.equal(pendingInstancedShardBytes(ADDED).length, 0);
+  assert.ok(![...(await buildClashCatalog()).refs].includes(id));
+  assert.deepEqual(parts(FIRST), first, 'the other model stays as it was');
 });

@@ -72,6 +72,7 @@ function recomputeInstancedWorldAabb(scene: SceneInstanceLayer, eid: number, occ
 /** Free every instanced template owned by `modelIndex`, pruning occurrences and updating shared bounds (#2073). */
 export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, bridge: SceneInstancedLifecycleBridge, modelIndex: number): number {
   scene.keyedInstancing.removeModel(modelIndex);
+  scene.modelTranslations.setInstanceFrame(modelIndex, null); // placed nothing but these; a next upload sets its own (#14862)
   if (scene.instanceSuppression.forgetModel(modelIndex)) {
     bridge.bumpInstancedEntityRevision(scene);
     bridge.onGeometryChanged(scene);

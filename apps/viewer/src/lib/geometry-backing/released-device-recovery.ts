@@ -121,7 +121,7 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     const moves = source.backing.placement?.instanceMoves, unmoved = new Map([...sceneLevel.lift].filter(([id]) => !moves?.has(id)));
     const lifts = new Map<number, Move>(), frame = state.models.get(modelId)?.instanceAlignment?.frame ?? null;
     try {
-      scene.setModelInstanceFrame(modelIndex, frame);
+      scene.setModelInstanceFrame?.(modelIndex, frame);
       for await (const shard of source.backing.reader.instancedShards()) {
         if (!isCurrent()) return false;
         scene.addInstancedShard(device, liftedShardCopy(shard, unmoved, frame), modelIndex);

@@ -184,6 +184,15 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
       const placement = tracked.get(modelId)?.placement;
       if (placement) for (const [id, [x, y, z]] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(x, y, z)); placement.revision++; }
     },
+    instancesRemoved(ids) {
+      const now = models();
+      for (const [modelId, { placement }] of tracked) {
+        const model = now.get(modelId);
+        if (!model) continue;
+        const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
+        for (const id of ids) if (id >= from && id <= to) { placement.removedInstances.add(id); placement.revision++; }
+      }
+    },
     movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
   };
 }

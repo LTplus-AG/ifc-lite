@@ -28,6 +28,7 @@ export const dataTeardown = defineSliceTeardown(
     'meshColorBackup',
     'pendingMeshTranslations',
     'pendingElementMoves',
+    'levelOffsetsBeforePending',
   ],
   {
     'session-reset': (_scope, state) => ({
@@ -66,6 +67,7 @@ export const dataTeardown = defineSliceTeardown(
       // go to whichever element gets that id next.
       pendingMeshTranslations: null,
       pendingElementMoves: null,
+      levelOffsetsBeforePending: null,
     }),
     'model-removed': (scope, state) => {
       const models = state.models;
@@ -78,12 +80,15 @@ export const dataTeardown = defineSliceTeardown(
       // this and `modelSlice`'s `activeModelId` cannot name different models.
       const activeModel = scope.nextActiveModelId ? models.get(scope.nextActiveModelId) : null;
 
+      const waiting = purgeRemovedModel(state.pendingMeshTranslations, scope.modelId, state);
       return {
         ifcDataStore: activeModel?.ifcDataStore ?? null,
         geometryResult: activeModel?.geometryResult ?? null,
         meshColorBackup: purgeRemovedModel(state.meshColorBackup, scope.modelId, state),
-        pendingMeshTranslations: purgeRemovedModel(state.pendingMeshTranslations, scope.modelId, state),
+        pendingMeshTranslations: waiting,
         pendingElementMoves: purgeRemovedModel(state.pendingElementMoves, scope.modelId, state),
+        // It holds the parsed files, and with nothing left to draw nothing would ever clear it.
+        levelOffsetsBeforePending: waiting ? state.levelOffsetsBeforePending : null,
       };
     },
   },

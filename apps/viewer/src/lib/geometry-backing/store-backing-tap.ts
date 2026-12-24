@@ -177,7 +177,7 @@ export class StoreGeometryBackingTap {
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,
       ...(shards === 'carry' && { resupply: previous?.resupply, supplied: previous?.supplied }), carrying: shards === 'carry' || shards === 'withhold' };
-    if (shards === 'lost') next.placement = { ...next.placement, instanceMoves: new Map() }; // the moves were those of the lost shards
+    if (shards === 'lost') next.placement = { ...next.placement, instanceMoves: new Map(), removedInstances: new Set() }; // both were about the lost shards
     const preTap = this.preTap.lost(modelId); if (preTap && !next.instancedLost) { next.instancedLost = true; next.lostAt = preTap; } // drawn before the tap
     const begun = (previous?.chain ?? Promise.resolve()).then(async () => {
       next.backing = await this.registry.begin(key, this.options);

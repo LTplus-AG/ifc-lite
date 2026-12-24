@@ -268,8 +268,9 @@ export function useIfcFederation(
       // cache in ViewportContainer to rebuild AND the streaming hook to clear
       // the WebGPU scene and re-upload buffers. Without this, the success toast
       // fires but the visible model doesn't move because the GPU still has the
-      // old vertex positions cached.
-      useViewerStore.getState().bumpGeometryContentVersion();
+      // old vertex positions cached. The repeated shapes only got another frame, so
+      // their stored shards and moves hold.
+      useViewerStore.getState().bumpGeometryContentVersion(true);
 
       // The placement index sync observes the content revision and rebuilds
       // from placed flat meshes plus any uploaded instances.

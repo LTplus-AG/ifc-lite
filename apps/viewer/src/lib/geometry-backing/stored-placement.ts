@@ -26,7 +26,9 @@ export type StoredHeight = 'current' | 'drawn';
 export interface StoredPlacement {
   /** How far instances stand from where they were stored. Change it only through {@link trackShapeMoves}. */
   readonly instanceMoves: Map<number, Move>;
-  /** Raised with every change of `instanceMoves`. */
+  /** Elements whose stored instances the scene dropped. Change it only through {@link trackShapeMoves}. */
+  readonly removedInstances: Set<number>;
+  /** Raised with every change of `instanceMoves` or `removedInstances`. */
   revision: number;
   /** The lifts at which the released flat shapes were last uploaded. Null while nothing is released. Change it only below. */
   readonly uploaded: { level: LevelY | null };
@@ -35,7 +37,7 @@ export interface StoredPlacement {
 }
 
 export const newPlacement = (members: () => readonly MeshData[]): StoredPlacement =>
-  ({ instanceMoves: new Map(), revision: 0, uploaded: { level: null }, members });
+  ({ instanceMoves: new Map(), removedInstances: new Set(), revision: 0, uploaded: { level: null }, members });
 
 const NO_LEVEL: LevelY = new Map();
 const sameLevel = (a: LevelY, b: LevelY) => a.size === b.size && [...a].every(([id, y]) => b.get(id) === y);

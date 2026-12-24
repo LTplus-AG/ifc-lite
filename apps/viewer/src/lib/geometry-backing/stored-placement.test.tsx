@@ -206,7 +206,7 @@ it('#14895 the lifts last asked for do not keep closed models', async () => {
 
 it('#14895 an arriving part looks up its own elements only, not every lifted one', (t) => {
   const none = () => {};
-  t.after(subscribeShapeMoves({ rewritten: none, instancesMoved: none, instancesLifted: none, movesOf: () => new Map([[8, [0, 5, 0]]]) }));
+  t.after(subscribeShapeMoves({ rewritten: none, instancesMoved: none, instancesLifted: none, instancesRemoved: none, movesOf: () => new Map([[8, [0, 5, 0]]]) }));
   const level = new Map([[8, 7], [9, 7]]);
   for (const walk of ['entries', 'keys', 'values', 'forEach', Symbol.iterator] as const) Object.defineProperty(level, walk, { value: () => assert.fail('went through all lifts') });
   const instance = (entityId: number) => ({ entityId, transform: new Float32Array(16) });

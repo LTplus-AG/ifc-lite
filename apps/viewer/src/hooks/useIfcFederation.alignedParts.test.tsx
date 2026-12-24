@@ -12,8 +12,11 @@
  * the store, the shard drain and the renderer's scene are real.
  */
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcCreator } from '@ifc-lite/create';
@@ -34,8 +37,13 @@ import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { pruneRemovedInstancedModels } from '@/components/viewer/geometry-rebuild';
 import { materializeBackedOccurrences } from '@/lib/drawing/drawing-instanced-readback';
 import { readInstancedOccurrences } from '@/lib/geometry-backing/instanced-readback';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
-import { setRemeshClientFactory } from '@/lib/remesh/remesh-service';
+import { releaseVerifiedGeometry, startGeometryBacking, stopGeometryBacking } from '@/lib/geometry-backing/active-backing';
+import { useMeshEditDrain } from '@/components/viewer/useMeshEditDrain';
+import { requestRemesh, setRemeshClientFactory } from '@/lib/remesh/remesh-service';
+import { InstanceAlignmentPass } from '@/lib/geo/instance-alignment';
+import { alignGeometryToReference, extractModelSpatialPlacement } from './ingest/federationAlign.js';
 import { withInstancedMeshes } from '@/utils/instancedExport';
 import { subscribeModelRotationSync, withModelRotationsUnbaked } from '@/components/viewer/useModelRotationSync';
 import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDrain';
@@ -43,7 +51,7 @@ import { StepExporter } from '@ifc-lite/export';
 import { GeometryEditCard } from '@/components/viewer/GeometryEditCard';
 import { resolve } from '@/i18n/registry';
 import { cleanup, click, render } from '@/test/render';
-import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { displayedMove, isTurned } from '@/lib/model-placement/displayed-move';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 import { configureCrsLoaders, type CrsLoaders } from '@ifc-lite/geo';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
@@ -63,7 +71,8 @@ const WEB: MapFrame = { crs: 'EPSG:3857', east: 950_700, north: 6_003_300 };
 interface Body { frame: MapFrame; /** Length of the body, metres. */ size?: number; mesh?: boolean; end?: Deferred<void>; id?: number;
   /** The ordinary wall's id, drawn as the mesh. */ wall?: number;
   /** Where the kernel put its origin (IFC metres), as for a model from the cache. */ rtc?: Point; /** Leave out the height system. */ noHeights?: boolean;
-  /** Direction of the storey's x axis in the building, as a turned storey placement gives it. */ storeyAxis?: readonly [number, number] }
+  /** Direction of the storey's x axis in the building, as a turned storey placement gives it. */ storeyAxis?: readonly [number, number];
+  /** The storey's z axis points down. */ upsideDown?: boolean }
 type Point = { x: number; y: number; z: number }
 const bodies = new Map<string, Body>();
 const state = () => useViewerStore.getState();
@@ -78,7 +87,7 @@ function ifc(name: string, body: Body): File {
   const context = /(#\d+)=IFCGEOMETRICREPRESENTATIONCONTEXT\(/.exec(text)![1];
   const { crs, east, north, axis = [1, 0] } = body.frame;
   const real = (v: number) => (Number.isInteger(v) ? `${v}.` : `${v}`);
-  const turnedStorey = body.storeyAxis && `#900003=IFCDIRECTION((${body.storeyAxis.map(real)},0.));\n#900004=IFCCARTESIANPOINT((0.,0.,0.));\n#900005=IFCAXIS2PLACEMENT3D(#900004,$,#900003);\n`;
+  const turnedStorey = body.storeyAxis && `#900003=IFCDIRECTION((${body.storeyAxis.map(real)},0.));\n#900004=IFCCARTESIANPOINT((0.,0.,0.));\n#900005=IFCAXIS2PLACEMENT3D(#900004,${body.upsideDown ? '#900006' : '$'},#900003);\n${body.upsideDown ? '#900006=IFCDIRECTION((0.,0.,-1.));\n' : ''}`;
   const geo = `${turnedStorey ?? ''}#900001=IFCPROJECTEDCRS('${crs}',$,$,${body.noHeights ? '$' : "'EPSG:5729'"},$,$,$);\n`
     + `#900002=IFCMAPCONVERSION(${context},#900001,${real(east)},${real(north)},0.,${real(axis[0])},${real(axis[1])},1.);\n`;
   const own = turnedStorey && /=IFCBUILDINGSTOREY\([^;]*?\$,\$,(#\d+),/.exec(text)![1];
@@ -139,6 +148,18 @@ let FIRST: string, ADDED: string, test = 0;
 let handedOver: Map<string, { live: ArrayBuffer; copy: Uint8Array }>;
 const remeshed: RemeshRequest[] = [];
 
+const remeshClient = async () => ({
+  alive: true, setConfig() {}, dispose() {},
+  styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+    materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+  remesh: async (request: RemeshRequest) => {
+    remeshed.push(request);
+    const { size = 6 } = [...bodies.values()].find((body) => body.id === request.targets[0] && (body.size ?? 0) > 50) ?? {};
+    const text = new TextDecoder().decode(new Uint8Array(request.buffer));
+    return { meshes: [...request.targets].map((id) => ({ expressId: id, ...meshAt(size, placed(text, id)) })), csgFailures: 0, ms: { prepass: 0, produce: 0 } } as unknown as RemeshResult;
+  },
+});
+
 function Viewer(): null {
   toolbar = useIfcLoader();
   const panel = useIfcLoader();
@@ -168,17 +189,7 @@ beforeEach(async () => {
   stops = [subscribeModelRotationSync(), subscribeInstancedShards((event) => {
     if (event.kind === 'enqueued') for (const { modelId, bytes } of event.shards ?? []) handedOver.set(modelId, { live: bytes, copy: new Uint8Array(bytes.slice(0)) });
   })];
-  setRemeshClientFactory(async () => ({
-    alive: true, setConfig() {}, dispose() {},
-    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(),
-      materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
-    remesh: async (request) => {
-      remeshed.push(request);
-      const { size = 6 } = [...bodies.values()].find((body) => body.id === request.targets[0] && (body.size ?? 0) > 50) ?? {};
-      const text = new TextDecoder().decode(new Uint8Array(request.buffer));
-      return { meshes: [...request.targets].map((id) => ({ expressId: id, ...meshAt(size, placed(text, id)) })), csgFailures: 0, ms: { prepass: 0, produce: 0 } } as unknown as RemeshResult;
-    },
-  }));
+  setRemeshClientFactory(remeshClient as never);
   root = createRoot(document.createElement('div'));
   await act(async () => { root.render(<Viewer />); });
 });
@@ -413,7 +424,7 @@ function draw(): void {
   for (const { geometryResult } of state().models.values()) for (const { expressId, positions } of geometryResult!.meshes) {
     pending.get(expressId)?.forEach((by, axis) => { for (let i = axis; i < positions.length; i += 3) positions[i] += by; });
   }
-  native.scene.translateMeshesForEntities(pending);
+  moveShapes(native.scene, pending, () => {}, () => native.scene.translateMeshesForEntities(pending));
   state().clearPendingMeshTranslations();
 }
 /** Panels show an edit up to 250 ms after it was made. */
@@ -498,6 +509,13 @@ it('says on the edit card that the axes are those of the file, only where the mo
   click([...turnedCard.querySelectorAll('button')].find((button) => button.textContent === '+')!);
   isMove(shownMove(bodies.get(ADDED)!.wall!), [0, 0, -0.5]);
   assert.ok(!card(FIRST).textContent!.includes(hint));
+});
+
+it('says so as well where only the height and the depth point elsewhere (#14907)', async () => {
+  await both({ frame: LV95, storeyAxis: [1, 0] }, { frame: LV95, storeyAxis: [1, 0], upsideDown: true });
+  state().setEditEnabled(true);
+  for (const id of [FIRST, ADDED]) assert.ok(state().translateEntity(id, bodies.get(id)!.wall!, [0, 0, 0]).ok); // opens the editor
+  assert.deepEqual([FIRST, ADDED].map((id) => isTurned(state(), id, bodies.get(id)!.wall!)), [false, true]);
 });
 
 /** An Exploded lift that waits for the next drawn frame, as `useLevelDisplayEffect` queues it. */
@@ -735,7 +753,7 @@ it('measures a moved part where it stands when its model is aligned again (#1486
   assert.ok(min.x <= Math.min(...x) + 0.01 && max.x >= Math.max(...x) - 0.01, `the model box ends at ${max.x}, the part at ${Math.max(...x)}`);
 });
 
-it('forgets the moves and lifts of a closed model that were still to be drawn (#14907)', async () => {
+for (const closed of ['one by one', 'all at once']) it(`forgets the moves and lifts of closed models that were still to be drawn, ${closed} (#14907)`, async () => {
   await both({ frame: LV95 }, { frame: LV95_NEXT_DOOR });
   state().setEditEnabled(true);
   const kept = globalId(FIRST);
@@ -744,7 +762,125 @@ it('forgets the moves and lifts of a closed model that were still to be drawn (#
   state().removeModel(ADDED);
   assert.deepEqual([...state().pendingMeshTranslations!.keys()], [kept]);
   assert.deepEqual([...state().pendingElementMoves!.keys()], [kept]);
-  state().clearAllModels();
+  const before = new Map([[FIRST, { store: model(FIRST).ifcDataStore!, offsets: new Map([[kept, 3.5]]), geometryRefs: new Map() }]]);
+  state().queueLevelMoves(new Map([[kept, [0, -3.5, 0]]]), before as never);
+  assert.ok(state().levelOffsetsBeforePending, 'setup: a lift waits');
+  if (closed === 'one by one') state().removeModel(FIRST); else state().clearAllModels();
+  assert.equal(state().levelOffsetsBeforePending, null, 'it would keep the closed file in memory');
   assert.equal(state().pendingMeshTranslations, null);
   assert.equal(state().pendingElementMoves, null);
+});
+
+type Tap = Awaited<ReturnType<typeof startGeometryBacking>>;
+let tap: Tap | null = null;
+afterEach(async () => { if (tap) await stopGeometryBacking(tap); tap = null; });
+/** Keep stored copies of the models that are loaded from here on, as the app does to free its memory. */
+const store = async () => { tap = await startGeometryBacking(useViewerStore as never, { chunkBytes: 64, database: { name: `aligned-${process.pid}-${test}`, locks: null } } as never); };
+/** Where the stored copy has the repeated part of `id`, and nothing of it without one. */
+const storedPart = async (id: string) => vertices(await readInstancedOccurrences(tap!.backing(id)!, new Set([globalId(id)]), modelIndices(state().models).get(id)!));
+/** The viewport's drain of deleted and re-meshed elements. */
+function Edits(): null {
+  const s = useViewerStore(), empty = useRef(null), count = useRef(0);
+  useMeshEditDrain({ rendererRef: useRef({ ...renderer, getPipeline: () => native.pipeline } as Renderer), isInitialized: true, isStreaming: false,
+    geometry: [...s.models.values()].flatMap((m) => m.geometryResult?.meshes ?? []), pendingMeshRemovals: s.pendingMeshRemovals,
+    clearPendingMeshRemovals: s.clearPendingMeshRemovals, pruneGeometryMeshes: s.pruneGeometryMeshes, lastGeometryLengthRef: count, lastGeometryRef: empty,
+    geometryReplacementVersion: 0, lastReplacementVersionRef: useRef(0), processedMeshIdsRef: useRef(new Set<string>()) });
+  return null;
+}
+
+it('keeps the stored copy and the moves of repeated parts when the models are aligned again (#14862)', async () => {
+  await store();
+  await both({ frame: LV95 }, { frame: UTM32 });
+  state().setEditEnabled(true);
+  moveBoth([3, 2, 0.5]); draw();
+  await alignTo(ADDED); await alignTo(FIRST);
+  const at = { [FIRST]: flat(FIRST), [ADDED]: flat(ADDED) };
+  assert.ok(furthest(parts(ADDED), at[ADDED]) < 0.001, 'setup: the part went along with the wall');
+  await assert.doesNotReject(releaseVerifiedGeometry(tap!, useViewerStore as never, renderer), 'the stored copies are whole');
+  for (const id of [FIRST, ADDED]) assert.ok(furthest(await storedPart(id), at[id]) < 0.001, `${id} is stored once, where it stands`);
+});
+
+it('stores a part that became a mesh as that mesh only, also after the models are aligned again (#14862)', async () => {
+  await store();
+  render(<Edits />);
+  await both({ frame: LV95 }, { frame: WEB, size: 400 });
+  await act(async () => { for (let i = 0; i < 40 && native.scene.isInstancedEntity(globalId(ADDED)); i++) await settle(); });
+  assert.equal(native.scene.isInstancedEntity(globalId(ADDED)), false, 'setup: the scene draws it as a mesh');
+  await alignTo(ADDED); await alignTo(FIRST);
+  assert.equal(model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === globalId(ADDED)).length, 1);
+  await releaseVerifiedGeometry(tap!, useViewerStore as never, renderer);
+  assert.deepEqual(await storedPart(ADDED), [], 'read back');
+  // A lost graphics device is filled again from these.
+  for await (const { instances } of tap!.backing(ADDED)!.reader.instancedShards()) assert.equal(instances.length, 0, 'drawn again');
+  assert.equal((await storedPart(FIRST)).length, 4);
+});
+
+it('asks again for a part too large for one transform when another one was edited meanwhile (#14862)', async () => {
+  const start = deferred(), { remesh } = await remeshClient();
+  let calls = 0;
+  setRemeshClientFactory(async () => ({ ...await remeshClient(), remesh: async (request: RemeshRequest) => { if (calls++ === 0) await start.promise; return remesh(request); } }) as never);
+  await both({ frame: LV95 }, { frame: WEB, size: 400 });
+  await act(async () => { for (let i = 0; i < 40 && calls === 0; i++) await settle(); });
+  // An edit of the same element asks for its own mesh, and the first request is out of date.
+  const edited = requestRemesh(useViewerStore.getState, ADDED, [bodies.get(ADDED)!.wall!, bodies.get(ADDED)!.id!], 'shape');
+  await act(async () => { start.resolve(); await edited; });
+  await act(async () => { for (let i = 0; i < 40 && calls < 3; i++) await settle(); });
+  assert.equal(calls, 3);
+});
+
+// The reference model is meshed again at once; an aligned one waits for the same download as the re-alignment.
+for (const which of ['reference', 'aligned']) it(`counts a move once when its element is meshed again while the re-alignment waits, in the ${which} model (#14907)`, async () => {
+  await bothWithDownload(0);
+  const id = which === 'reference' ? FIRST : ADDED, wall = bodies.get(id)!.wall!;
+  const wallAt = () => vertices(model(id).geometryResult!.meshes.filter((mesh) => mesh.expressId === model(id).idOffset + wall)); // check-ok: the test's own expectation
+  if (id === FIRST) assert.ok(state().translateEntity(FIRST, wall, [0, 0, 0]).ok); // opens the editor
+  assert.ok(state().translateEntity(id, wall, [3, 2, 0.5]).ok); draw();
+  const once = wallAt();
+  state().undo(id); draw();
+  let again: ReturnType<typeof requestRemesh>;
+  await alignWithDownload(FIRST, async () => {
+    assert.ok(state().translateEntity(id, wall, [3, 2, 0.5]).ok);
+    again = requestRemesh(useViewerStore.getState, id, [wall], 'shape');
+    if (id === FIRST) await again;
+  });
+  assert.equal((await again!).status, 'applied');
+  draw();
+  assert.ok(furthest(wallAt(), once) < 0.001, `${furthest(wallAt(), once)} m away`);
+  await alignTo(ADDED); await alignTo(FIRST);
+  assert.ok(furthest(wallAt(), once) < 0.001, `${furthest(wallAt(), once)} m away after the next change`);
+});
+
+it('leaves an Exploded lift out of the model box when the models are aligned again (#14862)', async () => {
+  await both({ frame: LV95 }, { frame: UTM32, mesh: false });
+  const top = () => model(ADDED).geometryResult!.coordinateInfo.shiftedBounds.max.y, before = top();
+  const offsets = new Map([[globalId(ADDED), 45]]), there = parts(ADDED);
+  await act(async () => {
+    useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[ADDED, { store: model(ADDED).ifcDataStore!, offsets, geometryRefs: new Map() }]]) } as never);
+    state().queueLevelMoves(new Map([...offsets].map(([id, y]) => [id, [0, y, 0]])), new Map());
+    draw();
+  });
+  assert.ok(parts(ADDED)[0][1] - there[0][1] > 44, 'setup: the storey is lifted');
+  await alignTo(FIRST);
+  assert.ok(Math.abs(top() - before) < 0.01, `the box ends at ${top()}, before at ${before}`);
+  assert.ok(Math.abs(parts(ADDED)[0][1] - there[0][1] - 45) < 0.01, 'still lifted');
+});
+
+it('does not hold the vertices of an aligned model through its alignment (#14862)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_NEXT_DOOR });
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, kept: unknown[] = [];
+  const geometry = await (async () => {
+    const pass = new InstanceAlignmentPass(() => ({ count: 0, min: [0, 0, 0], max: [0, 0, 0], unmapped: 0, oversized: new Set() }) as never);
+    const made = { meshes: [{ expressId: 1, ...meshOf(6) }], totalTriangles: 2, totalVertices: 4,
+      coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: false } };
+    const place = (id: string) => extractModelSpatialPlacement(model(id).ifcDataStore!, model(id).geometryResult!.coordinateInfo, undefined)!;
+    const status = await alignGeometryToReference(made as never, place(ADDED), place(FIRST), { unknownVertical: 'refuse', instances: pass } as never);
+    kept.push(pass.record(status));
+    assert.equal(status, 'same-crs');
+    return new WeakRef<object>(made);
+  })();
+  for (let i = 0; i < 10 && geometry.deref(); i++) { await new Promise((done) => setTimeout(done, 0)); gc(); }
+  assert.ok(kept[0], 'the alignment is still held');
+  assert.equal(geometry.deref(), undefined);
 });

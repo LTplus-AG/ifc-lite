@@ -56,8 +56,9 @@ export function measureShardBytes(shards: readonly ArrayBuffer[], map: InstanceP
 export function measureLoadedInstances(modelId: string, map: InstancePointMap): InstanceExtent {
   const models = peekViewerStore()?.getState().models, model = models?.get(modelId);
   const scene = getGlobalRenderer()?.getScene(), index = models && modelIndices(models).get(modelId);
-  const extent = scene && index !== undefined
-    ? scene.measureModelInstances(index, map, INSTANCE_ALIGNMENT_TOLERANCE_M) : emptyInstanceExtent();
+  // At their loaded heights, as the ordinary meshes are measured (`atLoadedHeight`), or the model box would keep an Exploded lift.
+  const measure = () => (index !== undefined && scene?.measureModelInstances?.(index, map, INSTANCE_ALIGNMENT_TOLERANCE_M)) || emptyInstanceExtent();
+  const extent = scene && model ? withoutLifts(scene, model, measure) : measure();
   const oversized = [...extent.oversized].flatMap((id) => (model && localIdInParseRange(model, id)) ?? []);
   return measureShardBytes(pendingInstancedShardBytes(modelId), map, { ...extent, oversized: new Set(oversized) });
 }
@@ -111,19 +112,23 @@ export function instanceFrameAt(modelIndex: number): InstanceFrame | null {
  * the lift is taken off in the old frame and put back in the new one.
  */
 export function drawInstancesAligned(
-  target: Pick<Renderer, 'setModelInstanceFrame'>, scene: () => SceneContents, index: number, model: AlignedModel | undefined,
+  target: Partial<Pick<Renderer, 'setModelInstanceFrame'>>, scene: () => SceneContents, index: number, model: AlignedModel | undefined,
 ): void {
   const frame = model?.instanceAlignment?.frame ?? null, level = currentLevel();
   const before = level.size > 0 && model ? scene().getModelInstanceFrame?.(index) : undefined;
-  if (!model || before === undefined || before === frame) { target.setModelInstanceFrame(index, frame); return; }
-  const lifted = [...level].filter(([id, y]) => y !== 0 && localIdInParseRange(model, id) !== null && scene().isInstancedEntity(id));
+  if (!model || before === undefined || before === frame) { target.setModelInstanceFrame?.(index, frame); return; }
+  withoutLifts(scene(), model, () => target.setModelInstanceFrame?.(index, frame));
+}
+
+/** Run `apply` while the occurrences of `model` stand at their loaded heights. The lifts go back on along the axes that hold then. */
+function withoutLifts<T>(scene: SceneContents, model: AlignedModel, apply: () => T): T {
+  const lifted = [...currentLevel()].filter(([id, y]) => y !== 0 && localIdInParseRange(model, id) !== null && scene.isInstancedEntity(id));
   const lift = (sign: 1 | -1) => {
     const moves = new Map(lifted.map(([id, y]) => [id, [0, sign * y, 0] as [number, number, number]]));
-    moveShapes(scene(), moves, () => {}, () => [...moves].filter(([id, move]) => scene().translateInstancedEntity?.(id, move)).length);
+    if (moves.size > 0) moveShapes(scene, moves, () => {}, () => [...moves].filter(([id, move]) => scene.translateInstancedEntity?.(id, move)).length);
   };
   lift(-1);
-  target.setModelInstanceFrame(index, frame);
-  lift(1);
+  try { return apply(); } finally { lift(1); }
 }
 
 /** Hand every model's frame to the renderer. Unchanged ones cost nothing. */

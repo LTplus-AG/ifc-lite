@@ -16,10 +16,11 @@ import { WASM_ASSET_UNAVAILABLE_EVENT } from '@ifc-lite/geometry';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render, settle } from '@/test/render.js';
+import { cleanup, click, render, settle, type } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { installWasmVersionSkewRecovery } from './wasm-version-skew.js';
 import { __setChunkReloadPendingForTests, installChunkVersionSkewRecovery } from './chunk-version-skew.js';
+import { __resetEntriesForTests } from './open-work.js';
 import { __resetStaleDeploymentForTests } from './stale-deployment.js';
 
 const OWN = '/assets/dpl_own/main-aaaa.js';
@@ -57,6 +58,7 @@ afterEach(async () => {
   sessionStorage.clear();
   __setChunkReloadPendingForTests(null);
   __resetStaleDeploymentForTests();
+  __resetEntriesForTests();
   useViewerStore.setState(initial, true);
 });
 
@@ -182,6 +184,40 @@ describe('#14702 what counts as open', () => {
       assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
     });
   }
+
+  const bcfProject = { version: '3.0' as const, topics: new Map() };
+  for (const [what, draft] of Object.entries({
+    'a script with unsaved edits': { scriptEditorDirty: true },
+    'a flow with unsaved edits': { flowDirty: true },
+    'a BCF project the browser refused to store': { bcfProject, bcfAutosaveStatus: 'quota' as const },
+  })) {
+    it(`${what} needs no model to count, and the notice says it would be lost`, async () => {
+      newer();
+      useViewerStore.setState(draft);
+      const ui = render(<StaleDeploymentNotice />);
+      await fail('an engine binary, unhandled');
+      assert.equal(reload.mock.callCount(), 0);
+      assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')));
+    });
+  }
+
+  it('something entered in any editor counts, for example the name of a new list', async () => {
+    newer();
+    const ui = render(<><StaleDeploymentNotice /><input aria-label="Name" onKeyDown={(event) => event.stopPropagation()} /></>);
+    type(ui.querySelector('input')!, 'Doors');
+    await fail('an engine binary, unhandled');
+    assert.equal(reload.mock.callCount(), 0);
+    assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
+  });
+
+  it('a stored BCF project and a picked file do not', async () => {
+    newer();
+    useViewerStore.setState({ bcfProject, bcfAutosaveStatus: 'saved' });
+    const ui = render(<input type="file" />);
+    ui.querySelector('input')!.dispatchEvent(new Event('change', { bubbles: true }));
+    await fail('an engine binary, unhandled');
+    assert.equal(reload.mock.callCount(), 1);
+  });
 
   it('a model opened while the version is being checked counts', async () => {
     let answer!: (response: Response) => void;

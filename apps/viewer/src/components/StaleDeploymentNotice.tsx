@@ -22,7 +22,7 @@ import { RefreshCw, X } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { setOpenWorkSource } from '@/lib/missing-file';
-import { hasOpenWork } from '@/lib/open-work';
+import { hasOpenWork, hasUnsavedDrafts, watchForEntries } from '@/lib/open-work';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
 import { dismissMissingFile, getDeploymentNotice, subscribeStaleDeployment } from '@/lib/stale-deployment';
 import { totalChangeCount } from '@/lib/export/model-changes';
@@ -31,6 +31,7 @@ import { useViewerStore } from '@/store';
 
 // Whoever shows this notice has the store: a missing file reloads the page only when nothing is open.
 setOpenWorkSource(() => hasOpenWork(useViewerStore.getState()));
+if (typeof document !== 'undefined') watchForEntries(document);
 
 export function StaleDeploymentNotice(): ReactNode {
   const notice = useSyncExternalStore(subscribeStaleDeployment, getDeploymentNotice, getDeploymentNotice);
@@ -56,7 +57,8 @@ function MissingFileNotice(): ReactNode {
 
 function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' }): ReactNode {
   const { t } = useTranslation();
-  const unsaved = totalChangeCount(useChangedModels()) > 0;
+  const drafts = useViewerStore(hasUnsavedDrafts);
+  const unsaved = totalChangeCount(useChangedModels()) > 0 || drafts;
   return (
     <div
       role="alert"

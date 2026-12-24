@@ -26,6 +26,7 @@ import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
 import { getCompleteEntityIndex, type CompleteEntityIndex } from './entity-iteration.js';
 import { bakeMutatedModels, needsBake } from './merged-bake.js';
+import { modelsToMerge } from './merged-repeated-ids.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { UnitWarnings } from './merged-unit-verdict.js';
@@ -37,7 +38,7 @@ import {
 } from './merged-entity-render.js';
 import {
   applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops,
-  planMergedModel, resolveModelMode, withUsableSource,
+  planMergedModel, resolveModelMode,
 } from './merged-model-plan.js';
 import type {
   MergeBlobExportResult, MergeExportOptions, MergeExportResult,
@@ -102,7 +103,7 @@ export class MergedExporter {
         'Use exportAsync() for merged export with mutations.',
       );
     }
-    const models = withUsableSource(this.models);
+    const { models, warnings: repeatedIds } = modelsToMerge(this.models);
     const access = this.storeAccess();
     const setup = buildMergeSetup(resolvedOptions, models, access);
     const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
@@ -114,7 +115,7 @@ export class MergedExporter {
     let isFirstModel = true;
     const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
-    const normalizeWarnings = new Set<string>();
+    const normalizeWarnings = new Set<string>(repeatedIds);
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
 
     for (const [modelIndex, model] of models.entries()) {
@@ -228,7 +229,7 @@ export class MergedExporter {
     const onProgress = resolvedOptions.onProgress;
     const header = buildMergedHeader(resolvedOptions, schema, this.models.length, token);
     const baked = await bakeMutatedModels(this.models, schema);
-    const models = withUsableSource(baked.models);
+    const { models, warnings: repeatedIds } = modelsToMerge(baked.models);
     const access = this.storeAccess();
     const setup = buildMergeSetup(resolvedOptions, models, access);
     const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
@@ -245,7 +246,7 @@ export class MergedExporter {
     let entitiesProcessed = 0;
     const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
-    const normalizeWarnings = new Set<string>(baked.warnings);
+    const normalizeWarnings = new Set<string>([...baked.warnings, ...repeatedIds]);
     const YIELD_INTERVAL = 2000;
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
 

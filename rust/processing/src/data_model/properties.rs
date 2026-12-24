@@ -128,6 +128,7 @@ fn resolve_complex_properties(
         return;
     }
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refused.watch(&mut decoder);
     let mut budget = ComplexPropertyBudget::for_input(content.len());
     // Walked once per complex property id; a repeat listing reuses the value,
     // charged what it keeps (`ComplexPropertyBudget::listing`).

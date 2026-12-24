@@ -96,6 +96,7 @@ import {
   type ModelSpatialReference,
   type SpatialAffineTransform,
 } from '@ifc-lite/geometry';
+import { mapAxisPair } from '@ifc-lite/parser';
 import type { ModelSpatialPlacement } from './federationAlign.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 
@@ -113,6 +114,7 @@ export interface MapConversionParams {
 
 /** Convert the legacy IFC-shaped test/input record to the one neutral maths home. */
 function spatialReferenceFromMapConversion(params: MapConversionParams): ModelSpatialReference {
+  const [xAxisAbscissa, xAxisOrdinate] = mapAxisPair(params.xAxisAbscissa, params.xAxisOrdinate);
   const scale = params.scale ?? 1;
   return {
     source: { axes: ['east', 'up', 'south'], horizontalUnitToMetres: 1, verticalUnitToMetres: 1 },
@@ -121,8 +123,8 @@ function spatialReferenceFromMapConversion(params: MapConversionParams): ModelSp
       eastings: params.eastings,
       northings: params.northings,
       orthogonalHeight: params.orthogonalHeight,
-      xAxisAbscissa: params.xAxisAbscissa ?? 1,
-      xAxisOrdinate: params.xAxisOrdinate ?? 0,
+      xAxisAbscissa,
+      xAxisOrdinate,
       scaleX: scale * (params.factorX || 1),
       scaleY: scale * (params.factorY || 1),
       scaleZ: scale * (params.factorZ || 1),
@@ -272,9 +274,7 @@ export function computePointCloudAlignment(
   const effectiveScales = { x: operation.scaleX, y: operation.scaleY, z: operation.scaleZ };
   if (!usableScales(effectiveScales)) return null;
   const { x: scaleX, y: scaleY, z: scaleZ } = effectiveScales;
-  const rawA = operation.xAxisAbscissa;
-  const rawB = operation.xAxisOrdinate;
-  const axis = normalizeAxis(rawA, rawB);
+  const axis = normalizeAxis(operation.xAxisAbscissa, operation.xAxisOrdinate);
   if (!axis) return null;
   const { a, b } = axis;
 

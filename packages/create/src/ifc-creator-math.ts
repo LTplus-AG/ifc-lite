@@ -300,7 +300,12 @@ export function serializePropertyValue(prop: PropertyDef): string {
     // an IFCREAL and failed any IDS data-type check against Pset_WallCommon.
     if (NON_NUMERIC_TYPES.has(typeName)) return `IFCREAL(${real(val)})`;
     assertStepTypeName(typeName);
-    const isInteger = valuePrimitive(typeName) === 'INTEGER'
+    const primitive = valuePrimitive(typeName);
+    // Refused, as in text, rather than rounded (#14788). NaN and Infinity are refused by `int`.
+    if (primitive === 'INTEGER' && Number.isFinite(val) && !Number.isInteger(val)) {
+      throw new Error(`Property '${prop.Name}': ${val} is not a whole number, so it cannot be written as ${typeName}`);
+    }
+    const isInteger = primitive === 'INTEGER'
       || (INTEGER_VALUED_MEASURES.has(typeName) && Number.isInteger(val));
     return `${typeName.toUpperCase()}(${isInteger ? int(val) : real(val)})`;
   }
@@ -313,21 +318,19 @@ export function serializePropertyValue(prop: PropertyDef): string {
 }
 
 /**
- * Serialize the `Unit, <Kind>Value` pair of an IfcPhysicalSimpleQuantity.
+ * Serialize the `Unit, <Kind>Value` pair of an IfcPhysicalSimpleQuantity: a count
+ * rounded to an INTEGER, any other kind as a REAL with every digit. A value that is
+ * no finite number is refused (#14788).
  *
  * Moved here from `IfcCreator` for the same reason as
  * {@link serializePropertyValue}.
  */
 export function quantityValueField(qty: QuantityDef): string {
-  switch (qty.Kind) {
-    case 'IfcQuantityLength':
-    case 'IfcQuantityArea':
-    case 'IfcQuantityVolume':
-    case 'IfcQuantityWeight':
-      return `$,${num(qty.Value)}`;
-    case 'IfcQuantityCount':
-      return `$,${Math.round(qty.Value)}`;
-    default:
-      return `$,${num(qty.Value)}`;
+  // Untyped callers (the sandbox, JSON input) can pass anything as the value.
+  const value: unknown = qty.Value;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
+    throw new Error(`Quantity '${qty.Name}': ${given} is not a finite number, so it cannot be written as ${qty.Kind}`);
   }
+  return `$,${qty.Kind === 'IfcQuantityCount' ? int(value) : real(value)}`;
 }

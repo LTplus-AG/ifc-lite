@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** #14702: a worker whose own script is missing fires an error event without a message. */
+/**
+ * #14702: a worker whose own script is missing fires a plain error event; a crash fires an ErrorEvent, whatever it says.
+ * Seen in Chromium, Firefox and WebKit, also for a missing import of the script and an HTML page in its place.
+ */
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
@@ -40,17 +43,16 @@ describe('#14702 the worker script is missing', () => {
     createCrashError: ({ message }) => new Error(message || 'crashed'), onMessage() {}, post() {},
   });
 
-  it('a crash with a message, and one after the worker answered, stay a crash', async (t) => {
+  it('a crash stays a crash, with a text or without', async (t) => {
     const site = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
     const named: OneShotWorkerLike<string> = { onmessage: null, onerror: null, terminate() {} };
     const first = run(named);
     named.onerror?.(new ErrorEvent('error', { message: 'out of memory' }));
     await assert.rejects(first, { message: 'out of memory' });
 
-    const spoke: OneShotWorkerLike<string> = { onmessage: null, onerror: null, terminate() {} };
-    const second = run(spoke);
-    spoke.onmessage?.(new MessageEvent('message', { data: 'started' }));
-    spoke.onerror?.(new Event('error') as ErrorEvent);
+    const silent: OneShotWorkerLike<string> = { onmessage: null, onerror: null, terminate() {} };
+    const second = run(silent);
+    silent.onerror?.(new ErrorEvent('error'));
     await assert.rejects(second, { message: 'crashed' });
     assert.equal(site.mock.callCount(), 0);
   });

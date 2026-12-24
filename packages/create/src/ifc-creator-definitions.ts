@@ -74,9 +74,12 @@ export function emitElementQuantity(
   context: DefinitionContext,
 ): number {
   assertDense(qset.Quantities, `addIfcElementQuantity '${qset.Name}': Quantities`);
-  const qtyIds = qset.Quantities.map(qty =>
-    context.emit(qty.Kind.toUpperCase(),
-      `'${esc(qty.Name)}',$,${quantityValueField(qty)}${context.ifc4Only('$')}`));
+  // As for a property set: every quantity is serialized before the first record is written (#14788).
+  const records = qset.Quantities.map(qty => ({
+    type: qty.Kind.toUpperCase(),
+    args: `'${esc(qty.Name)}',$,${quantityValueField(qty)}${context.ifc4Only('$')}`,
+  }));
+  const qtyIds = records.map(({ type, args }) => context.emit(type, args));
   const refs = qtyIds.map(id => `#${id}`).join(',');
   const qsetId = context.emit('IFCELEMENTQUANTITY',
     `'${context.newGlobalId()}',${context.ownerRef},'${esc(qset.Name)}',$,$,(${refs})`);

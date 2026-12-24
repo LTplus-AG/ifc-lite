@@ -10,7 +10,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { recoverMissingFile } from '@/lib/missing-file';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
 
 export interface OneShotWorkerLike<TResponse> {
   onmessage: ((event: MessageEvent<TResponse>) => void) | null;
@@ -69,7 +69,6 @@ export function oneShotWorkerRun<
     }
 
     let settled = false;
-    let answered = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const settle = (fn: () => void): void => {
@@ -108,7 +107,6 @@ export function oneShotWorkerRun<
 
     worker.onmessage = (event) => {
       if (settled) return;
-      answered = true;
       try {
         options.onMessage(event.data, controls);
       } catch (error) {
@@ -116,8 +114,8 @@ export function oneShotWorkerRun<
       }
     };
     worker.onerror = (event) => settle(() => {
-      // No message and never an answer: the worker's own script did not load. The caller shows the text.
-      const missing = !event.message && !answered;
+      // The caller shows the text.
+      const missing = isMissingWorkerScript(event);
       if (missing) void recoverMissingFile({ shownByCaller: true });
       reject(options.createCrashError({ message: missing ? translate('viewerShell.missingFile.message') : event.message }));
     });

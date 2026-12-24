@@ -88,6 +88,14 @@ export async function recoverMissingFile({ failure, reload, shownByCaller = fals
   }
 }
 
+/**
+ * Whether a worker's `onerror` means that its script, or one that script imports, did not load. Browsers then fire a
+ * plain event; code that ran and crashed fires an `ErrorEvent`, which has a `message` even if it says nothing.
+ */
+export function isMissingWorkerScript(event: Event): boolean {
+  return !('message' in event);
+}
+
 /** The text for a caller that shows its own failure, or null when `err` is something else. */
 export function describeMissingFile(err: unknown): string | null {
   if (!isStaleDeploymentError(err)) return null;

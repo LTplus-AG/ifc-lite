@@ -24,7 +24,7 @@ import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hoo
 import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { buildClashCatalog } from './clash-catalog';
-import { carryDetectedLift, levelShiftSince, rememberDetectedLift, settleDetectedLift } from './level-shift';
+import { carryDetectedLift, levelShiftSince, rememberDetectedLift } from './level-shift';
 
 const LIFT = 7;
 const wall = (ref: number) => ({ model: 'A', key: `wall-${ref}`, ref, tag: 'IfcWall' });
@@ -69,28 +69,12 @@ for (const source of ['memory', 'storage'] as const) {
     assert.ok(Math.abs(found - (source === 'memory' ? LIFT : 0)) < 1e-3, `setup: the catalog found wall 1 at ${found}`);
 
     const result = {};
-    assert.ok(settleDetectedLift(catalog.federationIdentity, useViewerStore.getState()));
     carryDetectedLift(catalog.federationIdentity, result);
     const shownAt = () => found + levelShiftSince(result, useViewerStore.getState())(wall(1));
     assert.ok(Math.abs(shownAt() - LIFT) < 1e-3, `in Exploded: ${shownAt()}`);
     applyLift(0);
     assert.ok(Math.abs(shownAt()) < 1e-3, `after going back to Stacked: ${shownAt()}`);
     assert.equal(levelShiftSince(result, useViewerStore.getState())(wall(2)), 0, 'wall 2 never moved');
-  });
-}
-
-// A worker run reads the flat positions again after its catalog, so the whole run counts.
-for (const [what, moves, shift] of [['did not move', [], LIFT], ['moved', [3], 0], ['moved and moved back', [3, 0], 0]] as const) {
-  it(`storeys that ${what} while the run was reading leave a shift of ${shift}`, async () => {
-    await seedCoincidentWalls(1);
-    applyLift(0);
-    const { federationIdentity } = await buildClashCatalog();
-    for (const y of moves) applyLift(y);
-    assert.equal(settleDetectedLift(federationIdentity, useViewerStore.getState()), moves.length === 0);
-    const result = {};
-    carryDetectedLift(federationIdentity, result);
-    applyLift(LIFT);
-    assert.equal(levelShiftSince(result, useViewerStore.getState())(wall(1)), shift);
   });
 }
 
@@ -105,7 +89,6 @@ it('a published result does not keep the store or the meshes of its models', asy
       appliedEntityLevelOffsets: new Map([['A', { store, offsets: new Map([[1, LIFT]]), geometryRefs: new Map([[1, mesh]]) }]]),
     };
     rememberDetectedLift(run, state);
-    assert.ok(settleDetectedLift(run, state));
     carryDetectedLift(run, result);
     return { store: new WeakRef<object>(store), mesh: new WeakRef<object>(mesh) };
   })();

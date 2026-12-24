@@ -30,7 +30,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, useRef } from 'react';
+import { act } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { initSync } from '@ifc-lite/wasm';
@@ -38,7 +38,6 @@ import { IfcParser } from '@ifc-lite/parser';
 import type { Clash, ClashRule } from '@ifc-lite/clash';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
-import { Scene } from '../../../../packages/renderer/src/scene.js';
 import type { Lens } from '@ifc-lite/lens';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
@@ -46,13 +45,12 @@ import { focusedClashOrbitPivot } from '@/components/viewer/orbitPivot';
 import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
-import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { clashElementCache } from '@/lib/clash/element-cache';
 import { lastPublishedClashRun } from '@/lib/clash/host-run-publish';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { StoreyLift } from '@/test/storey-lift-fixture';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
-import { useLevelDisplayEffect } from './useLevelDisplayEffect.js';
 import { useClash } from './useClash.js';
 
 const wasmPath = join(
@@ -117,25 +115,6 @@ let api: ReturnType<typeof useClash> | null = null;
 let root: Root | null = null;
 function Probe(): null {
   api = useClash();
-  return null;
-}
-
-/** What the viewport mounts to lift the storeys: the offsets, drained into a real scene that moves the meshes in place. */
-function StoreyLift(): null {
-  useLevelDisplayEffect();
-  const pending = useViewerStore((s) => s.pendingMeshTranslations);
-  const clearPending = useViewerStore((s) => s.clearPendingMeshTranslations);
-  const rendererRef = useRef<Renderer | null>(null);
-  if (!rendererRef.current) {
-    const scene = new Scene();
-    for (const model of useViewerStore.getState().models.values()) {
-      for (const mesh of model.geometryResult?.meshes ?? []) scene.addMeshData(mesh);
-    }
-    rendererRef.current = {
-      getScene: () => scene, getGPUDevice: () => ({}), getPipeline: () => ({}), clearCaches() {}, requestRender() {},
-    } as unknown as Renderer;
-  }
-  usePlacementMutationDrain({ rendererRef, isInitialized: true, gpuRecoveryEpoch: 0, kind: 'translations', pending, clearPending });
   return null;
 }
 
@@ -558,7 +537,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assert.equal(lowest(), gap - 3, 'setup: the meshes moved');
   }
 
-  // The engine then measures the gap between B and C at their new height: no difference is left to apply.
+  // The run starts over, so the gap between B and C is measured at one height.
   it('frames a clearance finding where it is shown when the storeys are exploded while the run is going', async () => {
     const lift = createRoot(document.createElement('div'));
     let stop = () => {};
@@ -609,15 +588,14 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         await act(async () => { useViewerStore.setState({ explodedGap: 10, models }); });
         await act(async () => { lift.render(<StoreyLift />); });
         await act(async () => { await detect(); });
-        assert.equal(reads, 2, 'read once more, and only once');
+        assert.equal(reads, moves + 1, 'read again after every move');
         const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
         const [lo, hi] = pairHeights(clash);
         assert.equal(lo, moves === 1 ? 7 : 17);
-        assert.equal(clashElementCache.current.size, moves === 1 ? 2 : 0, 'copies are kept only when the storeys held still');
+        assert.equal(clashElementCache.current.size, 2, 'the copies are those of the last read');
         const [min, max] = await framedHeights(clash);
-        // Storeys that move again leave a pair read before that at the height the run stored (#14707).
-        const at = moves === 2 && cachedIn === 'B' ? 7.5 : (lo + hi) / 2;
-        assert.ok(Math.abs((min + max) / 2 - at) < 1e-6, `the camera frames ${min} to ${max}, expected around ${at}, the pair is at ${lo} to ${hi}`);
+        const at = (lo + hi) / 2;
+        assert.ok(Math.abs((min + max) / 2 - at) < 1e-6, `the camera frames ${min} to ${max}, the pair is at ${lo} to ${hi}`);
       } finally {
         await act(async () => lift.unmount());
       }

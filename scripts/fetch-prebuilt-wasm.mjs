@@ -6,6 +6,9 @@
  * Download prebuilt @ifc-lite/wasm from npm when Rust/wasm-pack is unavailable.
  * Useful for Windows dev setups without WSL or a Rust toolchain.
  *
+ * Also installs the tiles3d context WASM from `@ifc-lite/tiles3d`, and exits
+ * non-zero when either engine cannot be supplied.
+ *
  * Usage: node scripts/fetch-prebuilt-wasm.mjs [--force]
  *
  * The runtime (JS glue, its static private helpers and WASM) is checked against the
@@ -19,6 +22,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, wr
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tarballNameFromPackOutput } from './lib/npm-pack-output.mjs';
+import { installPrebuiltContextWasm } from './lib/prebuilt-context-wasm.mjs';
 import { compareWasmExports } from './lib/wasm-export-parity.mjs';
 import { assertWasmRuntimeDestinations, wasmRuntimeAssets } from './lib/wasm-runtime-assets.mjs';
 
@@ -117,6 +121,7 @@ if (installedPayloads?.every((p) =>
     writeFileSync(join(wasmOut, '.npmignore'), '\n');
     warnExtra(parity.extra);
     console.log(`Prebuilt WASM already present at ${wasmFile}`);
+    installContextOrExit();
     process.exit(0);
   }
 }
@@ -260,6 +265,17 @@ rmSync(join(rootDir, tgzName), { force: true });
 warnExtra(fetchedParity.extra);
 
 console.log(`Installed prebuilt WASM runtime to ${wasmOut}`);
+installContextOrExit();
+
+function installContextOrExit() {
+  try {
+    console.log(installPrebuiltContextWasm(rootDir, { force }));
+  } catch (error) {
+    console.error(`\nThe engine runtime is installed, but the tiles3d context WASM is not: ${error.message}\n` +
+      'Terrain and surrounding buildings need it. Build it from source: install wasm-pack, then pnpm --filter @ifc-lite/tiles3d build.');
+    process.exit(1);
+  }
+}
 
 function checkoutCommit() {
   try {

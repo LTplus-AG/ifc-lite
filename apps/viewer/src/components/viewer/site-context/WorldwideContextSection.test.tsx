@@ -624,6 +624,154 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.equal(loader.calls.length, 0);
 });
 
+// Before any test that cuts a pad: the context engine is loaded once per process, and then no file can be missing.
+test('#14702 the context engine is missing from the site: the pad says so each time, nothing reloads, all layers stay', async (t) => {
+  const reload = t.mock.method(window.location, 'reload', () => {});
+  // The tab's own version is the live one, as on the site that lacked the file.
+  const entry = document.createElement('script');
+  entry.setAttribute('type', 'module');
+  entry.setAttribute('src', '/assets/main-aaaa.js');
+  const viewer = document.createElement('meta');
+  viewer.setAttribute('name', 'ifclite-viewer');
+  document.head.append(viewer, entry);
+  t.after(() => { viewer.remove(); entry.remove(); });
+  t.mock.method(globalThis, 'fetch', async () => new Response(document.head.innerHTML));
+  // Node reads the engine from disk where a browser fetches it. This is what the engine says for a 404,
+  // and Vite, which wraps its lazy import and start together, announces it before the caller hears of it.
+  const readFile = fs.promises.readFile;
+  t.mock.method(fs.promises, 'readFile', (async (path: Parameters<typeof readFile>[0], ...rest: unknown[]) => {
+    if (String(path).endsWith('ifc_lite_context_bg.wasm')) {
+      const missing = new Error("failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'");
+      window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: missing }));
+      throw missing;
+    }
+    return Reflect.apply(readFile, fs.promises, [path, ...rest]);
+  }) as typeof readFile);
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  installWasmVersionSkewRecovery();
+  installChunkVersionSkewRecovery();
+
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const terrain = [...state().siteContextModels].find(([, record]) => record.kind === 'terrain')?.[0];
+  assert.ok(terrain);
+  const ground = () => ({
+    meshes: [{
+      expressId: 1, color: [1, 1, 1, 1] as [number, number, number, number], indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      positions: new Float32Array([-50, 3, -50, 50, 3, -50, 50, 3, 50, -50, 3, 50]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    }],
+    totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES,
+  });
+  state().updateModel(terrain, { name: 'Valley.glb', geometryResult: ground() });
+  const before = scene();
+  for (const click_ of ['first', 'second']) {
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the pad can be cut');
+    click(button(root, 'siteContext.worldwide.cutPad')!);
+    await waitFor(() => alerts(root).includes(resolve('viewerShell.missingFile.message')), `the ${click_} click is answered`);
+    await settle();
+    assert.equal(reload.mock.callCount(), 0);
+    assert.deepEqual(alerts(root), [resolve('viewerShell.missingFile.message')], 'no advice about the radius (#14742)');
+    assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
+    assert.deepEqual(scene(), before);
+  }
+
+  // With several terrains the message stays the same, and the ones without the pad are named (#14746).
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', { ...fixtureModel('second'), name: 'Hill.glb', geometryResult: ground() }]]),
+    siteContextModels: new Map([...s.siteContextModels, ['second', s.siteContextModels.get(terrain)!]]),
+  })));
+  click(button(root, 'siteContext.worldwide.cutPad')!);
+  await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false && issuesListed(root).length > 0, 'the cut is over');
+  await settle();
+  assert.deepEqual(alerts(root), [resolve('viewerShell.missingFile.message')]);
+  assert.match(issuesListed(root).join(), /Valley\.glb.*Hill\.glb/s);
+  assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
+  assert.equal(reload.mock.callCount(), 0);
+});
+
+test('the panel says when the pad was not cut into every terrain, and names the ones left out (#14746)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const first = state().siteContextCategories.terrain!.modelId!;
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', fixtureModel('second')]]),
+    siteContextModels: new Map([...s.siteContextModels, ['second', s.siteContextModels.get(first)!]]),
+  })));
+  /** Ground around the 20 x 20 m project; vertices merged from several objects cannot be cut. */
+  const show = (id: string, name: string, cuttable: boolean) => act(() => state().updateModel(id, {
+    name,
+    geometryResult: { totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES, meshes: [{
+      expressId: 1, positions: new Float32Array([-40, 0, -40, -40, 0, 40, 40, 0, 40, 40, 0, -40]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [1, 1, 1, 1], ...(cuttable ? {} : { entityIds: new Uint32Array(4) }),
+    }] },
+  }));
+  const cutPad = async () => {
+    click(button(root, 'siteContext.worldwide.cutPad')!);
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the cut is over');
+  };
+  const leftOut = (terrains: string) => [resolve('siteContext.worldwide.cutPadIncomplete').replace('{terrains}', terrains)];
+
+  show(first, 'Valley.glb', true);
+  show('second', 'Hill.glb', false);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Hill.glb'));
+  assert.match(issuesListed(root).join(), /Hill\.glb: \S/, 'the reason is listed below, with the name');
+  assert.ok(state().models.get(first)!.geometryResult!.meshes[0]!.indices.length > 6, 'the other terrain is cut');
+
+  show(first, 'Valley.glb', false);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Valley.glb, Hill.glb'));
+
+  // The same name twice: numbered in the order of the model list.
+  show(first, 'Hill.glb', true);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Hill.glb (2)'));
+
+  // The message follows the model list, and goes with the terrain it is about.
+  act(() => state().updateModel('second', { name: 'Ridge.glb' }));
+  assert.deepEqual(alerts(root), leftOut('Ridge.glb'));
+  assert.match(issuesListed(root).join(), /Ridge\.glb: \S/);
+  const second = { model: state().models.get('second')!, info: state().siteContextModels.get('second')! };
+  act(() => state().removeModel('second'));
+  assert.deepEqual(alerts(root), []);
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', second.model]]), siteContextModels: new Map([...s.siteContextModels, ['second', second.info]]),
+  })));
+
+  // Another radius is another plan. The message does not return with the old one either.
+  show(first, 'Valley.glb', true);
+  await cutPad();
+  assert.equal(alerts(root).length, 1);
+  const { radius } = state().worldwideContextChoice;
+  for (const other of [radius === 200 ? 300 : 200, radius] as const) {
+    act(() => state().setWorldwideContextChoice({ radius: other }));
+    await waitFor(() => canLoad(root), 'the plan is there');
+    assert.deepEqual(alerts(root), []);
+  }
+  await cutPad();
+  assert.equal(alerts(root).length, 1);
+  act(() => useViewerStore.setState({ siteContextAbort: new AbortController() }));
+  act(() => useViewerStore.setState({ siteContextAbort: null }));
+  assert.deepEqual(alerts(root), [], 'loading again clears it');
+
+  show(first, 'Hill.glb', true);
+  show('second', 'Hill.glb', true);
+  await cutPad();
+  assert.deepEqual(alerts(root), [], 'a complete cut clears the message');
+
+  // The only terrain changes while it is being cut: it is left alone, and there is nothing to say.
+  act(() => state().removeModel('second'));
+  show(first, 'Valley.glb', true);
+  click(button(root, 'siteContext.worldwide.cutPad')!);
+  show(first, 'Valley.glb', true);
+  await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the cut is over');
+  assert.equal(state().models.get(first)!.geometryResult!.meshes[0]!.indices.length, 6);
+  assert.deepEqual(alerts(root), []);
+});
+
 test('measured layers carry no such caveat, and come from the national source', async () => {
   const { root, loader } = await openReady(await projectAt(PARIS));
   assert.equal(says(root, 'siteContext.worldwide.caveat'), false);
@@ -666,58 +814,6 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   assert.deepEqual(alerts(root), []);
   await loadAll(root);
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
-});
-
-test('#14702 the context engine is missing from the site: the pad says so each time, nothing reloads, all layers stay', async (t) => {
-  const reload = t.mock.method(window.location, 'reload', () => {});
-  // The tab's own version is the live one, as on the site that lacked the file.
-  const entry = document.createElement('script');
-  entry.setAttribute('type', 'module');
-  entry.setAttribute('src', '/assets/main-aaaa.js');
-  const viewer = document.createElement('meta');
-  viewer.setAttribute('name', 'ifclite-viewer');
-  document.head.append(viewer, entry);
-  t.after(() => { viewer.remove(); entry.remove(); });
-  t.mock.method(globalThis, 'fetch', async () => new Response(document.head.innerHTML));
-  // Node reads the engine from disk where a browser fetches it. This is what the engine says for a 404,
-  // and Vite, which wraps its lazy import and start together, announces it before the caller hears of it.
-  const readFile = fs.promises.readFile;
-  t.mock.method(fs.promises, 'readFile', (async (path: Parameters<typeof readFile>[0], ...rest: unknown[]) => {
-    if (String(path).endsWith('ifc_lite_context_bg.wasm')) {
-      const missing = new Error("failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'");
-      window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: missing }));
-      throw missing;
-    }
-    return Reflect.apply(readFile, fs.promises, [path, ...rest]);
-  }) as typeof readFile);
-  syncBuiltinESMExports();
-  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  installWasmVersionSkewRecovery();
-  installChunkVersionSkewRecovery();
-
-  const { root } = await openReady(await projectAt(TOKYO));
-  await loadAll(root);
-  const terrain = [...state().siteContextModels].find(([, record]) => record.kind === 'terrain')?.[0];
-  assert.ok(terrain);
-  state().updateModel(terrain, { geometryResult: {
-    meshes: [{
-      expressId: 1, color: [1, 1, 1, 1], indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-      positions: new Float32Array([-50, 3, -50, 50, 3, -50, 50, 3, 50, -50, 3, 50]),
-      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
-    }],
-    totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES,
-  } });
-  const before = scene();
-  for (const click_ of ['first', 'second']) {
-    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the pad can be cut');
-    click(button(root, 'siteContext.worldwide.cutPad')!);
-    await waitFor(() => alerts(root).includes(resolve('viewerShell.missingFile.message')), `the ${click_} click is answered`);
-    await settle();
-    assert.equal(reload.mock.callCount(), 0);
-    assert.deepEqual(alerts(root), [resolve('viewerShell.missingFile.message')], 'no advice about the radius (#14742)');
-    assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
-    assert.deepEqual(scene(), before);
-  }
 });
 
 test('a building pad that cannot be cut is explained in plain words, and a later cut clears the message (#14742)', async () => {

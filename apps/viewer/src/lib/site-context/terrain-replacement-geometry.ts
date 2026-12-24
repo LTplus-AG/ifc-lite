@@ -9,6 +9,9 @@ export type TerrainTriangle = [[number, number], [number, number], [number, numb
 const MAX_INPUT_VERTICES = 20_000;
 const MAX_TRIANGLES = 2048;
 const MAX_OUTPUT_VERTICES = 100_000;
+/** The clipper refuses larger values (`clip_terrain` in `terrain_clip.rs`). */
+const MAX_VALUE = 1e12;
+const usable = (value: number) => Math.abs(value) <= MAX_VALUE; // Not a number is not usable either.
 export function terrainTriangles(meshes: readonly MeshData[], translation: readonly number[]): TerrainTriangle[] {
   if (meshes.reduce((n, m) => n + m.indices.length / 3, 0) > MAX_TRIANGLES) throw new Error('Terrain replacement triangle budget exceeded');
   const out: TerrainTriangle[] = [];
@@ -48,13 +51,15 @@ function collector() {
 
 /** Separate the triangles that can meet the coverage from those that cannot.
  * The clipper answers every triangle with vertices of its own, so sending it the
- * whole surface would grow a shared-vertex grid about six times per cut (#14742). */
+ * whole surface would grow a shared-vertex grid about six times with the first cut (#14742).
+ * What the clipper would refuse is refused here, also where it is not sent. */
 function clipPart(mesh: MeshData, bounds: readonly number[], translation: readonly number[]): ClipPart {
   const [minX, minZ, maxX, maxZ] = bounds;
   const { positions, normals, uvs } = mesh;
-  const finite = (i: number) => Number.isFinite(positions[i * 3] + positions[i * 3 + 1] + positions[i * 3 + 2]
-    + normals[i * 3] + normals[i * 3 + 1] + normals[i * 3 + 2] + (uvs ? uvs[i * 2] + uvs[i * 2 + 1] : 0));
   const offset = [0, 1, 2].map(axis => (mesh.origin?.[axis] ?? 0) + translation[axis]);
+  if (!offset.every(usable)) throw new Error('The position of the terrain is not a number, or is too large to cut.');
+  const isUsable = (i: number) => usable(positions[i * 3] + offset[0]) && usable(positions[i * 3 + 1] + offset[1]) && usable(positions[i * 3 + 2] + offset[2])
+    && usable(normals[i * 3]) && usable(normals[i * 3 + 1]) && usable(normals[i * 3 + 2]) && (!uvs || (usable(uvs[i * 2]) && usable(uvs[i * 2 + 1])));
   const kept = collector();
   const sent = collector();
   for (let t = 0; t < mesh.indices.length; t += 3) {
@@ -64,8 +69,8 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
     const cx = positions[c * 3] + offset[0], cz = positions[c * 3 + 2] + offset[2];
     const clear = (ax <= minX && bx <= minX && cx <= minX) || (ax >= maxX && bx >= maxX && cx >= maxX)
       || (az <= minZ && bz <= minZ && cz <= minZ) || (az >= maxZ && bz >= maxZ && cz >= maxZ);
-    // The clipper refuses values that are not finite, so it has to see them wherever they are.
-    const { add } = clear && finite(a) && finite(b) && finite(c) ? kept : sent;
+    if (!isUsable(a) || !isUsable(b) || !isUsable(c)) throw new Error('The terrain has a point with a value that is not a number, or is too large to cut.');
+    const { add } = clear ? kept : sent;
     add(a); add(b); add(c);
   }
   return { mesh, offset, kept, sent };
@@ -79,6 +84,7 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
  * than with the whole surface sent. */
 export async function subtractTerrain(meshes: readonly MeshData[], coverage: TerrainTriangle[], translation: readonly number[]): Promise<MeshData[]> {
   if (coverage.length > MAX_TRIANGLES) throw new Error('Terrain replacement input budget exceeded');
+  if (!coverage.flat(2).every(usable)) throw new Error('The outline to cut out has a coordinate that is not a number, or is too large to cut.');
   const bounds = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, z] of coverage.flat()) {
     bounds[0] = Math.min(bounds[0], x); bounds[1] = Math.min(bounds[1], z);

@@ -15,6 +15,7 @@ import {
   createBrowserOpfsHost,
   OpfsStorageController,
 } from './opfs-storage-session.js';
+import { signsOfLife } from './opfs-storage-host.js';
 import {
   createSerializedOpfsDispatcher,
   type OpfsWorkerRequest,
@@ -23,7 +24,7 @@ import { postWorkerMessage } from './worker-post.js';
 
 export type { UnboundedManifest } from './opfs-storage-session.js';
 
-const controller = new OpfsStorageController(createBrowserOpfsHost());
+const controller = new OpfsStorageController(createBrowserOpfsHost(signsOfLife(alive => { postWorkerMessage({ alive }); })));
 const dispatch = createSerializedOpfsDispatcher(controller, postWorkerMessage);
 
 self.onmessage = (ev: MessageEvent<OpfsWorkerRequest>) => {

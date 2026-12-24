@@ -4,7 +4,7 @@
 
 import type { ContextBudgetLedger } from '@ifc-lite/renderer/core';
 import { resolve as translate } from '@/i18n/registry';
-import { recoverMissingFile } from '@/lib/missing-file';
+import { isMissingWorkerScript, recoverMissingFile } from '@/lib/missing-file';
 import { contextBudgetLedger } from '@/lib/site-context/context-budget-session';
 
 interface OwnedContextWorker<Request, Reply> {
@@ -76,8 +76,7 @@ export async function runContextWorker<Request, Reply, Result>(options: ContextW
       signal.addEventListener('abort', abort, { once: true });
       worker.onmessage = ({ data }) => finish(() => options.readReply(data));
       worker.onerror = event => {
-        if (event.message) { fail(new Error(event.message)); return; }
-        // No message: the worker's own script did not load.
+        if (!isMissingWorkerScript(event)) { fail(new Error(event.message || options.errorMessage)); return; }
         void recoverMissingFile({ shownByCaller: true });
         fail(new Error(`${options.errorMessage}: ${translate('viewerShell.missingFile.message')}`));
       };

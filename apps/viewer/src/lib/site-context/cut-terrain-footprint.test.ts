@@ -76,8 +76,8 @@ test('cutAnchorFootprintFromTerrain subtracts the anchor footprint from terrain 
 
   const mask = anchorFootprintMask('anchor-ifc', 2);
   assert.ok(mask && mask.length === 2);
-  const cut = await cutAnchorFootprintFromTerrain('anchor-ifc', 2);
-  assert.equal(cut, true);
+  const { cut } = await cutAnchorFootprintFromTerrain('anchor-ifc', 2);
+  assert.deepEqual(cut, ['terrain-dsm']);
 
   const updated = useViewerStore.getState().models.get('terrain-dsm')?.geometryResult?.meshes ?? [];
   assert.equal(updated.length, 1);
@@ -144,8 +144,10 @@ test('cutAnchorFootprintFromTerrain rolls back and keeps store consistent when G
     }]]),
   });
 
-  const cut = await cutAnchorFootprintFromTerrain('anchor-ifc', 2);
-  assert.equal(cut, false);
+  const { cut, refused } = await cutAnchorFootprintFromTerrain('anchor-ifc', 2);
+  assert.deepEqual(cut, []);
+  assert.deepEqual(refused.map(({ modelId }) => modelId), ['terrain-dsm']);
+  assert.match(refused[0]!.reason, /device-lost/);
   assert.equal(useViewerStore.getState().models.get('terrain-dsm')?.geometryResult, terrainGeometry);
   assert.ok(useViewerStore.getState().siteContextModels.get('terrain-dsm')?.issues.some((i) => i.code === 'terrain-cut-upload-refused'));
   assert.ok(native.scene.getMeshData(1), 'rolled-back surface remains resident in scene');
@@ -244,7 +246,7 @@ test('cutAnchorFootprintFromTerrain cuts true baseline under active regional rep
   assert.notEqual(clippedBeforeCut, baseGeom, 'regional overlay initially clips baseline');
 
   // Now cut anchor pad while regional overlay is active.
-  assert.equal(await cutAnchorFootprintFromTerrain('anchor-ifc', 1), true);
+  assert.deepEqual((await cutAnchorFootprintFromTerrain('anchor-ifc', 1)).refused, []);
   const withBothCuts = useViewerStore.getState().models.get('base')!.geometryResult!;
 
   // Compute surface area helper (2D XZ triangle area sum).
@@ -325,7 +327,7 @@ function modelOnTerrain(meshes: MeshData[]) {
   const terrain = () => useViewerStore.getState().models.get('terrain')!.geometryResult!.meshes;
   return {
     terrain,
-    cut: () => cutAnchorFootprintFromTerrain('anchor-ifc'),
+    cut: async () => (await cutAnchorFootprintFromTerrain('anchor-ifc')).cut.includes('terrain'),
     move: (x: number, z: number) => {
       const index = modelIndices(useViewerStore.getState().models).get('anchor-ifc')!;
       native.scene.setModelTranslation(index, [x, 0, z]);
@@ -383,7 +385,7 @@ for (const smallFirst of [true, false]) {
     const bounds = { min: { x: -118.75, y: 30, z: -118.75 }, max: { x: 118.75, y: 38, z: 118.75 } };
     second.geometryResult = { ...second.geometryResult!, coordinateInfo: { ...second.geometryResult!.coordinateInfo, shiftedBounds: bounds } };
     useViewerStore.setState({ models: new Map([...models, ['second-ifc', second]]) });
-    const large = () => cutAnchorFootprintFromTerrain('second-ifc');
+    const large = async () => (await cutAnchorFootprintFromTerrain('second-ifc')).cut.includes('terrain');
     for (const step of smallFirst ? [cut, large, cut] : [large, cut, large]) assert.equal(await step(), true);
     near(planArea(terrain()), 240 ** 2 - 238 ** 2);
   });
@@ -400,8 +402,11 @@ test('a terrain piece the pad covers whole goes (#14742)', async () => {
 test('a failure that is not about a limit reaches the caller, and the terrain stays as it was (#14742)', async () => {
   const broken = terrainGrid(9);
   broken.positions[(4 * 9 + 4) * 3 + 1] = Number.NaN; // The clipper cannot read this height, under the model.
-  const { cut, terrain } = modelOnTerrain([broken]);
-  await assert.rejects(cut(), (error) => !/budget/.test(String(error)));
+  const { terrain } = modelOnTerrain([broken]);
+  const { cut, refused } = await cutAnchorFootprintFromTerrain('anchor-ifc');
+  assert.deepEqual(cut, []);
+  assert.deepEqual(refused.map(({ modelId }) => modelId), ['terrain']);
+  assert.doesNotMatch(refused[0]!.reason, /budget/);
   assert.equal(terrain()[0], broken);
 });
 

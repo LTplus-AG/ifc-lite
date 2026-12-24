@@ -8,7 +8,7 @@
  * through the canonical `addModel(file)` (`useIfcLoader.loadFile`) pipeline.
  */
 
-import { Fragment, useCallback, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site-context';
 import { useTranslation } from '@/i18n';
@@ -19,8 +19,6 @@ import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } fr
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
-import { describeMissingFile } from '@/lib/missing-file';
-import { cutAnchorFootprintFromTerrain } from '@/lib/site-context/cut-terrain-footprint';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
 import {
   getWorldwideContextPlanSnapshot,
@@ -35,6 +33,7 @@ import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
+import { PadCutFailure, usePadCut } from './PadCutFailure';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
@@ -76,10 +75,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const streetPlan = useViewerStore(s => s.siteStreetscapePlan);
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
-  const [cutting, setCutting] = useState(false);
-  /** Why the last pad cut failed. Another radius does not help when a file of the app itself is missing. */
-  const [cutFailure, setCutFailure] = useState<{ missingFile?: string | null; detail?: string } | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
+  const { cutting, cutBuildingPad, cutFailure } = usePadCut(modelId, key, running);
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
   const plan = useSyncExternalStore(
@@ -105,18 +102,6 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   ]) : [];
   const busy = running || cutting;
   const terrain = categories.terrain?.modelId;
-
-  const cutBuildingPad = async () => {
-    setCutting(true);
-    setCutFailure(null);
-    try {
-      if (!await cutAnchorFootprintFromTerrain(modelId)) setCutFailure({});
-    } catch (failure) {
-      setCutFailure({ missingFile: describeMissingFile(failure), detail: failure instanceof Error ? failure.message : String(failure) });
-    } finally {
-      setCutting(false);
-    }
-  };
 
   const retry = (
     <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => retryWorldwideContextPlan(modelId, radius, key)}>
@@ -331,17 +316,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               </details>
             </div>
           )}
-          {cutFailure !== null && (
-            <div className="text-2xs">
-              <p role="alert" className="text-xs text-error">{cutFailure.missingFile ?? t('siteContext.worldwide.cutPadFailed')}</p>
-              {!cutFailure.missingFile && cutFailure.detail && (
-                <details className="text-muted-foreground break-words">
-                  <summary>{t('siteContext.card.issues')}</summary>
-                  <p>{cutFailure.detail}</p>
-                </details>
-              )}
-            </div>
-          )}
+          {cutFailure !== null && <PadCutFailure failure={cutFailure} />}
           {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
           <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
           {grids.length > 0 && (

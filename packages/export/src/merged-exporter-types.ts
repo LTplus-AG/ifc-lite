@@ -120,7 +120,6 @@ export interface ModelVisibility {
  */
 export interface MergeStoreAccess {
   findEntitiesByType: (dataStore: IfcDataStore, typeUpper: string) => number[];
-  findInfrastructureEntities: (dataStore: IfcDataStore) => Map<string, number[]>;
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null;
   computeIncludedEntityIds: (
     model: MergeModelInput,

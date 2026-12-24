@@ -60,11 +60,12 @@ function record(line: string): OutputRecord | undefined {
   return { id, type, line, raw, frame };
 }
 
-/** Collect direct omissions only from the source model that is being upgraded. */
-function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): void {
+/** Collect direct omissions from this source model and return the id of a quantity it loses. */
+function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): number | undefined {
   if (isOmittedQuantityNumber(line, to)) {
-    seeds.add(outputRecordId(line));
-    return;
+    const id = outputRecordId(line);
+    seeds.add(id);
+    return id;
   }
   if (!removesObsoleteResources(from, to)) return;
   const head = stepRecordHead(line);
@@ -76,6 +77,7 @@ function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersio
   if (route !== 'omitted') return;
   const id = outputRecordId(line);
   if (Number.isSafeInteger(id)) seeds.add(id);
+  return undefined;
 }
 
 function listMembers(value: string): string[] | null {
@@ -203,7 +205,7 @@ function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySc
 }
 
 /** A line about an omitted record, and the kept records it matters to: the elements of its set or relation. */
-type PruneWarning = { message: string; recordIds: readonly number[] };
+type PruneWarning = { message: string; recordIds: readonly number[]; quantityId?: number };
 
 /** Run after conversion so every reference is in the final id space and slot. */
 function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
@@ -219,10 +221,11 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
   for (const [index, rec] of records.entries()) {
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
+      const quantityWarning = quantities.warnings.get(rec.id);
       const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      const message = quantities.warnings.get(rec.id) ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
+      const message = quantityWarning ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
       const recordIds = quantities.owners.get(rec.id) ?? (rec.type.startsWith('IFCREL') ? recordsNamedBy(rec.line, (id) => dropped.has(id)) : []);
-      warnings.push({ message, recordIds });
+      warnings.push({ message, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -235,14 +238,16 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
 export class MergedUpgradePruning {
   private readonly varying = new Set<number>();
   private readonly seeds = new Set<number>();
+  private readonly quantityLabels = new Map<number, string>();
   private omitted = new Set<number>();
 
   constructor(private readonly target: IfcSchemaVersion) {}
 
   noteOmitted(id: number): void { this.seeds.add(id); }
 
-  note(line: string, from: IfcSchemaVersion): void {
-    noteUpgradeSeed(line, this.seeds, from, this.target, this.varying);
+  note(line: string, from: IfcSchemaVersion, label: string): void {
+    const quantityId = noteUpgradeSeed(line, this.seeds, from, this.target, this.varying);
+    if (quantityId !== undefined) this.quantityLabels.set(quantityId, label);
   }
 
   /**
@@ -269,15 +274,29 @@ export class MergedUpgradePruning {
     }
   }
 
-  finish(lines: string[], claims?: InverseClaims, guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void }): string[] {
+  finish(
+    lines: string[],
+    claims?: InverseClaims,
+    guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void },
+  ): { warnings: string[]; quantityWarnings: string[] } {
     const pruned = new Set<number>();
-    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id)).map(({ message }) => message);
+    const warnings: string[] = [];
+    const quantityWarnings: string[] = [];
+    if (this.target !== 'IFC5') {
+      for (const { message, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+        if (quantityId === undefined) warnings.push(message);
+        else {
+          const label = this.quantityLabels.get(quantityId);
+          quantityWarnings.push(label === undefined ? message : `${label}: ${message}`);
+        }
+      }
+    }
     if (pruned.size > 0) {
       claims?.releaseOmitted(pruned);
       guids?.releaseOmitted?.(pruned);
     }
     if (this.varying.size) finishEffectiveVarying(lines, true, warning => warnings.push(warning), this.varying);
-    return warnings;
+    return { warnings, quantityWarnings };
   }
 }
 

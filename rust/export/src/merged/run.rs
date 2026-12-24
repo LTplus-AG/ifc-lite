@@ -91,6 +91,8 @@ pub(super) struct MergeRun<'r> {
     placed_any: bool,
     /// What was added to the ids of each model written, in their order (#14870).
     pub(super) offsets: Vec<u32>,
+    /// Model warning labels (`Model "<id>"`) for each model written, in their order (#15066).
+    model_labels: Vec<String>,
     slot_fill: Ifc2x3SlotFill,
     checks: ConversionChecks,
     parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
@@ -120,6 +122,7 @@ impl<'r> MergeRun<'r> {
             offset: 0,
             placed_any: false,
             offsets: Vec::new(),
+            model_labels: Vec::new(),
             slot_fill: Ifc2x3SlotFill::new(None),
             checks,
             parents: single_parents::ParentClaims::for_schema(schema),
@@ -206,6 +209,7 @@ impl<'r> MergeRun<'r> {
         let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
         out.begin(offset);
         self.offsets.push(offset);
+        self.model_labels.push(warnings::model_warning_label(model, i));
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,
@@ -259,7 +263,7 @@ impl<'r> MergeRun<'r> {
         if crate::schema_convert::targets_ifc2x3(schema) {
             body.placements(&mut stats);
         }
-        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &mut stats) {
+        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &self.model_labels, &mut stats) {
             self.parents.release_omitted(&dropped);
             self.kept_apart.release_omitted(&dropped);
         }

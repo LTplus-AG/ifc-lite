@@ -35,7 +35,7 @@ import {
   type VolumeBasis,
   type ZoneSet,
 } from '@/lib/zones';
-import { gatherZoneFacts } from './zoneFacts.js';
+import { ensureZoneApportionmentAsync, gatherZoneFacts } from './zoneFacts.js';
 
 export type ZoneTableFormat = 'csv' | 'parquet';
 
@@ -95,6 +95,7 @@ export async function exportZoneTable(
   format: ZoneTableFormat,
   emit: (bytes: Uint8Array, filename: string, mime: string) => void = downloadFile,
 ): Promise<ZoneTableExportResult> {
+  await ensureZoneApportionmentAsync(zoneSet);
   const rows = buildZoneTable(zoneSet, basis);
   const empty = { rows: 0, elements: 0, unmeasured: 0, bytes: 0, filename: '' };
   if (rows.length === 0) return { ...empty, blocked: 'no-members' };

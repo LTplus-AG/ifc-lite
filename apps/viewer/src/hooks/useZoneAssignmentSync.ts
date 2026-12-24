@@ -30,6 +30,9 @@ import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import { displayedTranslation } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { assignElementsToZoneSets, type ElementAABB } from '../lib/zones/index.js';
 
 const RECOMPUTE_DEBOUNCE_MS = 200;
@@ -44,17 +47,37 @@ function gatherElementBounds(): ElementAABB[] {
   const renderer = getGlobalRenderer();
   const scene = renderer?.getScene();
   if (!scene) return [];
-  const elements: ElementAABB[] = [];
+  const byId = new Map<number, ElementAABB>();
+  const add = (globalId: number, min: [number, number, number], max: [number, number, number]) => {
+    const prev = byId.get(globalId);
+    if (!prev) {
+      byId.set(globalId, { globalId, min, max });
+      return;
+    }
+    byId.set(globalId, {
+      globalId,
+      min: [Math.min(prev.min[0], min[0]), Math.min(prev.min[1], min[1]), Math.min(prev.min[2], min[2])],
+      max: [Math.max(prev.max[0], max[0]), Math.max(prev.max[1], max[1]), Math.max(prev.max[2], max[2])],
+    });
+  };
   for (const globalId of scene.getAllMeshDataExpressIds()) {
     const bbox = scene.getEntityBoundingBox(globalId);
     if (!bbox) continue;
-    elements.push({
-      globalId,
-      min: [bbox.min.x, bbox.min.y, bbox.min.z],
-      max: [bbox.max.x, bbox.max.y, bbox.max.z],
-    });
+    add(globalId, [bbox.min.x, bbox.min.y, bbox.min.z], [bbox.max.x, bbox.max.y, bbox.max.z]);
   }
-  return elements;
+  const state = useViewerStore.getState();
+  for (const model of state.models.values()) {
+    const [dx, dy, dz] = toRenderTranslation(displayedTranslation(state.modelPlacement, model.id));
+    for (const { globalId, renderBox } of storedFlatElements(state, model)) {
+      if (!renderBox) continue;
+      add(
+        globalId,
+        [renderBox.min[0] + dx, renderBox.min[1] + dy, renderBox.min[2] + dz],
+        [renderBox.max[0] + dx, renderBox.max[1] + dy, renderBox.max[2] + dz],
+      );
+    }
+  }
+  return Array.from(byId.values());
 }
 
 /** Run the assignment engine once, synchronously, and write the result +
@@ -87,6 +110,8 @@ export function recomputeZoneAssignmentsNow(): void {
 export function useZoneAssignmentSync(): void {
   const modelInputs = useViewerStore(useShallow(s => s.zoneSets.length ? selectModelEvidenceInputs(s) : NO_MODEL_INPUTS));
   const geometryUpdateTick = useViewerStore((s) => s.geometryUpdateTick);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -99,5 +124,5 @@ export function useZoneAssignmentSync(): void {
     return () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
-  }, [modelInputs, geometryUpdateTick, zoneSets]);
+  }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets]);
 }

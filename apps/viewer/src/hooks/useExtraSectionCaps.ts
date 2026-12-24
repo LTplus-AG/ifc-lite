@@ -28,6 +28,7 @@ import { useViewerStore } from '@/store';
 import { capCutConfig, capSignature } from '@/lib/section/section-cut-config';
 import { cuttingSectionBoxCapPlanes } from '@/lib/section/section-box-caps';
 import { visibleCutMeshes } from '@/lib/drawing/cut-meshes';
+import { readDrawingStoredMeshes, verifyDrawingStoredMeshes } from '@/lib/drawing/drawing-stored-meshes';
 import { singleMaterialCutKey } from '@/lib/drawing/single-material-cut-key';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { useMaterialJoinMutationKey } from './useMaterialJoinMutationKey.js';
@@ -53,6 +54,8 @@ export function useExtraSectionCaps(
   const setCap = useViewerStore((s) => s.setSectionExtraCap);
   const prune = useViewerStore((s) => s.pruneSectionExtraCaps);
   const geometryHeld = useViewerStore((s) => isGeometryHeld(s));
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   // Released caps are cut from the backing: its availability or a content-version-only bump changes them in place.
   const releasedRevision = useReleasedGeometryRevision();
 
@@ -60,7 +63,7 @@ export function useExtraSectionCaps(
   if (!queueRef.current) queueRef.current = createDrawingRequestQueue();
   // Bumped whenever what the cuts are made FROM changes, so every parked cap goes stale at once.
   const modelStateRef = useRef({ token: 0, inputs: [] as unknown[] });
-  const inputs = [geometryResult, hiddenIds, isolatedIds, computedIsolatedIds, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, geometryHeld, releasedRevision];
+  const inputs = [geometryResult, hiddenIds, isolatedIds, computedIsolatedIds, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, geometryHeld, releasedRevision, modelPlacement, geometryContentVersion];
   if (inputs.some((v, i) => v !== modelStateRef.current.inputs[i])) {
     modelStateRef.current = { token: modelStateRef.current.token + 1, inputs };
   }
@@ -88,7 +91,10 @@ export function useExtraSectionCaps(
       const generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
-      const meshes = visibleCutMeshes(geometryResult.meshes, {
+      const storedMeshes = await readDrawingStoredMeshes(geometryResult.meshes, isCurrent);
+      if (!isCurrent()) return;
+      const sourceMeshes = storedMeshes ? storedMeshes.meshes : geometryResult.meshes;
+      const meshes = visibleCutMeshes(sourceMeshes, {
         typeVisibility, structuralViewMode, retypedClasses, hiddenIds, isolatedIds, computedIsolatedIds,
       });
       const bounds = geometryResult.coordinateInfo.shiftedBounds;
@@ -110,6 +116,7 @@ export function useExtraSectionCaps(
           likeCuts,
         }));
         if (!isCurrent()) return;
+        if (storedMeshes) verifyDrawingStoredMeshes(storedMeshes);
         setCap(plane.id, {
           signature,
           cutPolygons: result.cutPolygons,

@@ -11,6 +11,7 @@
 //! built a fresh decoder (an `Arc` clone and an empty cache) per job; a rayon
 //! split now owns one ([`SplitDecoder`]).
 
+use super::refused::RefusedRecords;
 use super::types::EntityJob;
 use ifc_lite_core::{EntityDecoder, EntityIndex};
 use std::sync::Arc;
@@ -71,6 +72,7 @@ pub(super) struct SplitDecoder<'a> {
     decoder: EntityDecoder<'a>,
     shadowed: Option<EntityDecoder<'a>>,
     served: u32,
+    refused: Option<&'a RefusedRecords>,
 }
 
 impl<'a> SplitDecoder<'a> {
@@ -81,7 +83,14 @@ impl<'a> SplitDecoder<'a> {
             decoder: EntityDecoder::with_arc_index(content, index.clone()),
             shadowed: None,
             served: 0,
+            refused: None,
         }
+    }
+
+    /// Hand every record the split refuses to `refused` (#14546).
+    pub(super) fn reporting_to(mut self, refused: &'a RefusedRecords) -> Self {
+        self.refused = Some(refused);
+        self
     }
 
     /// The decoder for `job`'s record and the references it follows.
@@ -89,6 +98,7 @@ impl<'a> SplitDecoder<'a> {
         if self.index.get(&job.id).is_some_and(|&(start, _)| start == job.start) {
             return self.next_lookup();
         }
+        self.report(self.shadowed.as_ref());
         self.shadowed.insert(EntityDecoder::with_arc_index(self.content, self.index.clone()))
     }
 
@@ -100,6 +110,19 @@ impl<'a> SplitDecoder<'a> {
         }
         self.served += 1;
         &mut self.decoder
+    }
+
+    fn report(&self, decoder: Option<&EntityDecoder>) {
+        if let (Some(refused), Some(decoder)) = (self.refused, decoder) {
+            refused.collect(decoder);
+        }
+    }
+}
+
+impl Drop for SplitDecoder<'_> {
+    fn drop(&mut self) {
+        self.report(Some(&self.decoder));
+        self.report(self.shadowed.as_ref());
     }
 }
 

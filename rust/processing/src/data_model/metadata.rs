@@ -4,6 +4,7 @@
 
 //! Entity metadata extraction.
 
+use super::refused::RefusedRecords;
 use super::slots::RootSlots;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, EntityMetadata};
@@ -37,12 +38,13 @@ pub(super) fn extract_entity_metadata(
     jobs: &[EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<EntityMetadata> {
     // Types are few (hundreds) and rows are many (millions): the registry
     // lookup runs once per type per rayon split.
     jobs.par_iter()
         .map_init(
-            || (SplitDecoder::new(content, entity_index), FxHashMap::<&str, RootSlots>::default()),
+            || (SplitDecoder::new(content, entity_index).reporting_to(refused), FxHashMap::<&str, RootSlots>::default()),
             |(decoders, memo), job| {
                 let entity = decoders.next_job(job).decode_at(job.start, job.end).ok()?;
                 let has_geometry = ifc_lite_core::has_geometry_by_name(job.type_name);

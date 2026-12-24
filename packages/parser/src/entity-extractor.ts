@@ -7,9 +7,10 @@
  */
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
-import { decodeIfcString, stepRecordWidthRefusal, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { decodedStepArray } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
+import { reportedRecords, reportTooWide } from './record-width.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
 import { STEP_TRIVIA } from './step-trivia.js';
@@ -65,6 +66,7 @@ function isBareEnumToken(token: string): boolean {
 
 export class EntityExtractor {
   private source: IfcSourceBytes;
+  private readonly reported: Set<number>;
 
   /**
    * Accepts either a raw buffer or an {@link IfcSourceBytes}. Widening here
@@ -74,6 +76,7 @@ export class EntityExtractor {
    */
   constructor(buffer: Uint8Array | IfcSourceBytes) {
     this.source = asSourceBytes(buffer);
+    this.reported = reportedRecords(buffer);
   }
 
   /**
@@ -111,7 +114,7 @@ export class EntityExtractor {
       // canonical, but this legacy eager adapter re-reads the record and must
       // not reintroduce the file's spelling into EntityIndexBuilder.byType.
       const type = match[2].toUpperCase();
-      if (this.isTooWide(ref, entityText, match[0].length)) return null;
+      if (reportTooWide(this.reported, ref, entityText, match[0].length)) return null;
       const paramsText = entityParameters(entityText, match[0].length);
       if (paramsText === undefined) return null;
 
@@ -146,27 +149,13 @@ export class EntityExtractor {
     const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
     const match = text.match(ENTITY_RECORD_RE);
     if (!match || !isIndexableExpressId(Number(match[1]))) return undefined;
-    if (this.isTooWide(ref, text, match[0].length)) return undefined;
+    if (reportTooWide(this.reported, ref, text, match[0].length)) return undefined;
     const params = entityParameters(text, match[0].length);
     if (params === undefined) return undefined;
     const tokens = splitTopLevelItems(params, index + 1);
     const token = tokens[index];
     if (token === undefined || (!token && index === tokens.length - 1)) return undefined;
     return this.parseAttributeValue(token);
-  }
-
-  /** Whether a record holds too many values to build (#13610). Reported like
-   * every other record this class cannot extract, and refused by the Rust
-   * decoder at the same width, so geometry and properties agree. */
-  private isTooWide(ref: EntityRef, text: string, open: number): boolean {
-    const refusal = stepRecordWidthRefusal(text, open);
-    if (refusal === undefined) return false;
-    log.error('Failed to extract entity', new Error(`#${ref.expressId}: ${refusal}`), {
-      operation: 'extractEntity',
-      entityId: ref.expressId,
-      entityType: ref.type,
-    });
-    return true;
   }
 
   private parseAttributes(paramsText: string): {

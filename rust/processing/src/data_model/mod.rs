@@ -22,6 +22,7 @@ mod inherit;
 mod properties;
 mod property_value;
 mod quantities;
+mod refused;
 mod relationships;
 mod rooted;
 mod scan;
@@ -44,6 +45,7 @@ use material_units::MaterialUnitContext;
 use metadata::extract_entity_metadata;
 use properties::extract_properties;
 use quantities::extract_quantities;
+use refused::RefusedRecords;
 use relationships::extract_relationships;
 use scan::scan_entity_jobs;
 use spatial::build_spatial_hierarchy;
@@ -123,6 +125,8 @@ where
     // Build entity index (shared across all extractors)
     let entity_index = Arc::new(build_entity_index(content));
 
+    let refusals = RefusedRecords::default();
+
     let all_entities = scan_entity_jobs(content);
     let total_entities = all_entities.len();
 
@@ -142,7 +146,7 @@ where
             if prefilter {
                 None
             } else {
-                Some(extract_entity_metadata(&all_entities, content, &entity_index))
+                Some(extract_entity_metadata(&all_entities, content, &entity_index, &refusals))
             }
         },
         || {
@@ -151,21 +155,21 @@ where
                     rayon::join(
                         || {
                             if options.properties {
-                                extract_properties(&buckets.property_sets, content, &entity_index)
+                                extract_properties(&buckets.property_sets, content, &entity_index, &refusals)
                             } else {
                                 Vec::new()
                             }
                         },
                         || {
                             if options.quantities {
-                                extract_quantities(&buckets.quantity_sets, content, &entity_index)
+                                extract_quantities(&buckets.quantity_sets, content, &entity_index, &refusals)
                             } else {
                                 Vec::new()
                             }
                         },
                     )
                 },
-                || extract_relationships(&all_entities, content, &entity_index),
+                || extract_relationships(&all_entities, content, &entity_index, &refusals),
             )
         },
     );
@@ -179,7 +183,7 @@ where
         materials,
         documents,
         refused,
-    } = extract_associations(content, &entity_index, &buckets, &relationships);
+    } = extract_associations(content, &entity_index, &buckets, &relationships, &refusals);
 
     let entities = entities.unwrap_or_else(|| {
         let jobs = rooted::metadata_jobs(
@@ -194,7 +198,7 @@ where
                 documents: &documents,
             },
         );
-        extract_entity_metadata(&jobs, content, &entity_index)
+        extract_entity_metadata(&jobs, content, &entity_index, &refusals)
     });
 
     // Build spatial hierarchy (depends on relationships and entities)
@@ -204,7 +208,9 @@ where
         content,
         &entity_index,
         length_unit_scale,
+        &refusals,
     );
+    refusals.warn(content, &entity_index);
 
     let extract_time = extract_start.elapsed();
     tracing::info!(
@@ -259,6 +265,7 @@ fn extract_associations(
     entity_index: &Arc<EntityIndex>,
     buckets: &JobBuckets,
     relationships: &[Relationship],
+    refusals: &RefusedRecords,
 ) -> Associations {
     // Extract length unit scale (e.g., 0.001 for millimeters) from the model's
     // project, found by the one locator. Data path: main's value, never a
@@ -274,22 +281,24 @@ fn extract_associations(
     let material_units = MaterialUnitContext::new(
         &project_ids, relationships, &mut unit_decoder, length_unit_scale,
     );
+    refusals.collect(&unit_decoder);
 
     let ((classifications, materials), documents) = rayon::join(
         || {
             rayon::join(
-                || extract_classifications(&buckets.rel_classifications, content, entity_index),
+                || extract_classifications(&buckets.rel_classifications, content, entity_index, refusals),
                 || {
                     extract_materials(
                         &buckets.rel_materials,
                         content,
                         entity_index,
+                        refusals,
                         &material_units,
                     )
                 },
             )
         },
-        || extract_documents(&buckets.rel_documents, content, entity_index),
+        || extract_documents(&buckets.rel_documents, content, entity_index, refusals),
     );
 
     // A table over its budget is not served truncated: the refusal travels

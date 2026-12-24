@@ -488,3 +488,15 @@ fn coordinate_list_refuses_an_empty_outer_list() {
     assert_eq!(extract_coordinate_list_from_entity(one), Some(vec![1.0, 2.0, 3.0]));
     assert_eq!(extract_coordinate_list_from_entity_f64(one), Some(vec![1.0, 2.0, 3.0]));
 }
+
+/// #14546: the width bounds protect the tokenizer. This reader builds one flat
+/// number per coordinate, so it keeps the shape of a record the decoder refuses.
+#[test]
+fn a_point_list_too_wide_for_the_decoder_is_still_read_14546() {
+    let record = format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)){});", ",$".repeat(256));
+    let bytes = record.as_bytes();
+    let mut decoder = crate::EntityDecoder::new(bytes);
+    assert!(decoder.decode_at(0, bytes.len()).is_err());
+    assert_eq!(extract_coordinate_list_from_entity(bytes), Some(vec![1.0, 2.0, 3.0]));
+    assert_eq!(extract_coordinate_list_from_entity_f64(bytes), Some(vec![1.0, 2.0, 3.0]));
+}

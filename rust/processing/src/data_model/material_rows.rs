@@ -6,6 +6,7 @@
 //! element-keyed rows, under one size budget, for the data model and for the
 //! native pass's `Features::model_structure`.
 
+use super::refused::RefusedRecords;
 use super::jobs::{SplitDecoder, CACHE_JOBS};
 use super::material_units::MaterialUnitContext;
 use super::material_usages::UsageTerminals;
@@ -138,6 +139,7 @@ pub(super) fn extract_materials(
     rel_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
     units: &MaterialUnitContext,
 ) -> Result<Vec<MaterialAssociation>, String> {
     tracing::debug!(count = rel_jobs.len(), "Extracting materials");
@@ -147,7 +149,7 @@ pub(super) fn extract_materials(
     let tables: Vec<Vec<MaterialAssociation>> = rel_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let decoder = split.next_job(job);
                 association_rows(decoder, &usages, units, &budget, (job.id, job.start, job.end))

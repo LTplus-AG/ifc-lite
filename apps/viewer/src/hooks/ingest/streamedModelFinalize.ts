@@ -97,14 +97,14 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${useViewerStore.getState().geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
 
     // Neither cache format carries surface textures (#1781) or generated IFGP batches (#13182).
-    // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341).
+    // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341, #14546).
     const { hasTexturedMeshes, finalCoordinateInfo, totalInstancedShardCount } = outcome.state;
     const { skippedHungElements, omittedTypeRecords } = ctx.facts;
     if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
     const cacheCoordinateInfo = finalCoordinateInfo;
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
-      && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+      && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && !scanOutcome.refusedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
     const cacheable = cachePlan.shouldCache && cacheableGeometry;
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,

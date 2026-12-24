@@ -11,14 +11,14 @@
 
 import { availableQuotaBytes, PER_ENTRY_MAX_BYTES, QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
 import {
+  isThere,
   OPFS_CACHE_ROOT_DIR,
   OPFS_GENERATION_LOCK_PREFIX,
   OPFS_MANIFEST_FILE,
   OPFS_SNAPSHOT_FORMAT_VERSION,
   selectOpfsEvictionVictims,
   verifyFramedBuffer,
-  type OpfsManifest,
-  type OpfsManifestEntry,
+  type OpfsManifest, type OpfsManifestEntry,
 } from './opfs-format.js';
 
 type EntryFile = { name: string; buffer: ArrayBuffer };
@@ -287,7 +287,8 @@ async function forgetEntries(dirNames: readonly string[]): Promise<OpfsManifest>
   const root = await getRootDir();
   const primary = await readFileBuffer(root, OPFS_MANIFEST_FILE), backup = await readFileBuffer(root, OPFS_MANIFEST_BAK_FILE);
   const manifest = parseValidManifest(primary) ?? parseValidManifest(backup);
-  if (!manifest && (primary?.byteLength || backup?.byteLength)) throw new Error('The list of stored copies cannot be read');
+  const stays = (primary?.byteLength ?? await isThere(root, OPFS_MANIFEST_FILE)) || (backup?.byteLength ?? await isThere(root, OPFS_MANIFEST_BAK_FILE));
+  if (!manifest && stays) throw new Error('The list of stored copies cannot be read');
   const entries = Object.fromEntries(Object.entries(manifest?.entries ?? {}).filter(([, { dirName }]) => !dirNames.includes(dirName)));
   if (manifest) await writeManifestFile(root, { ...manifest, entries });
   changes?.postMessage(null);

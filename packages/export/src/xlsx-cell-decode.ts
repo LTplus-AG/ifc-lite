@@ -195,17 +195,18 @@ export function decodeXlsxCell(
     );
   }
 
+  /** The cell when nothing is stored: a formula without a result, or an empty cell. */
+  const noValue = (): XlsxCell => hasFormula
+    ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
+    : { value: '', kind: 'empty', col: colNumber, indent };
+
   if (cellType === 'e') {
     const code = vText?.trim() || '#ERROR';
     warnings.push(`Row ${rowNumber}, column ${colNumber}: spreadsheet formula error ${code}`);
     return { value: '', kind: 'error', col: colNumber, indent, error: code, ...fmtExtra };
   }
   if (cellType === 's') {
-    if (vText === undefined || vText.trim() === '') {
-      return hasFormula
-        ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
-        : { value: '', kind: 'empty', col: colNumber, indent };
-    }
+    if (vText === undefined || vText.trim() === '') return noValue();
     const idx = parseXmlIndex(vText.trim());
     if (Number.isNaN(idx) || idx >= sharedStrings.length) {
       throw new XlsxReadError('INVALID_XLSX', `Out-of-range shared string index ${vText} at row ${rowNumber}.`);
@@ -224,7 +225,8 @@ export function decodeXlsxCell(
     };
   }
   if (cellType === 'inlineStr') {
-    const entry: SharedStringEntry = isEntry ?? { text: '', isRichText: false };
+    if (isEntry === undefined) return noValue();
+    const entry = isEntry;
     if (entry.text === '') return emptyText(hasFormula, colNumber, indent, fmtExtra);
     warnKeptEscape(entry.keptEscape, rowNumber, colNumber, warnings);
     const kind: XlsxCellKind = hasFormula ? 'formula' : entry.isRichText ? 'richText' : 'string';
@@ -238,11 +240,7 @@ export function decodeXlsxCell(
     };
   }
   if (cellType === 'str') {
-    if (vText === undefined) {
-      return hasFormula
-        ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
-        : { value: '', kind: 'empty', col: colNumber, indent };
-    }
+    if (vText === undefined) return noValue();
     if (vText === '') return emptyText(hasFormula, colNumber, indent, fmtExtra);
     warnKeptEscape(keptEscape, rowNumber, colNumber, warnings);
     return {
@@ -256,11 +254,7 @@ export function decodeXlsxCell(
   }
   if (cellType === 'b') {
     const trimmed = vText?.trim();
-    if (trimmed === undefined || trimmed === '') {
-      return hasFormula
-        ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
-        : { value: '', kind: 'empty', col: colNumber, indent };
-    }
+    if (trimmed === undefined || trimmed === '') return noValue();
     const lower = trimmed.toLowerCase();
     if (lower !== '1' && lower !== '0' && lower !== 'true' && lower !== 'false') {
       throw new XlsxReadError(
@@ -273,11 +267,7 @@ export function decodeXlsxCell(
   }
   if (cellType === 'd') {
     const trimmed = vText?.trim();
-    if (trimmed === undefined || trimmed === '') {
-      return hasFormula
-        ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
-        : { value: '', kind: 'empty', col: colNumber, indent };
-    }
+    if (trimmed === undefined || trimmed === '') return noValue();
     const duration = parseIsoDuration(trimmed);
     if (duration === undefined ? !isIsoDateText(trimmed) : !isExcelDateSerial(Math.abs(duration), date1904)) {
       throw new XlsxReadError(
@@ -296,11 +286,7 @@ export function decodeXlsxCell(
   }
 
   const rawNumText = vText?.trim() ?? '';
-  if (rawNumText === '') {
-    return hasFormula
-      ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
-      : { value: '', kind: 'empty', col: colNumber, indent };
-  }
+  if (rawNumText === '') return noValue();
   const parsedNum = parseXmlNumber(rawNumText);
   if (!Number.isFinite(parsedNum)) {
     throw new XlsxReadError(

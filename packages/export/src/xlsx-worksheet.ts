@@ -81,15 +81,29 @@ function firstTimeCheck(): (value: number) => boolean {
 const CELL_CONTENT = /<(?:[^\s<>/:]+:)?(?:f[\s/>]|(?:v|is)(?:\s[^<>]*)?(?<!\/)>(?!\s*<\/))/;
 
 /** Merged range per covered cell; `parseMergeRanges` bounds how many there are. */
-function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMergeRange> {
+function indexMergedCells(merges: readonly XlsxMergeRange[], warnings: string[]): Map<number, XlsxMergeRange> {
   const byCell = new Map<number, XlsxMergeRange>();
+  const seen = new Set<string>();
+  let overlaps = 0;
+  let firstOverlap = '';
   for (const merge of merges) {
+    // The same range twice contradicts nothing.
+    const range = `${merge.startRow}:${merge.startCol}:${merge.endRow}:${merge.endCol}`;
+    if (seen.has(range)) continue;
+    seen.add(range);
+    let other: XlsxMergeRange | undefined;
     for (let row = merge.startRow; row <= merge.endRow; row++) {
       for (let col = merge.startCol; col <= merge.endCol; col++) {
         const key = cellKey(row, col);
-        if (!byCell.has(key)) byCell.set(key, merge);
+        const owner = byCell.get(key);
+        if (owner === undefined) byCell.set(key, merge);
+        else other ??= owner;
       }
     }
+    if (other !== undefined && overlaps++ === 0) firstOverlap = `${merge.ref.slice(0, 40)} with ${other.ref.slice(0, 40)}`;
+  }
+  if (overlaps > 0) {
+    warnings.push(`${overlaps} merged range(s) overlap an earlier one, to which the shared cells belong, so their values can be incomplete, the first is ${firstOverlap}`);
   }
   return byCell;
 }
@@ -108,12 +122,12 @@ export function parseWorksheet(
 ): { rows: XlsxRichRow[]; merges: XlsxMergeRange[]; warnings: string[] } {
   const xml = sanitizeXml(rawXml, 'worksheet');
   const merges = parseMergeRanges(xml, limits);
-  const mergeByCell = indexMergedCells(merges);
 
   const masterValues = new Map<string, XlsxCell>();
   const parsedRows = new Map<number, Map<number, XlsxCell>>();
   const rowMaxCols = new Map<number, number>();
   const warnings: string[] = [];
+  const mergeByCell = indexMergedCells(merges, warnings);
   let runningCells = 0;
   let emptyCells = 0;
   let totalText = 0;
@@ -303,6 +317,8 @@ export function parseWorksheet(
       for (let r = merge.startRow; r <= merge.endRow; r++) {
         for (let colNum = merge.startCol; colNum <= merge.endCol; colNum++) {
           if (r === merge.startRow && colNum === merge.startCol) continue;
+          // Where ranges overlap, the first one has the cell.
+          if (mergeByCell.get(cellKey(r, colNum)) !== merge) continue;
           totalText += master.value.length;
           if (totalText > limits.maxTextChars) {
             throw new XlsxReadError(

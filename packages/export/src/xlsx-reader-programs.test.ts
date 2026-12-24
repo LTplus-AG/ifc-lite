@@ -6,6 +6,7 @@
  * Files as real programs write them, and the rules those files made necessary.
  * `__fixtures__/xlsx` holds one workbook saved by Excel 16 in both forms of the
  * format, and by LibreOffice 26.8. Only the author and a folder name were changed.
+ * The rules come from the reviews of #14830.
  */
 
 import { readFileSync } from 'node:fs';
@@ -88,6 +89,21 @@ describe('XLSX reader: elements of other programs', () => {
       .toThrow(invalid('alternative'));
   });
 
+  it('refuses rows, cells and values without the namespace of the workbook, which would get lost', () => {
+    const rows = [
+      `<row r="1">${cell('A1', 1)}</row><row xmlns="" r="2">${cell('A2', 5)}</row>`,
+      '<row r="1"><c xmlns="" r="A1"><v>5</v></c></row>',
+      '<row r="1"><c r="A1"><v xmlns="">5</v></c></row>',
+    ];
+    for (const row of rows) expect(() => first(`${root}<sheetData>${row}</sheetData></worksheet>`), row).toThrow(invalid('has no namespace'));
+    expect(first(`${root}<sheetData><row r="1">${cell('A1', 1)}</row></sheetData><note xmlns="">x</note></worksheet>`)).toEqual(['1']);
+    const strict = `<row xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main" r="1">${cell('A1', 1)}</row>`;
+    expect(() => first(`${root}<sheetData>${strict}</sheetData></worksheet>`)).toThrow(invalid('another namespace than the file'));
+    expect(() => first(`<worksheet><sheetData>${strict}</sheetData></worksheet>`)).toThrow(invalid('another namespace than the file'));
+    // Without any namespace in the file there is nothing to mix up.
+    expect(first(`<worksheet><sheetData><row xmlns="" r="1">${cell('A1', 1)}</row></sheetData></worksheet>`)).toEqual(['1']);
+  });
+
   it('refuses a prefix nobody declares, and reads names in any script', () => {
     expect(() => first('<worksheet><sheetData><x:row/></sheetData></worksheet>')).toThrow(invalid('prefix "x"'));
     expect(first(`<ß:worksheet xmlns:ß="${MAIN}"><ß:sheetData><ß:row r="1"><ß:c r="A1"><ß:v>1</ß:v></ß:c></ß:row></ß:sheetData></ß:worksheet>`))
@@ -159,6 +175,31 @@ describe('XLSX reader: values that must not get lost', () => {
     expect(cells.map((cell) => [cell.value, cell.kind])).toEqual([['', 'formula'], ['', 'formula'], ['', 'formula'], ['x', 'formula']]);
   });
 
+  it('reports an inline formula without a result, and does not take it for an empty text', () => {
+    const wb = read('<row r="1"><c r="A1" t="inlineStr"><f>B1&amp;C1</f></c><c r="B1"><v>1</v></c></row>');
+    expect(wb.rows[0]!.cells[0]!.kind).toBe('formula-uncached');
+    expect(wb.warnings).toEqual(['Row 1, column 1: formula cell has no cached value']);
+  });
+
+  it('gives each cell to the first of two merged ranges that overlap, and says so', () => {
+    const repeated = (...refs: string[]) => readXlsxWorkbook(buildWorkbook([{
+      name: 'S',
+      xml: '<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>x</v></c></row><row r="2"><c r="A2" t="str"><v>y</v></c></row></sheetData>'
+        + `<mergeCells>${refs.map((ref) => `<mergeCell ref="${ref}"/>`).join('')}</mergeCells></worksheet>`,
+    }]), { mergeMode: 'repeat-master' });
+    const table = (wb: ReturnType<typeof repeated>): string[][] => wb.rows.map((row) => row.cells.map((c) => c.value));
+    const same = repeated('A1:B1', 'A1:B1');
+    expect([table(same), same.warnings]).toEqual([[['x', 'x'], ['y']], []]);
+    const overlapping = repeated('B1:B2', 'A2:C2');
+    expect([table(overlapping), overlapping.warnings]).toEqual([
+      [['x'], ['y', '', 'y']],
+      ['1 merged range(s) overlap an earlier one, to which the shared cells belong, so their values can be incomplete, the first is A2:C2 with B1:B2'],
+    ]);
+    // The first cell of the second range belongs to the first one, so there is nothing to fill it with.
+    const covered = repeated('A1:A2', 'A2:B2');
+    expect([table(covered), covered.warnings.length]).toEqual([[['x'], ['x']], 2]);
+  });
+
   it('gives the stored number of a formula that shows a date', () => {
     const [formula, plain] = cellsOf('<row r="1"><c s="0"><f>DATE(2025,1,1)</f><v>45658</v></c><c s="0"><v>45658</v></c></row>', styles([14]));
     expect(formula).toMatchObject({ value: '2025-01-01', kind: 'formula', rawNumber: 45_658 });
@@ -199,6 +240,11 @@ describe('XLSX reader: number formats and dates', () => {
     expect(() => read(number, styles([164], '<numFmt numFmtId="164"/>'))).toThrow(invalid('does not define number format 164'));
     // Only a number needs its format.
     expect(values('<row r="1"><c s="0" t="b"><v>1</v></c><c s="0"/><c s="1"><v>7</v></c></row>', styles([164, 0]))).toEqual(['true', '', '7']);
+  });
+
+  it('does not take a format without an id for the standard format', () => {
+    const plain = cellsOf(number, styles([0], '<numFmt formatCode="yyyy-mm-dd"/>'))[0]!;
+    expect([plain.kind, plain.value]).toEqual(['number', '45658.5']);
   });
 
   it('refuses two definitions of one format, but not the same one twice', () => {

@@ -125,7 +125,8 @@ export function parseCellStyles(rawXml: string, maxFormats: number): CellStyleIn
           });
         }
         const attrs = parseAttributes(numFmtsInner, el.attrStart, el.attrEnd, NUM_FMT_ATTRS);
-        if (attrs.formatCode === undefined) return;
+        // Without an id no cell can use the format; it is not a new meaning for format 0.
+        if (attrs.formatCode === undefined || attrs.numFmtId === undefined) return;
         const id = parseFormatId(attrs.numFmtId);
         const code = decodeOoxmlEscapes(attrs.formatCode);
         if ((customFormats.get(id) ?? code) !== code) {

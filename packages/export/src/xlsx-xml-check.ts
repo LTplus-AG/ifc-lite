@@ -10,15 +10,27 @@
  *
  * The scanner compares names without their prefix, so elements of other
  * namespaces are taken out here, with all they hold: a program may put its own
- * `<c>` or `<row>` anywhere. `<extLst>`, the place for extensions, goes too. Of
- * `<mc:AlternateContent>`, only the `<mc:Fallback>` stays (ECMA-376 part 3).
+ * `<c>` or `<row>` anywhere. One without a namespace, or in the other form of the
+ * spreadsheet namespace, is a mistake of the writer and refused. `<extLst>`, the
+ * place for extensions, goes too. Of `<mc:AlternateContent>`, only the
+ * `<mc:Fallback>` stays (ECMA-376 part 3).
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
 
 /** Far more levels than any workbook part has. */
 const MAX_XML_DEPTH = 256;
+/** The namespace of worksheets in the usual and in the Strict form. */
+const SPREADSHEET_NS = new Set([
+  'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+  'http://purl.oclc.org/ooxml/spreadsheetml/main',
+]);
 const COMPATIBILITY_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+/** The elements the scanner reads values, formats and sheets from. */
+const READ_ELEMENTS = new Set([
+  'Relationship', 'sheets', 'sheet', 'workbookPr', 'sst', 'si', 'r', 't', 'numFmts', 'numFmt', 'cellXfs', 'xf', 'alignment',
+  'sheetData', 'row', 'c', 'f', 'v', 'is', 'mergeCells', 'mergeCell',
+]);
 
 const isSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13;
 
@@ -111,6 +123,10 @@ export function checkXmlStructure(xml: string, partName: string): string {
       setScope(scope);
     }
     if (uri === rootNamespace) return local === 'extLst' ? 'cut' : 'keep';
+    // Not from another program, but a mistake of the writer: leaving it out would lose rows or values.
+    if (READ_ELEMENTS.has(local) && (uri === '' || SPREADSHEET_NS.has(uri))) {
+      refuse(`<${name.slice(0, 40)}> ${uri === '' ? 'has no namespace' : 'has another namespace than the file'}`);
+    }
     if (uri !== COMPATIBILITY_NS) return 'cut';
     if (local === 'AlternateContent' || local === 'Fallback') return 'unwrap';
     if (local === 'Choice') {

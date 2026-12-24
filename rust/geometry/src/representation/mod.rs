@@ -15,6 +15,7 @@ pub(crate) mod mapped_transform;
 pub(crate) mod product_budget;
 mod refusal;
 mod select;
+pub(crate) mod source_facts;
 pub(crate) mod structural;
 mod tiers;
 pub(crate) use tiers::BodyTier;

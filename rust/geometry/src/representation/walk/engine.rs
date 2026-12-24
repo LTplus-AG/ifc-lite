@@ -6,6 +6,7 @@
 //! pairs entered levels, including on terminal refusal or visitor stop.
 use super::*;
 use crate::representation::first_seen::FirstSeen;
+use crate::representation::source_facts::Known;
 use ifc_lite_core::{
     slot::{IfcMappedItem, IfcRepresentation},
     IfcType,
@@ -186,7 +187,14 @@ impl RepresentationWalk {
             }
             run.levels += 1;
         }
-        let (map, mapped_rep) = match Self::resolve_level(item, decoder) {
+        let known = item
+            .get_ref(IfcMappedItem::MAPPING_SOURCE.index())
+            .and_then(|map| Some(run.visitor.source_facts()?.known(map)));
+        let resolved = match &known {
+            Some(Known::Facts(facts)) => Ok((facts.map.clone(), facts.representation.clone())),
+            _ => Self::resolve_level(item, decoder),
+        };
+        let (map, mapped_rep) = match resolved {
             Ok(resolved) => resolved,
             Err(why) => return refuse(run, why),
         };
@@ -213,13 +221,25 @@ impl RepresentationWalk {
         // Decode lazily: a source-cache hit may skip children without reading
         // their Items. Report an item-list failure inside the entered scope.
         let last = run.path.len() - 1;
-        let rep = &run.path[last].mapped_rep;
-        match self.level_items(&mut run.items, &mut run.seen, rep, decoder) {
-            Ok(items) => tasks.push(Task::List {
-                rep: Some(rep.clone()),
-                items: items.into_iter(),
-                first_mapped: None,
-            }),
+        let MappedLevel { map, mapped_rep: rep, .. } = &run.path[last];
+        let listed = match &known {
+            // The list is charged as if it were read; only the reading is saved.
+            Some(Known::Facts(facts)) => self
+                .admit_level(&mut run.items, &mut run.seen, rep)
+                .map(|_| facts.walked_items()),
+            _ => self.level_items(&mut run.items, &mut run.seen, rep, decoder),
+        };
+        match listed {
+            Ok(items) => {
+                if let (Some(known), Some(store)) = (&known, run.visitor.source_facts()) {
+                    store.read(known, map, rep, &items);
+                }
+                tasks.push(Task::List {
+                    rep: Some(rep.clone()),
+                    items: items.into_iter(),
+                    first_mapped: None,
+                });
+            }
             Err(why) => {
                 let at = WalkCtx {
                     element: run.element,
@@ -319,10 +339,20 @@ impl RepresentationWalk {
         rep: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<DecodedEntity>, WalkRefusal> {
+        let list = self.admit_level(used, seen, rep)?;
+        decoder.resolve_ref_list(list).map_err(WalkRefusal::Decode)
+    }
+
+    fn admit_level<'r>(
+        &self,
+        used: &mut u32,
+        seen: &mut FirstSeen,
+        rep: &'r DecodedEntity,
+    ) -> Result<&'r ifc_lite_core::AttributeValue, WalkRefusal> {
         let list = rep
             .get(IfcRepresentation::ITEMS.index())
             .ok_or(WalkRefusal::MissingItems)?;
         self.admit_items(used, seen, rep, list.as_list().unwrap_or(&[]))?;
-        decoder.resolve_ref_list(list).map_err(WalkRefusal::Decode)
+        Ok(list)
     }
 }

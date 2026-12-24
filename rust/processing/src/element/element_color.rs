@@ -16,7 +16,7 @@
 
 use super::BooleanOperandStyles;
 use crate::style::{FullIndexedColourMap, GeometryStyleInfo};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{parser::StepRecord, slot, DecodedEntity, EntityDecoder, IfcType};
 // Re-exported, not merely imported: the depth-cap test reads it back through
 // THIS module so that swapping to a private copy here fails the test. Importing
 // it straight from core in the test compares the constant with itself.
@@ -93,6 +93,13 @@ fn find_geometry_item_style_source_at(
     if has_style(geometry_id) {
         return Some(geometry_id);
     }
+    // An unstyled face set has nothing to inherit. A mapped one can come from the
+    // mesh cache, its record never read here: do not read its index lists to learn
+    // its type. Only for item-level resolution, whose item was meshed: the
+    // product and type-map walks count a record the decoder refuses.
+    if operand_styles.is_some() && is_unread_face_set(geometry_id, decoder) {
+        return None;
+    }
     let geom = decoder.decode_by_id(geometry_id).ok()?;
     if geom.ifc_type != IfcType::IfcMappedItem {
         // Leaves at exactly the mapped depth limit still render.
@@ -125,6 +132,19 @@ fn find_geometry_item_style_source_at(
         }
     }
     None
+}
+
+/// Whether `id` is a tessellated face set the decoder has not decoded.
+fn is_unread_face_set(id: u32, decoder: &mut EntityDecoder) -> bool {
+    decoder.get_cached(id).is_none()
+        && decoder
+            .get_raw_bytes(id)
+            .and_then(|record| StepRecord::parse(record)?.keyword_bytes())
+            .is_some_and(|keyword| {
+                [b"IFCTRIANGULATEDFACESET".as_slice(), b"IFCPOLYGONALFACESET"]
+                    .iter()
+                    .any(|name| keyword.eq_ignore_ascii_case(name))
+            })
 }
 
 /// Resolve the authored colour for a type's `IfcRepresentationMap` (#957) by

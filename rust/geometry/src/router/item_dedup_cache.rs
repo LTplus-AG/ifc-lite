@@ -52,4 +52,6 @@ pub struct ItemDedupCacheState {
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
     pub(super) mapped: mapped::MappedLeaves,
+    /// The records every occurrence of a shared source reads, same lifetime.
+    pub(super) sources: Arc<crate::representation::source_facts::SourceFactsStore>,
 }

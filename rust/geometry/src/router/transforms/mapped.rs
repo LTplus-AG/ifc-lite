@@ -6,7 +6,7 @@
 //! item's `MappingTarget`.
 
 use super::super::GeometryRouter;
-use crate::{math::tol, Result};
+use crate::{math::tol, representation::source_facts::SourceFacts, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
@@ -49,14 +49,22 @@ impl GeometryRouter {
 
     /// Admit the mapping in metres before source/cache work. Instance capture
     /// consumes this already-scaled matrix later, at the placement boundary.
+    /// `facts` are those of `source`, when known: only the target is read then.
     #[inline]
     pub(crate) fn scaled_mapped_item_transform(
         &self,
         item: &DecodedEntity,
         source: &DecodedEntity,
+        facts: Option<&SourceFacts>,
         decoder: &mut EntityDecoder,
     ) -> Result<Option<Matrix4<f64>>> {
-        let mut transform = self.mapped_item_transform(item, source, decoder)?;
+        let mut transform = match facts {
+            Some(facts) => {
+                let target = self.mapping_target_transform(item, decoder)?;
+                Self::compose_mapped_transform(target, facts.origin(decoder)?)
+            }
+            None => self.mapped_item_transform(item, source, decoder)?,
+        };
         if let Some(transform) = &mut transform {
             self.scale_transform(transform);
         }

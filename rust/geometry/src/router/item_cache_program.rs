@@ -2,11 +2,12 @@
 //! Representation-item cache admission and publication, split around the
 //! selected item work that [`crate::program`] drives between them.
 use super::diagnostics::ItemFailures;
-use super::item_dedup_cache::{CachedItem, MappedKey};
+use super::item_dedup_cache::{CachedItem, ItemDedupCache, MappedKey};
 use super::transforms::instancing_enabled;
 use super::GeometryRouter;
 use crate::{Error, InstanceMeta, Mesh};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use crate::representation::source_facts::{SourceFacts, SourceFactsStore};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use std::sync::Arc;
 
 /// High tag bit distinguishing direct-solid rep_identity (a 128-bit local-mesh
@@ -151,17 +152,41 @@ impl GeometryRouter {
 
         if let (true, Some(cache)) = (mapped_leaf, &self.item_dedup_cache) {
             if let Some(key) = MappedKey::new(self, item, decoder, offset_meters) {
-                let hit = cache.mapped.get(&key);
-                if let Some((mesh, rep)) = hit {
-                    // A leaf that recorded a failure is never published here.
-                    let mesh = stamp_direct_instance((*mesh).clone(), rep);
-                    return Ok(CacheAdmission::Hit(mesh, None));
-                }
-                return Ok(CacheAdmission::Miss(CacheContext::Mapped { key, source: None }));
+                return Ok(mapped_leaf_hit(cache, &key)
+                    .unwrap_or(CacheAdmission::Miss(CacheContext::Mapped { key, source: None })));
             }
         }
 
         Ok(CacheAdmission::Miss(CacheContext::Uncached))
+    }
+
+    /// [`Self::admit_item_cache`] of a mapped leaf known by its id and type
+    /// alone (`source_facts::is_unread`): a hit there without reading it, or
+    /// `None` when the answer needs its record.
+    pub(crate) fn admit_unread_leaf(
+        &self,
+        item: &DecodedEntity,
+        decoder: &EntityDecoder,
+        offset_meters: (f64, f64, f64),
+    ) -> Option<CacheAdmission> {
+        self.check_item_dedup_coverage().ok()?;
+        let cache = self.item_dedup_cache.as_ref().filter(|_| !Self::has_structural_key(&item.ifc_type))?;
+        mapped_leaf_hit(cache, &MappedKey::new(self, item, decoder, offset_meters)?)
+    }
+
+    /// The records known of this model's shared sources, when `decoder` may use
+    /// them. A sparse source can still gain records, a lenient decoder reads
+    /// what a strict one refuses, and an accounted request pays for its own.
+    pub(crate) fn source_facts(&self, decoder: &EntityDecoder) -> Option<&Arc<SourceFactsStore>> {
+        self.item_dedup_cache
+            .as_ref()
+            .filter(|_| decoder.strict_reals() && !decoder.is_sparse() && !crate::resource::is_active())
+            .map(|cache| &cache.sources)
+    }
+
+    /// The known facts of the source `item` maps.
+    pub(crate) fn mapped_source_facts(&self, item: &DecodedEntity, decoder: &EntityDecoder) -> Option<Arc<SourceFacts>> {
+        self.source_facts(decoder)?.facts(item.get_ref(slot::IfcMappedItem::MAPPING_SOURCE.index())?)
     }
 
     /// Router-local content-hash dedup of a freshly meshed item: buildings with
@@ -281,6 +306,12 @@ pub(crate) fn direct_rep_identity(mesh: &Mesh) -> Option<u128> {
     } else {
         None
     }
+}
+
+fn mapped_leaf_hit(cache: &ItemDedupCache, key: &MappedKey) -> Option<CacheAdmission> {
+    let (mesh, rep) = cache.mapped.get(key)?;
+    // A leaf that recorded a failure is never published here.
+    Some(CacheAdmission::Hit(stamp_direct_instance((*mesh).clone(), rep), None))
 }
 
 /// Stamp a direct-solid item mesh with a KNOWN `rep_identity` (no re-hash) so

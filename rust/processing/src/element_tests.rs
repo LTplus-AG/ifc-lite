@@ -176,6 +176,26 @@ END-ISO-10303-21;
     assert_eq!(find_geometry_item_color(101, &styles, &mut decoder), None);
 }
 
+/// An unstyled face set is known by its keyword: its index lists are not read
+/// to find that nothing is inherited. A mapped item before it still is.
+#[test]
+fn an_unstyled_face_set_is_not_decoded_for_its_colour() {
+    const IFC: &str = "#100=IFCMAPPEDITEM(#101,$);#101=IFCREPRESENTATIONMAP($,#103);\
+        #103=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#110,#111,#112));\
+        #110=IFCTRIANGULATEDFACESET(#5,$,.T.,((1,2,3)),$);\
+        #111= ifcpolygonalfaceset (#5,.T.,(#6),$);#112=IFCBLOCK($,1.,1.,1.);";
+    let mut styles: FxHashMap<u32, GeometryStyleInfo> = FxHashMap::default();
+    let mut decoder = EntityDecoder::new(IFC);
+    assert_eq!(find_geometry_item_color(100, &styles, &mut decoder), None);
+    let read = |decoder: &EntityDecoder| [110, 111, 112].map(|id| decoder.get_cached(id).is_some());
+    assert_eq!(read(&decoder), [false, false, true]);
+    // Its own style still wins, and an item after the face sets is still found.
+    styles.insert(112, GeometryStyleInfo::from_color([0.1, 0.2, 0.9, 1.0]));
+    assert_eq!(find_geometry_item_color(100, &styles, &mut decoder), Some([0.1, 0.2, 0.9, 1.0]));
+    styles.insert(110, GeometryStyleInfo::from_color([0.9, 0.2, 0.1, 1.0]));
+    assert_eq!(find_geometry_item_color(100, &styles, &mut decoder), Some([0.9, 0.2, 0.1, 1.0]));
+}
+
 #[test]
 fn infer_opening_material_names_glass_vs_frame() {
     let glass =

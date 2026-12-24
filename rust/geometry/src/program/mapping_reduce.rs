@@ -256,7 +256,7 @@ impl MappingControl<'_> {
     /// the source and resolve its items.
     pub(super) fn enter_styled(&mut self, item_id: u32, value: Result<StyledSource>,
         router: &GeometryRouter) -> Event {
-        let StyledSource { source_id, representation, transform, solid_id } = match value {
+        let StyledSource { source_id, representation, transform, solid_id, facts } = match value {
             Ok(source) => source,
             Err(error) => return Event::Deliver { item_id, truncated: false, value: Err(error) },
         };
@@ -284,7 +284,7 @@ impl MappingControl<'_> {
         // resolve. Body-only, and once per source rather than per occurrence;
         // see `GeometryRouter::claim_unsupported_source`.
         let policy = router.claim_unsupported_source(source_id, &representation);
-        self.action = Action::StyledItems(Pending { item_id, source_id, representation, transform, policy, template });
+        self.action = Action::StyledItems(Pending { item_id, source_id, representation, transform, policy, template, facts });
         Event::Advance
     }
 

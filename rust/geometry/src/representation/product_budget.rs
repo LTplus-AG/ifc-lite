@@ -25,6 +25,7 @@ pub(crate) struct ProductItems {
     pub(crate) fallback: Option<Box<super::walk::ProductFallback>>,
     pub(crate) terminal: Option<Box<crate::resource::ProgramStop>>,
     owners: ProductOwners,
+    facts: Option<std::sync::Arc<super::source_facts::SourceFactsStore>>,
 }
 
 /// Executing controls retain only accepted roots and their source seal. Cold
@@ -166,9 +167,9 @@ fn admit(
             max_levels: allowance,
         },
     };
-    let mut plan = ProductItems::default();
+    let mut plan = ProductItems { facts: router.source_facts(decoder).cloned(), ..ProductItems::default() };
     // Deliberately no mesh/source cache and no SkipChildren: a hit pays the
-    // same logical cost as a miss. Weights are not cached across mutable source
+    // same logical cost as a miss, and so does a source whose records are known. Weights are not cached across mutable source
     // decoders. The walk admits lists BEFORE resolving/allocating their items.
     // Preserve the extractor's historical partial results on a later shape
     // error. Strict mesh consumers still propagate that error before meshing.
@@ -259,6 +260,10 @@ impl ProductItems {
 }
 
 impl WalkVisitor for ProductItems {
+    fn source_facts(&self) -> Option<&super::source_facts::SourceFactsStore> {
+        self.facts.as_deref()
+    }
+
     fn shape_rep(&mut self, rep: &DecodedEntity) -> Flow {
         if self.check() == Flow::Stop {
             return Flow::Stop;

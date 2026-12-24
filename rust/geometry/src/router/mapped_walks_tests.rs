@@ -524,11 +524,11 @@ fn mapped_source_eligibility_uses_the_authored_item_list_13373() {
     let mut decoder = EntityDecoder::new(&content);
     let router = shared_rtc_router();
     let item = decoder.decode_by_id(1005).unwrap();
-    let source = router.admit_styled_occurrence(&item, false, None, &mut decoder).unwrap();
+    let source = router.admit_styled_occurrence(&item, None, false, None, &mut decoder).unwrap();
     assert_eq!((source.source_id, source.representation.id), (1003, 1000));
-    assert_eq!(router.mapped_source_single_item(&source.representation, &mut decoder), Some(900));
+    assert_eq!(router.mapped_source_single_item(&source.representation, None, &mut decoder), Some(900));
     for id in [1010, 1011, 2] {
         let rep = decoder.decode_by_id(id).unwrap();
-        assert_eq!(router.mapped_source_single_item(&rep, &mut decoder), None, "#{id}");
+        assert_eq!(router.mapped_source_single_item(&rep, None, &mut decoder), None, "#{id}");
     }
 }

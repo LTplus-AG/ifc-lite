@@ -127,6 +127,11 @@ pub trait WalkVisitor {
     /// Implementors must report refusal or explicitly abstain; `Ok(())` does
     /// not certify that every item was visited.
     fn refused(&mut self, item: &DecodedEntity, why: WalkRefusal, ctx: &WalkCtx<'_>);
+    /// The model's known sources, for a visitor that ignores nested plain items.
+    #[doc(hidden)]
+    fn source_facts(&self) -> Option<&super::source_facts::SourceFactsStore> {
+        None
+    }
 }
 
 /// The walk: which representations ([`Select`]) and how mapped items nest.

@@ -39,6 +39,29 @@ impl GeometryRouter {
         self.item_dedup_key_in_frame(item, decoder, self.rtc_offset())
     }
 
+    /// Whether items of this type are looked up by their structural hash.
+    pub(super) fn has_structural_key(ty: &IfcType) -> bool {
+        // Keep the proven default types; mapped items have their own cache.
+        let base = matches!(
+            ty,
+            IfcType::IfcFacetedBrep
+                | IfcType::IfcBooleanResult
+                | IfcType::IfcBooleanClippingResult
+                | IfcType::IfcExtrudedAreaSolid
+        );
+        // Additive, flagged OFF by default: faceset / surface-model families. Their
+        // generic byte signature (`sig_walk_bytes`) is already complete; gated so a
+        // low-reuse model never pays the hash for no payback (the #1177 trap).
+        base || (Self::build_dedup_extra_enabled()
+            && matches!(
+                ty,
+                IfcType::IfcPolygonalFaceSet
+                    | IfcType::IfcTriangulatedFaceSet
+                    | IfcType::IfcShellBasedSurfaceModel
+                    | IfcType::IfcFaceBasedSurfaceModel
+            ))
+    }
+
     /// Cache key for an item: its structural hash combined with the router params
     /// that change the meshed output (tessellation quality / unit scale / RTC / frame and
     /// small-cut policy), or
@@ -55,26 +78,7 @@ impl GeometryRouter {
         rtc: (f64, f64, f64),
     ) -> Option<u128> {
         self.item_dedup_cache.as_ref()?;
-        // Keep the proven default types; mapped items have their own cache.
-        let base = matches!(
-            item.ifc_type,
-            IfcType::IfcFacetedBrep
-                | IfcType::IfcBooleanResult
-                | IfcType::IfcBooleanClippingResult
-                | IfcType::IfcExtrudedAreaSolid
-        );
-        // Additive, flagged OFF by default: faceset / surface-model families. Their
-        // generic byte signature (`sig_walk_bytes`) is already complete; gated so a
-        // low-reuse model never pays the hash for no payback (the #1177 trap).
-        let extra = Self::build_dedup_extra_enabled()
-            && matches!(
-                item.ifc_type,
-                IfcType::IfcPolygonalFaceSet
-                    | IfcType::IfcTriangulatedFaceSet
-                    | IfcType::IfcShellBasedSurfaceModel
-                    | IfcType::IfcFaceBasedSurfaceModel
-            );
-        if !(base || extra) {
+        if !Self::has_structural_key(&item.ifc_type) {
             return None;
         }
         // #7911: a surviving polygonal sibling now produces a nonempty partial

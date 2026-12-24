@@ -78,6 +78,27 @@ impl CacheControl {
         }
     }
 
+    /// Before the first step of a mapped `leaf` known by id and type alone: its
+    /// cached mesh, or `None` once its record is read for the ordinary steps.
+    pub(super) fn read_leaf(&self, leaf: &mut DecodedEntity, router: &GeometryRouter,
+        decoder: &mut EntityDecoder) -> Option<CacheReply> {
+        if !matches!(self.state, State::Begin) {
+            return None;
+        }
+        let hit = if self.share_leaf { router.admit_unread_leaf(leaf, decoder, self.offset) } else { None };
+        let failure = match hit {
+            Some(hit) => return Some(CacheReply::Begin(Ok(hit))),
+            None => match decoder.decode_by_id(leaf.id) {
+                Ok(read) => {
+                    *leaf = read;
+                    return None;
+                }
+                Err(error) => error,
+            },
+        };
+        Some(CacheReply::Begin(Err(failure.into())))
+    }
+
     pub(super) fn execute(&mut self, item: &DecodedEntity, router: &GeometryRouter,
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {

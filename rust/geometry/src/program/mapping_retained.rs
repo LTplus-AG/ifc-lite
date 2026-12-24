@@ -102,7 +102,7 @@ impl<'a> MappingControl<'a> {
             let items = validation::occurrence(item, decoder, budget, &state.selection)?;
             // Reuse source and transform admission, explicitly disabling the
             // exact instancing/cache paths. Validate every target even on hits.
-            let source = router.admit_styled_occurrence(item,
+            let source = router.admit_styled_occurrence(item, None,
                 state.styled && self.allow_instancing && self.levels.is_empty(), self.textures, decoder)?;
             if let Some(transform) = &source.transform {
                 super::super::retained::validate_affine(transform).map_err(|reason|

@@ -22,6 +22,7 @@ use super::inner::{ProgramError, ProgramStage};
 use super::inner_cache::{CacheControl, CacheReply};
 use super::item::{ItemControl, ItemStep};
 use crate::processors::texture::ResolvedTextureMap;
+use crate::representation::source_facts::is_unread;
 use crate::router::frame_parts::SourceParts;
 use crate::router::instancing::TemplateClaim;
 use crate::router::mapped_item::{MappedOccurrence, StyledSource};
@@ -116,6 +117,14 @@ impl Reached<'_> {
             Self::Nested(item) => item,
         }
     }
+
+    /// The item when only its id and type are at hand. A root is always read.
+    fn unread(&mut self) -> Option<&mut DecodedEntity> {
+        match self {
+            Self::Nested(item) if is_unread(item) => Some(item),
+            _ => None,
+        }
+    }
 }
 
 /// A styled source admitted and claimed, waiting for its items.
@@ -126,6 +135,7 @@ struct Pending {
     transform: Option<Matrix4<f64>>,
     policy: bool,
     template: Option<Template>,
+    facts: Option<Arc<crate::representation::source_facts::SourceFacts>>,
 }
 
 enum ChildControl {

@@ -15,6 +15,7 @@ use super::frame_parts::single_frame_source;
 use super::transforms::instancing_enabled;
 use crate::math::mat4;
 use crate::program::mapping_budget::{LogicalBudget, SourceResult};
+use crate::representation::source_facts::SourceFacts;
 use super::GeometryRouter;
 use crate::{Error, InstanceMeta, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
@@ -38,6 +39,8 @@ pub(crate) struct StyledSource {
     pub(crate) representation: DecodedEntity,
     pub(crate) transform: Option<Matrix4<f64>>,
     pub(crate) solid_id: Option<u32>,
+    /// The source's records, when an earlier occurrence left them.
+    pub(crate) facts: Option<Arc<SourceFacts>>,
 }
 
 impl GeometryRouter {
@@ -77,12 +80,17 @@ impl GeometryRouter {
         budget: &mut LogicalBudget,
         cached: bool,
     ) -> SourceResult<(u32, MappedOccurrence)> {
-        let source_entity = source::mapping_source(item, decoder)?;
+        // A member's own walk (`cached` false) reads the source itself.
+        let facts = if cached { self.mapped_source_facts(item, decoder) } else { None };
+        let source_entity = match &facts {
+            Some(facts) => facts.map.clone(),
+            None => source::mapping_source(item, decoder)?,
+        };
         let source_id = source_entity.id;
 
         // MappingTarget (attr 1) composed over the map's MappingOrigin (attr 0),
         // which applies innermost. #1985
-        let transform = self.scaled_mapped_item_transform(item, &source_entity, decoder)?;
+        let transform = self.scaled_mapped_item_transform(item, &source_entity, facts.as_deref(), decoder)?;
 
         // The model-wide shared cache (#1623) takes precedence over the
         // per-router RefCell fallback so a source shared across owning elements
@@ -108,7 +116,10 @@ impl GeometryRouter {
             return Ok((source_id, MappedOccurrence::Cached { mesh, transform }));
         }
 
-        let representation = source::mapped_representation(&source_entity, decoder)?;
+        let representation = match &facts {
+            Some(facts) => facts.representation.clone(),
+            None => source::mapped_representation(&source_entity, decoder)?,
+        };
         let items_attr = source::items(&representation)
             .ok_or_else(|| Error::geometry("Representation missing Items".to_string()))?;
         budget.materialize_items(representation.id, items_attr.as_list().unwrap_or(&[]))?;
@@ -120,38 +131,52 @@ impl GeometryRouter {
     /// representation and its transform, then (top level only, when
     /// `eligible`) its don't-bake eligibility. The items resolve later, after
     /// the source's drop-count claim, as the historical walk read them.
+    /// `facts` are those of the source `item` maps, when known.
     pub(crate) fn admit_styled_occurrence(
         &self,
         item: &DecodedEntity,
+        facts: Option<Arc<SourceFacts>>,
         eligible: bool,
         textures: Option<
             &rustc_hash::FxHashMap<u32, crate::processors::texture::ResolvedTextureMap>,
         >,
         decoder: &mut EntityDecoder,
     ) -> Result<StyledSource> {
-        let source = source::mapping_source(item, decoder)?;
-        let representation = source::mapped_representation(&source, decoder)?;
+        let (source, representation) = match &facts {
+            Some(facts) => (facts.map.clone(), facts.representation.clone()),
+            None => {
+                let source = source::mapping_source(item, decoder)?;
+                let representation = source::mapped_representation(&source, decoder)?;
+                (source, representation)
+            }
+        };
         // MappingTarget · MappingOrigin (#1985), scaled once for every use.
-        let transform = self.scaled_mapped_item_transform(item, &source, decoder)?;
+        let transform = self.scaled_mapped_item_transform(item, &source, facts.as_deref(), decoder)?;
         let solid_id = if eligible {
-            self.dont_bake_solid(source.id, &representation, textures, decoder)
+            self.dont_bake_solid(source.id, &representation, facts.as_deref(), textures, decoder)
         } else {
             None
         };
-        Ok(StyledSource { source_id: source.id, representation, transform, solid_id })
+        Ok(StyledSource { source_id: source.id, representation, transform, solid_id, facts })
     }
 
     /// A styled source's items. A representation without an Items attribute
-    /// walks nothing; one whose Items do not resolve is an error.
+    /// walks nothing; one whose Items do not resolve is an error. Known `facts`
+    /// save the reading, never the charge; their members can be unread
+    /// (`source_facts::is_unread`).
     pub(crate) fn styled_source_items(
         representation: &DecodedEntity,
+        facts: Option<&SourceFacts>,
         decoder: &mut EntityDecoder,
         budget: &mut LogicalBudget,
     ) -> SourceResult<Vec<DecodedEntity>> {
         match source::items(representation) {
             Some(items_attr) => {
                 budget.materialize_items(representation.id, items_attr.as_list().unwrap_or(&[]))?;
-                Ok(decoder.resolve_ref_list(items_attr)?)
+                match facts {
+                    Some(facts) => Ok(facts.items()),
+                    None => Ok(decoder.resolve_ref_list(items_attr)?),
+                }
             }
             None => Ok(Vec::new()),
         }

@@ -52,6 +52,9 @@ impl MappingControl<'_> {
                     .map(MappingValue::Child).map_err(Into::into);
             }
             Action::Child(item, ChildControl::Cache(control)) => {
+                if let Some(reply) = item.unread().and_then(|leaf| control.read_leaf(leaf, router, decoder)) {
+                    return Ok(MappingValue::CacheChild(reply));
+                }
                 return control
                     .execute(item.item(), router, decoder)
                     .map(MappingValue::CacheChild).map_err(Into::into);
@@ -64,11 +67,18 @@ impl MappingControl<'_> {
             Action::StyledItems(pending) => {
                 let item_id = pending.item_id;
                 let items = GeometryRouter::styled_source_items(
-                    &pending.representation, decoder, &mut budget,
+                    &pending.representation, pending.facts.as_deref(), decoder, &mut budget,
                 );
                 return Self::source_reply(items, item_id, budget, MappingValue::StyledItems);
             }
             Action::Texture(item) => {
+                if let Some(leaf) = item.unread() {
+                    match decoder.decode_by_id(leaf.id) {
+                        Ok(read) => *leaf = read,
+                        // The untextured path reads it again and reports it.
+                        Err(_) => return Ok(MappingValue::Textured(None)),
+                    }
+                }
                 let item = item.item();
                 let map = self
                     .textures
@@ -110,7 +120,8 @@ impl MappingControl<'_> {
                 // reads at most one member: Items usage is zero here, and the
                 // attempt above proved limit >= 1, so no second debit is needed.
                 let eligible = self.allow_instancing && self.levels.is_empty() && self.shares_sources();
-                let value = router.admit_styled_occurrence(item, eligible, self.textures, decoder);
+                let facts = if self.shares_sources() { router.mapped_source_facts(item, decoder) } else { None };
+                let value = router.admit_styled_occurrence(item, facts, eligible, self.textures, decoder);
                 MappingValue::StyledEntered {
                     budget,
                     item_id: item.id,

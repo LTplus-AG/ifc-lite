@@ -11,6 +11,7 @@
 use super::mapped_item::source;
 use super::GeometryRouter;
 use crate::math::mat4;
+use crate::representation::source_facts::SourceFacts;
 use crate::{InstanceMeta, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Matrix4;
@@ -32,12 +33,16 @@ impl GeometryRouter {
     pub(super) fn mapped_source_single_item(
         &self,
         mapped_repr: &DecodedEntity,
+        facts: Option<&SourceFacts>,
         decoder: &mut EntityDecoder,
     ) -> Option<u32> {
         let [only] = source::items(mapped_repr)?.as_list()? else {
             return None;
         };
-        let only = decoder.decode_by_id(only.as_entity_ref()?).ok()?;
+        let only = match facts.and_then(SourceFacts::only_item) {
+            Some(only) => only.clone(),
+            None => decoder.decode_by_id(only.as_entity_ref()?).ok()?,
+        };
         (only.ifc_type != IfcType::IfcMappedItem).then_some(only.id)
     }
 
@@ -50,6 +55,7 @@ impl GeometryRouter {
         &self,
         source_id: u32,
         mapped_repr: &DecodedEntity,
+        facts: Option<&SourceFacts>,
         textures: Option<&rustc_hash::FxHashMap<u32, crate::processors::texture::ResolvedTextureMap>>,
         decoder: &mut EntityDecoder,
     ) -> Option<u32> {
@@ -57,7 +63,7 @@ impl GeometryRouter {
             .and_then(|plan| plan.get(&source_id).copied())
             .filter(|&(count, _)| count >= 2)
             .and_then(|_| {
-                self.mapped_source_single_item(mapped_repr, decoder)
+                self.mapped_source_single_item(mapped_repr, facts, decoder)
                     // #858: a solid carrying an IfcIndexedColourMap materializes
                     // flat so emit_sub_meshes can split it per palette group; an
                     // instance placeholder resolves ONE colour.

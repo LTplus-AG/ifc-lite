@@ -23,6 +23,7 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-world-frame';
 import type { FederatedModel } from '@/store';
 import { resolveEntityRef, useViewerStore } from '@/store';
+import { assertDrawnModelsCurrent, drawnModels } from '@/lib/geometry-backing/drawn-models';
 import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
@@ -45,6 +46,24 @@ export interface RunIdsBcfExportParams {
   setBcfExportProgress: (progress: IDSExportProgress | null) => void;
   setBcfProject: (project: ReturnType<typeof createBCFFromIDSReport>) => void;
   setBcfPanelVisible: (visible: boolean) => void;
+}
+
+/** Throws from the first time a model of the report is found changed, also when it is back in place afterwards. */
+function reportedModelsWatch(report: ValidationReport): () => void {
+  const state = useViewerStore.getState();
+  const reported = new Set(report.specificationResults.flatMap((spec) => spec.entityResults.map((entity) => entity.modelId)));
+  // A report of a single model can name it "default".
+  const drawn = drawnModels(state, state.models.size === 1 ? state.models.keys() : reported);
+  let refusal: unknown;
+  return () => {
+    if (refusal) throw refusal;
+    try {
+      assertDrawnModelsCurrent(drawn, useViewerStore.getState());
+    } catch (error) {
+      refusal = error;
+      throw error;
+    }
+  };
 }
 
 /**
@@ -85,10 +104,14 @@ export async function runIdsBcfExport({
 
   // Phase 1: Collect entity bounds (needed for both camera and snapshots)
   let entityBounds: Map<string, EntityBoundsInput> | undefined;
+  // Every camera is built from these bounds, before the first picture. A model that moves while the pictures are
+  // taken would be shown where it was, so the export is refused, as a GLB or a view PDF is (#14845).
+  let assertInPlace: (() => void) | undefined;
 
   if (includeCamera || snapshots !== 'off') {
     setBcfExportProgress({ phase: 'building', current: 0, total: 1, message: 'Computing entity bounds...' });
 
+    assertInPlace = reportedModelsWatch(report);
     const scene = getGlobalRenderer()?.getScene();
     const storedBounds = createPlacedEntityBoundsLookup(null); // elements of a model reopened from its stored copy (#14770)
     entityBounds = collectIdsBcfEntityBounds(
@@ -147,7 +170,7 @@ export async function runIdsBcfExport({
   await completeIdsBcfViewpoints(
     bcfProject, report, entityBounds, getGlobalRenderer(), toViewerGlobalId,
     useViewerStore.getState().cameraCallbacks.resolveHighlightIds,
-    { includeCamera, snapshots }, setBcfExportProgress, signal,
+    { includeCamera, snapshots }, setBcfExportProgress, signal, assertInPlace,
   );
   // Entity bounds (and so the framing cameras) are in the render frame; BCF is world (#4806).
   projectViewpointsToWorld(bcfProject, bcfWorldOffset(models, legacyGeometryResult));

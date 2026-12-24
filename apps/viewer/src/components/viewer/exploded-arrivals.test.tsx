@@ -15,6 +15,9 @@ import { cleanup, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_WALL_B, parseFixtureModel } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { configureCrsLoaders } from '@ifc-lite/geo';
+import { restartCrsNetwork } from '@/lib/geo/crs-network';
+import { deferred } from '@/test/race.js';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
@@ -321,14 +324,21 @@ for (const [what, take] of Object.entries(PUT_BACK)) for (const from of ['stacke
   });
 }
 
-/** `EPSG:32632` and its neighbour: aligning one to the other waits for the projection. */
+/** `EPSG:32633`, and one whose definition is downloaded first: aligning one to the other waits for it. */
 const utm = (zone: 32 | 33) => spatialReferenceFromIfc({ lengthUnitScale: 1,
   mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: zone === 32 ? 500_000 : 300_000, northings: 5_000_000, orthogonalHeight: 0, scale: 1 },
-  projectedCRS: { id: 4, name: `EPSG:326${zone}`, verticalDatum: 'EPSG:5729', mapUnitScale: 1 } as ProjectedCRS });
+  projectedCRS: { id: 4, name: zone === 32 ? 'EPSG:987654' : 'EPSG:32633', verticalDatum: 'EPSG:5729', mapUnitScale: 1 } as ProjectedCRS });
 for (const cancelled of [false, true]) {
-  it(`an alignment that fails${cancelled ? ', after the storeys moved during a first one that was cancelled' : ''} leaves the model at its height`, async () => {
-    const h = await mount();
-    let realign: () => Promise<void> = async () => {};
+  it(`an alignment that fails${cancelled ? ', after the storeys moved during a first one that was cancelled' : ''} leaves the model at its height`, async (t) => {
+    const h = await mount(), download = deferred();
+    let asked = 0;
+    restartCrsNetwork();
+    const loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async () => {
+      asked += 1; await download.promise;
+      return '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
+    } });
+    t.after(() => configureCrsLoaders(loaders));
+    let realign: () => Promise<unknown> = async () => {};
     function Realign() { realign = useIfcFederation(async () => {}).realignFederation; return null; }
     render(<Realign />);
     // A point far outside the zone cannot be reprojected.
@@ -338,11 +348,13 @@ for (const cancelled of [false, true]) {
     if (!cancelled) await h.show('exploded');
     const first = realign();
     if (cancelled) {
-      // The first one has saved the models and is preparing the projection when the storeys move.
-      for (let i = 0; i < 50 && state().models.get('other')!.federationAlignmentStatus !== 'anchor'; i++) await Promise.resolve();
+      // The first one has copied the models and is preparing the projection when the storeys move.
+      for (let i = 0; i < 50 && asked === 0; i++) await settle();
+      assert.equal(asked, 1);
       assert.equal(state().models.get('m')!.federationAlignmentStatus, undefined, 'setup: still waiting');
       act(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
     }
+    download.resolve();
     await act(async () => { await Promise.all([first, ...(cancelled ? [realign()] : [])]); });
     await settle();
     assert.equal(state().models.get('m')!.federationAlignmentStatus, 'failed', 'setup');

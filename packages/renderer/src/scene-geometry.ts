@@ -23,6 +23,7 @@ export interface AabbPiece {
   origin?: [number, number, number];
   /** A compact piece (`MeshData.compact`): its box travels with its records. */
   compact?: CompactRef;
+  entityIds?: Uint32Array;
 }
 
 /**
@@ -50,10 +51,10 @@ export interface AabbPiece {
  * infinite coordinate would otherwise widen the entity's box to infinity and
  * hand that to the camera, raycaster and clash consumers alike.
  */
-export function worldAabbFromPieces(pieces: readonly AabbPiece[] | undefined): BoundingBox | null {
+export function worldAabbFromPieces(pieces: readonly AabbPiece[] | undefined, entityId?: number): BoundingBox | null {
   if (!pieces || pieces.length === 0) return null;
   const box = emptyBox();
-  foldPieces(pieces, box);
+  foldPieces(pieces, box, entityId);
   return boxOrNull(box);
 }
 
@@ -88,9 +89,10 @@ function boxOrNull(box: readonly number[]): BoundingBox | null {
   return { min: { x: box[0], y: box[1], z: box[2] }, max: { x: box[3], y: box[4], z: box[5] } };
 }
 
-function foldPieces(pieces: readonly AabbPiece[], box: number[]): void {
+function foldPieces(pieces: readonly AabbPiece[], box: number[], entityId?: number): void {
   for (const piece of pieces) {
-    if (piece.compact) {
+    const ids = entityId !== undefined && piece.entityIds?.length ? piece.entityIds : undefined;
+    if (piece.compact && !ids) {
       // A compact piece's box came with its records; reading `positions` would decode it.
       const b = compactBounds(piece.compact);
       if (!(b[0] <= b[3])) continue;
@@ -101,12 +103,10 @@ function foldPieces(pieces: readonly AabbPiece[], box: number[]): void {
       continue;
     }
     const positions = piece.positions;
-    // world = origin + position (per-element local frame); origin absent or
-    // [0,0,0] for legacy absolute meshes.
-    const ox = piece.origin ? piece.origin[0] : 0;
-    const oy = piece.origin ? piece.origin[1] : 0;
-    const oz = piece.origin ? piece.origin[2] : 0;
-    for (let i = 0; i + 2 < positions.length; i += 3) {
+    // world = origin + position (per-element local frame); origin absent for legacy absolute meshes.
+    const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
+    for (let i = 0, v = 0; i + 2 < positions.length; i += 3, v++) {
+      if (ids && ids[v] !== entityId) continue;
       const x = positions[i] + ox;
       const y = positions[i + 1] + oy;
       const z = positions[i + 2] + oz;
@@ -375,13 +375,25 @@ export function splitMeshDataForBufferLimit(meshDataArray: MeshData[], maxBuffer
   return chunks;
 }
 
-/** Never cache an empty sentinel: a later streaming fragment may add vertices. */
+/** Never cache an empty sentinel: a later streaming fragment may add vertices.
+ *  When `unfolded` names `id`, fold `pieces` into `cache.get(id)` once and clear it (#15027). */
 export function cachedWorldAabb(
-  id: number, pieces: readonly AabbPiece[] | undefined, cache: Map<number, BoundingBox>,
+  id: number, pieces: readonly AabbPiece[] | undefined, cache: Map<number, BoundingBox>, unfolded?: Set<number>,
 ): BoundingBox | null {
   const cached = cache.get(id);
-  if (cached) return cached;
-  const box = worldAabbFromPieces(pieces);
+  const needsFlat = unfolded !== undefined && unfolded.size > 0 && unfolded.has(id);
+  if (cached && !needsFlat) return cached;
+  const flat = worldAabbFromPieces(pieces, id);
+  if (needsFlat) unfolded.delete(id);
+  if (cached && flat) {
+    const merged: BoundingBox = {
+      min: { x: Math.min(cached.min.x, flat.min.x), y: Math.min(cached.min.y, flat.min.y), z: Math.min(cached.min.z, flat.min.z) },
+      max: { x: Math.max(cached.max.x, flat.max.x), y: Math.max(cached.max.y, flat.max.y), z: Math.max(cached.max.z, flat.max.z) },
+    };
+    cache.set(id, merged);
+    return merged;
+  }
+  const box = cached ?? flat;
   if (box) cache.set(id, box);
   return box;
 }

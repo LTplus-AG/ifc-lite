@@ -61,6 +61,14 @@ fn converting_an_ifc4x3_file_leaves_the_quantity_out_and_names_it_14882() {
     }
 }
 
+#[test]
+fn comments_before_the_name_value_set_and_element_do_not_hide_them_15053() {
+    let records = RECORDS.replace("NUMBER('", "NUMBER(/*n*/'").replace("0.5", "/*v*/0.5").replace("$,'Qto_", "$,/*s*/'Qto_").replace("IFCWALL('", "IFCWALL(/*g*/'");
+    let options = StepOptions { schema: Some("IFC4".into()), ..Default::default() };
+    let (text, _, warnings) = export_step_with_diagnostics(file("IFC4X3", &records).as_bytes(), &options).unwrap();
+    check(&text, &warnings, "IFC4");
+}
+
 fn number_log() -> MutationLog {
     serde_json::from_str(r#"{"mutations":[{"id":"m1","type":"CREATE_QUANTITY","timestamp":0,"modelId":"m","entityId":8,"psetName":"Qto_New","propName":"Ratio","newValue":0.5,"quantityType":6}]}"#).unwrap()
 }

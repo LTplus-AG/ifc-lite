@@ -11,5 +11,10 @@ import { realignPointCloudsToAnchor } from './pointCloudAlignmentRealign.js';
 /** Keep independent scan renderer assets on the current federation anchor. */
 export function realignFederatedPointClouds(anchor: ModelSpatialPlacement | null): void {
   realignPointCloudsToAnchor(getGlobalRenderer(), anchor);
+  publishPointCloudAlignment();
+}
+
+/** Tell the panels whether a scan is aligned now. */
+export function publishPointCloudAlignment(): void {
   useViewerStore.getState().setPointCloudAlignmentAvailable(hasRegisteredPointCloudAlignment());
 }

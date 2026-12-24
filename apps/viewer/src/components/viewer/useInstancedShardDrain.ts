@@ -24,9 +24,11 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
-import { noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
+import { collectInstanceLifts, noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
+import { drawInstancesAligned } from '@/lib/geo/instance-alignment';
+import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { tellPartMissing } from './tell-part-missing.js';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -83,6 +85,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
     // `gpuRecoveryEpoch`, which re-subscribes and drains again.
     if (!renderer || !device) return;
     const scene = renderer.getScene();
+    const drained = new Set<string>();
     try {
       drainInstancedShards((shards, settle) => {
         const trace = activeLoadTrace(); // #6979: shards only arrive while a load streams
@@ -121,9 +124,12 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           let outcome: 'uploaded' | 'dropped' = 'dropped';
           try {
             applyFederationOffsetToShard(shard, idOffset);
-            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map());
+            // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
+            const frame = liveModels.get(modelId)?.instanceAlignment?.frame ?? null;
+            drawInstancesAligned(scene, () => scene, modelIndex, liveModels.get(modelId));
+            const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map(), frame);
             trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
-            noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
+            noteInstancesLifted(modelId, collectInstanceLifts(shard, p.currentLevelY, frame));
             uploaded++;
             outcome = 'uploaded';
           } catch (err) {
@@ -133,6 +139,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
+        for (const { modelId } of shards) drained.add(modelId);
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
         for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);
@@ -151,6 +158,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         }
         renderer.requestRender();
       });
+      // Only now is a shard that still waits back in the queue, where this looks for it.
+      for (const modelId of drained) remeshOversizedInstances(modelId);
       failures = 0;
     } catch (err) {
       // The queue restored every shard the drain had not settled. Retry a few

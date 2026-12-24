@@ -168,3 +168,41 @@ fn openings_the_wall_already_has_leave_it_unchanged() {
     assert!(strict_closed_mesh(&more));
     assert!((volume(&more) - (volume(&wall) - 0.1)).abs() < 1.0e-6);
 }
+
+/// What is left of the wall inside an opening is material, however thin: a skin
+/// across the window or along its side. Such an opening is not empty, and the
+/// wall is cut or left to the later stages, never returned as it came.
+#[test]
+fn a_skin_inside_an_opening_is_not_empty() {
+    if !prism_cut::enabled() {
+        return;
+    }
+    let router = GeometryRouter::new();
+    let window = Turned { centre: [2.5, 0.1, 1.5], half: [0.5, 0.1, 0.5], degrees: 0.0 }.cutter();
+    let empty = |host: &Mesh| face_cut::run::all_empty(host, std::iter::once(&window));
+    let holed = router.try_face_cut(&block(WALL), &context(vec![window.clone()])).expect("taken");
+    assert!(empty(&holed));
+    for thick in [2.0e-3, 1.0e-4, 1.0e-5, 2.0e-6] {
+        for skin in [[[2.0, 0.1, 1.0], [3.0, 0.1 + thick, 2.0]], [[2.0, 0.0, 1.0], [2.0 + thick, 0.2, 2.0]]] {
+            let mut host = holed.clone();
+            host.merge(&block(skin));
+            assert!(!empty(&host), "{thick} m of wall in the window");
+            if let Some(cut) = router.try_face_cut(&host, &context(vec![window.clone()])) {
+                let left = volume(&cut) - volume(&holed);
+                assert!(left.abs() < 0.1 * (volume(&host) - volume(&holed)), "{left} m³ of {thick} m left");
+            }
+        }
+    }
+}
+
+/// An opening that ends exactly on the wall's bottom, across its whole depth,
+/// has nothing to take out: its outline alone must not count as a change.
+#[test]
+fn an_opening_that_ends_on_the_walls_bottom_leaves_it_unchanged() {
+    if !prism_cut::enabled() {
+        return;
+    }
+    let below = CutterKind::Rectangular(Point3::new(1.0, -0.1, -1.0), Point3::new(2.0, 0.3, 0.0), Some(Vector3::y()));
+    let out = GeometryRouter::new().try_face_cut(&block(WALL), &context(vec![below])).expect("taken");
+    assert_eq!((out.positions, out.indices), (block(WALL).positions, block(WALL).indices));
+}

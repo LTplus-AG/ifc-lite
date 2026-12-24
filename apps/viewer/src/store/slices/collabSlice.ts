@@ -26,6 +26,7 @@ import {
   roomStoreFor,
 } from '@/lib/collab/room-model-target';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
+import { noteRoomShapesChanged } from '@/lib/collab/room-model-apply';
 import {
   beginCollabAttempt,
   liveCollabAttempt,
@@ -97,10 +98,12 @@ function reconcilePlacementMesh(
 
   const target = rt.rendererDeltaForPlacement(baseline, placement);
   const applied = placementAppliedLoc.get(globalId) ?? [0, 0, 0];
+  let moved = false;
   const inc: [number, number, number] = [target[0] - applied[0], target[1] - applied[1], target[2] - applied[2]];
   if (Math.abs(inc[0]) >= rt.PLACEMENT_EPS || Math.abs(inc[1]) >= rt.PLACEMENT_EPS || Math.abs(inc[2]) >= rt.PLACEMENT_EPS) {
     get().setPendingMeshTranslations(new Map([[globalId, inc]]));
     placementAppliedLoc.set(globalId, target);
+    moved = true;
   }
 
   const targetYaw = rt.yawOf(placement) - rt.yawOf(baseline);
@@ -112,8 +115,10 @@ function reconcilePlacementMesh(
     if (c) {
       get().setPendingMeshRotations(new Map([[globalId, { angle: incYaw, pivot: [c.x, c.y, c.z] as [number, number, number] }]]));
       placementAppliedYaw.set(globalId, targetYaw);
+      moved = true;
     }
   }
+  if (moved) noteRoomShapesChanged(get(), modelId);
 }
 
 export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> = (set, get, api) => ({

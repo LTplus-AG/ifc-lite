@@ -3,15 +3,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useRef } from 'react';
-import { useViewerStore, type ViewerState } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
-import { restorePlacements, type ModelPlacement } from '@/lib/model-placement/state';
+import { pivotFrameOffset, pivotFrom } from '@/lib/model-placement/manifest';
+import { restorePlacements, samePlacement, type ModelPlacement, type PlacementState } from '@/lib/model-placement/state';
+import { equalTranslation } from '@/lib/model-placement/translation';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
 import { isZeroRotation } from '@/lib/model-placement/rotation';
 import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { StoredModelChangeRefused, withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
 import type { IfcDataStore } from '@ifc-lite/parser';
+
+const withoutPlacements = (state: PlacementState, ids: ReadonlySet<string>): PlacementState =>
+  ({ ...state, placements: new Map([...state.placements].filter(([id]) => !ids.has(id))) });
+
+/** Whether `now` is `then` with the pivot expressed in a workspace frame that moved, which no command does (`rebasePlacementPivots`). */
+function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: PlacementState, previous: PlacementState): boolean {
+  return equalTranslation(then.translation, now.translation) && then.rotation.angle === now.rotation.angle &&
+    then.locked === now.locked && state.undo.length === previous.undo.length && state.undo.at(-1)?.id === previous.undo.at(-1)?.id;
+}
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
@@ -22,6 +33,9 @@ export function useModelPlacementPersistence(): void {
   // Reopened models whose saved heading waits for their shapes, or was refused: not asked for again (#14787). What is
   // saved for them stays saved meanwhile, whatever place they stand in. While one waits, only `turnReopened` restores it.
   const unapplied = useRef(new Map<string, { store: IfcDataStore; waiting: boolean }>());
+  // Models that have another place saved for the frame the workspace has just changed to, and none from the user: the
+  // restore below puts them there. Until then what is saved for them must not be replaced by where they stand (#14787).
+  const savedElsewhere = useRef<ReadonlySet<string>>(new Set());
   const knownIdentities = useRef(new Map<string, string | undefined>());
   // The frame identity the last save/restore ran under. Compared against a
   // fresh `placementFrameKey(state)`, NOT against `placementFrameKey(previous)`:
@@ -29,7 +43,21 @@ export function useModelPlacementPersistence(): void {
   // `geometryResult.coordinateInfo` in place, so the previous store snapshot
   // already reads the NEW key and the two would never differ.
   const lastFrameKey = useRef<string | null>(null);
-  const save = (state: ViewerState) => saveWorkspacePlacements(localStorage, state, new Set(unapplied.current.keys()));
+  const byUser = (state: ViewerState, id: string) => {
+    const placement = state.modelPlacement.placements.get(id);
+    return placement !== undefined && automatic.current.get(id) !== placement;
+  };
+  const save = (state: ViewerState) => saveWorkspacePlacements(localStorage, state,
+    new Set([...unapplied.current.keys(), ...[...savedElsewhere.current].filter((id) => !byUser(state, id))]));
+  /** The models whose saved place is not where they stand, unless the user put them there. */
+  const findSavedElsewhere = (state: ViewerState): ReadonlySet<string> => {
+    const { placements } = state.modelPlacement;
+    const restoredOnly = new Set([...placements.keys()].filter((id) => !byUser(state, id)));
+    try {
+      const saved = restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: withoutPlacements(state.modelPlacement, restoredOnly) });
+      return new Set([...saved].filter(([id, place]) => { const now = placements.get(id); return !now || !samePlacement(now, place); }).map(([id]) => id));
+    } catch { return new Set(); } // swallow-ok: nothing to keep in an unreadable record, and saving replaces it with a warning
+  };
   /** Once a saved place was refused, a new one the user gives the model replaces it for good. Say so, and let it be saved. */
   const giveWayToUser = (state: ViewerState) => {
     for (const [id, { waiting }] of unapplied.current) {
@@ -41,8 +69,11 @@ export function useModelPlacementPersistence(): void {
   /**
    * Put a reopened model in its saved place once its shapes are in memory, read afresh: the workspace may have changed.
    * A move the user applied meanwhile is added to it. A heading cannot come in between: it waits for the same shapes.
+   * If the workspace frame has changed and nothing is saved for the new one, `asked` is carried over, as it would have
+   * been had it been restored at once, with its pivot on the same point of the model.
    */
-  const turnReopened = (id: string, name: string) => {
+  const turnReopened = (id: string, { name, geometryResult }: FederatedModel, asked: ModelPlacement) => {
+    const askedIn = lastFrameKey.current, pivotOffset = pivotFrameOffset({ geometryResult });
     const savedNow = (state: ViewerState, pivots?: Map<string, LoadingPivot>) => {
       const others = new Map([...state.modelPlacement.placements].filter(([other]) => other !== id));
       return restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: { ...state.modelPlacement, placements: others } }, pivots).get(id);
@@ -54,7 +85,10 @@ export function useModelPlacementPersistence(): void {
     };
     const restore = () => {
       const state = useViewerStore.getState(), moved = state.modelPlacement.placements.has(id);
-      const placement = savedNow(state, loading.current);
+      const saved = savedNow(state, loading.current), model = state.models.get(id);
+      const carried = !saved && placementFrameKey(state) !== askedIn && [...state.models.values()].filter((one) => one.sourceContentHash === model?.sourceContentHash).length === 1;
+      const placement = carried ? { translation: asked.translation, locked: asked.locked,
+        rotation: { angle: asked.rotation.angle, pivot: pivotFrom({ rotation: asked.rotation, pivotOffset }, model) } } : saved;
       unapplied.current.delete(id);
       if (!placement) { if (moved) save(state); return; }
       if (!moved) automatic.current.set(id, placement);
@@ -65,7 +99,7 @@ export function useModelPlacementPersistence(): void {
         useViewerStore.setState({ modelPlacement, ...(moveEnded ? { repositionOpen: false } : {}) });
         if (moveEnded) toast.info(translate('modelLoad.savedPositionEndedMove', { model: name }));
       } finally { restoring.current = false; }
-      if (moved) save(useViewerStore.getState());
+      if (moved || carried) save(useViewerStore.getState());
     };
     void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: restore })).catch((error: unknown) => {
       if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
@@ -79,10 +113,13 @@ export function useModelPlacementPersistence(): void {
   };
   const models = useViewerStore((state) => state.models);
   const anchor = useViewerStore((state) => state.anchorModelIdOverride);
+  const realigned = useViewerStore((state) => state.modelPlacement.realignedFrameKey);
   useEffect(() => {
     try {
       const state = useViewerStore.getState();
-      lastFrameKey.current = placementFrameKey(state);
+      const frame = placementFrameKey(state);
+      if (lastFrameKey.current !== null && frame !== lastFrameKey.current) savedElsewhere.current = findSavedElsewhere(state);
+      lastFrameKey.current = frame;
       const identityCompleted = [...state.models].some(([id, model]) => model.sourceContentHash &&
         knownIdentities.current.get(id) !== model.sourceContentHash && state.modelPlacement.placements.has(id));
       knownIdentities.current = new Map([...state.models].map(([id, model]) => [id, model.sourceContentHash]));
@@ -96,7 +133,11 @@ export function useModelPlacementPersistence(): void {
         if (state.modelPlacement.placements.get(id) !== placement || !fingerprint) automatic.current.delete(id);
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
-      const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
+      // In another frame a place that was only restored gives way to the one saved for that frame, as if opened there.
+      for (const id of savedElsewhere.current) if (automatic.current.delete(id)) { revoked.add(id); loading.current.delete(id); }
+      const cleared = withoutPlacements(state.modelPlacement, revoked);
+      const restored = restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: cleared }, loading.current);
+      savedElsewhere.current = new Set();
       for (const [id, { store }] of unapplied.current) if (state.models.get(id)?.ifcDataStore !== store) unapplied.current.delete(id);
       for (const [id, placement] of [...restored]) {
         const model = state.models.get(id), entry = unapplied.current.get(id);
@@ -107,15 +148,13 @@ export function useModelPlacementPersistence(): void {
         restored.delete(id);
         if (entry || !model?.ifcDataStore) continue;
         unapplied.current.set(id, { store: model.ifcDataStore, waiting: true });
-        turnReopened(id, model.name);
+        turnReopened(id, model, placement);
       }
       if (restored.size === 0 && revoked.size === 0) {
         if (identityCompleted) save(state);
         return;
       }
-      const next = restorePlacements(state.modelPlacement, restored);
-      const placements = new Map(next.placements);
-      for (const id of revoked) placements.delete(id);
+      const next = restorePlacements(cleared, restored);
       for (const [id, placement] of restored) automatic.current.set(id, placement);
       const preview = state.modelPlacement.preview;
       // Nor may a move that was begun before the record was found replace a heading that cannot be changed yet.
@@ -127,14 +166,14 @@ export function useModelPlacementPersistence(): void {
         // recomputed fresh from live `state.models` on every
         // `placementFrameKey` read (`persistence.ts`), never cached here.
         useViewerStore.setState({ modelPlacement: { ...next,
-          placements, preview: cancelPreview ? null : next.preview }, ...(cancelPreview ? { repositionOpen: false } : {}) });
+          preview: cancelPreview ? null : next.preview }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
       if (identityCompleted) save(useViewerStore.getState());
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
     }
-  }, [models, anchor]);
+  }, [models, anchor, realigned]);
 
   /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
   const follow = useCallback((ended?: string): boolean => {
@@ -161,7 +200,10 @@ export function useModelPlacementPersistence(): void {
       const readElsewhere = loading.current.size > 0 && changed.models !== previous.models && follow();
       const state = useViewerStore.getState();
       for (const [id, placement] of automatic.current) {
-        if (state.modelPlacement.placements.get(id) !== placement) automatic.current.delete(id);
+        const now = state.modelPlacement.placements.get(id);
+        if (now === placement) continue;
+        if (now && onlyRebased(placement, now, state.modelPlacement, previous.modelPlacement)) automatic.current.set(id, now);
+        else automatic.current.delete(id);
       }
       if (!state.models.size) return;
       // A convergence that re-anchors the frame (`rebasePlacementFrame` then
@@ -173,6 +215,7 @@ export function useModelPlacementPersistence(): void {
       const frame = placementFrameKey(state);
       const frameChanged = frame !== lastFrameKey.current;
       lastFrameKey.current = frame;
+      if (frameChanged) savedElsewhere.current = findSavedElsewhere(state);
       if (!readElsewhere && (frameChanged
         ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
         : state.models !== previous.models ||

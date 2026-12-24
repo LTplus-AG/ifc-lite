@@ -135,6 +135,8 @@ export interface FederatedModel extends ModelLoadReportFields {
   sourceSchema?: LandXmlSchema;
   /** Pre-tessellated geometry (with globalIds, not original expressIds) */
   geometryResult: GeometryResult | null;
+  /** Raised when a shared room replaces this model's shapes or moves one of them: points picked on them no longer count (#14787). */
+  roomShapesRevision?: number;
   /** Format-neutral declared source frame for non-IFC geometry (LandXML/scans). */
   spatialReference?: ModelSpatialReference;
   /**

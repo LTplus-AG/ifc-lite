@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act } from 'react';
 import { getToasts } from '@/components/ui/toast-store';
+import { applyRoomModelData, noteRoomShapesChanged } from '@/lib/collab/room-model-apply';
 import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
@@ -150,7 +151,7 @@ it('#14787 an align whose reference model was replaced under its id is refused, 
     act(() => {
       const other = modelNamed('other');
       if (how === 'reopened') { state().removeModel('other'); state().addModel(other); } // the same file and the same time
-      else state().upsertModel({ ...other, sourceFile: new File(['anew'], 'other.ifc') });
+      else state().upsertModel({ ...other, ifcDataStore: fixtureModel('other').ifcDataStore, sourceFile: new File(['anew'], 'other.ifc') });
     });
     if (!applied) act(() => align?.apply());
     read.release();
@@ -186,6 +187,35 @@ it('#14787 points picked on a server model stay when its properties arrive or ar
 
   act(() => align?.start());
   pickAll();
-  act(() => state().addModel({ ...modelNamed('other'), processedModel: { ...processedModel, sha256: 'b'.repeat(64) } }));
+  act(() => state().addModel({ ...modelNamed('other'), ifcDataStore: fixtureModel('other').ifcDataStore, processedModel: { ...processedModel, sha256: 'b'.repeat(64) } }));
   assert.deepEqual([align?.cleared, align?.step], [true, 'a'], 'another result under the same id');
+});
+
+it('#14787 points picked on a room model stay when a peer changes properties, and count no longer when its shapes change', async () => {
+  for (const change of ['properties', 'shapes'] as const) {
+    cleanup();
+    errors = [];
+    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+    if (state().models.has('other')) state().removeModel('other');
+    await reopen();
+    turnInstancedShapes();
+    state().addModel({ ...fixtureModel('other'), idOffset: 100 });
+    render(<Align reference="other" />);
+    act(() => align?.start());
+    pickAll();
+    const read = holdReads(MODEL);
+    act(() => align?.apply());
+    act(() => {
+      applyRoomModelData(state(), 'other', { ifcDataStore: fixtureModel('other').ifcDataStore ?? undefined });
+      if (change === 'shapes') noteRoomShapesChanged(state(), 'other');
+    });
+    read.release();
+    await settle();
+    const turned = Math.abs(placementFor(state().modelPlacement, MODEL).rotation.angle - Math.PI / 2) < 1e-9;
+    assert.equal(turned, change === 'properties');
+    if (change === 'shapes') {
+      assert.deepEqual([align?.active, align?.cleared, align?.step], [true, true, 'a']);
+      assert.match(errors.at(-1) ?? '', /position of the models changed/);
+    }
+  }
 });

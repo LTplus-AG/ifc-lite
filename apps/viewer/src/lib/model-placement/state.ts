@@ -184,7 +184,7 @@ export function restorePlacements(state: PlacementState, restored: ReadonlyMap<s
     const saved = restored.get(id);
     if (!saved || now.rotation.angle !== 0) return now; // a heading set by the user is the wanted one
     if (!now.locked && equalTranslation(now.translation, ZERO_TRANSLATION)) return saved;
-    return { translation: addTranslation(saved.translation, now.translation), rotation: saved.rotation, locked: saved.locked || now.locked };
+    return { ...saved, translation: addTranslation(saved.translation, now.translation), locked: saved.locked || now.locked };
   };
   const placements = new Map(state.placements);
   for (const id of restored.keys()) placements.set(id, added(id, placementFor(state, id)));

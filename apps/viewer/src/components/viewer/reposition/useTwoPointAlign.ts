@@ -18,7 +18,7 @@ import type { PlacementAnchor } from '@/lib/model-placement/state';
 import { ALIGN_REFUSAL_KEYS, nextAlignStep, recordAlignPick, roleForAlignStep, solveAlignPoints,
   type AlignPoints, type AlignStep } from '@/lib/model-placement/two-point-align-session';
 import type { TwoPointAlignResult } from '@/lib/model-placement/two-point-align';
-import { sameOpening } from '@/lib/same-opening';
+import { sameShapes } from '@/lib/same-opening';
 import type { PickRole } from './useRepositionPicking';
 import { StoredModelChangeRefused } from '@/lib/geometry-backing/stored-model-residency';
 import { whenPlacementCommitted } from './placement-commit';
@@ -80,7 +80,7 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   }, []);
   const modelsReplaced = useCallback(() => {
     const { models } = useViewerStore.getState();
-    return [...pickedOnRef.current].some(([id, then]) => !sameOpening(then, models.get(id)));
+    return [...pickedOnRef.current].some(([id, then]) => !sameShapes(then, models.get(id)));
   }, []);
   const exit = useCallback(() => {
     activeRef.current = false;
@@ -142,7 +142,8 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
 
   // A placement change after a pick (gizmo drag, nudge, undo) moves the models
   // the points were read off, so they no longer describe the scene: start over.
-  // The same when one of those models is closed or opened again: an apply that still waits is refused.
+  // The same when one of those models is closed or opened again, or a shared room changed its shapes: an apply that
+  // still waits is refused.
   useEffect(() => useViewerStore.subscribe((state, previous) => {
     if (!activeRef.current) return;
     const { revision } = state.modelPlacement;

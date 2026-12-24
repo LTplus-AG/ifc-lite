@@ -6,7 +6,7 @@ import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
 import { OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
-import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
+import { SHORT_LIMIT_MS, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
@@ -76,6 +76,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private watch?: ReturnType<typeof setInterval>;
   private silentMs = 0;
   private limitMs = STEP_LIMIT_MS;
+  /** The worker has said something. Until then its script may never have started. */
+  private started = false;
   /** The part of the silence in which the page was awake and visible, counted up to `countedAt`. */
   private awakeMs = 0;
   private countedAt = 0;
@@ -99,6 +101,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
 
   private listen(worker: StorageWorker): void {
     worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number; hit?: boolean }>) => {
+      this.started = true;
       this.heard(data.alive);
       const { id, ok, error, name, ...payload } = data;
       const request = this.pending.get(id);
@@ -128,7 +131,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
-  private heard(limitMs = STEP_LIMIT_MS): void {
+  private heard(limitMs = this.started ? STEP_LIMIT_MS : SHORT_LIMIT_MS): void {
     this.count();
     this.silentMs = this.awakeMs = 0;
     this.limitMs = limitMs;

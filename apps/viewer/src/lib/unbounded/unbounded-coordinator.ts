@@ -7,7 +7,7 @@ import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { checkStorageAndMakeRoom } from './opfs-admission.js';
-import { requestPersistentStorage } from './opfs-quota-guard.js';
+import { requestPersistentStorage, storageWorkerRefusal } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -99,7 +99,7 @@ export class UnboundedSessionCoordinator {
       opfs = this.opfs = new OpfsStorageClient(signal);
     } catch (error) {
       this.dispose();
-      throw new UnboundedPreAdmissionError(error instanceof Error ? error.message : String(error));
+      throw new UnboundedPreAdmissionError('The storage worker could not be created', storageWorkerRefusal(file.size, error));
     }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {

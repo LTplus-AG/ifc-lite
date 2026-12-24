@@ -20,6 +20,7 @@ import {
   serializeTilesMeta,
 } from './tile-codec.js';
 import {
+  browserStorageProbeEnv,
   checkUnboundedStorageSupport,
   requestPersistentStorage,
   estimateRequiredOpfsBytes,
@@ -531,6 +532,24 @@ describe('unbounded external storage primitives', () => {
     });
     assert.equal(ok.supported, true);
     assert.equal(ok.availableBytes, 39 * GiB);
+  });
+
+  it('gives the browser 30 seconds to say how much room there is (#14797)', async (t) => {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => new Promise(() => {}) } });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let result: Awaited<ReturnType<typeof checkUnboundedStorageSupport>> | undefined;
+      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).then(answer => { result = answer; });
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(result, undefined);
+      t.mock.timers.tick(1);
+      await check;
+      assert.deepEqual([result?.supported, result?.reason], [false, 'quota-unavailable']);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+    }
   });
 
   it('unbounded-spatial-tree builds, roundtrips, and exposes a lightweight SpatialHierarchy facade', () => {

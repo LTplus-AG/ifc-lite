@@ -8,6 +8,7 @@
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
+import { shortWrite } from './opfs-storage-error.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
@@ -128,9 +129,7 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
   h.truncate(0);
   if (data.byteLength > 0) {
     const written = h.write(data, { at: 0 });
-    if (written !== data.byteLength) {
-      throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
-    }
+    if (written !== data.byteLength) throw shortWrite(`OPFS short write for ${name}`, written, data.byteLength);
   }
   h.flush();
 }
@@ -142,8 +141,8 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
 export type SignOfLife = (limitMs?: number) => void;
 /** Silence does not tell a slow step from one that never ends, so this is more than any step takes on a slow disk. */
 export const STEP_LIMIT_MS = 600_000;
-/** For closing a file, which writes nothing, and for the first test of the storage, which can be repeated. */
-const SHORT_LIMIT_MS = 30_000;
+/** For closing a file, which writes nothing, and until the first test of the storage is over, which can be repeated. */
+export const SHORT_LIMIT_MS = 30_000;
 
 /** `h`, with a sign of life at each step. */
 export function reportSteps(h: SyncAccessHandleLike, alive: SignOfLife): SyncAccessHandleLike {
@@ -204,6 +203,18 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
       }
     },
   };
+}
+
+const PROBE_FILE = /^_ifc_lite_sync_probe\..+\.tmp$/;
+const DAY_MS = 86_400_000;
+
+/** Remove test files that a closed tab or a stopped worker left behind. One of today can belong to a test in another tab. */
+async function removeOldProbeFiles(root: FileSystemDirectoryHandle): Promise<void> {
+  for await (const [name, entry] of root.entries()) {
+    if (entry.kind !== 'file' || !PROBE_FILE.test(name)) continue;
+    const { lastModified } = await (entry as FileSystemFileHandle).getFile();
+    if (Date.now() - lastModified > DAY_MS) await root.removeEntry(name);
+  }
 }
 
 export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: StorageEnv = navigator): OpfsStorageHost {
@@ -268,6 +279,8 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
         step();
         await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
         alive();
+        // Nothing waits for this: a load must not fail or stop over old files.
+        if (root) void removeOldProbeFiles(root).catch(error => console.debug('[opfs-storage] old test files stay:', error));
       }
     },
     async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {

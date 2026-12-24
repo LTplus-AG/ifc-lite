@@ -15,14 +15,18 @@
 
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { NewEntity } from './types.js';
-import { allSchemaAttributeNames } from './schema-attribute-names.js';
+import { allSchemaAttributeNames, schemaAttributeNames, type ModelSchema } from './schema-attribute-names.js';
 
 /**
- * Attribute names of a class in declaration order. Newest schema first: a
- * class the IFC4X3 table carries is laid out as IFC4X3 declares it; older
- * schemas only fill classes it dropped.
+ * Attribute names of a class in declaration order. Uses the model's declared
+ * schema when provided and it defines the class, falling back to the newest
+ * bundled schema that declares the class (#14984).
  */
-function attributeNames(type: string): readonly string[] {
+function attributeNames(type: string, schema?: ModelSchema): readonly string[] {
+  if (schema) {
+    const own = schemaAttributeNames(schema, type);
+    if (own) return own;
+  }
   return allSchemaAttributeNames(type)[0] ?? [];
 }
 
@@ -35,11 +39,12 @@ export function createdEntityStringAttribute(
   view: MutablePropertyView,
   entity: NewEntity,
   name: string,
+  schema?: ModelSchema,
 ): string {
   for (const edit of view.getAttributeMutationsForEntity(entity.expressId)) {
     if (edit.name === name) return edit.value;
   }
-  const index = attributeNames(entity.type).indexOf(name);
+  const index = attributeNames(entity.type, schema).indexOf(name);
   if (index < 0) return '';
   const raw = entity.attributes[index];
   if (typeof raw === 'string') return raw;

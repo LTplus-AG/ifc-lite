@@ -20,6 +20,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { iterateEffectiveEntityIds } from './effective-entity-enumeration.js';
 import { createdEntityStringAttribute } from './created-entity-attributes.js';
+import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 
@@ -149,7 +150,8 @@ function buildSimpleIndex(
   entities: EntityTable,
   mutationView: MutablePropertyView,
   strings: StringLookup,
-  strategy: Extract<MatchStrategy, { type: 'globalId' | 'expressId' | 'name' | 'tag' }>
+  strategy: Extract<MatchStrategy, { type: 'globalId' | 'expressId' | 'name' | 'tag' }>,
+  schemaVersion?: ModelSchema,
 ): Map<string, number[]> {
   const index = new Map<string, number[]>();
   const { ids, rowOf } = effectiveCandidates(entities, mutationView);
@@ -162,7 +164,7 @@ function buildSimpleIndex(
     switch (strategy.type) {
       case 'globalId':
         key = created
-          ? createdEntityStringAttribute(mutationView, created, 'GlobalId')
+          ? createdEntityStringAttribute(mutationView, created, 'GlobalId', schemaVersion)
           : strings?.get(entities.globalId[row!]) || '';
         break;
       case 'expressId':
@@ -170,12 +172,12 @@ function buildSimpleIndex(
         break;
       case 'name':
         key = (created
-          ? createdEntityStringAttribute(mutationView, created, 'Name')
+          ? createdEntityStringAttribute(mutationView, created, 'Name', schemaVersion)
           : strings?.get(entities.name[row!]) || '').toLowerCase();
         break;
       case 'tag':
         key = created
-          ? createdEntityStringAttribute(mutationView, created, 'Tag')
+          ? createdEntityStringAttribute(mutationView, created, 'Tag', schemaVersion)
           : resolveTag(entities, mutationView, expressId);
         break;
     }
@@ -256,7 +258,8 @@ export function buildMatchContext(
   mutationView: MutablePropertyView,
   strings: StringLookup,
   strategy: MatchStrategy,
-  rows: CsvRow[]
+  rows: CsvRow[],
+  schemaVersion?: ModelSchema,
 ): MatchContext {
   const columnMissing =
     rows.length > 0 && !rows.some((row) => Object.prototype.hasOwnProperty.call(row, strategy.column));
@@ -267,7 +270,7 @@ export function buildMatchContext(
   }
 
   return {
-    index: buildSimpleIndex(entities, mutationView, strings, strategy),
+    index: buildSimpleIndex(entities, mutationView, strings, strategy, schemaVersion),
     valueTypes: [PropertyValueType.String],
     columnMissing,
   };

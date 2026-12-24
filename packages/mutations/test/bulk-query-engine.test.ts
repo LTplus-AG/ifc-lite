@@ -545,3 +545,62 @@ describe('BulkQueryEngine SET_ATTRIBUTE (#5867)', () => {
     expect(result.errors).toEqual(['Entity 1: IfcWallType has no ObjectType attribute']);
   });
 });
+
+describe('BulkQueryEngine: created entities follow the model schema (#14984)', () => {
+  function withSchema(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3') {
+    const entities = makeEntities(0);
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    view.setExpressIdWatermark(100);
+    const engine = new BulkQueryEngine(
+      entities,
+      view,
+      null,
+      { get: () => '' },
+      undefined,
+      schemaVersion,
+    );
+    return { engine, view };
+  }
+
+  it('selects and edits a created IFC2X3 IfcApproval by its IFC2X3 Name slot, not the IFC4 slot', () => {
+    const { engine, view } = withSchema('IFC2X3');
+    const created = view.createEntity('IfcApproval', [null, '#8', null, null, null, 'Permit', 'A1']).expressId;
+
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+    expect(engine.select({ namePattern: '^#8$' })).toEqual([]);
+
+    const result = engine.execute({
+      select: { namePattern: '^Permit$' },
+      action: {
+        type: 'SET_PROPERTY',
+        psetName: 'Pset_Review',
+        propName: 'Decision',
+        value: 'Granted',
+        valueType: PropertyValueType.String,
+      },
+    });
+    expect(result.success).toBe(true);
+    expect(result.mutations.map((m) => m.entityId)).toEqual([created]);
+    expect(view.getPropertyValue(created, 'Pset_Review', 'Decision')).toBe('Granted');
+  });
+
+  it('selects a created IFC4 IfcApproval by its IFC4 Name slot', () => {
+    const { engine, view } = withSchema('IFC4');
+    const created = view.createEntity('IfcApproval', ['A1', 'Permit', null, null, null, 'Other']).expressId;
+
+    expect(engine.select({ namePattern: '^Permit$' })).toEqual([created]);
+    expect(engine.select({ namePattern: '^Other$' })).toEqual([]);
+  });
+
+  it('does not read an IFC4X3-only Name slot on a created IFC4 record', () => {
+    // IfcDerivedUnit added Name at index 3 in IFC4X3; IFC4 declares no Name.
+    const ifc4 = withSchema('IFC4');
+    ifc4.view.createEntity('IfcDerivedUnit', [null, null, null, 'NotAName']);
+    expect(ifc4.engine.select({ namePattern: '^NotAName$' })).toEqual([]);
+
+    const ifc4x3 = withSchema('IFC4X3');
+    const created = ifc4x3.view.createEntity('IfcDerivedUnit', [null, null, null, 'Density']).expressId;
+    expect(ifc4x3.engine.select({ namePattern: '^Density$' })).toEqual([created]);
+  });
+});

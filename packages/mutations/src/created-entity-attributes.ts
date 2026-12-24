@@ -79,3 +79,36 @@ export function createdEntityStringAttribute(
   }
   return stringAttributeValue(entity.attributes[sourceIndex]);
 }
+
+/**
+ * The effective string value of attribute `name` on a parsed source entity,
+ * matching export precedence (`packages/parser/src/effective-entity-record.ts`):
+ * effective class after retype, then positional override (winning over named
+ * edits, including a `null` clear), then queued named edit, else `baseValue`.
+ */
+export function sourceEntityStringAttribute(
+  view: MutablePropertyView,
+  expressId: number,
+  sourceType: string | undefined,
+  name: string,
+  baseValue: string,
+  schema?: ModelSchema,
+): string {
+  const effectiveType = view.getEntityTypeMutation(expressId)?.newType ?? sourceType;
+  if (effectiveType && effectiveType !== 'Unknown') {
+    const targetNames = attributeNames(effectiveType, schema);
+    if (targetNames.length > 0) {
+      const targetIndex = targetNames.indexOf(name);
+      if (targetIndex < 0) return '';
+      const positional = view.getPositionalMutationsForEntity(expressId);
+      if (positional?.has(targetIndex)) {
+        return stringAttributeValue(positional.get(targetIndex));
+      }
+    }
+  }
+
+  for (const edit of view.getAttributeMutationsForEntity(expressId)) {
+    if (edit.name === name) return edit.value;
+  }
+  return baseValue;
+}

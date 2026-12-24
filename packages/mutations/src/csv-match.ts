@@ -16,10 +16,10 @@
  */
 
 import type { EntityTable } from '@ifc-lite/data';
-import { PropertyValueType } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { iterateEffectiveEntityIds } from './effective-entity-enumeration.js';
-import { createdEntityStringAttribute } from './created-entity-attributes.js';
+import { createdEntityStringAttribute, sourceEntityStringAttribute } from './created-entity-attributes.js';
 import type { ModelSchema } from './schema-attribute-names.js';
 import type { PropertyValue } from './types.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
@@ -107,11 +107,11 @@ function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): st
 }
 
 /**
- * Effective root attribute (`GlobalId`, `Name`, or `Tag`) for a source entity:
- * a pending `UPDATE_ATTRIBUTE` overlay edit wins over the base value, matching
- * `effectiveRootAttribute` in `bulk-query-candidates.ts` and every other read
- * in this package. `EntityTable.getTag` is optional (server-parsed stores only,
- * #1765); when absent, only an overlay edit can supply a Tag match.
+ * Effective root attribute (`GlobalId`, `Name`, or `Tag`) for a source entity
+ * in export precedence (retype, positional override including `null` clear,
+ * queued named edit, else base column). `EntityTable.getTag` is optional
+ * (server-parsed stores only, #1765); when absent, only an overlay edit can
+ * supply a Tag match.
  */
 function resolveSourceAttribute(
   entities: EntityTable,
@@ -120,18 +120,18 @@ function resolveSourceAttribute(
   row: number,
   expressId: number,
   attribute: 'GlobalId' | 'Name' | 'Tag',
+  schemaVersion?: ModelSchema,
 ): string {
-  for (const { name, value } of mutationView.getAttributeMutationsForEntity(expressId)) {
-    if (name === attribute) return value;
-  }
-  switch (attribute) {
-    case 'GlobalId':
-      return strings?.get(entities.globalId[row]) || '';
-    case 'Name':
-      return strings?.get(entities.name[row]) || '';
-    case 'Tag':
-      return entities.getTag?.(expressId) ?? '';
-  }
+  const fromTable = entities.getExactTypeName?.(expressId) ?? entities.getTypeName?.(expressId);
+  const sourceType = fromTable && fromTable !== 'Unknown'
+    ? fromTable
+    : (entities.typeEnum ? IfcTypeEnum[entities.typeEnum[row]] : undefined);
+  const baseValue = attribute === 'GlobalId'
+    ? (strings?.get(entities.globalId[row]) || '')
+    : attribute === 'Name'
+      ? (strings?.get(entities.name[row]) || '')
+      : (entities.getTag?.(expressId) ?? '');
+  return sourceEntityStringAttribute(mutationView, expressId, sourceType, attribute, baseValue, schemaVersion);
 }
 
 /** No parsed index here: `CsvConnector` holds only the `EntityTable`. */
@@ -179,7 +179,7 @@ function buildSimpleIndex(
       case 'globalId':
         key = created
           ? createdEntityStringAttribute(mutationView, created, 'GlobalId', schemaVersion)
-          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'GlobalId');
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'GlobalId', schemaVersion);
         break;
       case 'expressId':
         key = String(expressId);
@@ -187,12 +187,12 @@ function buildSimpleIndex(
       case 'name':
         key = (created
           ? createdEntityStringAttribute(mutationView, created, 'Name', schemaVersion)
-          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Name')).toLowerCase();
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Name', schemaVersion)).toLowerCase();
         break;
       case 'tag':
         key = created
           ? createdEntityStringAttribute(mutationView, created, 'Tag', schemaVersion)
-          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Tag');
+          : resolveSourceAttribute(entities, mutationView, strings, row!, expressId, 'Tag', schemaVersion);
         break;
     }
     if (key) addToIndex(index, key, expressId);

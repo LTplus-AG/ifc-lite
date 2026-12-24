@@ -664,6 +664,76 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     });
   }
 
+  /** What a re-mesh that was asked for before the run does when it is ready: a wall gets its new shape, 7 m up. */
+  const reshape = (id: string, wall: number) => {
+    const mesh = box(wall);
+    useViewerStore.getState().replaceEntityMeshes(id, new Map([[wall, [{ ...mesh, positions: mesh.positions.map((v, i) => (i % 3 === 1 ? v + 7 : v)) }]]]));
+  };
+  for (const { what, worker, cachedModel, detect } of [...RUNS, { ...RUNS[2], what: 'a main-thread run over two models', cachedModel: true }]) {
+    it(`#14840 ${what} says why it ended when an element it has read gets its new shape`, async (t) => {
+      if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(worker !== null, cachedModel);
+      restoreWorker = atMidRun(worker, cachedModel);
+      const { clashRunSeq: seq, mutationVersion } = useViewerStore.getState();
+      let changes = 0;
+      midRun = () => { if (!changes++) reshape('A', 2); };
+      await act(async () => { await detect(); });
+      const state = useViewerStore.getState();
+      assert.equal(changes, 1, 'setup: the shape came during the run, and the models were not read again');
+      assert.equal(state.mutationVersion, mutationVersion, 'setup: the edit itself was made before the run');
+      assert.match(state.clashError ?? '', MODELS_CHANGED);
+      assert.equal(state.clashErrorKind, 'unavailable');
+      assert.equal(state.clashRunSeq, seq, 'nothing is published');
+      assert.equal(state.clashRunning, false);
+      midRun = () => {};
+      await act(async () => { await detect(); });
+      assert.equal(useViewerStore.getState().clashError, null);
+      assert.equal(useViewerStore.getState().clashResult!.clashes.length, 0, 'the next run reads the new shape');
+    });
+
+    for (const [change, apply] of [
+      ['recoloured', () => useViewerStore.getState().updateMeshColors(new Map([[2, [1, 0, 0, 1]]]), { override: true })],
+      ['released from memory', () => { useViewerStore.setState({ boundedGeometryMode: true }); useViewerStore.getState().releaseGeometryMemory(); }],
+    ] as const) {
+      it(`#14840 ${what} is not ended for changed models when the shapes it has read are ${change}`, async (t) => {
+        if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+        t.after(() => useViewerStore.setState({ boundedGeometryMode: false, meshColorBackup: null, pendingMeshColorUpdates: null }));
+        await mount(worker !== null, cachedModel);
+        restoreWorker = atMidRun(worker, cachedModel);
+        const { clashRunSeq: seq, models } = useViewerStore.getState();
+        // Both act on the active model's geometry.
+        useViewerStore.setState({ geometryResult: models.get('A')!.geometryResult });
+        let changes = 0;
+        midRun = () => { if (!changes++) apply(); };
+        await act(async () => { await detect(); });
+        const state = useViewerStore.getState();
+        assert.equal(changes, 1);
+        assert.notEqual(state.models.get('A')!.geometryResult, models.get('A')!.geometryResult, 'setup: the model has another geometryResult');
+        if (change === 'released from memory' && worker) {
+          // Only that the release is not taken for a new shape: what a worker makes of emptied arrays is #14887.
+          assert.doesNotMatch(state.clashError ?? '', MODELS_CHANGED);
+          return;
+        }
+        assert.equal(state.clashError, null);
+        assert.equal(state.clashRunSeq, seq + 1, 'the result is published');
+        assert.equal(state.clashResult!.clashes.length, 1);
+      });
+    }
+  }
+
+  for (const [id, wall, ends] of [['A', 2, true], ['C', 502, false]] as const) {
+    it(`#14840 clash.analyze ${ends ? 'ends when an element of its model gets its new shape' : 'goes on when an element of another model does'}`, async (t) => {
+      const dispatch = await analyze(t);
+      await act(async () => { addModel(); });
+      useViewerStore.setState((s) => ({ models: new Map(s.models).set('C', { ...s.models.get('C')!, geometryResult: { ...s.models.get('C')!.geometryResult!, meshes: [box(501), box(502)] } }) }));
+      let reads = 0;
+      midRun = () => { if (!reads++) reshape(id, wall); };
+      const out = await dispatch();
+      assert.equal(reads, 1, 'one read');
+      assert.equal(out!.isError, ends, out!.text);
+    });
+  }
+
   for (const { what, worker, detect } of RUNS) {
     // A main-thread run reads the models it started with, so one that is only added does not disturb it.
     for (const [change, apply] of [['moved', moveModel], ['edited', edit], ...(worker ? [['added', addModel] as const] : [])] as const) {

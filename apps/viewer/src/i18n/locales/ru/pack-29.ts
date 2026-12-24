@@ -286,6 +286,13 @@ export const pack29Ru = {
   "loadReportPanel.title": "Отчёт о загрузке",
   "loadReportPanel.exportJsonTitle": "Экспортировать JSON",
   "loadReportPanel.noModelsLoaded": "Модели не загружены.",
+  "loadReportPanel.mixedLengthUnits":
+    "Файл «{name}» содержит проекты с разными единицами длины ({units}). 3D-вид показывает всё в одной единице ({drawn}), поэтому размер и положение объектов из проектов с другой единицей могут быть неверными. Чтобы увидеть их правильно, откройте вместо него исходные файлы.",
+  "loadReportPanel.mixedAngleUnits":
+    "Файл «{name}» содержит проекты с разными единицами измерения углов ({units}). 3D-вид показывает всё в одной единице ({drawn}), поэтому дуги и уклоны в проектах с другой единицей могут быть неверными. Чтобы увидеть их правильно, откройте вместо него исходные файлы.",
+  "loadReportPanel.mixedUnitsFirstUnreadable":
+    "Файл «{name}» содержит проекты с разными единицами измерения ({units}), и единицу первого проекта не удалось прочитать. 3D-вид использует одну единицу для всего файла, поэтому размер, положение или форма объектов могут быть неверными.",
+  "loadReportPanel.unreadableUnit": "нечитаемая единица",
   "loadReportPanel.status.unavailable": "Диагностика недоступна",
   "loadReportPanel.status.clean": "Чистый",
   "loadReportPanel.status.issuesFound": "Выявленные проблемы",

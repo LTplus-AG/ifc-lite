@@ -1044,6 +1044,13 @@ project's units, so it draws a federated model at the wrong scale, or with the
 wrong arcs and slopes. Load the source files side by side instead, or export
 them in the same units before merging.
 
+The viewer compares the length and angle units of all projects when it loads such
+a file. If any of them differs, a warning names the units and the one the 3D view
+uses, and the **Load report** keeps it. This also covers files reopened from the
+browser cache and read-only streaming. There is no warning for a model that a
+server parsed, since the viewer then has no source to read the units from, nor in
+the CLI, the SDK or the exports. The warning does not convert anything.
+
 #### Spatial matching strategy
 
 By default, `IfcSite`/`IfcBuilding` are matched by Name (case-insensitive),
@@ -1239,6 +1246,13 @@ await saveFile('model.ifcx', result.content);  // string; result.stats has count
 const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
+
+By default the file has the properties and quantities the official IFC5 schema
+has a name for. `onlyKnownProperties: false` writes all of them, quantities with
+their set, type and unit. Quantities from a STEP file are written in SI units,
+since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
+`result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
+with the reason.
 
 When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
 provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,

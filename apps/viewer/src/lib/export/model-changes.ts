@@ -15,19 +15,19 @@
  * distinct modified entities, +1 for georef edits, generated / edited schedule
  * tasks attributed to a single resolved target model), so
  * `sum(changeCount) === getModifiedEntityCount(state)` for the common states
- * (locked by a unit test). The one intentional divergence: georef edits are
- * counted even when the model also carries property edits, so a georef edit is
- * never dropped from the export set — a slight, deliberate over-count vs the
- * store in that rare both-edits case.
+ * (locked by a unit test). Georef edits deliberately diverge: they count even
+ * beside property edits, and not when they change nothing in the file (#14719).
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import type { TranslationKey } from '@/i18n';
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { pendingGeoreferencing } from '@/lib/geo/georef-changes';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
@@ -78,6 +78,9 @@ export interface ChangedModelEntry {
   changeCount: number;
   /** True only for the one model the global schedule is attributed to. */
   isScheduleTarget: boolean;
+  /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
+  georefLeftOut: TranslationKey | null;
+  georefWritten: boolean; // whether that file holds any of them
 }
 
 export interface ChangedModelsResult {
@@ -117,13 +120,6 @@ function resolveModel(state: ChangesExportState, id: string): ResolvedModel | nu
   const m = state.models.get(id);
   if (!m) return null;
   return { name: m.name, schemaVersion: m.schemaVersion, ifcDataStore: m.ifcDataStore };
-}
-
-function hasGeorefFields(gm: GeorefMutationData | undefined): boolean {
-  if (!gm) return false;
-  const crs = gm.projectedCRS ? Object.keys(gm.projectedCRS).length : 0;
-  const map = gm.mapConversion ? Object.keys(gm.mapConversion).length : 0;
-  return crs > 0 || map > 0;
 }
 
 /** Number of pending schedule "changes" (matches `getModifiedEntityCount`). */
@@ -188,13 +184,10 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
 
     const view = state.mutationViews.get(id);
     // Distinct modified entities from the overlay, plus +1 when the model has
-    // georeferencing edits. Georef is counted even when a (possibly
-    // inspection-only) view exists, so a georef-only edit on an already-viewed
-    // model is never dropped from the export set. (getModifiedEntityCount counts
-    // georef only when the model has no view — this is a deliberate, more
-    // inclusive divergence in the rare property-and-georef case.)
-    let changeCount = view ? view.getModifiedEntityCount() : 0;
-    if (hasGeorefFields(state.georefMutations.get(id))) changeCount += 1;
+    // georeferencing edits, also beside an inspection-only view.
+    let changeCount = view?.getModifiedEntityCount() ?? 0;
+    const georef = pendingGeoreferencing(m.schemaVersion, m.ifcDataStore, state.georefMutations.get(id), view);
+    if (georef.edited) changeCount += 1;
 
     const isScheduleTarget = id === scheduleTargetModelId;
     if (isScheduleTarget) changeCount += scheduleCount;
@@ -207,6 +200,7 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
         ifcDataStore: m.ifcDataStore,
         changeCount,
         isScheduleTarget,
+        georefLeftOut: georef.leftOut, georefWritten: georef.written,
       });
     }
   }
@@ -214,20 +208,23 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
   return { models, scheduleTargetModelId };
 }
 
-/** Total pending changes across all changed models — the badge number. */
+/** Total pending changes across all changed models: what the user can lose. */
 export function totalChangeCount(result: ChangedModelsResult): number {
-  return result.models.reduce((sum, model) => sum + model.changeCount, 0);
+  return result.models.reduce((n, m) => n + m.changeCount, 0);
+}
+
+/** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
+export function exportableChangeCount(entry: ChangedModelEntry): number {
+  return entry.changeCount - (entry.georefLeftOut && !entry.georefWritten ? 1 : 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
 // Artifact builder
 //
-// Turns the changed-model set into a list of per-model export artifacts (one
-// `.ifc` per STEP model, one `.ifcx` per IFC5 model). Kept pure by taking the
-// heavy exporters as injected `deps` — the real wiring lives in
-// `changed-model-export.ts`, so this module (and its tests) never load the
-// browser renderer or the store barrel. The component turns `files` into a
-// single download or a zip, and reports `skipped`.
+// Turns the changed-model set into per-model export artifacts (one `.ifc` per
+// STEP model, one `.ifcx` per IFC5 model). Kept pure by taking the heavy
+// exporters as injected `deps` (wired in `changed-model-export.ts`), so this
+// module never loads the browser renderer or the store barrel.
 // ────────────────────────────────────────────────────────────────────────────
 
 /** A produced export payload for one model, before final naming. */
@@ -236,7 +233,7 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number; warnings?: readonly string[]; // warnings: what the exporter could not write, e.g. a value's unit (#14672)
+  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */
@@ -291,13 +288,12 @@ export interface ArtifactFile {
   modelId: string;
   changeCount: number;
   /** See {@link ChangesExportArtifact}. */
-  skippedCount: number; warnings: readonly string[];
+  skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
+  georefLeftOut: TranslationKey | null;
 }
 
-export interface SkippedModel {
-  name: string;
-  reason: string;
-}
+/** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
+export interface SkippedModel { name: string; reason: string; deliberate?: true }
 
 export interface BuildArtifactsResult {
   files: ArtifactFile[];
@@ -332,6 +328,10 @@ export async function buildChangedArtifacts(
   let scheduleSpliced = false;
 
   for (const entry of changed) {
+    if (entry.georefLeftOut && exportableChangeCount(entry) === 0) {
+      skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
+      continue;
+    }
     const view = state.mutationViews.get(entry.id);
     // Rewrite the source id to the resolved target so the STEP splice gate
     // (`scheduleSourceModelId === modelId`) matches deterministically — even
@@ -387,8 +387,9 @@ export async function buildChangedArtifacts(
         mime: artifact.mime,
         content: artifact.content,
         modelId: entry.id,
-        changeCount: entry.changeCount,
-        skippedCount: artifact.skippedCount ?? 0, warnings: artifact.warnings ?? [],
+        changeCount: exportableChangeCount(entry),
+        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
+        georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {
       skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError') });

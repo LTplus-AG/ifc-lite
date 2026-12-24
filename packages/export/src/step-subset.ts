@@ -57,8 +57,6 @@ export function parseStep(text: string): ParsedStep {
   const data = text;
 
   const instances = new Map<number, StepRecord>();
-  const rooted = getIfcRootTypes();
-  const guidToId = new Map<string, number>();
 
   let i = headerEnd;
   const n = data.length;
@@ -132,13 +130,17 @@ export function parseStep(text: string): ParsedStep {
     // A repeated id counts as its last record, in that record's place (#7682).
     instances.delete(id);
     instances.set(id, { id, type: upperType, body, full, bodyStart: bodyStart - hashStart });
+    i = semi + 1;
+  }
+  // Read from the records that are left, so none answers for a replaced one (#14744).
+  const guidToId = new Map<string, number>();
+  const rooted = getIfcRootTypes();
+  for (const { id, type, body } of instances.values()) {
     // Only IfcRoot records carry a GlobalId (their first attribute); a property
     // or material whose first string happens to be 22 characters must not answer for one.
-    if (rooted.has(upperType)) {
-      const guid = firstStringSlot(body);
-      if (guid?.length === 22) guidToId.set(guid, id);
-    }
-    i = semi + 1;
+    if (!rooted.has(type)) continue;
+    const guid = firstStringSlot(body);
+    if (guid?.length === 22) guidToId.set(guid, id);
   }
   return { header, instances, guidToId };
 }

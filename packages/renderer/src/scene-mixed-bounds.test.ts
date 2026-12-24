@@ -135,6 +135,28 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
       scene.finishEphemeralStreaming();
       assertUnionAndQueries(scene, `${order} after finishEphemeralStreaming`);
     });
+
+    it(`preserves plain and repeated union in ephemeralStreamingMode (${order})`, () => {
+      const { device, pipeline } = fakeGpu();
+      const scene = new Scene(undefined, () => true);
+      scene.setEphemeralStreamingMode(true);
+      const addPlain = () => {
+        scene.queueMeshes([plainMesh(ENTITY_ID, 20)]);
+        scene.flushPending(device, pipeline, 1000);
+      };
+      const addRepeated = () => {
+        scene.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 0);
+      };
+      if (order === 'plain-first') {
+        addPlain();
+        addRepeated();
+      } else {
+        addRepeated();
+        addPlain();
+      }
+      scene.finishEphemeralStreaming();
+      assertUnionAndQueries(scene, `${order} ephemeralStreamingMode`);
+    });
   }
 
   it('keeps the union of plain and repeated parts after translateMeshesForEntity and rotateMeshesForEntity', async () => {
@@ -153,5 +175,32 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
     assert.equal(rotated.min.x, 1.5, 'repeated part stays in box after rotating plain part');
     assert.ok(Math.abs(rotated.max.x - 23) < 1e-5, 'rotated plain part stays in box');
     assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), rotated);
+  });
+
+  it('shrinks a mixed entity box to its surviving plain part when removeInstancedTemplatesForModel removes its last occurrence', async () => {
+    const scene = await buildMixedScene('plain-first', true);
+    const before = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(before && before.min.x === -0.5 && before.max.x === 21);
+
+    assert.equal(scene.removeInstancedTemplatesForModel(0), 1);
+    const after = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(after, 'surviving plain part keeps its bounding box');
+    assert.equal(after.min.x, 20, 'removed repeated part no longer widens min.x');
+    assert.equal(after.max.x, 21);
+    assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), after);
+    assert.equal(scene.raycast({ x: 20.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID);
+  });
+
+  it('clears unfolded state on setModelTranslation so the moved union is already cached', async () => {
+    const scene = await buildMixedScene('plain-first', true);
+    // Keep entity unwarmed before moving the model so flatBoundsUnfolded is populated.
+    assert.equal(scene.setModelTranslation(0, [10, 0, 0]), true);
+    const cached = scene.boundingBoxes.get(ENTITY_ID);
+    assert.ok(cached);
+    const first = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.strictEqual(first, cached, 'model translation already folded flat + instanced bounds into cache');
+    assert.equal(first.min.x, 9.5);
+    assert.equal(first.max.x, 31);
+    assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), first);
   });
 });

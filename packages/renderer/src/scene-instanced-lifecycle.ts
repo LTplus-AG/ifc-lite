@@ -12,6 +12,7 @@ import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { applyInstancedOccurrenceOverride, type SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
+import { worldAabbFromPieces } from './scene-geometry.js';
 import type { SceneInstanceLayer } from './scene-instance-layer.js';
 
 export interface SceneInstancedLifecycleBridge {
@@ -121,12 +122,16 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
     scene.instancedSelected.delete(eid);
     scene.instancedHidden.delete(eid);
     scene.instancedOverridden.delete(eid);
-    // Only drop the cached box when the id has no flat geometry either — a
-    // mixed id's box is owned by the flat-removal path (removeMeshesForEntity),
-    // which clears it on its own schedule.
-    if (!scene.meshDataMap.has(eid)) {
+    // Drop the removed occurrence's contribution: recompute from surviving flat
+    // pieces when present, or drop the cached box when instanced-only (#2073, #15027).
+    scene.flatBoundsUnfolded.delete(eid);
+    const flatPieces = scene.meshDataMap.get(eid);
+    const validFlat = flatPieces?.filter((piece) => Boolean(piece?.positions || piece?.compact));
+    const flatBox = validFlat && validFlat.length > 0 ? worldAabbFromPieces(validFlat) : null;
+    if (flatBox) {
+      scene.boundingBoxes.set(eid, flatBox);
+    } else if (!flatPieces) {
       scene.boundingBoxes.delete(eid);
-      scene.flatBoundsUnfolded.delete(eid);
     }
   }
 

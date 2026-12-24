@@ -189,16 +189,24 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   const ids = new Set<number>();
   for (const rec of unitRecs.values()) {
     if (ids.size >= limit) break;
-    const args = splitStepArgs(rec.body);
-    let refId: number | null = null;
-    if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
-      refId = parseExplicitUnitRef(args[3]).refId;
-    } else if (rec.upperType === 'IFCMEASUREWITHUNIT') {
-      refId = parseExplicitUnitRef(args[1]).refId;
-    }
+    const refId = nextUnitHopRef(rec);
     if (refId !== null && !unitRecs.has(refId)) ids.add(refId);
   }
   return Array.from(ids);
+}
+
+function nextUnitHopRef(rec: DecodedStepRecord): number | null {
+  if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
+    return parseExplicitUnitRef(splitStepArgs(rec.body)[3]).refId;
+  }
+  if (rec.upperType === 'IFCMEASUREWITHUNIT') return parseExplicitUnitRef(splitStepArgs(rec.body)[1]).refId;
+  return null;
+}
+
+export function projectUnitReferences(rec: DecodedStepRecord): number[] {
+  if (rec.upperType === 'IFCUNITASSIGNMENT') return parseRefList(splitStepArgs(rec.body)[0]);
+  const ref = rec.upperType === 'IFCPROJECT' ? parseExplicitUnitRef(splitStepArgs(rec.body)[8]).refId : nextUnitHopRef(rec);
+  return ref === null ? [] : [ref];
 }
 
 /** Whether a scan to the end of the file started on the wrong side of a quote. */
@@ -241,11 +249,12 @@ function scanTailUnitRecords(
 /** Fast lexical unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */
 export function detectUnitsFromHeadTail(
   headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
-): {
-  lengthScale: number;
-  planeAngleToRadians: number;
-  schema: string;
-} {
+) {
+  const { unitRecs, schema } = collectUnitRecords(headBytes, tailBytes, precedingBytes);
+  return { ...resolveProjectUnitScales(unitRecs), schema };
+}
+
+export function collectUnitRecords(headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array) {
   const unitRecs = new Map<number, DecodedStepRecord>();
   const schema = scanStepRecordsBytes(headBytes, {
     targetTypes: UNIT_RECORD_TYPES,
@@ -253,7 +262,10 @@ export function detectUnitsFromHeadTail(
     onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
   }) ?? 'IFC4';
   if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs, precedingBytes);
+  return { unitRecs, schema };
+}
 
+export function resolveProjectUnitScales(unitRecs: ReadonlyMap<number, DecodedStepRecord>) {
   // Prefer the IFCUNITASSIGNMENT explicitly referenced by IfcProject.UnitsInContext (arg[8]).
   let projectAssignId: number | null = null;
   for (const rec of unitRecs.values()) {
@@ -316,6 +328,5 @@ export function detectUnitsFromHeadTail(
   return {
     lengthScale: lengthScale ?? 1.0,
     planeAngleToRadians: angleScale ?? (Math.PI / 180),
-    schema,
   };
 }

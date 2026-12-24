@@ -13,7 +13,6 @@ import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
 import { bindTileLayerIndex } from './unbounded-layer-binding.js';
-import type { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 
 type Vec = [number, number, number];
 /** The one element of a tile. */
@@ -45,7 +44,7 @@ function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
     },
     fitsBeside: () => true, isFull: () => visible.size >= room, memoryFreed: async () => false,
   };
-  const meshers: Pick<RecyclingMesherPool, 'mesh'> = {
+  const meshers: Parameters<typeof bindTileLayerIndex>[0]['meshers'] = {
     async mesh({ tileId, productIds }) {
       const ids = [...productIds].map(id => id - 1000);
       return { buffer: encoded(tileId, at(ids[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
@@ -54,7 +53,7 @@ function viewer(room = 96, lookup?: () => Promise<Uint32Array>) {
   bindTileLayerIndex({
     layer: layer as unknown as UnboundedTileLayer, renderer: { getCamera: () => camera, requestRender() {} } as unknown as Renderer,
     isActiveLayer: () => true, store: store as UnboundedDataStore, tiles, boundsMinYup: [0, 0, 0], boundsMaxYup: [5020, 20, 20],
-    meshers: meshers as RecyclingMesherPool,
+    meshers,
     opfs: {
       async readCachedTile(id) { reads.push(id); await setImmediate(); return encoded(id, at(id)); },
       findTilesForProducts: lookup ?? (async ids => Uint32Array.from([...ids].flatMap(id => [id - 1000, id]))),

@@ -94,20 +94,21 @@ export class MemoryOpfs {
       if (!this.files.has(name)) throw named('NotFoundError', `${name} does not exist`);
     };
     const { files } = this;
+    const getFileHandle = async (name: string, options?: { create?: boolean }) => {
+      if (!options?.create) require(name);
+      return {
+        createSyncAccessHandle: () => this.open(owner, name),
+        getFile: async () => {
+          await this.onRead?.(name);
+          require(name);
+          return new File([files.get(name)!.slice()], name, { lastModified: this.changedAt.get(name) ?? Date.now() });
+        },
+      };
+    };
     return {
-      async *entries(this: FileSystemDirectoryHandle) { for (const name of [...files.keys()]) yield [name, { kind: 'file', getFile: async () => (await this.getFileHandle(name)).getFile() }]; },
+      async *entries() { for (const name of [...files.keys()]) yield [name, { kind: 'file', getFile: async () => (await getFileHandle(name)).getFile() }]; },
       getDirectoryHandle: async () => this.folder(owner),
-      getFileHandle: async (name: string, options?: { create?: boolean }) => {
-        if (!options?.create) require(name);
-        return {
-          createSyncAccessHandle: () => this.open(owner, name),
-          getFile: async () => {
-            await this.onRead?.(name);
-            require(name);
-            return { lastModified: this.changedAt.get(name) ?? Date.now(), arrayBuffer: async () => this.files.get(name)!.slice().buffer };
-          },
-        };
-      },
+      getFileHandle,
       removeEntry: async (name: string) => {
         require(name);
         if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
@@ -157,7 +158,9 @@ export class MemoryStorageWorker implements StorageWorker {
       if (!this.terminated && !this.stuck) this.onmessage?.(new MessageEvent('message', { data: { alive: limitMs } }));
     }, () => Date.now());
     this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this, alive)), (reply, transfer) => {
-      const data = structuredClone(reply, { transfer });
+      // Native directory handles cross workers. Both in-memory hosts use method closures.
+      const message = 'directory' in reply ? { ...reply, directory: undefined } : reply;
+      const data = structuredClone(message, { transfer });
       const kind = this.kinds.get(reply.id);
       if (this.terminated || this.stuck || (kind && this.dropReply?.(kind))) return;
       this.onmessage?.(new MessageEvent('message', { data }));

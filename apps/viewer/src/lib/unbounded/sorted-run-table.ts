@@ -111,6 +111,11 @@ export class SortedU32PairTable {
   get recordCount(): number { return this.totalRecords; }
   get fenceKeys(): Uint32Array { return this.fences; }
 
+  discardPending(): void {
+    this.runHandle?.truncate(0);
+    this.runs.length = this.bufCount = this.runWritePos = 0;
+  }
+
   /** Restore a read-only table from existing OPFS `.sst` file + persisted fence array. */
   loadExisting(totalRecords: number, fences: Uint32Array): void {
     const expectedBytes = totalRecords * SortedU32PairTable.RECORD_BYTES;

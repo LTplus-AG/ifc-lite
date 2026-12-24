@@ -23,6 +23,7 @@ import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
+import { maskFileReader } from './shadowed-record-file.js';
 import type { DecodedStepRecord } from './step-record-decode.js';
 import { fetchStepRecords, RECORD_LIMITS, UnreadRecordError, type LocatedStepRecord, type UnboundedFileReader } from './step-record-fetch.js';
 import type { ProductBoundsSource } from './unbounded-product-bounds.js';
@@ -67,7 +68,7 @@ export class UnboundedDataStore implements IfcDataStore {
   /** Told when a lookup finds the stored index gone, so that the session can end with its message (#14797). */
   onStorageLost: ((error: Error) => void) | null = null;
 
-  private readonly file: UnboundedFileReader;
+  private file: UnboundedFileReader;
   blocks: EntityBlockIndex;
   private readonly opfs: UnboundedOpfsLookup;
   private indexReadyResolve: (() => void) | null = null;
@@ -95,14 +96,15 @@ export class UnboundedDataStore implements IfcDataStore {
   readonly quantities: IfcDataStore['quantities'];
 
   constructor(
-    file: UnboundedFileReader,
+    private readonly sourceFile: UnboundedFileReader,
     initialBlocks: EntityBlockIndex,
     opfs: UnboundedOpfsLookup,
     schemaVersion = 'IFC4',
     lengthUnitScale = 1.0,
+    shadowedRecords?: Blob,
   ) {
-    this.file = file;
-    this.fileSize = file.size;
+    this.file = maskFileReader(sourceFile, shadowedRecords);
+    this.fileSize = sourceFile.size;
     this.blocks = initialBlocks;
     this.opfs = opfs;
     this.schemaVersion = schemaVersion.startsWith('IFC2X3') ? 'IFC2X3' : (schemaVersion.startsWith('IFC4X3') ? 'IFC4X3' : 'IFC4');
@@ -156,7 +158,13 @@ export class UnboundedDataStore implements IfcDataStore {
     }
   }
 
-  updateIndex(blocks: EntityBlockIndex, totalEntities: number, parseTimeMs: number): void {
+  updateIndex(blocks: EntityBlockIndex, totalEntities: number, parseTimeMs: number,
+    shadowedRecords?: File, lengthUnitScale = this.lengthUnitScale): void {
+    this.file = maskFileReader(this.sourceFile, shadowedRecords);
+    if (lengthUnitScale !== this.lengthUnitScale) {
+      this.lengthUnitScale = lengthUnitScale;
+      declareLengthUnitScale(this.entityIndex, lengthUnitScale, 'declared');
+    }
     this.blocks = blocks;
     this.entityCount = totalEntities;
     this.parseTime = parseTimeMs;

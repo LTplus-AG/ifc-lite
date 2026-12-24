@@ -16,6 +16,7 @@ import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
+import { clearColdIndexFiles, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
   isOpfsNotFoundError,
@@ -69,7 +70,6 @@ export class OpfsStorageController {
   private session: ActiveSession | null = null;
 
   constructor(readonly host: OpfsStorageHost) {}
-
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.host.probeSyncAccessHandle();
   }
@@ -97,6 +97,12 @@ export class OpfsStorageController {
       const materials = await makePair('materials', 1);
       const tileProducts = await makePair('tile_products', 4);
       const guid = new SortedGuidTable(withRunFiles ? await open('guid.run') : null, await open('guid.sst'), 12 * 1024 * 1024);
+      if (withRunFiles) {
+        // The index locks protect the previous publication from a second cold opener.
+        // Invalidate it before removing sidecars or truncating any cached tiles.
+        await dir.removeEntry('manifest.json');
+        await clearColdIndexFiles(dir);
+      }
       const ringHandles: SyncAccessHandleLike[] = [];
       for (let i = 0; i < RING_SEGMENT_COUNT; i++) {
         const rh = await open(`tiles_cache_${i}.bin`);
@@ -150,7 +156,8 @@ export class OpfsStorageController {
       dir.readSmallFile('protos.bin'),
       dir.readSmallFile('spatial_tree.bin'),
     ]);
-    if (!blocksBuf || !tilesMetaBuf) return { hit: false };
+    const shadowedRecords = parsed.shadowedRecordBytes ? await dir.readFile?.(SHADOWED_RECORDS_NAME) : undefined;
+    if (!blocksBuf || !tilesMetaBuf || (parsed.shadowedRecordBytes && shadowedRecords?.size !== parsed.shadowedRecordBytes)) return { hit: false };
 
     let s: ActiveSession;
     try {
@@ -192,23 +199,16 @@ export class OpfsStorageController {
       hlodBuf: hlodBuf ?? undefined,
       protosBuf: protosBuf ?? undefined,
       spatialTreeBuf: spatialTreeBuf ?? undefined,
+      shadowedRecords: shadowedRecords ?? undefined,
       transfers,
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<void> {
+  async beginCold(msg: { key: string }): Promise<{ directory?: FileSystemDirectoryHandle }> {
     this.close();
     const dir = await this.host.getKeyDir(msg.key, true);
-    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
-    await dir.removeEntry('manifest.json');
-    await Promise.all([
-      dir.removeEntry('blocks.bin'),
-      dir.removeEntry('tiles_meta.bin'),
-      dir.removeEntry('hlod.bin'),
-      dir.removeEntry('protos.bin'),
-      dir.removeEntry('spatial_tree.bin'),
-    ]);
     this.session = await this.openTables(msg.key, dir, true);
+    return { directory: dir.handle };
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -237,6 +237,10 @@ export class OpfsStorageController {
       }
     }
     try {
+      if (msg.restart) {
+        for (const { table } of pairInputs) table.discardPending();
+        s.guid.discardPending();
+      }
       if (hasGuid) s.guid.appendBatch(msg.guidHashLo!, msg.guidHashHi!, msg.guidIds!);
       for (const p of pairInputs) {
         if (p.keys?.length && p.vals?.length) p.table.appendBatch(p.keys, p.vals);

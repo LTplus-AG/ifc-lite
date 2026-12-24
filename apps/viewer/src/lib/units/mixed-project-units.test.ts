@@ -124,6 +124,35 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await read(streamed(step([[FURLONG], [FURLONG]])), [1, 2], drawn), []);
   });
 
+  it('streamed: reads a unit by the rules of the geometry (#14664)', async () => {
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    const foreign = foot('FOOT', '304.8'), own = foot('FOOT', '0.3048');
+    // The name of a foot decides, not a factor that was written for millimetres.
+    assert.deepEqual(await read(streamed(step([[own], [foreign], [own]])), [1, 2, 3], { lengthScale: 0.3048, planeAngleToRadians: 1 }), []);
+    assert.deepEqual(await read(streamed(step([[M], [foreign]])), [1, 2], { lengthScale: 1, planeAngleToRadians: 1 }), [length('m', 'ft')]);
+    // Eight units below the project's own one, all of a factor of 2.
+    const link = (i: number) => `IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'U${i}',#${5001 + 2 * i});\n#${5001 + 2 * i}=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(2.),#${5002 + 2 * i});\n#${5002 + 2 * i}=`;
+    const deep = Array.from({ length: 9 }, (_, i) => link(i)).join('') + M;
+    assert.deepEqual(await read(streamed(step([[deep], [over('SAME', '512.', M)]])), [1, 2], { lengthScale: 512, planeAngleToRadians: 1 }), []);
+    // An angle unit without a usable factor is passed over.
+    assert.deepEqual(await read(streamed(step([[M, RAD], [M, degree('0.'), RAD]])), [1, 2], { lengthScale: 1, planeAngleToRadians: 1 }), []);
+  });
+
+  for (const factor of ['$', '0.']) {
+    it(`streamed: a unit keeps the size its name tells when its factor is ${factor} and the first project has no units (#14664)`, async () => {
+      const sizes = { FOOT: ['ft', 0.3048], INCH: ['in', 0.0254], YARD: ['yd', 0.9144], 'US SURVEY FOOT': ['ft', 1200 / 3937] } as const;
+      const { readMixedProjectUnits: read } = await streamedComparison();
+      for (const [name, [symbol, lengthScale]] of Object.entries(sizes)) {
+        const file = streamed(step([null, [conversion('LENGTHUNIT', name, factor, M)]]));
+        assert.deepEqual(await read(file, [1, 2], { lengthScale, planeAngleToRadians: 1 }), [], name);
+        assert.deepEqual(await read(file, [1, 2], { lengthScale: 1, planeAngleToRadians: 1 }), [length('m', symbol)], name);
+      }
+      const angles = streamed(step([null, [M, degree(factor)]]));
+      assert.deepEqual(await read(angles, [1, 2], { lengthScale: 1, planeAngleToRadians: Math.PI / 180 }), []);
+      assert.deepEqual(await read(angles, [1, 2], { lengthScale: 1, planeAngleToRadians: 1 }), [angle('rad', '°')]);
+    });
+  }
+
   it('parsed: reads units that are defined through other conversion units', async () => {
     // Both have the factor 3: only the unit it is given in tells them apart.
     const yard = over('YARD', '3.', foot('FOOT', '0.3048'));
@@ -131,18 +160,18 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await mixedProjectUnitsOf(await parse(step([[yard], [foot('YARD', '0.9144')]]))), []);
   });
 
-  it('reads an undeclared first unit as each reader draws it', async () => {
+  it('reads an undeclared first unit as it is drawn, streamed or not', async () => {
     const text = step([[M], [M, degree()], [M, RAD]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);
-    assert.deepEqual(await readMixedProjectUnits(text, [1, 2, 3]), [angle('°', 'rad')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2, 3]), [angle('rad', '°')]);
   });
 
   it('compares a later project with what is drawn when the first one has no unit assignment', async () => {
     const text = step([null, [MM, RAD]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('m', 'mm')]);
-    // The scout reads the second project's units, or falls back to metres and degrees when it does not reach them.
-    assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), []);
-    assert.deepEqual(await readMixedProjectUnits(text, [1, 2], text.slice(0, text.indexOf('#2=IFCPROJECT'))), [length('m', 'mm'), angle('°', 'rad')]);
+    // The scout finds the first project and knows that it has no units, whether it reaches the second one or not.
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), [length('m', 'mm')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2], text.slice(0, text.indexOf('#2=IFCPROJECT'))), [length('m', 'mm')]);
   });
 
   it('names the unit each reader draws in when the first one cannot be read', async () => {

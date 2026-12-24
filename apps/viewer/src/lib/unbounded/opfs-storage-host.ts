@@ -23,8 +23,9 @@ export const folderOf = (key: string) => `m_${key}`;
  * for each such product, at the origin.
  * 5: products without a known position share tiles that are marked as such.
  * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
+ * 7: units defined through other units are read as in whole files. A version-6 index can have the wrong size or angles.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 6;
+export const UNBOUNDED_MANIFEST_VERSION = 7;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -70,6 +71,8 @@ export interface UnboundedManifest {
   schema: string;
   lengthScale: number;
   planeAngleToRadians: number;
+  /** What the scan reported about the units. A load from this index does not read them, so it repeats the reports. */
+  unitReports?: string[];
   rtcZup: [number, number, number];
   needsShift: boolean;
   totalEntities: number;

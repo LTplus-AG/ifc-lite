@@ -109,6 +109,37 @@ describe('workspace placement persistence (#4226)', () => {
     saveWorkspacePlacements(disk, copies);
     assert.deepEqual(read(), [3, 0, 0], 'nor does the move of a copy replace it');
   });
+
+  it('keeps the places of both when a model is refreshed from a changed file under the same id, however often it saves (#14889)', () => {
+    const disk = storage(), at = (x: number) => ({ translation: [x, 0, 0] as const, locked: false });
+    const save = (fingerprint: string, x: number) => {
+      const session = state('house', fingerprint);
+      session.modelPlacement = importPlacements(session.modelPlacement, new Map([['house', at(x)]]));
+      saveWorkspacePlacements(disk, session);
+      return session;
+    };
+    save('source-a', 3);
+    save('source-b', 4);
+    const session = save('source-b', 5);
+    const read = (fingerprint: string) => restoreWorkspacePlacements(disk, state('again', fingerprint)).get('again')?.translation;
+    assert.deepEqual([read('source-a'), read('source-b')], [[3, 0, 0], [5, 0, 0]]);
+    // Earlier viewers refuse a record in which two models have the same id.
+    const { models } = parsePlacementManifest(disk.getItem('ifc-lite:placements:v1:' + placementFrameKey(session)) ?? '');
+    assert.equal(models.find((one) => one.sourceContentHash === 'source-b')?.instanceId, 'house');
+  });
+
+  it('reads a record in which an earlier viewer saved two models under the same id, and can save beside it (#14889)', () => {
+    const disk = storage(), session = state('far', 'source-far'), frameKey = placementFrameKey(session);
+    const entry = (sourceContentHash: string, x: number) => ({ instanceId: 'house', sourceContentHash, translation: [x, 0, 0], locked: false });
+    const text = JSON.stringify({ version: 1, units: 'm', axes: 'engineering-z-up', frameKey, models: [entry('source-a', 3), entry('source-b', 4)] });
+    disk.setItem('ifc-lite:placements:v1:' + frameKey, text);
+    const read = (fingerprint: string) => restoreWorkspacePlacements(disk, state('again', fingerprint)).get('again')?.translation;
+    assert.deepEqual([read('source-a'), read('source-b')], [[3, 0, 0], [4, 0, 0]]);
+    session.modelPlacement = importPlacements(session.modelPlacement, new Map([['far', { translation: [5, 0, 0], locked: false }]]));
+    saveWorkspacePlacements(disk, session);
+    assert.deepEqual([read('source-a'), read('source-b'), read('source-far')], [[3, 0, 0], [4, 0, 0], [5, 0, 0]]);
+    assert.throws(() => parsePlacementManifest(text), /duplicate/, 'a file is still refused: its ids say which model is meant');
+  });
 });
 
 it('repairs corrupt storage on the next committed save (#4226)', () => {

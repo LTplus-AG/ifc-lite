@@ -74,7 +74,7 @@ export function useEntitySpatialAndCoords({
   const georefMutations = useViewerStore((s) => s.georefMutations);
   const renderFrame = useRenderFrameOffsets();
   const releasedRevision = useReleasedGeometryRevision();
-  // The stored box of a reopened model is withheld while the model is turned (#14770). The angle, not the whole placement: a drag must not read every mesh again.
+  // A turn rewrites the meshes in place and leaves `models` as it is (#14770). The angle, not the whole placement: a drag must not read every mesh again.
   const heading = useViewerStore((s) => (model ? placementFor(s.modelPlacement, model.id).rotation.angle : 0));
 
   const spatialInfo = useMemo(() => {

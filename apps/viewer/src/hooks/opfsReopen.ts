@@ -305,7 +305,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const adoptedEntry = entry;
     setOpfsAnalysisBacking(dataStore, {
       flatEvidence: analysis.flat,
-      coordinateInfo: geometry.coordinateInfo,
       async readMeshes(options) {
         const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
           console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);

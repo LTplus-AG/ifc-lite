@@ -109,8 +109,8 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
-export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. `data` is added to its STEP data. */
+export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = [], data = ''): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -121,6 +121,7 @@ DATA;
 ${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
 #6=IFCSPACE('0666666666666666666666',$,'Room',$,$,$,$,$,$,$,$);
 #7=IFCOPENINGELEMENT('0777777777777777777777',$,'Opening',$,$,$,$,$,.OPENING.);
+${data}
 /*${' '.repeat(4096)}*/
 ENDSEC;
 END-ISO-10303-21;`;
@@ -213,7 +214,7 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
   const ifcDataStore = { ...store }, idOffset = federationRegistry.registerModel(id, 7);
   const geometryResult: GeometryResult = { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 };
   seedSharedMeshedIds(geometryResult, new Set((meshes ?? [wall(1, 0, [1, 0, 0, 1])]).map((mesh) => mesh.expressId + idOffset)));
-  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }], coordinateInfo,
+  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }],
     readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));

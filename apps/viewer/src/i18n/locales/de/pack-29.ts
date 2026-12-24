@@ -90,7 +90,6 @@ export const pack29De = {
   'unboundedStreaming.frame.failed': 'Die Position der Auswahl im Modell konnte nicht ermittelt werden',
   "modelLoad.partUnreadable": "Ein Teil von „{model}“ konnte nicht gelesen werden und fehlt in der 3D-Ansicht. Erneutes Öffnen der Datei kann helfen.",
   "modelLoad.shapesChanged": "Das Modell hat sich geändert, während das Ergebnis vorbereitet wurde, deshalb gibt es keines. Bitte noch einmal versuchen.",
-  "modelLoad.shapesDisplaced": "„{model}“ wurde gedreht oder an ein anderes Modell angepasst, nachdem es aus der gespeicherten Kopie dieses Browsers geöffnet wurde. Die Formen lägen am falschen Ort, deshalb gibt es kein Ergebnis. Datei allein erneut öffnen, Richtungswinkel auf 0 lassen und noch einmal versuchen.",
   "modelLoad.shapesUnreadable": "Einige Formen von „{model}“ konnten nicht gelesen werden, deshalb gibt es kein vollständiges Ergebnis. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen und noch einmal versuchen.",
   "modelLoad.storeysKeptMoving": "Die Geschosse haben sich während der Prüfung immer wieder bewegt, deshalb gibt es kein Ergebnis. Erneut starten, sobald sie stillstehen.",
   "modelLoad.modelsChanged": "Die Modelle haben sich während der Prüfung geändert, deshalb gibt es kein Ergebnis. Erneut starten.",

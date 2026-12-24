@@ -19,6 +19,7 @@ import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { fixtureModel } from '@/test/store-fixture';
 import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
 import { PdfViewExportDialog } from './PdfViewExportDialog';
+import { subscribeModelRotationSync } from './useModelRotationSync';
 
 const state = () => useViewerStore.getState();
 const place = (x: number, angle = 0) => {
@@ -165,16 +166,21 @@ it('#14770 a view PDF is not saved when its model was turned and turned back mea
   assert.equal(saved, 0);
 });
 
-it('#14770 the dialog reads a reopened model again when it is turned while the dialog is open', async () => {
+it('#14787 the dialog exports a reopened model that is turned while the dialog is open', async () => {
   await firstOpening();
   await reopen();
   await dialog();
-  await act(async () => place(0, Math.PI / 2));
-  await until('it says why there is nothing to export', () => /“house” was turned/.test(document.body.textContent ?? ''));
-  assert.equal(exportButton()?.disabled, true);
-  await act(async () => place(0));
-  await until('heading 0', () => exportButton()?.disabled === false);
-  const before = saved;
-  await act(async () => { exportButton()!.click(); });
-  await until('saved', () => saved > before);
+  const stop = subscribeModelRotationSync();
+  try {
+    for (const angle of [Math.PI / 2, 0]) {
+      await act(async () => { await state().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] }); });
+      await until(`heading ${angle}`, () => exportButton()?.disabled === false);
+      const before = saved;
+      await act(async () => { exportButton()!.click(); });
+      await until(`saved at heading ${angle}`, () => saved > before);
+      assert.equal(state().models.get(MODEL)?.geometryResult?.meshes.length, 3, 'its shapes are in memory now');
+      await closed();
+      if (angle) await dialog();
+    }
+  } finally { stop(); }
 });

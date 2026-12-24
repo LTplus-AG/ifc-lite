@@ -25,11 +25,10 @@ import { getOpfsAnalysisBacking, storedMeshesReplaced, type StoredReadOptions } 
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
-import { storedShapesDisplaced } from './stored-shapes-frame';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
-type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'modelLoad.shapesChanged';
+type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesChanged';
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
@@ -93,7 +92,7 @@ export async function readStoredFlatMeshes(model: Model, options?: StoredReadOpt
   return meshes;
 }
 
-type MergeState = Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models' | 'modelPlacement'>;
+type MergeState = Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models'>;
 
 /**
  * What became of each stored mesh since the reopening. A re-mesh publishes all pieces of an entity
@@ -116,15 +115,10 @@ export function sortStoredFlatMeshes(
   return sorted;
 }
 
-/**
- * `stored` and the meshes in memory as one list in global ids, without what was replaced or deleted since.
- * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
- */
+/** `stored` and the meshes in memory as one list in global ids, without what was replaced or deleted since. */
 export function mergeStoredFlatMeshes(
   state: MergeState, modelId: string, stored: readonly MeshData[], resident: readonly MeshData[],
 ): MeshData[] {
-  const model = state.models.get(modelId);
-  if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const merged = sortStoredFlatMeshes(state, modelId, stored, resident).current.map((mesh) => {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
     if (mesh.expressId === globalId) return mesh;
@@ -230,7 +224,6 @@ export function assertBoundInPlace(bound: StoredBinding | undefined, only?: stri
   for (const entry of bound?.values() ?? []) {
     if (only !== undefined && entry.model.id !== only) continue;
     assertStillBound(entry);
-    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
     if (state.models.get(entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
       || !placementSnapshotIsCurrent(entry.place, state)) throw new ModelShapesChangedError(entry.model);
   }

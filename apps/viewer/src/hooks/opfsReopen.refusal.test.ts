@@ -4,16 +4,19 @@
 
 /**
  * #14770: when an export of a reopened model must write no file, and when it must not be refused.
- * The stored shapes are read at the export, so the model can change in between, and a model that was
- * turned or moved to a shared frame since has them in the wrong place (until #14787).
+ * The stored shapes are read at the export, so the model can change in between. A model that was turned or
+ * moved to a shared frame since is not refused: its shapes are in memory and went along (#14787).
  */
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, it } from 'node:test';
 import { createClashEngine } from '@ifc-lite/clash';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { initSync } from '@ifc-lite/wasm';
+import { subscribeModelRotationSync } from '../components/viewer/useModelRotationSync.js';
 import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { exportModelIfcx } from '../lib/export/model-ifcx-export.js';
@@ -22,20 +25,26 @@ import { buildCesiumModelForView } from '../lib/geo/cesium-model-glb.js';
 import { spatialReferenceFromIfc } from '../lib/geo/ifc-spatial-reference.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
-import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
+import { emptyPlacementState } from '../lib/model-placement/state.js';
 import { collectSources } from '../lib/solar-analysis/geometry.js';
 import { readModelBounds } from '../sdk/adapters/model-bounds.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
 import { withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { realignFederationModels, type RealignableModel } from './ingest/federationRealign.js';
-import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { bringInStoredModelsToRealign, convergeAfterAdd, endAdd, hideUntilConverged } from './ingest/federationStoredModels.js';
 
-before(installBrowser);
-after(restoreBrowser);
-beforeEach(() => { discardInstancedShards(); modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
+let unsubscribe = () => {};
+before(() => {
+  initSync({ module: readFileSync(new URL('../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url)) }); // assembles the GLB
+  installBrowser();
+  unsubscribe = subscribeModelRotationSync();
+});
+after(() => { unsubscribe(); restoreBrowser(); });
+const fresh = () => { discardInstancedShards(); modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); };
+beforeEach(fresh);
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
@@ -55,34 +64,8 @@ const READERS: Record<string, () => Promise<unknown>> = {
   assistantClash: () => gatherClashElements(),
   solar,
 };
-const DISPLACED = /“house” was turned, or moved to line up with another model.*Open the file again on its own, leave its heading at 0/;
-const turn = (angle: number) => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
-  new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
-
-it('#14770 a reopened model moved to the frame of a second model is refused by every reader', async () => {
-  // Only a model without instanced shapes is moved. First in this file: the store remembers for good which model ids had any.
-  await firstOpening([]);
-  await reopen();
-  const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 }, { geometryResult } = model();
-  annex.geometryResult = { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])], coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
-  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-  assert.equal((await buildClashCatalog(undefined, new Set([MODEL]))).count, 3, 'a second model alone changes nothing');
-
-  convergeFederationRtcFrame();
-  assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the reopened model follows the second one');
-  for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, name);
-});
-
-it('#14770 a reopened model that was turned is refused by every reader, and complete again at heading 0', async () => {
-  await firstOpening();
-  await reopen();
-  turn(Math.PI / 2);
-  for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, name);
-  assert.equal(readModelBounds(useViewerStore, { modelId: MODEL, expressId: 1 }), null, 'nor is a box in the wrong place reported');
-  turn(0);
-  assert.equal((await buildClashCatalog()).count, 6, 'clash detection has every shape again');
-  assert.match((await ifcx()).content, /usd::usdgeom::mesh/);
-});
+const readAll = async (what: string) => { for (const [name, read] of Object.entries(READERS)) assert.ok(await read(), `${what}: ${name}`); };
+const turn = async (angle: number) => { await state().setModelRotation([MODEL], { angle, pivot: [4, 0, 0] }); };
 
 /** What the user does while the model is turned; each leaves other bounds measured from memory behind. */
 const EDITS: Record<string, () => void> = {
@@ -92,10 +75,7 @@ const EDITS: Record<string, () => void> = {
   'an element is meshed again beyond the model': () => remesh(30),
   'an element is meshed again twice': () => { remesh(0); remesh(0.25); },
 };
-let heading = 0;
-/** As `useModelRotationSync` does after every change of the geometry or the heading. */
-const bake = () => { modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle: heading, pivot: [0, 0, 0] } }]])); };
-const remesh = (x: number) => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, x, [1, 0, 0, 1])]]])); bake(); };
+const remesh = (x: number) => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, x, [1, 0, 0, 1])]]])); };
 function remove(id: number): void {
   const edits = new MutablePropertyView(model().ifcDataStore.properties ?? null, MODEL);
   assert.ok(edits.deleteEntity(id));
@@ -107,8 +87,8 @@ function remove(id: number): void {
 function withInstancedBoxes(): void {
   model().geometryResult.instancedGeometryAabbs = new Map([[3, { min: [0, 0, 0], max: [1, 1, 1] }], [4, { min: [6, 0, 0], max: [7, 1, 1] }]]);
 }
-/** Every clash with its place and depth, and the box of every shape of the run. */
-async function clashes() {
+/** Every clash with its place and depth, the box of every shape of the run, and the triangles a solar study shades with. */
+async function analyses() {
   const { elements } = await gatherClashElements(), { count, refs, kind, aabbs } = await buildClashCatalog();
   const result = await createClashEngine({ backend: 'ts' }).run(elements, [{ id: 'all', name: 'all', a: '*', mode: 'hard' }]);
   const boxes = Array.from({ length: count }, (_, i) => [refs[i], kind[i], ...aabbs.subarray(i * 6, i * 6 + 6)]);
@@ -116,57 +96,109 @@ async function clashes() {
     clashes: result.clashes.map(({ a, b, status, distance, point, bounds }) => ({ pair: [a.ref, b.ref], status, distance, point, bounds }))
       .sort((x, y) => x.pair[0] - y.pair[0] || x.pair[1] - y.pair[1]),
     boxes: boxes.sort((x, y) => x[0] - y[0] || x[1] - y[1]),
+    solar: (await solar()).map(({ id, triangles }) => [id, ...triangles]).sort((x, y) => x[0] - y[0]),
   };
 }
+/** Open the model the first time, then from its stored copy, and give what `run` finds each time. */
+async function firstAndReopened<T>(run: () => Promise<T>, occurrences = OCCURRENCES): Promise<[T, T]> {
+  fresh();
+  await firstOpening(occurrences);
+  const first = await run();
+  fresh();
+  await reopen();
+  return [first, await run()];
+}
 
-it('#14770 a reopened model edited while turned is refused until heading 0, then clashes where a first opening does', async () => {
+it('#14787 a reopened model moved to the frame of a second model is whole and in place for every reader', async () => {
+  // Only a model without instanced shapes is moved. First in this file: the store remembers for good which model ids had any.
+  const [first, reopened] = await firstAndReopened(async () => {
+    const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 }, { coordinateInfo } = model().geometryResult;
+    annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: { ...coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
+    useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
+    const before = await analyses(), added = hideUntilConverged('annex');
+    assert.equal(await convergeAfterAdd(added), true);
+    endAdd(added);
+    assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the house follows the second model');
+    await readAll('moved');
+    const after = await analyses();
+    assert.deepEqual([before.boxes.length, after.boxes.length], [4, 4]);
+    assert.notDeepEqual(after.boxes, before.boxes);
+    return after;
+  }, []);
+  assert.deepEqual(reopened, first);
+});
+
+it('#14787 a reopened model that was turned gives every reader the turned shapes, and the first ones again at heading 0', async () => {
+  const box = () => readModelBounds(useViewerStore, { modelId: MODEL, expressId: 1 });
+  const [first, reopened] = await firstAndReopened(async () => {
+    const plain = await analyses(), plainBox = box();
+    await turn(Math.PI / 2);
+    await readAll('turned');
+    const turned = await analyses(), turnedBox = box();
+    assert.equal(turned.boxes.length, 6);
+    assert.notDeepEqual(turned.boxes, plain.boxes);
+    assert.notDeepEqual(turned.solar, plain.solar);
+    assert.notDeepEqual(turnedBox, plainBox);
+    await turn(0);
+    assert.deepEqual([await analyses(), box()], [plain, plainBox], 'heading 0');
+    return { plain, turned, turnedBox };
+  });
+  assert.deepEqual(reopened, first);
+});
+
+it('#14787 a reopened model edited while turned clashes where a first opening does, turned and at heading 0', async () => {
   for (const [what, edit] of Object.entries(EDITS)) {
-    heading = 0;
+    fresh();
     await firstOpening();
     withInstancedBoxes();
     edit();
-    const expected = await clashes();
-    assert.ok(expected.clashes.length > 0, what);
+    const unturned = await analyses();
+    assert.ok(unturned.clashes.length > 0, what);
 
-    await reopen();
-    withInstancedBoxes();
-    heading = Math.PI / 2;
-    turn(heading);
-    bake();
-    edit();
-    for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, `${what}: ${name}`);
-
-    heading = 0;
-    turn(heading);
-    bake();
-    assert.deepEqual(await clashes(), expected, what);
+    const [first, reopened] = await firstAndReopened(async () => {
+      withInstancedBoxes();
+      await turn(Math.PI / 2);
+      edit();
+      await readAll(what);
+      const turned = await analyses();
+      await turn(0);
+      assert.deepEqual(await analyses(), unturned, `${what}: heading 0`);
+      return turned;
+    });
+    assert.deepEqual(reopened, first, what);
   }
 });
 
-it('#14770 a reopened model aligned to another model is refused by every reader', async () => {
+it('#14787 a reopened model aligned to another model is whole and in place for every reader', async () => {
   const projectedCRS: ProjectedCRS = { id: 4, name: 'EPSG:2056', verticalDatum: 'EPSG:5729', mapUnitScale: 1 };
   const placed = (eastings: number) => {
     const mapConversion: MapConversion = { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings: 0, orthogonalHeight: 0, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 };
     return spatialReferenceFromIfc({ mapConversion, projectedCRS, lengthUnitScale: 1 });
   };
   const nothing = () => {}, places: Record<string, ReturnType<typeof placed>> = { [MODEL]: placed(0), annex: placed(500) };
-  // With a mesh in memory the alignment measures bounds from it; without one there is nothing to measure.
+  // With a mesh in memory the alignment measures bounds from it as well.
   for (const [what, before] of Object.entries({ 'nothing in memory': nothing, 'an element meshed again': () => remesh(0) })) {
-    heading = 0;
-    await firstOpening();
-    await reopen();
-    before();
-    const annex = fixtureModel('annex', { idOffset: 100 }), { coordinateInfo } = model().geometryResult;
-    annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
-    useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-    const { counts, movedModelIds } = await realignFederationModels<RealignableModel>({
-      models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
-      anchorGeoref: { spatialReference: places.annex, coordinateInfo },
-      resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),
-      updateModel: (id, patch) => state().updateModel(id, patch),
+    const [first, reopened] = await firstAndReopened(async () => {
+      before();
+      const annex = fixtureModel('annex', { idOffset: 100 }), { coordinateInfo } = model().geometryResult;
+      annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
+      useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
+      const apart = await analyses();
+      assert.notEqual(await bringInStoredModelsToRealign('annex'), false, 'its shapes are read first');
+      const { counts, movedModelIds } = await realignFederationModels<RealignableModel>({
+        models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
+        anchorGeoref: { spatialReference: places.annex, coordinateInfo },
+        resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),
+        updateModel: (id, patch) => state().updateModel(id, patch),
+      });
+      assert.deepEqual([counts.aligned, movedModelIds], [1, [MODEL]], `${what}: the house was moved`);
+      state().bumpGeometryContentVersion(); // as the re-align does after it
+      await readAll(what);
+      const together = await analyses();
+      assert.notDeepEqual(together.boxes, apart.boxes);
+      return together;
     });
-    assert.deepEqual([counts.aligned, movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
-    for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, `${what}: ${name}`);
+    assert.deepEqual(reopened, first, what);
   }
 });
 

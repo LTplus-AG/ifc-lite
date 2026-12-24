@@ -8,7 +8,6 @@ import { getGlobalRenderer } from '../../hooks/useBCF.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '../../utils/instancedExport.js';
 import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { drawsStoredMeshes, keepsFlatMeshesStored } from '../geometry-backing/stored-flat-meshes';
-import { storedShapesDisplaced } from '../geometry-backing/stored-shapes-frame';
 import { hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { modelIndices } from '../model-placement/model-indices';
 import { buildMergedGLB } from './cesium-glb.js';
@@ -25,10 +24,9 @@ export function cesiumPlacementKey(state: PlacementState): string {
   }));
 }
 
-/** The visible models whose flat meshes stay in a stored copy, and whether each is still in place there. */
-export function storedModelsKey(state: Pick<ViewerState, 'models' | 'modelPlacement'>): string {
-  return [...state.models.values()].filter(drawsStoredMeshes)
-    .map((model) => `${model.id}${storedShapesDisplaced(state, model) ? '~' : ''}`).join('|');
+/** The visible models whose flat meshes stay in a stored copy. A turn brings them into memory first, so it changes this too (#14787). */
+export function storedModelsKey(state: Pick<ViewerState, 'models'>): string {
+  return [...state.models.values()].filter(drawsStoredMeshes).map((model) => model.id).join('|');
 }
 
 /** Everything the world-view GLB is a function of. */

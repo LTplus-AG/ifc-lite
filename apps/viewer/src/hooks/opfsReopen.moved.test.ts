@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #14770: a reopened model that is turned or moved. Until #14787 its stored shapes stay where they were, so no
- * index, file or picture may be made of them, also when the turn comes while the work already waits.
+ * #14770: a reopened model that is turned or moved. Indexes, files and pictures show it where it is now (#14787),
+ * and none is made of shapes from before and after when the change comes while the work already waits.
  */
 
 import '@/test/setup-dom.js';
@@ -25,6 +25,7 @@ import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
 import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
 import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
 import { noteLiveFrame } from '../lib/live-frame-count.js';
+import { subscribeModelRotationSync } from '../components/viewer/useModelRotationSync.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { buildPlacedSpatialIndex, createPlacementIndexSync } from '../lib/model-placement/spatial-index.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
@@ -34,9 +35,10 @@ import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
 import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
+import { rebuildScene } from '../test/reopened-model-control.js';
 import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
-import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { convergeAfterAdd, endAdd, hideUntilConverged } from './ingest/federationStoredModels.js';
 import { runIdsBcfExport } from './ids/idsBcfExport.js';
 import { setGlobalRendererRef } from './useBCF.js';
 
@@ -49,14 +51,17 @@ beforeEach(() => { discardInstancedShards(); modelRotationBaker.clear(); useView
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
-const DISPLACED = /“house” was turned, or moved to line up with another model/;
-/** Move and turn the model, as the store, the scene and `useModelRotationSync` do together. */
-const place = (x: number, angle = 0) => {
+/** Turn the model with the store's own command; `useModelRotationSync` listens meanwhile. */
+const turn = async (angle: number) => {
+  const stop = subscribeModelRotationSync();
+  try { await state().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] }); } finally { stop(); }
+};
+/** Move the model, as the store and the scene do together. */
+const place = (x: number) => {
   const scene = getGlobalRenderer()?.getScene();
   assert.ok(scene);
   (scene as unknown as Awaited<ReturnType<typeof reopen>>).setModelTranslation(0, [x, 0, 0]);
-  useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
-  modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle, pivot: [0, 0, 0] } }]]));
+  useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], locked: false }]])) });
 };
 /** One instanced box per [element, x], `width` wide, from an origin on x. */
 const shard = (occurrences: [number, number][], width = 1, originX = 0) => encodeInstancedShard(
@@ -77,7 +82,7 @@ function photographed(): { framed: number[][]; stop: () => void } {
   return { framed, stop: registerViewportCapture(taking, canvas, () => ({})) };
 }
 
-it('#14770 a report has no picture of an element whose stored shape is out of place, rather than one of the wrong place', async () => {
+it('#14787 the pictures of a report are aimed at a reopened model where the frame of a second model puts it', async () => {
   // Only a model without instanced shapes is moved to a shared frame. First in this file: the store remembers which model ids had any.
   await firstOpening([]);
   await reopen();
@@ -87,29 +92,37 @@ it('#14770 a report has no picture of an element whose stored shape is out of pl
   assert.deepEqual(framed, [[0, 1]], 'in place, the camera is aimed at the stored box');
 
   const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 }, { geometryResult } = model();
-  annex.geometryResult = { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])], coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
+  annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-  convergeFederationRtcFrame();
-  assert.equal(await snapshots.capture([1]), undefined, 'moved to a shared frame');
-  assert.equal(await snapshots.capture([1, 101]), undefined, 'nor a picture of the others alone');
-  assert.equal(framed.length, 1);
-  assert.ok(await snapshots.capture([101]), 'the other model still has pictures');
+  const added = hideUntilConverged('annex');
+  assert.equal(await convergeAfterAdd(added), true);
+  endAdd(added);
+  for (const ids of [[1], [1, 101], [101]]) assert.ok(await snapshots.capture(ids));
+  assert.deepEqual(framed.slice(1), [[-1000, -999], [-1000, 1], [0, 1]], 'moved to the shared frame');
   stop();
 });
 
-it('#14770 an element with a stored and an instanced shape is not framed by half of it once the model is turned', async () => {
+it('#14787 an element with a stored and an instanced shape is framed whole once the model is turned, like on a first opening', async () => {
+  const aimedAt = async () => {
+    const { framed, stop } = photographed(), snapshots = createSnapshotCapture();
+    assert.ok(snapshots);
+    assert.ok(await snapshots.capture([5]));
+    assert.deepEqual(framed, [[-0.5, 21]]);
+    await turn(Math.PI / 4);
+    for (const id of [5, 4, 1]) assert.ok(await snapshots.capture([id]));
+    await turn(0);
+    assert.ok(await snapshots.capture([5]));
+    assert.deepEqual(framed.at(-1), [-0.5, 21], 'heading 0');
+    stop();
+    return framed;
+  };
   await firstOpening();
+  const first = await aimedAt();
+  assert.notDeepEqual(first[1], first[0]);
+  discardInstancedShards();
+  modelRotationBaker.clear();
   await reopen();
-  const { framed, stop } = photographed(), snapshots = createSnapshotCapture();
-  assert.ok(snapshots);
-  assert.ok(await snapshots.capture([5]));
-  assert.deepEqual(framed, [[-0.5, 21]]);
-  place(0, Math.PI / 2);
-  assert.equal(await snapshots.capture([5]), undefined);
-  assert.ok(await snapshots.capture([4]), 'an instanced element turns with the model');
-  place(0);
-  assert.ok(await snapshots.capture([5]), 'heading 0');
-  stop();
+  assert.deepEqual(await aimedAt(), first);
 });
 
 for (const [opened, open] of [['reopened', reopen], ['newly opened', async () => {}]] as const) {
@@ -127,10 +140,10 @@ for (const [opened, open] of [['reopened', reopen], ['newly opened', async () =>
   });
 }
 
-it('#14770 an IDS export to BCF says that it could not aim at an element whose stored shape is out of place', async () => {
+it('#14787 an IDS export to BCF aims at an element of a reopened model, also once it is turned', async () => {
   await firstOpening();
   await reopen();
-  const { stop } = photographed();
+  const drawing = getGlobalRenderer(), { stop } = photographed();
   const report = { source: { kind: 'rules', ruleSet: { name: 'Fire' } }, timestamp: new Date(0), modelInfo: [], summary: {}, specificationResults: [{
     specification: { id: 'fire', name: 'Fire' }, status: 'fail', applicableCount: 1, passedCount: 0, failedCount: 1, passRate: 0,
     entityResults: [{ modelId: MODEL, expressId: 5, globalId: '0555555555555555555555', entityType: 'IfcWall', passed: false, requirementResults: [] }] }] } as unknown as ValidationReport;
@@ -142,12 +155,16 @@ it('#14770 an IDS export to BCF says that it could not aim at an element whose s
     return /Complete bounds .* were unavailable/.test([...project?.topics.values() ?? []][0]?.description ?? '');
   };
   assert.equal(await viewpointNote(), false, 'in place, the IDS export aims at the element');
-  place(0, Math.PI / 2);
-  assert.equal(await viewpointNote(), true, 'turned, it says that it could not');
+  await turn(Math.PI / 2);
+  const camera = getGlobalRenderer();
+  setGlobalRendererRef({ current: drawing });
+  rebuildScene(); // as the viewport does after a turn
+  setGlobalRendererRef({ current: camera });
+  assert.equal(await viewpointNote(), false, 'turned, it still does');
   stop();
 });
 
-it('#14770 a turned reopened model has no spatial index and a query says why; heading 0 brings the index back', async () => {
+it('#14787 the spatial index of a reopened model is built again where a turn puts it', async () => {
   await firstOpening();
   await reopen();
   Object.assign(getGlobalRenderer()!.getScene(), { isFinalizeInProgress: () => false });
@@ -155,23 +172,20 @@ it('#14770 a turned reopened model has no spatial index and a query says why; he
   const spatial = createSpatialAdapter(useViewerStore);
   const everything = { min: [-99, -99, -99] as [number, number, number], max: [99, 99, 99] as [number, number, number] };
   const found = () => spatial.queryBounds(MODEL, everything).map(({ expressId }) => expressId).sort();
-  const indexBack = async (what: string) => {
+  const indexBack = async (what: string, inPlace: number[]) => {
     for (let i = 0; i < 300 && !model().ifcDataStore.spatialIndex; i++) { noteLiveFrame(); await pause(10); }
     assert.deepEqual([...new Set(found())], [1, 2, 3, 4, 5], what);
+    // Wall 5 stands 20 m out: only an unturned model has it there.
+    assert.deepEqual(spatial.queryBounds(MODEL, { min: [20.1, 0.1, 0.1], max: [20.9, 0.9, 0.9] }).map(({ expressId }) => expressId), inPlace, what);
   };
   try {
     sync.refreshMissing(state());
-    await indexBack('unturned');
-    place(0, Math.PI / 2);
+    await indexBack('unturned', [5]);
+    await turn(Math.PI / 2);
     assert.equal(model().ifcDataStore.spatialIndex, undefined, 'the index from before the turn is withdrawn');
-    assert.equal(await buildPlacedSpatialIndex(state(), MODEL), false, 'and none is made of the instanced shapes alone');
-    assert.throws(found, DISPLACED);
-    assert.throws(() => spatial.raycast(MODEL, [0, 0.5, 0.5], [1, 0, 0]), DISPLACED);
-    assert.throws(() => spatial.queryFrustum(MODEL, { planes: [] }), DISPLACED);
-    for (let i = 0; i < 40; i++) { noteLiveFrame(); await pause(10); }
-    assert.equal(model().ifcDataStore.spatialIndex, undefined, 'the sync does not try to build one');
-    place(0);
-    await indexBack('heading 0');
+    await indexBack('turned', []);
+    await turn(0);
+    await indexBack('heading 0', [5]);
   } finally { stop(); sync.dispose(); }
 });
 
@@ -210,14 +224,6 @@ const FILES: Record<string, (during?: () => void) => Promise<number[]>> = {
   },
 };
 for (const [name, write] of Object.entries(FILES)) {
-  it(`#14770 a ${name} is refused when the model is turned after its shapes were collected`, async () => {
-    await firstOpening();
-    await reopen();
-    state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); // the one a turn rewrites in place
-    place(0);
-    await assert.rejects(write(() => place(0, Math.PI / 2)), DISPLACED);
-  });
-
   it(`#14770 a ${name} is refused when an element that is only in the stored copy is deleted while the file is made`, async () => {
     await firstOpening();
     await reopen();
@@ -247,19 +253,22 @@ for (const [name, write] of Object.entries(FILES)) {
     assert.deepEqual(await write(() => { long.setProperty(1, 'Pset_Own', 'P', 'changed'); }), [1, 2, 3, 4, 5], 'a property after 100,000 edits');
   });
 
-  it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {
-    await firstOpening();
-    await reopen();
-    assert.ok(await write(), 'in place, it is written');
-    let finish = () => {};
-    const running = withReleasedExportGeometry(() => new Promise<void>((resolve) => { finish = resolve; }), []);
-    const refused = assert.rejects(write(), /The model changed while/);
-    await pause(20);
-    place(50);
-    finish();
-    await running;
-    await refused;
-  });
+  for (const [what, change] of [['moved', () => place(50)], ['turned', () => turn(Math.PI / 2)]] as const) {
+    it(`#14770 a ${name} is refused when the model is ${what} while the export waits for an earlier one`, async () => {
+      await firstOpening();
+      await reopen();
+      assert.ok(await write(), 'in place, it is written');
+      let finish = () => {};
+      const running = withReleasedExportGeometry(() => new Promise<void>((resolve) => { finish = resolve; }), []);
+      const refused = assert.rejects(write(), /The model changed while/);
+      await pause(20);
+      await change();
+      finish();
+      await running;
+      await refused;
+      assert.deepEqual(await write(), [1, 2, 3, 4, 5], 'the next one is written');
+    });
+  }
 }
 
 it('#14770 the world view is still built when an element is renamed meanwhile: nothing would build it again', async () => {
@@ -323,10 +332,10 @@ it('#14770 a file is refused when its instanced shapes were read back during a d
 });
 
 /** What can happen to the model while its source file loads. */
-const CHANGES: Record<string, () => void> = {
+const CHANGES: Record<string, () => void | Promise<void>> = {
   removed: () => useViewerStore.setState({ models: new Map() }),
   replaced: () => useViewerStore.setState({ models: new Map([[MODEL, { ...model(), ifcDataStore: { ...model().ifcDataStore }, geometryResult: { ...model().geometryResult, meshes: [] } }]]) }),
-  turned: () => place(0, Math.PI / 2),
+  turned: () => turn(Math.PI / 2),
   moved: () => place(50),
 };
 for (const [what, change] of Object.entries(CHANGES)) {
@@ -335,14 +344,14 @@ for (const [what, change] of Object.entries(CHANGES)) {
     mock.method(GeometryProcessor.prototype, 'exportGlb', () => new Uint8Array(1));
     await firstOpening();
     await reopen();
-    let during = () => {};
-    const sourceFile = Object.assign(new File(['ISO-10303-21;'], 'house.ifc'), { arrayBuffer: async () => { during(); return new ArrayBuffer(8); } });
+    let during: () => void | Promise<void> = () => {};
+    const sourceFile = Object.assign(new File(['ISO-10303-21;'], 'house.ifc'), { arrayBuffer: async () => { await during(); return new ArrayBuffer(8); } });
     useViewerStore.setState({ mergeLayers: false, models: new Map([[MODEL, { ...model(), sourceFile }]]) });
     const write = () => produceNativeGlb(MODEL, model(), { visibleOnly: false, includeMetadata: true, lit: true, colorSource: 'rendering' });
     const unchanged = await write();
     assert.deepEqual([unchanged.fromSourceBytes, unchanged.blob.size], [true, 1]);
     during = change;
-    await assert.rejects(write(), what === 'turned' ? DISPLACED : /The model changed while/);
+    await assert.rejects(write(), /The model changed while/);
   });
 }
 

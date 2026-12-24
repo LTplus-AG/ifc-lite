@@ -269,7 +269,7 @@ pub(crate) fn create_side_walls<S: GeomScalar, M: MeshSink<S>>(
 
         // Skip degenerate edges (duplicate consecutive points)
         let edge = Vector3::new(p1.x - p0.x, p1.y - p0.y, S::from_f64(0.0));
-        if magnitude_squared3(&edge).value() < 1e-20 {
+        if magnitude_squared3(&edge).value() < crate::extrusion::SIDE_WALL_MIN_EDGE_LEN_SQ {
             continue;
         }
 

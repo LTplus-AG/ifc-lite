@@ -356,10 +356,33 @@ impl ProfileProcessor {
                 segment_points.reverse();
             }
 
-            // Append to result, avoiding duplicates at connection points
+            // Append to result, avoiding duplicates at connection points.
+            // Match `create_side_walls`'s squared edge-length floor so a
+            // near-coincident join (e.g. polyline to trimmed circle arc
+            // differing by ~1e-14) never splits a vertex across +0.0/-0.0 in
+            // f32 while side walls skip the zero-length edge (#14671).
             for pt in segment_points {
-                if all_points.last() != Some(&pt) {
+                let duplicate = all_points.last().is_some_and(|prev: &Point2<f64>| {
+                    *prev == pt
+                        || (pt - prev).norm_squared() < crate::extrusion::SIDE_WALL_MIN_EDGE_LEN_SQ
+                });
+                if !duplicate {
                     all_points.push(pt);
+                }
+            }
+        }
+
+        // Preserve exact-closing and already-f32-identical outlines bit-for-bit
+        // as before; only snap a closing point within the side-wall floor when
+        // f32 downcast would otherwise keep the two endpoints distinct (e.g.
+        // straddling 0.0) while `create_side_walls` skips the closing segment.
+        if depth == 0 && all_points.len() > 2 {
+            let first = all_points[0];
+            if let Some(last) = all_points.last_mut() {
+                if (last.x as f32 != first.x as f32 || last.y as f32 != first.y as f32)
+                    && (*last - first).norm_squared() < crate::extrusion::SIDE_WALL_MIN_EDGE_LEN_SQ
+                {
+                    *last = first;
                 }
             }
         }

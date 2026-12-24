@@ -19,13 +19,15 @@
  * A genuinely ambiguous slot (a number in `IfcValue`, which has 100+ REAL
  * members) is left for the caller's explicit `{ typed }` marker to resolve.
  *
- * Registry coverage is IFC4 (`SCHEMA_REGISTRY` is the parser's IFC4 pin); SELECT
- * definitions are highly stable across schema versions, and the `{ typed }`
- * marker is the version-independent escape hatch, so this is best-effort: an
- * entity the registry doesn't know simply isn't auto-qualified.
+ * Consults `form?.registry` (the file's own schema registry) and falls back to
+ * IFC4 (`SCHEMA_REGISTRY`) when no registry is supplied. IFC2X3 and IFC4
+ * disagree on whether several slots are `SELECT`s (notably the four structural
+ * boundary-condition classes, which are plain REAL measures in IFC2X3 and
+ * `SELECT`s in IFC4, #14981); an entity the active registry does not know is
+ * not auto-qualified.
  */
 
-import { getAllAttributesForEntity } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
@@ -89,24 +91,30 @@ export function getSelectDefinedLeaves(selectName: string, registry: SchemaRegis
   return leaves;
 }
 
-// Memoized `ENTITY` → Map<slotIndex, selectName> for scalar (non-aggregate)
-// slots whose declared type is a SELECT.
-const selectSlotCache = new Map<string, Map<number, string>>();
+// Memoized, per registry, `ENTITY` → Map<slotIndex, selectName> for scalar
+// (non-aggregate) slots whose declared type is a SELECT.
+const selectSlotCache = new WeakMap<SchemaRegistry, Map<string, Map<number, string>>>();
 
-function getSelectSlots(entityType: string): Map<number, string> {
+function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Registry()): Map<number, string> {
+  let cache = selectSlotCache.get(registry);
+  if (!cache) selectSlotCache.set(registry, (cache = new Map()));
   const key = entityType.toUpperCase();
-  const cached = selectSlotCache.get(key);
+  const cached = cache.get(key);
   if (cached) return cached;
   const slots = new Map<number, string>();
-  const attrs = getAllAttributesForEntity(entityType);
+  const canonical = IFC_ENTITY_NAMES[key] ?? entityType;
+  const entity = Object.prototype.hasOwnProperty.call(registry.entities, canonical)
+    ? registry.entities[canonical]
+    : undefined;
+  const attrs = entity?.allAttributes ?? entity?.attributes ?? [];
   attrs.forEach((attr, i) => {
     // Only scalar SELECT slots — an aggregate of a select carries a list value
     // and is left to the default serializer.
-    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type)) {
+    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type, registry)) {
       slots.set(i, attr.type);
     }
   });
-  selectSlotCache.set(key, slots);
+  cache.set(key, slots);
   return slots;
 }
 
@@ -143,8 +151,12 @@ function preferredBases(value: boolean | number | string): string[] {
  * `null` when zero or more-than-one members match — the ambiguous case the
  * `{ typed }` marker exists for.
  */
-function qualifyingMember(selectName: string, value: boolean | number | string): string | null {
-  const leaves = getSelectDefinedLeaves(selectName);
+function qualifyingMember(
+  selectName: string,
+  value: boolean | number | string,
+  registry: SchemaRegistry = ifc4Registry(),
+): string | null {
+  const leaves = getSelectDefinedLeaves(selectName, registry);
   if (leaves.size === 0) return null;
   for (const family of preferredBases(value)) {
     const matches: string[] = [];
@@ -169,10 +181,11 @@ export function serializeQualifiedSelectSlot(
   value: IfcAttributeValue,
   form?: SlotForm,
 ): string | null {
-  const selectName = getSelectSlots(entityType).get(index);
+  const registry = form?.registry ?? ifc4Registry();
+  const selectName = getSelectSlots(entityType, registry).get(index);
   if (selectName === undefined) return null;
   if (!isQualifiableScalar(value)) return null;
-  const member = qualifyingMember(selectName, value);
+  const member = qualifyingMember(selectName, value, registry);
   if (member === null) return null;
   return serializeTypedMarker(member, value, form);
 }

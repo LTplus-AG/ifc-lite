@@ -388,25 +388,26 @@ arguments) and behind the CLI's `--format ifc`, which refuses a zero-match
 
 ### Warnings of an IFC export
 
-`bim.export.ifc` returns only the file. An export can leave out or change a value
-that the target schema cannot hold, or save a value without its unit. Pass
-`onWarnings` to receive those messages. It is called once with all of them, and
-not at all if there are none:
+An export can leave out or change a value that the target schema cannot hold. In the
+headless SDK, pass `onWarnings` to receive those messages:
 
 ```ts
-const file = bim.export.ifc(undefined, {
+bim.export.ifc(undefined, {
   schema: 'IFC4',
   onWarnings: (warnings) => console.log(warnings.join('\n')),
 });
 ```
 
-Without it, the headless SDK and the viewer print each message with
-`console.warn`, and the viewer also shows a notice. `ifc-lite export` prints them
-to stderr. The MCP tools that write an IFC file return them as `warnings`.
+Without it, the headless SDK prints each message with `console.warn`.
 
-A sandboxed script cannot pass a callback. It finds the messages in its log at
-level `warn`, and the viewer shows its notice for scripts too. Another host of the
-sandbox can receive them through `onExportWarnings` in the sandbox configuration.
+`onWarnings` does not exist in a script that runs in the viewer. There the export
+shows a notice and prints each message to the browser console. `ifc-lite export`
+prints them to stderr.
+
+The messages also name a value that was saved without its unit. A sandboxed script
+finds them in its log at level `warn`. Another host of the sandbox can receive them
+through `onExportWarnings` in the sandbox configuration. The MCP tools that write a
+file return them as `warnings`.
 
 ### Textured IFC exports in the web viewer
 

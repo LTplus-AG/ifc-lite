@@ -138,13 +138,13 @@ export function edgeOpinions(
 
 /** One `children` record per IFCX node, from the opinions of each edge name in order. */
 export function childRecords(edges: Iterable<[string, ReadonlyArray<string | null>]>): Array<Record<string, string | null>> {
-  const records: Array<Record<string, string | null>> = [];
+  const records: Array<Map<string, string | null>> = [];
   for (const [name, opinions] of edges) {
     opinions.forEach((opinion, i) => {
-      (records[i] ??= {})[name] = opinion;
+      (records[i] ??= new Map()).set(name, opinion);
     });
   }
-  return records;
+  return records.map(record => Object.fromEntries(record));
 }
 
 /**

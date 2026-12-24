@@ -201,6 +201,13 @@ export class GeometryProcessor extends GeometryProcessorStreaming {
     return this.bridge.exportStep(buffer, schema, included, mutationsJson);
   }
 
+  /** Like {@link exportStep}; also returns what the file holds otherwise than given, such as a rounded value. */
+  exportStepWithWarnings(
+    buffer: Uint8Array, schema = '', included: Uint32Array | undefined = undefined, mutationsJson = '',
+  ): { content: Uint8Array; warnings: string[] } | null {
+    return this.bridge?.isInitialized() ? this.bridge.exportStepWithWarnings(buffer, schema, included, mutationsJson) : null;
+  }
+
   exportIfcx(buffer: Uint8Array, onlyKnownProperties = true, pretty = false): Uint8Array | null {
     if (!this.bridge?.isInitialized()) return null;
     return this.bridge.exportIfcx(buffer, onlyKnownProperties, pretty);

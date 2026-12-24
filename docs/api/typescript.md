@@ -255,6 +255,7 @@ class GeometryProcessor {
   exportJson(/* ... */): Uint8Array | null;
   exportJsonld(/* ... */): Uint8Array | null;
   exportStep(/* ... */): Uint8Array | null;
+  exportStepWithWarnings(/* as exportStep */): { content: Uint8Array; warnings: string[] } | null;
   exportIfcx(buffer, onlyKnownProperties?, pretty?): Uint8Array | null;
   exportMerged(buffers: Uint8Array[], schema?): Uint8Array | null;
   exportUsd(buffer): Uint8Array | null;

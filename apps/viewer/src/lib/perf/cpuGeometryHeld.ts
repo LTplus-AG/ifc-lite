@@ -60,6 +60,8 @@ export interface CpuGeometryHeld {
   /** Buffer bytes reachable from more than one holder. */
   sharedBytes: number;
   owners: Record<string, CpuGeometryOwnerBytes>;
+  /** Images held only for ground that a building pad covers (#14906), at 4 bytes per pixel; not in `totalBytes`. */
+  keptImages: { images: number; bytes: number };
   /** Wall time of the walk, ms. */
   walkMs: number;
 }
@@ -107,9 +109,17 @@ export function createCpuGeometryAccount(): { visit: CpuGeometryVisitor; result(
     }
     const owners: Record<string, CpuGeometryOwnerBytes> = {};
     for (const [name, i] of ownerIndex) owners[name] = snapshot[i];
-    return { totalBytes, buffers: buffers.size, byKind, sharedBytes, owners, walkMs };
+    return { totalBytes, buffers: buffers.size, byKind, sharedBytes, owners, keptImages: { images: 0, bytes: 0 }, walkMs };
   };
   return { visit, result };
+}
+
+/** The distinct images of `kept` that none of `shown` has. */
+function imagesOnlyIn(kept: Iterable<readonly MeshData[]>, shown: Iterable<readonly MeshData[]>): CpuGeometryHeld['keptImages'] {
+  const imagesOf = (lists: Iterable<readonly MeshData[]>) => new Set([...lists].flat().flatMap((mesh) => mesh.textureBitmap ?? mesh.texture ?? []));
+  const inUse = imagesOf(shown);
+  const only = [...imagesOf(kept)].filter((image) => !inUse.has(image));
+  return { images: only.length, bytes: only.reduce((sum, { width, height }) => sum + width * height * 4, 0) };
 }
 
 type MeshList = { meshes?: readonly MeshData[] | null } | null | undefined;
@@ -147,12 +157,14 @@ export function measureCpuGeometryHeld(sources: CpuGeometrySources): CpuGeometry
     for (const array of model.preAlignment?.positions ?? []) account.visit('store.preAlignment', array, 'positions');
     for (const array of model.preAlignment?.normals ?? []) if (array) account.visit('store.preAlignment', array, 'normals');
   }
-  for (const list of sources.uncutTerrain ?? []) visitList('siteContext.uncutTerrain', list);
+  const uncutTerrain = [...(sources.uncutTerrain ?? [])];
+  for (const list of uncutTerrain) visitList('siteContext.uncutTerrain', list);
   for (const stash of sources.removedMeshes ?? []) visitList('store.removedMeshes', stash.meshes);
   // The top-level result aliases the active model; report it only when distinct.
   if (!models.some(model => model.geometryResult?.meshes === sources.geometryResult?.meshes)) {
     visitList('store.geometryResult', sources.geometryResult?.meshes);
   }
   sources.renderer?.visitCpuGeometry(account.visit);
-  return account.result(performance.now() - start);
+  const keptImages = imagesOnlyIn(uncutTerrain, models.map((model) => model.geometryResult?.meshes ?? []));
+  return { ...account.result(performance.now() - start), keptImages };
 }

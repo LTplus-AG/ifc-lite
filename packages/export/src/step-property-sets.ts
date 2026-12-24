@@ -126,7 +126,11 @@ export function generatePropertyAndQuantitySetEntities(
       pass.countSchema,
     );
     append(newEntities);
-    for (const { id, type, rounded } of newEntities.memberCopies) noteRoundedRecord(pass, id, type, rounded);
+    for (const { id, type, rounded, refused } of newEntities.memberCopies) {
+      noteRoundedRecord(pass, id, type, rounded);
+      // A shared property is copied more than once, and its own record may have said it already.
+      pass.warnings.push(...refused.filter((message) => !pass.warnings.includes(message)));
+    }
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
@@ -250,6 +254,8 @@ export function generatePropertyAndQuantitySetEntities(
         pass.modifiedAttributes.get(entityId),
         pass.sourceSchema,
         pass.overlayActive,
+        undefined,
+        pass.countSchema,
       );
     }
     if (mutated === null) {

@@ -245,3 +245,16 @@ fn a_heavy_corner_at_a_tiny_parameter_14225() {
     let point = net.jet(1e-170, 1e-170).point;
     assert!(close(point.x, 0.5) && close(point.y, 0.5), "{point:?}");
 }
+
+/// #14733: a control point whose basis value is tiny decides where its weight
+/// is huge. The untrimmed grid's last row lies a millionth inside the domain,
+/// so its first basis value is 1e-12, below the cutoff that left it out: the
+/// row was drawn at the wrong end. The trim evaluator never had a cutoff.
+#[test]
+fn a_heavy_point_counts_however_small_its_basis_14733() {
+    let strip = Strip::new(2, &[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)], &[1e20, 1.0, 1.0], &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    let point = strip.net().jet(1.0 - 1e-6, 0.0).point;
+    assert!(point.x.abs() < 1e-6 && point.y.abs() < 1e-6, "{point:?}");
+    let (x, y) = strip.drawn(4, 4);
+    assert!(x.abs() < 1e-6 && y.abs() < 1e-6, "the last row is drawn at ({x}, {y})");
+}

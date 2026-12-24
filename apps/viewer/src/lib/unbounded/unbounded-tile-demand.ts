@@ -10,9 +10,10 @@ import {
 } from './unbounded-demand-scheduler.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
-import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { center, completeTile, incompleteTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
+import type { UnshownObjects } from './unbounded-unshown-objects.js';
 
 type Point = readonly [number, number, number];
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
@@ -34,6 +35,7 @@ interface DemandOptions {
   meshers: Pick<RecyclingMesherPool, 'mesh'>;
   layer: TileLayer;
   signal: AbortSignal;
+  unshown?: UnshownObjects;
   onWarning: (error: Error) => void;
   onUpload: (tile: UnboundedTilePayload) => void;
 }
@@ -165,9 +167,9 @@ export class TileDemand {
 
   /** Objects that share a tile by their position can need more mesh than a tile may have. Show them in two tiles then. */
   private splitTile(tile: UnboundedTileMeta, productIds: Uint32Array): boolean {
-    const half = productIds.length >>> 1;
+    const half = productIds.length >>> 1, parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
+    if (!half) this.options.unshown?.cannotDraw(parts[0]!, productIds);
     if (!half) return false;
-    const parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
     this.lastId = (this.lastId ?? this.places.tiles.length) + 1;
     const other = { ...tile, tileId: this.lastId, sampleProductId: productIds[half]!, suppressHlod: true };
     parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
@@ -208,7 +210,7 @@ export class TileDemand {
   private productsIn(tile: UnboundedTileMeta): number { return this.split.get(tile.tileId)?.length ?? tile.productCount; }
 
   private start(tile: UnboundedTileMeta, job: (tile: UnboundedTileMeta) => Promise<void>): void {
-    const { signal, onWarning } = this.options, id = tile.tileId;
+    const { signal, onWarning, unshown } = this.options, id = tile.tileId;
     this.running.add(id);
     this.attempted.add(id);
     void job.call(this, tile).catch(error => {
@@ -216,10 +218,12 @@ export class TileDemand {
       const err = error instanceof Error ? error : new Error(String(error));
       if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
       onWarning(err);
+      this.places.couldNotRead(id);
     }).finally(() => {
       this.running.delete(id);
       if (job === this.place) this.placing = false;
       this.pump();
+      if (!signal.aborted) unshown?.judge(this.places.unplaced, this.split, !this.running.size);
     });
   }
 
@@ -329,9 +333,7 @@ export class TileDemand {
     if (!payload || payload.tileId !== id) {
       const productIds = part ?? await cache.readTileProducts(id);
       if (!needed()) return;
-      if (!part && (!productIds.length || productIds.length !== tile.productCount)) {
-        throw new Error('Invalid IFC tile product index for tile ' + id);
-      }
+      if (!part && (!productIds.length || productIds.length !== tile.productCount)) throw new Error('Invalid IFC tile product index for tile ' + id);
       let result: EncodedTile;
       try {
         result = await meshers.mesh({ tileId: id, productIds, originYup: center(tile.min, tile.max) }, signal);
@@ -345,16 +347,10 @@ export class TileDemand {
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
-        const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
-          ' missing references, ' + result.missingProducts.length + ' missing products, ' +
-          result.failedProducts.length + ' failed products)';
+        onWarning(incompleteTile(id, result));
+        this.options.unshown?.cannotDraw(this.parts.get(id)?.[0] ?? tile, [...result.missingProducts, ...result.failedProducts]);
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
-        if (!payload.flatTriangles && !payload.instanceCount) {
-          this.markPermanentFailure(id);
-          onWarning(new Error(message));
-          return;
-        }
-        onWarning(new Error(message));
+        if (!payload.flatTriangles && !payload.instanceCount) return void this.markPermanentFailure(id);
       }
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));

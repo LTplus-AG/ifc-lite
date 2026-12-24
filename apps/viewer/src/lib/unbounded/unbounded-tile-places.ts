@@ -18,6 +18,8 @@ export class TilePlaces {
   private readonly copies = new Map<number, UnboundedTileMeta>();
   /** Tiles, and parts of tiles, whose place is not known yet. */
   private open: UnboundedTileMeta[] = [];
+  /** Those of them that could not be read. That may work the next time. */
+  private readonly unread = new Set<number>();
 
   constructor(tiles: readonly UnboundedTileMeta[]) {
     this.tiles = tiles.map(tile => {
@@ -39,8 +41,16 @@ export class TilePlaces {
 
   next(ready: (tileId: number) => boolean): UnboundedTileMeta | undefined { return this.open.find(tile => ready(tile.tileId)); }
 
+  /** The tiles whose place nobody knows, without those that could not be read. */
+  get unplaced(): readonly UnboundedTileMeta[] { return this.open.filter(tile => !this.unread.has(tile.tileId)); }
+
+  couldNotRead(tileId: number): void { this.unread.add(tileId); }
+
   /** `other` has some of the products of `tile` now. */
-  split(tile: UnboundedTileMeta, other: UnboundedTileMeta): void { if (this.isOpen(tile)) this.open.push(other); }
+  split(tile: UnboundedTileMeta, other: UnboundedTileMeta): void {
+    this.unread.delete(tile.tileId);
+    if (this.isOpen(tile)) this.open.push(other);
+  }
 
   /** Its mesh can never be had. */
   drop(tileId: number): void { this.open = this.open.filter(tile => tile.tileId !== tileId); }

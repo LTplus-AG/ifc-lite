@@ -88,6 +88,17 @@ export const pack27Fr = {
   "unboundedStreaming.frame.noGeometry": "La sélection n’a pas de géométrie propre sur laquelle zoomer",
   "unboundedStreaming.frame.incomplete": "Tous les éléments sélectionnés n’ont pas pu être mesurés ; certains peuvent se trouver hors de la vue",
   "unboundedStreaming.frame.failed": "Impossible de déterminer la position de la sélection dans le modèle",
+  "unboundedStreaming.unshown.heading": "Certains objets ne peuvent pas être affichés",
+  "unboundedStreaming.unshown.undrawable": {
+    one: "Jusqu’ici, {countDisplay} objet de ce fichier n’a pas pu être dessiné : ses données sont illisibles ou sa forme est trop détaillée.",
+    many: "Jusqu’ici, {countDisplay} d’objets de ce fichier n’ont pas pu être dessinés : leurs données sont illisibles ou leur forme est trop détaillée.",
+    other: "Jusqu’ici, {countDisplay} objets de ce fichier n’ont pas pu être dessinés : leurs données sont illisibles ou leur forme est trop détaillée.",
+  },
+  "unboundedStreaming.unshown.unplaced": {
+    one: "La position de {countDisplay} objet n’est pas encore connue, il n’est donc pas affiché. Déplacez la vue pour poursuivre la recherche.",
+    many: "La position de {countDisplay} d’objets n’est pas encore connue, ils ne sont donc pas affichés. Déplacez la vue pour poursuivre la recherche.",
+    other: "La position de {countDisplay} objets n’est pas encore connue, ils ne sont donc pas affichés. Déplacez la vue pour poursuivre la recherche.",
+  },
   "modelLoad.partUnreadable": "Une partie de « {model} » n’a pas pu être lue et manque dans la vue 3D. Essayez de rouvrir le fichier.",
   "modelLoad.shapesChanged": "Le modèle a changé pendant la préparation du résultat, il n’y en a donc pas. Réessayez.",
   "modelLoad.shapesDisplaced": "« {model} » a été tourné ou aligné sur un autre modèle après son ouverture depuis la copie enregistrée dans ce navigateur. Ses formes seraient au mauvais endroit, il n’y a donc pas de résultat. Rouvrez le fichier seul, laissez l’orientation à 0 et réessayez.",

@@ -107,6 +107,19 @@ describe('replaceEntityMeshesPatch (#6232)', () => {
       assert.equal(whole.textureBitmap, brick);
     });
 
+    it('stay with their model: another one can have the same record number and file name', () => {
+      // Each model's records are offset on load, so record 5 is 105 here and 1005 there.
+      const here = picture(), there = picture();
+      const both = open([textured(1, 105, 'brick.png', here)]);
+      const second = open([textured(1001, 1005, 'brick.png', there)]);
+      both.models.set('n', { ...second.models.get('m')!, id: 'n' });
+      const moved = textured(1, 105, 'brick.png'), theirs = textured(1001, 1005, 'brick.png');
+      const after = replace(both, 1, moved);
+      replaceEntityMeshesPatch(after, 'n', new Map([[1001, [theirs]]]));
+      assert.equal(moved.textureBitmap, here);
+      assert.equal(theirs.textureBitmap, there);
+    });
+
     it('cost no extra walk over the meshes of the model', () => {
       const others = [2, 3, 4].map((id) => textured(id, 100 + id, `${id}.png`, picture()));
       for (const [name, next] of [['plain', mesh(1, 5)], ['found', textured(1, 102, '2.png')], ['missing', textured(1, 999, 'x.png')]] as const) {

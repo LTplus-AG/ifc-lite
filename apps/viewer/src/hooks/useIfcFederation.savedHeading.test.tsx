@@ -93,6 +93,7 @@ async function open(...ids: string[]) {
   useViewerStore.setState({ modelPlacement: emptyPlacementState() });
   render(<Probe />);
   react.IS_REACT_ACT_ENVIRONMENT = false;
+  if (ids.length === 0) return;
   state().addModel(model(ids[0], 1, ids[0] === 'far' ? FAR : null));
   await wait();
   for (const [index, id] of ids.slice(1).entries()) await add(id, index + 2);
@@ -344,6 +345,100 @@ it('#14889 a house that only loaded in part is turned about the same point, and 
     assert.deepEqual(savedHouse()?.rotation, before?.rotation);
   }
 });
+
+for (const field of [false, true]) {
+  it(`#14889 a house that is loading alone keeps the heading of its own place when a room brings in the far model, saved ${field ? 'with' : 'by an earlier viewer without'} its offset`, async () => {
+    await open('house');
+    await turn(QUARTER, [4.1, 0.3, 0.2]);
+    const turned = corners();
+    if (!field) rewrite({ pivotOffset: undefined });
+    await open();
+    state().addModel({ ...model('house', 1, null), loadState: 'streaming-geometry' });
+    await wait();
+    assert.deepEqual(corners(), turned);
+    state().addModel(roomModel());
+    await wait();
+    assert.deepEqual([corners(), heading().pivot], [turned, [4.1, 0.3, 0.2]], 'when the room is there');
+    state().updateModel('house', { loadState: 'complete' });
+    await add('more', 3);
+    assert.deepEqual([corners(), heading()], [turned, { angle: QUARTER, pivot: PIVOT }], 'on the shared frame');
+  });
+}
+
+const OWN: ModelRotation['pivot'] = [4.1, 0.3, 0.2], MINE: ModelRotation['pivot'] = [1, 1, 0];
+const rounded = ({ angle, pivot }: ModelRotation) => ({ angle, pivot: pivot.map((value) => Math.round(value * 1e6) / 1e6) });
+/** `id` is loading beside the room model, and an earlier viewer saved its heading about a point in its own frame, because it could not be moved. */
+async function openOldRecord(id: string, drawn: boolean, pivot = OWN) {
+  await open('far', id);
+  const manifest = makePlacementManifest(state().models, new Map([[id, { translation: [0, 0, 0], rotation: { angle: QUARTER, pivot }, locked: false }]]), placementFrameKey(state()));
+  localStorage.setItem(key(), JSON.stringify({ ...manifest, models: manifest.models.map((one) => ({ ...one, pivotOffset: undefined })) }));
+  await open();
+  state().addModel({ ...model(id, 1, null), loadState: 'streaming-geometry', ...(drawn ? {} : { geometryResult: null }) });
+  state().addModel(roomModel());
+  await wait();
+  assert.equal(heading(id).angle, QUARTER);
+}
+/** The part arrives that says that `id` cannot be moved, and the model is complete. */
+async function finishUnmovable(id: string) {
+  noteInstancedShardModel(id);
+  state().updateModel(id, { loadState: 'complete', geometryResult: state().models.get(id)?.geometryResult ?? model(id, 1, null).geometryResult });
+  await wait();
+}
+/** `id` stands the same when it is opened from what is saved, in either order. */
+async function staysWhenReopened(id: string, locked = false) {
+  const stood = corners(id);
+  for (const order of [['far', id], [id, 'far']]) {
+    await open(...order);
+    assert.deepEqual([corners(id), placementFor(state().modelPlacement, id).locked], [stood, locked], order.join(', '));
+  }
+}
+
+const UNDO = () => state().undoModelTranslation(), REDO = () => state().redoModelTranslation();
+for (const [name, id, meanwhile, after, expected] of [
+  ['stays', 'block', () => {}, () => {}, { angle: 1, pivot: MINE }],
+  ['is there again after undo and redo', 'slab', () => {}, () => { UNDO(); REDO(); }, { angle: 1, pivot: MINE }],
+  ['is there again when it was undone meanwhile', 'plate', UNDO, REDO, { angle: 1, pivot: MINE }],
+  ['can be undone to the saved one', 'beam', () => {}, UNDO, { angle: QUARTER, pivot: OWN }],
+] as Array<[string, string, () => void, () => void, ModelRotation]>) {
+  it(`#14889 a heading the user gives a loading model with an old record, before it is known that it cannot be moved, ${name}`, async () => {
+    await openOldRecord(id, true);
+    state().setModelRotation([id], { angle: 1, pivot: MINE });
+    meanwhile();
+    await wait();
+    await finishUnmovable(id);
+    after();
+    await wait();
+    assert.deepEqual(rounded(heading(id)), rounded(expected));
+    await staysWhenReopened(id);
+  });
+}
+
+it('#14889 a heading whose angle alone the user changes while the model loads keeps the point of its old record', async () => {
+  await openOldRecord('stair', true, [4.10004, 0.30003, 0.2]);
+  // As the panel does it: the shown point, rounded, and no height.
+  const [x, y] = heading('stair').pivot.map((value) => Number(value.toFixed(4)));
+  assert.notDeepEqual([x, y], heading('stair').pivot.slice(0, 2));
+  state().setModelRotation(['stair'], { angle: 1, pivot: [x, y, 0] });
+  await wait();
+  await finishUnmovable('stair');
+  assert.deepEqual([heading('stair').angle, ...heading('stair').pivot.slice(0, 2).map((value) => Number(value.toFixed(3)))], [1, OWN[0], OWN[1]]);
+  await staysWhenReopened('stair');
+});
+
+for (const [id, drawn] of [['post', false], ['wall', true]] as const) {
+  it(`#14889 a model with an old record that is locked while it loads, and cannot be moved, is turned about the same point the next time (${drawn ? 'drawn already' : 'not drawn yet'})`, async () => {
+    await openOldRecord(id, drawn);
+    const old = saved(id);
+    state().setModelPositionLocked(id, true);
+    await wait();
+    assert.deepEqual([old?.rotation?.pivot, saved(id)], [OWN, old], 'the record stays until it can be read');
+    await finishUnmovable(id);
+    assert.deepEqual(rounded(heading(id)), { angle: QUARTER, pivot: [...OWN] });
+    assert.deepEqual([saved(id)?.locked, saved(id)?.pivotOffset], [true, [0, 0, 0]]);
+    assert.deepEqual(corners(id), [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
+    await staysWhenReopened(id, true);
+  });
+}
 
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {

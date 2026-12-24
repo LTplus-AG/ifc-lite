@@ -17,6 +17,7 @@ import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
+import type { StoreApi } from 'zustand';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
@@ -24,6 +25,8 @@ import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCacheKey.js';
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
+import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
+import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { emptyPlacementState } from '../lib/model-placement/state.js';
 import { seedSharedMeshedIds } from '../lib/object-count.js';
@@ -36,6 +39,7 @@ import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
+import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { configureMutationView } from '../utils/configureMutationView.js';
 import { fixtureModel, fixtureModels } from './store-fixture.js';
 
@@ -205,6 +209,29 @@ export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean;
   assert.equal(outcome, 'served', 'the stored copy was used');
   assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
   return scene;
+}
+
+/**
+ * Run `work` once `scene`, that of a reopened model, has really released its shapes. `occurrences` are the instanced ones
+ * that can be read back. The test file imports `fake-indexeddb/auto`.
+ */
+export async function withReleasedScene(scene: Scene, occurrences: [number, number, number?][], work: () => Promise<void>): Promise<void> {
+  const store = useViewerStore as unknown as StoreApi<TapState>;
+  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `released-${process.pid}-${occurrences.length}`, locks: null } } as never });
+  try {
+    // The reopen drew its instanced shapes before the backing started, so they count only once supplied anew and stated whole.
+    discardInstancedShards();
+    const supply = instancedShardSupplyToken(MODEL);
+    enqueueInstancedShards(MODEL, [shard(occurrences)], supply);
+    drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
+    completeInstancedShardSupply(MODEL, 1, supply);
+    const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
+    assert.equal(status.complete, true);
+    scene.releaseGeometryData();
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getInstancedClashSnapshot().entityMap.size, 0, 'the scene no longer answers for its instanced shapes');
+    await work();
+  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
 }
 
 const undo: Array<() => void> = [];

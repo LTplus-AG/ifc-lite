@@ -25,6 +25,7 @@ import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snaps
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -98,6 +99,8 @@ export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
+  const unread = storedSceneRead();
+  if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read

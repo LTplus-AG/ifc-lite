@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
 import { carryDetectedLift } from '@/lib/clash/level-shift';
 import { atOneStoreyHeight, ClashRunInterruptedError } from '@/lib/clash/one-storey-height';
@@ -148,6 +149,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     prepared?: ReturnType<typeof beginAbortableRun>,
     presets: ClashRunHostContext['presets'] = [],
   ): Promise<void> => {
+    const unread = storedSceneRead();
+    if (unread) await unread; // before the stamp: a result over the data that is being read is not out of date (#14752)
     const {
       runEpoch: myEpoch,
       controller: abortController,
@@ -248,6 +251,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const runPresets = async (presets: ClashPreset[], request: ClashRunRequest): Promise<void> => {
     // The definitions this run uses, frozen now: the host's run document must describe these, not later edits.
     const presetSnapshot = structuredClone(presets);
+    const unread = storedSceneRead();
+    if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
     const state = useViewerStore.getState();
     const models = evaluatorModelsFromState(state);
     const tagInputs = captureModelTagInputs(presets, state.modelTagAssignments);
@@ -309,6 +314,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     return runPresets([preset], { kind: 'preset', presetId, name: preset.name });
   };
   const runDuplicates = async (): Promise<void> => {
+    const unread = storedSceneRead();
+    if (unread) await unread;
     const { runEpoch: myEpoch, controller: abortController, guard } = beginAbortableRun(runEpochRef, runAbortRef);
     const owns = (): boolean => stillWanted(myEpoch) && guard.isCurrent();
     const stamp = captureAnalysisStamp(true);

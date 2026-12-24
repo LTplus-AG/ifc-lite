@@ -237,16 +237,20 @@ for (const ending of ['served', 'miss'] as const) it(`what a user does before th
   assert.equal(state().editEnabled, true);
 });
 
-it('a clash check before the data is read is refused, not answered with "no clashes" (#14760)', options, async (t) => {
-  const first = ifc('first', 3), refused: unknown[] = [];
+for (const kind of ['runAll', 'runDuplicates'] as const) it(`a clash check before the data is read waits for it, and does not answer "no clashes" (#14760, ${kind})`, options, async (t) => {
+  const first = ifc('first', 3), early: unknown[] = [];
   const detection = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation() {} });
+  let running: Promise<void> | undefined;
+  useViewerStore.setState({ clashResult: null, clashError: null, clashErrorKind: null });
   const outcome = await reopen(t, first.file, 'before the data is read', async () => {
-    for (const run of [detection.runAll, detection.runDuplicates]) {
-      useViewerStore.setState({ clashError: null, clashErrorKind: null });
-      await run();
-      refused.push([state().clashResult, state().clashErrorKind, Boolean(state().clashError), state().clashRunning]);
-    }
+    running = detection[kind]().then(() => { early.push('done'); });
+    await new Promise((done) => setTimeout(done, 300)); // longer than a run waits for a frame
+    early.push(state().clashResult, state().clashError);
   });
   assert.equal(outcome, 'served');
-  assert.deepEqual(refused, [[null, 'unavailable', true, false], [null, 'unavailable', true, false]]);
+  await act(async () => { await running; });
+  assert.deepEqual(early, [null, null, 'done']);
+  // It has read the model by then: this scene is a stand-in without the instanced shapes the copy names.
+  assert.deepEqual([state().clashResult, state().clashErrorKind, state().clashRunning], [null, 'unavailable', false]);
+  assert.match(state().clashError ?? '', /Some shapes of “first\.ifc” could not be read/);
 });

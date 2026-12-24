@@ -17,13 +17,10 @@ import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor } from '@
 import type { ValidationReport } from '@ifc-lite/ids';
 import type { Renderer } from '@ifc-lite/renderer';
 import { initSync } from '@ifc-lite/wasm';
-import type { StoreApi } from 'zustand';
 import { produceNativeGlb } from '../lib/export/native-glb.js';
 import { createSnapshotCapture } from '../lib/export/report/snapshots.js';
 import { buildCesiumModelForView } from '../lib/geo/cesium-model-glb.js';
 import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
-import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
-import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
 import { noteLiveFrame } from '../lib/live-frame-count.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { buildPlacedSpatialIndex, createPlacementIndexSync } from '../lib/model-placement/spatial-index.js';
@@ -32,9 +29,9 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { registerViewportCapture } from '../lib/viewport-capture.js';
 import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
-import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
-import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '../test/reopened-model-fixture.js';
+import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { runIdsBcfExport } from './ids/idsBcfExport.js';
@@ -276,22 +273,7 @@ it('#14770 the world view is still built when an element is renamed meanwhile: n
 async function released(occurrences: [number, number][], work: (scene: Awaited<ReturnType<typeof reopen>>) => Promise<void>): Promise<void> {
   await firstOpening();
   const scene = await reopen();
-  const store = useViewerStore as unknown as StoreApi<TapState>;
-  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `moved-${process.pid}-${occurrences.length}`, locks: null } } as never });
-  try {
-    // The reopen drew its instanced shapes before the backing started, so they count only once supplied anew and stated whole.
-    discardInstancedShards();
-    const supply = instancedShardSupplyToken(MODEL);
-    enqueueInstancedShards(MODEL, [shard(occurrences)], supply);
-    drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
-    completeInstancedShardSupply(MODEL, 1, supply);
-    const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
-    assert.equal(status.complete, true);
-    scene.releaseGeometryData();
-    assert.equal(scene.isGeometryDataReleased(), true);
-    assert.equal(scene.getInstancedClashSnapshot().entityMap.size, 0, 'the scene no longer answers for its instanced shapes');
-    await work(scene);
-  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
+  await withReleasedScene(scene, occurrences, () => work(scene));
 }
 const exportedElements = () => withReleasedExportGeometry((context) =>
   withInstancedMeshes(model().geometryResult, instancedModelRangeOf(MODEL, state().models), context).meshes.map((mesh) => mesh.expressId).sort(), [MODEL]);

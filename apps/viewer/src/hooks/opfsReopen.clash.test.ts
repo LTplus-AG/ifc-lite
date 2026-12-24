@@ -9,9 +9,11 @@
  */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, it } from 'node:test';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { Rule } from '@ifc-lite/rules';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { Scene } from '../../../../packages/renderer/src/scene.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
@@ -19,9 +21,10 @@ import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { createClashDetection } from '../lib/clash/clash-native-detection.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
+import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -46,6 +49,61 @@ it('#14760 clash detection gets the same shapes, and #14759 the total the same t
   const again = await reopen();
   assert.deepEqual(triangles(again), counted);
   assert.deepEqual(await clashInput(), expected);
+});
+
+const gatheredRefs = async () => (await gatherClashElements()).elements.map(({ ref }) => ref).sort();
+
+it('#14752 clash detection asked for between the drawn scene and its data has every shape', async () => {
+  await firstOpening();
+  const expected = [await clashInput(), await gatheredRefs()];
+  let early: Promise<unknown[]> | undefined;
+  await reopen({ inGap() { early = Promise.all([clashInput(), gatheredRefs()]); } });
+  assert.deepEqual(await early, expected);
+});
+
+it('#14752 so has one whose instanced shapes are read back, as the scene released them meanwhile', async (t) => {
+  // A shape that was read back has a key of its own, and the box of its placed corners instead of a rounded-out one.
+  const shapes = (input: Awaited<ReturnType<typeof clashInput>>) => input.map(({ ref, tag, triangles: t, box }) =>
+    [ref, tag, t, ...box.map((v) => Math.round(v * 1000) / 1000 + 0)].join(' ')).sort();
+  await firstOpening();
+  const expected = shapes(await clashInput());
+  let early: ReturnType<typeof clashInput> | undefined, readStored = () => {};
+  const held = new Promise<void>((read) => { readStored = read; }), post = Worker.prototype.postMessage;
+  t.after(() => { Worker.prototype.postMessage = post; });
+  Worker.prototype.postMessage = function (this: Worker, request: { files?: string[] }) { // the ordinary shapes, which only the clash check reads
+    if (request.files?.includes('cpu.bin')) void held.then(() => post.call(this, request)); else post.call(this, request);
+  } as typeof post;
+  const scene = await reopen({ inGap() { early = clashInput(); } });
+  await withReleasedScene(scene, OCCURRENCES, async () => {
+    readStored();
+    const input = await early ?? [];
+    assert.deepEqual(shapes(input), expected);
+    assert.equal(input.filter(({ key }) => key.includes(':readback:')).length, OCCURRENCES.length);
+  });
+});
+
+it('#14752 a run started in between finds the clashes of the first opening, and is not out of date', async () => {
+  const session = { runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation() {} };
+  const walls = [{ combinator: 'AND' as const, rules: [Rule.ifcType(['IfcWall'])] }];
+  useViewerStore.setState({ clashPresets: [{ id: 'walls', name: 'Walls', enabled: true, a: '*', b: '*', filterA: walls, filterB: walls }] as never });
+  const { runAll, runDuplicates, runMatrix } = createClashDetection(session);
+  const found = () => {
+    const state = useViewerStore.getState(), { clashResult, clashError } = state;
+    assert.equal(clashError, null);
+    assert.equal(isAnalysisStale(analysisStampOf(clashResult), state), false);
+    return clashResult?.clashes.map(({ a, b }) => [a.ref, b.ref].sort()).sort();
+  };
+  for (const [name, run] of Object.entries({ runAll, runMatrix, runDuplicates })) {
+    await firstOpening();
+    await run();
+    const expected = found();
+    if (run !== runDuplicates) assert.ok(expected?.length, name);
+    useViewerStore.setState({ clashResult: null });
+    let early: Promise<void> | undefined;
+    await reopen({ inGap() { early = run(); } });
+    await early;
+    assert.deepEqual(found(), expected, name);
+  }
 });
 
 it('#14760 a stored copy that cannot be read refuses the run instead of reporting no clashes', async () => {

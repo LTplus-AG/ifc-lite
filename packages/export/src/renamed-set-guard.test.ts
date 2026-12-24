@@ -14,7 +14,7 @@ import {
   IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, replayQuantityMutation } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -92,13 +92,17 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15089 Step 1 export (%s)'
     expect(readProps(reopened)).toEqual(['P2{M=m,N=b}', 'P{Keep=kept,N=a}']);
     expect(readQuants(reopened)).toEqual(['Q{L=5,W=3}']);
 
-    // Property set: rename P -> R, then edit R.N = 'z' -> saves cleanly with single R
+    // Property & quantity sets: rename then edit under the new name -> saves cleanly with a single renamed set.
     s.view.setAttribute(11, 'Name', 'R');
     s.view.setProperty(1, 'R', 'N', 'z', PropertyValueType.Label);
+    s.view.setAttribute(15, 'Name', 'RQ');
+    s.view.setQuantity(1, 'RQ', 'L', 7, QuantityType.Length);
     const out = save(s, schema).text;
     reopened = await open(out);
     expect(readProps(reopened)).toEqual(['P2{M=m,N=b}', 'R{Keep=kept,N=z}']);
+    expect(readQuants(reopened)).toEqual(['RQ{L=7,W=3}']);
     expect(out.match(/IFCPROPERTYSET\([^)]*,'R',/g)?.length).toBe(1);
+    expect(out.match(/IFCELEMENTQUANTITY\([^)]*,'RQ',/g)?.length).toBe(1);
   });
 
   it('refuses edit-then-rename for properties and quantities without altering export, then succeeds after undo', async () => {
@@ -119,6 +123,63 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15089 Step 1 export (%s)'
     s.view.removeQuantityMutation(1, 'Q', 'L');
     s.view.setAttribute(15, 'Name', 'RQ');
     expect(readQuants(await open(save(s, schema).text))).toEqual(['RQ{L=5,W=3}']);
+  });
+
+  it('undoing occurrence and type-owned quantity edits via replayQuantityMutation unblocks rename and exports cleanly (#15089 x #15169)', async () => {
+    const s = await open(model(schema));
+    const mOcc = s.view.setQuantity(1, 'Q', 'L', 7, QuantityType.Length);
+    expect(() => s.view.setAttribute(15, 'Name', 'RQ')).toThrow(/#1/);
+    replayQuantityMutation(s.view, mOcc, 'undo', true);
+    s.view.setAttribute(15, 'Name', 'RQ');
+
+    const mType = s.view.setQuantity(50, 'Q', 'L', 9, QuantityType.Length);
+    expect(() => s.view.setAttribute(53, 'Name', 'TQ')).toThrow(/#50/);
+    replayQuantityMutation(s.view, mType, 'undo', true);
+    s.view.setAttribute(53, 'Name', 'TQ');
+
+    const exported = save(s, schema);
+    expect(exported.warnings).toEqual([]);
+    const reopened = await open(exported.text);
+    expect(readQuants(reopened, 1)).toEqual(['RQ{L=5,W=3}']);
+    expect(readQuants(reopened, 50)).toEqual(['TQ{L=5}']);
+    const journal = JSON.parse(s.view.exportMutations()) as { mutations: Array<{ type: string; entityId: number }> };
+    expect(journal.mutations.map(m => `${m.type}:${m.entityId}`)).toEqual([
+      'UPDATE_ATTRIBUTE:15',
+      'UPDATE_ATTRIBUTE:53',
+    ]);
+  });
+
+  it('undone quantity row never leaks into a second set renamed to the old name on export (#15089 x #15169)', async () => {
+    const tag = schema === 'IFC2X3' ? '' : ',$';
+    const twoQsets = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('t.ifc','2026-12-24T00:00:00',(''),(''),'t','t','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#1=IFCWALL('${guid(1)}',$,'W1',$,$,$,$,$${tag});
+#6=IFCPROJECT('${guid(6)}',$,'Proj',$,$,$,$,$,$);
+#14=IFCQUANTITYLENGTH('L',$,$,5.${tag});
+#15=IFCELEMENTQUANTITY('${guid(15)}',$,'Qto_A',$,'BaseQuantities',(#14));
+#16=IFCRELDEFINESBYPROPERTIES('${guid(16)}',$,$,$,(#1),#15);
+#17=IFCQUANTITYLENGTH('W',$,$,3.${tag});
+#18=IFCELEMENTQUANTITY('${guid(18)}',$,'Qto_B',$,'BaseQuantities',(#17));
+#19=IFCRELDEFINESBYPROPERTIES('${guid(19)}',$,$,$,(#1),#18);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const s = await open(twoQsets);
+    const edit = s.view.setQuantity(1, 'Qto_A', 'L', 7, QuantityType.Length);
+    replayQuantityMutation(s.view, edit, 'undo', true);
+    s.view.setAttribute(15, 'Name', 'Qto_C');
+    s.view.setAttribute(18, 'Name', 'Qto_A');
+    expect(readQuants(s, 1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
+
+    const exported = save(s, schema);
+    expect(exported.warnings).toEqual([]);
+    const reopened = await open(exported.text);
+    expect(readQuants(reopened, 1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
   });
 
   it('journal import emits shared warning into StepExporter stats.warnings', async () => {

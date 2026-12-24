@@ -12,8 +12,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PropertyValueType } from '@ifc-lite/data';
-import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { BulkQueryEngine, MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { useViewerStore } from '../index.js';
@@ -24,6 +24,7 @@ import { roomStepExportSource } from '../../lib/collab/room-step-export.js';
 import { runBulkTargetBatches } from '../../components/viewer/bulk-target-run.js';
 import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { fixtureModel, fixtureModels } from '../../test/store-fixture.js';
+import { typeQuantityReader } from '../../utils/type-quantity-base.js';
 
 const guid = (id: number): string => `1${'A'.repeat(18)}${String(id).padStart(3, '0')}`;
 const MODEL_ID = 'set-rename-refusal-test';
@@ -41,9 +42,14 @@ DATA;
 #10=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('a'),$);
 #11=IFCPROPERTYSET('${guid(11)}',$,'P',$,(#10,#9));
 #12=IFCRELDEFINESBYPROPERTIES('${guid(12)}',$,$,$,(#1),#11);
+#14=IFCQUANTITYLENGTH('L',$,$,5.,$);
+#15=IFCELEMENTQUANTITY('${guid(15)}',$,'Q',$,$,(#14));
+#16=IFCRELDEFINESBYPROPERTIES('${guid(16)}',$,$,$,(#1),#15);
 #30=IFCPROPERTYSINGLEVALUE('M',$,IFCLABEL('m'),$);
 #31=IFCPROPERTYSET('${guid(31)}',$,'P2',$,(#30));
 #32=IFCRELDEFINESBYPROPERTIES('${guid(32)}',$,$,$,(#1),#31);
+#50=IFCWALLTYPE('${guid(50)}',$,'WT',$,$,(#53),$,$,$,.STANDARD.);
+#53=IFCELEMENTQUANTITY('${guid(53)}',$,'Q',$,$,(#14));
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -54,7 +60,9 @@ async function mountModel() {
     { disableWorkerScan: true },
   );
   const view = new MutablePropertyView(null, MODEL_ID);
+  const readTypeQuantities = typeQuantityReader(store);
   view.setOnDemandExtractor((id, live = view, owner = id) => extractPropertiesOnDemand(store, id, live, owner));
+  view.setQuantityExtractor((id, live = view) => readTypeQuantities(id, live) ?? extractQuantitiesOnDemand(store, id, live));
   useViewerStore.setState({
     ...initialStoreState,
     ...fixtureModels({ ...fixtureModel(MODEL_ID), ifcDataStore: store }),
@@ -168,6 +176,51 @@ describe('#15089 Step 1 viewer panel, SDK, room warning, and 5-locale notices', 
     }
   });
 
+  it('viewer quantity edit -> undo unblocks occurrence and type-owned set renames, keeps pending edits refused, and keeps redo safe (#15089 x #15169)', async () => {
+    const { view } = await mountModel();
+    for (const t of getToasts()) dismiss(t.id);
+    try {
+      // Type-owned HasPropertySets quantity set (#53 on #50): edit -> refuse -> undo -> rename succeeds,
+      // and undoing/redoing the rename emits no false warning toast.
+      useViewerStore.getState().setQuantity(MODEL_ID, 50, 'Q', 'L', 9, QuantityType.Length);
+      assert.strictEqual(useViewerStore.getState().setAttribute(MODEL_ID, 53, 'Name', 'TQ', 'Q'), null);
+      assert.ok(getToasts().some(t => t.message.includes('"Q"') && t.message.includes('#50')));
+      for (const t of getToasts()) dismiss(t.id);
+
+      assert.strictEqual(useViewerStore.getState().canUndo(MODEL_ID), true);
+      useViewerStore.getState().undo(MODEL_ID);
+      assert.notStrictEqual(useViewerStore.getState().setAttribute(MODEL_ID, 53, 'Name', 'TQ', 'Q'), null);
+      assert.deepEqual(view.getAttributeMutationsForEntity(53), [{ name: 'Name', value: 'TQ' }]);
+      assert.strictEqual(getToasts().length, 0);
+
+      // Undoing and redoing the rename over the undone quantity row must not show a false warning toast.
+      useViewerStore.getState().undo(MODEL_ID);
+      assert.strictEqual(getToasts().length, 0);
+      assert.strictEqual(useViewerStore.getState().canRedo(MODEL_ID), true);
+      useViewerStore.getState().redo(MODEL_ID);
+      assert.deepEqual(view.getAttributeMutationsForEntity(53), [{ name: 'Name', value: 'TQ' }]);
+      assert.strictEqual(getToasts().length, 0);
+
+      // Occurrence quantity set (#15 on #1): two edits -> undo second -> first still refuses;
+      // undo first -> redo first -> still refuses (redo safe); undo first again -> rename succeeds.
+      useViewerStore.getState().setQuantity(MODEL_ID, 1, 'Q', 'L', 7, QuantityType.Length);
+      useViewerStore.getState().setQuantity(MODEL_ID, 1, 'Q', 'L', 8, QuantityType.Length);
+      useViewerStore.getState().undo(MODEL_ID);
+      assert.strictEqual(useViewerStore.getState().setAttribute(MODEL_ID, 15, 'Name', 'RQ', 'Q'), null);
+
+      useViewerStore.getState().undo(MODEL_ID);
+      useViewerStore.getState().redo(MODEL_ID);
+      assert.strictEqual(useViewerStore.getState().setAttribute(MODEL_ID, 15, 'Name', 'RQ', 'Q'), null);
+
+      useViewerStore.getState().undo(MODEL_ID);
+      assert.notStrictEqual(useViewerStore.getState().setAttribute(MODEL_ID, 15, 'Name', 'RQ', 'Q'), null);
+      assert.deepEqual(view.getAttributeMutationsForEntity(15), [{ name: 'Name', value: 'RQ' }]);
+    } finally {
+      for (const t of getToasts()) dismiss(t.id);
+      useViewerStore.setState(initialStoreState);
+    }
+  });
+
   it('shared room applyRemoteAttribute never refuses and forwards warning to UI notice callback', async () => {
     const { store, view } = await mountModel();
     try {
@@ -188,6 +241,26 @@ describe('#15089 Step 1 viewer panel, SDK, room warning, and 5-locale notices', 
       useViewerStore.getState().undo(MODEL_ID);
       assert.strictEqual(useViewerStore.getState().canUndo(MODEL_ID), false);
       assert.strictEqual(getToasts().length, 0);
+
+      // Created Room entity (IfcSpace) + created IfcPropertySet: remote rename never refuses and forwards warning.
+      view.configureExpressIdAllocator(() => 100);
+      const room = view.createEntity('IfcSpace', [guid(100), null, 'Room 1', null, null, null, null, null, '.ELEMENT.']);
+      const roomPset = view.createEntity('IfcPropertySet', [guid(101), null, 'RoomP', null, []]);
+      const roomSet = { name: 'RoomP', globalId: guid(101), properties: [{ name: 'Area', value: 20, type: PropertyValueType.Real }] };
+      Object.defineProperty(roomSet, 'expressId', { value: roomPset.expressId });
+      view.setOnDemandExtractor((id, live = view, owner = id) => (
+        id === room.expressId ? [roomSet] : extractPropertiesOnDemand(store, id, live, owner)
+      ));
+      view.setProperty(room.expressId, 'RoomP', 'Area', 25, PropertyValueType.Real);
+      const roomWarnings: string[] = [];
+      const roomRejected = (applyRemoteAttribute as (
+        v: MutablePropertyView, s: typeof store, id: number, attr: string, val: unknown, onWarn?: (w: readonly string[]) => void,
+      ) => string | null)(view, store, roomPset.expressId, 'bsi::ifc::prop::Name', 'RoomR', w => roomWarnings.push(...w));
+      assert.strictEqual(roomRejected, null);
+      assert.strictEqual(view.getPositionalMutationsForEntity(roomPset.expressId)?.get(2), 'RoomR');
+      assert.deepEqual(roomWarnings, [
+        `Renamed set "RoomP" (#${roomPset.expressId}) to "RoomR", leaving pending edits (Area) on #${room.expressId} under "RoomP".`,
+      ]);
     } finally {
       for (const t of getToasts()) dismiss(t.id);
       useViewerStore.setState(initialStoreState);

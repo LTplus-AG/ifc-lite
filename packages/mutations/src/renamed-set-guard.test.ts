@@ -486,4 +486,198 @@ describe('#15089 Step 1: refuse set rename when pending edits could be lost or c
     expect(drain(view)).toEqual([]);
     expect(view.getRenameWarnings()).toEqual([priorMsg, priorQMsg]);
   });
+
+  it('recognizes created IfcSpace (Room) label edits as shapeless while refusing set renames on created and existing entities', () => {
+    const v = new MutablePropertyView(null, 'created-room-rename');
+    v.configureExpressIdAllocator(() => 100);
+    const room = v.createEntity('IfcSpace', ['0000000000000000000001', null, 'Room 1', null, null, null, null, null, '.ELEMENT.']);
+    const roomPset = v.createEntity('IfcPropertySet', ['0000000000000000000002', null, 'RoomP', null, []]);
+    let quantityReads = 0;
+    v.setOnDemandExtractor((id: number) => {
+      if (id === WALL_1) return [withId({ name: 'P', globalId: 'g11', properties: [{ name: 'N', value: 'a', type: PropertyValueType.Label }] }, PSET)];
+      if (id === room.expressId) return [withId({ name: 'RoomP', globalId: 'g-room', properties: [{ name: 'Area', value: 20, type: PropertyValueType.Real }] }, roomPset.expressId)];
+      return [];
+    });
+    v.setQuantityExtractor(() => { quantityReads++; return []; });
+
+    v.setProperty(WALL_1, 'P', 'N', 'z', PropertyValueType.Label);
+    v.setProperty(room.expressId, 'RoomP', 'Area', 25, PropertyValueType.Real);
+
+    // Positional @2 Name edit on a created IfcSpace stays shapeless (#15173) and keeps the owner cache warm.
+    const shapeBefore = v.getShapeRevision();
+    v.setPositionalAttribute(room.expressId, 2, 'Room 1 Renamed');
+    expect(v.getShapeRevision()).toBe(shapeBefore);
+    expect(quantityReads).toBe(2);
+    v.setPositionalAttribute(room.expressId, 2, 'Room 1 Again');
+    expect(v.getShapeRevision()).toBe(shapeBefore);
+    expect(quantityReads).toBe(2);
+
+    // Renaming either the created Room entity's set or the existing entity's set refuses with SetRenameConflictError.
+    expect(() => v.setPositionalAttribute(roomPset.expressId, 2, 'RoomR')).toThrow(
+      new RegExp(`Cannot rename set "RoomP" \\(#${roomPset.expressId}\\) to "RoomR": #${room.expressId} has pending edits \\(Area\\) on "RoomP"`),
+    );
+    expect(() => v.setAttribute(PSET, 'Name', 'R')).toThrow(
+      new RegExp(`Cannot rename set "P" \\(#${PSET}\\) to "R": #${WALL_1} has pending edits \\(N\\) on "P"`),
+    );
+  });
+
+  it('undoing quantity edits via replayQuantityMutation unblocks set rename (occurrence & type-owned, file units, multi-edit, redo, unrecorded override, merge) (#15089 x #15169)', () => {
+    // 1. Type-owned and occurrence single quantity edit -> undo via replayQuantityMutation -> rename unblocked,
+    //    undoing the rename emits no false warning, and redoing the edit re-arms refusal.
+    const { view } = makeView();
+    const mType = view.setQuantity(WALL_TYPE, 'Q', 'L', 9, QuantityType.Length);
+    expect(() => view.setAttribute(TYPE_QSET, 'Name', 'TQ')).toThrow(/#50/);
+    mutations.replayQuantityMutation(view, mType, 'undo', true);
+    expect(quantSummary(view, WALL_TYPE)).toEqual(['Q{L=5}']);
+    expect(() => view.setAttribute(TYPE_QSET, 'Name', 'TQ')).not.toThrow();
+    expect(quantSummary(view, WALL_TYPE)).toEqual(['TQ{L=5}']);
+    // Undoing the rename over the undone quantity row must NOT emit a false warning.
+    view.setAttribute(TYPE_QSET, 'Name', 'Q', undefined, true);
+    expect(view.getRenameWarnings()).toEqual([]);
+    expect(view.drainRenameWarnings()).toEqual([]);
+    // Redoing the quantity edit restores the edited value and re-arms refusal.
+    mutations.replayQuantityMutation(view, mType, 'redo', true);
+    expect(quantSummary(view, WALL_TYPE)).toEqual(['Q{L=9}']);
+    expect(() => view.setAttribute(TYPE_QSET, 'Name', 'TQ')).toThrow(/#50/);
+
+    const mOcc = view.setQuantity(WALL_1, 'Q', 'L', 7, QuantityType.Length);
+    expect(() => view.setAttribute(QSET, 'Name', 'RQ')).toThrow(/#1/);
+    mutations.replayQuantityMutation(view, mOcc, 'undo', true);
+    expect(() => view.setAttribute(QSET, 'Name', 'RQ')).not.toThrow();
+    expect(quantSummary(view, WALL_1)).toEqual(['RQ{L=5,W=3}']);
+
+    // 2. Two edits on one member + interleaved edits across sibling members (L and W):
+    //    partial undo keeps only the still-live member refused; undoing both unblocks.
+    const { view: v2 } = makeView('multi');
+    const e1 = v2.setQuantity(WALL_1, 'Q', 'L', 7, QuantityType.Length);
+    const eW = v2.setQuantity(WALL_1, 'Q', 'W', 4, QuantityType.Length);
+    const e2 = v2.setQuantity(WALL_1, 'Q', 'L', 8, QuantityType.Length);
+    mutations.replayQuantityMutation(v2, e2, 'undo', true);
+    expect(() => v2.setAttribute(QSET, 'Name', 'RQ')).toThrow(/\(L, W\)/);
+    mutations.replayQuantityMutation(v2, e1, 'undo', true);
+    // L is fully undone; only W remains pending.
+    expect(() => v2.setAttribute(QSET, 'Name', 'RQ')).toThrow(/\(W\)/);
+    mutations.replayQuantityMutation(v2, eW, 'undo', true);
+    expect(() => v2.setAttribute(QSET, 'Name', 'RQ')).not.toThrow();
+    // Undoing the rename emits no false warning, and redoing L re-arms refusal naming only L.
+    v2.setAttribute(QSET, 'Name', 'Q', undefined, true);
+    expect(v2.getRenameWarnings()).toEqual([]);
+    mutations.replayQuantityMutation(v2, e1, 'redo', true);
+    expect(() => v2.setAttribute(QSET, 'Name', 'RQ')).toThrow(/\(L\)/);
+
+    // 3. Explicit file unit ('mm') and unreadable file unit: value/unit/remove-unit/kind edits -> undo -> rename succeeds, redo re-arms.
+    const fileQuantities = [
+      { name: 'L', type: QuantityType.Length, value: 30, explicitUnit: 'mm', explicitUnitSiScale: 1e-3 },
+      { name: 'L', type: QuantityType.Length, value: 30, explicitUnitUnresolved: true as const },
+    ];
+    for (const q of fileQuantities) {
+      for (const [val, kind, unit] of [[35, QuantityType.Length, 'cm'], [35, QuantityType.Length, null], [35, QuantityType.Area, undefined]] as const) {
+        const uView = new MutablePropertyView(null, 'unit-undo');
+        uView.setQuantityExtractor((id, current = uView) => (
+          id === WALL_TYPE ? [withId({ name: currentName(current, TYPE_QSET, 'Q'), quantities: [q] }, TYPE_QSET)] : []
+        ));
+        const edit = uView.setQuantity(WALL_TYPE, 'Q', 'L', val, kind, unit);
+        expect(() => uView.setAttribute(TYPE_QSET, 'Name', 'TQ')).toThrow(/#50/);
+        mutations.replayQuantityMutation(uView, edit, 'undo', true);
+        expect(() => uView.setAttribute(TYPE_QSET, 'Name', 'TQ')).not.toThrow();
+        uView.setAttribute(TYPE_QSET, 'Name', 'Q', undefined, true);
+        expect(uView.getRenameWarnings()).toEqual([]);
+        mutations.replayQuantityMutation(uView, edit, 'redo', true);
+        expect(() => uView.setAttribute(TYPE_QSET, 'Name', 'TQ')).toThrow(/#50/);
+      }
+    }
+
+    // 4. Divergent unrecorded write after undo is a real pending edit and must STILL refuse.
+    const { view: v4 } = makeView('unrecorded');
+    const m4 = v4.setQuantity(WALL_1, 'Q', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(v4, m4, 'undo', true);
+    v4.setQuantity(WALL_1, 'Q', 'L', 99, QuantityType.Length, undefined, true);
+    expect(() => v4.setAttribute(QSET, 'Name', 'RQ')).toThrow(/#1/);
+
+    // 5. Prior undone deleteQuantity followed by edit -> undo still unblocks rename.
+    const { view: v5 } = makeView('del-then-edit');
+    const del = v5.deleteQuantity(WALL_1, 'Q', 'L')!;
+    v5.restoreSetOverlay(del.setOverlay!.before);
+    const m5 = v5.setQuantity(WALL_1, 'Q', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(v5, m5, 'undo', true);
+    expect(() => v5.setAttribute(QSET, 'Name', 'RQ')).not.toThrow();
+
+    // 6. Cross-view merge succeeds when the quantity edit was undone via replayQuantityMutation.
+    const pref = makeView('merge-pref').view;
+    const other = makeView('merge-other').view;
+    const mPref = pref.setQuantity(WALL_1, 'Q', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(pref, mPref, 'undo', true);
+    other.setAttribute(QSET, 'Name', 'RQ');
+    expect(() => prepareMutationViewMerge(pref, [other])).not.toThrow();
+  });
+
+  it('prunes undone quantity rows when a rename passes over them so they never attach to another set taking the old name (#15089 x #15169)', () => {
+    const R1 = 15;
+    const R2 = 18;
+    const makeTwoQsetView = (modelId: string, opts: { r2FirstWithL?: boolean } = {}) => {
+      const v = new MutablePropertyView(null, modelId);
+      v.setQuantityExtractor((id, current = v) => {
+        if (id !== WALL_1) return [];
+        const s1 = withId({
+          name: currentName(current, R1, 'Qto_A'),
+          quantities: [{ name: 'L', type: QuantityType.Length, value: 5 }],
+        }, R1);
+        const s2 = withId({
+          name: currentName(current, R2, 'Qto_B'),
+          quantities: opts.r2FirstWithL
+            ? [{ name: 'L', type: QuantityType.Length, value: 9 }, { name: 'W', type: QuantityType.Length, value: 3 }]
+            : [{ name: 'W', type: QuantityType.Length, value: 3 }],
+        }, R2);
+        return opts.r2FirstWithL ? [s2, s1] : [s1, s2];
+      });
+      return v;
+    };
+
+    // 1. Two renames (strict path): edit Qto_A.L -> undo -> rename R1 Qto_A->Qto_C -> rename R2 Qto_B->Qto_A.
+    //    R2 must keep only W=3 (never inherit L=5 from the undone Qto_A row).
+    const v1 = makeTwoQsetView('two-renames');
+    const m1 = v1.setQuantity(WALL_1, 'Qto_A', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(v1, m1, 'undo', true);
+    v1.setAttribute(R1, 'Name', 'Qto_C');
+    v1.setAttribute(R2, 'Name', 'Qto_A');
+    expect(quantSummary(v1, WALL_1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
+
+    // 2. One rename into target name when R2 already has L=9 and appears before R1 in base sets.
+    const v2 = makeTwoQsetView('one-rename-target', { r2FirstWithL: true });
+    const m2 = v2.setQuantity(WALL_1, 'Qto_A', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(v2, m2, 'undo', true);
+    v2.setAttribute(R2, 'Name', 'Qto_A');
+    expect(quantSummary(v2, WALL_1)).toEqual(['Qto_A{L=5}', 'Qto_A{L=9,W=3}']);
+
+    // 3. Unrefused path (runWithoutRenameRefusal): same two renames prune undone row and emit 0 warnings.
+    const v3 = makeTwoQsetView('unrefused-two-renames');
+    const m3 = v3.setQuantity(WALL_1, 'Qto_A', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(v3, m3, 'undo', true);
+    const warnings: string[] = [];
+    mutations.runWithoutRenameRefusal(v3, () => {
+      v3.setAttribute(R1, 'Name', 'Qto_C');
+      v3.setAttribute(R2, 'Name', 'Qto_A');
+    }, w => warnings.push(...w));
+    expect(warnings).toEqual([]);
+    expect(quantSummary(v3, WALL_1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
+
+    // 4. Cross-view merge in both directions: undone row on preferred OR on other is pruned cleanly without mutating originals.
+    const pref = makeTwoQsetView('merge-prune-pref');
+    const other = makeTwoQsetView('merge-prune-other');
+    const m4 = pref.setQuantity(WALL_1, 'Qto_A', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(pref, m4, 'undo', true);
+    other.setAttribute(R1, 'Name', 'Qto_C');
+    other.setAttribute(R2, 'Name', 'Qto_A');
+    prepareMutationViewMerge(pref, [other]).commit();
+    expect(quantSummary(pref, WALL_1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
+
+    const pref2 = makeTwoQsetView('merge-prune-pref-2');
+    const other2 = makeTwoQsetView('merge-prune-other-2');
+    pref2.setAttribute(R1, 'Name', 'Qto_C');
+    pref2.setAttribute(R2, 'Name', 'Qto_A');
+    const m5 = other2.setQuantity(WALL_1, 'Qto_A', 'L', 7, QuantityType.Length);
+    mutations.replayQuantityMutation(other2, m5, 'undo', true);
+    prepareMutationViewMerge(pref2, [other2]).commit();
+    expect(quantSummary(pref2, WALL_1)).toEqual(['Qto_A{W=3}', 'Qto_C{L=5}']);
+  });
 });

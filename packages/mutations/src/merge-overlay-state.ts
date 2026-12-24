@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { cooperativeOverlay, type OverlaySnapshot } from './cooperative-overlay-access.js';
+import { runMergeRenameCheck } from './renamed-set-guard.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { compoundRecords, replaceCompoundRecords, type CompoundRecord } from './compound-recording.js';
@@ -144,12 +145,24 @@ export function prepareMutationViewMerge(preferred: MutablePropertyView, others:
     const access = cooperativeOverlay(view);
     return { access, original: captureSnapshot(access), records: compoundRecords(view) };
   });
+  const pruneUndone = sources.length > 0 ? runMergeRenameCheck(preferred, [original, ...sources.map(s => s.original)]) : [];
   let side: MergeSide = { state: original, records: compoundRecords(preferred) };
   for (const source of sources) {
     const modelId = source.access.modelId;
     if (modelId === live.modelId || shadowedBy.has(modelId)) throw new Error('Conflicting overlay history owners.');
     shadowedBy.set(modelId, side.state);
     side = mergeSides(side, { state: source.original, records: source.records });
+  }
+  for (const [entityId, key] of pruneUndone) {
+    side.state.quantityMutations.delete(key);
+    side.state.quantityTargets.delete(key);
+    const bucket = side.state.quantityKeysByEntity.get(entityId);
+    if (bucket?.has(key)) {
+      const next = new Set(bucket);
+      next.delete(key);
+      if (next.size === 0) side.state.quantityKeysByEntity.delete(entityId);
+      else side.state.quantityKeysByEntity.set(entityId, next);
+    }
   }
 
   const merged = sources.length > 0 ? live.rebuild(side.state) : original;

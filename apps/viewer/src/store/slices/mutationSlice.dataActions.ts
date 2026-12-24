@@ -10,10 +10,12 @@
 
 import { registerOverlayView } from './register-overlay-view.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation } from '@ifc-lite/mutations';
+import { SetRenameConflictError, type Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
 import { positionCompletion } from '@/lib/geo/complete-position.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
@@ -47,6 +49,19 @@ function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation)
   get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
   const session = mirroredSession(get(), modelId);
   if (session) rememberPublishedEdit(mutation, session);
+}
+
+let lastSetRenameConflict: SetRenameConflictError | null = null;
+/** Read and clear the last refused set-rename error (so SDK adapters rethrow instead of swallowing null). */
+export function consumeLastSetRenameConflict(): SetRenameConflictError | null { const err = lastSetRenameConflict; lastSetRenameConflict = null; return err; }
+function reportSetRenameConflict(error: SetRenameConflictError): null {
+  lastSetRenameConflict = error;
+  toast.error(error.conflicts.map(c => {
+    const base = { from: c.before, to: c.after === '' ? '""' : c.after, recordId: String(c.recordId), entityId: String(c.entityId), members: c.members.join(', ') };
+    if (c.reason === 'deleted-source' || c.reason === 'deleted-target') return translate('notices.edit.setRenameDeletedSet', { ...base, deleted: c.reason === 'deleted-target' ? c.after : c.before });
+    return translate(c.reason === 'pending-on-target' ? 'notices.edit.setRenamePendingTarget' : 'notices.edit.setRenamePendingSource', base);
+  }).join(' '));
+  return null;
 }
 
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
@@ -309,7 +324,14 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     if (!view) return null;
 
     // An unset prior has no value to restore locally: the undo drops the overlay.
-    const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    lastSetRenameConflict = null;
+    let mutation: Mutation;
+    try {
+      mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
 
     set((state) => recordHistory(state, modelId, [mutation]));
 
@@ -365,16 +387,31 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // base STEP value from here without parsing the source — that's the
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
-    const [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
+    let mutation: Mutation;
+    try {
+      [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
     set((state) => recordHistory(state, modelId, [mutation]));
     return mutation;
   },
 
   setPositionalAttributesBatch: (modelId, updates, continuing) => {
     // Same gate as setPositionalAttribute; one store update for the whole batch.
-    if (updates.length === 0 || !canMutate(get(), modelId) || !writeView(get, modelId)) return null;
+    const view = updates.length > 0 && canMutate(get(), modelId) ? writeView(get, modelId) : null;
+    if (!view) return null;
     const editor = getOrCreateStoreEditor(get, set, modelId);
-    return editor ? recordMutationBatch(set, modelId, positionalMutations(editor, modelId, updates), continuing) : null;
+    if (!editor) return null;
+    try {
+      const renames = updates.filter(u => u.index === 2).map(u => ({ entityId: u.entityId, attr: '@2' as const, value: u.value }));
+      if (renames.length > 0) view.validateSetRenames(renames);
+      return recordMutationBatch(set, modelId, positionalMutations(editor, modelId, updates), continuing);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
   },
 
   recordMutationBatch: (modelId, mutations, batchId) => recordMutationBatch(set, modelId, mutations, batchId),

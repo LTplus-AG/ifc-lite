@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
+import * as mutations from '@ifc-lite/mutations';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { extractTypeEntityOwnQuantities, readCurrentTypeQuantities } from '@ifc-lite/parser';
 import { SET, TYPE, WALL, both, edits, open, step, type Session } from './__fixtures__/type-quantity-session.js';
@@ -168,13 +169,44 @@ describe('edits of a whole set (#14775)', () => {
     ['written over, then one of its quantities deleted', s => { made(s); s.view.deleteQuantity(TYPE, SET, 'Plain'); }],
     ['written over, then deleted', s => { made(s); s.view.deleteQuantitySet(TYPE, SET); }],
     ['renamed', s => s.view.setPositionalAttribute(23, 2, 'Qto_Renamed')],
-    ['renamed after an edit', s => { s.view.setQuantity(TYPE, SET, 'Plain', 35, Length, 'mm'); s.view.setPositionalAttribute(23, 2, 'Qto_Renamed'); }],
+    ['renamed after an edit', s => {
+      s.view.setQuantity(TYPE, SET, 'Plain', 35, Length, 'mm');
+      let err: unknown;
+      try { s.view.setPositionalAttribute(23, 2, 'Qto_Renamed'); } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).name).toBe('SetRenameConflictError');
+      expect((err as Error).message).toContain(`#${TYPE}`);
+    }],
     ['renamed before an edit', s => { s.view.setPositionalAttribute(23, 2, 'Qto_Renamed'); s.view.setQuantity(TYPE, 'Qto_Renamed', 'Plain', 35, Length, 'mm'); }],
     ['new', s => s.view.createQuantitySet(TYPE, 'Qto_New', [...plain, { name: 'Pieces', value: 3, quantityType: Count, unit: undefined as unknown as string }])],
     ['new with nothing in it', s => s.view.createQuantitySet(TYPE, 'Qto_New', [])],
-  ])('%s', async (_, change) => {
+  ])('%s', async (label, change) => {
     const session = await openKnown(), before = await both(session);
     const written = edits(session, () => change(session)), edited = await both(session);
+    expect(edited.read.reason).toBeNull();
+    agree(edited);
+    if (label === 'renamed after an edit' || label === 'renamed before an edit') {
+      const expectedSet = label === 'renamed before an edit' ? 'Qto_Renamed' : SET;
+      expect(edited.card.find(row => row.name === 'Plain')).toMatchObject({ set: expectedSet, value: 35, explicitUnit: 'mm' });
+      expect(edited.file.find(row => row.name === 'Plain')).toMatchObject({ set: expectedSet, value: 35, explicitUnit: 'mm' });
+    }
+    const added = step(session, written, 'undo');
+    expect(await both(session)).toEqual(before);
+    step(session, written, 'redo', added);
+    expect(await both(session)).toEqual(edited);
+  });
+
+  it('renamed after an edit on non-refusable path keeps card and file in sync across undo and redo', async () => {
+    const runUnrefused = (mutations as Record<string, unknown>).runWithoutRenameRefusal as
+      | (<T>(view: object, fn: () => T) => T)
+      | undefined;
+    expect(typeof runUnrefused).toBe('function');
+    const session = await openKnown(), before = await both(session);
+    const written = edits(session, () => {
+      session.view.setQuantity(TYPE, SET, 'Plain', 35, Length, 'mm');
+      runUnrefused!(session.view, () => session.view.setPositionalAttribute(23, 2, 'Qto_Renamed'));
+    });
+    const edited = await both(session);
     expect(edited.read.reason).toBeNull();
     agree(edited);
     const added = step(session, written, 'undo');

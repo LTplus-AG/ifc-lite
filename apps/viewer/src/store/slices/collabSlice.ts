@@ -163,7 +163,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
-        const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
+        const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value, (warnings) => {
+          const msg = warnings.join(' '); set({ collabGeometryNotice: msg }); toast.persistentInfo(msg);
+        });
         if (rejected) return rejectRemoteWrite(rejected);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));

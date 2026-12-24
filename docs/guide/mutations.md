@@ -96,6 +96,15 @@ A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.
 
+Renaming a property or quantity set through its `Name` (or positional `@2`)
+attribute throws `SetRenameConflictError` before writing when any owning element
+or type has pending edits or deletions on the set's current or target name; undo
+the pending edit first (or export and open the exported file) before renaming.
+Plain renames of unedited sets continue to work. Non-refusable paths (undo,
+redo, journal import, and remote room writes wrapped in
+`runWithoutRenameRefusal`) apply the rename and surface a warning naming the
+edits left under the old set name.
+
 Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
 journal records. Add both cases to exhaustive `MutationType` handlers before
 upgrading to the release that introduces them. Selectors apply only to source sets. Selecting a locally created

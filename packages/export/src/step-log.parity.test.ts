@@ -45,6 +45,7 @@ interface Case {
   expected: string[];
   wholeWarnings?: string[];
   warnings?: string[];
+  renameWarnings?: string[];
 }
 
 interface MergedCase {
@@ -135,6 +136,9 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       expect(normalise(lines, maxId, sourceGuids)).toEqual(c.expected);
       expect(whole(result.stats.warnings)).toEqual(c.wholeWarnings ?? []);
       if (c.warnings !== undefined) expect([...result.stats.warnings].sort()).toEqual([...c.warnings].sort());
+      if (c.renameWarnings) {
+        expect(result.stats.warnings.filter(w => w.startsWith('Renamed set '))).toEqual(c.renameWarnings);
+      }
     });
   }
 

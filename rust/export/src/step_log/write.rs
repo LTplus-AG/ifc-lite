@@ -254,9 +254,10 @@ fn emit<W: Write>(
     }
     let wanted = touched(log);
     let mut base = BaseSets::new(&src, family, &wanted);
-    let overlay = replay(log, &mut base)
+    let (overlay, rename_warnings) = replay(log, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
+    pass.warnings.extend(rename_warnings);
     pass.fresh_set_global_ids = fresh_sets;
     pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(merge_target.unwrap_or(&target)));
     // Of a deleted id no record is written, not even the last.

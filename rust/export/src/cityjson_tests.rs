@@ -514,3 +514,19 @@ fn a_2d_model_context_does_not_block_georeferencing() {
     let (out, _) = export(&content, &CityJsonOptions::default());
     assert_eq!(out.reference_system.as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/2056"), "{:?}", out.warnings);
 }
+
+#[test]
+fn zz_finding_city() {
+    for pad in [0, 260] {
+        let pad = ",$".repeat(pad);
+        let file = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCPROJECT('p',$,'P',$,$,$,$,$,$);\n#2=IFCBUILDING('b',$,'B',$,$,$,$,$,$,$,$,${pad});\n\
+            #4=IFCBUILDING('c',$,'Other',$,$,$,$,$,$,$,$,$);\n#3=IFCBUILDINGSTOREY('s',$,'S',$,$,$,$,$,$,$);\n\
+            #10=IFCWALL('w',$,'W',$,$,$,$,$,$);\n#20=IFCRELAGGREGATES('x',$,$,$,#1,(#2,#4));\n\
+            #21=IFCRELAGGREGATES('y',$,$,$,#2,(#3));\n#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('z',$,$,$,(#10),#3);\nENDSEC;\nEND-ISO-10303-21;\n");
+        match crate::cityjson::try_export_cityjson(file.as_bytes(), &Default::default()) {
+            Ok(out) => println!("RC CITY pad={} buildings={} objects={} warnings={:?}", pad.len() / 2, out.buildings, out.city_objects, out.warnings),
+            Err(error) => println!("RC CITY pad={} refused: {error}", pad.len() / 2),
+        }
+    }
+}

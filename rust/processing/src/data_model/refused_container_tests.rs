@@ -141,3 +141,16 @@ fn an_unreadable_container_is_not_listed_as_an_element_14614() {
     assert_eq!(nodes.iter().map(|node| node.0).collect::<Vec<_>>(), [1, 2]);
     assert_eq!((&nodes[1].4, &nodes[1].5), (&vec![], &vec![10, 11]));
 }
+
+#[test]
+fn zz_finding_unit() {
+    for pad in [0, 260] {
+        let pad = ",$".repeat(pad);
+        let file = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCPROJECT('p',$,'P',$,$,$,$,$,#5{pad});\n#5=IFCUNITASSIGNMENT((#6));\n#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+            #2=IFCBUILDINGSTOREY('s',$,'S',$,$,$,$,$,.ELEMENT.,3000.);\n#20=IFCRELAGGREGATES('x',$,$,$,#1,(#2));\nENDSEC;\nEND-ISO-10303-21;\n");
+        let model = extract_data_model(&file);
+        let storey = model.spatial_hierarchy.nodes.iter().find(|n| n.entity_id == 2).unwrap();
+        println!("RC UNIT pad={} elevation={:?}", pad.len() / 2, storey.elevation);
+    }
+}

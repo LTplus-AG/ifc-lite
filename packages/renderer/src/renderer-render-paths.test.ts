@@ -9,6 +9,7 @@ import { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, BatchedMesh, Mesh } from './types.js';
 import type { Scene } from './scene.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
 import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
@@ -3904,17 +3905,26 @@ describe('X-Ray on a reopened model matches the first opening (#14772)', () => {
         return h;
     }
 
+    /** What the first opening of `groups` leaves in the store, through its bytes. */
+    async function store(groups: Group[]): Promise<SceneSnapshot> {
+        const h = makeHarness(), scene = sceneOf(h);
+        const device = h.renderer['device'].getDevice(), pipeline = h.renderer['pipeline'] as never;
+        const stored: SceneSnapshot[] = [];
+        scene.captureNextFinalize((snapshot) => { stored.push(snapshot); }, (reason) => assert.fail(`not captured: ${reason}`));
+        scene.clearFlatGeometry();
+        scene.queueMeshes(groups.flatMap((g) => g.ids.map((id) => triangle(id, g.color))));
+        for (let pass = 0; scene.hasQueuedMeshes(); pass++) { assert.ok(pass < 1000, 'the queue drains'); scene.flushPending(device, pipeline, 0); }
+        await scene.finalizeStreamingAsync(device, pipeline);
+        assert.equal(stored.length, 1, 'setup: captured');
+        const read = decodeSceneSnapshot(await encodeSceneSnapshot(stored[0]!).arrayBuffer());
+        assert.ok(read);
+        return read;
+    }
+
     async function reopen(h: Harness, groups: Group[]): Promise<Harness> {
         h.renderer['pickerReady'] = true;
         const scene = sceneOf(h);
-        const adoption = scene.adoptSceneSnapshot({
-            policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
-            batches: groups.map(({ color, ids }, i) => ({
-                key: `stored-${i}`, color, modelIndex: 0, vertexBytes: 84 * ids.length,
-                expressIds: Uint32Array.from(ids), ordinals: Uint32Array.from(ids.keys()), pieceIndexCounts: new Uint32Array(ids.length).fill(3),
-                vertexData: new Uint8Array(84 * ids.length), indices: Uint32Array.from({ length: 3 * ids.length }, (_, k) => k),
-            })),
-        }, h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
+        const adoption = scene.adoptSceneSnapshot(await store(groups), h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
         assert.ok(adoption);
         assert.equal(await h.renderer.prepareDirectSnapshotPicking(false), true);
         assert.equal(scene.commitDirectSnapshot(adoption), true);
@@ -3987,6 +3997,12 @@ describe('X-Ray on a reopened model matches the first opening (#14772)', () => {
             assert.deepEqual(again, first);
         });
     }
+
+    it('whatever order the colours of the stored copy had arrived in (#14934)', async () => {
+        const options: RenderOptions = { ghostExceptIds: new Set([2, 5, 8]) };
+        const first = picture(open(makeHarness(), MODEL), options);
+        assert.deepEqual(picture(await reopen(makeHarness(), [...MODEL].reverse()), options), first);
+    });
 
     it('the chosen elements stay solid and only the rest is faded', async () => {
         const { shown } = picture(await reopen(makeHarness(), MODEL), { ghostExceptIds: new Set([2]) });
@@ -5039,4 +5055,28 @@ describe('#8564 review: draw order around transparent IFC', () => {
         }
     });
 
+});
+
+describe('the frame draws in an order that does not depend on the load (#14934)', () => {
+    it('for see-through and opaque batches, whatever order they arrived in', () => {
+        const colours: [number, number, number, number][] = [[0.2, 0.4, 0.8, 0.5], [0.9, 0.4, 0.1, 0.5], GREY, [1, 0, 0, 1]];
+        const parts = colours.map((colour, i) => triangle(i + 1, colour));
+        const drawn = (order: readonly MeshData[]): number[] => {
+            const h = makeHarness();
+            try {
+                const scene = sceneOf(h);
+                for (const part of order) scene.appendToBatches([part], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+                h.stats.draws.length = 0;
+                h.render();
+                const entityOf = new Map<unknown, number>(scene.getBatchedMeshes().map((batch) => [batch.vertexBuffer, batch.expressIds[0]!]));
+                return h.stats.draws.flatMap((buffer) => entityOf.get(buffer) ?? []);
+            } finally {
+                h.renderer.destroy();
+            }
+        };
+        const first = drawn(parts);
+        assert.equal(new Set(first).size, parts.length, 'every batch is drawn');
+        assert.deepEqual(drawn([...parts].reverse()), first);
+        assert.deepEqual(drawn([parts[2]!, parts[0]!, parts[3]!, parts[1]!]), first);
+    });
 });

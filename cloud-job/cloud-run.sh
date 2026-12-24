@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs one test job on a cloud machine: cloud-run.sh <name> <commit> [shards <k> <n> [pattern]]
 #   or: cloud-run.sh <name> <commit> checks <main commit>   = lint, types, all node-guards of CI and pre-handoff on both merged
+#   or: cloud-run.sh <name> <commit> rust "<crate> <crate>..."  = clippy for the workspace, nextest and doc tests for these crates, as in CI
 # Without a mode it runs jobs/<name>.cmd. Progress: ~/job/progress, result: ~/job/report.txt, end marker: ~/job/done
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); NAME=$1; SHA=$2; MODE=${3:-cmd}
@@ -18,7 +19,7 @@ finish() {
     grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|cancelled|skipped) [0-9]+$|exit ?(code)?[=: ]+[0-9]+' "$W/cmd.txt" | cut -c1-140 | awk '!s[$0]++' | tail -24
     grep -aE '^ *not ok |^ *(FAIL|×|✖) ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -6
   } | head -c 1800 > "$W/summary.txt"
-  grep -aE -A14 '^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
+  grep -aE -A14 '^error|^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
   for i in 1 2 3; do tail -c +$(((i-1)*1700+1)) "$W/fail.txt" | head -c 1700 > "$W/detail-$i.txt"; done
   touch "$W/done"
 }
@@ -44,6 +45,27 @@ if [ $MODE = checks ] || [ -n "${MERGE:-}" ]; then
 fi
 step tools npm install --prefix "$W/tools" node@22.23.2 pnpm@10.8.1 || exit 1
 export PATH="$W/tools/node_modules/.bin:$PATH"; hash -r; note "node $(node -v), pnpm $(pnpm -v)"
+if [ $MODE = rust ]; then
+  step fixtures node scripts/fixtures/fetch-fixtures.mjs; step fixtures-check node scripts/fixtures/fetch-fixtures.mjs --check
+  step toolchain bash -c 'cargo --version && cargo clippy --version' || exit 1
+  nextest() { mkdir -p "$W/tools/bin"
+    curl --proto '=https' -fsSL --retry 3 https://get.nexte.st/latest/linux | tar -xz -C "$W/tools/bin" && "$W/tools/bin/cargo-nextest" --version && return 0
+    cargo install cargo-nextest --locked --root "$W/tools"; }
+  step nextest nextest || exit 1
+  export PATH="$W/tools/bin:$PATH" CARGO_TERM_COLOR=never IFC_LITE_REQUIRE_FIXTURES=1
+  if command -v ld.lld >/dev/null && command -v clang >/dev/null; then
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=lld"; fi
+  PK=(); for c in $4; do PK+=(-p "$c"); done
+  run() { local n=$1 t=$SECONDS rc; shift; echo "$(date +%T) $n" >> "$W/progress"; "$@" > "$W/$n.log" 2>&1; rc=$?; cat "$W/$n.log" >> "$W/command.log"
+    note "RESULT $n exit=$rc $((SECONDS-t)) s $(grep -aE '^ *Summary |^test result' "$W/$n.log" | cut -c1-160 | head -4 | tr -s ' ' | tr '\n' ' ')"
+    [ $rc = 0 ] || grep -aE -A12 '^error|^ *(FAIL|SIGABRT|SIGKILL|TIMEOUT) \[' "$W/$n.log" | cut -c1-240 | head -60 >> "$R"; }
+  run lockfile cargo metadata --locked --format-version 1 --no-deps
+  run clippy cargo clippy --workspace --all-targets -- -D warnings
+  export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
+  run nextest-run cargo nextest run "${PK[@]}" --profile ci
+  run doctests cargo test "${PK[@]}" --doc
+  note "tracked changes: $(git status --short | wc -l)"; df -h "$HOME" | tail -1 >> "$R"; exit 0
+fi
 step install env CI=true pnpm install --frozen-lockfile --reporter=append-only || exit 1
 step engine node scripts/fetch-prebuilt-wasm.mjs || {
   # A release commit names an engine that npm does not have yet: take the last published one.

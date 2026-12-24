@@ -93,8 +93,8 @@ export interface PropertyDef {
    * Defaults to IfcLabel for strings, IfcInteger/IfcReal for numbers, IfcBoolean
    * for booleans. A numeric value may declare any measure type and is written as it.
    * Text under a numeric type is written as the number it states and blank text as
-   * no value (`$`); any other text throws, and so does text with a fraction
-   * under an integer type.
+   * no value (`$`); any other text throws, and so does a fraction, as text
+   * or as a number, under an integer type.
    */
   Type?: PropertyType;
 }
@@ -111,6 +111,10 @@ export type QuantityKind = 'IfcQuantityLength' | 'IfcQuantityArea' | 'IfcQuantit
 /** Single quantity definition */
 export interface QuantityDef {
   Name: string;
+  /**
+   * A finite number. An IfcQuantityCount can have a fraction in IFC2X3 and IFC4;
+   * IFC4X3 allows whole numbers only, so a fraction is refused there.
+   */
   Value: number;
   Kind: QuantityKind;
 }

@@ -141,6 +141,15 @@ describe('edge pass at the seam between two entities', () => {
     assert.equal(darkeningAtSeam({ ...TILE_A, override: true }, { ...TILE_B, override: true }, true), 0);
   });
 
+  it('keeps the line and the roughness of polished smooth surfaces in HDR, unless they are overridden', () => {
+    const polished = (tile: Surface): Surface => ({ ...tile, roughness: 0.2 });
+    assert.ok(darkeningAtSeam(polished(TILE_A), polished(TILE_B), true) > 0.2, 'two polished tiles');
+    assert.equal(idTexel(polished(TILE_A), true)[3], Math.round(0.2 * 255), 'reflections still read the roughness');
+    const overridden = (tile: Surface): Surface => ({ ...polished(tile), override: true });
+    assert.equal(darkeningAtSeam(overridden(TILE_A), overridden(TILE_B), true), 0, 'under a colour override');
+    assert.equal(darkeningAtSeam(polished(TILE_A), polished(TILE_B)), 0, 'SDR has no reflections');
+  });
+
   it('treats the ghosts of the X-Ray view the same way', () => {
     assert.equal(darkeningAtSeam({ ...TILE_A, ghost: true }, { ...TILE_B, ghost: true }), 0, 'two ghosted tiles');
     assert.equal(darkeningAtSeam({ ...TILE_A, ghost: true }, TILE_B), 0, 'a ghosted tile against a solid one');

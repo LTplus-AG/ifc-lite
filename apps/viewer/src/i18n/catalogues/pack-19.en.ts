@@ -285,6 +285,18 @@ export const pack19En = {
   'properties.panel.sizeDisplay': '{x} x {y} x {z}',
   // PropertiesPanel: IFC Attributes / Structure / Zones sections
   'properties.panel.attributesHeading': 'Attributes',
+  // PostalAddressSection: IfcSite.SiteAddress / IfcBuilding.BuildingAddress
+  'properties.address.heading': 'Address',
+  'properties.address.purpose': 'Purpose',
+  'properties.address.description': 'Description',
+  'properties.address.userDefinedPurpose': 'User-defined purpose',
+  'properties.address.internalLocation': 'Internal location',
+  'properties.address.addressLines': 'Address lines',
+  'properties.address.postalBox': 'Postal box',
+  'properties.address.town': 'Town',
+  'properties.address.region': 'Region',
+  'properties.address.postalCode': 'Postal code',
+  'properties.address.country': 'Country',
   'properties.panel.structureHeading': 'Structure',
   'properties.panel.zonesHeading': 'Zones',
   // PropertiesPanel: tabs

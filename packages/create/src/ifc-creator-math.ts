@@ -10,6 +10,7 @@
 import { escapeStepString, firstProjAxis, formatStepReal } from '@ifc-lite/data';
 import { isWhollyNumeric } from '@ifc-lite/encoding';
 import { getSchemaRegistryForVersion, type SchemaRegistry } from '@ifc-lite/parser';
+import { QUANTITY_KINDS } from './cost-authoring-rules.js';
 import { expressPrimitive } from './in-store/schema-attributes.js';
 import type { Point3D, PropertyDef, QuantityDef } from './types.js';
 
@@ -300,7 +301,12 @@ export function serializePropertyValue(prop: PropertyDef): string {
     // an IFCREAL and failed any IDS data-type check against Pset_WallCommon.
     if (NON_NUMERIC_TYPES.has(typeName)) return `IFCREAL(${real(val)})`;
     assertStepTypeName(typeName);
-    const isInteger = valuePrimitive(typeName) === 'INTEGER'
+    const primitive = valuePrimitive(typeName);
+    // Refused, as in text, rather than rounded (#14788). NaN and Infinity are refused by `int`.
+    if (primitive === 'INTEGER' && Number.isFinite(val) && !Number.isInteger(val)) {
+      throw new Error(`Property '${prop.Name}': ${val} is not a whole number, so it cannot be written as ${typeName}`);
+    }
+    const isInteger = primitive === 'INTEGER'
       || (INTEGER_VALUED_MEASURES.has(typeName) && Number.isInteger(val));
     return `${typeName.toUpperCase()}(${isInteger ? int(val) : real(val)})`;
   }
@@ -312,22 +318,35 @@ export function serializePropertyValue(prop: PropertyDef): string {
   return '$';
 }
 
+/** `Kind` as written in a record (`IFCQUANTITYAREA`) to the class name, for each quantity class. */
+const QUANTITY_CLASSES: ReadonlyMap<string, string> = new Map([...QUANTITY_KINDS].map(kind => [kind.toUpperCase(), kind]));
+
 /**
- * Serialize the `Unit, <Kind>Value` pair of an IfcPhysicalSimpleQuantity.
+ * The class of an IfcPhysicalSimpleQuantity and its `Unit, <Kind>Value` pair: a
+ * whole count as an INTEGER, anything else as a REAL with every digit. A value that
+ * is no finite number is refused (#14788), and so is a count with a fraction in
+ * IFC4X3, where IfcCountMeasure is an INTEGER; it is a NUMBER in IFC2X3 and IFC4 (#14879).
+ *
+ * Untyped callers (the sandbox, JSON input) can pass anything, so `Kind` is read
+ * once, whatever its case and outer blanks, and must name a class of the schema.
  *
  * Moved here from `IfcCreator` for the same reason as
  * {@link serializePropertyValue}.
  */
-export function quantityValueField(qty: QuantityDef): string {
-  switch (qty.Kind) {
-    case 'IfcQuantityLength':
-    case 'IfcQuantityArea':
-    case 'IfcQuantityVolume':
-    case 'IfcQuantityWeight':
-      return `$,${num(qty.Value)}`;
-    case 'IfcQuantityCount':
-      return `$,${Math.round(qty.Value)}`;
-    default:
-      return `$,${num(qty.Value)}`;
+export function serializeQuantity(qty: QuantityDef, schema: 'IFC2X3' | 'IFC4' | 'IFC4X3'): { type: string; valueField: string } {
+  const type = String(qty.Kind).trim().toUpperCase();
+  const kind = QUANTITY_CLASSES.get(type);
+  if (kind === undefined || (kind === 'IfcQuantityNumber' && schema !== 'IFC4X3')) {
+    throw new Error(`Quantity '${qty.Name}': ${JSON.stringify(qty.Kind)} is not a quantity class of ${schema}`);
   }
+  const value: unknown = qty.Value;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
+    throw new Error(`Quantity '${qty.Name}': ${given} is not a finite number, so it cannot be written as ${kind}`);
+  }
+  const isCount = kind === 'IfcQuantityCount';
+  if (isCount && schema === 'IFC4X3' && !Number.isInteger(value)) {
+    throw new Error(`Quantity '${qty.Name}': ${value} is not a whole number, so it cannot be written as ${kind} in IFC4X3`);
+  }
+  return { type, valueField: `$,${isCount && Number.isInteger(value) ? int(value) : real(value)}` };
 }

@@ -20,7 +20,7 @@
 
 import { wallBodyOutline, type WallJoinWall } from '@ifc-lite/create';
 import type { MeshData } from '@ifc-lite/geometry';
-import { resolve as translate } from '@/i18n/registry';
+import { refusal, type Refusal } from '@/lib/refusal';
 import type { TranslationKey } from '@/i18n';
 import type { ViewerState } from '@/store';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
@@ -59,7 +59,7 @@ export type TrimExtendPreview =
     /** The stretch a trim takes away, in plan; null for an extension. */
     readonly removed: readonly Vec2[] | null;
   }
-  | { readonly ok: false; readonly target: TrimTarget; readonly reason: string };
+  | { readonly ok: false; readonly target: TrimTarget; readonly refusal: Refusal };
 
 const REFUSAL_KEYS: Readonly<Record<ReachRefusal, TranslationKey>> = {
   parallel: 'trimExtend.refused.parallel',
@@ -72,7 +72,7 @@ const REFUSAL_KEYS: Readonly<Record<ReachRefusal, TranslationKey>> = {
   alreadyThere: 'trimExtend.refused.alreadyThere',
 };
 
-const refuse = (target: TrimTarget, reason: string): TrimExtendPreview => ({ ok: false, target, reason });
+const refuse = (target: TrimTarget, why: Refusal): TrimExtendPreview => ({ ok: false, target, refusal: why });
 
 /** The band of the axis a trim takes away: from the new end to the old one. */
 function removedBand(target: TrimTarget, end: 'start' | 'end', newEnd: Vec2, moved: number): Vec2[] | null {
@@ -111,21 +111,21 @@ export function hostedCutsOf(s: ViewerState, modelId: string, wallId: number): H
 
 /** Live policy shared with the headless writer; UI owns translated notices and ghosts. */
 export function previewFor(s: ViewerState, target: TrimTarget, boundary: Boundary, mode: ReachMode, click: Vec2): TrimExtendPreview {
-  if (target.refusal || !target.axis) return refuse(target, target.refusal ?? translate('trimExtend.refused.wallBody'));
+  if (target.refusal || !target.axis) return refuse(target, target.refusal ?? refusal('trimExtend.refused.wallBody'));
   const plan = planTrimAxis({ kind: target.kind, axis: target.axis, wall: target.wall }, boundary, mode, click,
     boundary.kind === 'wall' && target.kind === 'wall' ? boundary.wall : null,
     target.kind === 'wall' ? hostedCutsOf(s, target.modelId, target.expressId) : null);
   if (!plan.ok) {
-    const reason = plan.reason === 'hostedUnreadable' || plan.reason === 'hosted'
-      ? translate(`trimExtend.refused.${plan.reason}`, { count: plan.count ?? 1, countDisplay: String(plan.count ?? 1) })
-      : plan.reason === 'join' ? translate('trimExtend.refused.join', { reason: plan.detail ?? '' })
-      : plan.reason === 'wallBody' ? translate('trimExtend.refused.wallBody')
-      : translate(REFUSAL_KEYS[plan.reason]);
-    return refuse(target, reason);
+    const why = plan.reason === 'hostedUnreadable' || plan.reason === 'hosted'
+      ? refusal(`trimExtend.refused.${plan.reason}`, { count: plan.count ?? 1, countDisplay: String(plan.count ?? 1) })
+      : plan.reason === 'join' ? refusal('trimExtend.refused.join', { reason: { reason: plan.detail ?? '' } })
+      : plan.reason === 'wallBody' ? refusal('trimExtend.refused.wallBody')
+      : refusal(REFUSAL_KEYS[plan.reason]);
+    return refuse(target, why);
   }
   const start: Vec2 = [plan.start[0], plan.start[1]], stop: Vec2 = [plan.stop[0], plan.stop[1]];
   const outline = plan.wall ? bodyPolygon(plan.wall) : segmentOutline(start, stop, target.width);
-  if (!outline) return refuse(target, translate(REFUSAL_KEYS.tooShort));
+  if (!outline) return refuse(target, refusal(REFUSAL_KEYS.tooShort));
   const removed = removedBand(target, plan.end, plan.end === 'start' ? start : stop, plan.moved);
   return { ...plan, target, outline, removed };
 }

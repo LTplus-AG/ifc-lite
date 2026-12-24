@@ -6,6 +6,7 @@
  * Context menu for entity interactions
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { Fragment, useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
 import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -246,7 +247,7 @@ export function EntityContextMenu() {
       }
       const result = duplicateEntity(contextEntityRef.modelId, contextEntityRef.expressId, direction);
       if ('error' in result) {
-        toast.error(t('notices.edit.duplicateFailed', { reason: result.error }));
+        toast.error(t('notices.edit.duplicateFailed', { reason: shownRefusal(result, t) }));
       } else {
         // Move selection onto the new entity so the property panel refreshes
         // and the user can keep iterating (Cmd+D again duplicates the duplicate, like a stamp tool).

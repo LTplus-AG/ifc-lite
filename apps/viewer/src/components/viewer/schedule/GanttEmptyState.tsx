@@ -10,6 +10,8 @@ import type { TranslationKey, TranslationParameters } from '@/i18n';
 interface GanttEmptyStateProps {
   loading: boolean;
   hasModel: boolean;
+  /** The model is streamed: whether its file has a schedule is unknown. */
+  streamed?: boolean;
   /** When true, the active model has a spatial hierarchy — enables the CTA. */
   canGenerate?: boolean;
   /** Human-readable extraction error (last parser failure), if any. */
@@ -40,6 +42,7 @@ export function emptyStateHelperText(t: TFunction, canGenerate: boolean, canImpo
 export function GanttEmptyState({
   loading,
   hasModel,
+  streamed,
   canGenerate,
   extractionError,
   hasWorkPlans,
@@ -128,9 +131,11 @@ export function GanttEmptyState({
         </>
       ) : (
         <>
-          <h3 className="text-sm font-semibold text-foreground">{t('schedule.emptyState.noScheduleFoundTitle')}</h3>
+          <h3 className="text-sm font-semibold text-foreground">
+            {t(streamed ? 'unboundedStreaming.schedule.title' : 'schedule.emptyState.noScheduleFoundTitle')}
+          </h3>
           <p className="text-xs max-w-md">
-            {t('schedule.emptyState.noScheduleFoundMessage', {
+            {streamed ? t('unboundedStreaming.schedule.message', { task: 'IfcTask' }) : t('schedule.emptyState.noScheduleFoundMessage', {
               task: 'IfcTask',
               schedule: 'IfcWorkSchedule',
               sequence: 'IfcRelSequence',

@@ -15,6 +15,7 @@ import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { pickIfcDensity, resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
 import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quantity-source';
@@ -113,6 +114,10 @@ export function useSelectionQuantitySummary() {
           rescaledModelIds.add(id);
         }
         collectVolumes(m.geometryResult?.meshes, m.geometryResult?.instancedGeometryVolumes);
+        // Reopened from a stored copy (#14770): the volumes are in the copy's table, not on meshes.
+        for (const { globalId, volume } of storedFlatElements(useViewerStore.getState(), m)) {
+          if (volume !== undefined && !volumeByGlobalId.has(globalId)) volumeByGlobalId.set(globalId, volume);
+        }
       }
     } else {
       collectVolumes(geometryResult?.meshes, geometryResult?.instancedGeometryVolumes);

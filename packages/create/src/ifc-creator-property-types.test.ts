@@ -199,3 +199,43 @@ describe('text under a declared numeric type (#14651)', () => {
     }
   });
 });
+
+describe('a number with a fraction under a declared integer type (#14788)', () => {
+  const INTEGER_TYPES = ['IfcInteger', 'IfcPositiveInteger', 'IfcDimensionCount', 'IfcIntegerCountRateMeasure'];
+  const line = (NominalValue: number, Type?: string): string =>
+    propertyLines([{ Name: 'P', NominalValue, Type: Type as 'IfcInteger' }]);
+
+  it.each([2.5, 2.4, -2.5, 0.5, 1e-11])('refuses %d and names the property and its type', (value) => {
+    for (const type of INTEGER_TYPES) {
+      expect(() => line(value, type)).toThrow(`Property 'P': ${value} is not a whole number, so it cannot be written as ${type}`);
+    }
+  });
+
+  it('writes a whole number', () => {
+    for (const type of INTEGER_TYPES) {
+      for (const [value, written] of [[2.0, '2'], [-3, '-3'], [0, '0'], [-0, '0'], [2 ** 53, '9007199254740992']] as const) {
+        expect(line(value, type)).toContain(`'P',$,${type.toUpperCase()}(${written}),$)`);
+      }
+    }
+  });
+
+  it('keeps the fraction under a type that holds one, and without a type', () => {
+    expect(line(2.5, 'IfcCountMeasure')).toContain("'P',$,IFCCOUNTMEASURE(2.5),$)");
+    expect(line(2.5, 'IfcNumericMeasure')).toContain("'P',$,IFCNUMERICMEASURE(2.5),$)");
+    expect(line(2.5)).toContain("'P',$,IFCREAL(2.5),$)");
+  });
+
+  it('leaves nothing of its set in the file', () => {
+    const creator = new IfcCreator();
+    const storey = creator.addIfcBuildingStorey({ Name: 'GF', Elevation: 0 });
+    const wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3 });
+    expect(() => creator.addIfcPropertySet(wall, {
+      Name: 'Pset_T',
+      Properties: [{ Name: 'A', NominalValue: 1, Type: 'IfcInteger' }, { Name: 'B', NominalValue: 2.5, Type: 'IfcInteger' }],
+    })).toThrow(/Property 'B'/);
+    const { content } = creator.toIfc();
+    for (const type of ['IFCPROPERTYSINGLEVALUE', 'IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES']) expect(content).not.toContain(`=${type}(`);
+    const ids = [...content.matchAll(/^#(\d+)=/gm)].map((match) => Number(match[1])).sort((a, b) => a - b);
+    expect(ids).toEqual(ids.map((_, index) => index + 1));
+  });
+});

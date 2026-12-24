@@ -17,6 +17,7 @@
  * transaction, so one undo step. The copies are selected.
  */
 
+import { RefusalError, type Refusal } from '@/lib/refusal';
 import { arrayCopyTransforms, type CopyTransform } from '@ifc-lite/create';
 import { ArrayBar } from '@/components/viewer/tools/command/ArrayBar';
 import type { TranslationKey } from '@/i18n';
@@ -37,7 +38,7 @@ export interface ArrayGesture {
   /** What the preview shows: `ids` and the doors and windows in them. */
   readonly shown: readonly number[];
   /** Why the selection cannot be arrayed (the copy refusal), shown on a click. */
-  readonly refusal: string | null;
+  readonly refusal: Refusal | null;
   /** The storey the elements are on: the array's plane. */
   readonly plane: Workplane | null;
   readonly mode: ArrayMode;
@@ -160,7 +161,7 @@ export const ELEMENT_ARRAY: ModelingCommand<ArrayGesture> = {
   },
   commit(g) {
     // A selection that cannot be arrayed says why, in the words of the copy.
-    if (g.refusal) throw new Error(g.refusal);
+    if (g.refusal) throw new RefusalError(g.refusal);
     const transforms = arrayTransforms(g);
     if (!g.modelId || !transforms) throw new Error('Nothing to array');
     const { copies, meshed } = copyElements(useViewerStore, g.modelId, g.ids, transforms);

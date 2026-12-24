@@ -13,6 +13,7 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
+import { isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
@@ -76,9 +77,11 @@ export class OpfsStorageController {
     return this.host.probeSyncAccessHandle();
   }
 
-  close(): void {
-    if (!this.session) return;
-    for (const h of this.session.handles) {
+  close(): void { this.abandon(this.session?.handles ?? []); }
+
+  /** Chrome never returns from closing files it has dropped (#14704). Those stay open, or no reply would go out. */
+  private abandon(handles: SyncAccessHandleLike[], error?: unknown): void {
+    for (const h of isLostStorageError(error) ? [] : handles) {
       try { h.close(); } catch { /* swallow-ok: handle cleanup */ }
     }
     this.session = null;
@@ -108,9 +111,7 @@ export class OpfsStorageController {
         tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null, manifestFile: null,
       };
     } catch (err) {
-      for (const h of handles) {
-        try { h.close(); } catch { /* swallow-ok: rollback partially opened handles */ }
-      }
+      this.abandon(handles, err);
       throw err;
     }
   }
@@ -158,6 +159,7 @@ export class OpfsStorageController {
     try {
       s = await this.openTables(msg.key, dir, false);
     } catch (err) {
+      if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
       return { hit: false };
     }
@@ -175,9 +177,8 @@ export class OpfsStorageController {
       s.manifest = parsed;
       this.session = s;
     } catch (err) {
-      for (const h of s.handles) {
-        try { h.close(); } catch { /* swallow-ok: close on corrupt restore */ }
-      }
+      this.abandon(s.handles, err);
+      if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
       return { hit: false };
     }
@@ -247,7 +248,7 @@ export class OpfsStorageController {
       }
     } catch (err) {
       // Discard the corrupted cold session on mid-append I/O failure so a later finalize cannot publish a partial batch.
-      this.close();
+      this.abandon(s.handles, err);
       throw err;
     }
   }
@@ -297,7 +298,7 @@ export class OpfsStorageController {
       s.phase = 'ready';
       return { ok: true };
     } catch (err) {
-      this.close();
+      this.abandon(s.handles, err);
       throw err;
     }
   }

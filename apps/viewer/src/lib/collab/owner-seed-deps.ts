@@ -52,9 +52,9 @@ export function buildOwnerSeedDeps(wiring: OwnerSeedWiring): OwnerSeedDeps {
     // baseline)`. The blob is baked at whatever placement the doc holds now:
     // the seeded `usd::xformop` for IFCX models, identity for legacy STEP
     // (geometry baked world-absolute).
-    stampBaseline: (path) => {
+    stampBaseline: (path, inPlace) => {
       if (path) {
-        const current = collab.getEntityPlacement(session.doc, path);
+        const current = inPlace ? null : collab.getEntityPlacement(session.doc, path);
         collab.setPlacementBaseline(session.doc, path, current ?? { location: [0, 0, 0] });
       }
       return path;

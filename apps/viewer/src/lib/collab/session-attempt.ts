@@ -110,6 +110,8 @@ export class CollabAttempt {
   readonly placementAppliedLoc = new Map<number, [number, number, number]>();
   /** Companion to `placementAppliedLoc`: renderer-frame yaw (radians). */
   readonly placementAppliedYaw = new Map<number, number>();
+  /** Elements (same keys) whose placement by others could not be written into the file of the model. */
+  readonly placementLeftOut = new Set<number>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;

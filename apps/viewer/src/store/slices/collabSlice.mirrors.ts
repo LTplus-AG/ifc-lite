@@ -15,6 +15,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
 import type { CollabRole, CollabSessionRuntime } from './collabSlice.types.js';
@@ -244,14 +245,22 @@ export function runMirrorEntityGeometry(params: {
   const path = pathForEntity(store, entityId);
   if (!path) return;
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.delete(globalId);
-  attempt.placementAppliedYaw.delete(globalId);
+  let shape = meshes;
+  if (attempt.placementLeftOut.has(globalId)) {
+    // Moves by others are not in the file, so the new shape, meshed from it, is without them.
+    attempt.placementAppliedLoc.delete(globalId);
+    attempt.placementAppliedYaw.delete(globalId);
+  } else {
+    // It has every move the room holds, which everyone applies on top of the shape in the room (#14949).
+    shape = withoutPlacement(meshes, attempt.placementAppliedLoc.get(globalId) ?? [0, 0, 0], attempt.placementAppliedYaw.get(globalId) ?? 0);
+    attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
+  }
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
-      const report = await rt.seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
+      const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
         replace: true,
       });
       if (!attempt.live) return;

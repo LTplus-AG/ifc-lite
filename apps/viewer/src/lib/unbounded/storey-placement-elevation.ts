@@ -40,10 +40,10 @@ export async function addPlacementElevations(
     .map((node) => [node.expressId, node.expressId]));
   if (at.size === 0) return;
   const blocks = EntityBlockIndex.fromSerialized(index.blocks);
-  let unread = 0;
+  let unreadStoreys = 0;
   const readArgs = async () => {
-    const { records, truncated } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
-    if (truncated) for (const id of at.values()) if (!records.has(id)) unread++;
+    const { records, unread } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
+    for (const id of at.values()) if (unread.has(id)) unreadStoreys++;
     return [...at].flatMap(([storey, id]) => {
       const record = records.get(id);
       return record ? [[storey, splitStepArgs(record.body)] as const] : [];
@@ -56,7 +56,7 @@ export async function addPlacementElevations(
     }));
   }
   const heights = new Map((await readArgs()).map(([storey, args]) => [storey, pointHeight(args[0])]));
-  index.unreadStoreys = unread;
+  index.unreadStoreys = unreadStoreys;
   index.spatialTree = {
     ...index.spatialTree,
     nodes: nodes.map((node) => ({ ...node, elevation: heights.get(node.expressId) ?? node.elevation })),

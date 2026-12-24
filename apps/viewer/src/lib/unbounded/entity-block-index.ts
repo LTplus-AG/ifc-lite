@@ -255,6 +255,7 @@ export class EntityBlockIndex {
     const blocks: EntityBlock[] = [];
     try {
       for (const row of this.rowsFor(sortedIds, { remaining: probes })) {
+        if (blocks.length >= probes) return undefined;
         blocks.push({ ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! });
       }
     } catch (error) {

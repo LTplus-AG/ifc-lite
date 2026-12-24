@@ -34,6 +34,8 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
 import { LazyByTypeMap } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
+import { shownRefusal } from '@/lib/refusal';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
@@ -183,6 +185,12 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     if (!item.fix) return;
     const batch = newMutationBatchId();
     const { projectedCRS, mapConversion, site } = item.fix.writes;
+    const refused = projectedCRS.length || mapConversion.length
+      ? georefEditRefusal(useViewerStore.getState().models.get(modelId)?.ifcDataStore, projectedCRS) : null;
+    if (refused) {
+      toast.error(shownRefusal(refused, t));
+      return;
+    }
     if (site && !writeSiteLocation(modelId, site, batch).ok) {
       toast.error(t('properties.georef.check.siteFixFailed'));
       return;

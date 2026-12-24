@@ -209,3 +209,25 @@ fn a_loose_sliver_still_goes() {
     assert_eq!(mesh.indices.len() / 3, whole);
     assert_eq!(open_edges(&mesh), 0);
 }
+
+/// A triangle with two corners in one place has no edge of its own: it goes,
+/// also beside a sliver that stays.
+#[test]
+fn a_triangle_with_a_repeated_corner_is_never_kept() {
+    let mut mesh = Mesh::new();
+    // The 1 m slab 10 um thick: its sides stay.
+    for z in [0.0, 0.00001] {
+        mesh.positions.extend([0., 0., z, 1., 0., z, 1., 1., z, 0., 1., z]);
+    }
+    mesh.normals = [0., 0., 1.].repeat(8);
+    mesh.indices = vec![0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7];
+    for k in 0..4 {
+        let next = (k + 1) % 4;
+        mesh.indices.extend([k, next, next + 4, k, next + 4, k + 4]);
+    }
+    let whole = mesh.indices.clone();
+    mesh.indices.extend([4, 4, 5, 5, 1, 1]);
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices, whole);
+    assert_eq!(open_edges(&mesh), 0);
+}

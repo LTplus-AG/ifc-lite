@@ -75,7 +75,8 @@ impl Mesh {
     }
 
     /// The triangles to keep, and the offsets of the slivers under `h_eps` that
-    /// are not `held`. Invalid and fully collapsed triangles are in neither.
+    /// are not `held`. Invalid triangles and those with two corners in one
+    /// place are in neither.
     fn sort_out_slivers(&self, h_eps: f64, repair: Repair, held: &FxHashSet<usize>) -> (Vec<u32>, Vec<usize>) {
         let vertex_count = self.positions.len() / 3;
         let mut kept = Vec::with_capacity(self.indices.len());
@@ -85,8 +86,11 @@ impl Mesh {
                 continue;
             }
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| pos_of(self, i));
+            if a == b || b == c || c == a {
+                continue; // no edge of its own, so nothing needs it
+            }
             let Some(height) = height(a, b, c) else {
-                continue; // fully collapsed
+                continue;
             };
             if height < h_eps && !held.contains(&(k * 3)) {
                 if repair != Repair::ExactIndexed || exact_collinear([a, b, c]) {

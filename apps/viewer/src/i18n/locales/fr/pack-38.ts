@@ -293,5 +293,12 @@ export const pack38Fr = {
   "viewerShell.dialog.promptTitle": "Saisir une valeur",
   "viewerShell.dialog.confirm": "Confirmer",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "Les fichiers de surcouche IFCX ne peuvent pas être ajoutés à des modèles IFC4. Chargez les fichiers IFCX séparément.",
+  "viewerShell.file.ifcxAddedAsModel": "Un autre modèle était en cours d’ouverture. Le fichier IFCX est donc ajouté comme modèle distinct, et non comme couche. Les modèles ouverts restent inchangés.",
+  "viewerShell.file.ifcxLayerDiscardDescription": {
+    one: "Le modèle ouvert comporte {count} modification non exportée. Ajouter « {name} » comme couche recharge le modèle et l’abandonne. Pour la conserver, annulez et exportez-la d’abord.",
+    other: "Le modèle ouvert comporte {count} modifications non exportées. Ajouter « {name} » comme couche recharge le modèle et les abandonne. Pour les conserver, annulez et exportez-les d’abord.",
+  },
+  "viewerShell.file.ifcxLayerDiscardConfirm": "Ajouter et abandonner les modifications",
+  "viewerShell.file.ifcxLayerEditedMeanwhile": "Le modèle ouvert a été modifié pendant l’ajout de « {name} » ; le fichier n’a donc pas été ajouté. Exportez les modifications, puis ajoutez-le de nouveau.",
   "viewerShell.toast.dismiss": "Ignorer la notification",
 } satisfies Catalogue;

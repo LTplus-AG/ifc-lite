@@ -126,6 +126,7 @@ it('FloatingPanel does not duplicate an inner <section> region landmark and Aler
         onSnap={() => {}}
         onFocus={() => {}}
         onDock={() => {}}
+        onPopOut={() => {}}
         onClose={() => {}}
       >
         <section aria-label="Linked records">Body</section>

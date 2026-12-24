@@ -22,13 +22,16 @@ import {
 import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
-import { findStepRecordInBlock, findStepRecordsInBlock, type DecodedStepRecord } from './step-record-decode.js';
+import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
+import { fetchStepRecords, MAX_BLOCK_READ_BYTES, type UnboundedFileReader } from './step-record-fetch.js';
+import type { ProductBoundsSource } from './unbounded-product-bounds.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
   decodeEntitySummary, estimateHydratedEntryBytes, extractDirectTypePropertySetIds, hydrateEntitySets,
   MAX_HYDRATION_BATCH_BYTES, type BudgetedRecordBatchResult, type HydratedEntry, type UnboundedEntitySummary,
 } from './unbounded-hydration-extract.js';
 
+export type { UnboundedFileReader } from './step-record-fetch.js';
 export type { HydratedEntry, UnboundedEntitySummary } from './unbounded-hydration-extract.js';
 
 export interface UnboundedOpfsLookup {
@@ -36,14 +39,8 @@ export interface UnboundedOpfsLookup {
   lookupEntityRels(expressId: number): Promise<{ psetIds: number[]; typeIds: number[] }>;
 }
 
-export interface UnboundedFileReader {
-  readonly size: number;
-  slice(start?: number, end?: number): { arrayBuffer(): Promise<ArrayBuffer> };
-}
-
 const MAX_HYDRATED_ENTITIES = 64;
 const MAX_HYDRATED_BYTES = 4 * 1024 * 1024;
-const MAX_BLOCK_READ_BYTES = 2 * 1024 * 1024;
 const SPATIAL_TREE_TYPES: ReadonlySet<string> = new Set([
   'IFCPROJECT', 'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCFACILITY', 'IFCFACILITYPART',
 ]);
@@ -64,6 +61,8 @@ export class UnboundedDataStore implements IfcDataStore {
   entityCount = 0;
   parseTime = 0;
   lengthUnitScale = 1.0;
+  /** Finds where elements are (#14750). Null while no tile layer is bound. */
+  productBounds: ProductBoundsSource | null = null;
 
   private readonly file: UnboundedFileReader;
   blocks: EntityBlockIndex;
@@ -259,29 +258,7 @@ export class UnboundedDataStore implements IfcDataStore {
     ids: readonly number[],
     maxBytes = MAX_HYDRATION_BATCH_BYTES,
   ): Promise<BudgetedRecordBatchResult> {
-    const records = new Map<number, DecodedStepRecord>();
-    if (ids.length === 0) return { records, usedBytes: 0, truncated: false };
-    const remaining = new Set<number>();
-    for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
-    if (remaining.size === 0) return { records, usedBytes: 0, truncated: false };
-    const sorted = Uint32Array.from(remaining).sort((a, b) => a - b);
-    const spans = this.blocks.coalesceSpansForSortedIds(sorted);
-    let usedBytes = 0;
-    let truncated = false;
-    for (const sp of spans) {
-      if (remaining.size === 0 || truncated) break;
-      if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) { truncated = true; continue; }
-      if (usedBytes >= maxBytes) { truncated = true; break; }
-      const bytes = new Uint8Array(await this.file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer());
-      for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
-        const recBytes = rec.body.length * 2 + 128;
-        if (usedBytes + recBytes > maxBytes) { truncated = true; break; }
-        records.set(id, rec);
-        remaining.delete(id);
-        usedBytes += recBytes;
-      }
-    }
-    return { records, usedBytes, truncated };
+    return fetchStepRecords(this.file, this.blocks, ids, maxBytes);
   }
 
   /** Coalesced batch fetch for multiple `expressId`s (property sets + values). */

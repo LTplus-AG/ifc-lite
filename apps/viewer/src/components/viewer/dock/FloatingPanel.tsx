@@ -27,6 +27,7 @@ import {
   Pin,
   Maximize2,
   Minimize2,
+  MonitorUp,
   X,
   GripVertical,
 } from 'lucide-react';
@@ -59,6 +60,8 @@ interface FloatingPanelProps {
   onFocus: () => void;
   /** Re-dock into the right slot (stop floating, show docked). */
   onDock: () => void;
+  /** Move into a separate browser window. */
+  onPopOut: () => void;
   onClose: () => void;
 }
 
@@ -73,6 +76,7 @@ export function FloatingPanel({
   onSnap,
   onFocus,
   onDock,
+  onPopOut,
   onClose,
 }: FloatingPanelProps) {
   const { t } = useTranslation();
@@ -258,6 +262,14 @@ export function FloatingPanel({
             onClick={onDock}
           >
             <Pin className="h-3.5 w-3.5" />
+          </IconButton>
+          <IconButton
+            size="icon-2xs"
+            data-no-drag
+            label={t('shellChrome.activityBar.popOutToAnotherScreen')}
+            onClick={onPopOut}
+          >
+            <MonitorUp className="h-3.5 w-3.5" />
           </IconButton>
           <IconButton
             size="icon-2xs"

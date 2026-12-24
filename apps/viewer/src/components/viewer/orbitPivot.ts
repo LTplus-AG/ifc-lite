@@ -13,6 +13,7 @@
  */
 
 import type { ClashResult } from '@ifc-lite/clash';
+import { levelShiftSince, shiftedClashBounds } from '../../lib/clash/level-shift.js';
 
 type Vec3 = { x: number; y: number; z: number };
 type Bounds = { min: Vec3; max: Vec3 };
@@ -29,17 +30,19 @@ export interface OrbitPivotCamera {
  * Centre of the focused clash's overlap box, or `null` when no clash is
  * focused or an entity is selected (a selection always wins, on mouse and
  * touch alike). `Clash.bounds` is built from the viewer's render meshes, so it is
- * already in the camera's (render) frame, the same box `frameClashRegion`
- * frames.
+ * already in the camera's (render) frame; moved along with its storeys, it is
+ * the box `frameClashRegion` frames (#14575).
  */
-export function focusedClashOrbitPivot(state: {
+export function focusedClashOrbitPivot(state: Parameters<typeof levelShiftSince>[1] & {
   clashSelectedId: string | null;
   clashResult: ClashResult | null;
+  clashRawResult: ClashResult | null;
 }, selectedEntityId: number | null): Vec3 | null {
   if (selectedEntityId !== null || state.clashSelectedId === null || !state.clashResult) return null;
   const clash = state.clashResult.clashes.find((c) => c.id === state.clashSelectedId);
   if (!clash) return null;
-  const { min, max } = clash.bounds;
+  const shiftOf = levelShiftSince(state.clashRawResult, state);
+  const { min, max } = shiftedClashBounds(clash.bounds, shiftOf(clash.a), shiftOf(clash.b));
   const pivot = { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 };
   return Number.isFinite(pivot.x) && Number.isFinite(pivot.y) && Number.isFinite(pivot.z) ? pivot : null;
 }

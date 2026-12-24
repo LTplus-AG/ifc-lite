@@ -24,6 +24,7 @@ import {
   Redo2,
   Upload,
 } from 'lucide-react';
+import { ScrollStrip } from '@/components/ui/scroll-strip';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { AssistantAction } from '../assistant/AssistantAction';
@@ -47,6 +48,8 @@ interface GanttToolbarProps {
   /** Opens the file picker to import an MS Project (MSPDI) / Gantt CSV file. */
   onOpenImport?: () => void;
   canGenerate?: boolean;
+  /** Why generating is off, when it is not for a missing hierarchy. */
+  generateBlockedReason?: TranslationKey;
 }
 
 const SPEED_OPTIONS: Array<{ value: number; quantity: number; labelKey: TranslationKey }> = [
@@ -71,7 +74,7 @@ const SCALE_OPTIONS: Array<{ value: GanttTimeScale; labelKey: TranslationKey }> 
 const ALL_SCHEDULES_SENTINEL = '__all__';
 const localizedCount = (locale: string, count: number) => ({ count, formattedCount: formatLocaleNumber(locale, count) });
 
-export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: GanttToolbarProps) {
+export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, generateBlockedReason }: GanttToolbarProps) {
   const { t, locale } = useTranslation();
   const scheduleData = useViewerStore(s => s.scheduleData);
   const scheduleRange = useViewerStore(s => s.scheduleRange);
@@ -144,7 +147,9 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
   }, [scheduleRange, seek]);
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2 border-b bg-card/40 text-sm">
+    <ScrollStrip>{(strip) => (
+    <div {...strip} className="scroll-px-6 overflow-x-auto overflow-y-hidden border-b bg-card/40 text-sm">
+    <div className="flex w-max min-w-full items-center gap-2 px-3 py-2">
       <div className="flex items-center gap-1">
         <IconButton
           label={t('schedule.toolbar.jumpToStart')}
@@ -189,7 +194,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       </div>
 
       {/* Scrub bar */}
-      <div className="flex-1 flex items-center gap-2 min-w-60">
+      <div className="flex-1 flex items-center gap-2 min-w-48">
         <Input
           type="range"
           min={0}
@@ -199,7 +204,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
           onChange={onScrubInput}
           onPointerDown={onScrubPointerDown}
           disabled={!hasData}
-          className="h-1 w-auto flex-1 cursor-pointer appearance-none rounded-full border-0 bg-muted p-0 shadow-none accent-primary"
+          className="h-1 w-16 flex-1 cursor-pointer appearance-none rounded-full border-0 bg-muted p-0 shadow-none accent-primary"
           aria-label={t('schedule.toolbar.playbackPosition')}
         />
         <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">
@@ -267,7 +272,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       {onOpenGenerate && (
         <IconButton
           label={t('schedule.toolbar.generateConstructionSchedule')}
-          tooltip={canGenerate ? t('schedule.toolbar.generateScheduleEllipsis') : t('schedule.toolbar.noSpatialHierarchy')}
+          tooltip={canGenerate ? t('schedule.toolbar.generateScheduleEllipsis') : t(generateBlockedReason ?? 'schedule.toolbar.noSpatialHierarchy')}
           size="icon-sm"
           onClick={onOpenGenerate}
           disabled={!canGenerate}
@@ -370,5 +375,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
         <AssistantAction />
       </div>
     </div>
+    </div>
+    )}</ScrollStrip>
   );
 }

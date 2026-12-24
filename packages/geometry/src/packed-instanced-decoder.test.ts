@@ -378,6 +378,37 @@ describe('decodeInstancedShard (synthetic edge cases)', () => {
     expect(shard.instances).toHaveLength(1);
   });
 
+  describe('two templates in one set of pools (#13373)', () => {
+    const first = { posOff: 0, posLen: 3, nrmOff: 0, nrmLen: 3, idxOff: 0, idxLen: 1 };
+    const second = { posOff: 3, posLen: 3, nrmOff: 3, nrmLen: 3, idxOff: 1, idxLen: 1 };
+    const decodeWith = (over: Partial<typeof second>) =>
+      decodeInstancedShard(
+        synthShard({
+          templates: [
+            { ...first, origin: [0, 0, 0] },
+            { ...second, ...over, origin: [0, 0, 0] },
+          ],
+          positions: [1, 2, 3, 4, 5, 6],
+          normals: [0, 0, 1, 0, 1, 0],
+          indices: [0, 0],
+        })
+      );
+
+    it('reads a range of its own for each template', () => {
+      const { templates } = decodeWith({});
+      expect(templates.map((t) => [...t.positions])).toEqual([[1, 2, 3], [4, 5, 6]]);
+      expect(templates.map((t) => [...t.normals])).toEqual([[0, 0, 1], [0, 1, 0]]);
+    });
+
+    it.each([
+      ['positions', { posOff: 0, posLen: 6 }],
+      ['normals', { nrmOff: 0, nrmLen: 6 }],
+      ['indices', { idxOff: 0, idxLen: 2 }],
+    ])('refuses templates that together read more %s than the pool holds', (_pool, over) => {
+      expect(() => decodeWith(over)).toThrow(/templates up to 1 read more than their pools hold/);
+    });
+  });
+
   it('reads a v1-strided instance table when the stride word is 0', () => {
     // The stride must follow the STRIDE WORD, not the decoder's own current
     // version. A v1-shaped body (88-byte records, no itemId) built here and read

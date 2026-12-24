@@ -22,6 +22,7 @@ const DETAIL_KEYS = {
   LV03_LV95_MIX: 'properties.georef.check.detail.LV03_LV95_MIX',
   OUTSIDE_CRS_AREA: 'properties.georef.check.detail.OUTSIDE_CRS_AREA',
   CRS_NOT_RESOLVABLE: 'properties.georef.check.detail.CRS_NOT_RESOLVABLE',
+  CRS_CODE_NOT_LISTED: 'properties.georef.check.detail.CRS_CODE_NOT_LISTED',
   OPERATION_WITHOUT_CRS: 'properties.georef.check.detail.OPERATION_WITHOUT_CRS',
   CRS_WITHOUT_OPERATION: 'properties.georef.check.detail.CRS_WITHOUT_OPERATION',
   MAP_UNIT_MISSING: 'properties.georef.check.detail.MAP_UNIT_MISSING',

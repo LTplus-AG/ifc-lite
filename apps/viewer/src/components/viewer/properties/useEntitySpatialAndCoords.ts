@@ -12,8 +12,10 @@ import type { EntityRef, FederatedModel } from '@/store/types';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
+import { placementFor } from '@/lib/model-placement/state';
 import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import type { ZoneSet } from '@/lib/zones';
@@ -72,6 +74,8 @@ export function useEntitySpatialAndCoords({
   const georefMutations = useViewerStore((s) => s.georefMutations);
   const renderFrame = useRenderFrameOffsets();
   const releasedRevision = useReleasedGeometryRevision();
+  // The stored box of a reopened model is withheld while the model is turned (#14770). The angle, not the whole placement: a drag must not read every mesh again.
+  const heading = useViewerStore((s) => (model ? placementFor(s.modelPlacement, model.id).rotation.angle : 0));
 
   const spatialInfo = useMemo(() => {
     const originalExpressId = selectedEntity?.expressId;
@@ -130,7 +134,7 @@ export function useEntitySpatialAndCoords({
   const entityCoordinates = useMemo(() => {
     if (!selectedEntity) return null;
     const geoResult = model?.geometryResult ?? geometryResult;
-    if (!geoResult?.meshes?.length) return null;
+    if (!geoResult?.meshes) return null;
 
     const targetExpressId = toGlobalIdFromModels(models, selectedEntity.modelId, selectedEntity.expressId);
     let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -152,7 +156,12 @@ export function useEntitySpatialAndCoords({
       }
     }
 
-    if (!found) return null;
+    if (!found) {
+      // Reopened from a stored copy (#14770): the element's box is in the copy's table.
+      const stored = model && storedFlatRenderBox(useViewerStore.getState(), model.id, targetExpressId);
+      if (!stored) return null;
+      [minX, minY, minZ] = stored.min; [maxX, maxY, maxZ] = stored.max;
+    }
     if (released) {
       const backed = releasedGeometryMetadata()?.bounds(selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId, targetExpressId);
       if (!backed) return null;
@@ -171,9 +180,9 @@ export function useEntitySpatialAndCoords({
       worldZup: { center: worldCenterZup },
       hasLargeCoordinates: (coordInfo?.hasLargeCoordinates ?? false) || !!renderFrame.wasmRtcOffsetIfc,
     };
-    // Recompute when released-geometry backed bounds become available.
+    // Recompute when released-geometry backed bounds become available, and when the model is turned.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedEntity, model, geometryResult, models, renderFrame, releasedRevision]);
+  }, [selectedEntity, model, geometryResult, models, renderFrame, releasedRevision, heading]);
 
   const georef = useMemo(() => {
     const dataStore = model?.ifcDataStore ?? ifcDataStore;

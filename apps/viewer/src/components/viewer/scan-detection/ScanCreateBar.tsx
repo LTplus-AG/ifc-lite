@@ -9,6 +9,7 @@
  * appearance capture panel adds its destination model.
  */
 
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
@@ -20,7 +21,7 @@ import { liveCreatedProposalIds, presentGlobalIds, visibleScanProposals, type Sc
 import { createScanElements } from '@/lib/scan-to-bim/create-elements';
 import { proposalTargetModel, scanFrameMoved, type DetectionDeps } from '@/lib/scan-to-bim/run-detection';
 
-type Message = { kind: 'info' | 'error'; text: string } | null;
+type Message = { kind: 'info' | 'error'; text: Refusal } | null;
 
 export interface ScanCreateBarProps {
   run: ScanDetectionRun;
@@ -63,12 +64,12 @@ export function ScanCreateBar({ run, deps }: ScanCreateBarProps) {
   if (!target) {
     const createBlank = async () => {
       setBusy(true);
-      setMessage({ kind: 'info', text: t('scanToBim.creatingBlank') });
+      setMessage({ kind: 'info', text: refusal('scanToBim.creatingBlank') });
       try {
         const modelId = await addModel(createBlankIfcFile({ projectName: 'Scan to BIM' }));
-        setMessage(modelId ? null : { kind: 'error', text: t('scanToBim.blankFailed') });
+        setMessage(modelId ? null : { kind: 'error', text: refusal('scanToBim.blankFailed') });
       } catch (error) {
-        setMessage({ kind: 'error', text: error instanceof Error ? error.message : String(error) });
+        setMessage({ kind: 'error', text: refusalFrom(error) });
       } finally {
         setBusy(false);
       }
@@ -77,7 +78,7 @@ export function ScanCreateBar({ run, deps }: ScanCreateBarProps) {
       <div className="flex flex-col gap-1 border-t pt-1.5">
         <p className="text-2xs text-muted-foreground leading-tight">{t('scanToBim.needsModel')}</p>
         <Button size="sm" variant="outline" disabled={busy || loading} onClick={() => { void createBlank(); }}>{t('scanToBim.createBlank')}</Button>
-        {message && <output className={message.kind === 'error' ? 'block text-2xs text-destructive' : 'block text-2xs text-muted-foreground'}>{message.text}</output>}
+        {message && <output className={message.kind === 'error' ? 'block text-2xs text-destructive' : 'block text-2xs text-muted-foreground'}>{shownRefusal(message.text, t)}</output>}
       </div>
     );
   }
@@ -85,17 +86,17 @@ export function ScanCreateBar({ run, deps }: ScanCreateBarProps) {
   const create = () => {
     // The scan's placement lives in the renderer, so it is checked when it matters.
     if (scanFrameMoved(run, deps)) {
-      setMessage({ kind: 'error', text: t('scanToBim.frameMoved') });
+      setMessage({ kind: 'error', text: refusal('scanToBim.frameMoved') });
       return;
     }
     const state = useViewerStore.getState();
     const outcome = createScanElements({ modelId: target.id, proposals: accepted, scanName });
     if (!outcome.ok) {
-      setMessage({ kind: 'error', text: t('scanToBim.createFailed', { message: outcome.reason }) });
+      setMessage({ kind: 'error', text: refusal('scanToBim.createFailed', { message: outcome }) });
       return;
     }
     state.recordScanProposalsCreated(target.id, outcome.created.map(({ proposalId, expressId, globalId }) => ({ proposalId, expressId, globalId })));
-    setMessage({ kind: 'info', text: t('scanToBim.created', { count: outcome.created.length, model: target.name }) });
+    setMessage({ kind: 'info', text: refusal('scanToBim.created', { count: outcome.created.length, model: target.name }) });
   };
 
   return (
@@ -111,7 +112,7 @@ export function ScanCreateBar({ run, deps }: ScanCreateBarProps) {
       {denial && accepted.length > 0 && (
         <p className="text-2xs text-foreground leading-tight">{t(mutationDenialKey(denial))}</p>
       )}
-      {message && <output className={message.kind === 'error' ? 'block text-2xs text-destructive' : 'block text-2xs text-muted-foreground'}>{message.text}</output>}
+      {message && <output className={message.kind === 'error' ? 'block text-2xs text-destructive' : 'block text-2xs text-muted-foreground'}>{shownRefusal(message.text, t)}</output>}
     </div>
   );
 }

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/kernel/fixed_int/arithmetic.rs b/rust/geometry/src/kernel/fixed_int/arithmetic.rs
+--- a/rust/geometry/src/kernel/fixed_int/arithmetic.rs
++++ b/rust/geometry/src/kernel/fixed_int/arithmetic.rs
+@@ -93,5 +93,5 @@
+     let sr = out[K - 1] >> 63;
+     // Overflow iff the operands share a sign and the result flips it.
+-    if sa != sb && sr != sa {
++    if sa == sb && sr != sa {
+         None
+     } else {

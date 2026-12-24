@@ -6,6 +6,7 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
+import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
@@ -31,7 +32,7 @@ export interface QuantityOverlayContext {
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
   setQuantityMutation: (entityId: number, key: string, mutation: QuantityMutation, target: readonly [string, string]) => void;
   deleteQuantityMutation: (entityId: number, key: string) => void;
-  markOverlayChanged: (entityId?: number) => void;
+  markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
   captureSetOverlay: (kind: 'quantity', entityId: number, setName: string) => SetOverlaySnapshot;
   stampSetOverlay: (mutation: Mutation, before: SetOverlaySnapshot) => void;
   pushHistory: (mutation: Mutation) => void;
@@ -227,7 +228,7 @@ export function removeQuantityMutationOverlay(
   qsetName: string,
   quantName?: string,
 ): void {
-  ctx.markOverlayChanged(entityId);
+  ctx.markOverlayChanged(entityId, 'quantity');
   if (quantName) {
     ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, quantName));
     const entityQsets = ctx.newQsets.get(entityId);

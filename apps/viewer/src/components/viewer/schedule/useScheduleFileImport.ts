@@ -24,6 +24,7 @@
  * just to exercise decision logic that doesn't touch either.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
@@ -54,7 +55,7 @@ export function exceedsImportSizeLimit(fileSizeBytes: number, maxBytes: number =
 /** User-facing message for a file rejected by {@link exceedsImportSizeLimit}. */
 export function formatSizeLimitError(fileName: string, fileSizeBytes: number, maxBytes: number = MAX_IMPORT_FILE_BYTES): string {
   const mb = (fileSizeBytes / (1024 * 1024)).toFixed(1);
-  return `"${fileName}" is ${mb} MB, over the ${maxBytes / (1024 * 1024)} MB import limit.`;
+  return translate('notices.schedule.tooLarge', { file: fileName, size: mb, limit: maxBytes / (1024 * 1024) });
 }
 
 /**
@@ -224,7 +225,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
         // export "succeeds" but silently decodes into NUL-byte-laced
         // garbage.
         if (!(reader.result instanceof ArrayBuffer)) {
-          toast.error(`Could not read "${displayFileName}".`);
+          toast.error(translate('notices.schedule.unreadable', { file: displayFileName }));
           return;
         }
         const text = decodeScheduleFileBytes(reader.result);
@@ -236,7 +237,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
           // import/mspdi.ts, import/csv.ts) — surface the message unchanged
           // rather than a generic "import failed".
           const message = err instanceof Error ? err.message : String(err);
-          toast.error(`Could not import "${displayFileName}": ${message}`);
+          toast.error(translate('notices.schedule.importFailed', { file: displayFileName, reason: message }));
           return;
         }
 
@@ -248,7 +249,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
       };
       reader.onerror = () => {
         if (seq !== importSeqRef.current) return;
-        toast.error(`Could not read "${displayFileName}".`);
+        toast.error(translate('notices.schedule.unreadable', { file: displayFileName }));
       };
       reader.readAsArrayBuffer(file);
     },

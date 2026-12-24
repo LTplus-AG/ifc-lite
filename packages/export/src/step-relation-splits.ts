@@ -14,16 +14,26 @@
  * such element left, the original serves the first edited ones instead.
  *
  * A set can then be named by two relations, as IFC4 allows
- * (`IfcPropertySetDefinition.DefinesOccurrence` is `SET [0:?]`); IFC2X3 has no
- * relation naming several sets. An edited element's own sets can change places
- * for a reader that sorts by record number: the new relation has a high one.
+ * (`IfcPropertySetDefinition.DefinesOccurrence` is `SET [0:?]`). The new
+ * relation has a high record number, so the order of the sets holds only as long
+ * as the relations keep their order in the file: a later save
+ * (`propertyRelationsInFileOrder`) and the subset export see to that (#14588).
+ *
+ * Every relation this export writes or rewrites spells several sets as the
+ * typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14588): one the session
+ * created (copy, split, rooms) holds them as a plain list. IFC2X3 has no such
+ * set, so there each set of a relation gets a relation of its own, for all the
+ * elements of that relation that carry it. Two relations of the session that
+ * name the same set, as a copy and its source do, still both name it.
  */
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
-import type { ExportPass } from './step-export-types.js';
+import type { ExportPass, StepExportOptions } from './step-export-types.js';
+import { readLeadingGuid } from './merged-guid.js';
+import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
-import { withReferences } from './step-reference-list-slot.js';
+import { typedPropertyDefinitions, withPropertyDefinitions } from './step-reference-list-slot.js';
 
 const RELATED_OBJECTS = 4;
 const RELATING_PROPERTY_DEFINITION = 5;
@@ -51,17 +61,31 @@ export interface RelationSplit {
 /**
  * The split of `relation` after `detached` (set id → the elements taken off
  * it), or `null` when no surviving element is left on any of its sets.
+ * `bySet`: one relation per set (IFC2X3).
  */
 export function splitRelation(
   relation: DefinedRelation,
   detached: ReadonlyMap<number, ReadonlySet<number>>,
   survives: (id: number) => boolean,
   mintGlobalId: (part: DefinedRelation) => string,
+  bySet = false,
 ): RelationSplit | null {
   const all = [...new Set(relation.setIds)];
   // A set that is not written is no reason to split; a relation naming nothing else keeps its line for the output filter to judge.
   const written = all.filter(survives);
   const live = written.length > 0 ? written : all;
+  if (bySet) {
+    const related = [...new Set(relation.related)];
+    const [own, ...rest] = live
+      .map(setId => ({ related: related.filter(id => survives(id) && !detached.get(setId)?.has(id)), setIds: [setId] }))
+      .filter(group => group.related.length > 0);
+    if (own === undefined) return null;
+    return {
+      leaving: detached.get(own.setIds[0]) ?? new Set(),
+      setIds: own.setIds,
+      parts: rest.map(part => ({ ...part, globalId: mintGlobalId(part) })),
+    };
+  }
   // The surviving elements by the sets they lost; those that lost none come first.
   const untouched: DefinedRelation & { related: number[] } = { related: [], setIds: live };
   const edited = new Map<string, DefinedRelation & { related: number[] }>();
@@ -91,7 +115,7 @@ export function splitRelation(
  * writes the same one; a name `taken` by a relation of the file, which can be
  * the result of an earlier split, is passed over.
  */
-export function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
+function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
   let used: Set<string | null> | undefined;
   return (original, { related, setIds }) => {
     used ??= new Set(taken());
@@ -103,16 +127,69 @@ export function splitGlobalIds(taken: () => Iterable<string | null>): (original:
   };
 }
 
-/** The relation's own line after its split. `null` when nothing would remain,
- * which {@link splitRelation} rules out for the effective relation; the caller
- * withholds the line in that case. */
-export function narrowSplitRelation(pass: ExportPass, relId: number, line: string): string | null {
+/** {@link splitGlobalIds} for the parts of `relations`, beside the ids this export already minted. */
+export function splitRelationIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  relations: ReadonlyMap<number, DefinedRelation>,
+): (relId: number, part: DefinedRelation) => string {
+  const globalIdOf = (id: number): string | null => {
+    const created = ctx.mutationView?.getNewEntity?.(id)?.attributes[0];
+    if (typeof created === 'string') return created;
+    const text = entityLineText(ctx, id);
+    return text === null ? null : readLeadingGuid(text);
+  };
+  const mint = splitGlobalIds(() => [
+    ...Array.from(relations.keys(), globalIdOf),
+    ...[...pass.relationSplits.values()].flatMap(({ parts }) => parts.map(({ globalId }) => globalId)),
+  ]);
+  return (relId, part) => mint(globalIdOf(relId) ?? `#${relId}`, part);
+}
+
+/**
+ * Give each set of a relation written to IFC2X3 a relation of its own (#14588).
+ * A record that no edit and no conversion touches stays as the file has it; a
+ * list that names one set only is put right by {@link narrowSplitRelation}.
+ */
+export function splitRelationsForIfc2x3(
+  pass: ExportPass,
+  options: StepExportOptions,
+  ctx: PropertySetContext,
+  relations: ReadonlyMap<number, DefinedRelation>,
+  survives: (id: number) => boolean,
+): void {
+  if (pass.schema !== 'IFC2X3') return;
+  const mint = splitRelationIds(pass, ctx, relations);
+  for (const [relId, relation] of relations) {
+    if (relation.setIds.length < 2 || pass.relationSplits.has(relId) || pass.skipRelationshipIds.has(relId)) continue;
+    const rewritten = pass.isOverlayCreated(relId)
+      || (options.deltaOnly !== true && (pass.converting || pass.effective.hasSourceMutation?.(relId) === true));
+    const split = rewritten ? splitRelation(relation, new Map(), survives, part => mint(relId, part), true) : null;
+    if (split) pass.relationSplits.set(relId, split);
+  }
+}
+
+/** The line of a relation this export rewrites: several sets in the typed form, each once, and a lone one as a reference (#14588). */
+function withTypedDefinitions(line: string): string {
+  if (!/IFCRELDEFINESBYPROPERTIES/i.test(line)) return line;
+  const record = readStepSlots(line);
+  const definition = record?.type === 'IFCRELDEFINESBYPROPERTIES' ? record.slots[RELATING_PROPERTY_DEFINITION] : undefined;
+  const typed = definition === undefined ? undefined : typedPropertyDefinitions(definition);
+  return typed === undefined || typed === definition ? line : replaceStepArgument(line, RELATING_PROPERTY_DEFINITION, typed) ?? line;
+}
+
+/** The relation's own line after its split; `rewritten` when the session wrote or
+ * edited it. `null` when nothing would remain, which {@link splitRelation} rules
+ * out for the effective relation; the caller withholds the line in that case. */
+export function narrowSplitRelation(pass: ExportPass, relId: number, line: string, rewritten: boolean): string | null {
   const split = pass.relationSplits.get(relId);
-  if (!split) return line;
+  // IFC2X3 has no list at all, not even of one set, so a conversion to it rewrites every relation.
+  if (!split) return rewritten || (pass.converting && pass.schema === 'IFC2X3') ? withTypedDefinitions(line) : line;
   const narrowed = split.leaving.size === 0 ? line : filterHiddenRefsFromRelationshipLine(line, id => split.leaving.has(id));
-  if (narrowed === null || split.setIds === null) return narrowed;
+  if (narrowed === null) return null;
+  if (split.setIds === null) return withTypedDefinitions(narrowed);
   const definition = readStepSlots(narrowed)?.slots[RELATING_PROPERTY_DEFINITION];
-  return definition === undefined ? null : replaceStepArgument(narrowed, RELATING_PROPERTY_DEFINITION, withReferences(definition, split.setIds));
+  return definition === undefined ? null : replaceStepArgument(narrowed, RELATING_PROPERTY_DEFINITION, withPropertyDefinitions(definition, split.setIds));
 }
 
 /**
@@ -135,7 +212,7 @@ export function splitRelationLines(
     const args = [...slots];
     args[0] = `'${globalId}'`;
     args[RELATED_OBJECTS] = `(${related.map(id => `#${id}`).join(',')})`;
-    args[RELATING_PROPERTY_DEFINITION] = withReferences(args[RELATING_PROPERTY_DEFINITION], setIds);
+    args[RELATING_PROPERTY_DEFINITION] = withPropertyDefinitions(args[RELATING_PROPERTY_DEFINITION], setIds);
     const part = filterHiddenRefsFromRelationshipLine(`#${allocateExpressId()}=IFCRELDEFINESBYPROPERTIES(${args.join(',')});`, isOmittedFromOutput);
     if (part !== null) lines.push(part);
   }

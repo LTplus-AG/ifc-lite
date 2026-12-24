@@ -17,14 +17,18 @@
 //! face's own triangulation, so it covers no opening.
 //!
 //! Corners are compared as they are stored, bit for bit, so a needle goes back only
-//! where all three of its edges are paired in this mesh.
+//! where all three of its edges are paired in this mesh. The mesh is scaled to metres
+//! later, which rounds every corner again: two that differ now can then be one, and
+//! two faces that were apart can meet. So the edges must be paired after that too.
 //!
-//! Two later cleanups drop triangles again: the source cleanup those lower than its
-//! 15.3 um grid (`Mesh::clean_degenerate_watertight`), an element's last one those
-//! 100,000 times as long as their shortest edge, unless the mesh is closed by then
-//! (`Mesh::drop_degenerate_triangles_unless_closed`). Whether it will be is not
-//! known here: other parts are merged in first. So neither such a needle nor such a
-//! triangle of the mesh counts as a neighbour that stays.
+//! Two later cleanups drop triangles again, in metres: the source cleanup those lower
+//! than its 15.3 um grid (`Mesh::clean_degenerate_watertight`), an element's last one
+//! those 100,000 times as long as their shortest edge, unless the mesh is closed by
+//! then (`Mesh::drop_degenerate_triangles_unless_closed`). Whether it will be is not
+//! known here: other parts are merged in first. So neither a needle nor a triangle of
+//! the mesh within twice those limits (`Mesh::a_cleanup_may_drop`) counts as one that
+//! stays. The factor is for the element's placement, which rounds the corners once
+//! more and is not known here either.
 //!
 //! Not covered: a needle that never went through a region (`emit_triangle` drops
 //! it: one alone on its plane, which is what removes the #1007 flap, or any on a
@@ -35,6 +39,7 @@
 use crate::csg::consolidate::supported_cells;
 use crate::mesh::Mesh;
 use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, Key3, VertexKey};
+use crate::router::processing::scale_positions;
 use nalgebra::{Point3, Vector3};
 use rustc_hash::FxHashSet;
 
@@ -45,33 +50,71 @@ pub(in crate::csg::consolidate) type Needle = ([Point3<f64>; 3], Vector3<f64>);
 /// one needle per round; past this the mesh stays as it is.
 const MAX_LOOKS: usize = 1 << 18;
 
+/// How often the needles that fit before the scaling and those that fit after it may
+/// differ before the mesh stays as it is.
+const MAX_ROUNDS: usize = 8;
+
 /// Append the needles of `dropped` whose every edge is then used exactly once each
-/// way, by `output` or by another needle that goes back. Every other needle stays
-/// out. One unit of the mesh is `metres` long.
+/// way, by `output` or by another needle that goes back, both as the mesh is and once
+/// it is scaled to metres. Every other needle stays out. One unit is `metres` long.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped: &[Needle], metres: f64) {
-    if let Some(closed) = with_needles(output, dropped, metres) {
-        *output = closed;
+    let mut loose = Mesh::new();
+    for (v, normal) in dropped {
+        supported_cells::append(&mut loose, v, normal);
+    }
+    let loose_scaled = scaled(&loose, metres);
+    let loose_in_metres = loose_scaled.as_ref().unwrap_or(&loose);
+    let mut needles: Vec<usize> =
+        (0..dropped.len()).filter(|&n| !loose_in_metres.a_cleanup_may_drop(triangle(n))).collect();
+    if needles.is_empty() {
+        return;
+    }
+    let output_scaled = scaled(output, metres);
+    let in_metres = output_scaled.as_ref().unwrap_or(output);
+    for _ in 0..MAX_ROUNDS {
+        needles = fitting(output, &loose, in_metres, needles);
+        let before = needles.len();
+        if before > 0 && output_scaled.is_some() {
+            needles = fitting(in_metres, loose_in_metres, in_metres, needles);
+        }
+        if needles.len() == before {
+            for (v, normal) in needles.iter().map(|&n| &dropped[n]) {
+                supported_cells::append(output, v, normal);
+                output.plane_tags = None; // one per triangle
+            }
+            return;
+        }
     }
 }
 
-/// `mesh` with the needles that fit, or `None` where none does.
-fn with_needles(mesh: &Mesh, dropped: &[Needle], metres: f64) -> Option<Mesh> {
+/// `mesh` as [`scale_positions`] will leave it, or `None` where that changes nothing.
+fn scaled(mesh: &Mesh, metres: f64) -> Option<Mesh> {
+    (metres != 1.0).then(|| {
+        let mut mesh = mesh.clone();
+        scale_positions(&mut mesh, metres);
+        mesh
+    })
+}
+
+/// The corners of needle `n` in the mesh that holds all of them.
+fn triangle(n: usize) -> [u32; 3] {
+    [0, 1, 2].map(|corner| (n * 3 + corner) as u32)
+}
+
+/// Those of `needles`, triangles of `loose`, that fit into `mesh` together.
+/// `in_metres` is `mesh` in metres.
+fn fitting(mesh: &Mesh, loose: &Mesh, in_metres: &Mesh, needles: Vec<usize>) -> Vec<usize> {
     // Two consolidations of one input can drop the same needle: take it once.
     let mut seen = FxHashSet::default();
-    let mut needles: Vec<([Key3; 3], &Needle)> = Vec::new();
-    for needle in dropped {
-        let mut alone = Mesh::new();
-        supported_cells::append(&mut alone, &needle.0, &needle.1);
-        let [a, b, c] = corners(&alone, [0, 1, 2]);
-        let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
-        if !alone.a_cleanup_may_drop([0, 1, 2], metres) && a != b && b != c && c != a && seen.insert(ids) {
-            needles.push((ids, needle));
-        }
-    }
-    if needles.is_empty() {
-        return None;
-    }
+    let mut needles: Vec<([Key3; 3], usize)> = needles
+        .into_iter()
+        .filter_map(|n| {
+            let [a, b, c] = corners(loose, triangle(n));
+            let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
+            (a != b && b != c && c != a && seen.insert(ids)).then_some((ids, n))
+        })
+        .collect();
     let known: FxHashSet<Key3> = needles.iter().flat_map(|(ids, _)| *ids).collect();
     let empty = || EdgeLedger::build_raw(&[], &[], VertexKey::Index, Degenerate::SkipTriangle);
     let mut around = empty();
@@ -84,7 +127,7 @@ fn with_needles(mesh: &Mesh, dropped: &[Needle], metres: f64) -> Option<Mesh> {
         }
         // A later cleanup may drop this one or keep it. An edge of it is wrong with
         // a needle in one of the two cases.
-        let stays = !mesh.a_cleanup_may_drop(t, metres);
+        let stays = !in_metres.a_cleanup_may_drop(t);
         for (a, b) in sides(&ids) {
             if !stays {
                 unsure.insert([a.min(b), a.max(b)]);
@@ -110,7 +153,7 @@ fn with_needles(mesh: &Mesh, dropped: &[Needle], metres: f64) -> Option<Mesh> {
             let before = needles.len();
             looks += before;
             if looks > MAX_LOOKS {
-                return None;
+                return Vec::new();
             }
             let mut own = empty();
             for (a, b) in needles.iter().flat_map(|(ids, _)| sides(ids)) {
@@ -129,27 +172,25 @@ fn with_needles(mesh: &Mesh, dropped: &[Needle], metres: f64) -> Option<Mesh> {
     }
     // Needles that only close each other are a loose sheet, not a gap in the mesh.
     // One that goes back is part of the mesh around the next.
-    let mut closed = None;
+    let mut fit = Vec::new();
     loop {
         let before = needles.len();
         looks += before;
         if looks > MAX_LOOKS {
-            return None;
+            return Vec::new();
         }
-        needles.retain(|&(ids, (v, normal))| {
+        needles.retain(|&(ids, n)| {
             let joined = sides(&ids).iter().any(|&(a, b)| around.directed_uses(b, a).0 > 0);
             if joined {
                 for (a, b) in sides(&ids) {
                     around.record_edge(a, b);
                 }
-                let closed = closed.get_or_insert_with(|| mesh.clone());
-                supported_cells::append(closed, v, normal);
-                closed.plane_tags = None; // one per triangle
+                fit.push(n);
             }
             !joined
         });
         if needles.len() == before {
-            return closed;
+            return fit;
         }
     }
 }

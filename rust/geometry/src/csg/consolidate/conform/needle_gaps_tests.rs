@@ -116,7 +116,7 @@ fn a_chain_the_last_cleanup_would_break_stays_out() {
         assert_eq!(cleaned(&gaps, loose_first), (6, 8), "the open part comes first: {loose_first}");
     }
     // Without the narrow ones at its sides the middle one fits.
-    let (gaps, sides) = three_in_a_row(40.0, [0.6e-3; 3]);
+    let (gaps, sides) = three_in_a_row(40.0, [0.9e-3; 3]);
     let mut output = mesh(&sides);
     close_needle_gaps(&mut output, &gaps, 1.0);
     output.merge(&loose);
@@ -145,6 +145,71 @@ fn a_chain_the_source_cleanup_would_thin_out_stays_out() {
         assert_eq!(cleaned([10.0, 40.0, 10.0], true), without, "1 m = {unit} units");
         assert_eq!(cleaned([40.0; 3], true), (8, 0), "1 m = {unit} units");
     }
+}
+
+/// How many edges are open once `tris`, in millimetres, got their needles and a loose
+/// part, were scaled to metres, placed `metres_away` along each axis, and cleaned.
+fn open_edges_in_the_end(
+    tris: &[[[f64; 3]; 3]],
+    gaps: &[Needle],
+    metres_away: f32,
+    clean: fn(&mut Mesh),
+) -> usize {
+    let mut output = mesh(tris);
+    close_needle_gaps(&mut output, gaps, 0.001);
+    output.merge(&mesh(&[[[5000.0, 0.0, 0.0], [6000.0, 0.0, 0.0], [5000.0, 1000.0, 0.0]]]));
+    crate::router::processing::scale_positions(&mut output, 0.001);
+    output.positions.iter_mut().for_each(|c| *c += metres_away);
+    clean(&mut output);
+    open_both_ways(&output)[0]
+}
+
+/// Scaling to metres rounds every corner, and so does placing the element. A needle
+/// that fits before can then be the third triangle on an edge, or one of a chain the
+/// cleanups break. None may leave more open edges than the mesh has without it.
+#[test]
+fn a_needle_the_rounding_to_metres_would_spoil_stays_out() {
+    // Two gaps 0.03 mm apart, 512 m from the origin, are one in metres.
+    let y = 512_000.0;
+    let at = |step: f64| [[0.0, y + step, 0.0], [0.0, y + 0.34375 + step, 0.0], [0.0, y + step, 4500.0]];
+    let ([a, b, c], [a1, b1, c1]) = (at(0.03125), at(0.0625));
+    let (d, e) = ([-1000.0, y, 2250.0], [1000.0, y, 2250.0]);
+    let twins = vec![[a, b, d], [b, c, d], [c, a, d], [b1, a1, e], [c1, b1, e], [a1, c1, e]];
+
+    // The outer two of three are just within 100,000 times their short edge.
+    let shifted = |(gaps, tris): (Vec<Needle>, Vec<[[f64; 3]; 3]>), by: f64| {
+        let moved = |p: [f64; 3]| [p[0], p[1] + by, p[2]];
+        let gaps: Vec<_> = gaps.iter().map(|(v, _)| needle(v.map(|p| moved([p.x, p.y, p.z])))).collect();
+        (gaps, tris.iter().map(|t| t.map(moved)).collect::<Vec<_>>())
+    };
+    let (long_gaps, long) = shifted(three_in_a_row(40_500.0, [0.40625, 0.625, 0.40625]), 100_000.0);
+
+    // The outer two are 31 um high in millimetres, and too low for the grid in metres.
+    let rim = |x: f64, up: f64| [x, y + up, 0.0];
+    let [p, q, r, s] = [rim(0.0, 0.03125), rim(0.01, 0.0625), rim(0.04, 0.15625), rim(0.05, 0.1875)];
+    let (f, g) = ([0.0, y + 0.03125, 1500.0], [-750.0, y + 0.03125, 750.0]);
+    let low = vec![[p, q, g], [q, r, g], [r, s, g], [s, f, g], [f, p, g]];
+    let low_gaps = [needle([p, f, q]), needle([q, f, r]), needle([r, f, s])];
+
+    // The outer two are 93,000 times their short edge, and 131,000 times 300 m away.
+    let (placed_gaps, placed) = three_in_a_row(4_000.0, [0.043, 0.1, 0.043]);
+
+    let last: fn(&mut Mesh) = Mesh::drop_degenerate_triangles_unless_closed;
+    let source: fn(&mut Mesh) = Mesh::clean_degenerate_watertight;
+    let mut worse = Vec::new();
+    for (case, tris, gaps, metres_away, clean) in [
+        ("twins", &twins, &[needle([a, c, b])][..], 0.0, last),
+        ("long", &long, &long_gaps[..], 0.0, last),
+        ("low", &low, &low_gaps[..], 0.0, source),
+        ("placed", &placed, &placed_gaps[..], 300.0, last),
+    ] {
+        let without = open_edges_in_the_end(tris, &[], metres_away, clean);
+        let with = open_edges_in_the_end(tris, gaps, metres_away, clean);
+        if with > without {
+            worse.push((case, without, with));
+        }
+    }
+    assert!(worse.is_empty(), "open edges without and with the needles: {worse:?}");
 }
 
 /// Beside a triangle that the last cleanup may drop or keep, a needle would be the
@@ -185,7 +250,7 @@ fn a_needle_beside_its_reversed_copy_stays_out() {
 /// `count` needles side by side from a rim to one far corner, and their neighbours.
 fn fan(count: usize) -> (Vec<Needle>, Vec<[[f64; 3]; 3]>) {
     let rim = |i: usize| [i as f64, 0.0, 0.0];
-    let (far, d) = ([0.0, 0.0, 65536.0], [0.0, -65536.0, 0.0]);
+    let (far, d) = ([0.0, 0.0, 32768.0], [0.0, -32768.0, 0.0]);
     let mut sides: Vec<_> = (0..count).map(|i| [rim(i), rim(i + 1), d]).collect();
     sides.extend([[far, rim(0), d], [rim(count), far, d]]);
     ((0..count).map(|i| needle([rim(i), far, rim(i + 1)])).collect(), sides)
@@ -409,14 +474,14 @@ fn consolidated(bar: Mesh, unit: f64) -> Mesh {
     ClippingProcessor::with_unit_scale(1.0 / unit).consolidate(bar)
 }
 
-/// From about the steel beam's 0.45 mm down to 61 um, in a metre file and in a
+/// From about the steel beam's 0.45 mm down to 122 um, in a metre file and in a
 /// millimetre file. A 0.98 mm riser is above the needle limit in both and shows what
-/// the others are held to. The one of 30.5 um is over 100,000 times as long as it is
-/// wide: the last cleanup would drop its needles, so they stay out.
+/// the others are held to. The one of 61 um is 74,000 times as long as it is wide,
+/// too close to what the last cleanup drops, so its needles stay out.
 #[test]
 fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
     for unit in [1.0, 1000.0] {
-        for (power, closed) in [(10, true), (11, true), (13, true), (14, true), (15, false)] {
+        for (power, closed) in [(10, true), (11, true), (13, true), (14, false)] {
             let rise = 0.5f64.powi(power);
             let output = consolidated(stepped_bar(rise, 1, unit), unit);
             assert_eq!(

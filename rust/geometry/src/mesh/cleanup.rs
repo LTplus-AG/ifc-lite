@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+/// Longest over shortest edge, above which a triangle is a collapse leftover.
+const MAX_ASPECT: f64 = 1.0e5;
+
 impl Mesh {
     /// Remove triangle indices that reference vertices beyond the positions array.
     /// This prevents panics from malformed IFC data (e.g. Revit exports with invalid indices).
@@ -112,8 +115,11 @@ impl Mesh {
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    pub(crate) fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
-        const MAX_ASPECT: f64 = 1.0e5;
+    pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, MAX_ASPECT)
+    }
+
+    fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
         if [ia, ib, ic].iter().any(|&i| i as usize >= vertex_count) {
@@ -136,18 +142,17 @@ impl Mesh {
         let min_edge = e0.min(e1).min(e2);
         let max_edge = e0.max(e1).max(e2);
         // Catastrophic needles; bit-identical zero edges were handled above.
-        min_edge > 0.0 && max_edge / min_edge > MAX_ASPECT
+        min_edge > 0.0 && max_edge / min_edge > max_aspect
     }
 
-    /// Whether a later cleanup may drop triangle `t`: the aspect test above, or a
-    /// height below the grid of [`Self::clean_degenerate`], which runs in metres.
-    /// `metres` is the length of one unit here. The margin of one more grid step is
-    /// for the rounding when the mesh is scaled.
-    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3], metres: f64) -> bool {
-        self.is_degenerate_triangle(t) || {
+    /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
+    /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
+    /// Both limits are doubled, because placing the mesh rounds its corners again.
+    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || {
             let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
             tjunction::height(a, b, c)
-                .is_none_or(|h| h * metres < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
+                .is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
         }
     }
 

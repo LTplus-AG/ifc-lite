@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
@@ -11,14 +11,19 @@ import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
-import { ClashRunInterruptedError } from './one-storey-height';
+import { assertUnchanged, ClashRunInterruptedError } from './one-storey-height';
 import { withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 
-/** Canonical live geometry collection shared by panel orchestration and agent analysis. */
-export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
+/**
+ * Canonical live geometry collection shared by panel orchestration and agent analysis. `begun`: the state before
+ * `context` was read back. Its instanced shapes stand where the models were then and the flat ones are placed here, so
+ * a move in between would put the two kinds at different places in one run (#14850).
+ */
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext, begun?: ViewerState): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
     const state = useViewerStore.getState();
+    if (begun) assertUnchanged(begun, state);
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();
     const federationIdentity = new Map<string, unknown>();

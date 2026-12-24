@@ -109,7 +109,8 @@ export function refuseReleasedShapes(cause: unknown): never {
 export async function gatherReleasedElements(): ReturnType<typeof gatherClashElements> {
   try {
     if (modelsToReadBack().size === 0) return await gatherClashElements();
-    return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context), undefined, undefined, { stored: 'skip' });
+    const begun = useViewerStore.getState();
+    return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context, begun), undefined, undefined, { stored: 'skip' });
   } catch (err) {
     if (err instanceof GeometryUnavailableError) return refuseReleasedShapes(err);
     throw err;

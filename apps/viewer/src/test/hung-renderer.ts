@@ -4,17 +4,47 @@
 
 import { Renderer } from '@ifc-lite/renderer';
 import type { TestContext } from 'node:test';
+import * as rendererRef from '@/lib/renderer-ref';
 
-/** A real renderer whose real `init()` hangs: the browser never answers `requestDevice`. Sets `navigator.gpu`; the test restores it. */
-export function hungRenderer(t: TestContext): Renderer {
+/** A real renderer that has not called `init()`. Sets `navigator.gpu`; the test restores it. */
+function rendererOn(t: TestContext, requestDevice: () => Promise<GPUDevice>): Renderer {
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: {
     getPreferredCanvasFormat: () => 'bgra8unorm',
-    requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: () => new Promise(() => {}) }),
+    requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice }),
   } });
   const renderer = new Renderer(document.createElement('canvas'));
   t.after(() => renderer.destroy());
+  return renderer;
+}
+
+/** Its real `init()` hangs: the browser never answers `requestDevice`. */
+export function hungRenderer(t: TestContext): Renderer {
+  const renderer = rendererOn(t, () => new Promise(() => {}));
   void renderer.init().catch(() => { /* swallow-ok: teardown may end the hung init */ });
   return renderer;
+}
+
+/** Registered as `Viewport` does it. Its real `init()` fails once `refuse` is called, and the viewport's report follows. */
+export function failingRenderer(t: TestContext) {
+  let refuse!: () => void;
+  const refused = new Promise<GPUDevice>((_, reject) => { refuse = () => reject(new Error('no device')); });
+  const renderer = rendererOn(t, () => refused);
+  rendererRef.setGlobalRendererRef({ current: renderer }, { awaitingConfiguration: true });
+  const failed = renderer.init().then(
+    () => { throw new Error('the start must fail'); },
+    () => { rendererRef.markGlobalRendererFailed(renderer, 'no device'); },
+  );
+  return { renderer, refuse, failed };
+}
+
+/**
+ * The container swaps a 3D view that could not start in the background for a fresh one. That failure is not reported:
+ * the old view disposes of its renderer, and the new one registers its own.
+ */
+export function replaceView(old: Renderer, next: Renderer): void {
+  old.destroy();
+  rendererRef.setGlobalRendererRef(null);
+  setTimeout(() => rendererRef.setGlobalRendererRef({ current: next }), 20);
 }
 
 /** The real clock, which a test can move forward. */

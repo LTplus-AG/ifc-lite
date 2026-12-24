@@ -112,6 +112,7 @@ export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent
     modelOf: (globalId) => drawingModelOf(state, globalId),
     visibleModels,
     modelIndexOf: (modelId) => indices.get(modelId) ?? 0,
+    headingFor: (modelId) => renderer?.getScene().getModelRotation(indices.get(modelId) ?? 0) ?? null,
     liftSinceStored: (mesh) => liftSinceStored(mesh, state),
     translationFor: (modelId) => displayedTranslation(state.modelPlacement, modelId),
     typeOf: (globalId) => {

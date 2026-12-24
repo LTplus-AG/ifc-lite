@@ -21,6 +21,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { turnOwnMesh } from '@/lib/model-placement/rotation-geometry';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { GeometryNotBackedError } from './backing-reader';
 import { GeometryUnavailableError, meshIsResident } from './geometry-readback';
@@ -46,7 +47,7 @@ export interface ReleasedExportGeometry {
 
 export async function prepareReleasedExport(
   state: ViewerState,
-  scene: (Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene) | undefined,
+  scene: (Pick<SceneContents, 'placeAppearanceSource' | 'getModelRotation'> & GeometryOwnerScene) | undefined,
   modelIds?: Iterable<string>, budgetBytes = DEFAULT_EXPORT_READBACK_BYTES,
   /** Called in the tick a model's occurrences were placed; throws when that is not where the export needs them (#14770). */
   assertInPlace: (modelId: string) => void = () => {},
@@ -98,7 +99,8 @@ export async function prepareReleasedExport(
     const modelIndex = indices.get(modelId) ?? 0;
     instancedModelIndices.add(modelIndex);
     for (const mesh of await readInstancedOccurrences(backing, ids, modelIndex, { budgetBytes: Math.max(0, budgetBytes - bytes) })) {
-      instanced.push(scene.placeAppearanceSource(mesh));
+      // The copy has them as the file does: turn, then move, as the renderer draws them (#14908).
+      instanced.push(scene.placeAppearanceSource(turnOwnMesh(mesh, scene.getModelRotation?.(modelIndex))));
     }
     assertInPlace(modelId);
   };

@@ -139,7 +139,7 @@ function residentScene(w: World): InstancedScene {
 function deps(w: World, overrides: Partial<DrawingGeometryDeps> = {}): DrawingGeometryDeps {
   return {
     modelOf, visibleModels: ['a', 'b'], modelIndexOf: (id) => MODELS[id as 'a' | 'b'].index,
-    liftSinceStored: () => 0, translationFor: (id) => PLACEMENT[id], typeOf: (id) => TYPES.get(id), scene: residentScene(w),
+    headingFor: () => null, liftSinceStored: () => 0, translationFor: (id) => PLACEMENT[id], typeOf: (id) => TYPES.get(id), scene: residentScene(w),
     instancedReleased: false, hasInstanced: () => true, backing: (id) => w.backings.get(id), isCurrent: () => true, ...overrides,
   };
 }

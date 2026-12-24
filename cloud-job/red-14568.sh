@@ -16,13 +16,13 @@ if (kind === 'vitest') {
     const bad = f.assertionResults.filter(a => a.status === 'failed');
     if (f.status === 'failed' && !bad.length) console.log('[#   LOAD ERROR ' + cut(f.message, 150));
     console.log(`[#   ${bad.length} red, ${f.assertionResults.filter(a => a.status === 'passed').length} green`);
-    for (const a of bad) console.log(`[#   RED ${a.title.slice(0, 95)} | ${cut(a.failureMessages[0], 75)}`);
+    bad.forEach((a, i) => console.log(`[#   RED ${a.title.slice(0, 80)}${i ? '' : ' | ' + cut(a.failureMessages[0], 75)}`));
   }
 } else {
   const lines = text.split('\n'); let red = 0; const out = [];
   lines.forEach((l, i) => { const m = l.match(/^\s*not ok \d+ - (.*)/); if (!m) return;
     const part = lines.slice(i + 1, i + 25).join('\n'); if (/failureType: 'subtestsFailed'/.test(part)) return;
-    const e = part.match(/error: (?:\|-\n)?\s*(.*)/); red++; out.push(`[#   RED ${m[1].slice(0, 95)} | ${cut(e?.[1], 75)}`); });
+    const e = part.match(/error: (?:\|-\n)?\s*(.*)/); out.push(`[#   RED ${m[1].slice(0, 80)}${red++ ? '' : ' | ' + cut(e?.[1], 75)}`); });
   console.log(`[#   ${red} red, ${lines.filter(l => /^\s*ok \d+ - /.test(l)).length} ok lines`); out.forEach(l => console.log(l));
 }
 J

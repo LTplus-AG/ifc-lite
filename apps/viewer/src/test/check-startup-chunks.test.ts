@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { checkRefusalsLazy } from '../../scripts/check-refusals-lazy.mjs';
 import { checkStartupChunks, MAX_EAGER_JS_FILES } from '../../scripts/check-startup-chunks.mjs';
 
 /** A built `dist/` whose index.html runs `main.js` and preloads `preloads`, removed after the test. */
@@ -48,4 +49,14 @@ test('a micro-chunk storm fails', async (t) => {
   for (const leaf of leaves) chunks[leaf] = 'export {};';
   const directory = dist(t, chunks, leaves);
   await assert.rejects(checkStartupChunks(directory), new RegExp(`loads ${MAX_EAGER_JS_FILES + 1} JS files eagerly`));
+});
+
+test('#14777 the refusal catalogues may load on demand, not at startup', async (t) => {
+  const edit = 'const e={a:`The element or its boundary is no longer there`};';
+  const feature = 'const f={a:`Add at least one object filter before running a filtered IDS check.`};';
+  const chunks = { 'main.js': 'import"./boot.js";import("./refusals.js");', 'boot.js': 'export {};', 'refusals.js': edit + feature };
+  assert.deepEqual((await checkRefusalsLazy(dist(t, chunks, ['boot.js']))).lazy, ['assets/refusals.js']);
+  await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': feature }, ['boot.js'])),
+    /Startup chunk assets\/boot\.js contains Add at least one object filter/);
+  await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'refusals.js': edit }, ['boot.js'])), /carries feature-refusals code, so this check proves nothing/);
 });

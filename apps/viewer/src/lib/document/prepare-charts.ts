@@ -8,11 +8,13 @@ import { NO_SAVED_CHART_CONTENT, resolveChartSource, type ChartSourceContext } f
 import { chartSourceMessage } from '../charts/chart-source-message';
 import { withoutBuckets } from '../charts/unavailable-aggregation';
 import { resolve } from '@/i18n/registry';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 
 export type DocumentChartFilterState =
   | { status: 'resolving' }
   | { status: 'ok'; ids: ReadonlySet<number> }
-  | { status: 'error'; message: string };
+  | { status: 'error'; refusal: Refusal };
 
 /** Same aggregation and refusal messages for subscribed preview and awaited automation. */
 export function prepareDocumentCharts(document: DocumentSpec | null,
@@ -51,7 +53,7 @@ export function prepareDocumentCharts(document: DocumentSpec | null,
           if (filterState?.status === 'ok') dataset = applyChartFilter(baseDataset, filterState.ids);
           else {
             dataset = { ...baseDataset, rows: [] };
-            messages.set(block.id, filterState?.status === 'error' ? filterState.message : 'Resolving filter…');
+            messages.set(block.id, filterState?.status === 'error' ? shownRefusal(filterState.refusal) : shownRefusal(featureRefusal('chart.resolving')));
             errors.add(block.id);
           }
         }

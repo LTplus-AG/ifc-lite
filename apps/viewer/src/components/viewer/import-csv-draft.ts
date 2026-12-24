@@ -4,6 +4,8 @@
 
 import type { CsvConnector, DataMapping, ImportProgress, ImportStats } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { recordRun } from '@/lib/model-placement/history';
 
 interface CsvImportDraft {
@@ -16,7 +18,7 @@ interface CsvImportDraft {
   processing: (value: boolean) => void;
   stats: (value: ImportStats | null) => void;
   progress: (value: ImportProgress | null) => void;
-  error: (value: string | null) => void;
+  error: (value: Refusal | null) => void;
   dirty: (value: boolean) => void;
 }
 
@@ -26,7 +28,7 @@ export async function importCsvDraft(p: CsvImportDraft): Promise<void> {
   p.processing(true); p.stats(null); p.progress(null); p.error(null);
   try {
     const mapping = p.mapping();
-    if (!mapping) { p.error('Invalid mapping configuration'); return; }
+    if (!mapping) { p.error(featureRefusal('csv.mapping')); return; }
     const result = await p.connector.importAsync(p.content, mapping, progress => {
       if (p.isCurrent()) p.progress(progress);
     }, {
@@ -35,10 +37,10 @@ export async function importCsvDraft(p: CsvImportDraft): Promise<void> {
     });
     if (!p.isCurrent()) return;
     p.stats(result); p.progress(null); p.dirty(result.errors.length > 0);
-    if (result.errors.length > 0) p.error(result.errors.join('\n'));
+    if (result.errors.length > 0) p.error({ reason: result.errors.join('\n') });
   } catch (error) {
     console.error('Import failed:', error);
-    if (p.isCurrent()) p.error(`Import failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    if (p.isCurrent()) p.error(featureRefusal('csv.importFailed', { reason: refusalFrom(error) }));
   } finally {
     if (p.isCurrent()) p.processing(false);
   }

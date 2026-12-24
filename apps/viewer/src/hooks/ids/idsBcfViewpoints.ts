@@ -11,6 +11,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { resolveGlobalId } from '@/store/resolveEntityRef';
+import { featureRefusal } from '@/lib/feature-refusals';
 import type { IDSExportProgress } from '@/components/viewer/IDSExportDialog';
 
 const FALLBACK_NOTICE = 'Complete bounds for the reported entities were unavailable; this viewpoint uses the current viewer camera.';
@@ -103,7 +104,7 @@ export async function completeIdsBcfViewpoints(
 
     if (settings.snapshots !== 'off' && renderer) {
       progress({ phase: 'snapshots', current: ++current, total: project.topics.size,
-        message: `Capturing snapshot ${current}/${project.topics.size}...` });
+        message: featureRefusal('bcfExport.snapshot', { current, total: project.topics.size }) });
       // Camera-disabled exports may still frame their screenshot without persisting a camera.
       const snapshotViewpoint = viewpoint ?? { guid: '' };
       // The capture gate refuses after a cancel; this turns its null into the abort.

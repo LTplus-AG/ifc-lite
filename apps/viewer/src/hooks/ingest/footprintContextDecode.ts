@@ -254,7 +254,7 @@ export async function decodeFootprintContext(
         const message = `${unplaced} footprints lacked a usable ground sample or height and were omitted from the 3D preview.`;
         layer.complete = false;
         layer.coverage = { ...layer.coverage, status: 'partial', reasons: [...layer.coverage.reasons, message] };
-        layer.issues.push({ code: FOOTPRINT_PREVIEW_UNPLACED, severity: 'warning', message });
+        layer.issues.push({ code: FOOTPRINT_PREVIEW_UNPLACED, severity: 'warning', message, count: unplaced });
       }
     }
   } else if (massingMode !== 'planar') {

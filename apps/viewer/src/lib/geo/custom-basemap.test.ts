@@ -18,6 +18,7 @@ import {
   validateCustomBasemap,
   type CustomBasemap,
 } from './custom-basemap.js';
+import type { Refusal } from '../refusal.js';
 
 const VALID = {
   protocol: 'xyz' as const,
@@ -29,7 +30,7 @@ const VALID = {
 
 function ok(draft: Parameters<typeof validateCustomBasemap>[0]): CustomBasemap {
   const result = validateCustomBasemap(draft);
-  assert.ok(result.ok, `expected valid, got: ${result.ok ? '' : result.message}`);
+  assert.ok(result.ok, `expected valid, got: ${result.ok ? '' : result.refusal.reason}`);
   return result.basemap;
 }
 
@@ -54,13 +55,13 @@ describe('custom basemap — URL template validation', () => {
   it('rejects a URL that is not http(s) — a tile request is a browser fetch', () => {
     const result = err({ ...VALID, url: 'ftp://tiles.example.org/{z}/{x}/{y}.png' });
     assert.strictEqual(result.field, 'url');
-    assert.match(result.message, /https?/i);
+    assert.match(result.refusal.reason, /https?/i);
   });
 
   it('rejects a URL with no {z}/{x}/{y} placeholders — a fixed URL is not a tile template', () => {
     const result = err({ ...VALID, url: 'https://tiles.example.org/aerial.png' });
     assert.strictEqual(result.field, 'url');
-    assert.match(result.message, /\{z\}/);
+    assert.match(result.refusal.reason, /\{z\}/);
   });
 
   it('rejects a template missing only {x}', () => {
@@ -80,25 +81,25 @@ describe('custom basemap — URL template validation', () => {
     // correctly stays quiet. Reject at input time instead, and say why.
     const result = err({ ...VALID, url: 'https://{s}.tiles.example.org/{z}/{x}/{y}.png' });
     assert.strictEqual(result.field, 'url');
-    assert.match(result.message, /\{s\}/);
-    assert.match(result.message, /subdomain/i);
+    assert.match(result.refusal.reason, /\{s\}/);
+    assert.match(result.refusal.reason, /subdomain/i);
   });
 
   it('does not advertise {s} in the supported-placeholder list', () => {
     const result = err({ ...VALID, url: 'https://t.example.org/{z}/{x}/{y}/{apiKey}.png' });
-    assert.doesNotMatch(result.message, /\{s\}/);
+    assert.doesNotMatch(result.refusal.reason, /\{s\}/);
   });
 
   it('rejects an unsupported placeholder rather than passing it to Cesium verbatim', () => {
     const result = err({ ...VALID, url: 'https://t.example.org/{z}/{x}/{y}/{apiKey}.png' });
     assert.strictEqual(result.field, 'url');
-    assert.match(result.message, /apiKey/);
+    assert.match(result.refusal.reason, /apiKey/);
   });
 
   it('rejects credentials embedded in the URL — they would be persisted in cleartext', () => {
     const result = err({ ...VALID, url: 'https://user:secret@t.example.org/{z}/{x}/{y}.png' });
     assert.strictEqual(result.field, 'url');
-    assert.doesNotMatch(result.message, /secret/);
+    assert.doesNotMatch(result.refusal.reason, /secret/);
   });
 
   it('rejects a maximumLevel outside the tile-pyramid range', () => {
@@ -123,7 +124,7 @@ describe('custom basemap — URL template validation', () => {
       maximumLevel: undefined,
     });
     assert.strictEqual(result.field, 'maximumLevel');
-    assert.match(result.message, /reverseZ/);
+    assert.match(result.refusal.reason, /reverseZ/);
   });
 
   it('accepts {reverseZ} once a maximumLevel is supplied', () => {
@@ -137,7 +138,7 @@ describe('custom basemap — attribution is required', () => {
   it('rejects a blank credit', () => {
     const result = err({ ...VALID, credit: '   ' });
     assert.strictEqual(result.field, 'credit');
-    assert.match(result.message, /attribution|credit/i);
+    assert.match(result.refusal.reason, /attribution|credit/i);
   });
 
   it('rejects a missing credit', () => {
@@ -314,12 +315,12 @@ describe('custom basemap — browser access (CORS) probe', () => {
     const result = await probeTileAccess(basemap, async () => new Response('', { status: 404 }));
     assert.strictEqual(result.status, 'ok');
     assert.strictEqual(result.httpStatus, 404);
-    assert.match(result.message ?? '', /404/);
+    assert.match(result.refusal?.reason ?? '', /404/);
   });
 
   it('calls a 404 normal for a deeper-starting pyramid, and does not flag it', async () => {
     const result = await probeTileAccess(basemap, async () => new Response('', { status: 404 }));
-    assert.match(result.message ?? '', /normal for a service whose tiles start at a deeper zoom/);
+    assert.match(result.refusal?.reason ?? '', /normal for a service whose tiles start at a deeper zoom/);
     assert.ok(!result.concerning);
   });
 
@@ -330,9 +331,9 @@ describe('custom basemap — browser access (CORS) probe', () => {
       assert.strictEqual(result.status, 'ok');
       assert.strictEqual(result.httpStatus, status);
       // But the reassuring 404 wording would be a lie here.
-      assert.doesNotMatch(result.message ?? '', /normal/i);
-      assert.match(result.message ?? '', /authorisation failure/i);
-      assert.match(result.message ?? '', /API key/i);
+      assert.doesNotMatch(result.refusal?.reason ?? '', /normal/i);
+      assert.match(result.refusal?.reason ?? '', /authorisation failure/i);
+      assert.match(result.refusal?.reason ?? '', /API key/i);
       assert.strictEqual(result.concerning, true, 'an auth refusal must not render as calm status text');
     });
   }
@@ -342,7 +343,7 @@ describe('custom basemap — browser access (CORS) probe', () => {
       throw new TypeError('Failed to fetch');
     });
     assert.strictEqual(result.status, 'blocked');
-    assert.match(result.message ?? '', /does not allow browser access/i);
+    assert.match(result.refusal?.reason ?? '', /does not allow browser access/i);
   });
 
   /**
@@ -393,8 +394,8 @@ describe('custom basemap — browser access (CORS) probe', () => {
    */
   it('names a timeout as a timeout, not as a CORS refusal', async () => {
     const result = await probeTileAccess(basemap, slowHost(400), 5);
-    assert.doesNotMatch(result.message ?? '', /does not allow browser access/i);
-    assert.match(result.message ?? '', /did not respond|timed out/i);
+    assert.doesNotMatch(result.refusal?.reason ?? '', /does not allow browser access/i);
+    assert.match(result.refusal?.reason ?? '', /did not respond|timed out/i);
   });
 });
 
@@ -404,9 +405,9 @@ describe('custom basemap — runtime tile failures', () => {
     // `.error` is a RequestErrorEvent. A CORS rejection never produces a
     // response, so `statusCode` is undefined — the signal that separates
     // "the browser was refused" from "that tile is missing".
-    const message = classifyTileProviderError({ error: { statusCode: undefined } });
-    assert.ok(message);
-    assert.match(message, /does not allow browser access/i);
+    const refusal = classifyTileProviderError({ error: { statusCode: undefined } });
+    assert.ok(refusal);
+    assert.match(refusal.reason, /does not allow browser access/i);
   });
 
   it('does not claim a CORS failure for a server that answered with a status', () => {
@@ -455,11 +456,11 @@ describe('custom basemap — the browser-access banner can come back down', () =
   }
 
   function tracker() {
-    let warning: string | null = null;
+    let warning: Refusal | null = null;
     return {
       get value() { return warning; },
-      set(next: string | null) { warning = next; },
-      update(fn: (current: string | null) => string | null) { warning = fn(warning); },
+      set(next: Refusal | null) { warning = next; },
+      update(fn: (current: Refusal | null) => Refusal | null) { warning = fn(warning); },
     };
   }
 
@@ -487,13 +488,13 @@ describe('custom basemap — the browser-access banner can come back down', () =
 
   it('retracts ONLY the CORS message — a tile proves nothing about other warnings', async () => {
     const warn = tracker();
-    warn.set('No custom basemap is configured. Add a tile URL in Site > Base map.');
+    warn.set({ reason: 'No custom basemap is configured. Add a tile URL in Site > Base map.' });
     const provider = fakeProvider(() => Promise.resolve({ width: 256 }));
     attachTileSuccessRetraction(provider, warn.update.bind(warn));
 
     await (provider.requestImage as () => Promise<unknown>)();
     await Promise.resolve();
-    assert.match(warn.value ?? '', /No custom basemap is configured/);
+    assert.match(warn.value?.reason ?? '', /No custom basemap is configured/);
   });
 
   it('passes a throttled (undefined) request straight through', () => {

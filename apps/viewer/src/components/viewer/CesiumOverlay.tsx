@@ -31,6 +31,7 @@ import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { loadCesium } from './cesium/cesium-module';
 import { addDataSourceLayer } from './cesium/addDataSourceLayer';
 import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from './cesium/initCesiumViewer';
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
@@ -83,7 +84,7 @@ export function CesiumOverlay({
   const invalidateModelRef = useRef<() => void>(() => {});
   const invalidateSolarRef = useRef<() => void>(() => {});
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   /**
    * Non-fatal basemap trouble — a custom tile server the browser is not allowed
    * to read (#2685). Deliberately NOT `status: 'error'`: the overlay is
@@ -92,7 +93,7 @@ export function CesiumOverlay({
    * a working world context.
    */
   const [osmIncomplete, setOsmIncomplete] = useState(false);
-  const [basemapWarning, setBasemapWarning] = useState<string | null>(null);
+  const [basemapWarning, setBasemapWarning] = useState<Refusal | null>(null);
 
   const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
   const dataSource = useViewerStore((s) => s.cesiumDataSource);
@@ -160,7 +161,6 @@ export function CesiumOverlay({
           customBasemap,
           customTilesetUrl,
           isCancelled: () => cancelled,
-          t,
           onBasemapWarning: setBasemapWarning,
           onTileset: (tileset) => { tilesetRef.current = tileset; },
           onBasemapErrorListener: (remover) => {
@@ -193,7 +193,7 @@ export function CesiumOverlay({
       } catch (err) {
         if (!cancelled) {
           console.error('[CesiumOverlay] Init failed:', err);
-          setError(err instanceof Error ? err.message : t('cesiumGeo.overlay.initFailed'));
+          setError(err instanceof Error ? refusalFrom(err) : refusal('cesiumGeo.overlay.initFailed'));
           setStatus('error');
         }
       }
@@ -217,7 +217,7 @@ export function CesiumOverlay({
       setOsmIncomplete(false);
       setBasemapWarning(null);
     };
-  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, t]);
+  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl]);
 
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
@@ -307,7 +307,7 @@ export function CesiumOverlay({
             )}
             {status === 'error' && error && (
               <HudChip icon={<AlertCircle className="h-3.5 w-3.5 text-status-danger" aria-hidden />}>
-                {error}
+                {shownRefusal(error, t)}
               </HudChip>
             )}
             {osmIncomplete && (
@@ -317,7 +317,7 @@ export function CesiumOverlay({
             )}
             {basemapWarning && (
               <HudChip as="output" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
-                {basemapWarning}
+                {shownRefusal(basemapWarning, t)}
               </HudChip>
             )}
           </div>

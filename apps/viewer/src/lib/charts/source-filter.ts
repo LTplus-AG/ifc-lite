@@ -25,10 +25,12 @@ import type { FilterGroup } from '@ifc-lite/rules';
 import { describeSelectorParseError } from '@/components/viewer/SearchModal.filter.feedback';
 import type { ChartDataset, ChartDatasetRow, ChartSourceFilter } from '@ifc-lite/charts';
 import { CLASH_COLUMNS } from './datasets/clash';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError, type Refusal } from '@/lib/refusal';
 
 export type ChartFilterReading =
   | { ok: true; groups: FilterGroup[] }
-  | { ok: false; message: string };
+  | { ok: false; refusal: Refusal };
 
 /** Stable identity for the element portion of a chart filter. Kept separate
  * from `clashRule`, which narrows rows after the federation scan. */
@@ -44,17 +46,17 @@ export function chartElementFilterKey(filter: ChartSourceFilter | undefined): st
 export function readChartFilter(text: string, options: { schemaVersion?: string } = {}): ChartFilterReading {
   const query = trimSelectorWhitespace(text);
   const reading = readSelector(query, options);
-  if (!reading.ok) return { ok: false, message: describeSelectorParseError(query, reading.error) };
+  if (!reading.ok) return { ok: false, refusal: describeSelectorParseError(query, reading.error) };
   if (reading.rules.length === 0) {
     return {
       ok: false,
-      message: `Nothing in this selector maps to a filter rule${reading.unsupported.length > 0 ? `: ${reading.unsupported.join('; ')}` : ''}.`,
+      refusal: reading.unsupported.length > 0 ? featureRefusal('chart.noRuleParts', { parts: reading.unsupported.join('; ') }) : featureRefusal('chart.noRule'),
     };
   }
   if (reading.unsupported.length > 0) {
     return {
       ok: false,
-      message: `Refused rather than run on the readable part alone: ${reading.unsupported.join('; ')}.`,
+      refusal: featureRefusal('chart.partial', { parts: reading.unsupported.join('; ') }),
     };
   }
   return { ok: true, groups: reading.groups };
@@ -91,7 +93,7 @@ export async function resolveChartFilter(
   const groups = filter.groups?.length ? filter.groups : (() => {
     if (trimSelectorWhitespace(filter.selector).length === 0) return null;
     const reading = readChartFilter(filter.selector, { schemaVersion: options.schemaVersion });
-    if (!reading.ok) throw new Error(reading.message);
+    if (!reading.ok) throw new RefusalError(reading.refusal);
     return reading.groups;
   })();
   if (!groups) return null;

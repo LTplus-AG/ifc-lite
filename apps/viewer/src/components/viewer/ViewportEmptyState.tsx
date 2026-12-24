@@ -14,6 +14,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { WebGpuTroubleshootingDetails, webGpuBannerBlurb } from './WebGpuTroubleshooting';
 import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { ViewportWelcome } from './welcome/ViewportWelcome';
+import { shownRefusal } from '@/lib/refusal';
 
 export interface ViewportEmptyStateProps {
   webgpu: WebGPUStatus;
@@ -86,7 +87,7 @@ export function ViewportEmptyState({
                   {webGpuBannerBlurb(webgpu.category, t)}
                   {webgpu.reason && (
                     <span className="block mt-1 text-muted-foreground">
-                      {webgpu.reason}
+                      {shownRefusal(webgpu.reason, t)}
                     </span>
                   )}
                 </p>

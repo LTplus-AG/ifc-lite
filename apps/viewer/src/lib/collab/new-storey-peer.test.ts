@@ -10,13 +10,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { it } from 'node:test';
-import { createStore } from 'zustand/vanilla';
 import { addStoreyInStore, addWallToStore, resolveSpatialAnchor } from '@ifc-lite/create';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
-import type { ViewerState } from '@/store';
-import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
+import { useViewerStore } from '@/store';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { fixtureModel } from '@/test/store-fixture.js';
 import { effectiveStoreyId } from '../effective-storey.js';
 import { entityForPath, pathForEntity, pathForGuid, registerEntityPath, registerStoreSlot } from './entity-paths.js';
 import { applyRemoteAttribute } from './mutation-bridge.js';
@@ -34,12 +33,9 @@ async function participant() {
 it('#14643 a wall on a storey another participant just added is on that storey', async () => {
   const author = await participant(), peer = await participant();
   // What the author publishes is replayed into the peer's copy, as the room does.
-  const state = {
-    models: new Map([[MODEL, { id: MODEL, ifcDataStore: author.store }]]), activeModelId: MODEL, ifcDataStore: author.store,
-    collabRoomId: 'room', collabRoomModels: new Map([[MODEL, SLOT]]),
-    mutationViews: new Map([[MODEL, author.view]]), getMutationView: () => author.view,
-    storeEditors: new Map([[MODEL, new StoreEditor(author.store, author.view)]]),
-    canCollabEdit: () => true, editEnabled: true,
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...fixtureModel(MODEL), ifcDataStore: author.store }]]), activeModelId: MODEL,
+    collabRoomId: 'room', collabRoomModels: new Map([[MODEL, SLOT]]), mutationViews: new Map([[MODEL, author.view]]),
     mirrorEntityCreate: (_model, id, type, guid, _mesh, attributes, sourceId) => {
       assert.ok(guid);
       const path = pathForGuid(author.store, guid);
@@ -50,15 +46,10 @@ it('#14643 a wall on a storey another participant just added is on that storey',
       const path = pathForEntity(author.store, id), target = path && entityForPath(peer.store, path);
       if (target) assert.ok(!applyRemoteAttribute(peer.view, peer.store, target, name, value));
     },
-  } as Partial<ViewerState> as ViewerState;
-  const store = createStore<ViewerState>((set) => ({
-    ...state, undoStacks: new Map(), redoStacks: new Map(), dirtyModels: new Set(), mutationBatchTags: new Map(),
-    mutationVersion: 0, changeSets: new Map(), activeChangeSetId: null,
-    recordMutationBatch: (modelId, mutations, batchId) => recordMutationBatch(set, modelId, mutations, batchId),
-  }));
+  });
 
-  const { storeyId } = recordModellingCommit(store, MODEL, (editor, data) => addStoreyInStore(data, editor, { Name: 'New', Elevation: 7 }));
-  const { wallId } = recordModellingCommit(store, MODEL, (editor, data) => addWallToStore(editor,
+  const { storeyId } = recordModellingCommit(useViewerStore, MODEL, (editor, data) => addStoreyInStore(data, editor, { Name: 'New', Elevation: 7 }));
+  const { wallId } = recordModellingCommit(useViewerStore, MODEL, (editor, data) => addWallToStore(editor,
     resolveSpatialAnchor(data, storeyId, editor.getMutationView()), { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 3 }));
   assert.equal(effectiveStoreyId(author.store, author.view, wallId), storeyId);
 

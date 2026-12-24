@@ -14,6 +14,7 @@
 //! native and wasm32 agree bit for bit.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::rational_point;
 use crate::Point3;
 use nalgebra::Vector3;
 
@@ -29,6 +30,25 @@ pub(super) struct SpanBasis<const W: usize> {
     pub(super) first: usize,
     pub(super) value: [f64; W],
     pub(super) derivative: [f64; W],
+}
+
+impl<const W: usize> SpanBasis<W> {
+    fn values(&self, degree: usize) -> Vec<(usize, f64)> {
+        (self.first..).zip(self.value[..=degree].iter().copied()).collect()
+    }
+
+    fn derivatives(&self, degree: usize) -> Vec<(usize, f64)> {
+        (self.first..).zip(self.derivative[..=degree].iter().copied()).collect()
+    }
+}
+
+/// Whether a point divided by `weight_sum` is the rational surface's: the
+/// weights neither overflowed the sum nor were so small that products of
+/// theirs were lost below the `f64` range (#14225).
+fn holds(weight_sum: f64, point: &Point3<f64>) -> bool {
+    /// A product lost beside a sum this large is far below its rounding.
+    const LEAST_SUM: f64 = 1e-200;
+    weight_sum.abs() >= LEAST_SUM && point.iter().all(|c| c.is_finite())
 }
 
 /// The knot span `i` (`knots[i] <= t < knots[i + 1]`, `degree <= i < count`)
@@ -187,7 +207,13 @@ impl SpanSurface<'_> {
             }
         }
         let w = if self.weights.is_some() && s[3] != 0.0 { s[3] } else { 1.0 };
-        Point3::new(s[0] / w, s[1] / w, s[2] / w)
+        let point = Point3::new(s[0] / w, s[1] / w, s[2] / w);
+        match self.weights {
+            Some(weights) if !holds(s[3], &point) => {
+                rational_point((&bu.values(p), &bv.values(q)), [], self.control_points, weights).map_or(point, |(point, [])| point)
+            }
+            _ => point,
+        }
     }
 
     /// The point and partials from bases already built for `(u, v)`.
@@ -221,7 +247,27 @@ impl SpanSurface<'_> {
             let dw = if self.weights.is_some() { d[3] } else { 0.0 };
             Vector3::new((d[0] - dw * point.x) / w, (d[1] - dw * point.y) / w, (d[2] - dw * point.z) / w)
         };
-        Jet { point, su: partial(su), sv: partial(sv) }
+        let mut jet = Jet { point, su: partial(su), sv: partial(sv) };
+        if let Some(weights) = self.weights {
+            let point_holds = holds(s[3], &point);
+            let finite = |d: &Vector3<f64>| d.iter().all(|c| c.is_finite());
+            if !(point_holds && finite(&jet.su) && finite(&jet.sv)) {
+                let (u, v) = (bu.values(p), bv.values(q));
+                let partials = [(&bu.derivatives(p)[..], &v[..]), (&u[..], &bv.derivatives(q)[..])];
+                if let Some((point, [su, sv])) = rational_point((&u, &v), partials, self.control_points, weights) {
+                    // What holds stays; `point_from` has the same point.
+                    if !point_holds {
+                        jet = Jet { point, su, sv };
+                    } else if !finite(&jet.su) {
+                        jet.su = su;
+                    }
+                    if !finite(&jet.sv) {
+                        jet.sv = sv;
+                    }
+                }
+            }
+        }
+        jet
     }
 }
 

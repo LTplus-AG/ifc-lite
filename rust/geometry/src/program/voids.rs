@@ -54,8 +54,8 @@ enum Phase<'a> {
 pub(super) enum VoidReply {
     Host(ProductReply),
     Opening(OpeningReply),
-    Cut { outcome: NumericalOutcome, untouched: Option<Mesh>, was_cut: bool },
-    Cleaned(Mesh),
+    Cut(Result<(NumericalOutcome, Option<Mesh>, bool)>),
+    Cleaned(Result<Mesh>),
 }
 
 impl VoidReply {
@@ -63,7 +63,7 @@ impl VoidReply {
         match self {
             Self::Host(reply) => reply.tag(),
             Self::Opening(_) => 64,
-            Self::Cut { .. } => 65,
+            Self::Cut(_) => 65,
             Self::Cleaned(_) => 66,
         }
     }
@@ -136,11 +136,13 @@ impl<'a> VoidControl<'a> {
                 _ => return Err(ProgramError::StaleRequest),
             })),
             Phase::Cuts { context, parts, step, .. } => match std::mem::replace(step, Cutting::Taken) {
-                Cutting::Cut(mesh) => {
-                    let ran = parts.execute_part(mesh, &self.frame, context, id, router);
-                    self.part_bounds = ran.outer_bounds;
-                    Ok(VoidReply::Cut { outcome: ran.outcome, untouched: ran.untouched, was_cut: ran.was_cut })
-                }
+                Cutting::Cut(mesh) => match parts.execute_part(mesh, &self.frame, context, id, router) {
+                    Ok(ran) => {
+                        self.part_bounds = ran.outer_bounds;
+                        Ok(VoidReply::Cut(Ok((ran.outcome, ran.untouched, ran.was_cut))))
+                    }
+                    Err(error) => Ok(VoidReply::Cut(Err(error))),
+                },
                 Cutting::Clean { cut, untouched } => Ok(VoidReply::Cleaned(clean_and_rejoin(cut, untouched, styled))),
                 Cutting::Taken => Err(ProgramError::StaleRequest),
             },
@@ -173,7 +175,7 @@ impl<'a> VoidControl<'a> {
             }
             // Accept the geometry and publish its diagnostics once; a stop
             // keeps only the reached kernel failures, an unwind resumes.
-            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut { outcome, untouched, was_cut }) => {
+            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(Ok((outcome, untouched, was_cut)))) => {
                 match outcome.accept(router, host_id) {
                     Ok(mut mesh) => {
                         if let Some((bounds, recorded)) = restate {
@@ -191,9 +193,11 @@ impl<'a> VoidControl<'a> {
                     Err(error) => Phase::Complete(Err(error)),
                 }
             }
-            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cleaned(mesh)) => {
+            (Phase::Cuts { .. }, VoidReply::Cut(Err(error))) => Phase::Complete(Err(error)),
+            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cleaned(Ok(mesh))) => {
                 next_cut(context, parts, id, mesh)
             }
+            (Phase::Cuts { .. }, VoidReply::Cleaned(Err(error))) => Phase::Complete(Err(error)),
             // Payload validation precedes acceptance; a mismatch cannot reach here.
             (phase, _) => phase,
         };
@@ -277,7 +281,10 @@ impl<'a> VoidControl<'a> {
             self.phase = loop {
                 // Accept the geometry and publish its diagnostics once; a stop
                 // keeps only the reached kernel failures, an unwind resumes.
-                let ran = parts.execute_part(mesh, &self.frame, &context, id, router);
+                let ran = match parts.execute_part(mesh, &self.frame, &context, id, router) {
+                    Ok(ran) => ran,
+                    Err(error) => break Phase::Complete(Err(error)),
+                };
                 let restate = ran.outer_bounds.map(|b| (b, router.recorded_host_bounds(id)));
                 let mut cut = match ran.outcome.accept(router, id) {
                     Ok(cut) => cut,
@@ -287,14 +294,18 @@ impl<'a> VoidControl<'a> {
                     router.restate_host_bounds(id, recorded, bounds);
                 }
                 if ran.was_cut {
-                    cut = clean_and_rejoin(cut, ran.untouched, styled);
+                    cut = match clean_and_rejoin(cut, ran.untouched, styled) {
+                        Ok(mesh) => mesh,
+                        Err(error) => break Phase::Complete(Err(error)),
+                    };
                 } else if !styled {
                     cut.instance_meta = None;
                 }
                 parts.keep_cut(part_id, cut);
                 match parts.take_part() {
-                    Some((next_id, next)) => (part_id, mesh) = (next_id, next),
-                    None => break Phase::Complete(Ok(parts.into_output())),
+                    Ok(Some((next_id, next))) => (part_id, mesh) = (next_id, next),
+                    Ok(None) => break Phase::Complete(Ok(parts.into_output())),
+                    Err(error) => break Phase::Complete(Err(error)),
                 }
             };
         }
@@ -369,7 +380,8 @@ fn next_cut<'a>(context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh
 
 fn advance<'a>(context: Box<VoidContext>, mut parts: Parts) -> Phase<'a> {
     match parts.take_part() {
-        Some((id, mesh)) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },
-        None => Phase::Complete(Ok(parts.into_output())),
+        Ok(Some((id, mesh))) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },
+        Ok(None) => Phase::Complete(Ok(parts.into_output())),
+        Err(error) => Phase::Complete(Err(error)),
     }
 }

@@ -32,6 +32,10 @@ impl ObjectPlacement {
     pub(crate) fn identity() -> Self {
         Self { transform: Matrix4::identity(), placed: false }
     }
+
+    pub(crate) fn from_transform_for_test(transform: Matrix4<f64>) -> Self {
+        Self { transform, placed: true }
+    }
 }
 
 static LOCAL_FRAME_OVERRIDE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
@@ -154,6 +158,59 @@ impl GeometryRouter {
             }
         }
         self.transform_mesh_world(mesh, &placement.transform);
+    }
+
+    /// Resolve the local-frame origin `place_mesh` would stamp on `mesh` (#14427).
+    /// `None` means absolute world/RTC coordinates (`origin == [0.0; 3]`).
+    pub(crate) fn resolve_mesh_local_origin(
+        &self,
+        mesh: &Mesh,
+        placement: &ObjectPlacement,
+    ) -> Option<[f64; 3]> {
+        let extent = super::frame_parts::position_extent(&mesh.positions)?;
+        let frame = self.world_frame();
+        let rtc = frame.pending_rtc_offset(mesh);
+        let framed = self.local_frame_enabled()
+            || frame.mapped_origin_needs_local_frame(mesh, &placement.transform)
+            || {
+                let mid = |a: usize| mesh.origin[a] + (extent[a] as f64 + extent[a + 3] as f64) * 0.5;
+                let c = placement.transform.transform_point(&crate::Point3::new(mid(0), mid(1), mid(2)));
+                [c.x - rtc.0, c.y - rtc.1, c.z - rtc.2]
+                    .iter()
+                    .any(|v| v.abs() >= LARGE_MAPPED_ORIGIN_M)
+            };
+        if !framed {
+            return None;
+        }
+        let (mut min, mut max, o) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], mesh.origin);
+        for chunk in mesh.positions.chunks_exact(3) {
+            let t = placement.transform.transform_point(&crate::Point3::new(
+                chunk[0] as f64 + o[0], chunk[1] as f64 + o[1], chunk[2] as f64 + o[2],
+            ));
+            for (k, w) in [t.x - rtc.0, t.y - rtc.1, t.z - rtc.2].into_iter().enumerate() {
+                min[k] = min[k].min(w);
+                max[k] = max[k].max(w);
+            }
+        }
+        Some(mesh_world::snap_local_origin(min, max))
+    }
+
+    /// [`Self::place_mesh`] forcing a pre-resolved local origin so both sides of
+    /// a split host share the exact same placement frame and origin (#14427).
+    pub(crate) fn place_mesh_with_origin(
+        &self,
+        mesh: &mut Mesh,
+        placement: &ObjectPlacement,
+        origin: Option<[f64; 3]>,
+    ) {
+        crate::mesh_weld::weld_mesh(mesh);
+        if placement.placed {
+            if let Some(im) = mesh.instance_meta.as_mut() {
+                im.transform = mat4::from_na(&placement.transform);
+            }
+        }
+        self.world_frame()
+            .transform_mesh_world_with_origin(mesh, &placement.transform, origin);
     }
 
     /// Place every sub-mesh by a resolved [`ObjectPlacement`]; reads no source.

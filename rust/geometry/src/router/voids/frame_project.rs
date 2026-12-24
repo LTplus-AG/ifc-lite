@@ -19,7 +19,7 @@ use crate::{Mesh, Point3, Vector3};
 /// when mapped back. Issue #1167: cutting the openings in this frame makes the
 /// wall and its openings axis-aligned, where the exact subtract is clean — the
 /// world-space tilted cut at large coordinates fragments badly.
-pub(in crate::router::voids) fn wall_frame_from_depth(
+pub(crate) fn wall_frame_from_depth(
     depth: Vector3<f64>,
 ) -> Option<[Vector3<f64>; 3]> {
     let d = depth.try_normalize(NORMALIZE_EPSILON)?;

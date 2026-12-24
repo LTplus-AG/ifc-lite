@@ -262,7 +262,9 @@ impl CutFrame {
     }
 
     /// [`Self::outgrown_by`] for pre-placement host meshes paired with their
-    /// resolved placement in this frame (#14427).
+    /// resolved placement in this frame (#14427). Quick-rejects via the 8 local
+    /// AABB corners and confirms any corner hit against actual transformed
+    /// vertices so an unoccupied AABB corner never abandons the root frame.
     pub(crate) fn outgrown_by_unplaced<'m>(
         &mut self,
         placement: &super::ObjectPlacement,
@@ -273,7 +275,7 @@ impl CutFrame {
             let o = mesh.origin;
             let lo = [min.x as f64 + o[0], min.y as f64 + o[1], min.z as f64 + o[2]];
             let hi = [max.x as f64 + o[0], max.y as f64 + o[1], max.z as f64 + o[2]];
-            (0..8).any(|corner| {
+            let corner_far = (0..8).any(|corner| {
                 let p = nalgebra::Point3::new(
                     if corner & 1 == 0 { lo[0] } else { hi[0] },
                     if corner & 2 == 0 { lo[1] } else { hi[1] },
@@ -281,7 +283,13 @@ impl CutFrame {
                 );
                 let t = placement.transform.transform_point(&p);
                 crate::coord_is_large((t.x, t.y, t.z))
-            })
+            });
+            corner_far
+                && mesh.positions.chunks_exact(3).any(|c| {
+                    let p = nalgebra::Point3::new(c[0] as f64 + o[0], c[1] as f64 + o[1], c[2] as f64 + o[2]);
+                    let t = placement.transform.transform_point(&p);
+                    crate::coord_is_large((t.x, t.y, t.z))
+                })
         };
         let outgrown = matches!(self, Self::Root { .. }) && meshes.any(|mesh| !mesh.is_empty() && far(mesh));
         if outgrown {
@@ -311,6 +319,15 @@ impl CutFrame {
                 *self = other;
                 None
             }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_root() -> Self {
+        Self::Root {
+            base: 1,
+            at: RootPlacement { root: Matrix4::identity(), host: Matrix4::identity(), to_host: None },
+            rtc: (0.0, 0.0, 0.0),
         }
     }
 }

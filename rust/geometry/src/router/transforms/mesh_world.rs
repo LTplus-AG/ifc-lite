@@ -219,16 +219,6 @@ impl WorldFrame {
 
     /// World placement with an explicit choice of whether to relativize positions
     /// into a per-mesh local `origin`.
-    ///
-    /// `relativize = true` defers the building/georef-scale world magnitude into
-    /// `mesh.origin` (the AABB centre) and stores positions RELATIVE to it, so f32
-    /// can't collapse adjacent vertices into degenerate needles (the gross-fan bug).
-    ///
-    /// `relativize = false` keeps absolute world/RTC coordinates in `positions`.
-    /// The void-cut path needs this: `apply_void_context` matches the host against
-    /// world-coordinate opening cutters, so the host must stay in the world frame
-    /// for the CSG (relativizing only the host silently breaks every cut). The
-    /// void path applies its own shared-origin relativization to the CSG OUTPUT.
     #[inline]
     pub(crate) fn transform_mesh_world_framed(
         &self,
@@ -237,9 +227,24 @@ impl WorldFrame {
         relativize: bool,
     ) {
         if mesh.origin == [0.0; 3] {
-            self.transform_mesh_world_framed_impl::<false>(mesh, transform, relativize);
+            self.transform_mesh_world_framed_impl::<false>(mesh, transform, relativize, None);
         } else {
-            self.transform_mesh_world_framed_impl::<true>(mesh, transform, relativize);
+            self.transform_mesh_world_framed_impl::<true>(mesh, transform, relativize, None);
+        }
+    }
+
+    /// World placement forcing a caller-chosen local origin (`None` = absolute, #14427).
+    pub(crate) fn transform_mesh_world_with_origin(
+        &self,
+        mesh: &mut Mesh,
+        transform: &Matrix4<f64>,
+        forced_origin: Option<[f64; 3]>,
+    ) {
+        let relativize = forced_origin.is_some();
+        if mesh.origin == [0.0; 3] {
+            self.transform_mesh_world_framed_impl::<false>(mesh, transform, relativize, forced_origin);
+        } else {
+            self.transform_mesh_world_framed_impl::<true>(mesh, transform, relativize, forced_origin);
         }
     }
 
@@ -249,6 +254,7 @@ impl WorldFrame {
         mesh: &mut Mesh,
         transform: &Matrix4<f64>,
         relativize: bool,
+        forced_origin: Option<[f64; 3]>,
     ) {
         let source_origin = mesh.origin;
         // Local (pre-placement, object-space) AABB + the resolved placement
@@ -348,22 +354,12 @@ impl WorldFrame {
         // Per-element local origin = AABB centre (f64), deterministic (not a running
         // mean). Vertices are stored RELATIVE to it, so they stay element-small and
         // f32-exact at any building/georef scale; the world position is `origin + p`.
-        let origin = if !relativize || world.is_empty() {
+        let origin = if let Some(forced) = forced_origin {
+            forced
+        } else if !relativize || world.is_empty() {
             [0.0; 3]
         } else {
-            // Snap the AABB-centre origin to the kernel reconcile grid. The void
-            // CSG relativizes its operands by this origin (subtract it) and then
-            // snaps to SNAP_GRID; `round((x-o)/G) == round(x/G) - o/G` holds ONLY
-            // when `o` is itself a grid multiple. An off-grid origin shifts every
-            // operand off the snap lattice → the cut emits slivers / zero-area
-            // tris (the ~1.4% void loss). Must use the SAME grid as the kernel.
-            const G: f64 = crate::kernel::mesh_bridge::SNAP_GRID;
-            let snap = |lo: f64, hi: f64| (((lo + hi) * 0.5) / G).round() * G;
-            [
-                snap(min[0], max[0]),
-                snap(min[1], max[1]),
-                snap(min[2], max[2]),
-            ]
+            snap_local_origin(min, max)
         };
 
         // Pass 2 — store (world - origin) as f32. When relativized, small + exact +
@@ -380,6 +376,14 @@ impl WorldFrame {
 
         transform_normals(mesh, transform);
     }
+}
+
+/// Snap an AABB-centre origin to `SNAP_GRID` so void CSG relativization keeps
+/// every operand on the kernel reconcile lattice.
+pub(super) fn snap_local_origin(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    const G: f64 = crate::kernel::mesh_bridge::SNAP_GRID;
+    let snap = |lo: f64, hi: f64| (((lo + hi) * 0.5) / G).round() * G;
+    [snap(min[0], max[0]), snap(min[1], max[1]), snap(min[2], max[2])]
 }
 
 #[inline]

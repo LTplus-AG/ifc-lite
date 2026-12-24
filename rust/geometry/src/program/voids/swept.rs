@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Opening reachability prisms for [`super::reach`] (#14427).
+//! Opening reachability prisms in the actual cutting frame for [`super::reach`] (#14427).
 //!
-//! Every opening is lengthened along its authored penetration depth through
-//! the **whole host's** cut-frame bounds so a turned multi-skin cavity wall
-//! whose skins sit outside an unextended cutter never skips cutting. Any
-//! opening without a reliable finite authored depth returns `None`, which
-//! treats every component as reached ("when in doubt: reached").
+//! Each opening is projected into the exact cutting frame `wall_local_frame`
+//! or the world cut route applies (not the authored rolled profile), then
+//! lengthened along its authored depth through the **whole host's** cut-frame
+//! bounds. Any opening whose cutting-frame bounds cannot be derived reliably
+//! returns `None`, keeping the unsplit host on `main`'s path.
 
 use nalgebra::Vector3;
 
-use crate::router::voids::{ReachCutter, VoidContext};
+use crate::router::voids::geom::is_axis_aligned_direction;
+use crate::router::voids::{wall_frame_from_depth, CutterKind, ReachCutter, VoidContext};
 
-/// An opening's oriented cross-section lengthened along its authored depth axis
+/// An opening's cutting-frame cross-section lengthened along its authored depth
 /// through the whole host's cut-frame bounds.
 pub(super) struct SweptBox {
     axes: [Vector3<f64>; 3],
@@ -20,14 +21,12 @@ pub(super) struct SweptBox {
 }
 
 impl SweptBox {
-    fn from_cutter(rc: ReachCutter<'_>, host_min: [f64; 3], host_max: [f64; 3]) -> Option<Self> {
-        let raw_depth = rc.authored_depth?;
-        if !raw_depth.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let depth = raw_depth.try_normalize(1.0e-12)?;
-        let axes = orthonormal_basis(depth, rc.cross)?;
-
+    fn from_cutter(
+        rc: ReachCutter<'_>,
+        axes: [Vector3<f64>; 3],
+        host_min: [f64; 3],
+        host_max: [f64; 3],
+    ) -> Option<Self> {
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
         let mut any_point = false;
@@ -85,6 +84,30 @@ impl SweptBox {
             lo <= self.max[k] + pad && self.min[k] <= hi + pad
         })
     }
+
+    /// True iff `reached` keeps the same depth extent and minimum cutting-frame
+    /// extent as `whole`, so `extend_opening_along_direction` receives the same
+    /// host thickness and depth span as on `main`.
+    pub(super) fn preserves_extension_bounds(
+        &self,
+        whole: ([f64; 3], [f64; 3]),
+        reached: ([f64; 3], [f64; 3]),
+    ) -> bool {
+        let (hd_lo, hd_hi) = project_aabb_axis(whole.0, whole.1, self.axes[2]);
+        let (rd_lo, rd_hi) = project_aabb_axis(reached.0, reached.1, self.axes[2]);
+        if (rd_lo - hd_lo).abs() > 1.0e-9 || (rd_hi - hd_hi).abs() > 1.0e-9 {
+            return false;
+        }
+        let min_span = |b: ([f64; 3], [f64; 3])| {
+            (0..3)
+                .map(|k| {
+                    let (lo, hi) = project_aabb_axis(b.0, b.1, self.axes[k]);
+                    hi - lo
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        (min_span(reached) - min_span(whole)).abs() <= 1.0e-9
+    }
 }
 
 pub(super) fn swept_openings(
@@ -92,24 +115,39 @@ pub(super) fn swept_openings(
     host_min: [f64; 3],
     host_max: [f64; 3],
 ) -> Option<Vec<SweptBox>> {
+    let has_diagonal = ctx
+        .merged_openings
+        .iter()
+        .any(|op| matches!(op, CutterKind::DiagonalRectangular(..)));
+    let mut rotated_wall_normal: Option<Vector3<f64>> = None;
     let mut boxes = Vec::with_capacity(ctx.openings.len() + ctx.merged_openings.len());
+
     for opening in ctx.openings.iter().chain(&ctx.merged_openings) {
-        boxes.push(SweptBox::from_cutter(opening.reach_cutter(), host_min, host_max)?);
+        let rc = opening.reach_cutter();
+        let raw_depth = rc.authored_depth?;
+        if !raw_depth.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let depth = raw_depth.try_normalize(1.0e-12)?;
+        let axes = cutting_frame_axes(depth, has_diagonal, &mut rotated_wall_normal)?;
+        boxes.push(SweptBox::from_cutter(rc, axes, host_min, host_max)?);
     }
+
     if let Some(param) = &ctx.param {
         for op in &param.openings {
             if !op.center.coords.iter().chain(&op.half).chain(op.r.iter()).all(|v| v.is_finite()) {
                 return None;
             }
             let d = op.r.column(2).into_owned().try_normalize(1.0e-12)?;
-            let cross = (op.r.column(0).into_owned(), op.r.column(1).into_owned());
-            let axes = orthonormal_basis(d, Some(cross))?;
+            let axes = cutting_frame_axes(d, has_diagonal, &mut rotated_wall_normal)?;
             let c = op.center.coords;
             let mut min = [0.0_f64; 3];
             let mut max = [0.0_f64; 3];
             for k in 0..3 {
                 let center_k = c.dot(&axes[k]);
-                let ext_k = (0..3).map(|col| op.r.column(col).dot(&axes[k]).abs() * op.half[col]).sum::<f64>();
+                let ext_k = (0..3)
+                    .map(|col| op.r.column(col).dot(&axes[k]).abs() * op.half[col])
+                    .sum::<f64>();
                 min[k] = center_k - ext_k;
                 max[k] = center_k + ext_k;
             }
@@ -122,31 +160,34 @@ pub(super) fn swept_openings(
     Some(boxes)
 }
 
-fn orthonormal_basis(
+/// Exact cutting-frame basis `[u, v, depth]` matching `wall_local_frame` and
+/// the world rectangular cut route. Returns `None` when a frame cannot be
+/// determined uniquely without running `wall_local_frame` (e.g. oblique roof
+/// openings, mixed-angle plan openings, or vertical `DiagonalRectangular`
+/// strips that trigger `vertical_depth_wall_frame`).
+fn cutting_frame_axes(
     depth: Vector3<f64>,
-    cross: Option<(Vector3<f64>, Vector3<f64>)>,
+    has_diagonal: bool,
+    rotated_wall_normal: &mut Option<Vector3<f64>>,
 ) -> Option<[Vector3<f64>; 3]> {
-    let try_seed = |seed: Vector3<f64>| -> Option<Vector3<f64>> {
-        if !seed.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        (seed - depth * seed.dot(&depth)).try_normalize(1.0e-12)
-    };
-    let u = cross
-        .and_then(|(a, b)| try_seed(a).or_else(|| try_seed(b)))
-        .or_else(|| {
-            let a = depth.abs();
-            let seed = if a.x <= a.y && a.x <= a.z {
-                Vector3::x()
-            } else if a.y <= a.z {
-                Vector3::y()
+    if depth.z.abs() <= 0.2 {
+        if !is_axis_aligned_direction(&depth) {
+            if let Some(prev) = *rotated_wall_normal {
+                // `wall_local_frame` seeds one frame from the first rotated
+                // horizontal opening; mixed-angle plan openings decline split.
+                if prev.dot(&depth).abs() < 0.999_847_695 {
+                    return None;
+                }
             } else {
-                Vector3::z()
-            };
-            try_seed(seed)
-        })?;
-    let v = depth.cross(&u).try_normalize(1.0e-12)?;
-    Some([u, v, depth])
+                *rotated_wall_normal = Some(depth);
+            }
+        }
+        return wall_frame_from_depth(depth);
+    }
+    if is_axis_aligned_direction(&depth) && !has_diagonal {
+        return Some([Vector3::x(), Vector3::y(), depth]);
+    }
+    None
 }
 
 #[inline]

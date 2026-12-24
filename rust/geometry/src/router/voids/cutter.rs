@@ -104,7 +104,6 @@ pub(crate) struct ReachCutter<'a> {
     pub(crate) mesh: Option<&'a Mesh>,
     pub(crate) use_aabb_corners: bool,
     pub(crate) authored_depth: Option<Vector3<f64>>,
-    pub(crate) cross: Option<(Vector3<f64>, Vector3<f64>)>,
 }
 
 impl CutterKind {
@@ -113,8 +112,8 @@ impl CutterKind {
         Cutter { kind: self }
     }
 
-    /// World-space bounds, optional cutter mesh, authored penetration depth,
-    /// and oriented cross-section axes for per-component reachability (#14427).
+    /// World-space bounds, optional cutter mesh, and authored penetration depth
+    /// for per-component reachability (#14427).
     pub(crate) fn reach_cutter(&self) -> ReachCutter<'_> {
         match self {
             Self::Rectangular(lo, hi, dir) => ReachCutter {
@@ -123,7 +122,6 @@ impl CutterKind {
                 mesh: None,
                 use_aabb_corners: true,
                 authored_depth: *dir,
-                cross: None,
             },
             Self::DiagonalRectangular(mesh, frame) => {
                 let (lo, hi) = world_mesh_bounds_f64(mesh);
@@ -133,7 +131,6 @@ impl CutterKind {
                     mesh: (!mesh.is_empty()).then_some(mesh),
                     use_aabb_corners: false,
                     authored_depth: frame.depth_is_authored.then_some(frame.depth),
-                    cross: Some((frame.cross_a, frame.cross_b)),
                 }
             }
             Self::NonRectangular(mesh, lo, hi, dir) => ReachCutter {
@@ -142,7 +139,6 @@ impl CutterKind {
                 mesh: (!mesh.is_empty()).then_some(mesh),
                 use_aabb_corners: true,
                 authored_depth: *dir,
-                cross: None,
             },
         }
     }

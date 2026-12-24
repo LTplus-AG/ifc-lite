@@ -67,10 +67,6 @@ fn push_rotated_box(mesh: &mut Mesh, u: [f64; 2], v: [f64; 2], z: [f64; 2], c: f
     }
 }
 
-/// 10x10 mm square at x in [0, 0.01], y in [0, 0.01] plus an N-triangle disc
-/// of radius `r_m` centred at `(cx_m, cy_m, 0)`. Each face gets distinct vertex
-/// indices (as `IfcShellBasedSurfaceModel` emits) to verify position-based
-/// component connectivity.
 fn square_and_disc_tris(r_m: f64, cx_m: f64, cy_m: f64, n: usize) -> Vec<[[f32; 3]; 3]> {
     let mut tris = Vec::with_capacity(2 + n);
     tris.push([[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.01, 0.01, 0.0]]);
@@ -190,13 +186,9 @@ fn single_connected_part_host_takes_main_path_even_on_disjoint_opening() {
 }
 
 #[test]
-fn turned_two_skin_wall_with_short_diagonal_window_is_all_reached() {
+fn turned_two_skin_and_staggered_walls_stay_all_reached() {
     let theta = 2.0_f64.to_radians();
     let (c, s) = (theta.cos(), theta.sin());
-    let mut host = Mesh::new();
-    push_rotated_box(&mut host, [-1.0, 1.0], [-0.25, -0.20], [0.0, 2.8], c, s);
-    push_rotated_box(&mut host, [-1.0, 1.0], [0.20, 0.25], [0.0, 2.8], c, s);
-
     let mut cutter_mesh = Mesh::new();
     push_rotated_box(&mut cutter_mesh, [-0.4, 0.4], [-0.03, 0.03], [0.7, 2.1], c, s);
     let frame = OpeningFrame::test_frame(
@@ -212,9 +204,70 @@ fn turned_two_skin_wall_with_short_diagonal_window_is_all_reached() {
         param: None,
         bool2d: None,
     };
+
+    // Aligned two-skin wall: both skins reached.
+    let mut aligned = Mesh::new();
+    push_rotated_box(&mut aligned, [-1.0, 1.0], [-0.25, -0.20], [0.0, 2.8], c, s);
+    push_rotated_box(&mut aligned, [-1.0, 1.0], [0.20, 0.25], [0.0, 2.8], c, s);
+    assert!(matches!(partition_single_item(aligned, &ctx), Partition::AllReached(_)));
+
+    // Staggered two-skin wall (skin1 shifted to [0.6, 2.6]): excluding skin1
+    // would shrink the host depth from 500 mm to 50 mm, so split is declined.
+    let mut staggered = Mesh::new();
+    push_rotated_box(&mut staggered, [0.6, 2.6], [-0.25, -0.20], [0.0, 2.8], c, s);
+    push_rotated_box(&mut staggered, [-1.0, 1.0], [0.20, 0.25], [0.0, 2.8], c, s);
+    assert!(
+        matches!(partition_single_item(staggered, &ctx), Partition::AllReached(_)),
+        "staggered two-skin wall must stay unsplit to preserve 500 mm extension"
+    );
+}
+
+#[test]
+fn rolled_opening_uses_wall_frame_rectangle_and_reaches_strip() {
+    let theta = 2.0_f64.to_radians();
+    let (c, s) = (theta.cos(), theta.sin());
+    let roll = 0.9_f64.to_radians();
+    let (rc, rs) = (roll.cos(), roll.sin());
+    let run = Vector3::new(c, s, 0.0);
+    let normal = Vector3::new(-s, c, 0.0);
+    let up = Vector3::z();
+    let cross_a = run * rc + up * rs;
+    let cross_b = -run * rs + up * rc;
+
+    // Build rolled opening box mesh centred at (0, 0, 1.4), half-sizes (0.4, 0.7, 0.03).
+    let mut cutter_mesh = Mesh::new();
+    let center = Vector3::new(0.0, 0.0, 1.4);
+    let corner = |su: f64, sv: f64, sd: f64| {
+        let p = center + cross_a * (su * 0.4) + cross_b * (sv * 0.7) + normal * (sd * 0.03);
+        [p.x as f32, p.y as f32, p.z as f32]
+    };
+    let (b0, b1, b2, b3) = (corner(-1., -1., -1.), corner(1., -1., -1.), corner(1., 1., -1.), corner(-1., 1., -1.));
+    let (t0, t1, t2, t3) = (corner(-1., -1., 1.), corner(1., -1., 1.), corner(1., 1., 1.), corner(-1., 1., 1.));
+    for [a, b, d] in [
+        [b0, b2, b1], [b0, b3, b2], [t0, t1, t2], [t0, t2, t3],
+        [b0, b1, t1], [b0, t1, t0], [b3, t2, b2], [b3, t3, t2],
+        [b0, t0, t3], [b0, t3, b3], [b1, b2, t2], [b1, t2, t1],
+    ] {
+        push_tri(&mut cutter_mesh, a, b, d);
+    }
+    let frame = OpeningFrame::test_frame(normal, cross_a, cross_b, true);
+    let cutter = CutterKind::DiagonalRectangular(cutter_mesh, frame);
+    let ctx = VoidContext {
+        openings: vec![cutter.clone()],
+        merged_openings: vec![cutter],
+        param: None,
+        bool2d: None,
+    };
+
+    // Negative skin ending at 0.35 + strip at [0.400, 0.405], height [1.91, 2.05]:
+    // inside wall_local_frame's projected half-width 0.41095 m, so both are reached.
+    let mut host = Mesh::new();
+    push_rotated_box(&mut host, [-1.0, 0.35], [-0.25, -0.20], [0.0, 2.8], c, s);
+    push_rotated_box(&mut host, [0.400, 0.405], [-0.25, -0.20], [1.91, 2.05], c, s);
+    push_rotated_box(&mut host, [-1.0, 1.0], [0.20, 0.25], [0.0, 2.8], c, s);
     assert!(
         matches!(partition_single_item(host, &ctx), Partition::AllReached(_)),
-        "short 60 mm window turned 2 deg must reach both skins across the 500 mm host"
+        "0.9-degree rolled window's wall-frame rectangle must reach the [0.400, 0.405] strip"
     );
 }
 
@@ -236,10 +289,10 @@ fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
         [1.0, 0.0, 2.0],
         [1.0, 1.0, 1.25],
         [0.49996, 0.3, 1.00004],
-        [-3.0, -3.0, -3.0],
-        [-2.0, -3.0, -3.0],
-        [-3.0, -2.95, -3.0],
-        [-2.5, -2.7, -2.0],
+        [-3.0, -3.0, 0.0],
+        [-2.0, -3.0, 0.0],
+        [-3.0, -2.95, 0.0],
+        [-2.5, -2.7, 1.0],
     ];
     let tet = |base: u32| [base, base + 2, base + 1, base, base + 1, base + 3, base, base + 3, base + 2, base + 1, base + 2, base + 3];
     let make = |order: [u32; 3]| {
@@ -261,6 +314,10 @@ fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
     };
     assert_eq!(r1.positions, r2.positions, "vertex storage order must stay independent of triangle order");
     assert_eq!(u1.positions, u2.positions);
+    // Running cut-vertex canonicalization on both extracted meshes gives identical vertex buffers.
+    let c1 = crate::facet_weld::canonicalize_cut_vertices(&r1, None).unwrap_or(r1);
+    let c2 = crate::facet_weld::canonicalize_cut_vertices(&r2, None).unwrap_or(r2);
+    assert_eq!(c1.positions, c2.positions, "canonicalized vertices must not drift on triangle swap");
 }
 
 #[test]
@@ -275,4 +332,31 @@ fn non_finite_or_oob_mesh_falls_back_to_all_reached() {
     push_tri(&mut oob_mesh, [0.02, 0.0, 0.0], [0.03, 0.0, 0.0], [0.02, 0.01, 0.0]);
     oob_mesh.indices[2] = 99;
     assert!(matches!(partition_single_item(oob_mesh, &ctx), Partition::AllReached(_)));
+}
+
+#[test]
+fn outgrown_by_unplaced_confirms_aabb_corner_against_actual_vertices() {
+    use crate::router::transforms::cut_frame::CutFrame;
+    use nalgebra::{Rotation3, Translation3};
+
+    // Narrow diagonal beam (0,0,0) -> (500,500,1): local AABB corner (500,0,0)
+    // rotated +45 deg + translated X=800 maps to X=1153.55 (> 1000 m), while
+    // every actual vertex stays near X=800, Y<=708 (< 1000 m).
+    let mut beam = Mesh::new();
+    push_tri(&mut beam, [0.0, 0.0, 0.0], [500.0, 500.0, 0.0], [500.0, 500.0, 1.0]);
+    let rot = Rotation3::from_axis_angle(&Vector3::z_axis(), 45.0_f64.to_radians()).to_homogeneous();
+    let tr = Translation3::new(800.0, 0.0, 0.0).to_homogeneous();
+    let placement = ObjectPlacement::from_transform_for_test(tr * rot);
+    let mut frame = CutFrame::test_root();
+    assert!(
+        !frame.outgrown_by_unplaced(&placement, std::iter::once(&beam)),
+        "unoccupied AABB corner past 1 km must not abandon root cut frame"
+    );
+
+    // An actual vertex at (500,0,0) -> X=1153.55 DOES outgrow the root frame.
+    push_tri(&mut beam, [500.0, 0.0, 0.0], [500.0, 1.0, 0.0], [500.0, 0.0, 1.0]);
+    assert!(
+        frame.outgrown_by_unplaced(&placement, std::iter::once(&beam)),
+        "actual vertex past 1 km must abandon root cut frame"
+    );
 }

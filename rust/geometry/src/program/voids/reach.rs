@@ -155,9 +155,16 @@ fn partition_impl(
     }
 
     let comp_boxes = component_bounds(&mesh, &mut parent, transform, rtc);
+    let mut reached_bounds = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     let comp_reached: FxHashMap<usize, bool> = comp_boxes
         .into_iter()
-        .map(|(root, (c_min, c_max))| (root, openings.iter().any(|o| o.touches(c_min, c_max))))
+        .map(|(root, bounds)| {
+            let hit = openings.iter().any(|o| o.touches(bounds.0, bounds.1));
+            if hit {
+                reached_bounds = union_aabb(reached_bounds, bounds);
+            }
+            (root, hit)
+        })
         .collect();
 
     let tri_reached: Vec<bool> = (0..tri_count).map(|t| comp_reached[&find(&mut parent, t)]).collect();
@@ -165,6 +172,13 @@ fn partition_impl(
     if reached_count == 0 {
         Partition::AllUntouched(mesh)
     } else if reached_count == tri_count {
+        Partition::AllReached(mesh)
+    } else if !openings
+        .iter()
+        .all(|o| o.preserves_extension_bounds(whole_bounds, reached_bounds))
+    {
+        // Removing untouched components would change the host's cutting-frame
+        // depth or thickness extent, which can change cutter extension (#14427).
         Partition::AllReached(mesh)
     } else {
         Partition::Split {

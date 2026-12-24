@@ -296,7 +296,7 @@ pub(super) fn recut_malformed_openings(result: &mut Mesh, boxes: &[OpeningBox]) 
 /// folded back in (world = origin + position). Folded in f64 so a
 /// georeferenced host (large origin) keeps as much precision as the f32
 /// diagnostic surface allows, rather than reporting near-zero local coords.
-pub(super) fn world_host_bounds(mesh: &Mesh) -> ((f32, f32, f32), (f32, f32, f32)) {
+pub(crate) fn world_host_bounds(mesh: &Mesh) -> ((f32, f32, f32), (f32, f32, f32)) {
     let o = mesh.origin;
     let (mn, mx) = mesh.bounds();
     (

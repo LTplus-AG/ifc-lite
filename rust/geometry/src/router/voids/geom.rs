@@ -231,9 +231,8 @@ pub(super) use parity::point_inside_mesh;
 
 #[path = "frame_project.rs"]
 mod frame_project;
-pub(in crate::router::voids) use frame_project::{
-    mesh_to_frame, project_aabb_in_frame, wall_frame_from_depth,
-};
+pub(in crate::router::voids) use frame_project::{mesh_to_frame, project_aabb_in_frame};
+pub(crate) use frame_project::wall_frame_from_depth;
 
 #[path = "frame_rotate.rs"]
 mod frame_rotate;

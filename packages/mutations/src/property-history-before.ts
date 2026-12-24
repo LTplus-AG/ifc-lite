@@ -35,9 +35,9 @@ export function deletedPropertyBefore(prior: PropertyMutation | undefined, autho
 }
 
 /** The source of a renamed property as the file has it again, without a unit set in this session. `fileSets`: the
- * attached sets, then all sets of the file, since the source's own may have been detached. */
+ * attached sets, then all sets of the file, since the source's own may have been detached. A predefined set is never a source. */
 export function withFileUnit(origin: Origin, fileSets: readonly PropertySet[]): Origin {
-  const file = fileSets.filter(set => set.name === origin.psetName).flatMap(set => set.properties)
+  const file = fileSets.filter(set => set.name === origin.psetName && !set.predefined).flatMap(set => set.properties)
     .find(p => origin.sourceId === undefined ? p.name === origin.property.name : memberId(p) === origin.sourceId);
   if (!file) return origin;
   const { unit, unitSiScale, unitSiOffset } = file;

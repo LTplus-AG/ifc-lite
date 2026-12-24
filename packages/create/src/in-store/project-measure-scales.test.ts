@@ -110,10 +110,25 @@ it('writes no length to a shared model whose length unit is not known, and says 
   const unreadable = await shared(new Map([['LENGTHUNIT', null], ['AREAUNIT', squareFoot]])), none = await shared(new Map());
   expect(projectMeasureScales(unreadable).areaUnitScale).toBe(0.09290304);
   for (const write of writers) {
-    expect(() => write(unreadable)).toThrow(/length unit of this shared model's file cannot be read/);
+    expect(() => write(unreadable)).toThrow(/length unit cannot be read/);
     expect(() => write(none)).toThrow(/units are not known/);
   }
   // What has no length in it is still written.
   const editor = new StoreEditor(unreadable, new MutablePropertyView(unreadable.properties, 'shared'));
   expect(addClassificationInStore(unreadable, editor, { System: 'Own', Identification: 'A1' })).toBeGreaterThan(0);
+});
+
+it('writes no length to any file whose length unit is declared but cannot be read (#14975)', async () => {
+  const open = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+  const unit = "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',#6);";
+  const add = (store: IfcDataStore, view = new MutablePropertyView(null, 'own')) => ({ view, run: () => new StoreEditor(store, view).runAtomic((draft) =>
+    addSpaceToStore(draft, resolveSpatialAnchor(store, 24, draft.getMutationView()), { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3 })) });
+  const ell = await open(STOREY.replace(unit, "#3=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'ELL');")), { view, run } = add(ell);
+  expect(run).toThrow(/length unit cannot be read/);
+  expect(view.getNewEntities()).toEqual([]);
+  expect(() => resolveDuplicateSource(ell, 25)).toThrow(/length unit cannot be read/);
+  // A foot is known by its name, and a file that declares no length unit is in metres.
+  const foot = await open(STOREY.replace(unit, "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',$);"));
+  const none = await open(STOREY.replace('((#3,#7))', '((#7))'));
+  expect([foot, none].map((store) => resolveSpatialAnchor(store, 24).lengthUnitScale)).toEqual([0.3048, 1]);
 });

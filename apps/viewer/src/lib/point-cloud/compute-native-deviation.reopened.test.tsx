@@ -1,0 +1,598 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14770: BIM ↔ scan deviation on a model reopened from the browser's stored copy (OPFS).
+ * On reopen, flat meshes stay in OPFS (`geometryResult.meshes` is empty) while GPU-instanced
+ * shapes live in the Scene. Deviation must read back stored flat meshes, include instanced
+ * occurrences and placement, never mutate `geometryResult.meshes`, preserve cached BVH across
+ * COPC LOD refreshes, and refuse cleanly when shapes are unreadable, displaced or changed.
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
+import type { CopcLodNode } from '@ifc-lite/pointcloud';
+import type { DeviationDistances, Renderer } from '@ifc-lite/renderer';
+import { DeviationComputer, type DeviationComputeContext, type DeviationComputeOptions } from '../../../../../packages/renderer/src/deviation/deviation-computer.js';
+import type { Scene } from '../../../../../packages/renderer/src/scene.js';
+import { DeviationPanel } from '@/components/viewer/DeviationPanel';
+import { tellPartMissing } from '@/components/viewer/tell-part-missing';
+import { createCopcLodSink } from '@/hooks/ingest/copc/copcLodSink';
+import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
+import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { analyticsDeviationOperations } from '@/lib/agent-tools/operations/analytics-deviation';
+import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { useViewerStore } from '@/store';
+import { discardInstancedShards } from '@/store/instancedShardQueue';
+import { advance, cleanup, click, render } from '@/test/render';
+import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
+import { fixtureModel } from '@/test/store-fixture';
+import { withReleasedExportGeometry } from '@/utils/instancedExport';
+import { computeNativeDeviation } from './compute-native-deviation';
+
+Object.assign(globalThis, {
+  GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
+});
+
+const DISPLACED = /“house” was turned, or moved to line up with another model/;
+const UNREADABLE = /Some shapes of “house” could not be read/;
+const CHANGED = /The model changed while the result was being prepared/;
+const state = () => useViewerStore.getState();
+const model = () => {
+  const found = state().models.get(MODEL);
+  assert.ok(found?.ifcDataStore && found.geometryResult);
+  return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult };
+};
+
+interface DeviationHarness {
+  renderer: Renderer;
+  computer: DeviationComputer;
+  dispatches: number;
+  bvhUploads: number;
+  lastResult: Awaited<ReturnType<DeviationComputer['compute']>> | null;
+}
+
+/** Attach a real `DeviationComputer` onto the fixture's live `Scene` and fake WebGPU device. */
+function installDeviationRenderer(scene: Scene, opts: {
+  onBeforeCompute?: () => void;
+  delayCompute?: () => Promise<void>;
+  delayRead?: () => Promise<void>;
+} = {}): DeviationHarness {
+  let dispatches = 0;
+  let bvhUploads = 0;
+  let lastResult: Awaited<ReturnType<DeviationComputer['compute']>> | null = null;
+  const fakeBuf = () => ({ size: 64, destroy() {} }) as unknown as GPUBuffer;
+  const device = {
+    createBindGroupLayout: () => ({}) as GPUBindGroupLayout,
+    createPipelineLayout: () => ({}) as GPUPipelineLayout,
+    createShaderModule: () => ({}) as GPUShaderModule,
+    createComputePipeline: () => ({}) as GPUComputePipeline,
+    createCommandEncoder: () => ({
+      beginComputePass: () => ({
+        setPipeline() {},
+        setBindGroup() {},
+        dispatchWorkgroups() { dispatches++; },
+        end() {},
+      }),
+      finish: () => ({}),
+    }) as unknown as GPUCommandEncoder,
+    createBindGroup: () => ({}) as GPUBindGroup,
+    createBuffer: () => fakeBuf(),
+    queue: {
+      writeBuffer(_buf: GPUBuffer, _off: number, data: BufferSource) {
+        if (data instanceof Float32Array && data.length >= 12 && data.length % 12 === 0) bvhUploads++;
+      },
+      submit() {},
+      onSubmittedWorkDone: () => opts.delayCompute ? opts.delayCompute() : Promise.resolve(),
+    },
+  } as unknown as GPUDevice;
+
+  const computer = new DeviationComputer();
+  computer.init(device);
+  const chunks = [{ vertexBuffer: fakeBuf(), deviationBuffer: fakeBuf(), pointCount: 4 }];
+  const ctx: DeviationComputeContext = {
+    device: { getDevice: () => device } as unknown as DeviationComputeContext['device'],
+    scene,
+    pointCloudRenderer: {
+      getInternalNodes: () => [{ chunks, model: undefined }],
+    } as unknown as DeviationComputeContext['pointCloudRenderer'],
+    requestRender() {},
+  };
+  const distances: DeviationDistances = {
+    values: new Float32Array([0.002, -0.003, 0.001, 0.004]),
+    assets: [{ expressId: 100, modelIndex: 0, offset: 0, count: 4 }],
+  };
+  const base = getGlobalRenderer();
+  assert.ok(base);
+  const renderer = {
+    ...base,
+    getScene: () => scene,
+    computeDeviations: async (computeOpts: DeviationComputeOptions = {}) => {
+      opts.onBeforeCompute?.();
+      const result = await computer.compute(computeOpts, ctx);
+      lastResult = result;
+      return result;
+    },
+    readDeviationDistances: async () => {
+      if (opts.delayRead) await opts.delayRead();
+      return distances;
+    },
+    appendPointCloudChunk() {},
+    removePointCloudChunk: () => 0,
+  } as unknown as Renderer;
+  setGlobalRendererRef({ current: renderer });
+  return {
+    renderer,
+    computer,
+    get dispatches() { return dispatches; },
+    get bvhUploads() { return bvhUploads; },
+    get lastResult() { return lastResult; },
+  };
+}
+
+const place = (x: number, angle = 0) => {
+  const scene = getGlobalRenderer()?.getScene();
+  assert.ok(scene);
+  (scene as unknown as Scene).setModelTranslation(0, [x, 0, 0]);
+  useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])),
+  });
+  modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle, pivot: [0, 0, 0] } }]]));
+};
+
+before(installBrowser);
+after(restoreBrowser);
+beforeEach(() => {
+  discardInstancedShards();
+  modelRotationBaker.clear();
+  useViewerStore.setState({
+    mutationViews: new Map(),
+    modelPlacement: emptyPlacementState(),
+    pendingMeshTranslations: null,
+    pointCloudAssetCount: 1,
+    pointCloudDeviationComputed: false,
+    pointCloudDeviationStatistics: null,
+    pointCloudColorMode: 'rgb',
+  });
+});
+afterEach(() => { cleanup(); });
+
+it('#14770 RTC-rebased reopened model refuses deviation cleanly', async () => {
+  // Only a model without instanced shapes is moved by convergeFederationRtcFrame.
+  // First in this file: the store remembers which model ids ever had instanced shards.
+  await firstOpening([]);
+  const rtcScene = await reopen();
+  const rtcHarness = installDeviationRenderer(rtcScene);
+  const annex = { ...fixtureModel('annex', { idOffset: 100 }), loadedAt: 1 };
+  const { geometryResult } = model();
+  annex.geometryResult = { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])], coordinateInfo: { ...geometryResult.coordinateInfo, wasmRtcOffset: { x: 1000, y: 2000, z: 0 } } };
+  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
+  convergeFederationRtcFrame();
+  assert.deepEqual(model().geometryResult.coordinateInfo.wasmRtcOffset, { x: 1000, y: 2000, z: 0 }, 'the reopened model followed annex');
+  await assert.rejects(computeNativeDeviation(rtcHarness.renderer, 1.0), DISPLACED);
+  assert.equal(rtcHarness.dispatches, 0);
+});
+
+it('#14770 reopened model builds the exact same deviation BVH triangles and bounds as first opening without retaining meshes', async () => {
+  const firstScene = await firstOpening();
+  const firstHarness = installDeviationRenderer(firstScene);
+  const firstRun = await computeNativeDeviation(firstHarness.renderer, 1.0);
+  assert.equal(firstRun.result.bvhTriangles, 72, 'first opening: 3 flat walls (36) + 3 instanced walls (36)');
+  assert.deepEqual(firstRun.result.bounds, { min: [-0.5, 0, -1], max: [21, 1, 1] });
+
+  const reopenedScene = await reopen();
+  const reopenedHarness = installDeviationRenderer(reopenedScene);
+  assert.equal(model().geometryResult.meshes.length, 0, 'before compute: flat meshes stay in OPFS');
+  const reopenedRun = await computeNativeDeviation(reopenedHarness.renderer, 1.0);
+  assert.equal(reopenedRun.result.bvhTriangles, firstRun.result.bvhTriangles, 'reopened model includes both stored flat and instanced triangles');
+  assert.deepEqual(reopenedRun.result.bounds, firstRun.result.bounds, 'reopened model bounds match first opening');
+  assert.equal(model().geometryResult.meshes.length, 0, 'stored flat meshes are never retained in geometryResult.meshes');
+});
+
+it('#14770 reopened model with only flat meshes (no instanced shapes) computes deviation instead of failing with noMeshError', async () => {
+  const firstScene = await firstOpening([]);
+  const firstHarness = installDeviationRenderer(firstScene);
+  const firstRun = await computeNativeDeviation(firstHarness.renderer, 1.0);
+  assert.equal(firstRun.result.bvhTriangles, 36);
+  assert.deepEqual(firstRun.result.bounds, { min: [0, 0, 0], max: [21, 1, 1] });
+
+  const reopenedScene = await reopen();
+  const reopenedHarness = installDeviationRenderer(reopenedScene);
+  const reopenedRun = await computeNativeDeviation(reopenedHarness.renderer, 1.0);
+  assert.equal(reopenedRun.result.bvhTriangles, 36);
+  assert.deepEqual(reopenedRun.result.bounds, firstRun.result.bounds);
+  assert.equal(model().geometryResult.meshes.length, 0);
+});
+
+it('#14770 translated reopened model (heading 0) matches first opening placement in deviation BVH', async () => {
+  const firstScene = await firstOpening();
+  const firstHarness = installDeviationRenderer(firstScene);
+  place(50, 0);
+  const firstRun = await computeNativeDeviation(firstHarness.renderer, 1.0);
+  assert.deepEqual(firstRun.result.bounds, { min: [49.5, 0, -1], max: [71, 1, 1] });
+
+  const reopenedScene = await reopen();
+  const reopenedHarness = installDeviationRenderer(reopenedScene);
+  place(50, 0);
+  const reopenedRun = await computeNativeDeviation(reopenedHarness.renderer, 1.0);
+  assert.equal(reopenedRun.result.bvhTriangles, firstRun.result.bvhTriangles);
+  assert.deepEqual(reopenedRun.result.bounds, firstRun.result.bounds);
+});
+
+it('#14770 corrupt OPFS copy refuses deviation cleanly without dispatching GPU work', async () => {
+  await firstOpening();
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), (err: unknown) => {
+    assert.ok(err instanceof ModelShapesUnreadableError);
+    assert.match(err.message, UNREADABLE);
+    return true;
+  });
+  assert.equal(harness.dispatches, 0, 'no GPU dispatch on unreadable stored shapes');
+  assert.equal(state().pointCloudDeviationComputed, false);
+});
+
+it('#14770 lost instanced shapes or missing uploaded part refuses deviation instead of computing partially', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  scene.removeInstancedTemplatesForModel(0);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), ModelShapesUnreadableError);
+  assert.equal(harness.dispatches, 0);
+  assert.equal(state().pointCloudDeviationComputed, false);
+
+  const firstScene = await firstOpening();
+  const firstHarness = installDeviationRenderer(firstScene);
+  tellPartMissing(MODEL);
+  await assert.rejects(computeNativeDeviation(firstHarness.renderer, 1.0), ModelShapesUnreadableError);
+  assert.equal(firstHarness.dispatches, 0);
+});
+
+it('#14770 active appearance preview refuses deviation on reopened model and succeeds once cancelled', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  const preview = scene.retainInstancedOccurrence(3, 0);
+  preview.setSuppressed(true);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), /appearance preview/);
+  assert.equal(harness.dispatches, 0);
+  preview.setSuppressed(false);
+  const run = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(run.result.bvhTriangles, 72);
+});
+
+it('#14770 turned reopened model refuses deviation until heading 0', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  place(0, Math.PI / 2);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), DISPLACED);
+  assert.equal(harness.dispatches, 0);
+  place(0, 0);
+  const run = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(run.result.bvhTriangles, 72);
+});
+
+it('#14770 model changes during async readback refuse with ModelShapesChangedError while shapeless edits succeed', async () => {
+  const changes: Record<string, () => void> = {
+    'meshed again': () => state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 30, [1, 0, 0, 1])]]])),
+    'closed': () => useViewerStore.setState({ models: new Map() }),
+    'moved': () => place(50, 0),
+    'shape edit': () => SHAPE_EDITS['a deletion'](editable()),
+  };
+  for (const [what, mutate] of Object.entries(changes)) {
+    await firstOpening();
+    const scene = await reopen();
+    const harness = installDeviationRenderer(scene);
+    let releaseQueue = () => {};
+    const blocker = withReleasedExportGeometry(() => new Promise<void>((resolve) => { releaseQueue = resolve; }), []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const pending = assert.rejects(computeNativeDeviation(harness.renderer, 1.0), (err: unknown) => {
+      assert.ok(err instanceof ModelShapesChangedError, `${what}: expected ModelShapesChangedError, got ${err}`);
+      assert.match(err.message, CHANGED);
+      return true;
+    }, what);
+    mutate();
+    releaseQueue();
+    await Promise.all([blocker, pending]);
+    assert.equal(harness.dispatches, 0, `${what}: no GPU dispatch`);
+  }
+
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  const view = editable();
+  let releaseQueue = () => {};
+  const blocker = withReleasedExportGeometry(() => new Promise<void>((resolve) => { releaseQueue = resolve; }), []);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const pending = computeNativeDeviation(harness.renderer, 1.0);
+  SHAPELESS_EDITS['a property'](view);
+  releaseQueue();
+  await blocker;
+  const run = await pending;
+  assert.equal(run.result.bvhTriangles, 72, 'shapeless property edit during readback still succeeds');
+});
+
+it('#14770 federates all loaded stored models regardless of visibility, matching first-opening scene meshes', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+
+  // A second stored model contributes its triangles whether shown or hidden, matching collectAllSceneMeshes.
+  addStoredModel('annex', [wall(1, 30, [1, 0, 0, 1])], false);
+  const withHiddenAnnex = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(withHiddenAnnex.result.bvhTriangles, 84);
+  assert.deepEqual(withHiddenAnnex.result.bounds, { min: [-0.5, 0, -1], max: [31, 1, 1] });
+
+  // Hiding the primary model to inspect the scan still computes the same complete triangles.
+  useViewerStore.getState().setModelVisibility(MODEL, false);
+  const allHidden = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(allHidden.result.bvhTriangles, 84);
+
+  // A corrupt loaded stored model refuses cleanly rather than silently computing partial triangles.
+  addStoredModel('broken', null, false);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), (err: unknown) => {
+    assert.ok(err instanceof ModelShapesUnreadableError);
+    assert.match(err.message, /Some shapes of “broken” could not be read/);
+    return true;
+  });
+});
+
+it('#14770 COPC LOD chunk refresh reuses the cached complete BVH on a reopened model instead of dropping stored flat meshes', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  const initial = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(initial.result.bvhTriangles, 72);
+  const uploadsAfterInitial = harness.bvhUploads;
+
+  const sink = createCopcLodSink({ renderer: harness.renderer, handle: { id: 1 } });
+  const revBefore = state().pointCloudDeviationRevision;
+  sink.append(
+    { id: '3-0-0-0', entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
+    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+  );
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(state().pointCloudDeviationRevision, revBefore + 1);
+  assert.equal(harness.lastResult?.bvhTriangles, 72, 'COPC refresh kept all 72 triangles from the cached BVH');
+  assert.equal(harness.bvhUploads, uploadsAfterInitial, 'COPC refresh reused the cached BVH without rebuilding');
+});
+
+it('#14770 DeviationPanel shows computing state during readback, computes full triangles on reopen, and shows ModelShapesUnreadableError on corrupt copy', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let finishCompute = () => {};
+  let computeEntered = false;
+  installDeviationRenderer(scene, {
+    delayCompute: () => new Promise<void>((resolve) => {
+      computeEntered = true;
+      finishCompute = resolve;
+    }),
+  });
+
+  render(<DeviationPanel triangleCount={36} />);
+  const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? ''));
+  assert.ok(btn());
+  click(btn()!);
+  for (let i = 0; i < 50 && !computeEntered; i++) await advance(10);
+  assert.ok(computeEntered, 'compute entered GPU stage');
+  assert.equal(btn()?.textContent?.trim(), 'Computing…');
+  assert.equal(btn()?.disabled, true);
+  finishCompute();
+  for (let i = 0; i < 50 && !/72 tris/.test(document.body.textContent ?? ''); i++) await advance(15);
+  assert.match(document.body.textContent ?? '', /72 tris/);
+  assert.equal(state().pointCloudDeviationComputed, true);
+
+  cleanup();
+  await firstOpening();
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  const brokenScene = await reopen();
+  installDeviationRenderer(brokenScene);
+  useViewerStore.setState({ pointCloudDeviationComputed: false, pointCloudDeviationStatistics: null });
+
+  render(<DeviationPanel triangleCount={36} />);
+  click(btn()!);
+  for (let i = 0; i < 50 && !UNREADABLE.test(document.body.textContent ?? ''); i++) await advance(15);
+  assert.match(document.body.textContent ?? '', UNREADABLE);
+  assert.equal(state().pointCloudDeviationComputed, false);
+});
+
+it('#14770 pointclouds.computeDeviation operation succeeds on reopen and refuses cleanly on corrupt copy', async () => {
+  const op = analyticsDeviationOperations.find((entry) => entry.id === 'pointclouds.computeDeviation');
+  assert.ok(op);
+  const makeExecCtx = () => ({
+    model: { id: MODEL, store: model().ifcDataStore },
+    commit: <T,>(fn: () => T) => fn(),
+    commitAsync: <T,>(fn: () => Promise<T>) => fn(),
+  }) as unknown as OperationExecutionContext;
+
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  const report = await op.execute({ tolerance_metres: 0.01 }, makeExecCtx());
+  assert.ok(report);
+  assert.equal(harness.lastResult?.bvhTriangles, 72);
+
+  await firstOpening();
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  const brokenScene = await reopen();
+  installDeviationRenderer(brokenScene);
+  useViewerStore.setState({ pointCloudDeviationComputed: false, pointCloudDeviationStatistics: null });
+  await assert.rejects(op.execute({ tolerance_metres: 0.01 }, makeExecCtx()), (err: unknown) => {
+    assert.ok(err instanceof ToolExecutionError);
+    assert.equal(err.code, ToolErrorCode.UNSUPPORTED_OPERATION);
+    assert.match(err.message, UNREADABLE);
+    return true;
+  });
+});
+
+it('#14770 COPC LOD settle keeps reusing the cached BVH after hiding a model, and invalidates to rgb on real changes', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  addStoredModel('annex', [wall(1, 30, [0, 0, 1, 1])], true);
+  const harness = installDeviationRenderer(scene);
+
+  const initial = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(initial.result.bvhTriangles, 84, 'primary (72) + annex (12)');
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  // Hide annex (and primary) to inspect the coloured scan: the next settled COPC pass keeps reusing the same BVH.
+  useViewerStore.getState().setModelVisibility('annex', false);
+  useViewerStore.getState().setModelVisibility(MODEL, false);
+
+  const sink = createCopcLodSink({ renderer: harness.renderer, handle: { id: 1 } });
+  const revAfterInitial = state().pointCloudDeviationRevision;
+  const uploadsAfterInitial = harness.bvhUploads;
+  sink.append(
+    { id: '3-0-0-0', entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
+    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+  );
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(state().pointCloudDeviationRevision, revAfterInitial + 1, 'hiding models keeps the heat map live across COPC refreshes');
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.equal(harness.bvhUploads, uploadsAfterInitial, 'same BVH reused without rebuilding');
+  assert.equal(harness.lastResult?.bvhTriangles, 84);
+
+  // Now perform real changes (edit, placement move, model list change): each must refuse reuse,
+  // clear pointCloudDeviationComputed and reset pointCloudColorMode back to rgb (queued refreshes included).
+  const realChanges: Record<string, () => void> = {
+    'shape edit': () => SHAPE_EDITS['a deletion'](editable()),
+    'placement move': () => place(25, 0),
+    'model list change': () => useViewerStore.setState(({ models }) => { const next = new Map(models); next.delete('annex'); return { models: next }; }),
+  };
+  for (const [what, mutate] of Object.entries(realChanges)) {
+    await firstOpening();
+    const freshScene = await reopen();
+    addStoredModel('annex', [wall(1, 30, [0, 0, 1, 1])], true);
+    const freshHarness = installDeviationRenderer(freshScene);
+    await computeNativeDeviation(freshHarness.renderer, 1.0);
+    assert.equal(state().pointCloudDeviationComputed, true, `${what}: computed before change`);
+    assert.equal(state().pointCloudColorMode, 'deviation', `${what}: colorMode is deviation before change`);
+
+    mutate();
+    const revBefore = state().pointCloudDeviationRevision;
+    const uploadsBefore = freshHarness.bvhUploads;
+    const freshSink = createCopcLodSink({ renderer: freshHarness.renderer, handle: { id: 1 } });
+    freshSink.append(
+      { id: '3-1-0-0', entry: { key: { d: 3, x: 1, y: 0, z: 0 } } } as unknown as CopcLodNode,
+      { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+    );
+    freshSink.passSettled();
+    freshSink.append(
+      { id: '3-1-0-1', entry: { key: { d: 3, x: 1, y: 0, z: 1 } } } as unknown as CopcLodNode,
+      { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+    );
+    freshSink.passSettled();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.equal(state().pointCloudDeviationRevision, revBefore, `${what}: stale distances are never stamped current`);
+    assert.equal(state().pointCloudDeviationComputed, false, `${what}: stale run is invalidated`);
+    assert.equal(state().pointCloudColorMode, 'rgb', `${what}: color mode returns to rgb on invalidation`);
+    assert.equal(freshHarness.bvhUploads, uploadsBefore);
+  }
+});
+
+it('#14770 explicit recompute rebuilds BVH when a remeshed wall keeps vertex 0, origin, IDs and lengths but moves its opposite end', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+
+  const first = await computeNativeDeviation(harness.renderer, 1.0);
+  const maxBefore = first.result.bounds!.max[0];
+
+  // Remesh wall 1 keeping positions[0..2] (0,0,0), origin, expressId and buffer lengths identical,
+  // while extending its opposite end along +X to x = 42.
+  const movedWall = wall(1, 0, [1, 0, 0, 1]);
+  movedWall.positions[3] = 42;
+  movedWall.positions[6] = 42;
+  movedWall.positions[15] = 42;
+  movedWall.positions[18] = 42;
+  state().replaceEntityMeshes(MODEL, new Map([[1, [movedWall]]]));
+
+  const uploadsBefore = harness.bvhUploads;
+  const second = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.ok(harness.bvhUploads > uploadsBefore, 'BVH was rebuilt for the remeshed wall');
+  assert.ok(second.result.bounds!.max[0] >= 42 && second.result.bounds!.max[0] > maxBefore, 'new bounds reflect the moved opposite end');
+});
+
+it('#14770 a superseded or ModelShapesChangedError failure never clears a newer computed run', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let releaseOld = () => {};
+  let oldEntered = false;
+  installDeviationRenderer(scene, {
+    delayCompute: () => new Promise<void>((resolve) => {
+      oldEntered = true;
+      releaseOld = resolve;
+    }),
+  });
+
+  render(<DeviationPanel triangleCount={36} />);
+  const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? ''));
+  assert.ok(btn());
+  click(btn()!);
+  for (let i = 0; i < 50 && !oldEntered; i++) await advance(10);
+  assert.ok(oldEntered);
+
+  // While the older reopened run is still blocked inside withReleasedExportGeometry, a replacement
+  // model and renderer complete a newer run without waiting on the old export queue.
+  const freshScene = await firstOpening();
+  const freshHarness = installDeviationRenderer(freshScene);
+  await computeNativeDeviation(freshHarness.renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  const newerRevision = state().pointCloudDeviationRevision;
+
+  // Release the older run: its model was replaced so it rejects with ModelShapesChangedError,
+  // which must never clear the newer run's computed state or colour mode.
+  releaseOld();
+  await advance(25);
+
+  assert.equal(state().pointCloudDeviationRevision, newerRevision);
+  assert.equal(state().pointCloudDeviationComputed, true, 'old rejected run never clears the newer run');
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  cleanup();
+
+  // Also cover post-publication readback supersession on the same reopened model (exportTail already free).
+  await firstOpening();
+  const reopenedScene = await reopen();
+  let releaseRead = () => {};
+  let readEntered = false;
+  const oldReadHarness = installDeviationRenderer(reopenedScene, {
+    delayRead: () => new Promise<void>((resolve) => {
+      readEntered = true;
+      releaseRead = resolve;
+    }),
+  });
+  const pendingOldRead = computeNativeDeviation(oldReadHarness.renderer, 1.0);
+  for (let i = 0; i < 50 && !readEntered; i++) await advance(10);
+  assert.ok(readEntered);
+
+  const replacementHarness = installDeviationRenderer(reopenedScene);
+  await computeNativeDeviation(replacementHarness.renderer, 1.0);
+  const replacementRevision = state().pointCloudDeviationRevision;
+  assert.equal(state().pointCloudDeviationComputed, true);
+
+  // Mutate the model before releasing the superseded readback; it must reject without invalidating replacementRevision.
+  editable().deleteEntity(1);
+  releaseRead();
+  await assert.rejects(pendingOldRead, /superseded/);
+  assert.equal(state().pointCloudDeviationRevision, replacementRevision);
+  assert.equal(state().pointCloudDeviationComputed, true, 'superseded post-publication check never clears the newer run');
+  assert.equal(state().pointCloudColorMode, 'deviation');
+});

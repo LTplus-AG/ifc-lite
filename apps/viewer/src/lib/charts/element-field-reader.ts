@@ -15,7 +15,7 @@ import type { CellValue, ElementFieldBinding, NormalizedElementFieldValue } from
 import { normalizeElementFieldValue } from '@ifc-lite/charts';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
-import { PropertyValueType, RelationshipType, type Property, type PropertySet } from '@ifc-lite/data';
+import { PropertyValueType, RelationshipType, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import { createListDataProvider } from '@/lib/lists/adapter';
@@ -186,7 +186,8 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
       if (binding.valueKind !== 'category') return UNSUPPORTED;
       return { ...normalizeElementFieldValue(typeof property.value === 'string' ? property.value : null, 'category'), ...provenance };
     }
-    return { ...normalizeElementFieldValue(property?.value, binding.valueKind), ...provenance };
+    const value = property && binding.valueKind === 'number' ? roundedPropertyValue(property) : property?.value;
+    return { ...normalizeElementFieldValue(value, binding.valueKind), ...provenance };
   };
 
   const observe = (expressIds: readonly number[]): ElementFieldObservations => {

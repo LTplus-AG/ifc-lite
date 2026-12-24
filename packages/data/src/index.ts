@@ -78,7 +78,7 @@ export {
   escapeStepString,
 } from './step-serializers.js';
 export { isCompleteStepNumericLiteral } from './step-numeric-literal.js';
-export { holdsInteger, largeIntegerDigits } from './large-integer.js';
+export { holdsInteger, largeIntegerDigits, roundedPropertyValue } from './large-integer.js';
 export {
   fileSchemaIdentifier,
   validateStepTargetSchema,

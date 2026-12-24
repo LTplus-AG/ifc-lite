@@ -5631,6 +5631,7 @@
     "relationshipGraphToColumns: function",
     "relationshipTypeName: function",
     "resolvedTypeName: function",
+    "roundedPropertyValue: function",
     "safeUtf8Decode: function",
     "searchEpsgIndex: function",
     "serializeValue: function",

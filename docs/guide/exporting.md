@@ -1280,7 +1280,8 @@ those under a flat key such as `bsi::ifc::prop::Count`, and values under any
 other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
 `parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
 `ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
-keeps the digits of a pset-qualified property, but not those of a flat one.
+keeps the digits of a pset-qualified property, but not those of a flat one
+([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

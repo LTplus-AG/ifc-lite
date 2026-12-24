@@ -112,7 +112,7 @@ async function fixture(t) {
       npm_config_fetch_retries: '0', npm_config_offline: 'false', ...extra,
     },
   });
-  const fetch = (extra) => online(process.execPath, ['scripts/fetch-prebuilt-wasm.mjs'], extra);
+  const fetch = (extra, args = []) => online(process.execPath, ['scripts/fetch-prebuilt-wasm.mjs', ...args], extra);
   /** tiles3d's own build steps around tsc, stopping at the first failure as its `&&` chain does. */
   const build = (extra = {}) => {
     let result;
@@ -214,9 +214,8 @@ test('a refused fetch leaves an unverified context WASM as it was', async (t) =>
 });
 
 /** Another job: a fresh checkout, the engine, and the finished dist as actions/upload-artifact hands it over. */
-function receiveFinishedBuild({ root, aside, write, build }) {
-  write(root, 'packages/wasm/pkg/ifc-lite_bg.wasm', ENGINE);
-  write(root, `${SRC}/${BINARY}`, CONTEXT);
+async function receiveFinishedBuild({ root, aside, write, fetch, build }) {
+  await fetch();
   assert.equal(build().status, 0);
   const handedOver = mkdtempSync(join(aside, 'build-output-'));
   // Hidden files are left out of an artifact by default.
@@ -229,7 +228,7 @@ function receiveFinishedBuild({ root, aside, write, build }) {
 
 test('a rebuild on a finished dist keeps its context WASM', async (t) => {
   const repo = await fixture(t);
-  receiveFinishedBuild(repo);
+  await receiveFinishedBuild(repo);
   // Twice: the first rebuild must leave the record for the next.
   for (const rebuilt of [repo.build(), repo.build()]) assert.equal(rebuilt.status, 0, rebuilt.stderr);
   assert.deepEqual(readFileSync(join(repo.root, DIST_BINARY)), CONTEXT);
@@ -253,7 +252,7 @@ test('a rebuild on a dist that is not provably from these sources fails and drop
   ]) {
     await t.test(name, async (t) => {
       const repo = await fixture(t);
-      receiveFinishedBuild(repo);
+      await receiveFinishedBuild(repo);
       change(repo);
       const failed = repo.build();
       assert.equal(failed.status, 1, failed.stdout);
@@ -261,6 +260,54 @@ test('a rebuild on a dist that is not provably from these sources fails and drop
       assert.equal(existsSync(join(repo.root, DIST_BINARY)), false);
     });
   }
+});
+
+test('#14865 a binary older than the sources is not recorded as built from them', async (t) => {
+  for (const [name, change] of [
+    ['fetched, then the Rust sources changed', async ({ root, write, fetch }) => {
+      await fetch();
+      write(root, 'rust/core/lib.rs', 'pub fn changed() {}\n');
+    }],
+    ['fetched on sources that differ from the release', async ({ root, write, fetch }) => {
+      write(root, 'rust/core/lib.rs', 'pub fn changed() {}\n');
+      await fetch();
+    }],
+    ['no record beside it', ({ root, write }) => write(root, `${SRC}/${BINARY}`, CONTEXT)],
+    ['the record of another binary', async ({ root, write, fetch }) => {
+      await fetch();
+      write(root, `${SRC}/${BINARY}`, ENGINE);
+    }],
+  ]) {
+    await t.test(name, async (t) => {
+      const repo = await fixture(t);
+      await change(repo);
+      const kept = repo.build();
+      assert.equal(kept.status, 0, kept.stderr);
+      assert.match(kept.stderr, /may be out of date|other sources than this checkout/);
+      // The next build has the finished dist but not the source file: it must not vouch for the old copy.
+      rmSync(join(repo.root, SRC, BINARY));
+      repo.write(repo.root, 'packages/wasm/pkg/ifc-lite_bg.wasm', ENGINE);
+      const rebuilt = repo.build();
+      assert.equal(rebuilt.status, 1, rebuilt.stdout);
+      assert.equal(existsSync(join(repo.root, DIST_BINARY)), false);
+    });
+  }
+});
+
+test('#14865 the fetch says when the sources differ from the release it installs', async (t) => {
+  const { root, write, fetch } = await fixture(t);
+  const differ = (what) => new RegExp(`this checkout's ${what} sources differ from @ifc-lite/`);
+  assert.doesNotMatch((await fetch()).stderr, /Warning/);
+  write(root, 'rust/core/lib.rs', 'pub fn changed() {}\n');
+  // Already installed: the context WASM is known to be the release's, the engine may be a source build.
+  const present = (await fetch()).stderr;
+  assert.match(present, differ('tiles3d context'));
+  assert.doesNotMatch(present, differ('geometry engine'));
+  const forced = (await fetch({}, ['--force'])).stderr;
+  assert.match(forced, differ('tiles3d context'));
+  assert.match(forced, differ('geometry engine'));
+  for (const name of ['wasm', 'tiles3d']) git(root, 'tag', '-d', `@ifc-lite/${name}@${VERSION}`);
+  assert.match((await fetch({}, ['--force'])).stderr, /could not compare/);
 });
 
 test('a clean Vercel checkout takes the prebuilt path', async (t) => {

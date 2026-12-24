@@ -13,6 +13,7 @@ import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadata
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
+import { encodeTilePayload, serializeTilesMeta, type UnboundedTileMeta } from '../../lib/unbounded/tile-codec.js';
 import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
@@ -1203,14 +1204,27 @@ it('retains warm preview across initial reconciliation and aborts before onReady
   });
 });
 
+const NOWHERE = { boundsMinYup: [-50, -50, -50] as [number, number, number], boundsMaxYup: [50, 50, 50] as [number, number, number] };
+const unplacedTiles = (places: readonly number[]): UnboundedTileMeta[] => places.map((_, i) => (
+  { tileId: i + 1, min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5], sampleProductId: i + 1, productCount: 1, rgba8: 0, suppressHlod: true, unplaced: true }));
+const tileAt = (tileId: number, at: number) => encodeTilePayload({
+  tileId, originYup: [0, 0, 0], boundsMin: [at, 0, 0], boundsMax: [at + 10, 10, 10],
+  productIds: Uint32Array.of(tileId), productColors: Uint32Array.of(0xff123456),
+  opaquePages: [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }],
+  transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+});
+
 /** Answer the storage and scan workers for one cold scan or one saved index. A cold scan's result waits for `release` and fails when it rejects. */
-function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, release = Promise.resolve(), fails = () => undefined }: {
+function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, release = Promise.resolve(), fails = () => undefined, unplacedAt }: {
   open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number; release?: Promise<void>;
   /** The browser's error for a request to the storage worker. */
   fails?: (kind: string) => { name: string; error: string } | undefined;
+  /** The scan finds no position for any object, and gives its usual box for that. The tiles 1, 2, ... are 10 m boxes at these places. */
+  unplacedAt?: readonly number[];
 } & Awaited<ReturnType<typeof makeWarmFixture>>) {
   const warm = open === 'warm'
-    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities }, spatialTreeBuf: spatialTree }
+    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
+      spatialTreeBuf: spatialTree, ...(unplacedAt && { tilesMetaBuf: serializeTilesMeta(unplacedTiles(unplacedAt)) }) }
     : { hit: false };
   const none = new Uint32Array(0);
   const pairs = { keys: none, values: none };
@@ -1220,13 +1234,13 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
   });
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
-    postMessage(msg: { id?: number; kind?: string }) {
+    postMessage(msg: { id?: number; kind?: string; tileId?: number }) {
       const reply = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
       const failure = msg.id !== undefined && msg.kind ? fails(msg.kind) : undefined;
       if (failure) reply({ id: msg.id, ok: false, ...failure });
       else if (msg.kind === 'probeSyncAccessHandle') reply({ id: msg.id, ok: true, supported: true });
       else if (msg.kind === 'checkWarm') reply({ id: msg.id, ok: true, ...warm });
-      else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: null });
+      else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: unplacedAt ? tileAt(msg.tileId!, unplacedAt[msg.tileId! - 1]!) : null });
       else if (msg.kind === 'scout') reply({ kind: 'scoutDone', scout: {
         schema: 'IFC4', lengthScale, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
         preamble: new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
@@ -1240,8 +1254,8 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
         } });
         reply({ kind: 'scanComplete', result: {
           blocks, knownRepMapIds: none, stripeHashes: ['0123456789abcdef'], spatialTree: { nodes },
-          tiles: [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
-          boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+          tiles: unplacedAt ? unplacedTiles(unplacedAt) : [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
+          ...(unplacedAt ? NOWHERE : { boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1] }),
           totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
         } });
       }, (error: Error) => reply({ kind: 'error', error: error.message }));
@@ -1371,6 +1385,52 @@ function addStreamingModel(id: string) {
     id, name: `${id}.ifc`, ifcDataStore: null, geometryResult: null,
     visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 104,
     idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+  });
+}
+
+for (const open of ['cold', 'warm'] as const) for (const moves of [false, true]) {
+  it(`${moves ? 'leaves the camera where the user put it' : 'shows the model once'} when only its tiles tell where it is, on a ${open} open (#14888)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const fixture = await makeWarmFixture('unplaced.ifc', 33);
+      serveStreamingIndex({ ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }), unplacedAt: [80_000, 95_000] });
+      const { renderer, layer, cameraPose } = makeStubRenderer(device), camera = renderer.getCamera();
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      /** Draw frames until nothing is loaded any more. The view is judged ten times a second at most. */
+      const draw = async () => {
+        for (let i = 0; i < 4; i++) {
+          const { x, y, z } = camera.getPosition();
+          layer()!.onCameraFrame!([x, y, z], 1, 800);
+          await new Promise(resolve => setTimeout(resolve, 110));
+        }
+      };
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'unplaced', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('unplaced'), publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('unplaced')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.deepEqual(cameraPose().target, { x: 0, y: 0, z: 0 }, 'nobody knows better yet');
+        if (moves) camera.setPosition(1, 2, 3);
+        await draw();
+        if (moves) {
+          assert.deepEqual([cameraPose().position, cameraPose().target], [{ x: 1, y: 2, z: 3 }, { x: 0, y: 0, z: 0 }]);
+          return;
+        }
+        assert.deepEqual(cameraPose().target, { x: 80_005, y: 5, z: 5 });
+        assert.equal(layer()!.hasTile!(1), true, 'and the tile is loaded');
+        // The second tile gets its place as well, but the view stays.
+        camera.setPosition(95_020, 5, 5);
+        await draw();
+        assert.equal(layer()!.hasTile!(2), true);
+        assert.deepEqual(cameraPose().target, { x: 80_005, y: 5, z: 5 });
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
   });
 }
 

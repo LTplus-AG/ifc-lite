@@ -80,6 +80,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let warned = false;
   /** The pose the loader chose. Once it differs, the view belongs to the user. */
   let fittedPose: string | undefined;
+  /** Only a tile told where the model is, and the view had its chance to go there. */
+  let placedByTile = false;
   const readPose = () => {
     const pose = captureCameraPose(session.getRenderer());
     if (!pose) return undefined;
@@ -173,13 +175,22 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
             interactiveReady: true, geometryLoadState: 'interactive' });
           // The preview only covers the start of the file. Show the whole model unless the user has moved.
           // A preview without any size leaves no pose at all: the camera sits on its target.
-          if (!current.interactiveReady || readPose() === fittedPose) {
+          if (!placedByTile && (!current.interactiveReady || readPose() === fittedPose)) {
             activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+            fittedPose = readPose();
           }
         }
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
+        activeRenderer.requestRender();
+      },
+      onFirstPlace({ boundsMinYup, boundsMaxYup }) {
+        if (!owns() || placedByTile) return;
+        placedByTile = true;
+        if (readPose() !== fittedPose) return;
+        const activeRenderer = session.getRenderer();
+        activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         activeRenderer.requestRender();
       },
       onWarning(error) {

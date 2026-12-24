@@ -355,7 +355,7 @@ it('an assembly retyped to a container or room keeps its parts, also after undo 
   aggregate(7, part);
   aggregate(part, nested);
   const assembly = [7, part, nested];
-  const check = (label: string, isContainer: boolean) => {
+  const check = (label: string, holdsParts: boolean) => {
     const rows = treeRows();
     const at = rows.findIndex(row => row.expressIds[0] === 7);
     const below = rows.slice(at + 1).findIndex(row => row.depth <= rows[at].depth);
@@ -367,19 +367,18 @@ it('an assembly retyped to a container or room keeps its parts, also after undo 
       assert.deepEqual(eye(rows.find(row => row.expressIds[0] === id)!), contents, `eye of #${id}, ${label}`);
       assert.deepEqual(isolate(id), contents, `isolate #${id}, ${label}`);
     }
-    if (!isContainer) return;
+    if (!holdsParts) return; // isolation and the basket take a product as itself
     assert.deepEqual(isolate(7), assembly, `isolate, ${label}`);
     assert.deepEqual(sorted(expandRefToElements(state(), { modelId: 'm', expressId: 7 }).map(ref => ref.expressId)), assembly, `basket, ${label}`);
   };
   check('before', false);
   for (const type of ['IfcSpace', 'IfcBuilding', 'IfcBuildingStorey']) {
-    const isContainer = type !== 'IfcSpace'; // isolation and the basket take a room as itself
     assert.ok(state().setEntityType('m', 7, type));
-    check(type, isContainer);
+    check(type, true);
     state().undo('m');
     check(`${type} undone`, false);
     state().redo('m');
-    check(`${type} redone`, isContainer);
+    check(`${type} redone`, true);
     state().undo('m');
   }
 });

@@ -330,7 +330,7 @@ END-ISO-10303-21;`);
       const ifc4Src = join(dir, 'in-ifc4.ifc');
       const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace(
         'ENDSEC;\nEND-ISO-10303-21;',
-        "#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);\n#51=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);\n#52=IFCPROPERTYSINGLEVALUE('CustomTag',$,IFCLABEL('TAG1'),$);\n#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#52));\n#54=IFCPROPERTYSET('012345678901234567890B',#45,'Pset_B',$,(#51));\n#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);\n#56=IFCRELDEFINESBYPROPERTIES('012345678901234567890D',#45,$,$,(#1),#54);\nENDSEC;\nEND-ISO-10303-21;",
+        "#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);\n#51=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);\n#52=IFCPROPERTYSINGLEVALUE('CustomTag',$,IFCLABEL('TAG1'),$);\n#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#52));\n#54=IFCPROPERTYSET('012345678901234567890B',#45,'Pset_B',$,(#51));\n#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);\n#56=IFCRELDEFINESBYPROPERTIES('012345678901234567890D',#45,$,$,(#1),#54);\n#57=IFCQUANTITYLENGTH('Perimeter',$,$,4.,$);\n#58=IFCELEMENTQUANTITY('012345678901234567890E',#45,'Qto_Site',$,$,(#57));\n#59=IFCRELDEFINESBYPROPERTIES('012345678901234567890F',#45,$,$,(#1),#58);\n#60=IFCELEMENTQUANTITY('012345678901234567890G',#45,'a::b',$,$,(#57));\n#61=IFCRELDEFINESBYPROPERTIES('012345678901234567890H',#45,$,$,(#1),#60);\nENDSEC;\nEND-ISO-10303-21;",
       );
       await writeFile(ifc4Src, ifc4Content);
 
@@ -342,6 +342,8 @@ END-ISO-10303-21;`);
       expect(toIfcxReport.warnings.some((w: string) => w.includes('IsExternal'))).toBe(true);
       const ifcxText = await readFile(ifcxOut, 'utf-8');
       expect(ifcxText).toContain('bsi::ifc::v5a::Pset_A::CustomTag');
+      expect(ifcxText).toContain('bsi::ifc::v5a::Qto_Site::Perimeter'); // #14955
+      expect(toIfcxReport.warnings.filter((w: string) => w.startsWith('Quantity'))).toEqual(['Quantity "Perimeter" of "a::b" on #1 is not among the IFC5 attributes: its name or value cannot be written (preserved in STEP provenance).']);
       expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
       expect(ifcxText.trimStart().startsWith('{')).toBe(true);
       const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };

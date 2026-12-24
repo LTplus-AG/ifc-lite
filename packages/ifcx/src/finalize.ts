@@ -16,6 +16,7 @@ import type { IfcxParseOptions, IfcxParseResult } from './parse-result.js';
 import type { FederatedIfcxParseResult, FederatedParseOptions } from './index.js';
 import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
+import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
@@ -341,7 +342,7 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
+        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
         value: effective as number,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });

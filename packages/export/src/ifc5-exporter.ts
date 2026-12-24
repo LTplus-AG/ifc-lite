@@ -26,6 +26,7 @@ import { IFCX_APPEARANCE_SCHEMAS } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
 import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
+import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
@@ -149,6 +150,7 @@ export class Ifc5Exporter {
     const emittedRows: Ifc5EntityRow[] = [];
     let propertyCount = 0;
     let meshCount = 0;
+    const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
     const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [] };
 
     // Find the project entity so we can create a root node pointing to it
@@ -205,6 +207,7 @@ export class Ifc5Exporter {
       // Properties
       if (options.includeProperties !== false) {
         propertyCount += this.writePropertiesForEntity(attributes, expressId, options, sinks);
+        quantities.write(attributes, expressId);
       }
 
       // Material (bsi::ifc::material) — see ifc5-material.ts.
@@ -338,6 +341,7 @@ export class Ifc5Exporter {
         parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
         groupMembersLeftOut,
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
+        quantitiesLeftOut: quantities.leftOut,
       },
     };
   }

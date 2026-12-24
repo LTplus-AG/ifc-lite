@@ -21,8 +21,17 @@ import {
   analyzeConversionLoss,
   exportIfcxToStep,
   type Ifc5LeftOutElement,
+  type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
+
+/** Why a quantity is not among the IFC5 attributes (#14955). */
+const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
+  'no-official-name': 'IFC5 has no official name for it',
+  'name-taken': 'another value has the same name',
+  'unknown-unit': 'its unit cannot be read',
+  'not-writable': 'its name or value cannot be written',
+};
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
 const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
@@ -144,6 +153,7 @@ export async function convertCommand(args: string[]): Promise<void> {
       ...(groupMembersLeftOut.length ? [groupsWarning(groupMembersLeftOut)] : []),
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
+      ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
     ];
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);

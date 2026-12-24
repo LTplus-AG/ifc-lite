@@ -57,6 +57,8 @@ export function copyLiftedPositions(positions: Float32Array): Float32Array<Array
 
 /** Give `mesh` another array. What happened to the old one stays known: a reader may have read it ({@link atOneHeight}). */
 export function replacePositions(mesh: MeshData, positions: Float32Array): void {
+  // The empty array of a released mesh says that it was released, and how much it held: another one would lose that (#14908).
+  if (positions.length === 0 && vertexArray(mesh)?.length === 0) return;
   const at = held.has(positions) ? ++changes : lastChange(mesh);
   if (at > 0) changedAt.set(mesh, at);
   mesh.positions = positions;

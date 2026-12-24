@@ -103,6 +103,10 @@ export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent
   if (instancedReleased || !meshes.every(meshIsResident)) {
     const { activeGeometryBackingTap } = await import('@/lib/geometry-backing/backing-debug-hook');
     const tap = activeGeometryBackingTap();
+    if (tap?.replacements.busy) { // a turn has them stored again (#14908)
+      await tap.replacements.done();
+      return liveDrawingGeometry(meshes, isCurrent, renderer);
+    }
     backing = (modelId) => tap?.backing(modelId);
   }
   // The caller has already asserted every instanced occurrence is visible (`assertInstancedReady`), on this state.
@@ -111,6 +115,7 @@ export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent
     modelOf: (globalId) => drawingModelOf(state, globalId),
     visibleModels,
     modelIndexOf: (modelId) => indices.get(modelId) ?? 0,
+    headingFor: (modelId) => renderer?.getScene().getModelRotation?.(indices.get(modelId) ?? 0) ?? null,
     translationFor: (modelId) => displayedTranslation(state.modelPlacement, modelId),
     typeOf: (globalId) => {
       const ref = drawingEntityOf(state, globalId);

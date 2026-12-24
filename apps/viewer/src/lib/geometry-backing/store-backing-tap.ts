@@ -17,14 +17,16 @@ import type { StoreApi } from 'zustand';
 import { type InstancedShardSupply, type PendingInstancedShard, hasPendingInstancedShards, instancedShardGeneration, instancedShardModelEpoch, subscribeInstancedShards, subscribeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { PreTapSupply } from './pre-tap-supply';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { applyFederationOffsetToShard } from '@/components/viewer/instancedFederationOffset';
 import { addMeshAreas } from './released-mesh-areas';
-import { appendMembers, backingStatusRow, blankGeneration, flatRecordsComplete, releaseCandidateOf, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
+import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRecordsComplete, releaseCandidateOf, supersede, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
 import { subscribeShapeMoves } from './moved-shapes';
 import { carryBackedShards } from './carry-shards';
+import { ReplacementFinisher } from './finish-replacements';
 import { GeometryBackingRegistry, type ModelBackingOptions, type ModelGeometryBacking } from './geometry-backing-registry';
 import type { BackingDatabaseOptions } from './backing-database';
 
@@ -34,7 +36,7 @@ const APPEND_BATCH = 256;
 
 export class StoreGeometryBackingTap {
   private readonly tracked = new Map<string, Tracked>();
-  private contentVersion: number;
+  private readonly contentChange: ReturnType<typeof contentWatch>;
   private readonly stops: Array<() => void> = [];
   // Shard enqueue events seen per model since start, compared with the queue's revision.
   private readonly shardEvents = new Map<string, number>(); private readonly preTap = new PreTapSupply(); // `pre-tap-supply.ts`
@@ -43,6 +45,8 @@ export class StoreGeometryBackingTap {
   private readonly unbacked = new WeakSet<PendingInstancedShard>(); // ingested, never backed: not membership
   private readonly removals = new Set<Promise<void>>(); // deferred cleanups of removed models' generations, awaited by `whenIdle` (#10876)
   private readonly revisions = new Map<string, number>(); // per model: moved by every change to the drawn shard set
+  /** Once the app released the models, completes each copy that replaces one of theirs (#14908). */
+  readonly replacements = new ReplacementFinisher(this.tracked, (modelId) => this.seal(modelId));
   private bump(modelId: string): number { const r = (this.revisions.get(modelId) ?? 0) + 1; this.revisions.set(modelId, r); return r; }
 
   private constructor(
@@ -50,14 +54,14 @@ export class StoreGeometryBackingTap {
     private readonly store: StoreApi<TapState>,
     private readonly options: ModelBackingOptions,
   ) {
-    this.contentVersion = store.getState().geometryContentVersion;
+    this.contentChange = contentWatch(store.getState());
   }
 
   static async start(store: StoreApi<TapState>, options: ModelBackingOptions & { database?: BackingDatabaseOptions } = {}):
     Promise<StoreGeometryBackingTap> {
     const registry = await GeometryBackingRegistry.open(options.database);
     const tap = new StoreGeometryBackingTap(registry, store, options);
-    tap.stops.push(store.subscribe((state) => tap.sync(state)));
+    tap.stops.push(store.subscribe(() => tap.sync(store.getState()))); // not the state handed over: a listener before this one may have bumped it since
     tap.stops.push(subscribeInstancedShardSupply((supply) => tap.onSupply(supply)));
     tap.stops.push(subscribeInstancedShards((event) => {
       // Dropped or discarded before upload: the backing must hold exactly what the scene drew. A full
@@ -104,13 +108,12 @@ export class StoreGeometryBackingTap {
 
   /** The last acknowledged generation and its store members: what released meshes are replayed from. */
   replaySource(modelId: string): PreviousGeneration | undefined {
-    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing };
+    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing, turn: ack.turn, placeOf: (mesh) => modelRotationBaker.placeOf(modelId, mesh) };
   }
 
   private sync(state: TapState): void {
     if (this.stopped) return;
-    const versionChanged = state.geometryContentVersion !== this.contentVersion;
-    this.contentVersion = state.geometryContentVersion;
+    const { versionChanged, onlyTurned } = this.contentChange(state);
     for (const [modelId, model] of state.models) {
       const meshes = model.geometryResult?.meshes;
       const tracked = this.tracked.get(modelId);
@@ -128,9 +131,9 @@ export class StoreGeometryBackingTap {
         this.tracked.get(modelId)!.registered = true;
         continue;
       }
-      // A content change loses committed instancing until re-supply is proved, on EVERY path, including the
+      // A content change other than a turn loses committed instancing until re-supply is proved, on EVERY path, including the
       // stale exit below that builds no successor now: a later carry must not revive it (#10876).
-      if (versionChanged && (tracked.occurrences > 0 || tracked.carrying) && !tracked.instancedLost) {
+      if (versionChanged && !onlyTurned && (tracked.occurrences > 0 || tracked.carrying) && !tracked.instancedLost) {
         tracked.instancedLost = true; tracked.lostAt = supplyPoint(modelId);
       }
       // First geometry of a model whose shards arrived earlier: an append.
@@ -141,13 +144,13 @@ export class StoreGeometryBackingTap {
         // Released members are replayed from the acknowledged generation, which stays
         // durable until the replacement commits (`regenerate`).
         const hadShards = tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying;
-        this.regenerate(modelId, meshes, !hadShards ? 'none' : versionChanged ? 'lost' : 'carry');
+        this.regenerate(modelId, meshes, !hadShards ? 'none' : versionChanged && !onlyTurned ? 'lost' : 'carry');
         continue;
       }
       if (meshes && meshes.length > tracked.consumed) {
         if (meshes.slice(tracked.consumed).some(isReleasedMesh)) {
           tracked.stale = new Error('Released meshes were appended; they have no arrays to back');
-          this.supersede(tracked);
+          supersede(tracked);
           console.error(`[GeometryBacking] ${modelId}: ${tracked.stale.message}`);
           notifyReleasedGeometryMetadataChanged();
           continue;
@@ -163,20 +166,13 @@ export class StoreGeometryBackingTap {
     }
   }
 
-  /** The store replaced this generation's geometry: not current for consumers from now on, even before its
-   * successor begins (#10876). Its records stay durable for the tap's own replay and carry until retired. */
-  private supersede(tracked: Tracked | undefined): void {
-    if (!tracked) return;
-    if (tracked.backing) tracked.backing.supersede(); else tracked.replaced = true;
-  }
-
   private regenerate(modelId: string, meshes: MeshData[] | undefined, shards: 'none' | 'carry' | 'lost' | 'withhold', withheld?: ReadonlySet<PendingInstancedShard>): void {
     const previous = this.tracked.get(modelId);
     // A retained handle (the acknowledged one included) must never answer the geometry the store just replaced.
-    this.supersede(previous);
-    if (this.acknowledged.get(modelId) !== previous) this.supersede(this.acknowledged.get(modelId));
+    supersede(previous);
+    if (this.acknowledged.get(modelId) !== previous) supersede(this.acknowledged.get(modelId));
     const key = `${modelId}\u0001${++this.sequence}`;
-    const next: Tracked = { ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
+    const next: Tracked = { turn: modelRotationBaker.turnOf(modelId), ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
       // Lost instancing is sticky: no later edit may fall back to pre-loss (stale) occurrences.
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,
@@ -204,6 +200,7 @@ export class StoreGeometryBackingTap {
       if (meshes.some(isReleasedMesh)) this.replay(modelId, next, meshes);
       else this.appendSuffix(next, meshes);
     }
+    this.replacements.begin(modelId);
   }
 
   /** Released members come from the acknowledged generation's records, chunk by chunk (no CPU restore). */
@@ -314,8 +311,8 @@ export class StoreGeometryBackingTap {
     this.tracked.delete(modelId);
     const acknowledged = this.acknowledged.get(modelId);
     this.acknowledged.delete(modelId);
-    this.supersede(tracked); // a retained handle stops being current now, not once the pending append ends
-    if (acknowledged !== tracked) this.supersede(acknowledged);
+    supersede(tracked); // a retained handle stops being current now, not once the pending append ends
+    if (acknowledged !== tracked) supersede(acknowledged);
     notifyReleasedGeometryMetadataChanged();
     // Retire exactly this model's generations; `whenIdle` (and so `stop`) waits for them (#10876).
     const removal = this.settle(tracked, tracked.chain.then(async () => {
@@ -325,30 +322,32 @@ export class StoreGeometryBackingTap {
     void removal.then(() => { this.removals.delete(removal); });
   }
 
-  /** Resolve once every queued append has been handed to its writer. */
-  async whenIdle(): Promise<void> { // steps may enqueue more steps or regenerate: settle until nothing moved
-    for (const chains = () => [...[...this.tracked.values()].map((tracked) => tracked.chain), ...this.removals]; ;) {
+  /** Resolve once every queued append has been handed to its writer. `only`: of one model. */
+  async whenIdle(only?: string): Promise<void> { // steps may enqueue more steps or regenerate: settle until nothing moved
+    for (const chains = () => [...this.selected(only).map(([, tracked]) => tracked.chain), ...(only === undefined ? this.removals : [])]; ;) {
       const before = chains(); await Promise.all(before);
       const now = chains(); if (now.length === before.length && now.every((chain, i) => chain === before[i])) return;
     }
   }
 
-  /** Close every model's writer and acknowledge complete generations. */
-  async seal(): Promise<ModelBackingStatus[]> {
+  private selected(only?: string): [string, Tracked][] { return [...this.tracked].filter(([modelId]) => only === undefined || modelId === only); }
+
+  /** Close every model's writer and acknowledge complete generations. `only`: of one model. */
+  async seal(only?: string): Promise<ModelBackingStatus[]> {
     // A statement holds only while its queue generation does: a full discard since (even of nothing, so with
     // no event) voids it. Checked again after every await, so one during the seal is never acknowledged.
     const voided = (modelId: string, tracked: Tracked) => {
       if (statementVoided(tracked, supplyPoint(modelId))) { this.abandon(modelId, { ...tracked.supplied! }); return true; } return false;
     };
-    for (const [modelId, tracked] of this.tracked) voided(modelId, tracked);
-    await this.whenIdle();
+    for (const [modelId, tracked] of this.selected(only)) voided(modelId, tracked);
+    await this.whenIdle(only);
     // Shapes that were moved after they were stored are stored again, where they are now (#14895).
-    for (const [modelId, { rewritten, meshes, occurrences, carrying, instancedLost, stale }] of [...this.tracked]) {
+    for (const [modelId, { rewritten, meshes, occurrences, carrying, instancedLost, stale }] of this.selected(only)) {
       if (rewritten && !stale && !meshes?.some(isReleasedMesh)) this.regenerate(modelId, meshes, occurrences > 0 || carrying || instancedLost ? 'carry' : 'none');
     }
-    await this.whenIdle();
+    await this.whenIdle(only);
     let acknowledged = false;
-    for (const [modelId, tracked] of [...this.tracked]) {
+    for (const [modelId, tracked] of this.selected(only)) {
       // No geometry yet (`geometryResult: null` before the first batch) is not an empty model: never acknowledged.
       if (voided(modelId, tracked) || tracked.failure || tracked.stale || !tracked.backing || tracked.meshes === undefined) continue;
       if (tracked.instancedLost) { // never acknowledged; its flat records alone answer flat-only readers once flushed
@@ -376,10 +375,9 @@ export class StoreGeometryBackingTap {
     return releaseCandidateOf(modelId, this.tracked.get(modelId), this.acknowledged.get(modelId), this.missedShards(modelId));
   }
 
-  /** Shards were enqueued for this model that the tap never saw. */
   /** The current generation lost only its instancing and every flat record is sealed and durable (`BackingSource.flatComplete`). */
   flatComplete(modelId: string): boolean { return flatRecordsComplete(this.tracked.get(modelId)); }
-  private missedShards(modelId: string): boolean { return this.preTap.missed(modelId, this.shardEvents.get(modelId) ?? 0); }
+  /** Shards were enqueued for this model that the tap never saw. */ private missedShards(modelId: string): boolean { return this.preTap.missed(modelId, this.shardEvents.get(modelId) ?? 0); }
 
   status(): ModelBackingStatus[] {
     return [...this.tracked].map(([modelId, tracked]) => backingStatusRow(modelId, tracked, this.missedShards(modelId)));
@@ -392,7 +390,7 @@ export class StoreGeometryBackingTap {
     for (const stop of this.stops.splice(0)) stop();
     // Every owned chain AND every pending removal (their deletes included) before the registry and its database
     // close: a deferred delete after close would leave orphan records (#10876). Failures are settled.
-    await this.whenIdle();
+    await this.whenIdle(); await this.replacements.done();
     this.tracked.clear(); this.acknowledged.clear();
     await this.registry.close();
   }

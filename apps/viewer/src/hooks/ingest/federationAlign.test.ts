@@ -21,6 +21,9 @@ import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, EntityWorldAabb, GeometryResult, MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import { alignGeometryToReference, type ModelSpatialPlacement } from './federationAlign.js';
 import { bringToLevel, heldLift } from '@/lib/held-lift';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { isReleasedMesh, meshGeometryCounts } from '@/lib/released-mesh-provenance';
+import { capturePreAlignment, restorePreAlignment } from './federationPreAlignment.js';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 
 function mapConversion(over: Partial<MapConversion>): MapConversion {
@@ -215,6 +218,18 @@ describe('alignGeometryToReference — the world AABB rides with the vertices (#
     const warn = mock.method(console, 'warn', () => {});
     const status = await alignGeometryToReference(geometry([lifted, broken]), georef({ factorZ: 4 }), georef({ factorZ: 1 })).finally(() => warn.mock.restore());
     assert.deepEqual([status, lifted.positions[1], heldLift(lifted)], ['failed', 7, 5]);
+  });
+
+  it('leaves a released mesh known as released, with the counts it had, also when it is undone (#14908)', async () => {
+    const released = boxMesh(12, [1, 2, 3], [2, 3, 4]), model = geometry([released, boxMesh(13, [1, 2, 3], [2, 3, 4])]);
+    releaseCpuMeshBuffers([released]);
+    const known = () => [isReleasedMesh(released), meshGeometryCounts(released)], before = known();
+    assert.deepEqual(before, [true, { triangles: 1, vertices: 8 }], 'setup');
+    const snapshot = capturePreAlignment(model);
+    assert.equal(await alignGeometryToReference(model, georef({ eastings: 10 }), georef({})), 'same-crs');
+    assert.deepEqual(known(), before, 'aligned');
+    restorePreAlignment(model, snapshot);
+    assert.deepEqual(known(), before, 'undone');
   });
 
   it('re-measures a meshed entity from its aligned vertices, not from its old box', async () => {

@@ -40,6 +40,7 @@ export interface DataSlice {
    * to in order to force a re-process.
    */
   geometryContentVersion: number;
+  /** How many of those bumps only turned models: repeated shapes, which hold no heading, stay as they were. */ geometryTurns: number;
   boundedGeometryMode: boolean;
   /** Transient overlay colors (lens/IDS/sdk overlays). */
   pendingColorUpdates: Map<number, [number, number, number, number]> | null;
@@ -72,7 +73,7 @@ export interface DataSlice {
   appendGeometryBatch: (modelId: string, meshes: GeometryResult['meshes'], coordinateInfo?: CoordinateInfo) => void;
   /** Signal that mesh positions/normals have been mutated in place — see
    *  `geometryContentVersion` for why this is separate from setGeometryResult. */
-  bumpGeometryContentVersion: () => void;
+  bumpGeometryContentVersion: (onlyTurned?: boolean) => void;
   releaseGeometryMemory: () => void;
   /**
    * Persist mesh color changes in geometryResult (used for IFC style/material
@@ -189,7 +190,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   ifcDataStore: null,
   geometryResult: null,
   geometryUpdateTick: 0,
-  geometryContentVersion: 0,
+  geometryContentVersion: 0, geometryTurns: 0,
   boundedGeometryMode: false,
   pendingColorUpdates: null,
   colorPresentationRevision: 0,
@@ -235,8 +236,8 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
 
   setBoundedGeometryMode: (boundedGeometryMode) => set({ boundedGeometryMode }),
 
-  bumpGeometryContentVersion: () => set((state) => ({
-    geometryContentVersion: state.geometryContentVersion + 1,
+  bumpGeometryContentVersion: (onlyTurned = false) => set((state) => ({
+    geometryContentVersion: state.geometryContentVersion + 1, geometryTurns: state.geometryTurns + (onlyTurned ? 1 : 0),
   })),
 
   appendGeometryBatch: (modelId, meshes, coordinateInfo) => set((state) => (

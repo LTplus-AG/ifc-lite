@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/geometry-backing/finish-replacements.ts b/apps/viewer/src/lib/geometry-backing/finish-replacements.ts
+--- a/apps/viewer/src/lib/geometry-backing/finish-replacements.ts
++++ b/apps/viewer/src/lib/geometry-backing/finish-replacements.ts
+@@ -46,6 +46,7 @@ export class ReplacementFinisher {
+         await copy.chain;
+         // The scene draws released shapes from the copy that the seal deletes: let it finish first.
+         await releasedReplaysIdle();
++        if (this.tracked.get(modelId) === copy) await this.seal(modelId);
+         const next = this.tracked.get(modelId);
+         if (next === copy) break;
+         copy = next; // replaced again meanwhile

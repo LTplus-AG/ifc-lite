@@ -40,7 +40,7 @@
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
-import { readAttributes } from './placement-core.js';
+import { readAttributes, readRelationAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
 import { sessionAssociationCandidates, sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
@@ -139,7 +139,7 @@ export function cloneElementMetadata(
     if (!held) {
       heldSets.set(target, held = new Set());
       for (const { expressId } of sessionAssociationCandidates(dataStore, view, target, ['IFCRELDEFINESBYPROPERTIES'])) {
-        const attributes = readAttributes(dataStore, view, editor, expressId);
+        const attributes = readRelationAttributes(dataStore, view, editor, expressId);
         if (!attributes || !refList(attributes[4]).includes(target)) continue;
         for (const setId of propertyDefinitionRefsOfValue(attributes[5], asRef)) held.add(setId);
       }
@@ -152,7 +152,7 @@ export function cloneElementMetadata(
   const settled = new Set<number>();
   for (const [type, index] of RELATIONSHIPS_TO_CLONE) {
     for (const { expressId: relId } of sourceAssociationCandidates(dataStore, view, sourceExpressId, [type])) {
-      const attrs = readAttributes(dataStore, view, editor, relId);
+      const attrs = readRelationAttributes(dataStore, view, editor, relId);
       if (!attrs) continue;
       const currentRelated = refList(attrs[index]);
       if (!currentRelated.includes(sourceExpressId)) continue;

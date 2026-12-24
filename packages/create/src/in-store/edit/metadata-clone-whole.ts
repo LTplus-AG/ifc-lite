@@ -5,7 +5,7 @@
 import { effectiveStoreyResolver, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { effectiveSpatialContext } from './effective-storey.js';
-import { readAttributes } from './placement-core.js';
+import { readRelationAttributes } from './placement-core.js';
 import { refToken } from '../copy-frame.js';
 import { sourceAssociationCandidates } from '../source-relationships.js';
 import { asRef, refList } from '../style-entity-reader.js';
@@ -32,7 +32,7 @@ export function settleOwnWhole(
   sourceWhole: number | null,
 ): 'none' | 'kept' | 'moved' {
   for (const { expressId: relId } of sourceAssociationCandidates(dataStore, view, target, ['IFCRELAGGREGATES'])) {
-    const attrs = readAttributes(dataStore, view, editor, relId);
+    const attrs = readRelationAttributes(dataStore, view, editor, relId);
     const parts = refList(attrs?.[RELATED_OBJECTS]);
     if (!attrs || !parts.includes(target)) continue;
     // A relation with other parts is not the piece's alone to move.

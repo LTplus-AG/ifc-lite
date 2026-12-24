@@ -185,6 +185,24 @@ describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s
     expect(containersOf(text, added)).toEqual([]);
   });
 
+  it.each([
+    ['room layout', splitRoom],
+    ['split tool', ({ store, editor }: Session, room: number) => splitElementInStore(store, editor, room, { kind: 'slab', a: [22.5, 10], b: [22.5, 30] }).addedId],
+  ] as const)('puts the new room in the group the original was moved to by attribute name, with the %s', async (_tool, split) => {
+    const groups: number[] = [];
+    const { s, room } = await start(origin, ({ editor }, _room, relation) => {
+      for (const n of [1, 2]) {
+        groups.push(editor.addEntity('IfcSpace', [`0000000000000000000C0${n}`, null, `Group ${n}`, null, null, null, null, null, '.COMPLEX.', null, null]).expressId);
+        editor.addEntity('IfcRelAggregates', [`0000000000000000000D0${n}`, null, null, null, `#${STOREY}`, [`#${groups[n - 1]}`]]);
+      }
+      editor.setAttribute(relation, 'RelatingObject', `#${groups[0]}`);
+    });
+    const relation = Number([...s.save().matchAll(/^#(\d+)=IFCRELAGGREGATES\([^(]*\(([^)]*)\)\);/gm)].find(([, , parts]) => parts === `#${room}`)![1]);
+    s.editor.setAttribute(relation, 'RelatingObject', `#${groups[1]}`);
+    const added = split(s, room), text = s.save();
+    for (const id of [room, added]) expect(wholesOf(text, id), `#${id}`).toEqual([groups[1]]);
+  });
+
   it('gives the new room one relation when an earlier split left the original in two', async () => {
     const { s, room } = await start(origin, ({ editor }, original) => {
       editor.addEntity('IfcRelAggregates', ['0000000000000000000C04', null, null, null, `#${STOREY}`, [`#${original}`]]);

@@ -5,7 +5,7 @@ import { BUILTIN_LENSES, type Lens } from '@ifc-lite/lens';
 import { encodeSavedLens, migrateSavedLens } from './migrate-saved-lens.js';
 import { reconcileLibraryRows, LibraryRowsConflict } from '../storage/reconcile-library-rows.js';
 import { readLocalLibrary, saveLocalLibrary, localLibraryWriteRefusal } from '../storage/local-library-source.js';
-import type { SaveResult } from '../storage/save-result.js';
+import { saveFailure, saveFailureOf, type SaveResult } from '../storage/save-result.js';
 
 const STORAGE_KEY = 'ifc-lite-custom-lenses';
 /** Ephemeral lens ID created when coloring from list column headers */
@@ -23,7 +23,7 @@ export function readSavedLensSource() {
 }
 
 /** What the save messages call the thing being persisted. */
-const SAVE_SUBJECT = 'lens changes';
+const SAVE_SUBJECT = 'lenses';
 
 /**
  * Persist lenses to localStorage.
@@ -65,11 +65,11 @@ export function saveLenses(lenses: Lens[], baseline?: readonly Lens[]): Exclude<
     });
     toStore = [...custom, ...builtinOverrides];
   } catch (error) {
-    if (error instanceof LibraryRowsConflict) return { ok: false, reason: 'unavailable', message: error.message };
+    if (error instanceof LibraryRowsConflict) return saveFailure('unavailable', 'notices.save.conflict');
     console.warn('[Lenses] Failed to serialize lens overrides', error);
     // The override check stringifies rules/autoColor, so a non-serializable
     // lens fails here rather than in saveJson. Same class of failure.
-    return { ok: false, reason: 'serialize', message: `Could not save ${SAVE_SUBJECT}.` };
+    return saveFailureOf('serialize', 'notices.save.failed', SAVE_SUBJECT);
   }
   const saved = saveLocalLibrary(STORAGE_KEY, toStore.map(encodeSavedLens), source, SAVE_SUBJECT);
   return saved.ok ? { ok: true, rows } : saved;

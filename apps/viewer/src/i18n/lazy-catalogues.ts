@@ -21,6 +21,7 @@ import type { paramDefinitionEn } from './catalogues/param-definition.en';
 import type { editRefusalsEn } from './catalogues/edit-refusals.en';
 import type { featureRefusalsEn } from './catalogues/feature-refusals.en';
 import type { startupRefusalsEn } from './catalogues/startup-refusals.en';
+import type { storageRefusalsEn } from './catalogues/storage-refusals.en';
 
-export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn;
+export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn;
 

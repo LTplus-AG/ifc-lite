@@ -404,6 +404,8 @@ test('every shape a refusal reports its reason in is found, unless it carries a 
   assert.deepEqual(notices(`return { refused: 'No storey here' };`, true), ['No storey here']);
   assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: \`Too many rules (max \${MAX})\` };`, true), ['Too many rules (max']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: { labelKey: 'a.b' } };`, true), []);
+  assert.deepEqual(notices(`return { ok: false, reason: 'quota', message: 'Storage is full', shown: full ? { labelKey: 'a.b' } : undefined };`, true), ['Storage is full']);
   assert.deepEqual(notices(`return { ok: false, reason: 'The wall is gone', message: undefined };`, true), ['The wall is gone']);
   assert.deepEqual(notices(`return { error: 'The wall is gone' };`), []);
 });

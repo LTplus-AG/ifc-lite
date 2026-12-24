@@ -14,6 +14,9 @@
  * home so new call sites do not add a fourth variant.
  */
 
+import type { TranslationKey } from '@/i18n';
+import { refusal, shownRefusal, type RefusalMessage } from '../refusal';
+
 export type SaveFailureReason =
   /** The store is present but out of room. */
   | 'quota'
@@ -24,7 +27,33 @@ export type SaveFailureReason =
 
 export type SaveResult =
   | { ok: true }
-  | { ok: false; reason: SaveFailureReason; message: string };
+  | SaveFailure<SaveFailureReason>;
+
+/** `message` is English for logs, scripts and the assistant; the interface shows `shownSaveFailure`. */
+export interface SaveFailure<Reason extends string> {
+  ok: false;
+  reason: Reason;
+  message: string;
+  /** The same statement as a catalogue key (#14777). */
+  shown?: RefusalMessage;
+}
+
+type SaveKey = Extract<TranslationKey, `notices.save.${string}`>;
+/** What was being saved, as the end of a `notices.save.what.*` key. */
+export type SaveSubject = SaveKey extends infer Key ? Key extends `notices.save.what.${infer Subject}` ? Subject : never : never;
+
+export function saveFailure<Reason extends string>(reason: Reason, key: SaveKey, params?: RefusalMessage['params']): SaveFailure<Reason> {
+  const { reason: message, message: shown } = refusal(key, params);
+  return { ok: false, reason, message, shown };
+}
+
+/** A failure whose sentence names what was being saved. */
+export const saveFailureOf = <Reason extends string>(reason: Reason, key: SaveKey, subject: SaveSubject): SaveFailure<Reason> =>
+  saveFailure(reason, key, { what: refusal(`notices.save.what.${subject}`) });
+
+/** What the user reads for a failed save, in the language of this moment. */
+export const shownSaveFailure = ({ message, shown }: Pick<SaveFailure<string>, 'message' | 'shown'>): string =>
+  shownRefusal({ reason: message, message: shown });
 
 /** Firefox's legacy quota error name; Chrome/Safari use `QuotaExceededError`. */
 const QUOTA_ERROR_NAMES = new Set(['QuotaExceededError', 'NS_ERROR_DOM_QUOTA_REACHED']);
@@ -32,15 +61,14 @@ const QUOTA_ERROR_NAMES = new Set(['QuotaExceededError', 'NS_ERROR_DOM_QUOTA_REA
 /**
  * Serialize `value` and write it to `key`, reporting rather than throwing.
  *
- * `subject` names what was being saved, in plural-verb form — it is spliced
- * into the user-facing message ("… — lens changes were not saved.").
+ * `subject` names what was being saved; the message quotes it.
  */
-export function saveJson(key: string, value: unknown, subject: string, beforeWrite?: () => SaveResult): SaveResult {
+export function saveJson(key: string, value: unknown, subject: SaveSubject, beforeWrite?: () => SaveResult): SaveResult {
   let payload: string | undefined;
   try {
     payload = JSON.stringify(value);
   } catch {
-    return { ok: false, reason: 'serialize', message: `Could not save ${subject}.` };
+    return saveFailureOf('serialize', 'notices.save.failed', subject);
   }
   // `JSON.stringify` does not throw for a top-level `undefined`, function, or
   // symbol — it returns `undefined` instead. Without this check, `setItem`
@@ -49,7 +77,7 @@ export function saveJson(key: string, value: unknown, subject: string, beforeWri
   // (PR #2091 review) — the same failure-reported-as-success shape #2101
   // fixed one layer up, where the store committed a value storage refused.
   if (payload === undefined) {
-    return { ok: false, reason: 'serialize', message: `Could not save ${subject}.` };
+    return saveFailureOf('serialize', 'notices.save.failed', subject);
   }
   const allowed = beforeWrite?.();
   if (allowed && !allowed.ok) return allowed;
@@ -62,7 +90,7 @@ export function saveJson(key: string, value: unknown, subject: string, beforeWri
     // data that would not help, so the two are separated by error name.
     const quota = err instanceof DOMException && QUOTA_ERROR_NAMES.has(err.name);
     return quota
-      ? { ok: false, reason: 'quota', message: `Browser storage is full — ${subject} were not saved.` }
-      : { ok: false, reason: 'unavailable', message: `Browser storage is unavailable — ${subject} were not saved.` };
+      ? saveFailureOf('quota', 'notices.save.full', subject)
+      : saveFailureOf('unavailable', 'notices.save.unavailable', subject);
   }
 }

@@ -36,28 +36,28 @@ describe('saveJson — a value JSON.stringify cannot round-trip (PR #2091 review
   beforeEach(() => { data = installStubStorage(); });
 
   it('reports a serialize failure for a top-level undefined instead of storing the literal string "undefined"', () => {
-    const result = saveJson('k', undefined, 'lens changes');
+    const result = saveJson('k', undefined, 'lenses');
     assert.equal(result.ok, false, 'a value that cannot round-trip must not report success');
     assert.equal(!result.ok && result.reason, 'serialize', 'must reuse the existing serialize failure reason');
     assert.equal(data.has('k'), false, 'nothing should be written to storage for an unserializable value');
   });
 
   it('reports a serialize failure for a top-level function', () => {
-    const result = saveJson('k', () => {}, 'lens changes');
+    const result = saveJson('k', () => {}, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'serialize');
     assert.equal(data.has('k'), false);
   });
 
   it('reports a serialize failure for a top-level symbol', () => {
-    const result = saveJson('k', Symbol('x'), 'lens changes');
+    const result = saveJson('k', Symbol('x'), 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'serialize');
     assert.equal(data.has('k'), false);
   });
 
   it('still succeeds for an ordinary serializable value (no regression)', () => {
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, true);
     assert.equal(data.get('k'), '{"a":1}');
   });
@@ -71,7 +71,7 @@ describe('saveJson — quota vs. unavailable DOMException discrimination', () =>
       ...(globalThis as unknown as { localStorage: Storage }).localStorage,
       setItem: () => { throw new DOMException('quota', 'QuotaExceededError'); },
     } as Storage;
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'quota');
     assert.ok(!result.ok && result.message.includes('full'), 'quota message must say storage is full');
@@ -87,7 +87,7 @@ describe('saveJson — quota vs. unavailable DOMException discrimination', () =>
       ...(globalThis as unknown as { localStorage: Storage }).localStorage,
       setItem: () => { throw new DOMException('quota', 'NS_ERROR_DOM_QUOTA_REACHED'); },
     } as Storage;
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'quota');
     assert.ok(!result.ok && result.message.includes('full'), 'quota message must say storage is full');
@@ -102,7 +102,7 @@ describe('saveJson — quota vs. unavailable DOMException discrimination', () =>
       ...(globalThis as unknown as { localStorage: Storage }).localStorage,
       setItem: () => { throw new DOMException('The operation is insecure.', 'SecurityError'); },
     } as Storage;
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'unavailable',
       'a non-quota DOMException must not be classified as quota');
@@ -128,7 +128,7 @@ describe('saveJson — quota vs. unavailable DOMException discrimination', () =>
         throw impostor;
       },
     } as Storage;
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'unavailable',
       'the name matches, the type does not — type must win');
@@ -139,7 +139,7 @@ describe('saveJson — quota vs. unavailable DOMException discrimination', () =>
       ...(globalThis as unknown as { localStorage: Storage }).localStorage,
       setItem: () => { throw new Error('blocked by extension'); },
     } as Storage;
-    const result = saveJson('k', { a: 1 }, 'lens changes');
+    const result = saveJson('k', { a: 1 }, 'lenses');
     assert.equal(result.ok, false);
     assert.equal(!result.ok && result.reason, 'unavailable');
   });

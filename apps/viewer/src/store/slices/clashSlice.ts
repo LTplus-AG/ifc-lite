@@ -131,7 +131,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     if (get().clashSettingsSaveRefused !== refused) set({ clashSettingsSaveRefused: refused });
     if (result.ok || settingsSaveFailureReported) return;
     settingsSaveFailureReported = true;
-    reportClashSettingsSaveFailure(result.message);
+    reportClashSettingsSaveFailure(result);
   };
 
   return {

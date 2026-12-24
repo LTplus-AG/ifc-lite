@@ -12,7 +12,7 @@ import { downloadFile, sanitizeFilename } from '../export/download.js';
 
 import { reconcileLibraryRows, LibraryRowsConflict } from '../storage/reconcile-library-rows.js';
 import { readLocalLibrary, saveLocalLibrary, localLibraryWriteRefusal } from '../storage/local-library-source.js';
-import type { SaveResult } from '../storage/save-result.js';
+import { saveFailure, saveFailureOf, type SaveResult } from '../storage/save-result.js';
 import { decodeSavedList, encodeSavedList } from './saved-list-codec.js';
 
 const STORAGE_KEY = 'ifc-lite-lists';
@@ -27,16 +27,16 @@ export function loadListDefinitions(): ListDefinition[] {
 
 export function saveListDefinitionsResult(definitions: ListDefinition[], baseline?: readonly ListDefinition[]): Exclude<SaveResult, { ok: true }> | { ok: true; rows: ListDefinition[] } {
   const source = readListLibrarySource();
-  const refusal = localLibraryWriteRefusal(source, 'Lists');
+  const refusal = localLibraryWriteRefusal(source, 'lists');
   if (refusal) return refusal;
   try {
     const rows = baseline ? reconcileLibraryRows(source.rows, baseline, definitions, row => encodeSavedList(decodeSavedList(encodeSavedList(row)))) : definitions;
-    const saved = saveLocalLibrary(STORAGE_KEY, rows.map(encodeSavedList), source, 'Lists');
+    const saved = saveLocalLibrary(STORAGE_KEY, rows.map(encodeSavedList), source, 'lists');
     return saved.ok ? { ok: true, rows } : saved;
   } catch (error) {
-    if (error instanceof LibraryRowsConflict) return { ok: false, reason: 'unavailable', message: error.message };
+    if (error instanceof LibraryRowsConflict) return saveFailure('unavailable', 'notices.save.conflict');
     console.warn('[Lists] Failed to serialize list definitions', error);
-    return { ok: false, reason: 'serialize', message: 'Could not save List changes.' };
+    return saveFailureOf('serialize', 'notices.save.failed', 'lists');
   }
 }
 

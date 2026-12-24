@@ -9,6 +9,8 @@
  * can be migrated without data loss.
  */
 
+import { saveFailure, type SaveFailure } from '../storage/save-result.js';
+
 /** Current schema version */
 const SCHEMA_VERSION = 1;
 
@@ -108,7 +110,7 @@ function migrateFromLegacy(scripts: unknown[]): SavedScript[] {
 
 export type SaveResult =
   | { ok: true }
-  | { ok: false; reason: 'quota_exceeded' | 'serialization_error' | 'unknown'; message: string };
+  | SaveFailure<'quota_exceeded' | 'serialization_error' | 'unknown'>;
 
 export function saveScripts(scripts: SavedScript[]): SaveResult {
   const stored: StoredScripts = {
@@ -123,7 +125,7 @@ export function saveScripts(scripts: SavedScript[]): SaveResult {
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'QuotaExceededError') {
       console.warn('[Scripts] localStorage quota exceeded. Consider deleting unused scripts.');
-      return { ok: false, reason: 'quota_exceeded', message: 'Storage quota exceeded. Delete unused scripts to free space.' };
+      return saveFailure('quota_exceeded', 'notices.save.scriptsFull');
     }
     if (err instanceof TypeError) {
       console.warn('[Scripts] Failed to serialize scripts:', err.message);

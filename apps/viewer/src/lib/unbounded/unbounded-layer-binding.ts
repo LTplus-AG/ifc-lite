@@ -5,6 +5,7 @@
 import type { Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { UnboundedStorageCheckResult } from './opfs-quota-guard.js';
+import { RefusalError, type Refusal } from '../refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
@@ -21,9 +22,9 @@ export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
 export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
-export class UnboundedPreAdmissionError extends Error {
-  constructor(message: string, readonly storage?: UnboundedStorageCheckResult) {
-    super(message);
+export class UnboundedPreAdmissionError extends RefusalError {
+  constructor(refusal: Refusal, readonly storage?: UnboundedStorageCheckResult) {
+    super(refusal);
     this.name = 'UnboundedPreAdmissionError';
   }
 }

@@ -242,3 +242,10 @@ it('startup metadata matches every lazy feature refusal and its placeholders (#1
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every lazy storage refusal and its placeholders (#14777)', async () => {
+  const { storageRefusalsEn } = await requiredModule(() => import('./catalogues/storage-refusals.en'), 'the storage refusals have a catalogue');
+  for (const [key, value] of Object.entries(storageRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});

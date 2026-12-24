@@ -6,11 +6,12 @@ import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
+import { refusalFrom, shownRefusal } from '../../lib/refusal.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
-import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
+import { captureCameraPose, UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize } from '../../lib/unbounded/opfs-quota-guard.js';
-import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
 import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
@@ -113,7 +114,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   };
   const fail = (error: Error) => {
     const storage = storageFailure(error);
-    const message = storage ? resolve(storage.key) : error.message;
+    const message = storage ? resolve(storage.key) : shownRefusal(refusalFrom(error));
     if (owns()) {
       useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
         interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
@@ -184,7 +185,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onWarning(error) {
         if (!owns()) return;
-        if (!warned) toast.info(error.message);
+        if (!warned) toast.info(shownRefusal(refusalFrom(error)));
         warned = true;
       },
       onError(error) {

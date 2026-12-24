@@ -47,6 +47,7 @@ import {
   type ClashSetFilter,
 } from '@/lib/clash/set-filter';
 import { setClashSettingsSaveReporter } from '@/lib/clash/settings-save-notice';
+import { shownSaveFailure } from '@/lib/storage/save-result';
 
 /** Controlled from a panel header action (#8802), it renders no trigger of its own. */
 interface ClashSettingsDialogProps { open?: boolean; onOpenChange?: (open: boolean) => void }
@@ -89,7 +90,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
   // whenever the user can reach the Detection tab — so give the slice's
   // once-per-session notice a toast to land in; it falls back to console.warn
   // when nothing is mounted. The effect returns the unregister.
-  useEffect(() => setClashSettingsSaveReporter(toast.error), []);
+  useEffect(() => setClashSettingsSaveReporter((failure) => toast.error(shownSaveFailure(failure))), []);
 
   const matchCount = useCallback(
     (selector: string): number | null => {
@@ -132,7 +133,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
     if (result.ok) {
       setDraft(null);
     } else {
-      toast.error(result.message);
+      toast.error(shownSaveFailure(result));
     }
   }, [draft, createPreset, updatePreset]);
 
@@ -155,7 +156,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
         }
         const result = importClashPresets(imported);
         if (result.ok) toast.success(t('clashTools.settings.importedRulesToast', { count: imported.length }));
-        else toast.error(result.message);
+        else toast.error(shownSaveFailure(result));
       } catch {
         toast.error(t('clashTools.settings.importReadErrorToast'));
       }
@@ -167,7 +168,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
   // a refused write leaves the row, the switch and the rule set exactly as they
   // were — all this has to add is the reason.
   const reportSaveFailure = useCallback((result: SaveResult) => {
-    if (!result.ok) toast.error(result.message);
+    if (!result.ok) toast.error(shownSaveFailure(result));
   }, []);
 
   const enabledCount = useMemo(() => presets.filter((p) => p.enabled).length, [presets]);

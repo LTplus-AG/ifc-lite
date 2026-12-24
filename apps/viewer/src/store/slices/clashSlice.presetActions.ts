@@ -29,6 +29,7 @@ import {
 } from '@/lib/clash/persistence';
 import { deriveGroups } from './clash-result-projection';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
+import { saveFailure } from '@/lib/storage/save-result';
 import type { ClashSlice } from './clashSlice.types';
 
 type ClashRuleSetActions = Pick<ClashSlice,
@@ -80,7 +81,7 @@ export const createClashRuleSetActions = (
       const selectorA = validateSelector(input.selectorA);
       const selectorB = validateSelector(input.selectorB);
       if (!name || !selectorA || !selectorB) {
-        return { ok: false, reason: 'serialize', message: 'Name and both selectors are required.' };
+        return saveFailure('serialize', 'notices.save.ruleIncomplete');
       }
       // Built through the same projection every READ path uses, so a preset
       // created here and read back serializes to identical bytes —
@@ -295,6 +296,7 @@ export const createClashRuleSetActions = (
           return {
             ok: false,
             reason: 'rollback_failed',
+            shown: { labelKey: 'extensionsFlavors.flavorDialog.reason.clashRollbackFailed' },
             message:
               `${settingsResult.message} The previous rule set could also not be restored ` +
               `(${undo.message}), so saved data may no longer match what is shown.`,

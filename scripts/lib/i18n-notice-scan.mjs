@@ -147,11 +147,11 @@ function isAlwaysTranslated(expr, seen = new Set()) {
 
 /**
  * The texts of `{ ok: false, reason }`, `{ ok: false, message }`, `{ error }` and `{ refused }`.
- * English beside a `message: { labelKey }` is the script's copy of a translated refusal (#14777).
+ * English beside a `message: { labelKey }` or `shown: { labelKey }` is the script's copy of a translated refusal (#14777).
  */
 function refusalTextsIn(object) {
   const message = propertyNamed(object, 'message');
-  if (message && isAlwaysTranslated(message)) return [];
+  if ([message, propertyNamed(object, 'shown')].some((carried) => carried && isAlwaysTranslated(carried))) return [];
   const ok = propertyNamed(object, 'ok') ?? propertyNamed(object, 'supported');
   if (ok) return isFalse(ok) ? [propertyNamed(object, 'reason'), message].filter(Boolean) : [];
   return [propertyNamed(object, 'error'), propertyNamed(object, 'refused')].filter(Boolean);

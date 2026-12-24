@@ -217,6 +217,7 @@ export const pack34En = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Rule color',
   'lensPanel.ruleEditor.nameAriaLabel': 'Rule name',
   'lensPanel.ruleEditor.actionAriaLabel': 'Rule action',
+  'lensPanel.ruleEditor.unreadableGroups': 'Saved filter groups are unreadable',
   'lensPanel.ruleEditor.unreadableCondition': 'Saved condition cannot be read: {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Replace condition',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Compound criteria type (read-only, imported)',

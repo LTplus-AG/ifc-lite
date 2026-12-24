@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { StepExporter } from '@ifc-lite/export';
+import { Ifc5Exporter, StepExporter } from '@ifc-lite/export';
 import { splitElementInStore, type ElementSplitCut } from './element-split.js';
 import { addOrdinaryElementInStore, type OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
@@ -80,6 +80,16 @@ it.each(tokenCases)('a split $kind keeps the text $text from the file as text, a
     // Read back, a bare `*` or `.A.` looks like the text; the record tells them apart.
     expect(recordText(file, piece)).toContain(`,'${text}','${text}','${text}',#`);
   }
+});
+
+it.each(labelled)("a split $element.kind keeps the apostrophes of the name 'A' on the new piece, in STEP and IFC5", async ({ element, cut, eighth }) => {
+  const text = "'A'", texts = { Name: text, Description: text, ObjectType: text, [eighth]: text };
+  const { store, view, editor, id, save } = await savedElement({ ...element, params: { ...element.params, ...texts } } as OrdinaryInStoreElement);
+  const { addedId } = splitElementInStore(store, editor, id, cut);
+  expect(await described(save(), addedId)).toEqual(texts);
+  const ifc5 = JSON.parse(new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false }).content) as { data: { path: string; attributes?: Record<string, unknown> }[] };
+  const guid = String(editor.getNewEntity(addedId)?.attributes[0]);
+  expect(ifc5.data.find(node => node.path.endsWith(guid))?.attributes).toMatchObject({ 'bsi::ifc::prop::Name': text, 'bsi::ifc::prop::Description': text });
 });
 
 // `$` as an edit clears the attribute, so it is no text to carry; the next test covers it.

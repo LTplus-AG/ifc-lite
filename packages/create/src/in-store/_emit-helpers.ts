@@ -16,7 +16,7 @@
  * access, no I/O.
  */
 
-import { stepString } from '@ifc-lite/data';
+import { stepAttributeText, stepString } from '@ifc-lite/data';
 import { serializeStepValue } from '@ifc-lite/export/step-records';
 import { generateIfcGuid, isValidIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
@@ -193,12 +193,13 @@ export function emitRelContainedInSpatialStructure(
 }
 
 /**
- * User text for an attribute slot; null when there is none. The writer reads a bare
- * `#12`, `.A.`, `*` or `$` as a STEP token, so such text is marked to be quoted (#14568).
+ * User text for an attribute slot; null when there is none. Bare, `#12`, `.A.`, `*` or `$` is
+ * written as a STEP token and `'A'` is read without its apostrophes, so such text is marked (#14568).
  */
 export function stepText(value: unknown): IfcAttributeValue {
   if (typeof value !== 'string') return null;
-  return serializeStepValue(value).startsWith("'") ? value : stepString(value);
+  const text = value.trim();
+  return serializeStepValue(value).startsWith("'") && stepAttributeText(text) === text ? value : stepString(value);
 }
 
 /**

@@ -121,8 +121,9 @@ export interface ModelMetadata {
    * `length_unit_refused` is set, in which case there is no usable scale.
    */
   length_unit_scale?: number;
-  /** Express id of the unit whose length factor is unusable (zero, negative or
-   *  non-finite): no geometry was meshed and `length_unit_scale` is absent. */
+  /** Express id the length unit's `ConversionFactor` names (`IfcMeasureWithUnit`)
+   *  when that factor is unusable (missing, zero, negative or non-finite): no
+   *  geometry was meshed and `length_unit_scale` is absent. */
   length_unit_refused?: number;
   /**
    * Georeferencing (`IfcMapConversion` + `IfcProjectedCRS`). Absent when the

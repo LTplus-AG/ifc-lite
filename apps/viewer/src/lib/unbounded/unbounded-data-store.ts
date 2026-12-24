@@ -15,9 +15,9 @@
  */
 
 import {
-  EntityTableBuilder, IfcTypeEnumToString, PropertyTableBuilder, QuantityTableBuilder,
+  EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder,
   RelationshipGraphBuilder, StringTable,
-  type IfcEntity, type PropertySet, type QuantitySet, type SpatialHierarchy, type SpatialNode,
+  type IfcEntity, type PropertySet, type QuantitySet, type SpatialHierarchy,
 } from '@ifc-lite/data';
 import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
@@ -27,6 +27,7 @@ import { maskFileReader } from './shadowed-record-file.js';
 import type { DecodedStepRecord } from './step-record-decode.js';
 import { fetchStepRecords, RECORD_LIMITS, UnreadRecordError, type LocatedStepRecord, type UnboundedFileReader } from './step-record-fetch.js';
 import type { ProductBoundsSource } from './unbounded-product-bounds.js';
+import { spatialMetadata } from './unbounded-spatial-tree.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
   decodeEntitySummary, estimateHydratedEntryBytes, extractDirectTypePropertySetIds, hydrateEntitySets,
@@ -82,7 +83,7 @@ export class UnboundedDataStore implements IfcDataStore {
   private readonly unread = new Set<number>();
   private activeEntityId: number | null = null;
   private readonly inFlight = new Map<string, Promise<HydratedEntry | null>>();
-  private readonly spatialMeta = new Map<number, { name: string; type: string }>();
+  private spatialMeta = spatialMetadata(undefined);
   private hydratedBytes = 0;
   private readonly hydrationListeners = new Set<(event?: HydrationChangeEvent) => void>();
 
@@ -145,17 +146,7 @@ export class UnboundedDataStore implements IfcDataStore {
 
   setSpatialHierarchy(hierarchy: (SpatialHierarchy & { truncated?: boolean }) | undefined): void {
     this.spatialHierarchy = hierarchy;
-    this.spatialMeta.clear();
-    if (!hierarchy?.project) return;
-    const stack: SpatialNode[] = [hierarchy.project];
-    while (stack.length > 0) {
-      const node = stack.pop()!;
-      this.spatialMeta.set(node.expressId >>> 0, {
-        name: node.name,
-        type: IfcTypeEnumToString(node.type),
-      });
-      for (const child of node.children) stack.push(child);
-    }
+    this.spatialMeta = spatialMetadata(hierarchy?.project);
   }
 
   updateIndex(blocks: EntityBlockIndex, totalEntities: number, parseTimeMs: number,

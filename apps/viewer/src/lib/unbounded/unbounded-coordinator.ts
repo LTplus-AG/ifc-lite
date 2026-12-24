@@ -350,9 +350,7 @@ export class UnboundedSessionCoordinator {
     frame: TileFrame, result: ScanCompletePayload, store: UnboundedDataStore,
     opfs: OpfsStorageClient, cb: SessionCallbacks, started: number,
   ) {
-    if (this.signal.aborted || this.dataStore !== store) {
-      throw new Error('The streaming session was detached before indexing finished');
-    }
+    if (this.signal.aborted || this.dataStore !== store) throw new Error('The streaming session was detached before indexing finished');
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys } = result;
     const scanMs = performance.now() - started;

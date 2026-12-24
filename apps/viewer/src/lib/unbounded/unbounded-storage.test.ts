@@ -20,6 +20,7 @@ import {
   serializeTilesMeta,
 } from './tile-codec.js';
 import {
+  browserStorageProbeEnv,
   checkUnboundedStorageSupport,
   requestPersistentStorage,
   estimateRequiredOpfsBytes,
@@ -558,6 +559,24 @@ describe('unbounded external storage primitives', () => {
     });
     assert.equal(ok.supported, true);
     assert.equal(ok.availableBytes, 39 * GiB);
+  });
+
+  it('gives the browser 30 seconds to say how much room there is (#14797)', async (t) => {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => new Promise(() => {}) } });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let answered = false;
+      const check = checkUnboundedStorageSupport(4 * 1024 ** 3, browserStorageProbeEnv(async () => true)).finally(() => { answered = true; });
+      t.mock.timers.tick(29_999);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(answered, false);
+      t.mock.timers.tick(1);
+      const { supported, reason } = await check;
+      assert.deepEqual([supported, reason], [false, 'quota-unavailable']);
+    } finally {
+      if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+    }
   });
 
   it('unbounded-spatial-tree builds, roundtrips, and exposes a lightweight SpatialHierarchy facade', () => {

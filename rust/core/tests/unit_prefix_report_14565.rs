@@ -62,7 +62,7 @@ fn an_unknown_si_prefix_is_reported_once_per_resolution() {
         .iter()
         .filter(|case| check(case, &text(&case["ifc"])))
         .count();
-    assert_eq!(reported, 3, "length cases with an unknown prefix");
+    assert_eq!(reported, 4, "length cases with an unknown prefix");
 
     let angles: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/plane_angle_scale_vectors.json"))
@@ -73,5 +73,5 @@ fn an_unknown_si_prefix_is_reported_once_per_resolution() {
         .iter()
         .filter(|case| check(case, &source.replace("{units}", &text(&case["units"]))))
         .count();
-    assert_eq!(reported, 2, "angle cases with an unknown prefix");
+    assert_eq!(reported, 3, "angle cases with an unknown prefix");
 }

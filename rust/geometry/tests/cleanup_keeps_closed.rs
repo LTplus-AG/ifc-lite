@@ -60,9 +60,9 @@ fn face_set(points: &[P], triangles: &[[usize; 3]]) -> String {
     )
 }
 
-/// Edges, by the exact coordinates of their ends, that are not walked once in
-/// each direction.
-fn open_edges(mesh: &Mesh) -> usize {
+/// How often each edge, by the exact coordinates of its ends, is walked in each
+/// direction.
+fn walks(mesh: &Mesh) -> HashMap<([u32; 3], [u32; 3]), [usize; 2]> {
     let key = |i: u32| [0, 1, 2].map(|axis| (mesh.positions[i as usize * 3 + axis] + 0.0).to_bits());
     let mut walks: HashMap<_, [usize; 2]> = HashMap::new();
     for t in mesh.indices.chunks_exact(3) {
@@ -72,7 +72,12 @@ fn open_edges(mesh: &Mesh) -> usize {
             walks.entry(edge).or_default()[way] += 1;
         }
     }
-    walks.values().filter(|&&ways| ways != [1, 1]).count()
+    walks
+}
+
+/// Edges that are not walked once in each direction.
+fn open_edges(mesh: &Mesh) -> usize {
+    walks(mesh).values().filter(|&&ways| ways != [1, 1]).count()
 }
 
 fn volume(mesh: &Mesh) -> f64 {
@@ -109,6 +114,26 @@ fn a_finely_divided_bar_keeps_its_caps() {
         let mesh = process(&brep(&prism(&outline, 0.87)));
         let area = 0.5 * n as f64 * 0.005 * 0.005 * angle(1).sin();
         assert_whole(&format!("{n} corners"), &mesh, 2 * (n - 2) + 2 * n, area * 0.87);
+    }
+}
+
+/// Edges that aren't walked as often in one direction as in the other.
+fn unbalanced_edges(mesh: &Mesh) -> usize {
+    walks(mesh).values().filter(|ways| ways[0] != ways[1]).count()
+}
+
+/// The bar once more, with every face twice in the file: four triangles meet at
+/// each edge (#15031). If the ears of a cap go, two are left at their edges,
+/// which walk them in the same direction.
+#[test]
+fn a_bar_whose_faces_are_there_twice_keeps_its_caps() {
+    for n in [36, 72, 108, 180] {
+        let angle = |k: usize| std::f64::consts::TAU * k as f64 / n as f64;
+        let outline: Vec<[f64; 2]> = (0..n).map(|k| [0.005 * angle(k).cos(), 0.005 * angle(k).sin()]).collect();
+        let faces = prism(&outline, 0.87);
+        let mesh = process(&brep(&[&faces[..], &faces[..]].concat()));
+        assert_eq!(unbalanced_edges(&mesh), 0, "{n} corners: closed");
+        assert_eq!(mesh.indices.len() / 3, 2 * (2 * (n - 2) + 2 * n), "{n} corners: every triangle");
     }
 }
 

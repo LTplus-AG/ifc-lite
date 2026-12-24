@@ -26,7 +26,9 @@ impl Opened {
 
 /// Compare the edges of the triangles `before` and `after` the `slivers` went.
 /// An edge is open when an odd number of triangles meets at it, counted without
-/// direction, since the triangles need not be oriented yet.
+/// direction, since the triangles need not be oriented yet. Where a file has its
+/// faces twice, an even number can be left and the edge be open all the same
+/// (#15031), see [`Uses::open`].
 ///
 /// Slivers that share edges are one patch. If a patch leaves more open edges
 /// than it had, those of it on an edge that opened are needed. Otherwise it was
@@ -42,14 +44,24 @@ pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: 
     let keys: Vec<Option<Key>> = (0..(mesh.positions.len() / 3) as u32)
         .map(|i| Some(key_of(mesh, i, true)).filter(|key| corners.contains(key)))
         .collect();
-    let mut uses: FxHashMap<Edge, [u32; 2]> = FxHashMap::default();
+    let mut uses: FxHashMap<Edge, [Uses; 2]> = FxHashMap::default();
+    let mut seen: FxHashSet<[Key; 3]> = FxHashSet::default();
     for (when, triangles) in [before, after].into_iter().enumerate() {
+        seen.clear();
         for t in triangles.chunks_exact(3) {
+            if t.iter().filter(|&&i| keys.get(i as usize).is_some_and(Option::is_some)).count() < 2 {
+                continue;
+            }
+            let first = t.iter().any(|&i| i as usize >= keys.len()) || seen.insert(same_from_any_corner(mesh, t));
             for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let at = |i: u32| keys.get(i as usize).copied().flatten();
                 if let (Some(a), Some(b)) = (at(u), at(v)) {
                     if a != b {
-                        uses.entry(canon(a, b)).or_default()[when] += 1;
+                        let edge = canon(a, b);
+                        let uses = &mut uses.entry(edge).or_default()[when];
+                        uses.count += 1;
+                        uses.different += u32::from(first);
+                        uses.balance += if edge.0 == a { 1 } else { -1 };
                     }
                 }
             }
@@ -77,8 +89,8 @@ pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: 
         }
     }
     let mut more_open = vec![0_i64; edges.len()];
-    for (edge, &[before, after]) in &uses {
-        let change = i64::from(after % 2) - i64::from(before % 2);
+    for (edge, uses) in &uses {
+        let change = i64::from(uses[1].open()) - i64::from(uses[0].open());
         if change == 0 {
             continue;
         }
@@ -94,10 +106,36 @@ pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: 
         patches.dedup();
         patches.into_iter().for_each(|k| more_open[k] += change);
     }
-    let opened = |edge: &Edge| uses.get(edge).is_some_and(|n| n[0].is_multiple_of(2) && !n[1].is_multiple_of(2));
+    let opened = |edge: &Edge| uses.get(edge).is_some_and(|uses| uses[1].open() && !uses[0].open());
     let patch_needed: Vec<bool> = (0..edges.len()).map(|k| more_open[first_of(&mut patch, k)] > 0).collect();
     let needed = edges.iter().zip(&patch_needed).map(|(sides, &patch)| patch && sides.iter().any(opened)).collect();
     Opened { patch_needed, needed }
+}
+
+/// The triangles at an edge.
+#[derive(Clone, Copy, Default)]
+struct Uses {
+    count: u32,
+    /// The same without those that are there already, in the same direction.
+    different: u32,
+    /// How many more go one way along the edge than the other.
+    balance: i32,
+}
+
+impl Uses {
+    /// An odd number is open. An even number is too if triangles are repeated,
+    /// the different ones are odd in number and the directions don't cancel:
+    /// one face twice, and nothing on the other side. Directions alone don't
+    /// tell, since a file may wind the two faces at an edge the same way.
+    fn open(self) -> bool {
+        self.count % 2 == 1 || (self.different % 2 == 1 && self.balance != 0)
+    }
+}
+
+/// The corners of a triangle in its direction, from the lowest one on.
+fn same_from_any_corner(mesh: &Mesh, t: &[u32]) -> [Key; 3] {
+    let [a, b, c] = [t[0], t[1], t[2]].map(|i| key_of(mesh, i, true));
+    [[a, b, c], [b, c, a], [c, a, b]].into_iter().min().unwrap_or([a, b, c])
 }
 
 /// The lowest index of the patch `k` is in, with a shorter way there next time.
@@ -107,4 +145,21 @@ fn first_of(patch: &mut [usize], mut k: usize) -> usize {
         k = patch[k];
     }
     k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Uses;
+
+    #[test]
+    fn issue_15031_a_repeated_triangle_closes_no_edge() {
+        let open = |count, different, balance| Uses { count, different, balance }.open();
+        assert!(!open(2, 2, 0), "two faces");
+        assert!(!open(2, 2, 2), "two faces that the file winds the same way");
+        assert!(!open(4, 2, 0), "both faces twice");
+        assert!(!open(4, 3, 0), "one face twice, two others on the far side");
+        assert!(open(1, 1, 1), "one face");
+        assert!(open(2, 1, 2), "one face twice");
+        assert!(open(3, 2, 1), "one face twice, one other");
+    }
 }

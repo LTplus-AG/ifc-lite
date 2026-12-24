@@ -20,6 +20,7 @@ import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { createClashDetection } from '../lib/clash/clash-native-detection.js';
 import { createNativeClashRuntime } from '../lib/clash/clash-native-runtime.js';
+import { ClashRunInterruptedError } from '../lib/clash/one-storey-height.js';
 import { runRequestOf } from '../lib/clash/run-request.js';
 import { gatherReleasedElements } from '../lib/clash/clash-released-shapes.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
@@ -27,7 +28,7 @@ import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
+import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -164,6 +165,29 @@ it('#14752 a run started in between refuses when the stored copy turns out unrea
     assert.deepEqual([kinds, clashResult, clashErrorKind, clashRunning], [[], null, 'unavailable', false], name);
     assert.match(clashError ?? '', /The model changed while the result was being prepared/, name);
   }
+});
+
+it('#14752 a run started in between ends with a message when a second file finishes while its set filters are evaluated', async (t) => {
+  const { runMatrix } = clashRuns().runs;
+  const { toGlobalId } = useViewerStore.getState();
+  t.after(() => { useViewerStore.setState({ toGlobalId }); });
+  await firstOpening();
+  let early: Promise<void> | undefined, added = 0;
+  const kinds = await published(async () => {
+    await reopen({ inGap() {
+      early = runMatrix();
+      useViewerStore.setState({ toGlobalId(modelId, expressId) { // asked for each element a filter matched, so the rules are half made
+        if (added++ === 0) addStoredModel('second', [wall(1, 0, [1, 0, 0, 1])]);
+        return toGlobalId(modelId, expressId);
+      } });
+    } });
+    await early;
+  });
+  assert.ok(added > 0, 'the filters were evaluated');
+  assert.equal(useViewerStore.getState().models.size, 2);
+  const { clashResult, clashError, clashErrorKind, clashRunning } = useViewerStore.getState();
+  assert.deepEqual([kinds, clashResult, clashErrorKind, clashRunning], [[], null, 'unavailable', false]);
+  assert.equal(clashError, new ClashRunInterruptedError('modelsChanged').message);
 });
 
 it('#14752 of two runs started in between only the later one publishes, whichever they are', async () => {

@@ -48,7 +48,7 @@ const KNOWN_REFUSALS: ReadonlySet<string> = new Set([
 ]);
 import { resolveQuantityDisplay, formatConverted, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { VOLUME_QUANTITY_TYPE } from '@/lib/zones';
-import { ProjectUnits } from '@ifc-lite/parser';
+import { ProjectUnits, projectUnitSiScale } from '@ifc-lite/parser';
 
 interface Props {
   zoneSet: ZoneSet;
@@ -132,6 +132,8 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
   const [local, setLocal] = useState<{ key: string; refusal: string | null }>({ key: identity, refusal: null });
   const refusal = local.key === identity ? local.refusal : null;
   const volume = useVolumeFormatter(projectUnits, unitDisplayOverrides);
+  // A quantity without a unit of its own is in the project's, so nothing is known of it where that cannot be read (#14926).
+  const volumeUnitUnknown = Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
 
   const entry = validEntry(cache, zoneSet);
   const apportionment = entry?.byElement.get(globalId) ?? null;
@@ -142,17 +144,19 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
     // The same canonical traversal chooses physical rows and unavailable-unit
     // notices. Previous zone output never claims a native declared basis.
     const declared = declaredVolumeBases(quantitySets.filter(set => !set.name.startsWith(ZONE_QUANTITY_SET_NAME_PREFIX)),
-      quantityUnitCoverage?.status === 'unavailable' ? null : volume.siScale, unresolvedBasisNames);
+      quantityUnitCoverage?.status === 'unavailable' || volumeUnitUnknown ? null : volume.siScale, unresolvedBasisNames);
     return { breakdowns: apportionment ? allBasisBreakdowns(apportionment, declared) : null,
       unresolvedMemberUnit: unresolvedBasisNames.size > 0 };
-  }, [apportionment, quantitySets, volume.siScale, quantityUnitCoverage?.status]);
+  }, [apportionment, quantitySets, volume.siScale, volumeUnitUnknown, quantityUnitCoverage?.status]);
 
   const reason = cachedRefusal ?? refusal;
   const inheritedUnavailable = inheritedQuantityCoverage?.status === 'unavailable'
     ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.inheritedUnavailable', { reason: coverageReason(t, inheritedQuantityCoverage) })}</output> : null;
 
-  const unitsUnavailable = quantityUnitCoverage?.status === 'unavailable' || unresolvedMemberUnit
-    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? t('zonesPanel.volumeBreakdown.reason.unitUnresolved') : coverageReason(t, quantityUnitCoverage) })}</output> : null;
+  const unitsUnavailable = quantityUnitCoverage?.status === 'unavailable' || unresolvedMemberUnit || volumeUnitUnknown
+    ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: unresolvedMemberUnit ? t('zonesPanel.volumeBreakdown.reason.unitUnresolved')
+      : quantityUnitCoverage?.status === 'unavailable' ? coverageReason(t, quantityUnitCoverage)
+        : t('zonesPanel.volumeBreakdown.reason.projectUnitUnresolved') })}</output> : null;
 
   if (!apportionment) {
     return (

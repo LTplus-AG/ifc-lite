@@ -85,6 +85,7 @@ export const pack40Fr = {
   "zonesPanel.volumeBreakdown.quantityUnitsUnavailable": "Unités actuelles des quantités indisponibles ({reason}).",
   'zonesPanel.volumeBreakdown.reason.precedence': 'les quantités propres de l’élément sont illisibles',
   'zonesPanel.volumeBreakdown.reason.unitUnresolved': 'une quantité indique une unité impossible à résoudre',
+  'zonesPanel.volumeBreakdown.reason.projectUnitUnresolved': 'une unité du modèle est illisible',
   'zonesPanel.volumeBreakdown.reason.unverified': 'les données actuelles n’ont pas pu être vérifiées',
   "zonesPanel.volumeBreakdown.unknownReasonMessage": "Son volume n’a pas pu être réparti ({reason}).",
   "zonesPanel.volumeBreakdown.splitButton": "Répartir le volume par zone",

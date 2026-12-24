@@ -113,6 +113,7 @@ export const pack48Ru = {
   "zonesPanel.volumeBreakdown.quantityUnitsUnavailable": "Текущие единицы измерения количественных характеристик недоступны ({reason}).",
   'zonesPanel.volumeBreakdown.reason.precedence': 'собственные количественные характеристики элемента не читаются',
   'zonesPanel.volumeBreakdown.reason.unitUnresolved': 'для количественной характеристики указана нераспознаваемая единица',
+  'zonesPanel.volumeBreakdown.reason.projectUnitUnresolved': 'не удалось прочитать единицу измерения модели',
   'zonesPanel.volumeBreakdown.reason.unverified': 'текущие данные не удалось проверить',
   "zonesPanel.volumeBreakdown.unknownReasonMessage": "Его объём не мог быть разделён ({reason}).",
   "zonesPanel.volumeBreakdown.splitButton": "Разделить объём по зонам",

@@ -11,17 +11,22 @@
  */
 
 import {
+  declaredProjectUnits,
   extractProjectUnits,
+  measureUnit,
+  projectUnitSiScale,
   quantitySiScale,
+  ProjectUnits,
   type IfcDataStore,
-  type ProjectUnits,
 } from '@ifc-lite/parser';
 import { QuantityType } from '@ifc-lite/data';
 
 const projectUnitsCache = new WeakMap<object, ProjectUnits | null>();
 
-/** `store`'s project units, or `null` when the store has no source to read them from. */
+/** `store`'s project units, or `null` when it has neither a source to read them from nor units stated for it (a shared model). */
 export function projectUnitsOf(store: IfcDataStore): ProjectUnits | null {
+  const stated = store.entityIndex && declaredProjectUnits(store.entityIndex);
+  if (stated) return stated;
   let units = projectUnitsCache.get(store);
   if (units === undefined) {
     units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : null;
@@ -50,32 +55,27 @@ export function projectUnitSymbol(store: IfcDataStore, measureType: string | und
  * count, a ratio). Area and volume use the project's declared AREAUNIT /
  * VOLUMEUNIT and fall back to the length unit squared / cubed, the rule
  * `quantitySiScale` and the IDS bridge already apply. A unit with an offset
- * (°F) has no factor alone, so it is `undefined` too.
+ * (°F) has no factor alone, so it is `undefined` too. `NaN` when the unit
+ * cannot be read: the value has one, so it is not comparable as it is (#14926).
  */
 export function projectSiScale(store: IfcDataStore, measureType: string | undefined): number | undefined {
-  if (!measureType) return undefined;
+  const measure = measureType ? measureUnit(measureType) : undefined;
+  if (!measureType || !measure) return undefined;
   const units = projectUnitsOf(store);
   if (!units) return undefined;
-  const upper = measureType.toUpperCase();
-  const length = () => units.unitForMeasure('IfcLengthMeasure')?.siScale ?? 1;
-  if (upper === 'IFCAREAMEASURE') return units.resolvedForUnitType('AREAUNIT')?.siScale ?? length() ** 2;
-  if (upper === 'IFCVOLUMEMEASURE') return units.resolvedForUnitType('VOLUMEUNIT')?.siScale ?? length() ** 3;
-  const unit = units.unitForMeasure(measureType);
-  return unit?.siOffset === undefined ? unit?.siScale : undefined;
+  if (measure.kind !== 'typed') return units.unitForMeasure(measureType)?.siScale;
+  if (units.resolvedForUnitType(measure.unitType)?.siOffset !== undefined) return undefined;
+  return projectUnitSiScale(units, measure.unitType);
 }
 
-/** SI factor of one collected quantity: its explicit `Unit`, else the project unit for its type. */
+/** SI factor of one collected quantity: its explicit `Unit`, else the project unit for its type; `NaN` as above. */
 export function quantityValueSiScale(
   store: IfcDataStore,
-  quantity: { type: number; value: number; explicitUnitSiScale?: number },
+  quantity: { type: number; value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: true },
 ): number | undefined {
-  if (quantity.explicitUnitSiScale !== undefined) return quantity.explicitUnitSiScale;
-  const measureType = QUANTITY_MEASURE_TYPE[quantity.type as QuantityType];
-  if (!measureType) return undefined;
+  if (!QUANTITY_MEASURE_TYPE[quantity.type as QuantityType]) return quantity.explicitUnitSiScale;
   const units = projectUnitsOf(store);
-  if (!units) return undefined;
-  if (quantity.type === QuantityType.Length || quantity.type === QuantityType.Area || quantity.type === QuantityType.Volume) {
-    return quantitySiScale({ name: '', ...quantity }, units);
-  }
-  return projectSiScale(store, measureType);
+  // An own unit, readable or not, needs no project unit.
+  if (!units && quantity.explicitUnitSiScale === undefined && !quantity.explicitUnitUnresolved) return undefined;
+  return quantitySiScale({ name: '', ...quantity }, units ?? ProjectUnits.empty());
 }

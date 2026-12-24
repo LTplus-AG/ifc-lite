@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { writeShapes } from '@/lib/geometry-backing/moved-shapes';
 import { bringToLevel } from '@/lib/held-lift';
 import { sceneLevelY } from '@/lib/level-arrival';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
@@ -17,7 +18,7 @@ const NO_LIFT: ReadonlyMap<number, number> = new Map();
  */
 export function liftArrivals(meshes: readonly MeshData[], sceneLevel: ReadonlyMap<number, number> = NO_LIFT): void {
   const settled = settledStoreOf(getViewerStoreApi());
-  bringToLevel(meshes, sceneLevel, (mesh) => settled.preserveMeshBuffers(mesh, false));
+  writeShapes((mesh) => settled.preserveMeshBuffers(mesh, false), (write) => bringToLevel(meshes, sceneLevel, write));
 }
 
 /** The same for every model, after a step that may have put arrays back without a new upload (a cancelled or failed alignment). */

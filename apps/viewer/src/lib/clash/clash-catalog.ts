@@ -186,7 +186,7 @@ async function buildClashCatalogInner(
     const resident = withPendingMoves(geometryResult.meshes, pending);
     const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, resident) : resident;
     const sourceMeshes = useFallback
-      ? withPendingInstanceMoves(withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes, flatMeshes.length, pending, releasedContext)
+      ? withPendingInstanceMoves(withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes, flatMeshes.length, pending)
       : flatMeshes;
     assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
     // Fixed with the check above: an appearance preview that starts while this run yields must not take shapes out of it (#14770).
@@ -332,9 +332,7 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-  const readBack = releasedContext?.prepared;
-  rememberDetectedLift(federationIdentity, state,
-    readBack ? [...readBack.flat.keys(), ...readBack.instanced].map((mesh) => mesh.expressId) : []);
+  rememberDetectedLift(federationIdentity, state, releasedContext?.prepared?.flat.keys());
   const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
   checkFrameCurrent();
   return catalog;

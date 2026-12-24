@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/geometry-backing/moved-shapes.ts b/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
+--- a/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
++++ b/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
+@@ -51,7 +51,7 @@ export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (be
+       written.add(mesh.positions);
+     });
+   } finally {
+-    void written;
++    if (written.size > 0) for (const listener of listeners) listener.rewritten(written);
+   }
+ }
+ 

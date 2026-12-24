@@ -24,6 +24,7 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { CHUNKS, SHARDS, SOURCES, type BackingDatabase } from './backing-database';
 import type { BackingDirectory, Vec3 } from './backing-directory';
 import { decodeMeshRecord, recordArrayBytes, type TextureBitmapTable } from './mesh-record';
+import { movedShard, type InstanceMoves } from './moved-shapes';
 import type { BackingWriter, ChunkRecord } from './backing-writer';
 import type { ShardRecord } from './shard-record';
 
@@ -68,6 +69,7 @@ export class BackingReader {
     /** False once this backing generation is no longer the model's current one. */
     private readonly current: () => boolean,
     decodedCacheBytes = DEFAULT_DECODED_CACHE_BYTES,
+    private readonly instanceMoves?: () => InstanceMoves,
   ) {
     if (!Number.isSafeInteger(decodedCacheBytes) || decodedCacheBytes < 0) {
       throw new RangeError('Decoded backing cache bytes must be a non-negative safe integer');
@@ -255,7 +257,7 @@ export class BackingReader {
       });
       this.fence(options.signal);
       if (!record) throw new GeometryNotBackedError(`Backed instanced shard ${shard.index} is missing from storage`);
-      yield record;
+      yield this.instanceMoves ? movedShard(record, this.instanceMoves()) : record;
       // As `meshes()` does: an abort or a stale generation after the last yield is not completion.
       this.fence(options.signal);
     }

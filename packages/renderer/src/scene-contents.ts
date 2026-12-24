@@ -272,6 +272,8 @@ export interface SceneContents {
   translateInstancedEntity?(expressId: number, delta: [number, number, number]): boolean;
   /** Where the entity's first GPU-instanced occurrence stands before frame, heading and model offset, moves included. Optional likewise. */
   getInstancedEntitySource?(expressId: number): [number, number, number] | null;
+  /** What `delta`, as drawn, moves the entity's first GPU-instanced occurrence by before frame and heading; null when it has none. Optional likewise. */
+  instancedSourceMove?(expressId: number, delta: readonly [number, number, number]): [number, number, number] | null;
   rotateMeshesForEntities(
     updates: Map<number, { angle: number; pivot: [number, number, number] }>,
     beforeWrite?: (mesh: MeshData) => void,

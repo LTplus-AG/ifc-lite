@@ -33,7 +33,7 @@ import { activeGeometryBackingTap } from './backing-debug-hook';
 import { releasedReplayEpoch, supersedeReleasedReplays } from './released-scene-replay';
 import { currentSceneGeometry } from '@/lib/released-mesh-provenance';
 import { liftedShardCopy, placedReleasedBatches } from './released-scene-replay-run';
-import { noteInstancesLifted } from './moved-shapes';
+import { collectInstanceLifts, noteInstancesLifted, type Move } from './moved-shapes';
 import { StaleGeometryGenerationError } from './backing-reader';
 
 /** What the rebuild was taken from: any change while it awaits the backing makes it stale. */
@@ -119,16 +119,16 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     attested.set(modelId, tap.drawnShardRevision(modelId));
     // The reader puts moved instances where the scene had them, lift included; only the others still need it.
     const moves = source.backing.placement?.instanceMoves, unmoved = new Map([...sceneLevel.lift].filter(([id]) => !moves?.has(id)));
-    const uploaded = new Set<number>(), frame = state.models.get(modelId)?.instanceAlignment?.frame ?? null;
+    const lifts = new Map<number, Move>(), frame = state.models.get(modelId)?.instanceAlignment?.frame ?? null;
     try {
       scene.setModelInstanceFrame(modelIndex, frame);
       for await (const shard of source.backing.reader.instancedShards()) {
         if (!isCurrent()) return false;
         scene.addInstancedShard(device, liftedShardCopy(shard, unmoved, frame), modelIndex);
-        for (const { entityId } of shard.instances) uploaded.add(entityId);
+        collectInstanceLifts(shard, unmoved, frame, lifts);
       }
       // Told once all are read: from then on the reader puts them there itself.
-      noteInstancesLifted(modelId, uploaded, unmoved);
+      noteInstancesLifted(modelId, lifts);
     } catch (error) {
       // The store or the queue replaced this generation while it was read (a shard drawn meanwhile supersedes
       // it at once): the drawn set moved, so this rebuild is stale, not a failure to report.

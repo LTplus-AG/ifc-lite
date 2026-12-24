@@ -13,7 +13,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { materializeShardOccurrences } from '@ifc-lite/renderer/core';
-import { instanceFrameOf } from '@/lib/geo/instance-alignment';
+import { instanceFrameAt } from '@/lib/geo/instance-alignment';
 import type { ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 import { GeometryUnavailableError } from './geometry-readback';
@@ -47,7 +47,7 @@ export async function readInstancedOccurrences(
       try {
         // Charged per occurrence before it is expanded: an over-budget read is refused without allocating it.
         meshes = materializeShardOccurrences(shard, modelIndex, `readback:${backing.generation}:${current}:`,
-          (id) => entityIds.has(id), budget - bytes, instanceFrameOf(backing.modelId));
+          (id) => entityIds.has(id), budget - bytes, instanceFrameAt(modelIndex));
       } catch (error) {
         if (error instanceof RangeError) throw new GeometryUnavailableError(`Instanced readback exceeds its ${budget}-byte bound`);
         throw error;

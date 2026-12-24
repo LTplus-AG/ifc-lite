@@ -57,7 +57,7 @@ export async function cleanUp(): Promise<void> {
   const tap = await runningGeometryBacking();
   if (tap) await stopGeometryBacking(tap);
   setGlobalRendererRef({ current: null });
-  useViewerStore.setState({ models: new Map(), geometryResult: null, appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, levelOffsetsBeforePending: null, pendingMeshRotations: null });
+  useViewerStore.setState({ models: new Map(), geometryResult: null, appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, pendingElementMoves: null, levelOffsetsBeforePending: null, pendingMeshRotations: null });
 }
 
 export const triangle = (expressId: number): MeshData => ({ expressId, ifcType: 'IfcWall', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
@@ -71,7 +71,7 @@ function Drains({ renderer, modelId, lift, epoch = 0 }: { renderer: Renderer; mo
   usePlacementMutationDrain({ ...common, kind: 'translations', pending: s.pendingMeshTranslations, clearPending: s.clearPendingMeshTranslations });
   usePlacementMutationDrain({ ...common, kind: 'rotations', pending: s.pendingMeshRotations, clearPending: s.clearPendingMeshRotations });
   useInstancedShardDrain({ ...common, geometry: s.models.get(modelId)?.geometryResult?.meshes ?? [], currentLevelY: new Map(lift ? [[INSTANCED, lift]] : []),
-    modelIdToIndex: modelIndices(s.models), modelIdToOffset: new Map([[modelId, 0]]) } as unknown as Parameters<typeof useInstancedShardDrain>[0]);
+    modelIdToIndex: modelIndices(s.models), modelIdToOffset: new Map([...s.models].map(([id, model]) => [id, model.idOffset ?? 0])) } as unknown as Parameters<typeof useInstancedShardDrain>[0]);
   return null;
 }
 
@@ -93,14 +93,17 @@ function armGpuOnly(t: TestContext, model: FederatedModel, renderer: Renderer, s
 
 /**
  * A stored model with an ordinary mesh and a repeated shape, both drawn. Each mesh gets its own chunk. `lift`: the height
- * the repeated shape arrived at. `inApp`: the app's own controller stores and releases it, not the test.
+ * the repeated shape arrived at. `inApp`: the app's own controller stores and releases it, not the test. `map`: the model was aligned with it.
  */
-export async function load(t: TestContext, lift = 0, instancedAt?: [number, number, number], inApp = false) {
+export async function load(t: TestContext, lift = 0, instancedAt?: [number, number, number], inApp = false,
+  map?: (x: number, y: number, z: number) => [number, number, number]) {
   const id = `moved-${++ids}`, scene = new Scene(), gpu = { scene, device: device as GPUDevice | null }, mesh = triangle(FLAT);
   const model = { id, name: id, ifcDataStore: {}, idOffset: 0, maxExpressId: 9, visible: true,
     geometryResult: { meshes: [mesh], totalTriangles: 1, totalVertices: 3, coordinateInfo: {} } as unknown as GeometryResult } as unknown as FederatedModel;
+  if (map) Object.assign(model, { instanceAlignment: { frame: { map }, oversized: new Set() } });
   const renderer = { getScene: () => gpu.scene, getGPUDevice: () => gpu.device, getPipeline: () => ({}), clearCaches() {}, requestRender() {},
-    setModelRotation: (...turn: Parameters<Scene['setModelRotation']>) => gpu.scene.setModelRotation(...turn) } as unknown as Renderer;
+    setModelRotation: (...turn: Parameters<Scene['setModelRotation']>) => gpu.scene.setModelRotation(...turn),
+    setModelInstanceFrame: (...aligned: Parameters<Scene['setModelInstanceFrame']>) => gpu.scene.setModelInstanceFrame(...aligned) } as unknown as Renderer;
   scene.rebuildPendingBatches = () => { scene.pendingBatchKeys.clear(); }; // no GPU to rebuild on
   const startTap = () => startGeometryBacking(store, { chunkBytes: 64, database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
   useViewerStore.setState({ models: new Map(), geometryResult: null, removedMeshes: new Map() } as never);

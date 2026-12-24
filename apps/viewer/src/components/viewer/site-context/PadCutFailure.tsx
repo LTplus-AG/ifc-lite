@@ -6,6 +6,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from '@/i18n';
+import { modelLabels } from '@/lib/model-placement/pick-eligibility';
 import { cutAnchorFootprintFromTerrain, type PadCutResult } from '@/lib/site-context/cut-terrain-footprint';
 import { useViewerStore } from '@/store';
 
@@ -48,12 +49,9 @@ export function PadCutFailure({ failure: { several, refused, error } }: { failur
   const left = refused.filter(({ modelId }) => models.has(modelId));
   if (refused.length > 0 && left.length === 0) return null;
 
-  /** The name of a model as the model list shows it, numbered in that order when others share it. */
-  const nameOf = (id: string) => {
-    const name = models.get(id)?.name ?? id;
-    const sameName = [...models.values()].filter(model => model.name === name).map(model => model.id);
-    return sameName.length > 1 ? `${name} (${sameName.indexOf(id) + 1})` : name;
-  };
+  /** Models that share a name are numbered, and no label is the name of another model. */
+  const labels = modelLabels(models.keys(), id => models.get(id)?.name ?? id);
+  const nameOf = (id: string) => labels.get(id) ?? id;
   const reasons = error === undefined ? left.map(({ modelId, reason }) => (several ? `${nameOf(modelId)}: ${reason}` : reason)) : [error];
   return (
     <div className="text-2xs">

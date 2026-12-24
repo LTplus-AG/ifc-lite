@@ -11,6 +11,7 @@ import {
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
+import { TileSizes } from './unbounded-tile-sizes.js';
 
 type Point = readonly [number, number, number];
 interface ProductBounds { min: Point; max: Point }
@@ -32,8 +33,6 @@ export function completeTile(result: EncodedTile): boolean {
 
 /** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
-/** With the GPU memory full, a view gives up after this many tiles without room. The less important ones would be meshed for nothing. */
-const MAX_WITHOUT_ROOM = 8;
 
 interface DemandOptions {
   cache: TileCache;
@@ -56,6 +55,7 @@ export class TileDemand {
   /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
+  private readonly sizes = new TileSizes();
   private readonly places: TilePlaces;
   private placing = false;
   private cameraTargets: UnboundedTileMeta[] = [];
@@ -226,16 +226,15 @@ export class TileDemand {
         this.pump();
       });
     }
-    let without = 0;
+    /** The sizes of the more important tiles that found no room. */
+    const without: number[] = [];
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (this.running.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
-      if (this.attempted.has(id)) {
-        if (++without >= MAX_WITHOUT_ROOM && layer.isFull()) break;
-        continue;
-      }
-      this.start(tile, this.load);
+      const size = this.sizes.of(id, this.productsIn(tile));
+      if (this.attempted.has(id)) without.push(size);
+      else if (!layer.isFull() || !this.sizes.hopeless(size, without)) this.start(tile, this.load);
     }
     // Everything the view asks for is there or on its way.
     if (this.placing || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
@@ -244,6 +243,8 @@ export class TileDemand {
     this.placing = true;
     this.start(next, this.place);
   }
+
+  private productsIn(tile: UnboundedTileMeta): number { return this.split.get(tile.tileId)?.length ?? tile.productCount; }
 
   private start(tile: UnboundedTileMeta, job: (tile: UnboundedTileMeta) => Promise<void>): void {
     const { signal, onWarning } = this.options, id = tile.tileId;
@@ -356,7 +357,7 @@ export class TileDemand {
     const { cache, meshers, signal, onWarning } = this.options, id = tile.tileId;
     const part = this.split.get(id), cached = await cache.readCachedTile(id);
     if (!needed()) return;
-    let payload = cached && decodeTilePayload(cached);
+    let payload = cached && decodeTilePayload(cached), bytes = cached?.byteLength ?? 0;
     let save: ArrayBuffer | undefined;
     if (!payload || payload.tileId !== id) {
       const productIds = part ?? await cache.readTileProducts(id);
@@ -373,6 +374,7 @@ export class TileDemand {
       }
       if (!needed()) return;
       payload = decodeTilePayload(result.buffer);
+      bytes = result.buffer.byteLength;
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
@@ -389,6 +391,7 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
+    this.sizes.set(id, this.productsIn(tile), bytes);
     if (this.places.isOpen(tile)) this.setPlace(tile, payload);
     return { payload, save };
   }

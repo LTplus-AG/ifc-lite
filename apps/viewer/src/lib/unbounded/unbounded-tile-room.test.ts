@@ -66,7 +66,9 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => n
     const preview = decodeTilePayload(payloadOf(0, options.preview));
     assert.ok(preview && layer.uploadTile(preview));
   }
-  const all: UnboundedTileMeta[] = sizes.map(({ at }, i) => ({ tileId: i + 1, min: [at, 0, 0], max: [at + 2, 2, 2], productCount: 1, sampleProductId: i + 1, rgba8: 0 }));
+  const bytesOf = sizes.map((size, i) => payloadOf(i + 1, size).byteLength);
+  // The number of products says how large a tile will be.
+  const all: UnboundedTileMeta[] = sizes.map(({ at }, i) => ({ tileId: i + 1, min: [at, 0, 0], max: [at + 2, 2, 2], productCount: bytesOf[i]!, sampleProductId: i + 1, rgba8: 0 }));
   const reads: number[] = [], warnings: string[] = [], controller = new AbortController();
   /** The place of each tile in the order of the view, the most important first. */
   let order: number[] = [];
@@ -118,7 +120,7 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => n
     do if (upload(payload, { spare: [], maxTiles: 96 })) return true; while (await layer.memoryFreed());
     return false;
   };
-  return { look, reads, warnings, controller, layer, rank, loading, wouldFit };
+  return { look, reads, warnings, controller, layer, rank, loading, wouldFit, bytesOf };
 }
 
 describe('room for a tile when the GPU memory is full', () => {
@@ -147,6 +149,23 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(reads, Array.from({ length: 13 }, (_, i) => i + 1));
     assert.deepEqual(await look(200), [37, 38, 39, 40]);
     assert.ok(new Set(reads).size <= 13, 'tiles that left let others try again, but never more than these: ' + reads.join());
+  });
+
+  it('still tries small tiles after many large ones found no room', async () => {
+    // Tile 1 takes 52 of 64 pages, and the next twelve need 20 each. The five small ones after them fit.
+    const { look, reads } = run(inRow([52, ...Array(12).fill(20), ...Array(5).fill(2)].map((pages, i) => ({ shapes: { [i + 1]: pages } }))), { shapes: 64 });
+    assert.deepEqual(await look(0), [1, 14, 15, 16, 17, 18]);
+    assert.ok(reads.length < 18, 'not all of the large ones are tried: ' + reads.join());
+  });
+
+  it('starts again without a move of the camera when a tile leaves after it gave up', async () => {
+    const { look, reads, layer } = run(inRow(Array.from({ length: 40 }, (_, i) => ({ shapes: { [i + 1]: 2 } }))), { shapes: 8 });
+    await look(0);
+    layer.evictTile(1);
+    assert.deepEqual(await look(0), [2, 3, 4, 5]);
+    assert.ok(reads.length <= 10, reads.join());
+    assert.deepEqual(await look(0), [2, 3, 4, 5]);
+    assert.deepEqual(reads, [], 'and comes to rest');
   });
 
   it('goes on after many tiles without room while much is free', async () => {
@@ -291,7 +310,7 @@ describe('room for a tile when the GPU memory is full', () => {
         const wait = random(round), frees = random(-round), ticks = random(3 * round);
         return run(sizes, budgets, { broken, wait: () => wait(late), ticks: () => ticks(8), frees: () => 1 + frees(6), preview, byAge });
       };
-      const { look, reads, rank, controller, wouldFit } = start(false), old = start(true);
+      const { look, reads, rank, controller, wouldFit, bytesOf } = start(false), old = start(true);
       /** What tiles take together, by their sizes alone. */
       const sum = (ids: number[]): Budgets => {
         const of = ids.map(id => sizes[id - 1]!), shapes = new Set(of.flatMap(size => Object.keys(size.shapes).map(Number)));
@@ -309,8 +328,8 @@ describe('room for a tile when the GPU memory is full', () => {
         assert.ok(now.tiles <= budgets.tiles && now.shapes <= budgets.shapes && now.products <= budgets.products, text());
         for (let id = 1; id <= count; id++) {
           if (shown.includes(id) || rank(id) === Infinity || id === broken) continue;
-          // The view gives up after eight tiles without room.
-          if (sizes.filter((_, i) => !shown.includes(i + 1) && rank(i + 1) < rank(id)).length >= 8) { untried++; continue; }
+          // With eight better ones without room that are not much larger, the view gives up.
+          if (sizes.filter((_, i) => !shown.includes(i + 1) && rank(i + 1) < rank(id) && bytesOf[i]! <= 2 * bytesOf[id - 1]!).length >= 8) { untried++; continue; }
           assert.ok(!await wouldFit(id), `tile ${id} still fits: ${text()}`);
           const more = shown.filter(other => rank(other) < rank(id)), left = sum(more), then = sum([...more, id]);
           // Would it fit without all tiles that matter less? Tiles together take less than 80 %, a single one may take all.

@@ -219,6 +219,32 @@ describe('unbounded external storage primitives', () => {
     assert.equal(deserializeBlocksFromBuffer(new ArrayBuffer(8)), null);
   });
 
+  it('SegmentedTileCacheRing lets the oldest tiles go when the browser gives no more space', () => {
+    const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    let quota = 100;
+    for (const seg of segs) {
+      const write = seg.write.bind(seg);
+      seg.write = (buf, opts) => {
+        const used = segs.reduce((n, other) => n + other.getSize(), 0);
+        if (used + Math.max(0, (opts?.at ?? 0) + buf.byteLength - seg.getSize()) > quota) throw new DOMException('no space', 'QuotaExceededError');
+        return write(buf, opts);
+      };
+    }
+    const ring = new SegmentedTileCacheRing(segs, 64), kept = () => [1, 2, 3, 4, 5].filter(id => ring.has(id));
+    const tile = (id: number) => new Uint8Array(40).fill(id).buffer;
+    // Two segments of 48 bytes fit, the third does not.
+    assert.deepEqual([ring.write(1, tile(1)), ring.write(2, tile(2))], [true, true]);
+    ring.write(3, tile(3));
+    ring.write(4, tile(4));
+    assert.ok(ring.has(4) && !ring.has(1), 'the newest is there, the oldest is gone: ' + kept().join());
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
+    // Nothing fits any more: no tile is stored, and none is read wrongly.
+    quota = 0;
+    assert.equal(ring.write(5, tile(5)), false);
+    assert.equal(ring.read(5), null);
+    for (const id of kept()) assert.deepEqual(new Uint8Array(ring.read(id)!), new Uint8Array(tile(id)));
+  });
+
   it('SegmentedTileCacheRing rotates across 3 segments and filters corrupt restore entries', () => {
     const segs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
     const ring = new SegmentedTileCacheRing(segs, 64);

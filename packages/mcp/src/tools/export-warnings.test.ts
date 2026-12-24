@@ -12,7 +12,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
-import { loadIfcModel } from '../loader.js';
+import { loadIfcModel, loadIfcModelFromBytes } from '../loader.js';
 import { exportTools } from './export.js';
 import { mutationTools } from './mutate.js';
 import { transformTools } from './transform.js';
@@ -80,4 +80,22 @@ describe('a value saved without its unit', () => {
     expect(result.warnings).toEqual([WARNING]);
     expect(result.text).toContain(WARNING);
   });
+});
+
+it('model_convert reports what the target schema could not take, after the lost units of the edits', async () => {
+  // IFC4 requires IfcProjectedCRS.Name, IFC4X3 does not (#5202).
+  const text = FILE.replace("'IFC4'", "'IFC4X3'").replace('ENDSEC;\nEND-ISO', "#50=IFCPROJECTEDCRS($,'A description',$,$,$,$,$);\nENDSEC;\nEND-ISO");
+  const model = await loadIfcModelFromBytes(new TextEncoder().encode(text), 'x.ifc', 'x');
+  ctx.registry.add(model);
+  try {
+    const input = { model_id: 'x', schema: 'IFC4' };
+    const required = expect.stringContaining('1 slot(s) keep $ where IFC4 requires a value');
+    expect((await call('model_convert', input)).warnings).toEqual([required]);
+
+    model.backend.mutate.setProperty({ modelId: 'x', expressId: 20 }, 'Pset_New', 'B', 'text');
+    model.backend.getMutationView()!.setProperty(20, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    expect((await call('model_convert', input)).warnings).toEqual([WARNING, required]);
+  } finally {
+    ctx.registry.remove('x');
+  }
 });

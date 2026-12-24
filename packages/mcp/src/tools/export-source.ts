@@ -18,7 +18,7 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
  * duration of one export, so the buffer never outlives the tool call.
  *
  * `warnings` is what baking the edits could not write, such as the unit of a
- * value (#14672). A tool that writes an IFC file reports them with its result.
+ * value (#14672). A tool that writes a file reports them with its result.
  */
 export async function withIfcBytes<T>(
   m: ReturnType<typeof resolveModel>,
@@ -40,7 +40,7 @@ export async function withIfcBytes<T>(
   });
 }
 
-/** The export's warnings as an IFC-writing tool returns them, in its text and its structured result; nothing without any. */
+/** The export's warnings as a file-writing tool returns them, in its text and its structured result; nothing without any. */
 export function exportWarnings(warnings: readonly string[]): { text: string; fields: { warnings?: string[] } } {
   return warnings.length > 0
     ? { text: warnings.map(warning => `\nWarning: ${warning}`).join(''), fields: { warnings: [...warnings] } }

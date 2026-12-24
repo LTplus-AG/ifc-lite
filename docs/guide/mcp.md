@@ -368,7 +368,8 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
 
     **The saved file agrees with the session, including under a filter.**
     When a value had to be saved without its unit, the result of the tool that
-    wrote the IFC file lists it in `warnings`.
+    wrote the file lists it in `warnings`. This also holds for formats made from
+    the edited IFC, such as GLB or USD.
     `export_ifc`'s optional `global_ids` allowlist resolves against the folded
     model, so an entity this session created can be named in it and lands in the
     file. It used to be resolved and then filtered against the parsed model

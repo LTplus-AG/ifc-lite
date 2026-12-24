@@ -146,7 +146,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
         signal.throwIfAborted();
         const publication = failure.publication;
         useHandoffWorkspace.setState(state => ({
-          unconfirmed: new Map(state.unconfirmed).set(targetKey, { modelId: model.id, publication }),
+          unconfirmed: new Map(state.unconfirmed).set(targetKey, { modelId: model.id, publication, warnings: source.warnings }),
         }));
       }
     });
@@ -160,6 +160,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
       const artifact = await confirmHandoff(awaitingConfirmation.publication, session, signal);
       signal.throwIfAborted();
       if (!artifact) throw new Error(t('registry.push.confirmMismatch'));
+      toastExportWarnings(awaitingConfirmation.warnings, t);
       useHandoffWorkspace.setState(state => {
         if (state.unconfirmed.get(targetKey) !== awaitingConfirmation) return state;
         const unconfirmed = new Map(state.unconfirmed);

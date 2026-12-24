@@ -124,6 +124,7 @@ const modelLod: Tool = {
     status: { type: 'string', enum: ['ok', 'degraded'], description: 'Level 1: degraded when meshing failed for some elements. Some may be omitted.' },
     failedElements: { type: 'integer', description: 'Level 1: elements that failed to mesh.' },
     metaPath: { type: ['string', 'null'] },
+    warnings: EDIT_WARNINGS,
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_lod');
@@ -132,14 +133,15 @@ const modelLod: Tool = {
     if (level === 0 && input.meta_path != null) throw invalid('meta_path applies to level 1 only.');
     const metaPath = await optionalOutputPath(input, 'meta_path', ctx);
     requireDistinctPaths(filePath, metaPath, 'meta_path');
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
+      const reported = exportWarnings(warnings);
       if (level === 0) {
         const lod0 = await refusingEmpty(() => generateLod0(bytes), (r) => r.elements.length, 'LOD0 produced no elements: the model has no exportable geometry.');
         const json = Buffer.from(JSON.stringify(lod0, null, 2));
         await writeTransformOutput(ctx, [m], filePath, json);
         return okResult(
-          `Wrote LOD0 for ${fmtInt(lod0.elements.length)} elements to ${filePath}.`,
-          { filePath, bytes: json.length, level, elementCount: lod0.elements.length, metaPath: null },
+          `Wrote LOD0 for ${fmtInt(lod0.elements.length)} elements to ${filePath}.${reported.text}`,
+          { filePath, bytes: json.length, level, elementCount: lod0.elements.length, metaPath: null, ...reported.fields },
         );
       }
       const { glb, meta } = await refusingEmpty(() => generateLod1(bytes), (r) => countGlbMeshes(r.glb), 'LOD1 produced no meshes: the model has no exportable geometry.');
@@ -147,8 +149,8 @@ const modelLod: Tool = {
         ? { path: metaPath, argument: 'meta_path', data: JSON.stringify(meta, null, 2) }
         : undefined);
       return okResult(
-        `Wrote LOD1 GLB (${meta.status}, ${meta.failedElements.length} failed elements) to ${filePath}.`,
-        { filePath, bytes: glb.length, level, status: meta.status, failedElements: meta.failedElements.length, metaPath },
+        `Wrote LOD1 GLB (${meta.status}, ${meta.failedElements.length} failed elements) to ${filePath}.${reported.text}`,
+        { filePath, bytes: glb.length, level, status: meta.status, failedElements: meta.failedElements.length, metaPath, ...reported.fields },
       );
     });
   },

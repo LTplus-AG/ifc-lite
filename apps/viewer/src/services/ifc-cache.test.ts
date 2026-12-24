@@ -225,6 +225,17 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     assert.ok(await getCached('c'), 'c survives a failed eviction');
   });
 
+  it('#14851 passes over the entry of a model that is open in some tab, even if it is the oldest', async () => {
+    const db = await openDatabase();
+    const locks = { query: async () => ({ held: [{ name: 'ifc-lite:stored-model:a' }], pending: [] }) };
+    Object.defineProperty(globalThis, 'navigator', { value: { locks }, configurable: true, writable: true });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.ok(await getCached('a'), 'the open model keeps its entry');
+    assert.equal(await getCached('b'), null);
+    assert.equal(await evictToFree(db, 3 * KB, '__none__'), false, 'the open one does not count as space');
+    assert.ok(await getCached('c'));
+  });
+
   it('leaves surviving entries byte-identical (no corruption of neighbours)', async () => {
     const db = await openDatabase();
     await evictToFree(db, 2 * KB, '__none__'); // evict just 'a'

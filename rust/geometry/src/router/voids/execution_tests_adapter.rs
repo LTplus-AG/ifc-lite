@@ -57,8 +57,7 @@ impl GeometryRouter {
     }
 
     pub(super) fn try_face_cut(&self, mesh: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
-        let floor = admission::min_opening_volume(self.tessellation_quality());
-        face_cut::run::cut(mesh, ctx, floor).map(|out| out.mesh)
+        self.test_execution(|e| e.try_face_cut(mesh, ctx))
     }
 
     pub(super) fn try_staged_bool2d(

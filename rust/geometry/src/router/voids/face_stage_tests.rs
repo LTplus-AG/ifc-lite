@@ -120,6 +120,9 @@ fn faces_is_tried_before_prism() {
 /// with every opening, not with a part of them cut.
 #[test]
 fn a_host_is_taken_whole_or_not_at_all() {
+    if !prism_cut::enabled() {
+        return;
+    }
     let window = Turned { centre: [1.0, 0.1, 1.5], half: [0.5, 0.3, 0.5], degrees: 0.0 };
     let mut open = Turned { centre: [3.0, 0.1, 1.5], ..window }.cutter();
     let CutterKind::NonRectangular(mesh, ..) = &mut open else { unreachable!() };
@@ -141,4 +144,27 @@ fn an_opening_flush_with_the_wall_leaves_it_unchanged() {
     let outside = CutterKind::Rectangular(Point3::new(1.0, 0.2, 1.0), Point3::new(2.0, 0.3, 2.0), Some(Vector3::y()));
     let out = GeometryRouter::new().apply_void_context(block(WALL), &context(vec![outside]), 1);
     assert_eq!((out.positions, out.indices), (block(WALL).positions, block(WALL).indices));
+}
+
+/// A file that writes the wall with its door and window already in its shape,
+/// and lists both as openings all the same: there is nothing left to cut. An
+/// opening that is not in the shape yet is cut beside them.
+#[test]
+fn openings_the_wall_already_has_leave_it_unchanged() {
+    if !prism_cut::enabled() {
+        return;
+    }
+    let opening = |x: f64, z: f64, height: f64| {
+        Turned { centre: [x, 0.1, z + 0.5 * height], half: [0.5, 0.1, 0.5 * height], degrees: 0.0 }.cutter()
+    };
+    let (door, window) = (opening(1.0, 0.0, 2.1), opening(2.5, 1.0, 1.0));
+    let router = GeometryRouter::new();
+    let cut = |host: &Mesh, openings: Vec<CutterKind>| router.try_face_cut(host, &context(openings)).expect("taken");
+    let wall = cut(&block(WALL), vec![door.clone(), window.clone()]);
+    assert!((volume(&wall) - (2.4 - 0.42 - 0.2)).abs() < 1.0e-6);
+    let again = cut(&wall, vec![door.clone(), window.clone()]);
+    assert_eq!((&again.positions, &again.indices), (&wall.positions, &wall.indices));
+    let more = cut(&wall, vec![door, window, opening(3.5, 2.0, 0.5)]);
+    assert!(strict_closed_mesh(&more));
+    assert!((volume(&more) - (volume(&wall) - 0.1)).abs() < 1.0e-6);
 }

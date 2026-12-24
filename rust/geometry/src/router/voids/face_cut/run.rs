@@ -14,7 +14,7 @@ use super::emit::emit;
 use super::{intake, Budget, Refuse, Solid};
 use crate::mesh::Mesh;
 use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
-use crate::router::voids::VoidContext;
+use crate::router::voids::{CutterKind, VoidContext};
 
 /// For a whole host: a cutter with many thousand facets must not hold up the
 /// model.
@@ -69,6 +69,17 @@ impl Work<'_> {
 pub(in crate::router::voids) fn closed(mesh: &Mesh) -> bool {
     let ledger = EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
     !ledger.is_empty() && ledger.directed_closed()
+}
+
+/// Whether each of `openings` is shown to lie where `mesh` has no material.
+pub(in crate::router::voids) fn all_empty<'a>(mesh: &Mesh, mut openings: impl Iterator<Item = &'a CutterKind>) -> bool {
+    let Some(host) = intake::outward(mesh) else { return false };
+    let budget = Budget::new(MAX_COMPARISONS);
+    let empty = |cutter: &Solid| host.iter().all(|body| clear::proven(body, cutter, mesh, &[], &budget) == Ok(true));
+    openings.all(|op| {
+        crate::progress::tick();
+        intake::cutter(op, mesh).is_some_and(|cutters| cutters.iter().all(empty))
+    })
 }
 
 /// Cut every opening of at least `min_volume`. `None` when one of them cannot

@@ -30,10 +30,18 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         // The cleanup every cut host gets drops thin triangles. Do it here, so
         // that a wall it would open goes to the later stages instead.
         clean_void_output(&mut outcome.mesh);
-        if !(face_cut::run::closed(&outcome.mesh)
-            && consolidated_change_is_measurable(host, &outcome.mesh)
-            && result_volume_within_bounds(host, &outcome.mesh, outcome.cutter_volume))
-        {
+        if !face_cut::run::closed(&outcome.mesh) {
+            return None;
+        }
+        if !consolidated_change_is_measurable(host, &outcome.mesh) {
+            // Many files write a wall with its openings already in its shape and
+            // list them as openings too. Such a wall is done, once shown to be.
+            let cut = (0..ctx.merged_openings.len()).filter(|i| !outcome.small.contains(i));
+            if !face_cut::run::all_empty(host, cut.map(|i| &ctx.merged_openings[i])) {
+                return None;
+            }
+            outcome.mesh = host.clone();
+        } else if !result_volume_within_bounds(host, &outcome.mesh, outcome.cutter_volume) {
             return None;
         }
     }
@@ -55,4 +63,15 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         );
     }
     Some(Cut::Whole { mesh: outcome.mesh, residual })
+}
+
+#[cfg(test)]
+impl Execution {
+    /// The stage alone, for a host it takes with every opening.
+    pub(in crate::router::voids) fn try_face_cut(&self, host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+        match try_cut(self, host, ctx, 1)? {
+            Cut::Whole { mesh, residual: None } => Some(mesh),
+            _ => None,
+        }
+    }
 }

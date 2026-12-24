@@ -10,7 +10,8 @@
  * The answer comes from the site's own HTML: every build names its entry
  * module by content hash and, on the hosted site, by deployment directory
  * (scripts/lib/deployment-assets-dir.mjs). A live page that names another
- * entry is another version.
+ * entry is another version. Only a page that says it is the viewer counts: a
+ * sign-in page answers with scripts of its own, and reloading would lead there.
  *
  * The request must reach the LIVE deployment. The root middleware pins this
  * browser to the deployment that served the page with a `__vdpl` cookie, and
@@ -42,7 +43,7 @@ export function lastLiveVersion(): LiveVersion | null {
   return last;
 }
 
-/** Never rejects. Offline, a failed request or a page without an entry is `unknown`. Concurrent calls share one request. */
+/** Never rejects. Offline, a failed request or a page that is not the viewer is `unknown`. Concurrent calls share one request. */
 export function checkLiveVersion(): Promise<LiveVersion> {
   checking ??= readLiveVersion().then((live) => { checking = null; last = live; return live; });
   return checking;
@@ -53,8 +54,10 @@ async function readLiveVersion(): Promise<LiveVersion> {
   try {
     const url = new URL(import.meta.env?.BASE_URL ?? '/', window.location.href).href;
     const response = await fetch(url, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!response.ok) return 'unknown';
-    const live = entryModules(new DOMParser().parseFromString(await response.text(), 'text/html'), url);
+    if (!response.ok || response.redirected) return 'unknown';
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (!page.querySelector('meta[name="ifclite-viewer"]')) return 'unknown';
+    const live = entryModules(page, url);
     const own = entryModules(document, url);
     if (live.size === 0 || own.size === 0) return 'unknown';
     return [...live].every((entry) => own.has(entry)) ? 'same' : 'newer';

@@ -204,12 +204,12 @@ export function handlePreloadError(
 let deciding: Promise<unknown> | null = null;
 
 /** A lazy chunk did not load. Reloads, asks, or says it is unavailable (./missing-file.ts). */
-export function recoverChunkLoad(): void {
-  decideReload(true, () => { reloadWithinBudget(defaultDeps, true); });
+export function recoverChunkLoad(failure: unknown): void {
+  decideReload(failure, true, () => { reloadWithinBudget(defaultDeps, true); });
 }
 
-function decideReload(needsNotice: boolean, reload: () => void): void {
-  const decision = recoverMissingFile({ reload, silent: !needsNotice })
+function decideReload(failure: unknown, needsNotice: boolean, reload: () => void): void {
+  const decision = recoverMissingFile({ failure, reload, silent: !needsNotice })
     .finally(() => { if (deciding === decision) deciding = null; });
   deciding = decision;
 }
@@ -357,7 +357,7 @@ export function installChunkVersionSkewRecovery(): void {
     const css = isCssPreloadFailure(failure.payload);
     // Now, not after the check below: Vite reads it as soon as this returns.
     if (css) event.preventDefault();
-    const recover = () => decideReload(!css, () => { handlePreloadError(failure); });
+    const recover = () => decideReload(failure.payload, !css, () => { handlePreloadError(failure); });
     if (optionalImports && !css) {
       // Vite dispatches before rejecting the import. Give the optional caller's
       // catch a turn to claim this exact error without swallowing Vite's rejection.

@@ -11,20 +11,22 @@
 import '@/test/setup-dom.js';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { act } from 'react';
 import { WASM_ASSET_UNAVAILABLE_EVENT } from '@ifc-lite/geometry';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render, settle, type } from '@/test/render.js';
+import { cleanup, click, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { installWasmVersionSkewRecovery } from './wasm-version-skew.js';
 import { __setChunkReloadPendingForTests, installChunkVersionSkewRecovery } from './chunk-version-skew.js';
-import { __resetEntriesForTests } from './open-work.js';
+import { describeMissingFile } from './missing-file.js';
 import { __resetStaleDeploymentForTests } from './stale-deployment.js';
 
 const OWN = '/assets/dpl_own/main-aaaa.js';
-const page = (entry: string) => `<!doctype html><html><head><script type="module" crossorigin src="${entry}"></script></head><body></body></html>`;
+const page = (entry: string) => `<!doctype html><html><head><meta name="ifclite-viewer" content="app"><script type="module" crossorigin src="${entry}"></script></head><body></body></html>`;
 const WASM_404 = "failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'";
 
 const initial = useViewerStore.getState();
@@ -43,6 +45,7 @@ before(() => {
   installChunkVersionSkewRecovery();
 });
 beforeEach(() => {
+  used = false;
   requests = [];
   site = () => new Response(page(OWN));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -58,7 +61,6 @@ afterEach(async () => {
   sessionStorage.clear();
   __setChunkReloadPendingForTests(null);
   __resetStaleDeploymentForTests();
-  __resetEntriesForTests();
   useViewerStore.setState(initial, true);
 });
 
@@ -70,6 +72,10 @@ function preloadError(payload: Error): void {
   window.dispatchEvent(Object.assign(event, { payload }));
   assert.equal(event.defaultPrevented, false, 'the import still rejects');
 }
+
+/** Whether the user clicked or typed on this page since it opened. happy-dom does not know, like an old browser. */
+let used: boolean | undefined;
+Object.defineProperty(window.navigator, 'userActivation', { configurable: true, get: () => used === undefined ? undefined : { hasBeenActive: used, isActive: false } });
 
 /** Every way a missing file reaches the recovery without its caller. */
 const FAILURES: Record<string, () => void> = {
@@ -156,7 +162,8 @@ for (const how of Object.keys(FAILURES)) {
     for (const [what, answer] of Object.entries({
       'the request fails': () => Promise.reject(new TypeError('Failed to fetch')),
       'the site answers with an error': () => new Response('no', { status: 503 }),
-      'the page is not the viewer (a sign-in or proxy page)': () => new Response('<html><body>Sign in</body></html>'),
+      'a sign-in page with its own scripts': () => new Response('<html><head><script type="module" src="/signin/app-cccc.js"></script></head><body>Sign in</body></html>'),
+      'the request is sent on to another page': () => Object.defineProperty(new Response(page('/assets/dpl_new/main-bbbb.js')), 'redirected', { value: true }),
     })) {
       it(`unknown version, ${what}: no reload`, async () => {
         site = answer;
@@ -201,20 +208,24 @@ describe('#14702 what counts as open', () => {
     });
   }
 
-  it('something entered in any editor counts, for example the name of a new list', async () => {
-    newer();
-    const ui = render(<><StaleDeploymentNotice /><input aria-label="Name" onKeyDown={(event) => event.stopPropagation()} /></>);
-    type(ui.querySelector('input')!, 'Doors');
-    await fail('an engine binary, unhandled');
-    assert.equal(reload.mock.callCount(), 0);
-    assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
-  });
+  for (const [what, value] of Object.entries({
+    'a page the user clicked or typed on, for example the name of a new list': true,
+    'a browser that does not say whether the page was used': undefined,
+  })) {
+    it(`${what} is not reloaded`, async () => {
+      newer();
+      used = value;
+      const ui = render(<StaleDeploymentNotice />);
+      await fail('an engine binary, unhandled');
+      assert.equal(reload.mock.callCount(), 0);
+      assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
+      assert.equal(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')), false, 'nothing is known to be lost');
+    });
+  }
 
-  it('a stored BCF project and a picked file do not', async () => {
+  it('a stored BCF project does not', async () => {
     newer();
     useViewerStore.setState({ bcfProject, bcfAutosaveStatus: 'saved' });
-    const ui = render(<input type="file" />);
-    ui.querySelector('input')!.dispatchEvent(new Event('change', { bubbles: true }));
     await fail('an engine binary, unhandled');
     assert.equal(reload.mock.callCount(), 1);
   });
@@ -259,4 +270,48 @@ it('#14702 a stylesheet that only missed its preload is still prevented at once,
   await settle();
   assert.equal(notice(ui), null);
   assert.equal(reload.mock.callCount(), 0);
+});
+
+it('#14702 the page this app is served from is recognized as the viewer', async () => {
+  const html = await readFile('index.html');
+  site = () => new Response(html);
+  openModel();
+  const ui = render(<StaleDeploymentNotice />);
+  await fail('an engine binary, unhandled');
+  assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')), 'its entry script differs from this tab, so it is a newer version');
+});
+
+describe('#14702 a failure its caller shows', () => {
+  const OTHER_404 = WASM_404.replace('context_bg-DGIhe_QG', 'bg-B8xkQ2aa');
+  const broadcast = (message: string) => window.dispatchEvent(new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { message, kind: 'wasm-asset' } }));
+
+  it('is not announced a second time, also when the caller wrapped its text', async () => {
+    const ui = render(<StaleDeploymentNotice />);
+    act(() => { broadcast(WASM_404); });
+    assert.equal(describeMissingFile(new Error(`Surroundings failed: ${WASM_404}`)), text('viewerShell.missingFile.message'));
+    await settle();
+    assert.equal(notice(ui), null);
+  });
+
+  it('does not hide another file that fails at the same moment', async () => {
+    const ui = render(<StaleDeploymentNotice />);
+    describeMissingFile(new Error(WASM_404));
+    act(() => { broadcast(OTHER_404); });
+    await settle();
+    assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.missingFile.message')));
+  });
+
+  it('is known by the error itself where a browser names no file, as Safari does', async () => {
+    const shown = new TypeError('Importing a module script failed.');
+    const Panel = () => { throw shown; };
+    const ui = render(<><StaleDeploymentNotice /><ChunkErrorBoundary label="Lists panel"><Panel /></ChunkErrorBoundary></>);
+    preloadError(shown);
+    await settle();
+    assert.equal(ui.querySelectorAll('[role="alert"]').length, 1, 'only the panel says so');
+    preloadError(new TypeError('Importing a module script failed.'));
+    const again = render(<ChunkErrorBoundary label="Lists panel"><Panel /></ChunkErrorBoundary>);
+    await settle();
+    assert.ok(again.querySelector('[role="alert"]'));
+    assert.equal(ui.querySelectorAll('[role="alert"]').length, 2, 'the other file has its notice');
+  });
 });

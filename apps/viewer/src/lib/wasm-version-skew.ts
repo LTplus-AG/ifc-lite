@@ -32,7 +32,7 @@ import {
 } from '@ifc-lite/geometry';
 import { reloadKeepingOpenModels } from './reload-resume.js';
 import { lastLiveVersion } from './live-version.js';
-import { recoverMissingFile } from './missing-file.js';
+import { MISSING_WORKER_SCRIPT, recoverMissingFile } from './missing-file.js';
 import { reportStaleDeployment } from './stale-deployment.js';
 
 /** sessionStorage key holding the epoch-ms of the last skew-triggered reload. */
@@ -130,12 +130,12 @@ function attemptBoundedReload(deps: VersionSkewDeps): boolean {
 }
 
 function recoverIfWasmMissing(err: unknown): void {
-  if (isWasmAssetUnavailableError(err)) recoverOrAsk(() => recoverFromWasmVersionSkew(err));
+  if (isWasmAssetUnavailableError(err)) recoverOrAsk(err, () => recoverFromWasmVersionSkew(err));
 }
 
 /** Reload refused (already spent in this window, or storage blocked): the notice asks the user instead (#5609). */
-function recoverOrAsk(attemptReload: () => boolean): void {
-  void recoverMissingFile({ reload: () => { if (!attemptReload()) reportStaleDeployment(); } });
+function recoverOrAsk(failure: unknown, attemptReload: () => boolean): void {
+  void recoverMissingFile({ failure, reload: () => { if (!attemptReload()) reportStaleDeployment(); } });
 }
 
 let installed = false;
@@ -153,7 +153,7 @@ export function installWasmVersionSkewRecovery(): void {
   // letting it bubble to the global handlers below.
   window.addEventListener(WASM_ASSET_UNAVAILABLE_EVENT, (event) => {
     const detail = (event as CustomEvent<{ message?: string; kind?: string }>).detail;
-    if (detail?.kind === 'worker-script') recoverOrAsk(() => recoverFromWorkerScriptSkew());
+    if (detail?.kind === 'worker-script') recoverOrAsk(MISSING_WORKER_SCRIPT, () => recoverFromWorkerScriptSkew());
     else recoverIfWasmMissing(detail?.message ?? '');
   });
 

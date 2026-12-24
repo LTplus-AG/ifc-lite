@@ -674,8 +674,10 @@ test('#14702 the context engine is missing from the site: the pad says so each t
   const entry = document.createElement('script');
   entry.setAttribute('type', 'module');
   entry.setAttribute('src', '/assets/main-aaaa.js');
-  document.head.append(entry);
-  t.after(() => entry.remove());
+  const viewer = document.createElement('meta');
+  viewer.setAttribute('name', 'ifclite-viewer');
+  document.head.append(viewer, entry);
+  t.after(() => { viewer.remove(); entry.remove(); });
   t.mock.method(globalThis, 'fetch', async () => new Response(document.head.innerHTML));
   // Node reads the engine from disk where a browser fetches it. This is what the engine says for a 404,
   // and Vite, which wraps its lazy import and start together, announces it before the caller hears of it.

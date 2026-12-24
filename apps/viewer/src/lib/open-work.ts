@@ -36,24 +36,16 @@ export function hasUnsavedDrafts(state: DraftState): boolean {
 
 /**
  * Many editors (lists, lenses, charts, BCF topics, the chat) keep what is being entered to themselves until it is
- * saved. Nobody can ask them all, so anything typed or chosen in this tab counts as open from then on.
+ * saved, and nobody can ask them all. So a page the user clicked or typed on counts as open, and so does one whose
+ * browser does not say.
  */
-let entered = false;
-export function watchForEntries(page: Document): void {
-  const note = ({ target }: Event) => {
-    if (!(target as Element | null)?.matches?.('input[type="file"]')) entered = true;
-  };
-  for (const type of ['input', 'change']) page.addEventListener(type, note, { capture: true, passive: true });
+function pageWasUsed(): boolean {
+  return typeof navigator === 'undefined' || navigator.userActivation?.hasBeenActive !== false;
 }
 
-/** Test-only. */
-export function __resetEntriesForTests(): void {
-  entered = false;
-}
-
-/** A model, a load in progress, surroundings, unsaved changes or drafts, or something entered in this tab. */
+/** A model, a load in progress, surroundings, unsaved changes or drafts, or a page the user has used at all. */
 export function hasOpenWork(state: OpenWorkState): boolean {
   return state.models.size > 0 || state.ifcDataStore !== null || state.geometryResult !== null
     || state.loading || state.geometryStreamingActive || state.siteContextAbort !== null
-    || hasUnsavedChanges(state) || hasUnsavedDrafts(state) || entered;
+    || hasUnsavedChanges(state) || hasUnsavedDrafts(state) || pageWasUsed();
 }

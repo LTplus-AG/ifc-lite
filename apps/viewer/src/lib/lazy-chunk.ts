@@ -21,6 +21,12 @@ import { posthog } from './analytics.js';
 /** True under a `ChunkErrorBoundary`, which has a fallback for a failed chunk. */
 export const ChunkBoundaryContext = createContext(false);
 
+/**
+ * The menu or dialog `chunk` is, for a host that stays mounted after it is closed. Without it the placeholder of
+ * a missing chunk could not tell that the user opened it again. Chunks further inside have their own ways to open.
+ */
+export const ChunkHostContext = createContext<{ chunk: unknown; open: boolean; close: () => void } | null>(null);
+
 const reportedChunks = new WeakSet<object>();
 
 /** Share reporting when the same rejected import reaches multiple consumers. */
@@ -36,16 +42,22 @@ export function captureUnavailableChunk(error: unknown, label?: string): void {
   });
 }
 
-function unavailable(err: unknown): () => null {
+function unavailable(err: unknown, chunk: () => unknown): () => null {
   let reported = false;
-  let shown = false;
+  let mounted = false;
   return function ChunkUnavailable() {
     const hasBoundary = useContext(ChunkBoundaryContext);
+    const nearest = useContext(ChunkHostContext);
+    const host = nearest?.chunk === chunk() ? nearest : null;
+    const open = host?.open ?? true;
+    const close = host?.close;
     useEffect(() => {
       // React keeps the failed import, so opening this again loads nothing: say so again.
-      if (shown) recoverChunkLoad();
-      shown = true;
-    }, []);
+      if (open && mounted) recoverChunkLoad(err);
+      mounted = true;
+      // Nothing is there to be closed, and the next request has to count as an opening.
+      if (open) close?.();
+    }, [open, close]);
     useEffect(() => {
       if (reported || hasBoundary) return;
       reported = true;
@@ -60,13 +72,14 @@ function unavailable(err: unknown): () => null {
 export function lazyChunk<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {
-  return lazy(() =>
+  const chunk: LazyExoticComponent<T> = lazy(() =>
     load().catch((err: unknown) => {
       if (!isChunkLoadError(err)) throw err;
-      recoverChunkLoad();
+      recoverChunkLoad(err);
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
       // The placeholder ignores its props, so it can stand in for any component type T.
-      return { default: unavailable(err) as unknown as T };
+      return { default: unavailable(err, () => chunk) as unknown as T };
     }),
   );
+  return chunk;
 }

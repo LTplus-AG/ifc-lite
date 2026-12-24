@@ -153,7 +153,7 @@ export class ChunkErrorBoundary extends Component<
     const chunk = isStaleDeploymentError(error);
     console.error(`[chunk-boundary] "${this.props.label}" failed`, error, info);
     // The fallback says what failed; this finds out whether to offer a reload, also when a cached failure is shown again.
-    if (chunk) void recoverMissingFile({ shownByCaller: true });
+    if (chunk) void recoverMissingFile({ failure: error, shownByCaller: true });
     // Reported explicitly so it lands as HANDLED rather than as an uncaught
     // error-level exception. When a skew reload is in flight the before_send
     // gate in lib/chunk-version-skew.ts drops this as collateral; when no reload

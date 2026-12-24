@@ -7,8 +7,8 @@
 //! region and inside the pre-cut host.
 
 use super::cap_cdt::{cap_cdt, cap_cdt_xor, emit_cap};
-use super::extension::point_inside;
-use super::face::Seam;
+use super::coplanar::{coplanar_band, CoplanarHost};
+use super::face::{face_plane, Seam};
 use super::frame::{Face, PrismFrame};
 use super::kit::{add, scale, V2, V3};
 use super::plane2::{pip, seg_cross_param};
@@ -89,6 +89,8 @@ pub(super) fn build_face_cap(
             let n2 = [e2[1] / len, -e2[0] / len];
             let outward = add(scale(pf.u, n2[0]), scale(pf.v, n2[1]));
             let desired = scale(outward, -1.0);
+            let plane_c = n2[0] * a[0] + n2[1] * a[1];
+            let coplanar = CoplanarHost::for_plane(host, outward, plane_c, coplanar_band(pf));
             // Inject the canonical breakpoints of BOTH bounding cap planes
             // that lie on this strip's edge line, so the strip subdivides its
             // shared boundary exactly like the neighbouring caps do.
@@ -111,7 +113,7 @@ pub(super) fn build_face_cap(
                 // Parity is constant across an uncut strip. With injected
                 // points the CDT still has to match the adjacent caps.
                 let mid = |kk: usize| (ring3[0][kk] + ring3[2][kk]) * 0.5;
-                if !point_inside(host, aabbs, [mid(0), mid(1), mid(2)]) {
+                if !coplanar.cap_point_inside([mid(0), mid(1), mid(2)], desired, host, aabbs) {
                     return true;
                 }
                 if inject.is_empty() {
@@ -131,6 +133,7 @@ pub(super) fn build_face_cap(
                 desired,
                 true,
                 |q| pip(q, &ring2),
+                &coplanar,
                 host,
                 aabbs,
                 caps,
@@ -190,13 +193,16 @@ fn build_plane_cap(
     // "+d" branch and the emitter flips for the −d case.
     let in_lower = |q: V2| j > 0 && pip(q, &pf.profiles[j - 1]);
     let in_upper = |q: V2| j < pf.profiles.len() && pip(q, &pf.profiles[j]);
+    let (plane_n, plane_c) = face_plane(pf, Face::Cap { j }).unwrap_or((pf.d, wdepth));
+    let coplanar = CoplanarHost::for_plane(host, plane_n, plane_c, coplanar_band(pf));
     // Fast skip for the OUTERMOST caps with no seams (the common
     // extended-cap case): probe the adjacent slab interior.
     if seams.is_empty() && (j == 0 || j == pf.profiles.len()) {
         let k = if j == 0 { 0 } else { pf.profiles.len() - 1 };
         let interior = pf.slab_interior[k];
         let probe = pf.lift(interior[0], interior[1], wdepth);
-        if !point_inside(host, aabbs, probe) {
+        let desired = if j == 0 { pf.d } else { scale(pf.d, -1.0) };
+        if !coplanar.cap_point_inside(probe, desired, host, aabbs) {
             return true;
         }
     }
@@ -213,6 +219,7 @@ fn build_plane_cap(
         &inject,
         in_lower,
         in_upper,
+        &coplanar,
         host,
         aabbs,
         caps,

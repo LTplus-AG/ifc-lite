@@ -83,6 +83,7 @@ pub(super) fn extend_prism_caps(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[(V3
             pf.planes[0] -= delta;
         }
     }
+    super::coplanar::extend_interior_step_caps(pf, tris, aabbs, band, pad);
     super::paired_cap::adjust_paired_cap(pf, tris)
 }
 
@@ -186,19 +187,42 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
             let cr_next = ed[0] * d_next[1] - ed[1] * d_next[0];
             let lp = (d_prev[0] * d_prev[0] + d_prev[1] * d_prev[1]).sqrt();
             let ln = (d_next[0] * d_next[0] + d_next[1] * d_next[1]).sqrt();
-            if lp < 1.0e-9 || ln < 1.0e-9 || cr_prev.abs() / lp < 0.1 || cr_next.abs() / ln < 0.1
-            {
+            if lp < 1.0e-9 || ln < 1.0e-9 {
                 i += 1;
                 continue;
             }
-            // Emptiness of the swept band (band..delta beyond the edge, this
-            // slab's depth interval), then an outside-host probe.
-            let quad = [
-                [a[0] + n2[0] * band, a[1] + n2[1] * band],
-                [b[0] + n2[0] * band, b[1] + n2[1] * band],
-                [b[0] + n2[0] * delta, b[1] + n2[1] * delta],
-                [a[0] + n2[0] * delta, a[1] + n2[1] * delta],
-            ];
+            let min_sin = (cr_prev.abs() / lp).min(cr_next.abs() / ln);
+            if min_sin < 0.01 {
+                i += 1;
+                continue;
+            }
+            let delta = if min_sin < 0.1 {
+                (0.25 * min_sin).min(delta).max(band * 4.0)
+            } else {
+                delta
+            };
+            let (quad, probe2, precomputed) = if min_sin < 0.1 {
+                let Some((q, pr, na, nb)) = super::coplanar::shallow_edge_sweep(
+                    a, b, ed, n2, ap, d_prev, lp, d_next, ln, band, delta,
+                ) else {
+                    i += 1;
+                    continue;
+                };
+                (q, pr, Some((na, nb)))
+            } else {
+                let q = [
+                    [a[0] + n2[0] * band, a[1] + n2[1] * band],
+                    [b[0] + n2[0] * band, b[1] + n2[1] * band],
+                    [b[0] + n2[0] * delta, b[1] + n2[1] * delta],
+                    [a[0] + n2[0] * delta, a[1] + n2[1] * delta],
+                ];
+                let mid_off = (band + delta) * 0.5;
+                let pr = [
+                    (a[0] + b[0]) * 0.5 + n2[0] * mid_off,
+                    (a[1] + b[1]) * 0.5 + n2[1] * mid_off,
+                ];
+                (q, pr, None)
+            };
             let pad = 1.0e-6 * (1.0 + mag);
             let occupied = tris
                 .iter()
@@ -207,35 +231,35 @@ pub(super) fn extend_profile_edges(pf: &mut PrismFrame, tris: &[PTri], aabbs: &[
                 i += 1;
                 continue;
             }
-            let mid_off = (band + delta) * 0.5;
-            let probe2 = [
-                (a[0] + b[0]) * 0.5 + n2[0] * mid_off,
-                (a[1] + b[1]) * 0.5 + n2[1] * mid_off,
-            ];
             let probe = pf.lift(probe2[0], probe2[1], (w_a + w_b) * 0.5);
             if point_inside(tris, aabbs, probe) {
                 i += 1;
                 continue;
             }
-            // Translate the edge line by delta and re-derive its two corners
-            // as intersections with the neighbour edge lines.
-            let line_pt = [a[0] + n2[0] * delta, a[1] + n2[1] * delta];
-            let isect = |p0: V2, dir0: V2| -> Option<V2> {
-                // line_pt + t·ed  ==  p0 + s·dir0
-                let den = ed[0] * dir0[1] - ed[1] * dir0[0];
-                if den.abs() < 1.0e-12 {
-                    return None;
-                }
-                let dx = [p0[0] - line_pt[0], p0[1] - line_pt[1]];
-                let t = (dx[0] * dir0[1] - dx[1] * dir0[0]) / den;
-                Some([line_pt[0] + ed[0] * t, line_pt[1] + ed[1] * t])
-            };
-            let (Some(na), Some(nb)) = (
-                isect(ap, [d_prev[0] / lp, d_prev[1] / lp]),
-                isect(b, [d_next[0] / ln, d_next[1] / ln]),
-            ) else {
-                i += 1;
-                continue;
+            let (na, nb) = if let Some(pair) = precomputed {
+                pair
+            } else {
+                // Translate the edge line by delta and re-derive its two corners
+                // as intersections with the neighbour edge lines.
+                let line_pt = [a[0] + n2[0] * delta, a[1] + n2[1] * delta];
+                let isect = |p0: V2, dir0: V2| -> Option<V2> {
+                    // line_pt + t·ed  ==  p0 + s·dir0
+                    let den = ed[0] * dir0[1] - ed[1] * dir0[0];
+                    if den.abs() < 1.0e-12 {
+                        return None;
+                    }
+                    let dx = [p0[0] - line_pt[0], p0[1] - line_pt[1]];
+                    let t = (dx[0] * dir0[1] - dx[1] * dir0[0]) / den;
+                    Some([line_pt[0] + ed[0] * t, line_pt[1] + ed[1] * t])
+                };
+                let (Some(na), Some(nb)) = (
+                    isect(ap, [d_prev[0] / lp, d_prev[1] / lp]),
+                    isect(b, [d_next[0] / ln, d_next[1] / ln]),
+                ) else {
+                    i += 1;
+                    continue;
+                };
+                (na, nb)
             };
             // Commit the extension only if the resulting ring stays SIMPLE and
             // still contains the authored profile. `ccw_area` accepts a

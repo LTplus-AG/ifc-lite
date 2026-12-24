@@ -7,6 +7,7 @@
 
 use crate::cdt::triangulate_pslg;
 use super::cap_cdt::{resolve_crossings, PointPool};
+use super::coplanar::host_tri_inside_cutter;
 use super::face::{Seam, face_coords};
 use super::frame::{Face, PrismFrame};
 use super::kit::{V2, V3, add, cross, dot, lerp, normalize, scale, sub};
@@ -23,6 +24,8 @@ pub(super) fn decompose_tri(
     faces: &[Face],
     segs: &[(usize, V3, V3)],
     edge_pts: &[Vec<V3>; 3],
+    coplanar_face_n: Option<V3>,
+    band: f64,
     out: &mut Vec<PTri>,
     inside: &mut Vec<PTri>,
     seams: &mut [Vec<Seam>],
@@ -137,7 +140,7 @@ pub(super) fn decompose_tri(
             p,
             n: [pool.nrm[a], pool.nrm[b], pool.nrm[c]],
         };
-        if pf.contains(centroid) {
+        if host_tri_inside_cutter(pf, centroid, coplanar_face_n, band) {
             inside.push(piece);
         } else {
             out.push(piece);

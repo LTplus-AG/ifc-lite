@@ -137,6 +137,25 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     }
   });
 
+  it('keeps a notice on screen that names each value saved without its unit (#14672)', async () => {
+    const ifcDataStore = await parseFixtureModel();
+    const model = { ...makeModel(), ifcDataStore };
+    const view = new MutablePropertyView(null, model.id);
+    view.setProperty(FIXTURE_WALL_A, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    useViewerStore.setState({ models: new Map([[model.id, model]]), mutationViews: new Map([[model.id, view]]), mutationVersion: 1 });
+    const kept = mock.method(toast, 'persistentInfo', () => {});
+    try {
+      const container = renderButton('classic');
+      await act(async () => { findToolbarButton(container).click(); });
+      await act(async () => { findDialogExportButton().click(); });
+      await waitFor(() => downloadedNames().length === 1, 'the file must still download');
+      await waitFor(() => kept.mock.callCount() === 1, 'the warning must be shown');
+      assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall "Wall A" \(#\d+\)\./);
+    } finally {
+      kept.mock.restore();
+    }
+  });
+
   it('refuses to export and keeps the dialog open when the overlay changes while the review is open, bypassing tracked set()', async () => {
     const view = makeView();
     view.setProperty(7, 'Pset_Base', 'Status', 'Edited', PropertyValueType.Label);

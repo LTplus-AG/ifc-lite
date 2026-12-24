@@ -164,5 +164,7 @@ export const toast = {
     // surface handoff. Gesture cleanup owns only a still-transient lifetime.
     return () => { if (timers.has(id)) dismiss(id); };
   },
+  /** Information too long to read in passing: it stays until dismissed, like an error. */
+  persistentInfo: (message: string): void => { addToast('info', message, null); },
 };
 

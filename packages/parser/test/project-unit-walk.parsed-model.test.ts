@@ -258,14 +258,9 @@ describe('inside the top-level unit, each reader makes a free read once per walk
   });
 });
 
-describe('a chain of nested derived units read through a native view (#7547)', () => {
-  /** Wall type #20 owns quantity set #21; its IfcQuantityLength `Len` has as own Unit a chain of `n` derived units over a metre. */
-  async function typeQuantity(n: number) {
-    const chain: string[] = [];
-    for (let i = 0; i < n; i++) {
-      const unit = 100 + 2 * i;
-      chain.push(`#${unit}=IFCDERIVEDUNIT((#${unit + 1}),.LENGTHUNIT.,$);`, `#${unit + 1}=IFCDERIVEDUNITELEMENT(#${unit + 2},1);`);
-    }
+describe('derived units read through a native view (#7547)', () => {
+  /** Wall type #20 owns quantity set #21; its IfcQuantityLength `Len` has own Unit #100, which `units` define. */
+  async function typeQuantityIn(units: string[]) {
     const text = [
       'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
       "FILE_NAME('type-quantity.ifc','2026-10-14T00:00:00',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
@@ -273,10 +268,18 @@ describe('a chain of nested derived units read through a native view (#7547)', (
       `#20=IFCWALLTYPE('${gid(20)}',$,'WT',$,$,(#21),$,$,$,.STANDARD.);`,
       `#21=IFCELEMENTQUANTITY('${gid(21)}',$,'Qto_Probe',$,$,(#22));`,
       "#22=IFCQUANTITYLENGTH('Len',$,#100,2.5,$);",
-      ...chain, `#${100 + 2 * n}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`,
-      'ENDSEC;', 'END-ISO-10303-21;',
+      ...units, 'ENDSEC;', 'END-ISO-10303-21;',
     ].join('\n');
     return new IfcParser().parseColumnar(bufferOf(text), { disableWorkerScan: true });
+  }
+  /** A chain of `n` derived units over a metre. */
+  function typeQuantity(n: number) {
+    const chain: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const unit = 100 + 2 * i;
+      chain.push(`#${unit}=IFCDERIVEDUNIT((#${unit + 1}),.LENGTHUNIT.,$);`, `#${unit + 1}=IFCDERIVEDUNITELEMENT(#${unit + 2},1);`);
+    }
+    return typeQuantityIn([...chain, `#${100 + 2 * n}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`]);
   }
   /** A view with no edits: the current-model readers then read the parsed records. */
   const NO_EDITS: MetadataReadView = {
@@ -292,6 +295,26 @@ describe('a chain of nested derived units read through a native view (#7547)', (
     const source = extractTypeEntityOwnQuantities(store, 20).flatMap((set) => set.quantities);
     expect(source[0]).toMatchObject({ value: 2.5, explicitUnitUnresolved: true });
     expect(source[0]?.explicitUnit).toBeUndefined();
+  });
+
+  // 4,096 is the longest list the reader takes for a set. Every element and all it names is a record of its own.
+  it.each([
+    ['an SI unit', 'm', (unit: number) => [`#${unit}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`]],
+    ['a conversion-based unit', 'span', (unit: number) => [
+      `#${unit}=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'span',#${unit + 1});`,
+      `#${unit + 1}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#${unit + 2});`, `#${unit + 2}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`,
+    ]],
+  ] as const)('a flat unit of 4,096 elements, each with %s of its own, resolves as in the parsed source (#14672)', async (_, symbol, unitRows) => {
+    const ids = Array.from({ length: 4_096 }, (_, i) => 1000 + 4 * i);
+    const store = await typeQuantityIn([
+      '#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);',
+      `#100=IFCDERIVEDUNIT((${ids.map((id) => `#${id}`).join(',')}),.LENGTHUNIT.,$);`,
+      ...ids.flatMap((id, i) => [`#${id}=IFCDERIVEDUNITELEMENT(#${id + 1},${i % 2 ? -1 : 1});`, ...unitRows(id + 1)]),
+    ]);
+    const half = Array(2_048).fill(symbol).join('·');
+    const expected = { value: 2.5, explicitUnit: `${half}/(${half})`, explicitUnitSiScale: 1 };
+    expect(extractTypeEntityOwnQuantities(store, 20).flatMap((set) => set.quantities)).toEqual([expect.objectContaining(expected)]);
+    expect(extractTypeEntityOwnQuantities(store, 20, NO_EDITS).flatMap((set) => set.quantities)).toEqual([expect.objectContaining(expected)]);
   });
 });
 

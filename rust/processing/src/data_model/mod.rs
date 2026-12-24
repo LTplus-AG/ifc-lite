@@ -271,6 +271,7 @@ fn extract_associations(
     // project, found by the one locator. Data path: main's value, never a
     // refusal (#7678); the decoder is lossless.
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refusals.watch(&mut unit_decoder);
     let project_ids = ifc_lite_core::find_project_ids(content);
     let length_unit_scale = unit_decoder.length_unit_scale();
     tracing::debug!(

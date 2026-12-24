@@ -11,6 +11,7 @@ import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import type { EditTarget } from './edit/target.js';
 import { ROOF_ATTACHMENT } from './edit/wall-base-solid.js';
 import { refreshTopAttachmentsInStore } from './top-attachment-refresh.js';
+import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 
 type Vec3 = [number, number, number];
 export type WallEditContext = EditTarget;
@@ -51,6 +52,8 @@ export function resizeWallInStore(ctx: EditTarget, expressId: number, newStart: 
 }
 
 function resizeWallBody(ctx: EditTarget, expressId: number, newStart: Vec3, newEnd: Vec3, options: WallResizeOptions): WallResizeOutcome {
+  const units = otherUnitsRefusal(ctx.dataStore, ctx.view, [expressId]);
+  if (units) return { ok: false, reason: units };
   if (![...newStart, ...newEnd].every(Number.isFinite)) return { ok: false, reason: 'Wall endpoints must be finite' };
   const wall = readWallMetres(ctx, expressId);
   if (!wall) return { ok: false, reason: 'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation' };

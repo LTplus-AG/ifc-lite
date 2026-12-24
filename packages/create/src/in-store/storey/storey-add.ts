@@ -27,6 +27,7 @@ import { planAttachmentBindings, type StoreyBinding, type WallHeightChange } fro
 import { writeTopAttachment } from './storey-attachment.js';
 import { writeAttachedTop } from './storey-attached.js';
 import { dryRunTransaction } from './storey-dry-run.js';
+import { otherUnitsRefusal } from '../edit/other-units-refusal.js';
 
 export interface AddStoreyParams {
   readonly Name: string;
@@ -164,7 +165,7 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     // The building first: a reference storey names it; otherwise the one
     // building the storeys share, or the sole IfcBuilding (or `buildingId`).
     const { parentId, requested } = joinedBuilding(inventory, params);
-    const refusal = addStoreyRefusal(inventory, params, parentId);
+    const refusal = addStoreyRefusal(inventory, params, parentId) ?? otherUnitsRefusal(store, draft.getMutationView(), [parentId]);
     if (refusal) throw new Error(refusal);
     const reference = requested ?? nearest(inventory, params.Elevation, parentId);
     const placementId = emitStoreyPlacement(draft, inventory, reference, parentId, params.Elevation);

@@ -12,6 +12,7 @@ import { axis3d, contextDimension, pointOf, refId, type Vec3 } from './host-geom
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import { toNativeLength } from './anchor.js';
 import { assertStairParams, emitStairFlightBody, stairFlightOutline } from './stair.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export interface StairDimensions {
   readonly stairId: number;
@@ -132,6 +133,7 @@ export function readStairDimensions(store: IfcDataStore, id: number, view?: Muta
  * identities, as a storey re-level does (#9013). Atomic refusal for unsupported graphs or dimensions, including late errors. */
 export function editStairDimensionsInStore(store: IfcDataStore, editor: StoreEditor, id: number, patch: StairDimensionEdit): StairDimensions {
   return editor.runAtomic(draft => {
+    assertFirstProjectUnits(store, draft.getMutationView(), [id]);
     const reader = new AnchorEntityReader(store, draft.getMutationView());
     const current = read(store, reader, id);
     if (!current) throw new Error(`The stair #${id} is not a supported single stepped flight`);

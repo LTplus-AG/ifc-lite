@@ -54,16 +54,21 @@ function step(projects: readonly (readonly string[] | null)[], ids = projects.ma
 const bytesOf = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
 const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(bytesOf(text), { disableWorkerScan: true });
 
+const noIndex = { lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }) };
+
 /** The same file as a read-only streaming session holds it: an index over the file, records read on demand. */
 function streamed(text: string): UnboundedDataStore {
   const file = new File([text], 'streamed.ifc');
   const blocks = new EntityBlockIndex(4);
   blocks.appendBatch(Uint32Array.of(1), Uint32Array.of(0xffffff), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(file.size));
-  return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), undefined, 'IFC4', 1);
+  return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), noIndex, 'IFC4', 1);
 }
 
 const length = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'length', units });
 const angle = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'angle', units });
+
+/** The same finding of a read-only streaming session, which draws in the first project's unit. */
+const streamedToo = (mixed: MixedProjectUnits[]): MixedProjectUnits[] => mixed.map((each) => ({ ...each, streamed: true }));
 
 const cases: [string, (readonly string[] | null)[], MixedProjectUnits[]][] = [
   ['metres and millimetres', [[M, RAD], [MM, RAD]], [length('m', 'mm')]],
@@ -86,26 +91,26 @@ describe('projects in different units (#14566)', () => {
     });
     it(`streamed: ${name}`, async () => {
       const ids = projects.map((_, i) => i + 1);
-      assert.deepEqual(await readMixedProjectUnits(streamed(step(projects)), ids), expected);
+      assert.deepEqual(await readMixedProjectUnits(streamed(step(projects)), ids), streamedToo(expected));
     });
   }
 
   it('tells a foot from a US survey foot, by the factor where the reader gives both one symbol', async () => {
     const text = step([[foot('FOOT', '0.3048')], [foot('US SURVEY FOOT', '0.304800609601219')]]);
     assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [length('ft', 'US SURVEY FOOT')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2]), [length('ft (0.3048 m)', 'ft (0.3048006 m)')]);
+    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2]), streamedToo([length('ft (0.3048 m)', 'ft (0.3048006 m)')]));
   });
 
   it('reads an undeclared first unit as each reader draws it', async () => {
     const text = step([[M], [M, degree()], [M, RAD]]);
     assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2, 3]), [angle('°', 'rad')]);
+    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2, 3]), streamedToo([angle('°', 'rad')]));
   });
 
   it('takes the first project in the file, not the lowest id', async () => {
     const text = step([[MM], [M]], [7, 2]);
     assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [length('mm', 'm')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [2, 7]), [length('mm', 'm')]);
+    assert.deepEqual(await readMixedProjectUnits(streamed(text), [2, 7]), streamedToo([length('mm', 'm')]));
   });
 
   it('finds them in a store restored from the cache', async () => {
@@ -122,8 +127,15 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(mixedProjectUnitsOf(null), []);
   });
 
-  it('names every unit and the one that is drawn', () => {
+  it('names every unit and says what each object is shown in', () => {
     assert.deepEqual(mixedProjectUnitMessages(resolve, 'merged.ifc', [length('mm', 'm', null), angle('°', 'rad')]), [
+      '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view shows every object in the unit of its own project. Some values taken from the file, such as quantities, are still read in the first project’s unit (mm), and the geometry of the other projects’ objects cannot be edited.',
+      '"merged.ifc" holds projects in different angle units (°, rad). The 3D view shows every object in the unit of its own project. Some angles taken from the file are still read in the first project’s unit (°), and the geometry of the other projects’ objects cannot be edited.',
+    ]);
+  });
+
+  it('says that read-only streaming draws everything in the first unit', () => {
+    assert.deepEqual(mixedProjectUnitMessages(resolve, 'merged.ifc', streamedToo([length('mm', 'm', null), angle('°', 'rad')])), [
       '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in the first project’s unit (mm), so objects of the other projects can have the wrong size and position.',
       '"merged.ifc" holds projects in different angle units (°, rad). The 3D view draws everything in the first project’s unit (°), so arcs and slopes of the other projects can be wrong.',
     ]);

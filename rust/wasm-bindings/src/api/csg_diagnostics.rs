@@ -23,12 +23,12 @@ pub(super) fn warn_refused_products(refused: u64) {
     }
 }
 
-/// Drain CSG / opening-classification / per-host diagnostics from the router,
-/// build the typed [`ifc_lite_geometry::GeometryDiagnostics`] from that single
+/// Drain CSG / opening-classification / per-host diagnostics from the batch's
+/// routers (one, unless the file's projects differ in their units), build the typed [`ifc_lite_geometry::GeometryDiagnostics`] from that single
 /// drain, and print its console summary (`super::csg_console`). The typed value
 /// is what callers consume; the console is formatted from it alone.
 pub(super) fn drain_and_log_csg_diagnostics(
-    router: &ifc_lite_geometry::GeometryRouter,
+    routers: &[&ifc_lite_geometry::GeometryRouter],
     // Failures already drained per element by the canonical producer
     // (`ifc_lite_processing::element` empties the warm batch router after
     // every element so failures can't bleed between elements). Merged with
@@ -36,7 +36,7 @@ pub(super) fn drain_and_log_csg_diagnostics(
     collected_failures: rustc_hash::FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
     failed_items: &ifc_lite_geometry::ItemFailureCounts,
 ) -> ifc_lite_geometry::GeometryDiagnostics {
-    let diagnostics = drain_diagnostics(router, collected_failures, failed_items);
+    let diagnostics = drain_diagnostics(routers, collected_failures, failed_items);
     for (level, line) in console_summary(&diagnostics) {
         match level {
             Level::Info => info(&line),
@@ -46,15 +46,31 @@ pub(super) fn drain_and_log_csg_diagnostics(
     diagnostics
 }
 
-/// One destructive drain of the router, aggregated. The router accessors
+/// One destructive drain of the routers, aggregated. The router accessors
 /// `mem::take`, so nothing here may be taken twice.
 fn drain_diagnostics(
-    router: &ifc_lite_geometry::GeometryRouter,
+    routers: &[&ifc_lite_geometry::GeometryRouter],
     collected_failures: rustc_hash::FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
     failed_items: &ifc_lite_geometry::ItemFailureCounts,
 ) -> ifc_lite_geometry::GeometryDiagnostics {
-    let (drain, no_ops) = ifc_lite_processing::execution::RouterDrain::take_with_rectangular_no_ops(router);
-    let mut csg_failures = router.take_csg_failures();
+    let mut drain = ifc_lite_processing::execution::RouterDrain::default();
+    let mut no_ops = 0;
+    let mut csg_failures = rustc_hash::FxHashMap::default();
+    let mut unsupported = rustc_hash::FxHashMap::default();
+    let mut budget = (0, Vec::new());
+    for router in routers {
+        let (part, part_no_ops) = ifc_lite_processing::execution::RouterDrain::take_with_rectangular_no_ops(router);
+        drain.absorb(part);
+        no_ops += part_no_ops;
+        // An element is meshed by one router, so no id comes twice.
+        csg_failures.extend(router.take_csg_failures());
+        for (kind, count) in router.take_unsupported_items() {
+            *unsupported.entry(kind).or_default() += count;
+        }
+        let (total, refusals) = router.take_budget_refusal_report();
+        budget.0 += total;
+        budget.1.extend(refusals);
+    }
     for (product_id, fails) in collected_failures {
         csg_failures.entry(product_id).or_default().extend(fails);
     }
@@ -65,8 +81,8 @@ fn drain_diagnostics(
         drain.rect_fast,
         WORST_HOSTS_LIMIT,
         drain.oversized_refs,
-        &router.take_unsupported_items(),
-        router.take_budget_refusal_report(),
+        &unsupported,
+        budget,
     )
     .with_item_failures(failed_items, &csg_failures)
     .with_measured_silent_no_ops(no_ops)

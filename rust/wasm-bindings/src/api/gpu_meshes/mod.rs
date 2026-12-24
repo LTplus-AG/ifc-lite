@@ -43,6 +43,7 @@ mod prepass_styles;
 mod source_fingerprint;
 pub(super) mod style_finishes;
 mod prepass_from_source;
+pub(crate) mod project_units;
 mod prepass_affinity;
 mod source_fingerprint_prepass;
 mod sparse;
@@ -73,6 +74,9 @@ mod c4_7b_tests;
 
 #[cfg(test)]
 mod prepass_project_units_tests;
+
+#[cfg(test)]
+mod project_units_tests;
 
 #[cfg(test)]
 #[path = "global_instancing_parity_tests.rs"]

@@ -165,10 +165,16 @@ export const pack31It = {
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto nell’unità del primo progetto ({first}), quindi gli oggetti degli altri progetti possono avere dimensioni e posizione errate.',
+    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D mostra ogni oggetto nell’unità del proprio progetto. Alcuni valori del file, come le quantità, sono ancora letti nell’unità del primo progetto ({first}) e la geometria degli oggetti degli altri progetti non può essere modificata.',
   'loadReportPanel.mixedAngleUnits':
+    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D mostra ogni oggetto nell’unità del proprio progetto. Alcuni angoli del file sono ancora letti nell’unità del primo progetto ({first}) e la geometria degli oggetti degli altri progetti non può essere modificata.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto nell’unità del primo progetto ({first}), quindi gli oggetti degli altri progetti possono avere dimensioni e posizione errate.',
+  'loadReportPanel.streamedMixedAngleUnits':
     '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D disegna tutto nell’unità del primo progetto ({first}), quindi archi e pendenze degli altri progetti possono essere errati.',
   'loadReportPanel.unreadableUnit': 'unità illeggibile',
+  'loadReportPanel.laterLengthUnitRefused':
+    '«{name}» contiene un progetto con un’unità di lunghezza inutilizzabile (zero, negativa o non numerica). Gli oggetti di quel progetto non sono quindi stati disegnati. Le loro proprietà restano disponibili.',
   'geometryModeBanner.detailPinRemoved': 'Blocco del dettaglio rimosso',
   'geometryModeBanner.fastEnabled': 'Geometria rapida attivata',
   'geometryModeBanner.exactEnabled': 'Geometria esatta attivata',

@@ -31,6 +31,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// for.
 const FIRST: u32 = 0;
 
+/// Stands for the group of a context that projects of several groups list.
+const SHARED: u32 = u32::MAX;
+
 /// The elements read in other units than the first project's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectUnitMap {
@@ -118,7 +121,7 @@ impl ProjectUnitMap {
             let Ok(record) = decoder.decode_by_id(project) else { continue };
             let group = group_of(project);
             for context in record.ref_list_at(slot::IfcProject::REPRESENTATION_CONTEXTS).unwrap_or_default() {
-                contexts.entry(context).or_insert(group);
+                contexts.entry(context).and_modify(|known| if *known != group { *known = SHARED }).or_insert(group);
             }
         }
         elements
@@ -127,7 +130,7 @@ impl ProjectUnitMap {
                 let own = group_of(id);
                 shape_contexts(id, decoder).into_iter().any(|context| {
                     let root = root_context(context, decoder);
-                    contexts.get(&root).is_some_and(|&group| group != own)
+                    contexts.get(&root).is_some_and(|&group| group != own && group != SHARED)
                 })
             })
             .count()
@@ -188,15 +191,21 @@ fn same_units(a: &UnitScales, b: &UnitScales) -> bool {
         && a.length_unit_refused.is_some() == b.length_unit_refused.is_some()
 }
 
-/// The contexts of the shapes a product draws.
+/// The contexts of the shapes a product, or a type with shapes of its own, draws.
 fn shape_contexts(element: u32, decoder: &mut EntityDecoder) -> Vec<u32> {
-    let shapes = decoder
-        .decode_by_id(element)
-        .ok()
-        .and_then(|product| product.ref_at(slot::IfcProduct::REPRESENTATION))
-        .and_then(|shape| decoder.decode_by_id(shape).ok())
-        .and_then(|shape| shape.ref_list_at(slot::IfcProductRepresentation::REPRESENTATIONS))
-        .unwrap_or_default();
+    let Ok(record) = decoder.decode_by_id(element) else { return Vec::new() };
+    let shapes: Vec<u32> = if record.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {
+        let maps = record.ref_list_at(slot::IfcTypeProduct::REPRESENTATION_MAPS).unwrap_or_default();
+        maps.into_iter()
+            .filter_map(|map| decoder.decode_by_id(map).ok()?.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION))
+            .collect()
+    } else {
+        record
+            .ref_at(slot::IfcProduct::REPRESENTATION)
+            .and_then(|shape| decoder.decode_by_id(shape).ok())
+            .and_then(|shape| shape.ref_list_at(slot::IfcProductRepresentation::REPRESENTATIONS))
+            .unwrap_or_default()
+    };
     shapes
         .into_iter()
         .filter_map(|shape| decoder.decode_by_id(shape).ok()?.ref_at(slot::IfcRepresentation::CONTEXT_OF_ITEMS))

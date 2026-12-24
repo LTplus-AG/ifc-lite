@@ -182,7 +182,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         break;
       }
       case 'unitRefused':
-        reportRefusedLengthUnit(file.name, toast.error);
+        reportRefusedLengthUnit(file.name, toast.error, event.laterProjects);
         break;
       case 'workerMemory': {
         if (!run.streamingFileOoc) parserEntityIndexHandoff.release(); // File handoff waits for source delivery.

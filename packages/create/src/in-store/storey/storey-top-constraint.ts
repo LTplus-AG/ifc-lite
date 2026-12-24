@@ -36,6 +36,7 @@ import { clearTopAttachment, homeStoreyOf, writeTopAttachment, NEXT_STOREY_ABOVE
 import { clearWallRoofClip, clipWallToRoof, roofUndersideWorld } from '../wall-roof-clip.js';
 import { slabUndersideWorld } from './storey-attachment-target.js';
 import { readStoreyInventory, storeyNeighbour, type StoreyInventory } from './storey-model.js';
+import { assertFirstProjectUnits } from '../edit/other-units-refusal.js';
 
 export type TopConstraint =
   | { readonly kind: 'storeyAbove' }
@@ -62,6 +63,7 @@ function topWorld(inventory: StoreyInventory, editor: StoreEditor, elementId: nu
 export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor, elementId: number, constraint: TopConstraint): { remesh: number[] } {
   return editor.runAtomic((draft) => {
     const view = draft.getMutationView();
+    assertFirstProjectUnits(store, view, [elementId]);
     const inventory = readStoreyInventory(store, view, { lazyRelationships: true });
     const kind = attachedKind(inventory.reader.entity(elementId)?.type);
     if (!kind) throw new Error(`#${elementId} is not a wall, column, beam, member or curtain wall, so its top cannot be attached`);

@@ -1408,7 +1408,7 @@ async function withTwoProjects(
   });
 }
 
-const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'] }];
+const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'], streamed: true }];
 
 for (const open of ['cold', 'warm'] as const) {
   it(`warns when a ${open} streaming open holds projects in metres and millimetres (#14566)`, () =>

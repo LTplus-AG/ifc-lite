@@ -234,12 +234,19 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
-  // #14566: {units} lists each unit once, {first} is the one the 3D view uses.
+  // #14566: {units} lists each unit once, {first} is the first project’s.
   'loadReportPanel.mixedLengthUnits':
-    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in the first project’s unit ({first}), so objects of the other projects can have the wrong size and position.',
+    '"{name}" holds projects in different length units ({units}). The 3D view shows every object in the unit of its own project. Some values taken from the file, such as quantities, are still read in the first project’s unit ({first}), and the geometry of the other projects’ objects cannot be edited.',
   'loadReportPanel.mixedAngleUnits':
+    '"{name}" holds projects in different angle units ({units}). The 3D view shows every object in the unit of its own project. Some angles taken from the file are still read in the first project’s unit ({first}), and the geometry of the other projects’ objects cannot be edited.',
+  // Read-only streaming still draws the whole file in {first}.
+  'loadReportPanel.streamedMixedLengthUnits':
+    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in the first project’s unit ({first}), so objects of the other projects can have the wrong size and position.',
+  'loadReportPanel.streamedMixedAngleUnits':
     '"{name}" holds projects in different angle units ({units}). The 3D view draws everything in the first project’s unit ({first}), so arcs and slopes of the other projects can be wrong.',
   'loadReportPanel.unreadableUnit': 'unreadable unit',
+  'loadReportPanel.laterLengthUnitRefused':
+    '"{name}" holds a project with an unusable length unit (zero, negative or non-numeric), so the objects of that project were not drawn. Their properties are still available.',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',

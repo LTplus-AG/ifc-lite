@@ -19,6 +19,7 @@ type Replies = {
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
   findTileForProduct: { tileId: number | null };
+  findTilesForProducts: { pairs: Uint32Array };
   lookupTileSideData: Result<'lookupTileSideData'>;
   readCachedTile: { buffer: ArrayBuffer | null };
   writeCachedTile: { written: boolean };
@@ -167,6 +168,10 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
   async findTileForProduct(productId: number, hintTileId?: number) {
     return (await this.request({ kind: 'findTileForProduct', productId, hintTileId })).tileId;
+  }
+  /** The tile of each of these products that has one, as `[tile, product, ...]`. */
+  async findTilesForProducts(productIds: Uint32Array) {
+    return (await this.request({ kind: 'findTilesForProducts', productIds })).pairs;
   }
   lookupTileSideData(sortedIds: Uint32Array, transfers: Transferable[] = []) {
     return this.request({ kind: 'lookupTileSideData', sortedIds }, transfers);

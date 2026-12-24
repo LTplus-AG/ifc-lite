@@ -23,6 +23,7 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'lookupEntityRels'; expressId: number }
   | { id: number; kind: 'readTileProducts'; tileId: number }
   | { id: number; kind: 'findTileForProduct'; productId: number; hintTileId?: number }
+  | { id: number; kind: 'findTilesForProducts'; productIds: Uint32Array }
   | { id: number; kind: 'lookupTileSideData'; sortedIds: Uint32Array }
   | { id: number; kind: 'readCachedTile'; tileId: number }
   | { id: number; kind: 'writeCachedTile'; tileId: number; buffer: ArrayBuffer; flushManifest?: boolean }
@@ -59,6 +60,9 @@ export function createSerializedOpfsDispatcher(
         post({ id, ok: true, productIds }, [productIds.buffer]);
       } else if (msg.kind === 'findTileForProduct') {
         post({ id, ok: true, tileId: controller.findTileForProduct(msg.productId, msg.hintTileId) });
+      } else if (msg.kind === 'findTilesForProducts') {
+        const pairs = controller.findTilesForProducts(msg.productIds);
+        post({ id, ok: true, pairs }, [pairs.buffer]);
       } else if (msg.kind === 'lookupTileSideData') {
         const side = controller.lookupTileSideData(msg.sortedIds);
         post({ id, ok: true, ...side }, [

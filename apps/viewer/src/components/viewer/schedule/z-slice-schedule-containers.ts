@@ -26,8 +26,10 @@ export function collectZSliceContainers(
   modelContext: GenerateModelContext,
   options: GenerateScheduleOptions,
 ): GroupEntry[] {
+  if (modelContext.geometryUnavailableReason) return [];
   const meshes = modelContext.meshes;
-  if (meshes.length === 0) return [];
+  const storedElements = modelContext.storedElements ?? [];
+  if (meshes.length === 0 && storedElements.length === 0) return [];
 
   const bandMetres = Math.max(0.1, options.heightTolerance);
   const idOffset = modelContext.idOffset || 0;
@@ -50,11 +52,12 @@ export function collectZSliceContainers(
   const meta: MeshMeta[] = [];
   for (const mesh of meshes) {
     if (!mesh.positions || mesh.positions.length < 3) continue;
+    const oy = mesh.origin?.[1] ?? 0;
     let minY = Infinity;
     let maxY = -Infinity;
     // Vertical (Y in WebGL space) is every 3rd float starting at index 1.
     for (let i = 1; i < mesh.positions.length; i += 3) {
-      const v = mesh.positions[i];
+      const v = mesh.positions[i] + oy;
       if (v < minY) minY = v;
       if (v > maxY) maxY = v;
     }
@@ -63,6 +66,14 @@ export function collectZSliceContainers(
       localId: mesh.expressId - idOffset,
       centroidY: (minY + maxY) * 0.5,
       ifcType: mesh.ifcType ?? 'IfcElement',
+    });
+  }
+  for (const el of storedElements) {
+    if (!Number.isFinite(el.minY) || !Number.isFinite(el.maxY)) continue;
+    meta.push({
+      localId: el.localId,
+      centroidY: (el.minY + el.maxY) * 0.5,
+      ifcType: el.ifcType || 'IfcElement',
     });
   }
   if (meta.length === 0) return [];

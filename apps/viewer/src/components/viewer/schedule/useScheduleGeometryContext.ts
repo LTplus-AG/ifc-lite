@@ -3,21 +3,72 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { placementFor } from '@/lib/model-placement/state';
+import { useViewerStore, type ViewerState } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import type { FederatedModel } from '@/store/types';
-import type { GenerateModelContext } from './generate-schedule.js';
+import type { GenerateModelContext, StoredElementHeightBand } from './generate-schedule.js';
+
+type ScheduleGeometryState = Pick<
+  ViewerState,
+  'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId' | 'modelPlacement'
+>;
+
+/**
+ * Geometry context for the `IfcElement` height-slice strategy on one model.
+ * Includes stored flat elements when the model was reopened from OPFS (#14770),
+ * and reports a refusal reason instead of returning partial geometry when those
+ * stored shapes are displaced (e.g. while the model is turned).
+ */
+export function scheduleGeometryContextForModel(
+  state: ScheduleGeometryState,
+  model: FederatedModel | undefined,
+): GenerateModelContext | null {
+  if (!model) return null;
+  const meshes = model.geometryResult?.meshes ?? [];
+  const idOffset = model.idOffset ?? 0;
+  if (keepsFlatMeshesStored(model)) {
+    if (storedShapesDisplaced(state, model)) {
+      return {
+        meshes: [],
+        idOffset,
+        geometryUnavailableReason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message,
+      };
+    }
+    const storedElements: StoredElementHeightBand[] = [];
+    for (const { globalId, renderBox } of storedFlatElements(state, model)) {
+      if (!renderBox) continue;
+      const localId = state.resolveGlobalIdInModel(model.id, globalId)?.expressId;
+      if (localId === undefined) continue;
+      storedElements.push({
+        localId,
+        minY: renderBox.min[1],
+        maxY: renderBox.max[1],
+        ifcType: model.ifcDataStore?.entities?.getTypeName?.(localId) || 'IfcElement',
+      });
+    }
+    if (meshes.length === 0 && storedElements.length === 0) return null;
+    return { meshes, idOffset, storedElements };
+  }
+  if (meshes.length === 0) return null;
+  return { meshes, idOffset };
+}
 
 /** Mesh inputs for the geometry-slice schedule strategy, scoped to one model. */
 export function useScheduleGeometryContext(
   models: ReadonlyMap<string, FederatedModel>,
   activeModelId: string | null,
 ): GenerateModelContext | null {
+  const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const heading = useViewerStore((s) => (sourceModelId ? placementFor(s.modelPlacement, sourceModelId).rotation.angle : 0));
   return useMemo(() => {
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
     if (!sourceModelId) return null;
-    const model = models.get(sourceModelId);
-    const meshes = model?.geometryResult?.meshes;
-    if (!meshes || meshes.length === 0) return null;
-    return { meshes, idOffset: model?.idOffset ?? 0 };
-  }, [models, activeModelId]);
+    return scheduleGeometryContextForModel(useViewerStore.getState(), models.get(sourceModelId));
+    // Recompute when deletions bump mutationVersion or when the model is turned.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, sourceModelId, mutationVersion, heading]);
 }

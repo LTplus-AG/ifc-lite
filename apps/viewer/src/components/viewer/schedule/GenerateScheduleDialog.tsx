@@ -77,7 +77,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
   const modelContext = useScheduleGeometryContext(models, activeModelId);
 
   const hasSpatial = canGenerateScheduleFrom(activeStore, null, mutationView);
-  const hasGeometry = !!modelContext;
+  const hasGeometry = Boolean(modelContext && !modelContext.geometryUnavailableReason);
   const canGenerate = hasSpatial || hasGeometry;
 
   const geometryOnly = !hasSpatial && hasGeometry;
@@ -212,6 +212,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                   description={t('schedule.generateDialog.strategyHeightDescription')}
                   active={options.strategy === 'IfcElement'}
                   disabled={!hasGeometry}
+                  disabledTitle={modelContext?.geometryUnavailableReason}
                   onSelect={() => handleChange('strategy', 'IfcElement')}
                 />
               </div>
@@ -219,6 +220,9 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 <p className="text-2xs text-muted-foreground">
                   {t('schedule.generateDialog.spatialHierarchyMissing')}
                 </p>
+              )}
+              {modelContext?.geometryUnavailableReason && (
+                <p className="text-2xs text-muted-foreground">{modelContext.geometryUnavailableReason}</p>
               )}
             </div>
 
@@ -352,10 +356,11 @@ interface StrategyChoiceProps {
   active: boolean;
   /** When true the tile is unavailable (greyed out, not clickable). */
   disabled?: boolean;
+  disabledTitle?: string;
   onSelect: () => void;
 }
 
-function StrategyChoice({ icon, label, description, active, disabled, onSelect }: StrategyChoiceProps) {
+function StrategyChoice({ icon, label, description, active, disabled, disabledTitle, onSelect }: StrategyChoiceProps) {
   const { t } = useTranslation();
   const base = 'h-auto w-full items-start justify-start gap-2 rounded-md border p-2.5 text-left font-normal whitespace-normal transition-colors';
   const state = active
@@ -371,7 +376,7 @@ function StrategyChoice({ icon, label, description, active, disabled, onSelect }
       className={`${base} ${state}`}
       aria-pressed={active}
       disabled={disabled}
-      title={disabled ? t('schedule.generateDialog.notAvailableForModel') : undefined}
+      title={disabled ? (disabledTitle ?? t('schedule.generateDialog.notAvailableForModel')) : undefined}
     >
       <span className={'mt-0.5 shrink-0 ' + (active ? 'text-primary' : 'text-muted-foreground')}>{icon}</span>
       <span className="grid gap-0.5">

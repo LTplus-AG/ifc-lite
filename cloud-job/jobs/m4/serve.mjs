@@ -1,0 +1,4 @@
+import { createServer } from 'node:http'; import { createReadStream, statSync } from 'node:fs'; import { join, extname, normalize } from 'node:path';
+const [root, port] = process.argv.slice(2); const T = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+createServer((q, r) => { let f = join(root, normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname))); try { if (statSync(f).isDirectory()) f = join(f, 'index.html'); statSync(f); } catch { if (extname(f)) { r.writeHead(404).end(); return; } f = join(root, 'index.html'); }
+  r.writeHead(200, { 'Content-Type': T[extname(f)] ?? 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' }); createReadStream(f).pipe(r); }).listen(Number(port), '127.0.0.1');

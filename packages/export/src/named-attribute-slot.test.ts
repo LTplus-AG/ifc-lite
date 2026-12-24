@@ -54,7 +54,7 @@ function misplaced(schema: Schema, write: (edit: Case, empty: string[]) => strin
   return casesOf(schema).flatMap((edit) => {
     const empty = Array.from({ length: edit.arity }, () => '$');
     const written = splitTopLevelStepArguments(write(edit, empty));
-    const expected = empty.with(edit.index, edit.token);
+    const expected = empty.map((slot, index) => (index === edit.index ? edit.token : slot));
     return written?.join() === expected.join() ? [] : [`${edit.type}.${edit.name}: ${written?.join()}`];
   });
 }

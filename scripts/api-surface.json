@@ -10761,6 +10761,7 @@
     "gaussianRowsFromAttributes: function",
     "hasTimestampQueryFeature: function",
     "hostsOtherEntities: function",
+    "instanceNormalMatrix: function",
     "invertAppearancePartition: function",
     "isEntityVisible: function",
     "isNegativeDelta: function",

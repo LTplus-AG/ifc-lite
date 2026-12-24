@@ -78,10 +78,16 @@ function storedMeasureSignature(renderer: Pick<Renderer, 'getPickGeometryRevisio
   return `${state.geometryContentVersion}|${pickRev}|${parts.join(';')}`;
 }
 
+function isMeasureActive(): boolean {
+  const state = peekViewerStore()?.getState();
+  return !state || state.activeTool === 'measure';
+}
+
 export class StoredMeasureFeeder {
   private cached: { sig: string; bound: StoredBinding; meshes: readonly MeshData[] } | null = null;
   private inFlight: { sig: string; promise: Promise<FeedOutcome> } | null = null;
   private generation = 0;
+  private measureSession = 0;
   lastOutcome: FeedOutcome = 'resident';
   lastError: Error | undefined;
 
@@ -92,6 +98,8 @@ export class StoredMeasureFeeder {
       const unsub = store.subscribe((state, previous) => {
         const self = weak.deref();
         if (!self) { unsub(); return; }
+        const leftMeasure = previous.activeTool === 'measure' && state.activeTool !== 'measure';
+        if (leftMeasure) self.measureSession++;
         if (
           state.models !== previous.models
           || state.geometryContentVersion !== previous.geometryContentVersion
@@ -99,7 +107,7 @@ export class StoredMeasureFeeder {
           || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
           || state.mutationVersion !== previous.mutationVersion
           || state.mutationViews !== previous.mutationViews
-          || (previous.activeTool === 'measure' && state.activeTool !== 'measure')
+          || leftMeasure
         ) {
           self.clear();
         }
@@ -117,15 +125,33 @@ export class StoredMeasureFeeder {
 
   /** Read and install stored flat meshes for raycast/snap, coalescing concurrent calls. */
   async prepare(): Promise<FeedOutcome> {
+    if (!isMeasureActive()) {
+      this.clear(false);
+      return this.finish('cancelled');
+    }
+    const session = this.measureSession;
+    const active = () => isMeasureActive() && this.measureSession === session;
     for (let attempt = 0; attempt < MAX_PREPARE_ATTEMPTS; attempt++) {
+      if (!active()) {
+        if (!isMeasureActive()) this.clear(false);
+        return this.finish('cancelled');
+      }
       const unread = storedSceneRead();
       if (unread) {
         try {
           await unread;
         } catch (error) {
+          if (!active()) {
+            if (!isMeasureActive()) this.clear(false);
+            return this.finish('cancelled');
+          }
           this.clear();
           this.lastError = error instanceof Error ? error : new Error(String(error));
           return this.finish('unavailable');
+        }
+        if (!active()) {
+          if (!isMeasureActive()) this.clear(false);
+          return this.finish('cancelled');
         }
         continue;
       }
@@ -151,12 +177,13 @@ export class StoredMeasureFeeder {
         const running = this.inFlight;
         const gen = this.generation;
         const outcome = await running.promise;
+        if (!active()) return this.finish('cancelled');
         if (outcome !== 'cancelled' && this.generation === gen && running.sig === targetSig && storedMeasureSignature(this.renderer) === targetSig) {
           return outcome;
         }
         continue;
       }
-      const promise = this.loadOnce(targetSig);
+      const promise = this.loadOnce(targetSig, session);
       const entry = { sig: targetSig, promise };
       this.inFlight = entry;
       let outcome: FeedOutcome;
@@ -165,6 +192,7 @@ export class StoredMeasureFeeder {
       } finally {
         if (this.inFlight === entry) this.inFlight = null;
       }
+      if (!active()) return this.finish('cancelled');
       if (outcome !== 'cancelled' && storedMeasureSignature(this.renderer) === targetSig) {
         return outcome;
       }
@@ -182,7 +210,7 @@ export class StoredMeasureFeeder {
     }
   }
 
-  private async loadOnce(targetSig: string): Promise<FeedOutcome> {
+  private async loadOnce(targetSig: string, session: number): Promise<FeedOutcome> {
     const startGen = this.generation;
     try {
       const visibleNow = () => {
@@ -244,6 +272,10 @@ export class StoredMeasureFeeder {
 
       assertSameRoster();
       assertBoundInPlace(bound);
+      if (!isMeasureActive() || this.measureSession !== session) {
+        if (!isMeasureActive()) this.clear(false);
+        return this.finish('cancelled');
+      }
       if (this.generation !== startGen || storedMeasureSignature(this.renderer) !== targetSig) {
         this.clear();
         return this.finish('cancelled');
@@ -252,6 +284,10 @@ export class StoredMeasureFeeder {
       this.renderer.setReadbackRaycastMeshes(placedMeshes);
       return this.finish('fed');
     } catch (error) {
+      if (!isMeasureActive() || this.measureSession !== session) {
+        if (!isMeasureActive()) this.clear(false);
+        return this.finish('cancelled');
+      }
       const stale = this.generation !== startGen;
       if (stale || error instanceof ModelShapesChangedError) {
         this.clear();

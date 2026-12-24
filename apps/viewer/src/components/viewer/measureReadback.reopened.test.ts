@@ -26,7 +26,7 @@ import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { projectToCssScreen } from '@/utils/projectScreen';
 import { handlePointClick } from './measurePointMode.js';
-import { cancelMeasureReadbacks } from './measureReadback.js';
+import { cancelMeasureReadbacks, setMeasureReadbackGateLoaderForTest } from './measureReadback.js';
 import { measureReadbacksIdle } from './measureReadbackGate.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { snapshotTypeIndex } from './snapshot-type-index.js';
@@ -396,5 +396,75 @@ describe('Measuring and snapping on reopened models (#14770)', () => {
     handlePointClick(reopenedModelHarness.ctx, 400, 300);
     await settleReadback();
     assert.equal(useViewerStore.getState().measurePointLast, null, 'reopened model does not hit geometryClass 2 shape in Model view');
+  });
+
+  it('does not land a click on fallback geometry when storedSceneRead is withdrawn before the lazy gate loads (#14752)', async () => {
+    await firstOpening(OCCURRENCES);
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, false);
+    const gateModule = await import('./measureReadbackGate.js');
+    let releaseGate = () => {};
+    let gateRequested = false;
+    setMeasureReadbackGateLoaderForTest(async () => {
+      gateRequested = true;
+      await new Promise<void>((done) => { releaseGate = done; });
+      return gateModule;
+    });
+    const endRead = storedSceneDrawn({ id: MODEL, name: 'house.ifc' });
+    try {
+      handlePointClick(harness.ctx, 400, 300);
+      assert.ok(gateRequested, 'click during open storedSceneRead routes through lazy gate');
+      // Withdraw the drawn stored scene BEFORE the lazy gate resolves.
+      endRead(false);
+      releaseGate();
+      await settleReadback();
+      assert.equal(useViewerStore.getState().measurePointLast, null,
+        'withdrawn click must not fall through the resident shortcut onto fallback geometry');
+    } finally {
+      endRead(false);
+      releaseGate();
+      setMeasureReadbackGateLoaderForTest(null);
+    }
+  });
+
+  it('does not start a second read or retain meshes when exiting Measure during a blocked read', async () => {
+    await firstOpening(OCCURRENCES);
+    await reopen();
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+    let readCalls = 0;
+    let readStarted = false;
+    let releaseRead = () => {};
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        readCalls++;
+        if (readCalls === 1) {
+          readStarted = true;
+          await new Promise<void>((done) => { releaseRead = done; });
+        }
+        return backing.readMeshes();
+      },
+    });
+
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    try {
+      const pending = feedReadbackAt(rig.renderer, 400, 300, {});
+      for (let i = 0; i < 40 && !readStarted; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+      assert.ok(readStarted, 'expected blocked stored-shape read to start');
+      // Exit Measure mode before the blocked read settles.
+      useViewerStore.setState({ activeTool: 'select' });
+      releaseRead();
+      const outcome = await pending;
+      assert.equal(outcome, 'cancelled', 'exiting Measure cancels the in-flight prepare without retrying');
+      assert.equal(readCalls, 1, 'must not start a second OPFS read after leaving Measure');
+      assert.equal(rig.renderer.raycastScene(400, 300), null, 'must not install or retain stored flat meshes after leaving Measure');
+    } finally {
+      releaseRead();
+    }
   });
 });

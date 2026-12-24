@@ -8,8 +8,8 @@
 //! that tears the prism cut, for a reason not found yet (#14857). The cut of
 //! the opening as its bounds, which every such opening got before #14569, can
 //! remove too much or too little, but where it is closed the host stays a
-//! solid. It is made only when the first cut is open, and kept only when it
-//! is closed itself.
+//! solid. It is made only when the first cut is open once its slivers are
+//! dropped, and kept only when it is closed itself after the same step.
 
 use super::flat_contact::with_bounds;
 use super::prism_cut::open_edges;
@@ -26,12 +26,12 @@ pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
     }
     let before = execution.mark();
     let (first, telemetry) = capture(|| execution.apply_void_context(host.clone(), ctx, element_id));
-    if open_as_emitted(&first) {
+    if open_without_slivers(&first) {
         let trial = Execution::new(execution.tessellation_quality);
         let (second, second_telemetry) =
             capture(|| trial.apply_void_context(host, &with_bounds(ctx, &own_box), element_id));
         // A cut the kernel gave up on returns the host uncut, and closed.
-        if !second.is_empty() && !trial.failed() && !open_as_emitted(&second) {
+        if !second.is_empty() && !trial.failed() && !open_without_slivers(&second) {
             drop(execution.split_off(before));
             execution.accept(trial);
             second_telemetry.commit();
@@ -42,10 +42,12 @@ pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
     first
 }
 
-/// Whether `mesh` has an open edge on a 1 mm grid once its degenerate
-/// triangles are dropped, as they are before it is emitted.
-fn open_as_emitted(mesh: &Mesh) -> bool {
-    let mut emitted = mesh.clone();
-    emitted.clean_degenerate();
-    open_edges(&emitted) != 0
+/// Whether `mesh` has an open edge on a 1 mm grid once its triangles thinner
+/// than the kernel grid are dropped. This is stricter than the cleanup before
+/// output (`clean_void_output`), which keeps or repairs such triangles: a cut
+/// that is closed only by a needle is made again too.
+fn open_without_slivers(mesh: &Mesh) -> bool {
+    let mut cleaned = mesh.clone();
+    cleaned.clean_degenerate();
+    open_edges(&cleaned) != 0
 }

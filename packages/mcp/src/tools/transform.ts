@@ -236,7 +236,7 @@ const modelExtract: Tool = {
     required: ['file_path'],
     additionalProperties: false,
   },
-  outputSchema: fileOutputSchema({ seedCount: { type: 'integer' }, instanceCount: { type: 'integer' } }),
+  outputSchema: fileOutputSchema({ seedCount: { type: 'integer' }, instanceCount: { type: 'integer' }, warnings: { type: 'array', items: { type: 'string' } } }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_extract');
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
@@ -281,9 +281,11 @@ const modelExtract: Tool = {
       const subset = buildSubset(seeds, parsed);
       const out = Buffer.from(serializeSubset(subset, parsed), 'latin1');
       await writeTransformOutput(ctx, [m], filePath, out);
+      const warnings = [...(subset.warnings ?? [])];
       return okResult(
-        `Extracted ${seeds.size} selected entities into ${subset.keep.size} instances: ${filePath}.`,
-        { filePath, bytes: out.length, seedCount: seeds.size, instanceCount: subset.keep.size },
+        `Extracted ${seeds.size} selected entities into ${subset.keep.size} instances: ${filePath}.` +
+          (warnings.length > 0 ? ` Warnings: ${warnings.join(' ')}` : ''),
+        { filePath, bytes: out.length, seedCount: seeds.size, instanceCount: subset.keep.size, warnings },
       );
     });
   },

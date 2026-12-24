@@ -653,6 +653,8 @@ ifc-lite extract-entities model.ifc --type IfcStair --out stairs.ifc --view
 
 Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers, projections and surface features. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
 
+If a damaged file names records that it does not have, the relationships between an element and its parts, openings and features leave those out. IFC2X3 requires an `OwnerHistory`: a relationship whose own is missing takes the one of its host, or keeps `$` if the host has none. The command warns about both on stderr.
+
 > **Review the file before sharing.** Extraction can retain identifying information in shared definitions, spatial ancestors, hosted elements, owner histories and the STEP header. Use `ifc-lite anonymize` to remove identifying data and inspect the result.
 
 **Flags:**

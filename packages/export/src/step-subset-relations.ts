@@ -107,6 +107,8 @@ export interface StepRecord {
 export interface Subset {
   keep: Set<number>;
   rewritten: ReadonlyMap<number, string>;
+  /** What the caller has to pass on about a damaged source file; absent when there is nothing. */
+  warnings?: readonly string[];
 }
 
 /** What {@link planSpatialRelations} found: relations to add, and their text. */

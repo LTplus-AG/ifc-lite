@@ -17,15 +17,15 @@
  * Consumers: `ifc-lite extract-entities` and the MCP `model_extract` tool.
  */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { detectSchemaVersion, expandTypes, parseSourceHeader } from '@ifc-lite/parser';
+import { expandTypes } from '@ifc-lite/parser';
 import { getIfcRootTypes } from './subset-roots.js';
 import { planSpatialRelations, refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError, type StepRecord, type Subset } from './step-subset-relations.js';
 import { HOSTING_RELATION_TYPES } from './host-feature-relations.js';
 import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
-import { findDataSection, firstStringSlot } from './step-subset-text.js';
-import { withoutMissingRefs } from './step-subset-missing-refs.js';
+import { findDataSection, firstStringSlot, headerSchema } from './step-subset-text.js';
+import { missingOwnerWarnings, withoutMissingRefs } from './step-subset-missing-refs.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
@@ -212,6 +212,7 @@ export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subs
   const narrowedAssemblies = new Set<number>();
   /** Relations of a damaged file, as they can be written (#15018). */
   const repaired = new Map<number, StepRecord>();
+  const ownerRequired = headerSchema(source.header) === 'IFC2X3';
   for (const inst of parsed.instances.values()) {
     const assembly = ASSEMBLY_RELATIONS.has(inst.type);
     if (!assembly && !HOSTING_RELATION_TYPES.has(inst.type)) continue;
@@ -225,7 +226,7 @@ export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subs
     if (assembly) {
       if (parsed.instances.get(anchor)?.type !== 'IFCELEMENTASSEMBLY') continue;
     }
-    const usable = withoutMissingRefs(inst, args, parsed.instances);
+    const usable = withoutMissingRefs(inst, args, parsed.instances, ownerRequired);
     if (usable === null) continue;
     if (usable !== inst) repaired.set(inst.id, usable);
     if (assembly) {
@@ -304,7 +305,8 @@ export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subs
   for (const id of spatial.add) keep.add(id);
   const rewritten = new Map(spatial.rewritten);
   for (const [id, { full }] of repaired) if (!rewritten.has(id)) rewritten.set(id, full);
-  return { keep, rewritten };
+  const warnings = ownerRequired ? missingOwnerWarnings([...repaired.values()].filter(({ id }) => keep.has(id)), source.instances) : [];
+  return warnings.length ? { keep, rewritten, warnings } : { keep, rewritten };
 }
 
 /** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but
@@ -342,12 +344,7 @@ export interface SubsetSelectors {
  * An explicit schema overrides FILE_SCHEMA. Without either, types expand across bundled schemas.
  */
 export function selectSubsetSeeds(parsed: ParsedStep, selectors: SubsetSelectors): Set<number> {
-  let schemaVersion = selectors.schemaVersion;
-  if (schemaVersion === undefined) {
-    const headerBytes = new TextEncoder().encode(parsed.header);
-    const header = parseSourceHeader(headerBytes);
-    if (header?.schemaIdentifiers.length) schemaVersion = detectSchemaVersion(headerBytes, header);
-  }
+  const schemaVersion = selectors.schemaVersion ?? headerSchema(parsed.header);
   const seeds = new Set<number>();
   for (const token of selectors.products ?? []) {
     if (token.trim()) seeds.add(resolveToId(token, parsed));

@@ -221,6 +221,7 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   const subset = buildSubset(seeds, parsed);
   const out = serializeSubset(subset, parsed);
   await writeFile(outPath, out, 'latin1');
+  for (const warning of subset.warnings ?? []) process.stderr.write(`Warning: ${warning}\n`);
   process.stdout.write(
     `Extracted ${seeds.size} product(s) → ${subset.keep.size} instances → ${outPath}\n`,
   );

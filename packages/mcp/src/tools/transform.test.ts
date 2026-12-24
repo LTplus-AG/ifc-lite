@@ -371,6 +371,18 @@ describe('model_extract', () => {
     expect(sub.bim.storeys().map((s) => s.name)).toEqual(['Level 1']);
   });
 
+  it('passes on what the extract says about a damaged IFC2X3 file (#15018)', async () => {
+    const damaged = model('O', 'Level 1', "#90= IFCELEMENTASSEMBLY('000000000000000000AS1O',$,'Assembly',$,$,#50,$,$,$,$);\n#91= IFCRELAGGREGATES('000000000000000000RL1O',#888,$,$,#90,(#73));\n")
+      .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
+    expect(damaged).toContain("'IFC2X3'");
+    await writeFile(join(tmp, 'damaged.ifc'), damaged, 'utf-8');
+    ctx.registry.remove('a');
+    ctx.registry.add(await loadIfcModel(join(tmp, 'damaged.ifc'), { modelId: 'o' }));
+    const res = await call('model_extract', { express_ids: [90], file_path: join(tmp, 'extract-damaged.ifc') });
+    expectMatchesOutputSchema('model_extract', res.structuredContent);
+    expect(res.structuredContent.warnings).toEqual([expect.stringMatching(/not valid IFC2X3/)]);
+  });
+
   it('unions selectors: a type plus an express id', async () => {
     const out = join(tmp, 'extract-union.ifc');
     const res = await call('model_extract', { types: ['IfcSlab'], express_ids: [73], file_path: out });

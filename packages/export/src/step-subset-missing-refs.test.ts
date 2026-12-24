@@ -86,3 +86,44 @@ describe('a subset of a file with missing records (#15018)', () => {
     expect(serializeSubset(buildSubset(new Set([30]), parsed), parsed)).toContain(relation);
   });
 });
+
+describe('the OwnerHistory that IFC2X3 requires (#15018)', () => {
+  const RELATION = `#60=IFCRELAGGREGATES(${guid(60)},#888,$,$,#30,(#40,#41));`;
+  const ifc2x3 = (step: string) => step.replace('IFC4X3_ADD2', 'IFC2X3');
+  /** The relation #60 of the subset for these products, and the warnings with it. */
+  const extract = (step: string, products = ['#30']) => {
+    const parsed = parseStep(step);
+    const result = buildSubset(selectSubsetSeeds(parsed, { products }), parsed);
+    const text = serializeSubset(result, parsed);
+    const relation = /^#60=.*$/m.exec(text)?.[0];
+    const owner = /^#60=\w+\('[^']*',([^,]*),/m.exec(text)?.[1];
+    if (owner?.startsWith('#')) expect(text).toMatch(new RegExp(`^${owner}=IFCOWNERHISTORY\\(`, 'm'));
+    return { relation, owner, warnings: result.warnings };
+  };
+  const ownedHost = (step: string, owner = '#5') => step.replace(`(${guid(30)},$,`, `(${guid(30)},${owner},`);
+  const file = ifc2x3(model('IFCELEMENTASSEMBLY', 'IFCBEAM', RELATION));
+
+  it('is the one of the host, with a warning', () => {
+    expect(extract(ownedHost(file))).toEqual({
+      relation: RELATION.replace('#888', '#5'), owner: '#5', warnings: [expect.stringMatching(/^1 relation.*OwnerHistory of their host/)],
+    });
+    expect(extract(ownedHost(file), ['#30', '#40'])).toMatchObject({ relation: RELATION.replace('#888', '#5').replace(',#41', ''), owner: '#5' });
+  });
+
+  it('is not made up when the host has none: the slot stays empty, with a warning', () => {
+    const warnings = [expect.stringMatching(/^1 relation.*not valid IFC2X3/)];
+    expect(extract(file)).toEqual({ relation: RELATION.replace('#888', '$'), owner: '$', warnings });
+    // #1 is there, but it is the project.
+    expect(extract(ownedHost(file, '#1'))).toMatchObject({ owner: '$', warnings });
+  });
+
+  it('is left alone where the file has it, and in a schema that does not require it', () => {
+    expect(extract(ownedHost(file).replace('#888', '#5'))).toMatchObject({ owner: '#5', warnings: undefined });
+    expect(extract(ownedHost(model('IFCELEMENTASSEMBLY', 'IFCBEAM', RELATION)))).toMatchObject({ owner: '$', warnings: undefined });
+  });
+
+  it('warns about the relations of the extract, not about those of the rest of the file', () => {
+    const damagedElsewhere = file.replace('ENDSEC;\nEND-ISO', `#31=IFCWALL(${guid(31)},#5,'W',$,$,$,$,$);\nENDSEC;\nEND-ISO`);
+    expect(extract(damagedElsewhere, ['#31'])).toMatchObject({ relation: undefined, warnings: undefined });
+  });
+});

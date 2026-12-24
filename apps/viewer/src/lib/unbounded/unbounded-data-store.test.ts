@@ -654,6 +654,7 @@ describe('OpfsStorageClient (#13165)', () => {
     assert.deepEqual(await client.readTileProducts(1), Uint32Array.of(id));
     assert.equal(await client.findTileForProduct(id, 999), 1);
     assert.equal(await client.findTileForProduct(17), null);
+    assert.deepEqual(await client.findTilesForProducts(Uint32Array.of(17, id, id)), Uint32Array.of(1, id), 'one pair for each product that has a tile');
     assert.deepEqual((await client.lookupTileSideData(Uint32Array.of(id))).matVals, Uint32Array.of(13));
     assert.deepEqual(await client.readCachedTile(1), Uint8Array.of(5, 6).buffer);
     await client.invalidate(key);

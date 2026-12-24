@@ -9,6 +9,7 @@ import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
+import { framedTilesFirst } from './unbounded-framed-tiles.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
@@ -165,12 +166,12 @@ export function bindTileLayerIndex(args: {
 }): void {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
+  const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
-    layer, meshers, cache: opfs, signal,
-    onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),
+    layer, meshers, cache: opfs, signal, onWarning: report,
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
   });
-  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost);
+  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

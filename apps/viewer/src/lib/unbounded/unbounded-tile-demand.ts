@@ -9,6 +9,7 @@ import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles, type DemandLens,
 } from './unbounded-demand-scheduler.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
+import type { FramedTiles } from './unbounded-framed-tiles.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
@@ -18,7 +19,7 @@ type Point = readonly [number, number, number];
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
 type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
-/** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
+/** A split tile, or all tiles with framed elements, have this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 /** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
@@ -58,6 +59,7 @@ export class TileDemand {
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
   private probeProduct?: number;
+  private framed?: FramedTiles;
   private readonly bounds: BoundsProbe;
   private last?: View;
   private lastRefresh = -Infinity;
@@ -89,6 +91,7 @@ export class TileDemand {
     if (last && last.height === height && samePoint(eye, last.eye) && samePoint(forward, last.forward) && sameLens(lens, last.lens)) return;
     this.last = { eye: [...eye], height, forward, lens };
     this.lastRefresh = now;
+    if (this.framed?.isOver(eye, height, now)) this.framed = undefined;
     this.placedInVain = 0;
     this.cameraTargets = this.rankCameraTargets(this.last);
     this.refreshTargets();
@@ -132,6 +135,24 @@ export class TileDemand {
     this.refreshTargets();
   }
 
+  /** Load the tiles with these elements before all others while the view is on them. Without any, all count as usual again. */
+  setFramed(framed?: FramedTiles): void {
+    if (this.framed === framed || this.options.signal.aborted) return;
+    this.framed = framed;
+    this.refreshTargets();
+  }
+
+  /** The tiles or parts with the framed elements, in the order of the view. */
+  private framedParts(): UnboundedTileMeta[] {
+    const parts = new Set<UnboundedTileMeta>();
+    for (const [tile, productIds] of this.framed?.tiles ?? []) {
+      const own = this.places.own(tile);
+      for (const id of this.parts.has(own.tileId) ? productIds : productIds.slice(0, 1)) parts.add(this.partWith(own, id));
+    }
+    const order = new Map(this.cameraTargets.map((tile, i) => [tile.tileId, i])), rank = ({ tileId }: UnboundedTileMeta) => order.get(tileId) ?? order.size;
+    return [...parts].filter(part => !this.permanentFailed.has(part.tileId)).sort((a, b) => rank(a) - rank(b)).slice(0, MAX_PARTS);
+  }
+
   /** The box of one product, which must have geometry. */
   probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
     return this.bounds.ofProduct(tile, id, signal);
@@ -143,13 +164,14 @@ export class TileDemand {
   }
 
   private buildTargets(): UnboundedTileMeta[] {
-    if (!this.probeTile) return this.cameraTargets;
-    const probe = this.partsOf(this.probeTile), own = this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
+    const framed = this.framedParts();
+    if (!this.probeTile && !framed.length) return this.cameraTargets;
+    const probe = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
     // The part with the product first, then the others in their order.
     probe.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
     probe.length = Math.min(probe.length, MAX_PARTS);
-    const ids = new Set(probe.map(part => part.tileId));
-    return [...probe, ...this.cameraTargets.filter(tile => !ids.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
+    const first = new Map([...probe, ...framed].map(part => [part.tileId, part]));
+    return [...first.values(), ...this.cameraTargets.filter(tile => !first.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   private markPermanentFailure(id: number): void {

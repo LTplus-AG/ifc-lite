@@ -123,6 +123,7 @@ impl<'c> PassContext<'c> {
         decoder: &mut EntityDecoder<'c>,
         resolved: ResolvedInputs,
         sink: &mut dyn ProcessingSink,
+        has_converter: bool,
     ) -> Self {
         let ResolvedInputs {
             entity_index,
@@ -160,16 +161,7 @@ impl<'c> PassContext<'c> {
         // correct, and no slower than plain flat. Lifting this gate needs the
         // renderer to instance in the site frame too, verified in a browser; #4118
         // part B deliberately does not touch it.
-        let instancing_plan: Option<ifc_lite_geometry::MappedInstancePlan> =
-            (req.instancing && req.retain_meshes && coord_space != MeshCoordinateSpace::SiteLocal)
-                .then(|| {
-                    Arc::new(
-                        mapped_item_plan
-                            .into_iter()
-                            .filter(|(_, (count, _))| *count >= 2)
-                            .collect::<FxHashMap<u32, (u32, u32)>>(),
-                    )
-                });
+        let instancing_plan = super::scheduling::build_instancing_plan(req, coord_space, mapped_item_plan, has_converter);
         // #858 don't-bake exclusion, built only when the plan is armed; the
         // derivation (and why uniform maps are left out, #1807) lives in
         // `style::indexed_colour_split_guard_ids`, which the browser batch arms
@@ -276,6 +268,7 @@ pub(super) fn run<'c>(
     } = resolved;
 
     let geometry_start = mark(Mark::GeometryStart, Clock::now());
+    let converter = (!req.retain_meshes).then(|| sink.job_converter()).flatten();
     let element_material_color = element_material_fallbacks(&element_material_colors);
     let mut ctx = PassContext::new(
         content,
@@ -292,6 +285,7 @@ pub(super) fn run<'c>(
             mapped_item_plan,
         },
         sink,
+        converter.is_some(),
     );
     let finishes = finish_join(content, req, &facts, &ctx);
     let mut appearance = AppearanceResolver::new(
@@ -339,35 +333,39 @@ pub(super) fn run<'c>(
         let chunk_end = (chunk_start + current_chunk_size).min(total_jobs);
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
-        let Some((chunk_meshes, chunk_styles)) = super::scheduling::run_accepted_chunk(jobs_chunk, &ctx) else { break };
-
-        processed_jobs += jobs_chunk.len();
-        total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();
-        total_triangles += chunk_meshes
-            .iter()
-            .map(|m| m.triangle_count())
-            .sum::<usize>();
-
-        if !chunk_meshes.is_empty() {
-            total_meshes += chunk_meshes.len();
-            let emit_mesh_chunk_size = current_chunk_size.max(1);
-            for (emitted_meshes, emitted_styles) in chunk_meshes.chunks(emit_mesh_chunk_size).zip(chunk_styles.chunks(emit_mesh_chunk_size)) {
-                super::pass_finishes::emit_finishes(sink, finishes.as_ref(), emitted_styles);
-                sink.on_batch(emitted_meshes, processed_jobs, total_jobs);
+        if let Some(conv) = &converter {
+            let f = finishes.as_ref().map(|f| f.finishes_map());
+            let Some(chunk) = super::scheduling::run_accepted_converted_chunk(jobs_chunk, &ctx, f, conv) else { break };
+            processed_jobs += jobs_chunk.len();
+            total_meshes += chunk.meshes;
+            total_vertices += chunk.vertices;
+            total_triangles += chunk.triangles;
+            if !chunk.items.is_empty() {
+                sink.on_converted_batch(chunk.items, processed_jobs, total_jobs);
             }
-            if req.retain_meshes {
-                meshes.extend(chunk_meshes);
-            }
-            if !deferred_styles_applied {
-                replay_deferred_styles(
-                    &mut ctx,
-                    sink,
-                    &entity_jobs[..processed_jobs],
-                    &deferred_styled_item_positions,
-                    &indexed_colour_index,
-                    &mut deferred_style_refusals,
-                );
+            if !deferred_styles_applied && chunk.meshes > 0 {
+                replay_deferred_styles(&mut ctx, sink, &entity_jobs[..processed_jobs], &deferred_styled_item_positions, &indexed_colour_index, &mut deferred_style_refusals);
                 deferred_styles_applied = true;
+            }
+        } else {
+            let Some((chunk_meshes, chunk_styles)) = super::scheduling::run_accepted_chunk(jobs_chunk, &ctx) else { break };
+            processed_jobs += jobs_chunk.len();
+            total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();
+            total_triangles += chunk_meshes.iter().map(|m| m.triangle_count()).sum::<usize>();
+            if !chunk_meshes.is_empty() {
+                total_meshes += chunk_meshes.len();
+                let emit_mesh_chunk_size = current_chunk_size.max(1);
+                for (emitted_meshes, emitted_styles) in chunk_meshes.chunks(emit_mesh_chunk_size).zip(chunk_styles.chunks(emit_mesh_chunk_size)) {
+                    super::pass_finishes::emit_finishes(sink, finishes.as_ref(), emitted_styles);
+                    sink.on_batch(emitted_meshes, processed_jobs, total_jobs);
+                }
+                if req.retain_meshes {
+                    meshes.extend(chunk_meshes);
+                }
+                if !deferred_styles_applied {
+                    replay_deferred_styles(&mut ctx, sink, &entity_jobs[..processed_jobs], &deferred_styled_item_positions, &indexed_colour_index, &mut deferred_style_refusals);
+                    deferred_styles_applied = true;
+                }
             }
         }
         chunk_start = chunk_end;
@@ -377,22 +375,11 @@ pub(super) fn run<'c>(
     let geometry_time = mark(Mark::GeometryEnd, geometry_start.elapsed());
     drop(geometry_guard);
     Passed {
-        facts,
-        decoder,
-        ctx,
-        meshes,
-        finishes,
-        processed_jobs,
-        total_jobs,
-        total_meshes,
-        total_vertices,
-        total_triangles,
-        deferred_style_refusals,
-        geometry_time,
-        geometry_span,
+        facts, decoder, ctx, meshes, finishes, processed_jobs, total_jobs,
+        total_meshes, total_vertices, total_triangles, deferred_style_refusals,
+        geometry_time, geometry_span,
         spent: Spent {
-            _jobs: entity_jobs,
-            _indexed_colour_index: indexed_colour_index,
+            _jobs: entity_jobs, _indexed_colour_index: indexed_colour_index,
             _deferred_styled_item_positions: deferred_styled_item_positions,
             _appearance: appearance,
         },

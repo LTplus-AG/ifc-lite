@@ -24,9 +24,34 @@
 use super::model_structure::ModelStructure;
 use crate::mesh_frame::MeshFrame;
 use crate::style::SpecularMaterial;
-use crate::types::mesh::MeshData;
+use crate::types::mesh::{MeshData, RawInstanceOccurrence};
 use crate::types::response::QuickMetadataBootstrap;
-use std::sync::OnceLock;
+use std::any::Any;
+use std::sync::{Arc, OnceLock};
+
+/// One finished mesh from a product job, with its resolved finish and
+/// optional unplaced source shape (shared `Arc` across all users).
+#[non_exhaustive]
+pub struct JobMesh {
+    pub mesh: MeshData,
+    pub finish: Option<SpecularMaterial>,
+    /// The unplaced mesh this one was placed from. The same `Arc` for every user of the shape.
+    pub source: Option<Arc<ifc_lite_geometry::Mesh>>,
+}
+
+/// One product job's geometry output delivered to a [`JobConverter`].
+#[non_exhaustive]
+pub struct JobOutput {
+    pub meshes: Vec<JobMesh>,
+    /// Copies of a mapped item, never baked, each with its source shape.
+    pub occurrences: Vec<(RawInstanceOccurrence, Arc<ifc_lite_geometry::Mesh>, Option<SpecularMaterial>)>,
+}
+
+/// Thread-safe per-job converter invoked on each worker thread right after a
+/// product finishes meshing (when `retain_meshes == false`), turning owned
+/// meshes and unbaked occurrences into a compact caller-owned payload before
+/// the chunk collects.
+pub type JobConverter = Arc<dyn Fn(JobOutput) -> Box<dyn Any + Send> + Send + Sync>;
 
 /// The frame a pass bakes its vertices in (#5407).
 ///
@@ -82,6 +107,17 @@ pub trait ProcessingSink {
     /// the same index in `ProcessingResult::instances`, with `None` when
     /// its style authors no finish.
     fn on_instance_finishes(&mut self, _finishes: &[Option<SpecularMaterial>]) {}
+    /// Optional per-job converter running inside each worker thread when
+    /// `retain_meshes == false`; outputs arrive in exact job order at
+    /// [`Self::on_converted_batch`].
+    fn job_converter(&self) -> Option<JobConverter> { None }
+    /// One chunk of converted per-job payloads in exact job order.
+    fn on_converted_batch(
+        &mut self,
+        _items: Vec<Box<dyn Any + Send>>,
+        _processed: usize,
+        _total: usize,
+    ) {}
 }
 
 impl ProcessingSink for () {}

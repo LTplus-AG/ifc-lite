@@ -61,7 +61,7 @@ mod schema_detection;
 mod sink;
 #[doc(hidden)]
 pub use sink::ClosureSink;
-pub use sink::{FrameEvent, OnBatch, ProcessingSink};
+pub use sink::{FrameEvent, JobConverter, JobMesh, JobOutput, OnBatch, ProcessingSink};
 mod site_local;
 
 pub use quick_metadata::is_quick_spatial_type_ci;

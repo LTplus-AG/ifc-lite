@@ -136,7 +136,7 @@ impl GeometryRouter {
                 .get(&key)
                 .cloned();
             if let Some(entry) = hit {
-                let mesh = stamp_direct_instance(entry.mesh.clone(), entry.rep);
+                let mesh = stamp_direct_instance((*entry.mesh).clone(), entry.rep);
                 return Ok(CacheAdmission::Hit(mesh, entry.reports.clone()));
             }
             // Snapshot this processor's failure log before building, so
@@ -252,8 +252,9 @@ impl GeometryRouter {
         if let Some(reports) = reports.filter(|_| cacheable) {
             // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
             // single-Mutex critical section serializes the pool on every miss.
+            let shared_mesh = Arc::new(mesh.clone());
             let cached = Arc::new(CachedItem {
-                mesh: mesh.clone(),
+                mesh: Arc::clone(&shared_mesh),
                 rep,
                 reports,
             });
@@ -262,6 +263,14 @@ impl GeometryRouter {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(key, cached);
+            if let Some(rep_id) = rep {
+                cache
+                    .by_rep_identity
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(rep_id)
+                    .or_insert(shared_mesh);
+            }
         }
         stamp_direct_instance(mesh, rep)
     }

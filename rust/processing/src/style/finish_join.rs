@@ -254,6 +254,11 @@ impl<'c> ModelFinishes<'c> {
         self.finishes.is_empty()
     }
 
+    /// Read-only finish index (`Sync`) for worker-thread lookup on the converter path.
+    pub(crate) fn finishes_map(&self) -> &FxHashMap<u32, SpecularMaterial> {
+        &self.finishes
+    }
+
     /// The finish of a mesh or occurrence whose colour came from `source`
     /// (from production, paired with the mesh): exact, no colour compared.
     pub fn finish_for_source(&self, source: StyleSource) -> Option<SpecularMaterial> {

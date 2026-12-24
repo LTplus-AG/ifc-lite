@@ -233,7 +233,8 @@ impl GeometryRouter {
             shared
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(source_id, Arc::new(mesh));
+                .entry(source_id)
+                .or_insert_with(|| Arc::new(mesh));
         }
         Ok(())
     }

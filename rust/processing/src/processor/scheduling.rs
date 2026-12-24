@@ -4,9 +4,194 @@
 
 //! Rayon task granularity for the element loop in `process`.
 
-use super::{job::EntityJob, jobs::run_job, pass::PassContext};
+use super::{
+    job::EntityJob,
+    jobs::{run_job, run_job_for_converter},
+    pass::PassContext,
+    request::ProcessingRequest,
+    sink::{JobConverter, JobMesh, JobOutput},
+};
+use crate::mesh_frame::MeshCoordinateSpace;
+use crate::style::SpecularMaterial;
 use crate::types::mesh::MeshData;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+use std::any::Any;
+use std::sync::Arc;
+
+/// High tag bit identifying direct-solid `rep_identity` values in `item_dedup_cache`.
+const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
+
+/// Arm the #1623 don't-bake plan. With a converter, every copy of a repeated
+/// mapped source becomes an occurrence (template id `0` matches no entity), so
+/// hiding the lowest id never breaks the rest. `SiteLocal` stays flat as before.
+pub(super) fn build_instancing_plan(
+    req: &ProcessingRequest,
+    coord_space: MeshCoordinateSpace,
+    mapped_item_plan: FxHashMap<u32, (u32, u32)>,
+    has_converter: bool,
+) -> Option<ifc_lite_geometry::MappedInstancePlan> {
+    (req.instancing && (req.retain_meshes || has_converter) && coord_space != MeshCoordinateSpace::SiteLocal)
+        .then(|| {
+            Arc::new(
+                mapped_item_plan
+                    .into_iter()
+                    .filter(|(_, (count, _))| *count >= 2)
+                    .map(|(id, (count, template))| (id, (count, if has_converter { 0 } else { template })))
+                    .collect::<FxHashMap<u32, (u32, u32)>>(),
+            )
+        })
+}
+
+pub(super) struct ConvertedChunk {
+    pub(super) items: Vec<Box<dyn Any + Send>>,
+    pub(super) meshes: usize,
+    pub(super) vertices: usize,
+    pub(super) triangles: usize,
+}
+
+struct ConvertedJob {
+    item: Option<Box<dyn Any + Send>>,
+    meshes: usize,
+    vertices: usize,
+    triangles: usize,
+}
+
+fn lookup_mesh_source(mesh: &MeshData, ctx: &PassContext<'_>) -> Option<Arc<ifc_lite_geometry::Mesh>> {
+    let inst = mesh.instance.as_ref()?;
+    if !inst.instanceable || inst.canonical_transform.is_some() {
+        return None;
+    }
+    if inst.rep_identity & DIRECT_SOLID_TAG != 0 {
+        ctx.item_dedup_cache.get_by_rep_identity(inst.rep_identity)
+    } else {
+        let source_id = inst.rep_identity as u32;
+        ctx.mapped_item_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&source_id)
+            .cloned()
+    }
+}
+
+fn convert_job(
+    job: &EntityJob,
+    ctx: &PassContext<'_>,
+    finishes: Option<&FxHashMap<u32, SpecularMaterial>>,
+    converter: &JobConverter,
+) -> ConvertedJob {
+    let (mut raw_meshes, raw_occurrences) = run_job_for_converter(job, ctx, true);
+    let mut occurrences = Vec::with_capacity(raw_occurrences.len());
+    if !raw_occurrences.is_empty() {
+        let mut missing_source = false;
+        {
+            let map = ctx
+                .mapped_item_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (occ, style) in raw_occurrences {
+                let Some(source) = map.get(&(occ.rep_identity as u32)).cloned() else {
+                    missing_source = true;
+                    break;
+                };
+                let finish = finishes.and_then(|f| f.get(&style.style()?).copied());
+                occurrences.push((occ, source, finish));
+            }
+        }
+        if missing_source {
+            // Source was not cached (e.g. multi-part or CSG-budget trip): bake
+            // this copy flat as meshes so it is never dropped.
+            occurrences.clear();
+            raw_meshes = run_job_for_converter(job, ctx, false).0;
+        }
+    }
+
+    let mut nmeshes = occurrences.len();
+    let mut nverts = 0usize;
+    let mut ntris = 0usize;
+    for (_, src, _) in &occurrences {
+        nverts += src.vertex_count();
+        ntris += src.triangle_count();
+    }
+    let mut meshes = Vec::with_capacity(raw_meshes.len());
+    for p in raw_meshes {
+        nmeshes += 1;
+        nverts += p.mesh.vertex_count();
+        ntris += p.mesh.triangle_count();
+        let finish = finishes.and_then(|f| f.get(&p.style.style()?).copied());
+        let source = lookup_mesh_source(&p.mesh, ctx);
+        meshes.push(JobMesh { mesh: p.mesh, finish, source });
+    }
+    if meshes.is_empty() && occurrences.is_empty() {
+        return ConvertedJob { item: None, meshes: 0, vertices: 0, triangles: 0 };
+    }
+    ConvertedJob {
+        item: Some(converter(JobOutput { meshes, occurrences })),
+        meshes: nmeshes,
+        vertices: nverts,
+        triangles: ntris,
+    }
+}
+
+fn collect_converted(results: Vec<ConvertedJob>) -> ConvertedChunk {
+    let mut items = Vec::with_capacity(results.len());
+    let (mut meshes, mut vertices, mut triangles) = (0, 0, 0);
+    for job in results {
+        if let Some(item) = job.item {
+            items.push(item);
+        }
+        meshes += job.meshes;
+        vertices += job.vertices;
+        triangles += job.triangles;
+    }
+    ConvertedChunk { items, meshes, vertices, triangles }
+}
+
+/// Like [`run_accepted_chunk`], but converts each job's produced output inside
+/// the worker thread via `converter`, preserving identical task & cut-cache order.
+pub(super) fn run_accepted_converted_chunk(
+    jobs: &mut [EntityJob],
+    ctx: &PassContext<'_>,
+    finishes: Option<&FxHashMap<u32, SpecularMaterial>>,
+    converter: &JobConverter,
+) -> Option<ConvertedChunk> {
+    let mark = ctx.cancel.as_ref().map(|_| {
+        ctx.raw_instance_collector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    });
+    let short_chunk = jobs.len() <= 1
+        || rayon::current_num_threads() <= 1
+        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024);
+    #[cfg(not(target_arch = "wasm32"))]
+    let use_inline = ctx.cut_cache.is_none() || ifc_lite_geometry::resource::ambient_scope_active();
+    #[cfg(target_arch = "wasm32")]
+    let use_inline = true;
+    let results = if short_chunk && use_inline && rayon::current_thread_index().is_some() {
+        jobs.iter().map(|job| convert_job(job, ctx, finishes, converter)).collect()
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let out = if let Some(cache) = &ctx.cut_cache {
+            cut_group_tasks(jobs, cache, |job| convert_job(job, ctx, finishes, converter))
+        } else {
+            element_tasks(jobs).map(|job| convert_job(job, ctx, finishes, converter)).collect()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let out = element_tasks(jobs).map(|job| convert_job(job, ctx, finishes, converter)).collect();
+        out
+    };
+    if let (Some(cancel), Some(mark)) = (&ctx.cancel, mark) {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            ctx.raw_instance_collector
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .truncate(mark);
+            return None;
+        }
+    }
+    Some(collect_converted(results))
+}
 
 /// One chunk's jobs, in job order, split for the sink: the meshes, and the
 /// source of each one's colour (#10698), the same length and order. The sink

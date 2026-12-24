@@ -304,8 +304,11 @@ impl Mesh {
         self.positions.is_empty()
     }
 
-    /// Calculate bounds (min, max) - optimized with chunk iteration
-    #[inline]
+    /// Calculate bounds (min, max) - optimized with chunk iteration.
+    /// One copy in the wasm engine, for its size: inlined, the loop was there
+    /// more than fifty times. Native builds may still inline it.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn bounds(&self) -> (Point3<f32>, Point3<f32>) {
         if self.is_empty() {
             return (Point3::origin(), Point3::origin());

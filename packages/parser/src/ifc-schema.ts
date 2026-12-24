@@ -13,7 +13,7 @@ import { getCanonicalEntityName, type SchemaEntityNameSnapshot } from './schema-
 import { getSchemaRegistry, getAllAttributesForEntity, isKnownEntity, getInheritanceChainForEntity, getEntityMetadata } from './generated/schema-registry.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
 import { schemaFromIdentifier } from './schema-family.js';
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, getIfcDataTypes, type IfcEntityInfo } from '@ifc-lite/data';
+import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, getIfcDataTypes, resolveSchemaEntityAttributeNames, type IfcEntityInfo } from '@ifc-lite/data';
 
 // Union map across every bundled IFC schema (2X3 + 4 + 4X3). The parser
 // has to categorize entities from ANY schema the user loads — so the
@@ -227,8 +227,8 @@ function registryForAttributeNames(family: NonNullable<ReturnType<typeof registr
     return registry;
 }
 
-/** Attribute names in one model schema, falling back to the bundled union. */
-export function getAttributeNamesForSchema(type: string, schema: string | undefined, snapshot?: SchemaEntityNameSnapshot): string[] {
+/** Like {@link getAttributeNamesForSchema}, returning `undefined` for unknown classes and `[]` for known 0-attribute classes (`IfcVertex`, #15086). */
+export function resolveAttributeNamesForSchema(type: string, schema: string | undefined, snapshot?: SchemaEntityNameSnapshot): string[] | undefined {
     const family = registryFamily(schema);
     if (family) {
         const registry = registryForAttributeNames(family, snapshot);
@@ -236,7 +236,16 @@ export function getAttributeNamesForSchema(type: string, schema: string | undefi
         const attributes = canonical ? registry.entities[canonical]?.allAttributes : undefined;
         if (attributes) return attributes.map(attribute => attribute.name);
     }
-    return getAttributeNamesAcrossSchemas(type);
+    if (getEntityMetadata(type)) return getAllAttributesForEntity(type).map(a => a.name);
+    const canonical = resolveEntityNameAlias(type);
+    if (getNonEntityNamesUpper().has(canonical.toUpperCase())) return undefined;
+    const bundled = resolveSchemaEntityAttributeNames(canonical, family);
+    return bundled ? [...bundled] : undefined;
+}
+
+/** Attribute names in one model schema, falling back to the bundled union. */
+export function getAttributeNamesForSchema(type: string, schema: string | undefined, snapshot?: SchemaEntityNameSnapshot): string[] {
+    return resolveAttributeNamesForSchema(type, schema, snapshot) ?? [];
 }
 
 /**

@@ -1692,6 +1692,49 @@ describe('CsvConnector.match: created entities follow the model schema (#14984)'
     expect(matchByName(connector, 'Layer-2')).toEqual([1]);
     expect(getExactTypeName).not.toHaveBeenCalled();
   });
+
+  it('#15086: retyping a parsed IfcWall to known 0-attribute IfcVertex drops Name and GlobalId matches, while an unknown class keeps fallback', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall-1', name: 'OriginalWall' },
+    ]);
+    entities.getTypeName = () => 'IfcWall';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings, undefined, 'IFC4');
+
+    const matchByGlobalId = (globalId: string) =>
+      connector
+        .match(connector.parse(`GlobalId,Note\n${globalId},ok`), {
+          matchStrategy: { type: 'globalId', column: 'GlobalId' },
+          propertyMappings: [],
+        })
+        .flatMap((m) => m.matchedEntityIds);
+
+    view.setAttribute(1, 'Name', 'RenamedWall');
+    expect(matchByName(connector, 'RenamedWall')).toEqual([1]);
+    expect(matchByGlobalId('guid-wall-1')).toEqual([1]);
+
+    // Known IFC class with zero explicit attributes: neither Name nor GlobalId matches.
+    view.setEntityType(1, 'IfcVertex');
+    expect(matchByName(connector, 'RenamedWall')).toEqual([]);
+    expect(matchByName(connector, 'OriginalWall')).toEqual([]);
+    expect(matchByGlobalId('guid-wall-1')).toEqual([]);
+
+    // Undo restores Name and GlobalId matching.
+    view.removeTypeMutation(1);
+    expect(matchByName(connector, 'RenamedWall')).toEqual([1]);
+    expect(matchByGlobalId('guid-wall-1')).toEqual([1]);
+
+    // Genuinely unknown class keeps the existing fallback behavior.
+    view.setEntityType(1, 'IfcUnknownVendorClass');
+    expect(matchByName(connector, 'RenamedWall')).toEqual([1]);
+    expect(matchByGlobalId('guid-wall-1')).toEqual([1]);
+
+    // EXPRESS defined types (not entity classes) are also unknown layouts, not 0-attribute entities.
+    view.setEntityType(1, 'IfcLengthMeasure');
+    expect(matchByName(connector, 'RenamedWall')).toEqual([1]);
+    expect(matchByGlobalId('guid-wall-1')).toEqual([1]);
+  });
 });
 
 /**

@@ -729,4 +729,32 @@ describe('BulkQueryEngine: created entities follow the model schema (#14984)', (
     expect(engine.select({ namePattern: '^Layer-2$' })).toEqual([1]);
     expect(typeLookups).toBe(0);
   });
+
+  it('#15086: retyping a parsed IfcWall to known 0-attribute IfcVertex drops Name matches, while an unknown class keeps fallback', () => {
+    const entities = makeEntities(1);
+    entities.getTypeName = () => 'IfcWall';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const engine = new BulkQueryEngine(
+      entities,
+      view,
+      null,
+      { get: () => 'OriginalWall' },
+      undefined,
+      'IFC4',
+    );
+
+    view.setAttribute(1, 'Name', 'RenamedWall');
+    expect(engine.select({ namePattern: '^RenamedWall$' })).toEqual([1]);
+
+    view.setEntityType(1, 'IfcVertex');
+    expect(engine.select({ namePattern: '^RenamedWall$' })).toEqual([]);
+    expect(engine.select({ namePattern: '^OriginalWall$' })).toEqual([]);
+
+    view.removeTypeMutation(1);
+    expect(engine.select({ namePattern: '^RenamedWall$' })).toEqual([1]);
+
+    view.setEntityType(1, 'IfcUnknownVendorClass');
+    expect(engine.select({ namePattern: '^RenamedWall$' })).toEqual([1]);
+  });
 });

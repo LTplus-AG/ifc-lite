@@ -42,4 +42,49 @@ describe('resolveEffectiveEntityRecord (#5009 review)', () => {
     expect(record.attributes[4]).toEqual(['#3']);
     expect(record.attributes[5]).toBeNull();
   });
+
+  it('#15086: retyping to known 0-attribute IfcVertex emits an empty record, while an unknown class keeps source attributes', () => {
+    const vertex = resolveEffectiveEntityRecord(wall, {
+      retype: 'IfcVertex',
+      named: [['Name', "'ShouldNotApply'"]],
+      positional: [],
+    }, 'IFC4');
+    expect(vertex.type).toBe('IfcVertex');
+    expect(vertex.names).toEqual([]);
+    expect(vertex.attributes).toEqual([]);
+
+    const vertexWithoutSchema = resolveEffectiveEntityRecord(wall, {
+      retype: 'IfcVertex',
+      named: [['Name', "'ShouldNotApply'"]],
+      positional: [],
+    }, undefined);
+    expect(vertexWithoutSchema.type).toBe('IfcVertex');
+    expect(vertexWithoutSchema.names).toEqual([]);
+    expect(vertexWithoutSchema.attributes).toEqual([]);
+
+    const fromVertexToWall = resolveEffectiveEntityRecord(
+      { type: 'IfcVertex', attributes: [] },
+      { retype: 'IfcWall', named: [], positional: [] },
+      'IFC4',
+    );
+    expect(fromVertexToWall.type).toBe('IfcWall');
+    expect(fromVertexToWall.attributes).toEqual(Array(fromVertexToWall.names.length).fill(null));
+
+    const unknown = resolveEffectiveEntityRecord(wall, {
+      retype: 'IfcUnknownVendorClass',
+      named: [],
+      positional: [],
+    }, 'IFC4');
+    expect(unknown.type).toBe('IfcUnknownVendorClass');
+    expect(unknown.names).toEqual([]);
+    expect(unknown.attributes).toEqual(wall.attributes);
+
+    const definedType = resolveEffectiveEntityRecord(wall, {
+      retype: 'IfcLengthMeasure',
+      named: [],
+      positional: [],
+    }, 'IFC4');
+    expect(definedType.names).toEqual([]);
+    expect(definedType.attributes).toEqual(wall.attributes);
+  });
 });

@@ -1,5 +1,32 @@
 # @ifc-lite/renderer
 
+## 9.5.0
+
+### Minor Changes
+
+- [#14884](https://github.com/LTplus-AG/ifc-lite/pull/14884) [`396128c`](https://github.com/LTplus-AG/ifc-lite/commit/396128cf8a6d2e0412e72f7471022f93eac66b35) Thanks [@louistrue](https://github.com/louistrue)! - `Camera.getMoveCount()` tells whether somebody has moved the camera. It rises with every change of the view a caller makes and with every tween it starts, but not while a tween or inertia that is already running moves the camera on. An app that computes a view in the background needs this to drop a late result: the camera is moved from many places, and comparing poses cannot tell a new move from the end of an earlier animation.
+  
+  `animateTo` and `animateToWithUp` apply the pose at once when the duration is not a finite number. Before, the camera did not get there and the returned promise never resolved.
+
+### Patch Changes
+
+- [#14613](https://github.com/LTplus-AG/ifc-lite/pull/14613) [`84afde6`](https://github.com/LTplus-AG/ifc-lite/commit/84afde6eacb922903c24b042d37fcb3ecace17d8) Thanks [@louistrue](https://github.com/louistrue)! - A click or hover on a small model in the moment before its scene is finished no longer stops the viewer from saving that scene, so the next open is fast again ([#14580](https://github.com/LTplus-AG/ifc-lite/issues/14580)). Selecting an element in that moment could have the same effect. The capture now ignores the mesh copies made for picking and highlighting; any other individual mesh still prevents it.
+
+- [#14550](https://github.com/LTplus-AG/ifc-lite/pull/14550) [`0c07f36`](https://github.com/LTplus-AG/ifc-lite/commit/0c07f36f02f5b4df8acfd5c7b14e78053bb5c243) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: move the appearance editing of `Scene` into `SceneAppearanceLayer` (`scene-appearance-layer.ts`) and its bucket batch building into `SceneBatchLayer` (`scene-batch-layer.ts`). Rendering and the public API are unchanged.
+
+- [#14550](https://github.com/LTplus-AG/ifc-lite/pull/14550) [`0c07f36`](https://github.com/LTplus-AG/ifc-lite/commit/0c07f36f02f5b4df8acfd5c7b14e78053bb5c243) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: move the state of `Scene` into a `SceneCore` base class (`scene-core.ts`) and its GPU-instancing methods into `SceneInstanceLayer` (`scene-instance-layer.ts`). Rendering and the public API are unchanged.
+
+- [#14550](https://github.com/LTplus-AG/ifc-lite/pull/14550) [`0c07f36`](https://github.com/LTplus-AG/ifc-lite/commit/0c07f36f02f5b4df8acfd5c7b14e78053bb5c243) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: move the mesh registry, bucket keys and shared frames of `Scene` into `SceneGeometryLayer` (`scene-geometry-layer.ts`) and its GPU/host residency into `SceneResidencyLayer` (`scene-residency-layer.ts`). Rendering and the public API are unchanged.
+
+- [#14550](https://github.com/LTplus-AG/ifc-lite/pull/14550) [`0c07f36`](https://github.com/LTplus-AG/ifc-lite/commit/0c07f36f02f5b4df8acfd5c7b14e78053bb5c243) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: move the partial batches, colour overrides and textured meshes of `Scene` into `SceneOverrideLayer` (`scene-override-layer.ts`) and its entity removal, movement and placement into `SceneEntityLayer` (`scene-entity-layer.ts`). Rendering and the public API are unchanged.
+
+- [#14781](https://github.com/LTplus-AG/ifc-lite/pull/14781) [`7318d29`](https://github.com/LTplus-AG/ifc-lite/commit/7318d2964b5f9504df3d6907591dab0093bed0cc) Thanks [@louistrue](https://github.com/louistrue)! - A scene drawn from its stored snapshot without source meshes now reports the triangles of all its elements, not only the GPU-instanced ones.
+
+- [#14630](https://github.com/LTplus-AG/ifc-lite/pull/14630) [`a155e0a`](https://github.com/LTplus-AG/ifc-lite/commit/a155e0a8de9dcb5d80c791645c96de9120b12a98) Thanks [@louistrue](https://github.com/louistrue)! - No outline is drawn between the tiles of a terrain any more. Terrain is cut into tiles that are entities of their own, and the edge pass drew each cut as an object outline, a grid on the ground. The outlines of the model on the terrain, of a selected tile and between ordinary elements are unchanged. This applies wherever two meshes with `smoothNormals` touch: as inside one mesh, only a crease or a step of more than about 1% of the view distance gets a line. In an HDR render, an opaque mesh with a roughness below 0.55 and no colour override keeps its outline, because reflections use that value; terrain is matte and not affected. The faded surroundings of the X-Ray view follow the same rule.
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de), [`b851dac`](https://github.com/LTplus-AG/ifc-lite/commit/b851dac810a39147b296e44e4494057799ebd0b1)]:
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/geometry@12.0.1
+
 ## 9.4.1
 
 ### Patch Changes

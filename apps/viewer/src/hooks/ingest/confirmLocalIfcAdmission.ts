@@ -66,7 +66,7 @@ function isPlainUtf8StepHead(head: ArrayBuffer): boolean {
 /** Inspect only the header before a primary scene reset or a cold-tier change. */
 export async function preflightLocalIfcSource(file: File, options: {
   admit: (bytes: number, head: ArrayBuffer) => Promise<boolean>; isCurrent: () => boolean;
-  onFailure: (error: unknown) => void; finish: () => void;
+  onFailure: (error: unknown) => unknown; finish: () => void;
 }): Promise<ArrayBuffer | null> {
   try {
     const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
@@ -90,7 +90,7 @@ export async function preflightLocalIfcSource(file: File, options: {
     }
     return head;
   } catch (error) {
-    if (options.isCurrent()) options.onFailure(error);
+    if (options.isCurrent()) await options.onFailure(error);
     options.finish(); return null;
   }
 }
@@ -98,7 +98,7 @@ export async function preflightLocalIfcSource(file: File, options: {
 /** Keep the loader's pre-reset and server-fallback phases on one decision owner. */
 export function createLocalIfcLoadAdmission(file: File, options: {
   isCurrent: () => boolean; signal: AbortSignal;
-  onCancel: () => void; onFailure: (error: unknown) => void; finish: () => void;
+  onCancel: () => void; onFailure: (error: unknown) => unknown; finish: () => void;
 }) {
   let server: (bytes: number) => Promise<boolean> = async () => false;
   let sourceAllowsServer = true;

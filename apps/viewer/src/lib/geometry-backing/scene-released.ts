@@ -5,6 +5,7 @@
 import { isSeededSnapshot } from '@/lib/object-count';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
+import { storedSceneRead } from './stored-scene-read';
 
 /** What is asked for its scene: the renderer, or a part of it. */
 type SceneHost = { getScene?: () => object | null | undefined };
@@ -42,7 +43,7 @@ export function hasVisibleStoredFlatModels(): boolean {
   return false;
 }
 
-/** Whether measuring and snapping must read shapes back asynchronously (released or reopened stored copy). */
+/** Whether measuring and snapping must read shapes back asynchronously (released, reopened stored copy, or draw-first reopen in flight). */
 export function sceneNeedsMeasureReadback(renderer: SceneHost): boolean {
-  return sceneHoldsReleasedShapes(renderer) || hasVisibleStoredFlatModels();
+  return sceneHoldsReleasedShapes(renderer) || hasVisibleStoredFlatModels() || Boolean(storedSceneRead());
 }

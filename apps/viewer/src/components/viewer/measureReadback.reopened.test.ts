@@ -13,7 +13,9 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import type { MeshData } from '@ifc-lite/geometry';
 import { Camera, RaycastEngine, type Renderer } from '@ifc-lite/renderer';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { feedReadbackAt } from '@/lib/geometry-backing/readback-measure';
@@ -27,6 +29,8 @@ import { handlePointClick } from './measurePointMode.js';
 import { cancelMeasureReadbacks } from './measureReadback.js';
 import { measureReadbacksIdle } from './measureReadbackGate.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
+import { snapshotTypeIndex } from './snapshot-type-index.js';
+import { TypeHiddenIndex } from './type-hidden-index.js';
 
 function makeCanvas(width = 800, height = 600): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -71,6 +75,7 @@ function makeMeasureContext(
   camera: Camera,
   canvas: HTMLCanvasElement,
   snapEnabled = true,
+  hiddenIds: Set<number> = new Set<number>(),
 ): { ctx: MouseHandlerContext; snapped: Array<unknown> } {
   const snapped: Array<unknown> = [];
   const ctx = {
@@ -80,7 +85,7 @@ function makeMeasureContext(
     activeToolRef: { current: 'measure' },
     snapEnabledRef: { current: snapEnabled },
     edgeLockStateRef: { current: getDefaultEdgeLockState() },
-    hiddenEntitiesRef: { current: new Set<number>() },
+    hiddenEntitiesRef: { current: hiddenIds },
     isolatedEntitiesRef: { current: null },
     lastHoverSnapTimeRef: { current: 0 },
     lastCameraStateRef: { current: null },
@@ -296,5 +301,100 @@ describe('Measuring and snapping on reopened models (#14770)', () => {
 
     useViewerStore.setState({ activeTool: 'select' });
     assert.equal(rig.renderer.raycastScene(400, 300), null, 'leaving Measure drops stored flat meshes from raycast');
+  });
+
+  it('waits while a reopened model\'s drawn scene is still reading its data instead of missing flat walls (#14752)', async () => {
+    await firstOpening(OCCURRENCES);
+    await reopen({
+      inGap: async () => {
+        useViewerStore.setState({ activeTool: 'measure', measureMode: 'point', measurePointLast: null, measurePointLive: null });
+        const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+        const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, false);
+        handlePointClick(harness.ctx, 400, 300);
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        assert.equal(useViewerStore.getState().measurePointLast, null, 'waits while drawn stored scene is still reading');
+      },
+    });
+    await settleReadback();
+    const placed = useViewerStore.getState().measurePointLast;
+    assert.ok(placed, 'places point on flat Wall 5 once reopen publishes and stored shapes are read');
+    assert.ok(
+      Math.abs(placed.x - 20.5) < 0.05 && Math.abs(placed.y - 0.5) < 0.05 && Math.abs(placed.z - 1.0) < 0.05,
+      `hits front face center (20.5, 0.5, 1), got ${JSON.stringify(placed)}`,
+    );
+  });
+
+  it('refuses without hanging or placing a partial point when a drawn stored scene read is withdrawn (#14752)', async () => {
+    await firstOpening(OCCURRENCES);
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, false);
+    const endRead = storedSceneDrawn({ id: MODEL, name: 'house.ifc' });
+    try {
+      handlePointClick(harness.ctx, 400, 300);
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      assert.equal(useViewerStore.getState().measurePointLast, null, 'waits while drawn stored scene read is open');
+
+      endRead(false);
+      await settleReadback();
+      assert.equal(useViewerStore.getState().measurePointLast, null, 'never places a point for a click on a withdrawn stored scene');
+    } finally {
+      endRead(false);
+    }
+
+    // Once the withdrawn read has ended, subsequent clicks measure normally against whatever is loaded.
+    handlePointClick(harness.ctx, 400, 300);
+    await settleReadback();
+    const placed = useViewerStore.getState().measurePointLast;
+    assert.ok(placed, 'measuring resumes normally after the withdrawn read ends');
+    assert.ok(Math.abs(placed.x - 20.5) < 0.05 && Math.abs(placed.z - 1.0) < 0.05);
+  });
+
+  it('measures stored type-library shapes (geometryClass 2) in Types view and hides them in Model view', async () => {
+    const typeWall: MeshData = { ...wall(8, 30, [0.8, 0.8, 0.2, 1]), ifcType: 'IfcWallType', geometryClass: 2 };
+    await firstOpening(OCCURRENCES, [typeWall]);
+    const firstMeshes = useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes ?? [];
+    const { typeVisibility, structuralViewMode } = useViewerStore.getState();
+    const baseSettings = { hasOccurrenceGeometry: true, typeVisibility, structuralViewMode };
+    const firstIndex = new TypeHiddenIndex();
+    const firstTypesHidden = firstIndex.update(firstMeshes, { ...baseSettings, viewMode: 'types' as const }).ids;
+    const firstModelHidden = firstIndex.update(firstMeshes, { ...baseSettings, viewMode: 'model' as const }).ids;
+
+    const firstRig = wireRaycastRenderer([30.5, 0.5, 5], [30.5, 0.5, 0.5]);
+    const firstTypesHarness = makeMeasureContext(firstRig.renderer, firstRig.camera, firstRig.canvas, false, firstTypesHidden);
+    handlePointClick(firstTypesHarness.ctx, 400, 300);
+    await settleReadback();
+    const firstPlaced = useViewerStore.getState().measurePointLast;
+    assert.ok(firstPlaced, 'first opening measures geometryClass 2 shape in Types view');
+    assert.ok(Math.abs(firstPlaced.x - 30.5) < 0.05 && Math.abs(firstPlaced.z - 1.0) < 0.05);
+
+    useViewerStore.setState({ measurePointLast: null, measurePointLive: null });
+    const firstModelHarness = makeMeasureContext(firstRig.renderer, firstRig.camera, firstRig.canvas, false, firstModelHidden);
+    handlePointClick(firstModelHarness.ctx, 400, 300);
+    await settleReadback();
+    assert.equal(useViewerStore.getState().measurePointLast, null, 'first opening does not hit geometryClass 2 shape in Model view');
+
+    await reopen();
+    const reopenedIndex = snapshotTypeIndex();
+    assert.ok(reopenedIndex, 'reopen installed snapshot type index');
+    const reopenedTypesHidden = reopenedIndex.hiddenFor({ ...baseSettings, viewMode: 'types' }).ids;
+    const reopenedModelHidden = reopenedIndex.hiddenFor({ ...baseSettings, viewMode: 'model' }).ids;
+
+    useViewerStore.setState({ activeTool: 'measure', measureMode: 'point', measurePointLast: null, measurePointLive: null });
+    const reopenedRig = wireRaycastRenderer([30.5, 0.5, 5], [30.5, 0.5, 0.5]);
+    const reopenedTypesHarness = makeMeasureContext(reopenedRig.renderer, reopenedRig.camera, reopenedRig.canvas, false, reopenedTypesHidden);
+    handlePointClick(reopenedTypesHarness.ctx, 400, 300);
+    await settleReadback();
+    const reopenedPlaced = useViewerStore.getState().measurePointLast;
+    assert.ok(reopenedPlaced, 'reopened model measures geometryClass 2 shape in Types view');
+    assert.ok(
+      Math.abs(reopenedPlaced.x - firstPlaced.x) < 1e-3 && Math.abs(reopenedPlaced.y - firstPlaced.y) < 1e-3 && Math.abs(reopenedPlaced.z - firstPlaced.z) < 1e-3,
+      `reopened Types view hit matches first opening (${JSON.stringify(reopenedPlaced)} vs ${JSON.stringify(firstPlaced)})`,
+    );
+
+    useViewerStore.setState({ measurePointLast: null, measurePointLive: null });
+    const reopenedModelHarness = makeMeasureContext(reopenedRig.renderer, reopenedRig.camera, reopenedRig.canvas, false, reopenedModelHidden);
+    handlePointClick(reopenedModelHarness.ctx, 400, 300);
+    await settleReadback();
+    assert.equal(useViewerStore.getState().measurePointLast, null, 'reopened model does not hit geometryClass 2 shape in Model view');
   });
 });

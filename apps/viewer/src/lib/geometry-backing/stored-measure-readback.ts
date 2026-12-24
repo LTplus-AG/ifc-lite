@@ -36,8 +36,9 @@ import {
   readStoredModels,
   type StoredBinding,
 } from './stored-flat-meshes';
+import { storedSceneRead } from './stored-scene-read';
 
-const MAX_PREPARE_ATTEMPTS = 4;
+const MAX_PREPARE_ATTEMPTS = 5;
 
 /** The resident raycast never tests annotation or grid overlays. */
 function isMeasureOverlay(ifcType: string | undefined): boolean {
@@ -87,16 +88,20 @@ export class StoredMeasureFeeder {
   constructor(private readonly renderer: Renderer) {
     const store = peekViewerStore();
     if (store) {
-      store.subscribe((state, previous) => {
+      const weak = new WeakRef(this);
+      const unsub = store.subscribe((state, previous) => {
+        const self = weak.deref();
+        if (!self) { unsub(); return; }
         if (
           state.models !== previous.models
           || state.geometryContentVersion !== previous.geometryContentVersion
           || state.modelPlacement !== previous.modelPlacement
+          || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
           || state.mutationVersion !== previous.mutationVersion
           || state.mutationViews !== previous.mutationViews
           || (previous.activeTool === 'measure' && state.activeTool !== 'measure')
         ) {
-          this.clear();
+          self.clear();
         }
       });
     }
@@ -113,6 +118,17 @@ export class StoredMeasureFeeder {
   /** Read and install stored flat meshes for raycast/snap, coalescing concurrent calls. */
   async prepare(): Promise<FeedOutcome> {
     for (let attempt = 0; attempt < MAX_PREPARE_ATTEMPTS; attempt++) {
+      const unread = storedSceneRead();
+      if (unread) {
+        try {
+          await unread;
+        } catch (error) {
+          this.clear();
+          this.lastError = error instanceof Error ? error : new Error(String(error));
+          return this.finish('unavailable');
+        }
+        continue;
+      }
       const targetSig = storedMeasureSignature(this.renderer);
       if (!targetSig) {
         this.clear();
@@ -133,15 +149,22 @@ export class StoredMeasureFeeder {
       }
       if (this.inFlight) {
         const running = this.inFlight;
+        const gen = this.generation;
         const outcome = await running.promise;
-        if (outcome !== 'cancelled' && running.sig === targetSig && storedMeasureSignature(this.renderer) === targetSig) {
+        if (outcome !== 'cancelled' && this.generation === gen && running.sig === targetSig && storedMeasureSignature(this.renderer) === targetSig) {
           return outcome;
         }
         continue;
       }
       const promise = this.loadOnce(targetSig);
-      this.inFlight = { sig: targetSig, promise };
-      const outcome = await promise;
+      const entry = { sig: targetSig, promise };
+      this.inFlight = entry;
+      let outcome: FeedOutcome;
+      try {
+        outcome = await promise;
+      } finally {
+        if (this.inFlight === entry) this.inFlight = null;
+      }
       if (outcome !== 'cancelled' && storedMeasureSignature(this.renderer) === targetSig) {
         return outcome;
       }
@@ -151,8 +174,8 @@ export class StoredMeasureFeeder {
   }
 
   /** Drop cached stored meshes and clear readback pieces from the renderer. */
-  clear(): void {
-    this.generation++;
+  clear(invalidate = true): void {
+    if (invalidate) this.generation++;
     this.cached = null;
     if (typeof this.renderer.setReadbackRaycastMeshes === 'function') {
       this.renderer.setReadbackRaycastMeshes(null);
@@ -211,7 +234,6 @@ export class StoredMeasureFeeder {
         const entities = model.ifcDataStore?.entities;
         for (let i = 0; i < storedOnlyCount; i++) {
           const mesh = merged[i];
-          if ((mesh.geometryClass ?? 0) === 2) continue;
           const localId = state.resolveGlobalIdInModel(modelId, mesh.expressId)?.expressId ?? mesh.expressId;
           const typeName = entities?.getTypeName(localId) ?? mesh.ifcType;
           if (isMeasureOverlay(typeName)) continue;
@@ -230,14 +252,14 @@ export class StoredMeasureFeeder {
       this.renderer.setReadbackRaycastMeshes(placedMeshes);
       return this.finish('fed');
     } catch (error) {
-      this.clear();
-      if (error instanceof ModelShapesChangedError) {
+      const stale = this.generation !== startGen;
+      if (stale || error instanceof ModelShapesChangedError) {
+        this.clear();
         return this.finish('cancelled');
       }
+      this.clear(false);
       this.lastError = error instanceof Error ? error : new Error(String(error));
       return this.finish('unavailable');
-    } finally {
-      this.inFlight = null;
     }
   }
 

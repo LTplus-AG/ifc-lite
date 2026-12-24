@@ -56,7 +56,7 @@ async function prepare(): Promise<string> {
 test('a recolour between prepare and apply does not void the reviewed zone writeback (#10669)', async () => {
   const token = await prepare();
   const before = useViewerStore.getState();
-  before.updateMeshColors(new Map([[WALL_ID, [1, 0, 0, 1]]]), { override: true });
+  before.updateMeshColors('m1', new Map([[WALL_ID, [1, 0, 0, 1]]]), { override: true });
   assert.notEqual(useViewerStore.getState().models, before.models, 'the recolour replaced the models Map');
   const applied = await execute('zones.writeback.apply', { token });
   assert.equal(applied.isError, false, applied.text);
@@ -67,7 +67,7 @@ test('a recolour between prepare and apply does not void the reviewed zone write
 test('a geometry change between prepare and apply still refuses the zone writeback', async () => {
   const token = await prepare();
   const moved = { ...mesh(), positions: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) };
-  useViewerStore.getState().setGeometryResult(geometry([moved]));
+  useViewerStore.getState().setGeometryResult('m1', geometry([moved]));
   const applied = await execute('zones.writeback.apply', { token });
   assert.equal(applied.isError, true);
   assert.match(applied.text, /changed after review/);

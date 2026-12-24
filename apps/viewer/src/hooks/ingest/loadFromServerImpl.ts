@@ -11,6 +11,7 @@
  */
 
 import { useViewerStore } from '../../store/index.js';
+import { loadedModelData, modelDataWriters } from './modelDataWriters.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import {
   IfcServerClient,
@@ -67,7 +68,8 @@ export async function loadFromServerImpl({
   const cancelled = () => signal?.aborted || isStale?.();
   if (cancelled()) return false;
   if (!beforePublish && !sink) cancelProperties(modelId);
-  const { setProgress: storeProgress, setGeometryResult } = useViewerStore.getState();
+  const { setProgress: storeProgress } = useViewerStore.getState();
+  const { setGeometryResult } = modelDataWriters(modelId);
   const setProgress: typeof storeProgress = sink ? () => {} : storeProgress;
   // A processed model has no fallback, so its failures reach the caller to be worded; an
   // upload's stay silent here and fall back to local processing.
@@ -294,7 +296,7 @@ export async function loadFromServerImpl({
     if (cancelled()) return false;
     if (processed || (beforePublish && published)) {
       // What was drawn stays on screen: the model keeps the boxes that name its instances (#14549).
-      const drawn = published ? useViewerStore.getState().geometryResult : null;
+      const drawn = published ? loadedModelData(modelId).geometryResult : null;
       const instancedGeometryAabbs = drawn && instancing.aabbs(new Set(drawn.meshes.map((m) => m.expressId)), drawn.coordinateInfo.originShift);
       if (instancedGeometryAabbs) setGeometryResult({ ...drawn, instancedGeometryAabbs });
       throw err;

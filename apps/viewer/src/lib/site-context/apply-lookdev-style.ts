@@ -189,7 +189,7 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       releaseTerrainReplacementForCut(modelId, false);
       underRegional = true;
     }
-    if (latest.geometryResult === displayed) latest.setGeometryResult(nextGeometry);
+    if (latest.geometryResult === displayed) latest.setGeometryResult(modelId, nextGeometry);
     const preAlignment = snapshotForMeshes(base.preAlignment, currentMeshes, nextMeshes);
     latest.updateModel(modelId, { geometryResult: nextGeometry, ...(preAlignment !== model.preAlignment ? { preAlignment } : {}) });
     if (imageryPatch.hasPatch) latest.updateSiteContextModel(modelId, { imagery: imageryPatch.value });

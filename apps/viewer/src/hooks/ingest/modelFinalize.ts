@@ -14,6 +14,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryDiagnostics, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { type FederatedModel, type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, type instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -82,8 +83,8 @@ export interface LoadBranchContext {
   settleLoadUi(progress?: Parameters<typeof settleOwnedLoadUi>[1]): void;
   setProgress: ViewerState['setProgress'];
   updateModel: ViewerState['updateModel'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
+  setGeometryResult: ModelDataWriters['setGeometryResult'];
+  setIfcDataStore: ModelDataWriters['setIfcDataStore'];
   finalize: FinalizeModel;
 }
 

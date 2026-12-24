@@ -100,7 +100,7 @@ export function publishMetadataAtMark(
   isStale?: () => boolean,
 ): true {
   beginGeometryRestore(modelId);
-  trace.span('cache.publishStore', () => useViewerStore.getState().setIfcDataStore(dataStore));
+  trace.span('cache.publishStore', () => useViewerStore.getState().setIfcDataStore(modelId, dataStore));
   // A load cancelled or superseded before its scene is shown reports no interactive reopen.
   void sceneShown.then(() => { if (!isStale?.()) trace.milestone('load.metadataInteractive'); });
   return true;

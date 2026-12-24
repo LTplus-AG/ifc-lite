@@ -7,7 +7,7 @@
  *
  * The recipient side of `startCollab` re-derives the shared model from the CRDT
  * on every peer edit and pushes the result into the store. It used to do that
- * through `setIfcDataStore` / `setGeometryResult`, which target
+ * through `setIfcDataStore` / `setGeometryResult`, which then targeted
  * `activeModelId` — an implicit assumption that the room model is the active
  * one. That assumption does not hold: a recipient can have their own file
  * loaded (`?room=…&model=…`, or a file opened while the room is still
@@ -33,8 +33,8 @@ export interface RoomModelApplyState {
     modelId: string,
     patch: { ifcDataStore?: IfcDataStore; geometryResult?: GeometryResult | null },
   ) => void;
-  setIfcDataStore: (store: IfcDataStore | null) => void;
-  setGeometryResult: (result: GeometryResult | null) => void;
+  setIfcDataStore: (modelId: string, store: IfcDataStore | null) => void;
+  setGeometryResult: (modelId: string, result: GeometryResult | null) => void;
   /** Signal that mesh positions/normals were mutated in place (dataSlice.ts) — see
    *  the call below for why the non-active-model branch needs it too. */
   bumpGeometryContentVersion: () => void;
@@ -54,12 +54,12 @@ export function applyRoomModelData(
 ): void {
   const isActive = state.activeModelId === roomModelId;
   if (patch.ifcDataStore !== undefined) {
-    if (isActive) state.setIfcDataStore(patch.ifcDataStore);
+    if (isActive) state.setIfcDataStore(roomModelId, patch.ifcDataStore);
     else state.updateModel(roomModelId, { ifcDataStore: patch.ifcDataStore });
   }
   if (patch.geometryResult !== undefined) {
     if (isActive) {
-      state.setGeometryResult(patch.geometryResult);
+      state.setGeometryResult(roomModelId, patch.geometryResult);
     } else {
       state.updateModel(roomModelId, { geometryResult: patch.geometryResult });
       // ViewportContainer's merged-geometry cache is keyed on mesh COUNT per

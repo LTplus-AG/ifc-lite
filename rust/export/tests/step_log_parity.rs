@@ -28,6 +28,8 @@ struct Case {
     expected: Vec<String>,
     #[serde(default, rename = "wholeWarnings")]
     whole_warnings: Vec<String>,
+    #[serde(default, rename = "renameWarnings")]
+    rename_warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +144,10 @@ fn rust_writer_matches_typescript_step_exporter() {
         };
         let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
         assert_eq!(whole(&stats.warnings), whole(&case.whole_warnings), "{}", case.name);
+        if !case.rename_warnings.is_empty() {
+            let got_rename: Vec<String> = stats.warnings.iter().filter(|w| w.starts_with("Renamed set ")).cloned().collect();
+            assert_eq!(got_rename, case.rename_warnings, "{}", case.name);
+        }
         let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));

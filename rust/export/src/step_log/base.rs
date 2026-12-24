@@ -159,6 +159,46 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         }
     }
 
+    /// Owners among `entities` that attach set record `record`, with its kind and live `Name`.
+    pub(crate) fn record_set_owners(&self, o: &Overlay, record: u32, entities: &[u32]) -> Vec<(u32, bool, String)> {
+        let Some((ty, attrs)) = self.src.entity(record) else { return Vec::new() };
+        let quantity = match ty.as_str() {
+            "IFCPROPERTYSET" => false,
+            "IFCELEMENTQUANTITY" => true,
+            _ => return Vec::new(),
+        };
+        let name_slot = slot::IfcPropertySet::NAME.index();
+        let file_name = attrs.get(name_slot).and_then(JsVal::as_str).unwrap_or("");
+        let name = if let Some((_, val)) = o.positionals(record).iter().find(|(s, _)| *s == name_slot) {
+            val.as_str().map_or_else(String::new, |s| {
+                let t = s.trim();
+                let is_ref = t.strip_prefix('#').is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()));
+                let is_enum = t.len() >= 3 && t.starts_with('.') && t.ends_with('.')
+                    && t[1..t.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                if t == "$" || t == "*" || is_ref || is_enum { String::new() } else { s.to_string() }
+            })
+        } else if let Some((_, val)) = o.attributes.get(&record).and_then(|a| a.iter().find(|(n, _)| n == "Name")) {
+            if val == "$" { String::new() } else { val.clone() }
+        } else {
+            file_name.to_string()
+        };
+        let mut out = Vec::new();
+        for &entity in entities {
+            let rel_owns = self.rels_of.get(&entity).into_iter().flatten().any(|&rel| {
+                self.src.entity(rel).is_some_and(|(_, a)| {
+                    refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())).contains(&record)
+                })
+            });
+            let type_owns = !rel_owns && self.src.entity(entity).is_some_and(|(ety, ea)| {
+                super::collect::is_type_class(ety) && refs(ea.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())).contains(&record)
+            });
+            if rel_owns || type_owns {
+                out.push((entity, quantity, name.clone()));
+            }
+        }
+        out
+    }
+
     /// The viewer's property base for `id`, as the view `o` reads it now.
     pub(crate) fn psets(&mut self, o: &Overlay, id: u32) -> Vec<PSet> {
         self.current(o, id).psets.clone()

@@ -89,7 +89,22 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
   view.replayRecord(mutation, 'undo', () => writeUndo(get, set, modelId, view, mutation));
+  notifyRenameWarnings(view);
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
+}
+
+function notifyRenameWarnings(view: MutablePropertyView): void {
+  const warnings = view.drainRenameWarnings();
+  if (warnings.length === 0) return;
+  const text = warnings.map(({ conflict: c }) => translate('notices.edit.setRenameWarning', {
+    from: c.before,
+    to: c.after === '' ? '""' : c.after,
+    recordId: String(c.recordId),
+    entityId: String(c.entityId),
+    members: c.members.length > 0 ? c.members.join(', ') : c.before,
+    kept: c.reason === 'pending-on-target' || c.reason === 'deleted-target' ? c.after : c.before,
+  })).join(' ');
+  toast.warning(text);
 }
 
 function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
@@ -190,6 +205,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
   }
   // Named for the view's journal, which then need not find out what is undone or redone (#14640).
   view.replayRecord(mutation, 'redo', () => writeRedo(get, set, modelId, view, mutation));
+  notifyRenameWarnings(view);
   mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }
 

@@ -115,7 +115,7 @@ pub(crate) fn replay(
     mutations: &[LogMutation],
     new_entities: &[LogNewEntity],
     base: &mut BaseSets<'_, '_>,
-) -> Result<Overlay, Unsupported> {
+) -> Result<(Overlay, Vec<String>), Unsupported> {
     if let Some(m) = mutations.iter().find(|m| m.kind == MutationKind::Unknown) {
         // `applyMutationsBatch` warns and skips a type it does not know, so
         // the TypeScript save writes the file without that edit. A native
@@ -152,6 +152,7 @@ pub(crate) fn replay(
         )));
     }
     let mut o = Overlay::default();
+    let mut warnings: Vec<String> = Vec::new();
     for entity in new_entities {
         o.restore(entity.clone());
     }
@@ -211,7 +212,12 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    let text = json_to_js_string(value);
+                    if attr == "Name" {
+                        warn_set_rename(&mut o, base, e, &mut warnings, |o| o.set_attribute(e, attr, text));
+                    } else {
+                        o.set_attribute(e, attr, text);
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -227,7 +233,12 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    let slot = index as usize;
+                    if slot == ifc_lite_core::slot::IfcPropertySet::NAME.index() {
+                        warn_set_rename(&mut o, base, e, &mut warnings, |o| o.set_positional(e, slot, value.clone()));
+                    } else {
+                        o.set_positional(e, slot, value.clone());
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {
@@ -249,5 +260,86 @@ pub(crate) fn replay(
             MutationKind::Unknown => {}
         }
     }
-    Ok(o)
+    Ok((o, warnings))
+}
+
+fn pending_members_for_set(o: &Overlay, entity: u32, quantity: bool, set: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if quantity {
+        for (s, m) in o.quant_keys.get(&entity).into_iter().flatten() {
+            if s == set && o.quants.contains_key(&(entity, s.clone(), m.clone())) && !names.contains(m) {
+                names.push(m.clone());
+            }
+        }
+        if let Some(qs) = o.new_qsets.get(&entity).and_then(|list| list.iter().find(|q| q.name == set)) {
+            for q in &qs.quantities {
+                if !names.contains(&q.name) { names.push(q.name.clone()); }
+            }
+        }
+    } else {
+        for (s, m) in o.prop_keys.get(&entity).into_iter().flatten() {
+            if s == set && o.props.contains_key(&(entity, s.clone(), m.clone())) && !names.contains(m) {
+                names.push(m.clone());
+            }
+        }
+        if let Some(ps) = o.new_psets.get(&entity).and_then(|list| list.iter().find(|p| p.name == set)) {
+            for p in &ps.properties {
+                if !names.contains(&p.name) { names.push(p.name.clone()); }
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Emit the exact same warning string as TS `formatRenameWarning` when a replayed set rename leaves pending edits.
+fn warn_set_rename(
+    o: &mut Overlay,
+    base: &BaseSets<'_, '_>,
+    record: u32,
+    warnings: &mut Vec<String>,
+    edit: impl FnOnce(&mut Overlay),
+) {
+    if o.prop_keys.is_empty() && o.quant_keys.is_empty() && o.new_psets.is_empty()
+        && o.new_qsets.is_empty() && o.deleted_psets.is_empty() && o.deleted_qsets.is_empty()
+    {
+        edit(o);
+        return;
+    }
+    let mut entities: Vec<u32> = o.prop_keys.keys().chain(o.quant_keys.keys())
+        .chain(o.new_psets.keys()).chain(o.new_qsets.keys())
+        .copied()
+        .chain(o.deleted_psets.iter().chain(&o.deleted_qsets).map(|(e, _)| *e))
+        .collect();
+    entities.sort_unstable();
+    entities.dedup();
+    let before_owners = base.record_set_owners(o, record, &entities);
+    edit(o);
+    if before_owners.is_empty() { return; }
+    let after_owners = base.record_set_owners(o, record, &entities);
+    for (entity, quantity, before) in before_owners {
+        let Some((_, _, after)) = after_owners.iter().find(|(e, q, _)| *e == entity && *q == quantity) else { continue };
+        if after == &before { continue; }
+        let target = if after.is_empty() { "\"\"".to_string() } else { format!("\"{after}\"") };
+        let deleted = if quantity { &o.deleted_qsets } else { &o.deleted_psets };
+        let mut push_unique = |msg: String| { if !warnings.contains(&msg) { warnings.push(msg); } };
+        if deleted.contains(&(entity, before.clone())) {
+            push_unique(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{before}\"."));
+        } else {
+            let members = pending_members_for_set(o, entity, quantity, &before);
+            if !members.is_empty() {
+                push_unique(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving pending edits ({}) on #{entity} under \"{before}\".", members.join(", ")));
+            }
+        }
+        if !after.is_empty() {
+            if deleted.contains(&(entity, after.clone())) {
+                push_unique(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{after}\"."));
+            } else {
+                let members = pending_members_for_set(o, entity, quantity, after);
+                if !members.is_empty() {
+                    push_unique(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving pending edits ({}) on #{entity} under \"{after}\".", members.join(", ")));
+                }
+            }
+        }
+    }
 }

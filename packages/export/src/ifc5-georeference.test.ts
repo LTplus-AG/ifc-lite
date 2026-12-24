@@ -321,4 +321,53 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     expect((await read(sourceOnly.content))?.mapConversion?.eastings).toBe(2600000);
     expect(sourceOnly.leftOut).toEqual([]);
   });
+
+  it('refuses retained geographic coordinates when a room omits projectedCRS without restoring it (#14805)', async () => {
+    const store = await load(GEOGRAPHIC);
+    const source = extractGeoreferencingOnDemand(store)!;
+    store.sourceGeoreferencing = source;
+    store.georeferencing = { hasGeoreference: true, mapConversion: { ...source.mapConversion!, id: 0, sourceCRS: 0, targetCRS: 0 } };
+
+    // Without edits, the omitted CRS stays absent (not restored).
+    const untouched = write(store);
+    expect(await read(untouched.content)).toBeUndefined();
+    expect(untouched.leftOut).toEqual([{ reason: 'incomplete', attributes: ['IfcProjectedCRS'] }]);
+
+    // Name-only edit must not export retained degree coordinates (8.5, 47.3, 400) as metres (full & changes-only).
+    for (const changesOnly of [false, true]) {
+      const nameOnly = write(store, { georefMutations: { projectedCRS: { name: 'EPSG:2056' } }, ...(changesOnly ? { changesOnly, isolatedEntityIds: new Set() } : {}) });
+      expect(await read(nameOnly.content)).toBeUndefined();
+      expect(nameOnly.leftOut).toEqual([{ reason: 'geographic', attributes: ['Eastings', 'Northings', 'OrthogonalHeight'] }]);
+      if (changesOnly) {
+        const data = (JSON.parse(nameOnly.content) as { data: Array<{ attributes?: Record<string, unknown> }> }).data;
+        expect(data.some(({ attributes }) => attributes?.['ifclite::georeference::v1'] === null)).toBe(true);
+      }
+    }
+
+    // Partial coordinate edit (Eastings only) still refuses remaining degree Northings and stale height.
+    const partial = write(store, { georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000 } } });
+    expect(await read(partial.content)).toBeUndefined();
+    expect(partial.leftOut).toEqual([{ reason: 'geographic', attributes: ['Northings', 'OrthogonalHeight'] }]);
+
+    // Complete projected coordinates alongside Name succeed.
+    const complete = write(store, {
+      georefMutations: {
+        projectedCRS: { name: 'EPSG:2056' },
+        mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight: 450 },
+      },
+    });
+    expect(complete.leftOut).toEqual([]);
+    expect((await read(complete.content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 450 });
+
+    // Zero-height control: height 0 is 0 in any unit, so Name + Eastings + Northings suffice.
+    const zeroStore = await load({ ...GEOGRAPHIC, operation: GEOGRAPHIC.operation!.replace('400.', '0.') });
+    const zeroSource = extractGeoreferencingOnDemand(zeroStore)!;
+    zeroStore.sourceGeoreferencing = zeroSource;
+    zeroStore.georeferencing = { hasGeoreference: true, mapConversion: { ...zeroSource.mapConversion!, id: 0, sourceCRS: 0, targetCRS: 0 } };
+    const zeroHeight = write(zeroStore, {
+      georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } },
+    });
+    expect(zeroHeight.leftOut).toEqual([]);
+    expect((await read(zeroHeight.content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 0 });
+  });
 });

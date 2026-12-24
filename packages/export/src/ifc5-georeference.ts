@@ -98,7 +98,10 @@ function mapUnitScale(source: GeoreferenceInfo | null, edited: string | undefine
 }
 
 /** Source and edits as the attribute of the file. */
-function convert(dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits: Edits): Ifc5Georeference {
+function convert(
+  dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits: Edits,
+  geographicCoordinates = source?.projectedCRS?.kind === 'geographic',
+): Ifc5Georeference {
   const { projectedCRS: crsEdits = {}, mapConversion: mapEdits = {} } = edits;
   const crs = source?.projectedCRS || Object.keys(crsEdits).length ? { ...source?.projectedCRS, ...crsEdits } : undefined;
   const map = source?.mapConversion || Object.keys(mapEdits).length ? { ...source?.mapConversion, ...mapEdits } : undefined;
@@ -112,9 +115,10 @@ function convert(dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits
   const name = crs?.name ?? '';
   const code = epsgCode(name);
   const isGeographic = crs?.kind === 'geographic';
+  const hasGeographicCoordinates = Boolean(source?.mapConversion) && geographicCoordinates;
   if (isGeographic && crsEdits.name === undefined) refuse('geographic', ['Name'], name);
   else if (crs && !code) refuse('epsgCode', ['Name'], name);
-  else if (isGeographic && map) {
+  else if (crs && hasGeographicCoordinates && map) {
     // A new name does not move the point: the degrees of the source would be read as metres, and so would its height,
     // which is in the HeightUnit of the old system. 0 is the same height in any unit.
     const old = COORDINATES.filter((field) => mapEdits[field] === undefined && (field !== 'orthogonalHeight' || map[field] !== 0));
@@ -184,7 +188,7 @@ function resolve(
     return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
   }
   if (changesOnly && !edited && !dropped) return { leftOut: [] };
-  const result = convert(dataStore, base, edits);
+  const result = convert(dataStore, base, edits, source?.projectedCRS?.kind === 'geographic');
   if (result.value) {
     const attributes = NOT_CARRIED.filter((field) => edits.projectedCRS[field] !== undefined).map(inIfc);
     if (!changesOnly && edits.projectedCRS.name === undefined && base?.projectedCRS?.wellKnownText) attributes.push('WellKnownText');

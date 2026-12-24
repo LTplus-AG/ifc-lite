@@ -4,9 +4,10 @@
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { normalMap, transformNormals, type LinearMap } from '@ifc-lite/geometry/linear-map';
 import type { SceneInstancedPiece } from './scene-contents.js';
+import { occurrenceIndices } from './instance-winding.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
-export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
+export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; ownOrder?: boolean; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
 
 /** Read-only occurrence entry exposed by `Scene.getInstancedClashSnapshot()`. */
 interface InstancedClashOccurrence {
@@ -69,6 +70,7 @@ export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [numbe
  * Walk every unsuppressed instanced occurrence without allocating world-space
  * position/normal copies (#12881). Consumers transform template-local vertices
  * on demand using `linear` and `origin`, and normals through `normalMap(linear)`.
+ * `indices` already have the order of the occurrence.
  */
 export function* iterateInstancedPieces(
   entityMap: ReadonlyMap<number, readonly Occurrence[]>,
@@ -97,7 +99,7 @@ export function* iterateInstancedPieces(
         byteOffset: o.byteOffset,
         positions: tpl.positions,
         normals: tpl.normals,
-        indices: tpl.indices,
+        indices: occurrenceIndices(tpl, linear),
         linear,
         origin,
         color: o.originalColor,
@@ -145,10 +147,10 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       // #2985: the same drill-to-source id a flat mesh carries, so a consumer of
       // these pieces is not worse off for the geometry having been instanced.
       const item = o.itemId !== undefined ? { geometryItemId: o.itemId } : {};
-      // The transform changes coordinates, not template topology. Preserve the
-      // decoded template's exact index reference as the canonical source fence,
-      // and carry its model-scoped slot onto the materialized occurrence.
-      const indices = tpl.indices;
+      // The index array is the canonical source fence, so one reference serves
+      // as both. It is the template's own array, or for a mirrored copy the
+      // reversed one all mirrored copies of that template share.
+      const indices = occurrenceIndices(tpl, linear);
       out.push({ expressId, modelIndex: tpl.modelIndex, positions, normals, indices, color, origin: [m12, m13, m14], occurrenceKey, ...item,
         appearanceStyleId: o.appearanceStyleId,
         appearanceSource: { kind: 'canonical-item', indices, sourceIndices: indices } });
@@ -175,7 +177,7 @@ export function materializeShardOccurrences(
   wanted?: (entityId: number) => boolean, budgetBytes?: number,
 ): MeshData[] {
   const prepared = prepareInstancedRender(shard);
-  const templates = prepared.map((t) => ({ modelIndex, positions: t.positions, normals: t.normals, indices: t.indices,
+  const templates = prepared.map((t) => ({ modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, ownOrder: t.ownOrder,
     instanceData: t.instanceBuffer, canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations }));
   const byEntity = new Map<number, Occurrence[]>();
   prepared.forEach((t, slot) => {

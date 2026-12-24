@@ -141,7 +141,7 @@ export function extractGLBMapping(gltf: GLTFDocument): GLBMapping {
 }
 
 import { type Mat4, MAT4_IDENTITY, mat4Mul, nodeLocalMat4, linearIsIdentity, linearOf, nodeNormalMap } from './glb-transform.js';
-import { linearDeterminant, transformNormals } from '@ifc-lite/geometry/linear-map';
+import { linearDeterminant, reverseTriangles, transformNormals } from '@ifc-lite/geometry/linear-map';
 /**
  * Parse GLB geometry into MeshData format
  *
@@ -312,9 +312,7 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
         outNormals = new Float32Array(normals.length);
         transformNormals(nodeNormalMap(linear), normals, outNormals);
       }
-      if (linearDeterminant(linear) < 0) {
-        for (let i=0;i<indices.length;i+=3) [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
-      }
+      if (linearDeterminant(linear) < 0) reverseTriangles(indices);
       const origin: [number, number, number] | undefined =
         t[0] !== 0 || t[1] !== 0 || t[2] !== 0 ? t : undefined;
 

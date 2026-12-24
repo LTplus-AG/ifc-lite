@@ -27,7 +27,6 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { roomSlotRef } from './model-slot-ref.js';
-import { addRelationChildren } from './room-relation-children.js';
 import { mirrorAttribute, mirrorEntityDelete, mirrorProperty } from './mutation-bridge.js';
 import { bindRoomPropertyApi } from './room-property-api.js';
 
@@ -157,7 +156,7 @@ describe('edges read off relationship records (#14699)', () => {
         create(`relation${++relations}`, type, { [parent]: to(from), [children]: targets.map(to) }),
       /** Who is in the composed model, and what each holds. */
       composed: () => {
-        const file = addRelationChildren(collab.snapshotToIfcx(doc));
+        const file = collab.readableSnapshot(collab.snapshotToIfcx(doc));
         return Object.fromEntries([...composeIfcx(file)].filter(([path]) => !path.startsWith('relation'))
           .map(([path, node]) => [path, [...node.children.values()].map((child) => child.path)]));
       },
@@ -312,7 +311,7 @@ describe('edges read off relationship records (#14699)', () => {
     const { doc, relate } = room('storeyA', 'old', 'wall', uuid);
     collab.setChild(doc, 'storeyA', 'wall', 'old');
     relate(CONTAINED, 'storeyA', 'wall', uuid);
-    const { children } = addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1)!;
+    const { children } = collab.readableSnapshot(collab.snapshotToIfcx(doc)).data.at(-1)!;
     assert.deepEqual(Object.values(children!).sort(), [uuid, 'wall'].sort());
     assert.equal(children![uuid], uuid);
   });
@@ -337,7 +336,7 @@ describe('edges read off relationship records (#14699)', () => {
     const snapshot = collab.snapshotToIfcx(doc), get = Map.prototype.get;
     let lookups = 0;
     Map.prototype.get = function (key) { lookups++; return get.call(this, key); };
-    try { addRelationChildren(snapshot); } finally { Map.prototype.get = get; }
+    try { collab.readableSnapshot(snapshot); } finally { Map.prototype.get = get; }
     assert.ok(lookups < 300 * chain.length, `${lookups} lookups`);
   });
 
@@ -349,7 +348,7 @@ describe('edges read off relationship records (#14699)', () => {
     const has = Map.prototype.has;
     let lookups = 0;
     Map.prototype.has = function (key) { lookups++; return has.call(this, key); };
-    try { assert.equal(Object.keys(addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1)!.children!).length, news.length); }
+    try { assert.equal(Object.keys(collab.readableSnapshot(collab.snapshotToIfcx(doc)).data.at(-1)!.children!).length, news.length); }
     finally { Map.prototype.has = has; }
     assert.ok(lookups < 200 * news.length, `${lookups} lookups`);
   });
@@ -378,7 +377,7 @@ describe('edges read off relationship records (#14699)', () => {
     assert.equal(nodes[0]?.attributes?.['ifclite::deleted'], true, 'the snapshot still names it');
     relate(CONTAINED, 'storeyA', 'assembly');
     relate(AGGREGATES, 'assembly', 'free');
-    assert.equal(addRelationChildren(collab.snapshotToIfcx(doc)).data.filter(({ path }) => path === 'storeyA').length, 1, 'no edge is added');
+    assert.equal(collab.readableSnapshot(collab.snapshotToIfcx(doc)).data.filter(({ path }) => path === 'storeyA').length, 1, 'no edge is added');
     assert.deepEqual(composed(), { storeyA: [], free: [] });
   });
 
@@ -435,7 +434,7 @@ describe('edges read off relationship records (#14699)', () => {
     collab.setChild(doc, 'b', 'a', 'a');
     collab.setChild(doc, 'new', 'part', 'part');
     relate(AGGREGATES, 'a', 'new');
-    assert.deepEqual(addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1), { path: 'a', children: { new: 'new' } });
+    assert.deepEqual(collab.readableSnapshot(collab.snapshotToIfcx(doc)).data.at(-1), { path: 'a', children: { new: 'new' } });
   });
 });
 
@@ -477,6 +476,18 @@ describe('an element added to a shared room is in its storey for everyone (#1469
       assert.equal(file.get('Added roof'), 'Level 1', who);
       // A model built from IFCX lists the parts of an element with the storey, not with the element.
       for (const slab of slabs) assert.equal(file.get(slab), 'Level 1', `${who}: ${slab}`);
+    }
+  });
+
+  it('a port nested in an element of the file (#14791)', async () => {
+    const room = await sharedRoom({ wallIn: UPPER });
+    const port = room.adapter.addEntity(MODEL, { type: 'IfcDistributionPort', attributes: ['0port000000000000000000', null, 'Added port', null, null, null, null, null] }).expressId;
+    room.adapter.addEntity(MODEL, { type: 'IfcRelNests', attributes: ['0nest000000000000000000', null, null, null, `#${FILE_WALL}`, [`#${port}`]] });
+    const composed = composeIfcx(collab.readableSnapshot(collab.snapshotToIfcx(room.doc)));
+    assert.deepEqual([...composed.get(room.path(FILE_WALL))!.children.values()].map(({ path }) => path), [room.path(port)]);
+    for (const { who, model, store } of await room.others()) {
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(localIdOf(model, room.path(port))), localIdOf(model, room.path(UPPER)), who);
+      assert.ok(download(store).has('Added port'), who);
     }
   });
 

@@ -33,18 +33,9 @@ export const pack10En = {
   'schedule.toolbar.undoTooltip': 'Undo ({keys})',
   'schedule.toolbar.redoScheduleEdit': 'Redo schedule edit',
   'schedule.toolbar.redoTooltip': 'Redo ({keys})',
-  'schedule.toolbar.discardedToast': {
-    one: 'Discarded {formattedCount} pending task.',
-    other: 'Discarded {formattedCount} pending tasks.',
-  },
-  'schedule.toolbar.discardPendingAriaLabel': {
-    one: 'Discard {formattedCount} pending generated task',
-    other: 'Discard {formattedCount} pending generated tasks',
-  },
-  'schedule.toolbar.discardPendingTooltip': {
-    one: 'Discard {formattedCount} pending schedule task',
-    other: 'Discard {formattedCount} pending schedule tasks',
-  },
+  'schedule.toolbar.discardChanges': 'Discard schedule changes',
+  'schedule.toolbar.discardQuestion': 'All edits to the schedule shown here and all generated tasks will be lost. This cannot be undone.',
+  'schedule.toolbar.discardConfirm': 'Discard',
   'schedule.toolbar.noDates': 'No dates',
   'schedule.toolbar.noDatesTitle': 'No real dates — using synthetic range',
   'schedule.toolbar.scaleHour': 'Hour',
@@ -228,6 +219,7 @@ export const pack10En = {
   'schedule.animation.taskType.notDefined': 'Not defined',
   // ── GanttPanel.tsx (import-replace confirmation banner) ─────────────
   "schedule.panel.pendingSourceSchedule": "Gantt is showing pending edits. IFC schedule changes for this model need to be reconciled separately.",
+  'schedule.panel.otherModelEdited': 'This is the edited schedule of “{owner}”. The schedule of “{active}” appears once these changes are discarded.',
   'schedule.panel.importReplaceWarning':
     'Importing "{fileName}" will replace the current schedule and its undo history.',
   'schedule.panel.replace': 'Replace',

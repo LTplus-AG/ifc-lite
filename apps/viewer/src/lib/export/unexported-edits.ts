@@ -4,7 +4,7 @@
 
 import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { useViewerStore } from '@/store';
-import { hasPendingScheduleEdits } from '@/store/slices/pending-outside-view';
+import { hasPendingScheduleEdits, isSchedulePending } from '@/store/slices/pending-outside-view';
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
 import { collectChangedModels } from './model-changes.js';
 
@@ -35,7 +35,7 @@ export function changesAwaitingRetry(): number {
 /** A generated or edited schedule that belongs to no open model, so {@link unsavedChanges} does not have it, and that does not wait for Retry. */
 function hasUnownedSchedule(): boolean {
   const state = useViewerStore.getState();
-  return state.scheduleData !== null && (state.scheduleIsEdited || countGeneratedTasks(state.scheduleData) > 0)
+  return isSchedulePending(state)
     && collectChangedModels(state).scheduleTargetModelId === null
     && (state.scheduleSourceModelId === null || !state.models.has(state.scheduleSourceModelId))
     && !modelsAwaitingRefreshRetry().some((id) => id === state.scheduleSourceModelId);

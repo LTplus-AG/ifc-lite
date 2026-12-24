@@ -120,7 +120,9 @@ describe('GanttPanel schedule publishing', () => {
         assert.deepEqual(taskNames(), ['Cast'], 'only the other model is open');
       } finally { lease.release(); }
       await show(a, b);
-      assert.deepEqual(taskNames(), ['Excavate'], 'and as before when nothing is loaded again');
+      assert.deepEqual(taskNames(), ['Cast'], 'its model is open again (#14946)');
+      await show(a);
+      assert.deepEqual(taskNames(), ['Excavate'], 'and as before once its model is closed');
     });
   }
 

@@ -1,0 +1,236 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #14946: an edited schedule stays when another open model becomes active, until it is discarded or its model is closed. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { act } from 'react';
+import { IfcParser } from '@ifc-lite/parser';
+import { federationRegistry } from '@ifc-lite/renderer/core';
+import { setLocale } from '@/i18n';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { collectChangedModels } from '@/lib/export/model-changes';
+import { exportModelStep } from '@/lib/export/model-step-export';
+import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { HierarchyPanel } from '../HierarchyPanel.js';
+import { GanttPanel } from './GanttPanel.js';
+
+for (const [size, value] of [['offsetHeight', 600], ['clientHeight', 600], ['offsetWidth', 400], ['clientWidth', 400]] as const) {
+  Object.defineProperty(HTMLElement.prototype, size, { configurable: true, value });
+}
+
+const original = useViewerStore.getState();
+const TASK = '0GUID00000000000000021';
+
+beforeEach(() => { setLocale('en'); federationRegistry.clear(); });
+afterEach(() => { cleanup(); federationRegistry.clear(); useViewerStore.setState(original, true); });
+
+/** A model with one storey, whose name is the text of its row in the tree, and one task. */
+async function scheduledModel(id: string, storey: string, elevation: number, task: string): Promise<FederatedModel> {
+  const step = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);
+#2=IFCBUILDING('0GUID00000000000000002',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#3=IFCBUILDINGSTOREY('0GUID00000000000000003',$,'${storey}',$,$,$,$,$,.ELEMENT.,${elevation}.);
+#4=IFCRELAGGREGATES('0GUID00000000000000004',$,$,$,#1,(#2));
+#5=IFCRELAGGREGATES('0GUID00000000000000005',$,$,$,#2,(#3));
+#20=IFCTASKTIME($,$,$,.WORKTIME.,'P3D','2024-01-01T08:00:00','2024-01-04T08:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$);
+#21=IFCTASK('${TASK}',$,'${task}',$,$,'T1',$,$,$,.F.,$,#20,.CONSTRUCTION.);
+#22=IFCWORKSCHEDULE('0GUID00000000000000022',$,'Plan',$,$,$,'2024-01-01T00:00:00',$,$,$,$,'2024-01-01T00:00:00',$,.PLANNED.);
+#23=IFCRELASSIGNSTOCONTROL('0GUID00000000000000023',$,$,$,(#21),$,#22);
+#30=IFCWALL('0GUID00000000000000030',$,'Wall',$,$,$,$,$,$);
+#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('0GUID00000000000000031',$,$,$,(#30),#3);
+ENDSEC;
+END-ISO-10303-21;`;
+  const idOffset = federationRegistry.registerModel(id, 31);
+  const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer);
+  return { ...fixtureModel(id, { idOffset }), maxExpressId: 31, ifcDataStore };
+}
+
+/** A file without a schedule. */
+function plainModel(id: string): FederatedModel {
+  return { ...fixtureModel(id, { idOffset: federationRegistry.registerModel(id, 31) }), maxExpressId: 31 };
+}
+
+const state = () => useViewerStore.getState();
+const shown = () => state().scheduleData?.tasks.map((task) => task.name);
+const changed = () => collectChangedModels(state()).models.map((model) => [model.id, model.changeCount]);
+const rename = (name: string) => act(() => state().updateTask(TASK, { name }));
+const activate = async (id: string) => {
+  act(() => useViewerStore.setState({ activeModelId: id, ifcDataStore: state().models.get(id)?.ifcDataStore ?? null }));
+  await settle();
+};
+const button = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll<HTMLButtonElement>('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === name);
+const press = async (name: string, within?: ParentNode) => {
+  const found = button(name, within);
+  assert.ok(found, `there is a button "${name}"`);
+  assert.equal(found.disabled, false, `"${name}" can be pressed`);
+  click(found);
+  await settle();
+};
+/** Press Discard, read the question, and answer it. */
+const discard = async (answer: 'Discard' | 'Cancel') => {
+  await press('Discard schedule changes');
+  const question = document.querySelector('[role="alertdialog"]');
+  assert.ok(question, 'the question is asked');
+  assert.match(question.textContent ?? '', /All edits to the schedule shown here and all generated tasks will be lost\. This cannot be undone\./);
+  await press(answer, question);
+};
+/** The STEP file a download of this model would hold now. */
+async function exported(id: string): Promise<string> {
+  const { models, scheduleData, scheduleIsEdited, scheduleSourceModelId } = state();
+  const dataStore = models.get(id)?.ifcDataStore;
+  assert.ok(dataStore);
+  const { content } = await exportModelStep({
+    modelId: id, dataStore, options: { schema: 'IFC4', includeGeometry: true, applyMutations: true },
+    scheduleState: { scheduleData, scheduleIsEdited, scheduleSourceModelId },
+  });
+  return typeof content === 'string' ? content : new TextDecoder().decode(content);
+}
+
+/** Both models open with the tree and the Gantt panel; `house` is active. */
+async function openBoth(second?: FederatedModel) {
+  const house = await scheduledModel('house', 'House floor', 0, 'Pour');
+  const other = second ?? await scheduledModel('bridge', 'Bridge deck', 9, 'Excavate');
+  useViewerStore.setState({ ...fixtureModels(house, other), ifcDataStore: house.ifcDataStore, hierarchyMode: 'spatial' });
+  await settle();
+  const ui = render(<SourceHostProvider><ConfirmDialogHost /><HierarchyPanel /><GanttPanel /></SourceHostProvider>);
+  await settle();
+  const go = async (storey: string, model: string) => {
+    const row = [...ui.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) => item.textContent?.includes(storey));
+    assert.ok(row, `the tree has a row for ${storey}`);
+    click(row);
+    await settle();
+    assert.equal(state().activeModelId, model, 'the click made its model active');
+  };
+  const note = () => [...ui.querySelectorAll('output')].map((item) => item.textContent).join(' ');
+  return { toHouse: () => go('House floor', 'house'), toBridge: () => go('Bridge deck', 'bridge'), note };
+}
+
+describe('an edited schedule when another open model becomes active (#14946)', () => {
+  it('stays on screen with a reason, and can be undone after switching back', async () => {
+    const { toHouse, toBridge, note } = await openBoth();
+    rename('Pour, edited');
+    assert.doesNotMatch(note(), /appears once/, 'its own model is active');
+
+    await toBridge();
+    assert.deepEqual(shown(), ['Pour, edited']);
+    assert.match(note(), /This is the edited schedule of “house”\. The schedule of “bridge” appears once these changes are discarded\./);
+    assert.deepEqual(changed(), [['house', 1]], 'and still counts as unexported');
+
+    await toHouse();
+    await press('Undo schedule edit');
+    assert.deepEqual(shown(), ['Pour']);
+    await toBridge();
+    assert.deepEqual(shown(), ['Excavate'], 'nothing is left to keep');
+  });
+
+  it('goes into the export of its own model, also while the other one is active', async () => {
+    const { toBridge } = await openBoth();
+    rename('Pour, edited');
+    await toBridge();
+    assert.match(await exported('house'), /'Pour, edited'/);
+    assert.doesNotMatch(await exported('bridge'), /Pour/);
+  });
+
+  it('stays when the active model has no data to read a schedule from', async () => {
+    await openBoth({ ...plainModel('scan'), ifcDataStore: null });
+    rename('Pour, edited');
+    await activate('scan');
+    assert.deepEqual(shown(), ['Pour, edited']);
+  });
+
+  for (const active of ['house', 'bridge'] as const) {
+    it(`is gone after Discard, and in no later export, with ${active} active`, async () => {
+      const { toBridge, note } = await openBoth();
+      assert.equal(button('Discard schedule changes'), undefined, 'nothing to discard yet');
+      rename('Pour, edited');
+      if (active === 'bridge') await toBridge();
+
+      await discard('Discard');
+      assert.deepEqual(shown(), [active === 'bridge' ? 'Excavate' : 'Pour']);
+      assert.doesNotMatch(note(), /appears once/);
+      assert.equal(button('Discard schedule changes'), undefined);
+      assert.deepEqual(changed(), []);
+      assert.equal(state().dirtyModels.has('house'), false);
+      const file = await exported('house');
+      assert.match(file, /'Pour'/);
+      assert.doesNotMatch(file, /edited/);
+    });
+  }
+
+  it('is gone as a whole after Discard when it also holds an added task', async () => {
+    await openBoth();
+    rename('Pour, edited');
+    act(() => { state().addTask({ name: 'Curing, edited' }); });
+    await settle();
+    assert.deepEqual(shown(), ['Pour, edited', 'Curing, edited']);
+
+    await discard('Discard');
+    assert.deepEqual(shown(), ['Pour']);
+    assert.deepEqual(changed(), []);
+    assert.doesNotMatch(await exported('house'), /edited/);
+  });
+
+  it('is unchanged when the question is cancelled', async () => {
+    const { toHouse, toBridge } = await openBoth();
+    rename('Pour, edited');
+    await toBridge();
+    await discard('Cancel');
+    assert.deepEqual(shown(), ['Pour, edited']);
+    assert.deepEqual(changed(), [['house', 1]]);
+    await toHouse();
+    await press('Undo schedule edit');
+    assert.deepEqual(shown(), ['Pour']);
+  });
+
+  it('goes with its model: closing it shows the schedule of the other one', async () => {
+    const { toBridge, note } = await openBoth();
+    rename('Pour, edited');
+    await toBridge();
+    act(() => state().removeModel('house'));
+    await settle();
+    assert.deepEqual(shown(), ['Excavate']);
+    assert.doesNotMatch(note(), /appears once/);
+  });
+
+  it('goes with its model, also when the other one has no schedule', async () => {
+    await openBoth(plainModel('plain'));
+    rename('Pour, edited');
+    await activate('plain');
+    assert.deepEqual(shown(), ['Pour, edited']);
+    act(() => state().removeModel('house'));
+    await settle();
+    assert.equal(state().scheduleData, null);
+  });
+
+  it('is not replaced unasked by a schedule generated for the other model', async () => {
+    const { toBridge } = await openBoth();
+    rename('Pour, edited');
+    await toBridge();
+    const generate = async (answer: 'Discard' | 'Cancel') => {
+      await press('Generate schedule', document.querySelector('[role="dialog"]') ?? undefined);
+      const question = document.querySelector('[role="alertdialog"]');
+      assert.ok(question, 'the question is asked');
+      await press(answer, question);
+    };
+    await press('Generate construction schedule');
+    await generate('Cancel');
+    assert.deepEqual(shown(), ['Pour, edited']);
+    await generate('Discard');
+    await waitFor(() => state().scheduleSourceModelId === 'bridge', 'the generated schedule belongs to the active model');
+    assert.doesNotMatch((shown() ?? []).join(), /edited/);
+  });
+});

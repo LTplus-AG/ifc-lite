@@ -975,12 +975,22 @@ describe('StepExporter georeferencing — IfcMapConversionScaled', () => {
     expect(findDanglingRefs(content)).toEqual([]);
   });
 
-  it('refuses a partial factor triple, and factors on a plain IfcMapConversion, with a warning', () => {
-    const partial = new StepExporter(buildScaledGeoreferencedMockDataStore()).export({
-      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion: { factorX: 3 } },
+  it('writes one factor onto an existing IfcMapConversionScaled and keeps the others (#14852)', () => {
+    const run = (mapConversion: object) => new StepExporter(buildScaledGeoreferencedMockDataStore()).export({
+      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion } as never,
     });
-    expect(decode(partial.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,1.);');
-    expect(partial.stats.warnings?.join('\n')).toMatch(/FactorX, FactorY and FactorZ are all mandatory/);
+    const one = run({ factorX: 3, factorZ: null });
+    expect(decode(one.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,3.,1.,1.);');
+    expect(one.stats.warnings ?? []).toEqual([]);
+    const both = run({ eastings: 9, factorY: 0.5, factorZ: 2 });
+    expect(decode(both.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,9.,2.,3.,1.,0.,1.,1.,0.5,2.);');
+    expect(both.stats.warnings ?? []).toEqual([]);
+    const unusable = run({ factorX: 3, factorY: 'abc' });
+    expect(decode(unusable.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,1.);');
+    expect(unusable.stats.warnings?.join('\n')).toMatch(/must be finite numbers/);
+  });
+
+  it('refuses a partial factor triple for a new record, and factors on a plain IfcMapConversion, with a warning', () => {
 
     const plain = buildMockDataStore([
       [1, 'IFCPROJECT', "#1=IFCPROJECT('g',$,'Project',$,$,$,$,(#20),#30);"],
@@ -997,6 +1007,11 @@ describe('StepExporter georeferencing — IfcMapConversionScaled', () => {
     });
     expect(decode(onPlain.content)).toContain('#41=IFCMAPCONVERSION(#20,#40,1.,2.,3.,$,$,$);');
     expect(onPlain.stats.warnings?.join('\n')).toMatch(/exist only on IfcMapConversionScaled/);
+    const partialOnPlain = new StepExporter(plain).export({
+      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion: { factorX: 3 } },
+    });
+    expect(decode(partialOnPlain.content)).toContain('#41=IFCMAPCONVERSION(#20,#40,1.,2.,3.,$,$,$);');
+    expect(partialOnPlain.stats.warnings?.join('\n')).toMatch(/FactorX, FactorY and FactorZ are all mandatory/);
   });
 
   it('still creates a conversion when the file genuinely has none', () => {

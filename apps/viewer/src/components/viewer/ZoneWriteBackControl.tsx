@@ -39,13 +39,14 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { TranslationKey } from '@/i18n';
 import { useZoneWriteBack, zonePropertySetNamesOnElement } from '@/hooks/useZoneWriteBack';
 import { ensureZoneApportionmentAsync } from '@/hooks/zoneFacts';
-import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useZoneSpatialZones } from '@/hooks/useZoneSpatialZones';
 import { useZoneTableExport, type ZoneTableFormat } from '@/hooks/useZoneTableExport';
 import { emitRefusalText } from '@/lib/zones/emit-spatial-zones';
 import {
   zonePropertySetName,
   zoneQuantitySetName,
+  zoneSetRevision,
   volumeBasisLabel,
   type VolumeBasis,
   type ZoneSet,
@@ -180,11 +181,28 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
             if (writingRef.current) return;
             writingRef.current = true;
             setWriting(true);
+            const before = useViewerStore.getState();
+            const beforeRev = zoneSetRevision(zoneSet);
+            const beforeName = zoneSet.name;
             void (async () => {
               let result: ReturnType<typeof write>;
               try {
                 await ensureZoneApportionmentAsync(zoneSet);
-                result = write(zoneSet, basis);
+                const after = useViewerStore.getState();
+                const liveSet = after.zoneSets.find((s) => s.id === zoneSet.id);
+                if (
+                  !liveSet
+                  || liveSet.name !== beforeName
+                  || zoneSetRevision(liveSet) !== beforeRev
+                  || after.zoneAssignments !== before.zoneAssignments
+                  || after.models !== before.models
+                  || after.modelPlacement.revision !== before.modelPlacement.revision
+                  || after.geometryContentVersion !== before.geometryContentVersion
+                  || after.mutationVersion !== before.mutationVersion
+                ) {
+                  throw new ModelShapesChangedError({ name: zoneSet.name });
+                }
+                result = write(liveSet, basis);
               } catch (error) {
                 if (error instanceof ModelShapesUnreadableError) {
                   toast.error(error.message);

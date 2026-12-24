@@ -1,0 +1,2 @@
+rustup target add wasm32-unknown-unknown
+cargo check -p ifc-lite-geometry --target wasm32-unknown-unknown

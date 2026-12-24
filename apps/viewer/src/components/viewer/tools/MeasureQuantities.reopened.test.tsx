@@ -16,6 +16,7 @@ import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import { seedSharedMeshedIds } from '@/lib/object-count';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
@@ -358,4 +359,66 @@ it('#14770 seeded snapshot with missing OPFS backing reports unreadable instead 
   assert.equal(latest?.summary?.meshArea.withMesh, 0);
   assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
   assert.doesNotMatch(root.textContent ?? '', /\b0\s*m²/);
+});
+
+it('#14770/#14752 selection mesh areas show loading during storedSceneRead and resolve after publish', async () => {
+  await firstOpening();
+  await reopen();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    select({ modelId: MODEL, expressId: 1 });
+    const root = render(<Probe />);
+    assert.equal(latest?.summary?.meshAreaLoading, 1);
+    assert.equal(latest?.summary?.meshArea.withoutMesh, 0);
+    assert.ok(root.querySelector('[data-status="running"]'));
+
+    act(() => {
+      useViewerStore.setState({
+        models: new Map([[MODEL, reopenedModel]]),
+        ifcDataStore: reopenedModel.ifcDataStore,
+        geometryResult: reopenedModel.geometryResult,
+      });
+      endRead(true);
+    });
+
+    await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'mesh area resolves after storedSceneRead publishes', 2500);
+    assert.equal(latest?.summary?.meshArea.total, 6);
+    assert.match(root.textContent ?? '', /6\s*m²/);
+  } finally {
+    endRead(true);
+  }
+});
+
+it('#14770/#14752 selection mesh areas clear loading cleanly when storedSceneRead is withdrawn', async () => {
+  await firstOpening();
+  await reopen();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    select({ modelId: MODEL, expressId: 1 });
+    const root = render(<Probe />);
+    assert.equal(latest?.summary?.meshAreaLoading, 1);
+    assert.ok(root.querySelector('[data-status="running"]'));
+
+    act(() => { endRead(false); });
+    await waitFor(() => !root.querySelector('[data-status="running"]'), 'loading clears when storedSceneRead is withdrawn', 1000);
+    assert.equal(latest?.summary?.meshAreaLoading, 0);
+    assert.equal(latest?.summary?.meshArea.withMesh, 0);
+    assert.doesNotMatch(root.textContent ?? '', /\b0\s*m²/);
+  } finally {
+    endRead(false);
+  }
 });

@@ -52,11 +52,15 @@ struct SourceSet {
     /// Its name in the file, which the rows of the base carry, and its name now.
     file_name: String,
     name: String,
+    /// What its quantities are called now.
+    members: Vec<String>,
+    /// The base gives it, under another name than it has now.
+    renamed: bool,
     deleted: bool,
 }
 
 /// `sourceSetsOf`: the quantity sets of the file the element reaches, one entry per record.
-fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)]) -> Vec<SourceSet> {
+fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<SourceSet> {
     let mut found: Vec<SourceSet> = Vec::new();
     for &(rel, id) in rels {
         if let Some(known) = found.iter_mut().find(|s| s.id == id) {
@@ -65,16 +69,28 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)]) -> Vec<SourceSet> {
         }
         let Some(file_name) = pass.src.line(id).map(|l| element_quantity_name(&l).unwrap_or_default()) else { continue };
         let Some(name) = current_name(pass, id, element_quantity_name).filter(|n| !n.is_empty()) else { continue };
-        found.push(SourceSet { id, rels: vec![rel], file_name, name, deleted: false });
+        let renamed = name != file_name && sets.iter().any(|s| s.source == Some(id));
+        // An edit that cannot be written is refused where it is written.
+        let ids = if renamed { set_member_ids(pass, id).unwrap_or_default() } else { Vec::new() };
+        let members = ids.iter().map(|&m| name_of(current_record(pass, m).as_ref()).to_string()).collect();
+        found.push(SourceSet { id, rels: vec![rel], file_name, name, members, renamed, deleted: false });
     }
     found
 }
 
-/// The set of the file an edit under `name` is about: the base has file names,
-/// and gives a member to the first set of that name that has it.
-fn claimant(base: &[QSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = base.iter().filter(|s| s.name == name);
+/// Which of the sets the log gave `name` an edit under it is about, where no set of
+/// the file claims it: the first one with the quantity, or else the first one.
+fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
+    let mut named = sources.iter().filter(|s| s.renamed && s.name == name);
     let first = named.clone().next()?;
+    Some(named.find(|s| s.members.iter().any(|m| m == quantity)).unwrap_or(first).id)
+}
+
+/// The set an edit under `name` is about: the base has file names,
+/// and gives a member to the first set of that name that has it.
+fn claimant(base: &[QSet], sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
+    let mut named = base.iter().filter(|s| s.name == name);
+    let Some(first) = named.clone().next() else { return renamed_claimant(sources, name, quantity) };
     named.find(|s| s.quantities.iter().any(|q| q.name == quantity)).unwrap_or(first).source
 }
 
@@ -92,14 +108,16 @@ fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[So
         let deleted = |q: &Quantity| {
             let owned = |s: &QSet| s.name == source.name && s.quantities.iter().any(|x| x.name == q.name);
             !base.iter().any(owned)
+                && renamed_claimant(sources, &source.name, &q.name) == Some(source.id)
                 && pass.overlay.quants.get(&(entity, source.name.clone(), q.name.clone())).is_some_and(|m| m.op == Op::Delete)
         };
         sets[at].name.clone_from(&source.name);
         sets[at].quantities.retain(|q| !deleted(q));
         if let Some(edits) = sets.iter().position(|s| !namesake && s.source.is_none() && s.name == source.name) {
-            let edits = sets.remove(edits);
+            let last = sources.iter().rfind(|s| s.renamed && s.name == source.name).is_some_and(|s| s.id == source.id);
+            let edits = if last { sets.remove(edits) } else { sets[edits].clone() };
             let rows = &mut sets.iter_mut().find(|s| s.source == Some(source.id)).expect("found above").quantities;
-            for q in edits.quantities {
+            for q in edits.quantities.into_iter().filter(|q| renamed_claimant(sources, &source.name, &q.name) == Some(source.id)) {
                 match rows.iter_mut().find(|r| r.name == q.name) {
                     Some(row) => *row = q,
                     None => rows.push(q),
@@ -135,6 +153,10 @@ fn quantity_record(line: Option<&str>) -> Option<(String, Vec<JsVal>)> {
     (ty != "IFCPHYSICALCOMPLEXQUANTITY").then_some((ty, attrs))
 }
 
+fn current_record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
+    current_line(pass, id).ok().flatten().and_then(|line| quantity_record(Some(&line)))
+}
+
 fn name_of(record: Option<&(String, Vec<JsVal>)>) -> &str {
     record.and_then(|(_, attrs)| attrs.get(NAME_SLOT)?.as_str()).unwrap_or("")
 }
@@ -162,21 +184,29 @@ fn take<'q>(rows: &mut Rows<'q>, name: &str) -> Option<&'q Quantity> {
 
 /// `membersOf`: the members of `set` as its source has them, with the log's
 /// changes, and whether there are any.
-fn members_of(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], set: &QSet, source: &SourceSet) -> Result<(Vec<QuantityMember>, bool), Unwritable> {
+fn members_of(
+    pass: &Pass<'_, '_>,
+    entity: u32,
+    base: &[QSet],
+    sources: &[SourceSet],
+    set: &QSet,
+    source: &SourceSet,
+) -> Result<(Vec<QuantityMember>, bool), Unwritable> {
     let mut rows: Rows<'_> = set.quantities.iter().map(Some).collect();
     // An edit made before the rename stands under the old name (#14842).
     let edit_of = |quantity: &str| -> Option<&QuantMut> {
         [&set.name, &source.file_name]
             .into_iter()
-            .filter(|name| claimant(base, name, quantity).is_none_or(|id| id == source.id))
+            .filter(|name| claimant(base, sources, name, quantity).is_none_or(|id| id == source.id))
             .find_map(|name| pass.overlay.quants.get(&(entity, name.clone(), quantity.to_string())))
     };
     let in_file_set = pass.src.line(source.id).map(|line| property_ids_in_set(&line)).unwrap_or_default();
     let ids = set_member_ids(pass, source.id)?;
+    let names: HashSet<String> = ids.iter().map(|&id| name_of(current_record(pass, id).as_ref()).to_string()).collect();
     let mut members = Vec::new();
     let mut changed = false;
     for &id in &ids {
-        let record = current_line(pass, id).ok().flatten().and_then(|line| quantity_record(Some(&line)));
+        let record = current_record(pass, id);
         let name = name_of(record.as_ref());
         let Some((ty, _)) = record.as_ref().filter(|_| !name.is_empty()) else {
             members.push(QuantityMember { id: Some(id), row: None });
@@ -187,11 +217,11 @@ fn members_of(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], set: &QSet, sourc
         let value = value_of(record.as_ref());
         // It has no row for a member the log put into the set; one of that name is about a member taken out.
         let added = !in_file_set.contains(&id) && edit_of(name).is_none();
-        let row = if added && peek(&rows, name).map(|q| q.value) != value {
-            None
-        } else {
-            take(&mut rows, name).or_else(|| take(&mut rows, name_of(in_file.as_ref())))
-        };
+        let own = if added && peek(&rows, name).map(|q| q.value) != value { None } else { take(&mut rows, name) };
+        // The row under its old name is this member's too, unless another one has that name now.
+        let old_name = name_of(in_file.as_ref());
+        let stale = if added || (own.is_some() && names.contains(old_name)) { None } else { take(&mut rows, old_name) };
+        let row = own.or(stale);
         if pass.is_deleted(id) {
             changed = true;
             continue;
@@ -248,8 +278,8 @@ pub(crate) fn collect_quantity_sets(
     rels: &[(u32, u32)],
     detachments: &mut SharedSetDetachments,
 ) -> Result<Vec<QuantityCopy>, Unwritable> {
-    let mut sources = source_sets(pass, rels);
     let mut sets = qsets_for(&pass.overlay, base, entity);
+    let mut sources = source_sets(pass, rels, &sets);
     let in_file = base.qsets(entity);
     bring_together(pass, entity, &in_file, &sources, &mut sets, &mut names);
     let current: HashSet<String> = sources.iter().map(|s| s.name.clone()).collect();
@@ -295,7 +325,7 @@ pub(crate) fn collect_quantity_sets(
         let plan = if source.deleted {
             None
         } else {
-            match members_of(pass, entity, &in_file, set, source) {
+            match members_of(pass, entity, &in_file, &sources, set, source) {
                 Ok(plan) => Some(plan),
                 Err(error) if written => return Err(error),
                 Err(_) => None,

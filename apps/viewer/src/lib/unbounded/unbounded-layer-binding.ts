@@ -33,7 +33,9 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
-  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
+  onIndexComplete: (info: Summary & Bounds & {
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+  }) => void;
   onWarning: (error: Error) => void;
   onError: (error: Error) => void;
 }

@@ -4,7 +4,7 @@
 
 //! A refused record leaves the data model with one warning (#14546).
 
-use crate::data_model::rows::build_export_model;
+use crate::data_model::rows::{build_export_model, build_export_model_with_options, ModelOptions};
 use crate::data_model::{extract_data_model, extract_data_model_with, DataModelEntities, DataModelOptions};
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -97,6 +97,20 @@ fn the_row_stream_names_every_refused_record_in_one_warning_14546() {
     assert_eq!(warnings, [""; 0]);
 }
 
+/// #14738: two refused records with one number are two records. The TypeScript
+/// parser counts them by position too.
+#[test]
+fn two_refused_records_with_one_number_count_as_two_14738() {
+    let pad = ",$".repeat(256);
+    let again = format!("#11=IFCWALL('g',$,'Again',$,$,$,$,$,${pad});\nENDSEC;\nEND-");
+    let file = model(256).replace("ENDSEC;\nEND-", &again);
+    let expected = format!("{EXPECTED}; Entity #11 holds more than 256 attributes, the most one STEP record may hold; refused");
+    let (_, warnings) = refusals_warned(|| extract_data_model(&file));
+    assert_eq!(warnings, [expected.as_str()]);
+    let (_, warnings) = refusals_warned(|| build_export_model(file.as_bytes()));
+    assert_eq!(warnings, [expected.as_str()]);
+}
+
 /// #14600: records with a syntax error are named with the parser's reason, and
 /// records that are referenced and not in the file are counted once each.
 #[test]
@@ -150,4 +164,80 @@ fn a_file_full_of_unreadable_records_gets_a_short_warning_14600() {
     assert_eq!(warning.matches("cannot be read").count(), 10, "{warning}");
     assert!(warning.ends_with("; ..."), "{warning}");
     assert!(warning.len() < 4_000, "{}", warning.len());
+}
+
+const PREFIX: &str = "STEP records left out of the data model: ";
+const ONE_MISSING: &str = "STEP records left out of the data model: referenced records not in the file: 1";
+
+/// The unit of the file is read again by a second decoder, which reports too.
+#[test]
+fn an_unreadable_length_unit_factor_is_reported_14600() {
+    let units = |factor: &str| {
+        model(0).replace("'P',$,$,$,$,$,$)", "'P',$,$,$,$,$,#5)").replace("ENDSEC;\nEND-", &format!(
+            "#5=IFCUNITASSIGNMENT((#6));\n#6=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUSTOM',#99);\n{factor}ENDSEC;\nEND-"
+        ))
+    };
+    let missing = units("");
+    let (_, warnings) = refusals_warned(|| build_export_model(missing.as_bytes()));
+    assert_eq!(warnings, [ONE_MISSING]);
+    let broken = units("#99=IFCMEASUREWITHUNIT(!,$);\n");
+    let (_, warnings) = refusals_warned(|| build_export_model(broken.as_bytes()));
+    let named = format!("{PREFIX}Entity #99 at byte {} cannot be read", broken.find("#99=").unwrap());
+    assert!(matches!(&warnings[..], [warning] if warning.starts_with(&named)), "{warnings:?}");
+}
+
+/// A storey takes its elevation from its placement when it states none. The
+/// point is read from its bytes, without a decode.
+#[test]
+fn an_unreadable_storey_location_is_reported_14600() {
+    let storey = |point: &str| {
+        model(0).replace("ENDSEC;\nEND-", &format!(
+            "#2=IFCBUILDINGSTOREY('s',$,'S',$,$,#5,$,$,.ELEMENT.,$);\n#5=IFCLOCALPLACEMENT($,#6);\n\
+             #6=IFCAXIS2PLACEMENT3D(#99,$,$);\n#32=IFCRELAGGREGATES('j',$,$,$,#1,(#2));\n{point}ENDSEC;\nEND-"
+        ))
+    };
+    let read = |file: &str| {
+        let options = DataModelOptions::for_entities(DataModelEntities::Rooted);
+        let (extraction, warnings) = refusals_warned(|| extract_data_model_with(file, options));
+        let nodes = &extraction.model.spatial_hierarchy.nodes;
+        (nodes.iter().find(|node| node.entity_id == 2).expect("storey").elevation, warnings)
+    };
+    let whole = storey("#99=IFCCARTESIANPOINT((0.,0.,3.));\n");
+    assert_eq!(read(&whole), (Some(3.0), vec![]));
+    assert_eq!(read(&storey("")), (None, vec![ONE_MISSING.to_string()]));
+    let broken = storey("#99=IFCCARTESIANPOINT((0.,0.,!));\n");
+    let (elevation, warnings) = read(&broken);
+    assert_eq!(elevation, None);
+    let named = format!("{PREFIX}Entity #99 at byte {} cannot be read", broken.find("#99=").unwrap());
+    assert!(matches!(&warnings[..], [warning] if warning.starts_with(&named)), "{warnings:?}");
+}
+
+/// A wall too wide to build and a malformed point under the same number.
+#[test]
+fn a_malformed_point_is_not_hidden_by_a_wide_record_with_its_number_14738() {
+    let points = "#11=IFCCARTESIANPOINT((1.));\n#12=IFCWALL('h',$,'Placed',$,$,#13,$,$,$);\n\
+        #13=IFCLOCALPLACEMENT($,#14);\n#14=IFCAXIS2PLACEMENT3D(#11,$,$);\nENDSEC;\nEND-";
+    let read = |file: &str| {
+        let options = ModelOptions::default().with_placements(true);
+        refusals_warned(|| build_export_model_with_options(file.as_bytes(), &options)).1
+    };
+    let point = "Entity #11 holds input the decoder refused";
+    assert_eq!(read(&model(256).replace("ENDSEC;\nEND-", points)), [format!("{EXPECTED}; {point}")]);
+    let only_point = model(0).replace("#11=IFCWALL", "#15=IFCWALL").replace("ENDSEC;\nEND-", points);
+    assert_eq!(read(&only_point), [format!("{PREFIX}{point}")]);
+}
+
+/// The number is written once, whatever the count of zeros in front of it.
+#[test]
+fn a_number_with_a_million_zeros_gets_a_short_warning_14600() {
+    let zeros = "0".repeat(1_000_000);
+    for wall in ["'h',!,'Broken',$,$,$,$,$,$".to_string(), format!("'h',$,'Wide',$,$,$,$,$,${}", ",$".repeat(256))] {
+        let file = model(0).replace("ENDSEC;\nEND-", &format!("#{zeros}12=IFCWALL({wall});\nENDSEC;\nEND-"));
+        let warned = [refusals_warned(|| extract_data_model(&file)).1, refusals_warned(|| build_export_model(file.as_bytes())).1];
+        for warnings in warned {
+            let [warning] = &warnings[..] else { panic!("one warning, not {}", warnings.len()) };
+            assert!(warning.starts_with(&format!("{PREFIX}Entity #12 ")), "{}", &warning[..100]);
+            assert!(warning.len() < 1_000, "{}", warning.len());
+        }
+    }
 }

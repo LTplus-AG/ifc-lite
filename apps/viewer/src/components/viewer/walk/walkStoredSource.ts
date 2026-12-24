@@ -210,7 +210,7 @@ export function combinedWalkSource(base: WalkGeometrySource, stored: LoadedStore
  */
 export class StoredWalkLoader {
   private seq = 0;
-  private loading = false;
+  private inFlight = false;
   private failed = false;
   private failedSig = '';
   private loadedSig = '';
@@ -231,7 +231,8 @@ export class StoredWalkLoader {
     const sig = storedWalkSignature();
     if (sig) {
       if (this.loadedSig !== sig) {
-        if (!this.loading && (!this.failed || this.failedSig !== sig)) this.start();
+        if (!this.inFlight && (!this.failed || this.failedSig !== sig)) this.start();
+        else if (this.inFlight && !walkStatusStore.get().loading) walkStatusStore.set({ loading: true, error: null });
         return 'wait';
       }
       if (this.data) {
@@ -240,15 +241,16 @@ export class StoredWalkLoader {
         } catch {
           this.loadedSig = '';
           this.data = null;
-          if (!this.loading) this.start();
+          if (!this.inFlight) this.start();
           return 'wait';
         }
       }
       return !hasWorld || this.builtSig !== sig ? 'rebuild' : 'ready';
     }
-    if (this.loading) {
+    if (this.inFlight) {
+      // Keep `inFlight` set until the running read settles so a rapid hide-all → show-again
+      // cannot overlap a second read; bump `seq` so the settling promise ignores its old result.
       this.seq++;
-      this.loading = false;
       walkStatusStore.set({ loading: false, error: null });
     }
     if (this.data !== null || this.failed || this.builtSig !== '') {
@@ -265,7 +267,6 @@ export class StoredWalkLoader {
   dispose(): void {
     this.disposed = true;
     this.seq++;
-    this.loading = false;
     this.clearState();
   }
 
@@ -277,8 +278,15 @@ export class StoredWalkLoader {
     this.data = null;
   }
 
+  private restartIfNeeded(): void {
+    const liveSig = storedWalkSignature();
+    if (liveSig && this.loadedSig !== liveSig && (!this.failed || this.failedSig !== liveSig)) {
+      this.start(1);
+    }
+  }
+
   private start(retries = 1): void {
-    if (this.loading || this.disposed) return;
+    if (this.inFlight || this.disposed) return;
     const targetSig = storedWalkSignature();
     if (!targetSig) {
       this.clearState();
@@ -286,13 +294,17 @@ export class StoredWalkLoader {
       return;
     }
     const mine = ++this.seq;
-    this.loading = true;
+    this.inFlight = true;
     this.failed = false;
     this.failedSig = '';
     walkStatusStore.set({ loading: true, error: null });
     void loadStoredWalkMeshes(this.scene).then((loaded) => {
-      if (this.disposed || mine !== this.seq) return;
-      this.loading = false;
+      this.inFlight = false;
+      if (this.disposed) return;
+      if (mine !== this.seq) {
+        this.restartIfNeeded();
+        return;
+      }
       const liveSig = storedWalkSignature();
       if (liveSig !== targetSig) {
         if (liveSig) this.start(1);
@@ -306,8 +318,12 @@ export class StoredWalkLoader {
       this.failedSig = '';
       walkStatusStore.set({ loading: false, error: null });
     }).catch((error: unknown) => {
-      if (this.disposed || mine !== this.seq) return;
-      this.loading = false;
+      this.inFlight = false;
+      if (this.disposed) return;
+      if (mine !== this.seq) {
+        this.restartIfNeeded();
+        return;
+      }
       const liveSig = storedWalkSignature();
       if (liveSig !== targetSig) {
         if (liveSig) this.start(1);

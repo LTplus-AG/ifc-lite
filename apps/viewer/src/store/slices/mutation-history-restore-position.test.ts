@@ -182,6 +182,19 @@ describe('undo of an added element (#14743)', () => {
     assert.equal(view.getPositionalMutationsForEntity(STOREY), null);
   });
 
+  it('writes nothing when generating spaces fails halfway (#14829)', () => {
+    const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
+    corners.forEach((Start, i) => add(() => store().addWall(MODEL_ID, STOREY, { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 })));
+    const before = session(), steps = store().undoStacks.get(MODEL_ID)!.length;
+    let calls = 0;
+    // One GlobalId takes 16 numbers: the space is written, its first relationship is not.
+    const guidRandom = () => { if (++calls > 16) throw new Error('no more numbers'); return 0.5; };
+    assert.ok('error' in store().generateSpacesFromWalls(MODEL_ID, STOREY, { guidRandom }));
+    assert.equal(calls, 17, 'a space had been written');
+    assert.deepEqual(session(), before);
+    assert.equal(store().undoStacks.get(MODEL_ID)!.length, steps);
+  });
+
   it('removes only the last of two elements', () => {
     add(adds.wall);
     const first = session();

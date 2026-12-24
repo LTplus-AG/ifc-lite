@@ -1,0 +1,367 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14770: Rooms by the assistant (`prepareNativeRoomCommand`), interactive Room
+ * derivation (`storeyRooms`), and `MutablePropertyView.hasGlobalId` for created
+ * elements on a model reopened from the browser's stored copy (OPFS).
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, it } from 'node:test';
+import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { decodeInstancedShard, encodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
+import { Scene } from '../../../../packages/renderer/src/scene.js';
+import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
+import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
+import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
+import { tryOpfsFastReopen } from './opfsReopen.js';
+import { setGlobalRendererRef } from './useBCF.js';
+import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
+import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
+import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
+import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
+import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
+import { clearModelLayouts } from '../lib/rooms/room-layout.js';
+import { ensureSpaceWasm } from '../lib/rooms/space-wasm.js';
+import { clearStoreyRoomsCache, storeyRoomGeometryIds, storeyRooms } from '../lib/rooms/storey-rooms.js';
+import { prepareNativeRoomCommand } from '../sdk/adapters/store-adapter-room.js';
+import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
+import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
+import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cache/opfs-io.worker.js';
+import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { resolveLoadTessellationTier } from '../store/constants.js';
+import { useViewerStore } from '../store/index.js';
+import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { BOX, corners, ensureRoomWasm, wallMesh } from '../test/room-walls-fixture.js';
+import { fixtureModel, fixtureModels } from '../test/store-fixture.js';
+import { configureMutationView } from '../utils/configureMutationView.js';
+
+Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
+
+const MODEL = 'rooms-reopen';
+const STOREY = 10;
+const BOUNDS = { min: { x: -1, y: 0, z: -6 }, max: { x: 9, y: 3, z: 1 } };
+const frame = { x: 0, y: 0, z: 0, needsShift: false };
+const coordinateInfo = { wasmRtcFrame: frame, originShift: { x: 0, y: 0, z: 0 }, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
+const COMMAND = { action: 'auto', weld: 0.05, minArea: 0.3, boundary: 'inner', height: 3, z: 0, namePattern: 'Room {n}' } as const;
+const DISPLACED = /“rooms-reopen” was turned, or moved to line up with another model/;
+
+const device = {
+  limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
+  createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+  createBindGroup: () => ({}),
+  createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
+  queue: { writeBuffer() {}, submit() {} },
+} as unknown as GPUDevice;
+const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+
+const IFC_TEXT = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('rooms-reopen.ifc','',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,(#4),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#5,$);
+#5=IFCAXIS2PLACEMENT3D(#6,$,$);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCLOCALPLACEMENT($,#5);
+#8=IFCSITE('0000000000000000000008',$,'Site',$,$,#7,$,$,.ELEMENT.,$,$,$,$,$);
+#9=IFCBUILDING('0000000000000000000009',$,'Building',$,$,#7,$,$,.ELEMENT.,$,$,$);
+#10=IFCBUILDINGSTOREY('0000000000000000000010',$,'L0',$,$,#7,$,$,.ELEMENT.,0.);
+#11=IFCRELAGGREGATES('0000000000000000000011',$,$,$,#1,(#8));
+#12=IFCRELAGGREGATES('0000000000000000000012',$,$,$,#8,(#9));
+#13=IFCRELAGGREGATES('0000000000000000000013',$,$,$,#9,(#10));
+#21=IFCWALL('0000000000000000000021',$,'Wall 1',$,$,#7,$,$,.STANDARD.);
+#22=IFCWALL('0000000000000000000022',$,'Wall 2',$,$,#7,$,$,.STANDARD.);
+#23=IFCWALL('0000000000000000000023',$,'Wall 3',$,$,#7,$,$,.STANDARD.);
+#24=IFCWALL('0000000000000000000024',$,'Wall 4',$,$,#7,$,$,.STANDARD.);
+#25=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000025',$,$,$,(#21,#22,#23,#24),#10);
+/*${' '.repeat(4096)}*/
+ENDSEC;
+END-ISO-10303-21;`;
+
+const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+class DiskWorker {
+  onmessage?: (event: { data: OpfsWorkerResponse }) => void;
+  onerror?: (event: { message: string }) => void;
+  terminate() {}
+  postMessage(request: OpfsWorkerRequest) {
+    const { id } = request;
+    const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'readFiles') {
+      for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+      send({ kind: 'done', id, ok: true });
+    } else if (request.kind === 'reclaimGeneration') {
+      send({ kind: 'done', id, ok: true });
+    } else if (!['init', 'touchEntry', 'deleteEntry'].includes(request.kind)) {
+      queueMicrotask(() => this.onerror?.({ message: 'no such worker here' }));
+    } else {
+      send({ kind: 'manifest', id, ok: true, manifest: { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: disk.entries } });
+    }
+  }
+}
+
+const undoBrowser: Array<() => void> = [];
+function installBrowser(): void {
+  const replace = (target: object, key: PropertyKey, value: unknown) => {
+    const old = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, value });
+    undoBrowser.push(() => { if (old) Object.defineProperty(target, key, old); else Reflect.deleteProperty(target, key); });
+  };
+  replace(globalThis, 'Worker', DiskWorker);
+  replace(navigator, 'gpu', {});
+  replace(navigator, 'storage', { getDirectory() {} });
+  replace(navigator, 'locks', { request: async (_name: string, options: unknown, callback?: () => unknown) => (callback ?? (options as () => unknown))() });
+  undoBrowser.push(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
+}
+function restoreBrowser(): void {
+  endGeometryRestore(MODEL);
+  setGlobalRendererRef(null);
+  for (const restore of undoBrowser.reverse()) restore();
+}
+
+function show(scene: Scene): void {
+  setGlobalRendererRef({ current: {
+    isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
+    setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
+    getGPUDevice: () => device, getPipeline: () => pipeline, getScene: () => scene,
+    getCamera: () => new Proxy({}, { get: () => () => {} }), prepareDirectSnapshotPicking: async () => true,
+  } as unknown as Renderer });
+}
+const newScene = () => { const scene = new Scene(undefined, () => true); scene.setQuantizedBatches(true); return scene; };
+
+const allWalls = (): MeshData[] => BOX.map(([a, b], i) => wallMesh(21 + i, a, b, 0, 3, 0.2));
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
+
+let file: File;
+function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel(MODEL, { name: 'rooms-reopen' }), ifcDataStore, maxExpressId: 25, geometryResult }),
+    geometryResult, editEnabled: true, collabRoomId: null, canCollabEdit: () => true,
+    mutationViews: new Map(), storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
+    modelPlacement: emptyPlacementState(),
+  });
+}
+
+async function openFirstTime(): Promise<void> {
+  file = new File([IFC_TEXT], 'rooms-reopen.ifc');
+  const buffer = await file.arrayBuffer();
+  const store = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
+  // Walls 21..23 are flat (stored in cpu.bin on reopen); wall 24 is GPU-instanced.
+  const walls = allWalls();
+  const flatMeshes = walls.slice(0, 3);
+  const instancedWall = walls[3];
+  const shards = [encodeInstancedShard(
+    [{ positions: instancedWall.positions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] }],
+    [{ templateIndex: 0, entityId: instancedWall.expressId, color: [0.8, 0.8, 0.8, 1], transform: [...IDENTITY] }],
+  )];
+  const scene = newScene();
+  let snapshot: SceneSnapshot | undefined;
+  scene.captureNextFinalize((captured) => { snapshot = captured; });
+  scene.clearFlatGeometry();
+  scene.queueMeshes(flatMeshes);
+  scene.flushPending(device, pipeline, 1000);
+  for (const part of shards) scene.addInstancedShard(device, decodeInstancedShard(part), 0);
+  await scene.finalizeStreamingAsync(device, pipeline);
+  assert.ok(snapshot, 'the finished scene was captured');
+  show(scene);
+  publish(store, { meshes: walls, coordinateInfo, totalVertices: 32, totalTriangles: 48 });
+
+  const { geometryMode, mergeLayers } = useViewerStore.getState();
+  const tessellationTier = resolveLoadTessellationTier(file.size / 1024 ** 2, geometryMode);
+  const skipSmallCuts = geometryMode === 'fast';
+  const { hex } = await computeSourceFingerprintFromBlob(file);
+  const key = buildGeometryCacheKey(file.size, hex, mergeLayers, undefined, skipSmallCuts, tessellationTier);
+  const policyKey = sceneSnapshotKey(scene.sceneSnapshotPolicy());
+  const stored = await encodeSceneSnapshot({
+    ...snapshot,
+    hostData: { fitBounds: BOUNDS, sceneBounds: BOUNDS, orbitAnchorBounds: null, typeIndex: TypeHiddenIndex.metadataOf(flatMeshes) },
+  }).arrayBuffer();
+  disk.files = new Map([
+    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), shards)],
+    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 32, totalTriangles: 48, meshCount: flatMeshes.length, maxExpressId: 25, coordinateInfo },
+      { meshedExpressIds: new Uint32Array([21, 22, 23, 24]), analysis: { meshes: flatMeshes, instanced: {} } })],
+    ['source.bin', encodeOpfsSource(store.source.toTransferable())],
+    ['cpu.bin', await encodeOpfsCpuGeometry(flatMeshes, coordinateInfo)],
+  ]);
+  for (const old of Object.keys(disk.entries)) delete disk.entries[old];
+  disk.entries[key] = {
+    key, optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact: false }), dirName: `e_${key}`,
+    fileName: file.name, fileSize: file.size, lastModified: file.lastModified, headHash: computeHeadHash(buffer.slice(0, 4096)),
+    sampledFingerprint: hex, sceneSnapshotKey: policyKey, totalBytes: stored.byteLength, createdAt: 1, lastAccessedAt: 1,
+  };
+}
+
+async function reopenFromOpfs(): Promise<void> {
+  const scene = newScene();
+  show(scene);
+  federationRegistry.clear();
+  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
+  let geometry: GeometryResult | null = null;
+  const outcome = await tryOpfsFastReopen({
+    file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
+    wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
+    preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: (g) => { geometry = g; }, updateModel() {},
+    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
+    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
+  });
+  assert.equal(outcome, 'served', 'the stored copy was used');
+  assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no flat mesh was read back at opening');
+}
+
+const turn = (angle: number) => useViewerStore.setState({
+  modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])),
+});
+
+before(installBrowser);
+after(restoreBrowser);
+beforeEach(() => {
+  discardInstancedShards();
+  clearModelLayouts(MODEL);
+  clearStoreyRoomsCache();
+  setRemeshClientFactory(null);
+});
+
+it('#14770 assistant rooms find the same room on a reopened model without remeshing or keeping flat meshes in memory', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await openFirstTime();
+  // First opening: remesh worker returns all 4 walls as on a live session.
+  setRemeshClientFactory(async () => ({
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async () => ({ meshes: allWalls(), csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+  }));
+  const first = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  const firstCandidates = first.result.candidates.map((c) => ({ grossArea: Math.round(c.grossArea * 100), corners: corners(c.inner) }));
+  first.dispose();
+  assert.equal(firstCandidates.length, 1);
+
+  await reopenFromOpfs();
+  let remeshCalls = 0;
+  setRemeshClientFactory(async () => ({
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => { remeshCalls += 1; throw new Error('must not remesh unedited OPFS walls'); },
+    remesh: async () => { remeshCalls += 1; throw new Error('must not remesh unedited OPFS walls'); },
+  }));
+  const reopened = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  try {
+    const reopenedCandidates = reopened.result.candidates.map((c) => ({ grossArea: Math.round(c.grossArea * 100), corners: corners(c.inner) }));
+    assert.deepEqual(reopenedCandidates, firstCandidates);
+    assert.equal(remeshCalls, 0, 'unedited walls on a reopened model are read from OPFS rather than remeshed');
+    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes.length, 0, 'flat meshes stay out of memory');
+    const created = reopened.commit();
+    assert.equal(created.created.length, 1);
+  } finally {
+    reopened.dispose();
+  }
+});
+
+it('#14770 assistant rooms refuse a turned or unreadable reopened model, and invalidate a held preparation on turn', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await openFirstTime();
+  await reopenFromOpfs();
+
+  turn(Math.PI / 2);
+  await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), DISPLACED);
+
+  turn(0);
+  const held = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  try {
+    turn(Math.PI / 4);
+    assert.throws(() => held.validate(), /changed|turned|moved/i);
+    assert.throws(() => held.commit(), /changed|turned|moved/i);
+  } finally {
+    held.dispose();
+  }
+
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  await reopenFromOpfs();
+  await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), /“rooms-reopen” could not be read/);
+});
+
+it('#14770 interactive storeyRooms reads reopened walls on demand and reports loading/unavailable honestly', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  const planeFirst = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in planeFirst));
+  const firstRooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeFirst);
+  assert.equal(firstRooms.status, 'ready');
+  assert.equal(firstRooms.rooms.length, 1);
+
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+  const planeReopened = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in planeReopened));
+  assert.deepEqual(storeyRoomGeometryIds(useViewerStore.getState(), MODEL, STOREY, planeReopened).sort((a, b) => a - b), [21, 22, 23, 24]);
+
+  const initial = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
+  assert.equal(initial.status, 'loading');
+  let ready = initial;
+  for (let i = 0; i < 40 && ready.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    ready = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
+  }
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.walls, 4);
+  assert.equal(ready.rooms.length, 1);
+  assert.deepEqual(corners(ready.rooms[0].inner), corners(firstRooms.rooms[0].inner));
+
+  turn(Math.PI / 2);
+  const displaced = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
+  assert.equal(displaced.status, 'unavailable');
+  assert.match(displaced.reason, DISPLACED);
+
+  turn(0);
+  const recovered = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
+  assert.equal(recovered.status, 'ready');
+
+  disk.files.set('cpu.bin', new ArrayBuffer(64));
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+  const planeBroken = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in planeBroken));
+  let broken = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeBroken);
+  for (let i = 0; i < 40 && broken.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    broken = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeBroken);
+  }
+  assert.equal(broken.status, 'unavailable');
+  assert.match(broken.reason, /“rooms-reopen” could not be read/);
+});
+
+it('#14770 editing raw Name/Description on a session-created element does not refuse a bound reopened export', async () => {
+  await openFirstTime();
+  await reopenFromOpfs();
+  const store = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const view = new MutablePropertyView(null, MODEL);
+  view.setExpressIdWatermark(100);
+  configureMutationView(view, store);
+  const createdWall = view.createEntity('IfcWall', ['0999999999999999999999', null, 'New Wall', 'Old Desc']).expressId;
+  const createdPoint = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId;
+  useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
+
+  const bound = bindStoredModels([MODEL]);
+  assert.ok(bound);
+  view.setPositionalAttribute(createdWall, 2, 'Renamed Wall');
+  view.setPositionalAttribute(createdWall, 3, 'Renamed Desc');
+  assert.doesNotThrow(() => assertBoundInPlace(bound), 'positional Name/Description edits on a created IfcRoot element keep shapeRevision unchanged');
+
+  view.setPositionalAttribute(createdPoint, 2, 5);
+  assert.throws(() => assertBoundInPlace(bound), ModelShapesChangedError, 'positional edit on a created non-IfcRoot record still counts as shape-changing');
+});

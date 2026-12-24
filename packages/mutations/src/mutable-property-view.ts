@@ -12,6 +12,8 @@ import { completesRecord, journalToExport, markRestored, replayRecorded, writeUn
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
 import { restorePropertyRow } from './property-replay.js';
+import { countOverlayRestores, overlayRestoreCount, returnToOverlayRestoreCount } from './overlay-restores.js';
+import { assertSynchronousEdit } from './synchronous-edit.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
@@ -107,11 +109,8 @@ export class MutablePropertyView extends MutableOverlayState {
     const draft = this.snapshotForInspection();
     draft.configureExpressIdAllocator(() => this.expressIdFloor());
     const result = edit(draft);
-    if (result !== null && (typeof result === 'object' || typeof result === 'function')
-      && 'then' in result && typeof result.then === 'function') {
-      void Promise.resolve(result).catch(error => console.error('Discarded asynchronous overlay transaction failed', error));
-      throw new TypeError('Overlay transactions must be synchronous; prepare asynchronous work before editing');
-    }
+    assertSynchronousEdit(result);
+    const restoresBefore = overlayRestoreCount(this), restored = overlayRestoreCount(draft);
     const prepared = draft.copyOverlayState();
     const publication = draft.copyOverlayState();
     let committed = false;
@@ -128,12 +127,14 @@ export class MutablePropertyView extends MutableOverlayState {
         if (rolledBack) throw new Error('The prepared IFC transaction was rolled back.');
         if (committed) return;
         validate();
+        countOverlayRestores(this, restored);
         this.restoreOverlayState(publication);
         committed = true;
       },
       rollback: () => {
         if (!committed || rolledBack) return;
         if (!this.matchesOverlayState(prepared)) throw new Error('The IFC overlay changed after the prepared transaction committed.');
+        returnToOverlayRestoreCount(this, restoresBefore);
         this.restoreOverlayState(original);
         rolledBack = true;
       },

@@ -157,6 +157,38 @@ describe.each(['property', 'quantity'] as const)('a copied %s set with a shared 
   });
 });
 
+describe.each(['property', 'quantity'] as const)('a %s record that carries a row with a colon along', kind => {
+  const read = kind === 'property' ? properties : quantities;
+  /** A copy whose rows edit a set of the file: the session itself has none of this name. */
+  const copy = (view: MutablePropertyView, members: Record<string, number>) => {
+    const rows = Object.entries(members);
+    const after = (kind === 'property' ? view.createPropertySet(1, 'Q', rows.map(([name, value]) => ({ name, value, type })))
+      : view.createQuantitySet(1, 'Q', rows.map(([name, value]) => ({ name, value, quantityType })))).setOverlay!.after;
+    after.created = null;
+    view.restoreSetOverlay(after);
+  };
+
+  it('stays plain like the record that wrote the row', () => {
+    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    copy(session, { 'X:A': 5 });
+    copy(session, { A: 3 });
+    target.importMutations(session.exportMutations());
+    expect(read(target)).toEqual({ Q: { A: 3 } });
+  });
+});
+
+it('still replays a copied quantity set beside an edit of a set that starts like it', () => {
+  const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+  session.setQuantity(1, 'Q:X', 'A', 9, quantityType);
+  const { after } = session.createQuantitySet(1, 'Q', [{ name: 'B', value: 2, quantityType }]).setOverlay!;
+  after.entries = after.entries.map(([key, row]) => [key, key === '1:Q:B' ? { ...row, value: 7 } : row]) as typeof after.entries;
+  if (after.created && 'quantities' in after.created) after.created.quantities[0].value = 7;
+  session.restoreSetOverlay(after);
+  target.importMutations(session.exportMutations());
+  expect(target.getQuantityMutation(1, 'Q', 'B')?.value).toBe(7);
+  expect(quantities(target)).toMatchObject({ 'Q:X': { A: 9 } });
+});
+
 describe('a record that cannot be used as it is', () => {
   it('replays from its own rows when its two sides name different elements', () => {
     const side = (entityId: number, name: string, created: boolean): SetOverlaySnapshot => ({

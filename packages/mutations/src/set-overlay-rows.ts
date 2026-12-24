@@ -24,7 +24,7 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
   const members: unknown = created === null ? [] : isRecord(created) ? created[kind === 'property' ? 'properties' : 'quantities'] : undefined;
   if (!Array.isArray(members)) return null;
   const prefix = `${entityId}:${setName}:`;
-  const rows = <M>(read: (row: Fields, name: string) => M | undefined): Array<[string, M]> => (entries as unknown[]).flatMap(entry => {
+  const rows = <M>(read: (row: Fields, name: string) => M | undefined, from: unknown[] = entries): Array<[string, M]> => from.flatMap(entry => {
     const [name, row] = namedRow(entry, prefix) ?? [];
     const parsed = name !== undefined && row ? read(row, name) : undefined;
     return parsed === undefined ? [] : [[prefix + name, parsed] as [string, M]];
@@ -41,7 +41,9 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
     read = quantities.length;
-    side = { ...base, kind, entries: rows((row, name) => quantityEdit(row, name, setName)),
+    // A mark that cannot be read is left out: its row then counts as one that two sets can have.
+    const otherSets = rows((row, name) => quantityEdit(row, name, setName), Array.isArray(value.otherSets) ? value.otherSets : []);
+    side = { ...base, kind, entries: rows((row, name) => quantityEdit(row, name, setName)), ...(otherSets.length > 0 && { otherSets }),
       created: created === null ? null : { name: setName, ...(id !== undefined && { globalId: id }), quantities } };
   }
   if (side.entries.length === entries.length && read === members.length) return side;

@@ -11,7 +11,7 @@
 import { QuantityType } from '@ifc-lite/data';
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { canShareRow } from './other-set-rows.js';
+import { canShareRow, isOtherSetRow } from './other-set-rows.js';
 import { overlayProperty } from './property-overlay-ops.js';
 import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
@@ -87,9 +87,9 @@ export interface SetReplayTarget {
  * Write a whole set with `write` and bring it to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
- * Where the name of the set, or of a member that the record writes, lets a row mean another
- * set, only the plain write stays, as before #14584. The target is not asked for that set:
- * a reader that comes later may find it.
+ * Where the name of the set, or of a member that the record names, lets a row mean another
+ * set, and the record does not mark whose it is, only the plain write stays, as before #14584.
+ * The target is not asked for that set: a reader that comes later may find it.
  */
 export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, recorded: RecordedSetOverlay | null, write: () => unknown): void {
   // Only a creation that left no set needs to know whether the target shows one.
@@ -125,7 +125,8 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     const kept = leftAlone ? had.get(local) : after.entityId !== entityId && namesRecord(row) ? own.get(local) : row;
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
-    certain &&= leftAlone || !canShareRow(setName, member);
+    // One that is only carried along counts too: the record that wrote it was replayed plainly.
+    certain &&= !canShareRow(setName, member) || (leftAlone && isOtherSetRow(after, key, row as QuantityMutation));
   }
   const next = !certain ? live.after : structuredClone({
     ...live.after,

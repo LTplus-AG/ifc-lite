@@ -12,6 +12,7 @@ import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { advance, cleanup, render } from '@/test/render.js';
 import { latestToast, toastsFrom } from '@/test/toasts.js';
@@ -30,8 +31,8 @@ function Host() {
 
 /** Runs inside each handle read, to start a workflow while Refresh awaits its reads. */
 let onRead: (() => void) | null = null;
-function handle(name: string): FileSystemFileHandle {
-  return { kind: 'file', name, getFile: async () => { onRead?.(); return new File(['x'], name); } } as unknown as FileSystemFileHandle;
+function handle(name: string, contents = 'x'): FileSystemFileHandle {
+  return { kind: 'file', name, getFile: async () => { onRead?.(); return new File([contents], name); } } as unknown as FileSystemFileHandle;
 }
 
 function model(id: string, loadedAt: number): FederatedModel {
@@ -147,12 +148,15 @@ describe('file commands refuse to clear the scene while a workflow holds the lea
     run?.release();
     run = null;
     let flowRefused = false;
-    useViewerStore.setState({
+    // Files that load without the geometry engine: only a model that is there again counts as refreshed (#14860).
+    const loads = readFileSync(new URL('../../../../public/samples/hello-wall.ifcx', import.meta.url), 'utf8');
+    useViewerStore.setState((s) => ({
+      models: new Map([...s.models].map(([id, m]) => [id, { ...m, name: `${id}.ifcx`, sourceHandle: handle(`${id}.ifcx`, loads) }])),
       clearAllModels: () => {
         clears++;
         try { run = startWorkflowRun(); } catch { flowRefused = true; }
       },
-    });
+    }));
     render(<Host />);
     await act(async () => { await commands!.handleRefresh(); });
 

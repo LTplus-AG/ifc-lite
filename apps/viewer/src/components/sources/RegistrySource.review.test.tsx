@@ -14,6 +14,7 @@ import { editedRegistryModel } from '@/test/registry-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { installRegistryPopup, registryCallback, registryOAuthConfig, registryTokenReply } from '@/test/registry-oauth-fixture';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { endRefreshSession, offerRefreshRetry } from '@/lib/refresh-retry';
 import { registryTransport, clearRegistrySession, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { OCI_MANIFEST_TYPE, sha256 } from '@/lib/registry/artifacts';
 import { RegistrySource } from './RegistrySource';
@@ -134,6 +135,60 @@ test('replacement consent cannot discard a session loaded during the download (#
     assert.equal(useRegistryWorkspace.getState().fingerprint, '');
     assert.match(f.ui.textContent ?? '', /session changed/);
   } finally { release(); }
+});
+
+for (const work of ['a schedule without a model', 'edits that wait for Retry']) test(`opening a registry model in an empty viewer asks before it discards ${work} (#14927)`, { skip }, async context => {
+  const f = await fixture(context);
+  context.after(endRefreshSession);
+  act(() => {
+    useViewerStore.getState().clearAllModels();
+    if (work === 'edits that wait for Retry') offerRefreshRetry('Could not load again', 'Retry', [f.id], () => {}, () => {});
+    else useViewerStore.setState({ scheduleIsEdited: true, scheduleSourceModelId: null, scheduleData: { hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [],
+      tasks: [{ expressId: 42, globalId: 'task', name: 'Cast', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }] } });
+  });
+  await settle();
+  const { scheduleData, mutationViews } = useViewerStore.getState();
+  click(button(f.ui, 'Open model'));
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')) || f.requests.some(path => path.includes('/manifests/')), 'it asks or downloads');
+  const dialog = document.querySelector('[role="alertdialog"]');
+  assert(dialog, 'it asks');
+  click(button(dialog, 'Cancel'));
+  await waitFor(() => !button(f.ui, 'Open model').disabled, 'cancelling releases the action');
+  assert.equal(f.requests.some(path => path.includes('/manifests/')), false);
+  assert.equal(useViewerStore.getState().scheduleData, scheduleData);
+  assert.equal(useViewerStore.getState().mutationViews, mutationViews);
+});
+
+test('an edit made while the registry model is read keeps the open model, and Retry asks again (#14927)', { skip }, async context => {
+  const f = await fixture(context);
+  const before = useViewerStore.getState().models;
+  let edited = false;
+  for (const read of ['slice', 'arrayBuffer', 'stream'] as const) {
+    const original = Blob.prototype[read] as (...args: unknown[]) => unknown;
+    context.mock.method(Blob.prototype, read, function (this: Blob, ...args: unknown[]) {
+      if (!edited && this instanceof File && this.size === f.bytes.length) {
+        edited = true;
+        f.view.setAttribute(f.wall, 'Name', 'Edited while reading');
+        useViewerStore.setState(({ mutationVersion }) => ({ mutationVersion: mutationVersion + 1 }));
+      }
+      return original.apply(this, args);
+    });
+  }
+  click(button(f.ui, 'Open model'));
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')), 'confirm replacement');
+  click(button(document.querySelector('[role="alertdialog"]')!, 'Replace session'));
+  await waitFor(() => edited && !button(f.ui, 'Open model').disabled, 'the load settles');
+  assert.equal(useViewerStore.getState().models, before);
+  assert.equal(useViewerStore.getState().mutationViews.get(f.id), f.view);
+  assert.match(f.ui.textContent ?? '', /session changed/);
+
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert(retry, 'the error card offers Retry');
+  act(() => retry());
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')), 'Retry asks');
+  click(button(document.querySelector('[role="alertdialog"]')!, 'Cancel'));
+  await waitFor(() => !button(f.ui, 'Open model').disabled, 'cancelling releases the action');
+  assert.equal(useViewerStore.getState().models, before);
 });
 
 test('confirmed open records success only after its real model completes (#8310)', { skip }, async context => {

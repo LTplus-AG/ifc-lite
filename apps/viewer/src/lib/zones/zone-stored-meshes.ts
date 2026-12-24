@@ -15,6 +15,7 @@ import {
   bindStoredModels,
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
+  ModelShapesChangedError,
   ModelShapesUnreadableError,
   readStoredModels,
   type StoredBinding,
@@ -22,6 +23,9 @@ import {
 } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
+import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
+import type { ZoneSet } from '@/lib/zones/types';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -75,6 +79,56 @@ export async function awaitZoneSceneReady(refreshAssignments?: () => void): Prom
   if (!pending) return;
   await pending;
   refreshAssignments?.();
+}
+
+export interface ZoneInputsSnapshot {
+  readonly hadSet: boolean;
+  readonly revision: string;
+  readonly name: string;
+  readonly assignmentSig: string;
+  readonly models: ViewerState['models'];
+  readonly placementRevision: number;
+  readonly geometryContentVersion: number;
+  readonly mutationVersion: number;
+}
+
+/** Snapshot of zone-set, assignment-content, and model inputs across an async OPFS readback. */
+export function captureZoneInputsSnapshot(zoneSet: ZoneSet): ZoneInputsSnapshot {
+  const state = useViewerStore.getState();
+  return {
+    hadSet: state.zoneSets.some((s) => s.id === zoneSet.id),
+    revision: zoneSetRevision(zoneSet),
+    name: zoneSet.name,
+    assignmentSig: zoneAssignmentSignature(state.zoneAssignments, zoneSet.id),
+    models: state.models,
+    placementRevision: state.modelPlacement.revision,
+    geometryContentVersion: state.geometryContentVersion,
+    mutationVersion: state.mutationVersion,
+  };
+}
+
+/** Refuse with `ModelShapesChangedError` if zone-set, assignment content, or model inputs changed since `before`. */
+export function assertZoneInputsCurrent(zoneSet: ZoneSet, before: ZoneInputsSnapshot, requireLiveSet = false): ZoneSet {
+  const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
+  const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id);
+  const setChanged = requireLiveSet || before.hadSet
+    ? !liveSet || liveSet.name !== before.name || zoneSetRevision(liveSet) !== before.revision
+    : Boolean(liveSet && (liveSet.name !== before.name || zoneSetRevision(liveSet) !== before.revision));
+  if (
+    setChanged
+    || zoneAssignmentSignature(state.zoneAssignments, zoneSet.id) !== before.assignmentSig
+    || state.models !== before.models
+    || state.modelPlacement.revision !== before.placementRevision
+    || state.geometryContentVersion !== before.geometryContentVersion
+    || state.mutationVersion !== before.mutationVersion
+  ) {
+    throw new ModelShapesChangedError({
+      id: state.models.keys().next().value ?? before.models.keys().next().value ?? '',
+      name: zoneSet.name,
+    });
+  }
+  return liveSet ?? zoneSet;
 }
 
 /**

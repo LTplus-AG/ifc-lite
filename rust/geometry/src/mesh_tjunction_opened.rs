@@ -4,11 +4,9 @@
 
 //! Which edges a removal of slivers left open, and which slivers closed them.
 
-use super::plan::{canon, key_of, Key};
-use super::Mesh;
-use rustc_hash::{FxHashMap, FxHashSet};
-
-type Edge = (Key, Key);
+use super::edges::{Table, NONE};
+use super::Tris;
+use rustc_hash::FxHashMap;
 
 /// What the removal of the slivers did to the surface.
 pub(super) struct Opened {
@@ -24,9 +22,9 @@ impl Opened {
     }
 }
 
-/// Compare the edges of the triangles `before` and `after` the `slivers` went.
-/// An edge is open when an odd number of triangles meets at it, counted without
-/// direction, since the triangles need not be oriented yet.
+/// Compare the edges of the mesh, before, and of the triangles `after` the
+/// `slivers` went. An edge is open when an odd number of triangles meets at it,
+/// counted without direction, since the triangles need not be oriented yet.
 ///
 /// Slivers that share edges are one patch. If a patch leaves more open edges
 /// than it had, those of it on an edge that opened are needed. Otherwise it was
@@ -34,70 +32,81 @@ impl Opened {
 ///
 /// Dropping a sliver changes its own edges, and a split replaces one of them by
 /// others; the edges a split adds inside a triangle always come in pairs. So
-/// only edges between two sliver corners can open, and no other is looked at.
+/// only edges between two sliver corners can open, and `table` has no other.
 /// One that is on no sliver joins two points that a sliver edge was split at,
-/// and counts for the patch of that sliver edge.
-pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: &[[u32; 3]]) -> Opened {
-    let corners: FxHashSet<Key> = slivers.iter().flatten().map(|&i| key_of(mesh, i, true)).collect();
-    let keys: Vec<Option<Key>> = (0..(mesh.positions.len() / 3) as u32)
-        .map(|i| Some(key_of(mesh, i, true)).filter(|key| corners.contains(key)))
-        .collect();
-    let mut uses: FxHashMap<Edge, [u32; 2]> = FxHashMap::default();
-    for (when, triangles) in [before, after].into_iter().enumerate() {
-        for t in triangles.chunks_exact(3) {
-            for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let at = |i: u32| keys.get(i as usize).copied().flatten();
-                if let (Some(a), Some(b)) = (at(u), at(v)) {
-                    if a != b {
-                        uses.entry(canon(a, b)).or_default()[when] += 1;
+/// often as a new edge, and counts for the patch of that sliver edge.
+pub(super) fn opened_edges(table: &mut Table, after: &Tris, slivers: &[u32]) -> Opened {
+    let mut odd = vec![false; table.ends.len()];
+    for (tri, origin) in after.iter() {
+        let sides = if origin == NONE {
+            let sides = table.numbered(tri);
+            odd.resize(table.ends.len(), false);
+            sides
+        } else {
+            table.sides[origin as usize]
+        };
+        for edge in sides {
+            if let Some(odd) = odd.get_mut(edge as usize) {
+                *odd ^= true;
+            }
+        }
+    }
+    if odd == table.odd {
+        return Opened { patch_needed: Vec::new(), needed: Vec::new() };
+    }
+    let table = &*table;
+    // Join the slivers at each edge; the lowest index stands for the patch.
+    let mut patch: Vec<usize> = (0..slivers.len()).collect();
+    let mut owner = vec![NONE; table.ends.len()];
+    for (k, &sliver) in slivers.iter().enumerate() {
+        for edge in table.sides[sliver as usize] {
+            let owner = &mut owner[edge as usize];
+            if *owner == NONE {
+                *owner = k as u32;
+            }
+            let (a, b) = (first_of(&mut patch, *owner as usize), first_of(&mut patch, k));
+            patch[a.max(b)] = a.min(b);
+        }
+    }
+    // By corner, the sliver edges across from it. Few edges ask for them.
+    let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    let mut more_open = vec![0_i64; slivers.len()];
+    for (edge, (&before, &after)) in table.odd.iter().zip(&odd).enumerate() {
+        if before == after {
+            continue;
+        }
+        let mut patches: Vec<usize> = if owner[edge] != NONE {
+            vec![owner[edge] as usize]
+        } else {
+            if opposite.is_empty() {
+                for &sliver in slivers {
+                    let sides = table.sides[sliver as usize];
+                    for (e, side) in sides.into_iter().enumerate() {
+                        opposite.entry(corner_across(table, sides, e)).or_default().push(side);
                     }
                 }
             }
-        }
-    }
-    let edges: Vec<[Edge; 3]> = slivers
-        .iter()
-        .map(|tri| {
-            let [a, b, c] = tri.map(|i| key_of(mesh, i, true));
-            [canon(a, b), canon(b, c), canon(c, a)]
-        })
-        .collect();
-    // Join the slivers at each edge; the lowest index stands for the patch.
-    let mut patch: Vec<usize> = (0..edges.len()).collect();
-    let mut owner: FxHashMap<Edge, usize> = FxHashMap::default();
-    let mut opposite: FxHashMap<Key, Vec<Edge>> = FxHashMap::default();
-    for (k, sides) in edges.iter().enumerate() {
-        for edge in sides.iter().filter(|(a, b)| a != b) {
-            let (a, b) = (first_of(&mut patch, *owner.entry(*edge).or_insert(k)), first_of(&mut patch, k));
-            patch[a.max(b)] = a.min(b);
-        }
-        let [a, b, c] = slivers[k].map(|i| key_of(mesh, i, true));
-        for (corner, side) in [(c, sides[0]), (a, sides[1]), (b, sides[2])] {
-            opposite.entry(corner).or_default().push(side);
-        }
-    }
-    let mut more_open = vec![0_i64; edges.len()];
-    for (edge, &[before, after]) in &uses {
-        let change = i64::from(after % 2) - i64::from(before % 2);
-        if change == 0 {
-            continue;
-        }
-        let mut patches: Vec<usize> = match (owner.get(edge), opposite.get(&edge.0), opposite.get(&edge.1)) {
-            (Some(&k), ..) => vec![k],
-            (None, Some(a), Some(b)) => {
-                a.iter().filter(|side| b.contains(side)).filter_map(|side| owner.get(side).copied()).collect()
-            }
-            _ => continue,
+            let [Some(a), Some(b)] = table.ends[edge].map(|place| opposite.get(&place)) else {
+                continue;
+            };
+            a.iter().filter(|side| b.contains(side)).map(|&side| owner[side as usize] as usize).collect()
         };
         patches.iter_mut().for_each(|k| *k = first_of(&mut patch, *k));
         patches.sort_unstable();
         patches.dedup();
-        patches.into_iter().for_each(|k| more_open[k] += change);
+        patches.into_iter().for_each(|k| more_open[k] += i64::from(after) - i64::from(before));
     }
-    let opened = |edge: &Edge| uses.get(edge).is_some_and(|n| n[0].is_multiple_of(2) && !n[1].is_multiple_of(2));
-    let patch_needed: Vec<bool> = (0..edges.len()).map(|k| more_open[first_of(&mut patch, k)] > 0).collect();
-    let needed = edges.iter().zip(&patch_needed).map(|(sides, &patch)| patch && sides.iter().any(opened)).collect();
-    Opened { patch_needed, needed }
+    let opened = |edge: u32| !table.odd[edge as usize] && odd[edge as usize];
+    let patch_needed: Vec<bool> = (0..slivers.len()).map(|k| more_open[first_of(&mut patch, k)] > 0).collect();
+    let needed = slivers.iter().zip(&patch_needed).map(|(&k, &patch)| patch && table.sides[k as usize].into_iter().any(opened));
+    Opened { needed: needed.collect(), patch_needed }
+}
+
+/// The corner of a triangle with these `sides` that side `e` doesn't have.
+fn corner_across(table: &Table, sides: [u32; 3], e: usize) -> u32 {
+    let ends = table.ends[sides[e] as usize];
+    let [a, b] = table.ends[sides[(e + 1) % 3] as usize];
+    if ends.contains(&a) { b } else { a }
 }
 
 /// The lowest index of the patch `k` is in, with a shorter way there next time.

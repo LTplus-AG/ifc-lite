@@ -5,170 +5,122 @@
 //! Planning half of the T-junction repair: which long edges of the dropped
 //! slivers are split, and at which apexes.
 
+use super::edges::{key_of, Edges, Key, Table};
 use super::{pos_of, Mesh, Repair};
 use crate::math::v3;
-use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(super) type Key = [u32; 3];
+/// The apexes to split at, by the number of the long edge.
+#[derive(Default)]
+struct Splits {
+    /// Sorted by edge, then along it from its min key to its max key.
+    apexes: Vec<Apex>,
+    /// By edge, where its apexes start and end. Without any, the two are equal.
+    range: Vec<[u32; 2]>,
+    /// How many edges have apexes.
+    edges: usize,
+}
 
-/// The apexes to split at, by long edge.
-type Splits = FxHashMap<(Key, Key), Vec<Apex>>;
-
-/// Canonical (sorted) form of an undirected edge.
-pub(super) fn canon(a: Key, b: Key) -> (Key, Key) {
-    if a <= b {
-        (a, b)
-    } else {
-        (b, a)
+impl Splits {
+    fn at(&self, edge: u32) -> &[Apex] {
+        self.range.get(edge as usize).map_or(&[], |&[from, to]| &self.apexes[from as usize..to as usize])
     }
 }
 
-/// `key` with every `-0.0` read as `+0.0`. Both spell the same point; a negated
-/// or mirrored coordinate can have either.
-fn folded(key: Key) -> Key {
-    key.map(|bits| if bits == 0x8000_0000 { 0 } else { bits })
-}
-
-/// Vertex `i`'s identity across faces: its position's bits, [`folded`] or as
-/// they are spelled.
-pub(super) fn key_of(mesh: &Mesh, i: u32, fold: bool) -> Key {
-    let b = i as usize * 3;
-    let p = [
-        mesh.positions[b],
-        mesh.positions[b + 1],
-        mesh.positions[b + 2],
-    ];
-    let key = p.map(f32::to_bits);
-    if fold {
-        folded(key)
-    } else {
-        key
-    }
-}
-
-/// The long edges to split, and which source vertices lie on some chain (an
-/// appended apex copy is past the end and counts as on one).
+/// The long edges to split.
 pub(super) struct Plan {
     /// By the edge as it is spelled.
     spelled: Splits,
-    /// By the [`folded`] edge. Left empty when no vertex on a chain has a
-    /// `-0.0`, since both maps would be the same, and for `ExactIndexed`: that
-    /// repair may only reuse a face's own apex, never one from another face.
+    /// By the edge with `-0.0` read as `+0.0`. Left empty when no vertex on a
+    /// long edge has a `-0.0`, since both would be the same, and for
+    /// `ExactIndexed`: that repair may only reuse a face's own apex, never one
+    /// from another face.
     folded: Splits,
-    on_chain: Vec<bool>,
     /// Which of the two this pass reads.
-    fold: bool,
-    refused: Vec<(Key, Key)>,
+    pub(super) fold: bool,
+    refused: Vec<u32>,
 }
 
 impl Plan {
-    /// What to split for the dropped `slivers`, or `None` when nothing is.
+    /// What to split for the dropped `slivers`, when the triangles that `stay`
+    /// are kept.
     pub(super) fn new(
         mesh: &Mesh,
-        kept: &[u32],
-        slivers: &[[u32; 3]],
+        edges: &Edges,
+        stay: &[bool],
+        slivers: &[u32],
         h_eps: f64,
         repair: Repair,
-    ) -> Option<Self> {
-        let edges = long_edges(mesh, slivers, h_eps, false);
-        if edges.is_empty() {
-            return None;
-        }
-        // Only vertices on some chain can take part in a split; mark them once so
-        // the rest of the mesh costs one key per vertex, not six per triangle.
-        let read = |key: Key| {
-            if repair == Repair::ExactIndexed {
-                key
-            } else {
-                folded(key)
+    ) -> Self {
+        let spelled = long_edges(mesh, edges.table(false), slivers, h_eps, false);
+        let negative_zero = repair != Repair::ExactIndexed && !edges.negative.is_empty() && {
+            let table = edges.table(true);
+            let mut on_long_edge = vec![false; table.ends.len() * 2];
+            for apex in &spelled {
+                for i in [apex.source.0, apex.source.1, apex.source.2] {
+                    on_long_edge[table.place(i) as usize] = true;
+                }
             }
+            edges.negative.iter().any(|&i| on_long_edge[table.place(i) as usize])
         };
-        let chain_keys: FxHashSet<Key> = edges.iter().flat_map(LongEdge::chain).map(read).collect();
-        let mut negative_zero = false;
-        let on_chain: Vec<bool> = (0..mesh.positions.len() as u32 / 3)
-            .map(|i| {
-                let spelled = key_of(mesh, i, false);
-                let on = chain_keys.contains(&read(spelled));
-                negative_zero |= on && read(spelled) != spelled;
-                on
-            })
-            .collect();
-
-        let spelled = valid_splits(mesh, kept, &on_chain, edges, false);
         let folded = if negative_zero {
-            let edges = long_edges(mesh, slivers, h_eps, true);
-            valid_splits(mesh, kept, &on_chain, edges, true)
+            valid_splits(edges.table(true), stay, long_edges(mesh, edges.table(true), slivers, h_eps, true))
         } else {
             Splits::default()
         };
-        if spelled.is_empty() && folded.is_empty() {
-            return None;
-        }
-        Some(Self {
-            spelled,
-            folded,
-            on_chain,
-            fold: false,
-            refused: Vec::new(),
-        })
-    }
-
-    pub(super) fn on_chain(&self, i: u32) -> bool {
-        self.on_chain.get(i as usize).copied().unwrap_or(true)
+        let spelled = valid_splits(edges.table(false), stay, spelled);
+        Self { spelled, folded, fold: false, refused: Vec::new() }
     }
 
     /// Look edges up folded from now on, or `false` when no folded edge is left.
     pub(super) fn start_folded_pass(&mut self) -> bool {
         self.fold = true;
-        !self.folded.is_empty()
+        self.folded.edges > 0
     }
 
-    /// Note that a triangle could not be split at the folded edge `u`-`v`. A
-    /// refusal at an edge as spelled leaves that triangle whole and no more.
-    pub(super) fn refuse(&mut self, mesh: &Mesh, u: u32, v: u32) {
+    /// Note that a triangle could not be split at the folded `edge`. A refusal
+    /// at an edge as spelled leaves that triangle whole and no more.
+    pub(super) fn refuse(&mut self, edge: u32) {
         if self.fold {
-            let edge = canon(key_of(mesh, u, true), key_of(mesh, v, true));
             self.refused.push(edge);
         }
     }
 
     /// Drop the lists refused in this pass, and whether there were any.
     pub(super) fn drop_refused(&mut self) -> bool {
-        for edge in &self.refused {
-            self.folded.remove(edge);
-        }
         let any = !self.refused.is_empty();
-        self.refused.clear();
+        for edge in self.refused.drain(..) {
+            let [from, to] = &mut self.folded.range[edge as usize];
+            if from != to {
+                *to = *from;
+                self.folded.edges -= 1;
+            }
+        }
         any
     }
 
-    /// The apexes to split edge `u`-`v` at in this pass, sorted from its min key
-    /// to its max key, and whether `u` is the min key.
+    /// The apexes to split `edge` at in this pass, sorted from its min key to
+    /// its max key.
     ///
     /// The edges as spelled come first. Two closed solids back to back can
     /// spell their shared edge differently, each with its own apexes; splitting
     /// both at one folded list would open both. The folded edges are for what
     /// that pass leaves whole.
-    pub(super) fn apexes(&self, mesh: &Mesh, u: u32, v: u32) -> Option<(&[Apex], bool)> {
-        // A split edge joins two chain vertices; skip keying any other.
-        if !self.on_chain(u) || !self.on_chain(v) {
-            return None;
-        }
-        let splits = if self.fold {
-            &self.folded
+    #[inline]
+    pub(super) fn apexes(&self, edge: u32) -> &[Apex] {
+        if self.fold {
+            self.folded.at(edge)
         } else {
-            &self.spelled
-        };
-        let (ku, kv) = (key_of(mesh, u, self.fold), key_of(mesh, v, self.fold));
-        let list = splits.get(&canon(ku, kv))?;
-        Some((list.as_slice(), ku <= kv))
+            self.spelled.at(edge)
+        }
     }
 }
 
 /// One dropped sliver's apex on its long edge.
 #[derive(Clone, Copy)]
 pub(super) struct Apex {
-    pub(super) key: Key,
+    /// The number of the long edge.
+    edge: u32,
+    key: Key,
     /// Parameter along the canonical (min key → max key) long edge.
     pub(super) t: f64,
     /// `(lo, hi, apex)` vertex indices of the sliver that contributed it,
@@ -180,31 +132,15 @@ pub(super) struct Apex {
     valid: bool,
 }
 
-/// A long edge and the apexes on it, sorted along the edge.
-struct LongEdge {
-    edge: (Key, Key),
-    apexes: Vec<Apex>,
-}
-
-impl LongEdge {
-    /// `edge.0, apex keys.., edge.1`.
-    fn chain(&self) -> Vec<Key> {
-        std::iter::once(self.edge.0)
-            .chain(self.apexes.iter().map(|a| a.key))
-            .chain(std::iter::once(self.edge.1))
-            .collect()
-    }
-}
-
-/// Each T-vertex sliver names a long edge and an apex strictly inside it.
+/// Each T-vertex sliver names a long edge and an apex strictly inside it. They
+/// come sorted by edge, then along it.
 /// Coincident-pair needles (apex within `h_eps` of an end) are left alone:
 /// their crack is sub-grid, and a split there would make a new needle.
-/// Insertion order, never hash order, decides the output. `fold` picks the keys,
-/// see [`key_of`].
-fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<LongEdge> {
-    let mut long_edges: Vec<LongEdge> = Vec::new();
-    let mut index_of: FxHashMap<(Key, Key), usize> = FxHashMap::default();
-    for tri in slivers {
+/// `fold` picks the keys, see [`key_of`].
+fn long_edges(mesh: &Mesh, table: &Table, slivers: &[u32], h_eps: f64, fold: bool) -> Vec<Apex> {
+    let mut apexes: Vec<Apex> = Vec::with_capacity(slivers.len());
+    for &k in slivers {
+        let tri = mesh.triangle(k);
         let p = tri.map(|i| pos_of(mesh, i));
         let len = [
             v3::dist(p[0], p[1]),
@@ -217,8 +153,7 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<
         if v3::dist(pa, pm) < h_eps || v3::dist(pc, pm) < h_eps {
             continue;
         }
-        let (ka, kc) = (key_of(mesh, a, fold), key_of(mesh, c, fold));
-        let (lo, hi, plo, phi) = if ka <= kc {
+        let (lo, hi, plo, phi) = if key_of(mesh, a, fold) <= key_of(mesh, c, fold) {
             (a, c, pa, pc)
         } else {
             (c, a, pc, pa)
@@ -229,30 +164,13 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<
         if !(t > 0.0 && t < 1.0) {
             continue;
         }
-        let edge = canon(ka, kc);
-        let slot = *index_of.entry(edge).or_insert_with(|| {
-            long_edges.push(LongEdge {
-                edge,
-                apexes: Vec::new(),
-            });
-            long_edges.len() - 1
-        });
-        let apex = Apex {
-            key: key_of(mesh, m, fold),
-            t,
-            source: (lo, hi, m),
-            valid: false,
-        };
-        let list = &mut long_edges[slot].apexes;
-        if !list.iter().any(|x| x.key == apex.key) {
-            list.push(apex);
-        }
+        let edge = table.sides[k as usize][i];
+        apexes.push(Apex { edge, key: key_of(mesh, m, fold), t, source: (lo, hi, m), valid: false });
     }
-    for le in &mut long_edges {
-        le.apexes
-            .sort_by(|x, y| x.t.total_cmp(&y.t).then(x.key.cmp(&y.key)));
-    }
-    long_edges
+    // Of several slivers with one apex on an edge, the first in the mesh counts.
+    apexes.sort_by(|x, y| x.edge.cmp(&y.edge).then(x.t.total_cmp(&y.t)).then(x.key.cmp(&y.key)));
+    apexes.dedup_by_key(|a| (a.edge, a.key));
+    apexes
 }
 
 /// Only a real T-junction opens the surface: the apex is joined to its
@@ -263,36 +181,37 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<
 /// ever adds edges, so it terminates. An apex kept triangles merely touch
 /// elsewhere is left alone: splitting A-C there would trade one open edge for
 /// two.
-fn valid_splits(
-    mesh: &Mesh,
-    kept: &[u32],
-    on_chain: &[bool],
-    mut long_edges: Vec<LongEdge>,
-    fold: bool,
-) -> Splits {
-    let mut joined: FxHashSet<(Key, Key)> = FxHashSet::default();
-    for t in kept.chunks_exact(3) {
-        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            if on_chain[u as usize] && on_chain[v as usize] {
-                joined.insert(canon(key_of(mesh, u, fold), key_of(mesh, v, fold)));
+fn valid_splits(table: &Table, stay: &[bool], mut apexes: Vec<Apex>) -> Splits {
+    if apexes.is_empty() {
+        return Splits::default();
+    }
+    let mut joined = vec![false; table.ends.len()];
+    for (sides, _) in table.sides.iter().zip(stay).filter(|&(_, &stays)| stays) {
+        for &edge in sides {
+            if let Some(joined) = joined.get_mut(edge as usize) {
+                *joined = true;
             }
         }
     }
-    let chains: Vec<Vec<Key>> = long_edges.iter().map(LongEdge::chain).collect();
     loop {
         let mut grew = false;
-        for (le, chain) in long_edges.iter_mut().zip(&chains) {
-            for i in 1..chain.len() - 1 {
-                let apex = &mut le.apexes[i - 1];
-                if !apex.valid
-                    && (joined.contains(&canon(chain[i - 1], chain[i]))
-                        || joined.contains(&canon(chain[i], chain[i + 1])))
-                {
-                    apex.valid = true;
+        for on_edge in apexes.chunk_by_mut(|x, y| x.edge == y.edge) {
+            let (lo, hi) = (table.place(on_edge[0].source.0), table.place(on_edge[0].source.1));
+            for i in 0..on_edge.len() {
+                if on_edge[i].valid {
+                    continue;
+                }
+                let place = |i: usize| on_edge.get(i).map(|a| table.place(a.source.2));
+                let here = table.place(on_edge[i].source.2);
+                let is_joined = |to: u32| joined.get(table.between(here, to) as usize) == Some(&true);
+                if is_joined(place(i.wrapping_sub(1)).unwrap_or(lo)) || is_joined(place(i + 1).unwrap_or(hi)) {
+                    on_edge[i].valid = true;
                     grew = true;
                 }
             }
-            if le.apexes.iter().any(|a| a.valid) && joined.insert(le.edge) {
+            let edge = on_edge[0].edge as usize;
+            if !joined[edge] && on_edge.iter().any(|a| a.valid) {
+                joined[edge] = true;
                 grew = true;
             }
         }
@@ -300,11 +219,16 @@ fn valid_splits(
             break;
         }
     }
-    long_edges
-        .into_iter()
-        .filter_map(|le| {
-            let valid: Vec<Apex> = le.apexes.into_iter().filter(|a| a.valid).collect();
-            (!valid.is_empty()).then_some((le.edge, valid))
-        })
-        .collect()
+    apexes.retain(|a| a.valid);
+    let mut range = vec![[0; 2]; table.ends.len()];
+    let mut edges = 0;
+    for (i, apex) in apexes.iter().enumerate() {
+        let [from, to] = &mut range[apex.edge as usize];
+        if from == to {
+            *from = i as u32;
+            edges += 1;
+        }
+        *to = i as u32 + 1;
+    }
+    Splits { apexes, range, edges }
 }

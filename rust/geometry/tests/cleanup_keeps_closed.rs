@@ -292,6 +292,31 @@ fn slivers_that_a_slab_needs_keep_no_flap() {
     }
 }
 
+/// Splitting the first triangle joins two points of its long edge that no
+/// triangle joined before. That new edge is open, so the two slivers there stay.
+#[test]
+fn an_edge_that_a_split_adds_counts_as_open() {
+    let (a, b, c) = (0.3_f32, 0.300_02_f32, 0.000_009_f32);
+    let faces = [
+        [[c, a], [a, a], [b, b]],
+        [[a, a], [a, b], [1., 1.]], // a sliver nothing needs
+        [[b, a], [1., a], [b, b]],
+        [[a, c], [b, a], [a, a]],
+        [[a, a], [b, a], [b, b]],
+        [[c, a], [a, a], [a, b]],
+        [[b, b], [b, 1.], [a, a]],
+        [[a, b], [b, b], [a, 1.]],
+        [[a, a], [b, b], [a, b]],
+    ];
+    let mut mesh = Mesh::new();
+    mesh.positions = faces.iter().flatten().flat_map(|&[x, y]| [x, y, 0.]).collect();
+    mesh.normals = [0., 0., 1.].repeat(27);
+    mesh.indices = (0..27).collect();
+    let expected: Vec<u32> = (0..3).chain(6..27).collect();
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices, expected);
+}
+
 /// Whichever triangle is missing from a sheet with rows and columns under the
 /// grid, the cleanup leaves no more open edges than there were.
 #[test]

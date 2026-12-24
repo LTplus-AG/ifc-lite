@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+use super::edges::Edges;
 use super::{split_across_dropped_slivers, Repair};
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::Mesh;
@@ -35,17 +36,22 @@ fn watertight_limits_the_number_of_repeat_passes_14122() {
     let (first, first_sliver) = add_seam(&mut mesh, 0.0, [0.5, -1.0]);
     let (second, second_sliver) = add_seam(&mut mesh, 4.0, [3.0, -4.0 / 65536.0]);
     let kept = [first, second].concat();
+    mesh.indices = [&kept[..], &first_sliver, &second_sliver].concat();
+    let slivers = [6, 7];
+    let stay: Vec<bool> = (0..8).map(|k| k < 6).collect();
     let repaired = |max_repeat_passes| {
-        let (mut mesh, mut kept) = (mesh.clone(), kept.clone());
-        split_across_dropped_slivers(
+        let mut mesh = mesh.clone();
+        let mut edges = Edges::new(&mesh, &slivers);
+        let tris = split_across_dropped_slivers(
             &mut mesh,
-            &mut kept,
-            &[first_sliver, second_sliver],
+            &mut edges,
+            &stay,
+            &slivers,
             SNAP_GRID,
             Repair::Watertight,
             max_repeat_passes,
         );
-        (mesh.positions, mesh.normals, kept)
+        (mesh.positions, mesh.normals, tris.indices)
     };
 
     let (positions, normals, indices) = repaired(1);

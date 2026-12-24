@@ -44,6 +44,7 @@ import {
   getGeometryRef,
   getEntityPlacement,
   getPlacementBaseline,
+  getPlacementPoint,
   hasEntity,
   iterEntities,
   setEntityPlacement,
@@ -84,6 +85,7 @@ const sweepApi: PlacementSweepApi = {
   iterEntities: (doc) => iterEntities(doc),
   getEntityPlacement: (doc, path) => getEntityPlacement(doc, path),
   getPlacementBaseline: (doc, path) => getPlacementBaseline(doc, path),
+  getPlacementPoint: (doc, path) => getPlacementPoint(doc, path),
 };
 
 const WALL_PATH = '/OwnerWall';

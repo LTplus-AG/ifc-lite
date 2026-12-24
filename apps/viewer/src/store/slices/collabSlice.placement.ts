@@ -8,17 +8,17 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
+import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { placementChange } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { resolve as translate } from '@/i18n/registry';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-
-type Vec3 = [number, number, number];
 
 /** A move along the axes the element is stored in, along those of its model (both IFC, Z-up), as the room holds it. */
 export function moveAlongModel(state: ViewerState, modelId: string, entityId: number, move: Vec3): Vec3 {
@@ -54,6 +54,11 @@ export function reconcilePlacement(
     placementApi.setPlacementBaseline(doc, path, baseline);
   }
   const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
+  const { move: before } = attempt.placementInFile.get(globalId) ?? { move: [0, 0, 0] };
+  if (hasOwnFile(store) && !placementApi.getPlacementPoint(doc, path)) { // shared by an older version
+    const at = placementPoints(get(), modelId)(entityId);
+    if (at) placementApi.setPlacementPoint(doc, path, [at[0] - before[0], at[1] - before[1], at[2] - before[2]]);
+  }
 
   if (hasOwnFile(store)) reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
 
@@ -66,12 +71,25 @@ export function reconcilePlacement(
   }
   if (yaw !== 0) {
     const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);
-    const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
     if (c) {
-      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot: [c.x + x, c.y + y, c.z + z] as Vec3 }]]));
+      const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
+      const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
+      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
       placementAppliedYaw.set(globalId, targetYaw);
     }
   }
+}
+
+/** What an element is turned about here once the room's move `target` is drawn: where its own placement stands then, as in the file. */
+function turnPoint(
+  { placementInFile }: CollabAttempt, state: ViewerState, modelId: string, store: IfcDataStore, entityId: number, globalId: number,
+  start: Vec3 | null, target: Vec3,
+): Vec3 | null {
+  if (!hasOwnFile(store)) return start && turnedWithModel(modelId, [start[0] + target[0], start[1] + target[1], start[2] + target[2]]);
+  const at = placementPoints(state, modelId)(entityId), { move } = placementInFile.get(globalId) ?? { move: [0, 0, 0] };
+  if (!at) return null;
+  const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]]); // not in the file
+  return [at[0] + x, at[1] + y, at[2] + z];
 }
 
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */

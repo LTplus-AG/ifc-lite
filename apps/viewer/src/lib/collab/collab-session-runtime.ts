@@ -14,6 +14,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { resolve as translate } from '@/i18n/registry';
 import { collabServerUrl } from './config';
+import { placementPoints } from './placement-point';
 import type { CollabAttempt, CollabAttemptApis } from './session-attempt';
 import type { ViewerState } from '@/store/index.js';
 import type { CollabSeedInput, CollabSessionRuntime } from '@/store/slices/collabSlice.types.js';
@@ -52,6 +53,7 @@ export { noteSent, noteTheirs } from './sent-edits';
 export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
 export { hasOwnFile } from './placement-into-file';
+export { placementPoints } from './placement-point';
 export {
   applyCollabRotateEntity,
   applyCollabTranslateEntity,
@@ -73,9 +75,10 @@ export async function runOwnerSeedPhase(params: {
   roomModels: Map<string, ModelSlotRef>;
   parseIfcx: RoomIfcxParser;
   isCurrent: () => boolean;
+  get: () => ViewerState;
   set: CollabSliceSet;
 }): Promise<void> {
-  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, set } = params;
+  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, get, set } = params;
   const { session, collabMod, apis, rt } = bootstrapped;
   const outcome = await rt.runOwnerSeed(
     rt.buildOwnerSeedDeps({
@@ -88,6 +91,7 @@ export async function runOwnerSeedPhase(params: {
       token,
       roomModels,
       parseIfcx,
+      placementPoints: (modelId) => placementPoints(get(), modelId),
       isCurrent,
       onPhase: (phase) => {
         if (isCurrent()) set({ collabSeedPhase: phase });

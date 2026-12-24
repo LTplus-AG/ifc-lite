@@ -185,6 +185,24 @@ impl ClippingProcessor {
         let state = |m: &Mesh| format!("{}t open1mm {} 0.1mm {} spikes {} closed {}", m.indices.len() / 3,
             count_open_boundary_edges(m), count_open_boundary_edges_at(m, 1.0e4), count_spike_triangles(m), closed(m));
         let was = closed(&out);
+        if log && !was {
+            // The largest plane bucket of the raw cut: triangles, and edges used once.
+            let (mut cells, mut rim) = (0, 0);
+            for tris in buckets::build(&raw).values() {
+                let mut uses = std::collections::HashMap::<[[u64; 3]; 2], i32>::new();
+                for t in tris {
+                    let k = t.v.map(|p| [p.x, p.y, p.z].map(|v| (v + 0.0).to_bits()));
+                    for i in 0..3 {
+                        let mut e = [k[i], k[(i + 1) % 3]];
+                        e.sort_unstable();
+                        *uses.entry(e).or_default() += 1;
+                    }
+                }
+                cells = cells.max(tris.len());
+                rim = rim.max(uses.values().filter(|&&n| n == 1).count());
+            }
+            eprintln!("  torn rawclosed {} cells {cells} rim {rim}", closed(&raw));
+        }
         if log && !was { eprintln!("  merge: raw [{}] out [{}]", state(&raw), state(&out)); }
         if mode == "1" {
             stitch::close_split_edges(&raw, &mut out);

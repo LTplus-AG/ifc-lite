@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { SceneInstancedPiece } from '@ifc-lite/renderer';
+import { instanceNormalMatrix, type SceneInstancedPiece } from '@ifc-lite/renderer';
 
 /** Transform template-local positions and normals directly into a merged group buffer (#12881). */
 export function* copyInstancedPiece(
@@ -17,6 +17,7 @@ export function* copyInstancedPiece(
   wordsPerStep: number,
 ): Generator<void> {
   const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = md.linear;
+  const [n0, n1, n2, n4, n5, n6, n8, n9, n10] = instanceNormalMatrix(md.linear);
   const src = md.positions;
   const srcNorm = md.normals;
   for (let start = 0; start < src.length; start += wordsPerStep) {
@@ -36,9 +37,9 @@ export function* copyInstancedPiece(
       if (z < bounds[2]) bounds[2] = z;
       if (z > bounds[5]) bounds[5] = z;
       const nx = srcNorm[k], ny = srcNorm[k + 1], nz = srcNorm[k + 2];
-      const rx = m0 * nx + m4 * ny + m8 * nz;
-      const ry = m1 * nx + m5 * ny + m9 * nz;
-      const rz = m2 * nx + m6 * ny + m10 * nz;
+      const rx = n0 * nx + n4 * ny + n8 * nz;
+      const ry = n1 * nx + n5 * ny + n9 * nz;
+      const rz = n2 * nx + n6 * ny + n10 * nz;
       const len = Math.hypot(rx, ry, rz) || 1;
       normals[vOffset + k] = rx / len;
       normals[vOffset + k + 1] = ry / len;

@@ -147,6 +147,13 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(warnings, [], 'nothing unusual while the memory for shapes is full');
   });
 
+  it('removes the preview once the first tile is there, also when there is room for both', async () => {
+    const { look, layer } = run(inRow([{ pieces: 1 }]), {}, { preview: { pieces: 1, at: 0 } });
+    assert.equal(layer.hasTile(0), true);
+    assert.deepEqual(await look(0), [1]);
+    assert.equal(layer.hasTile(0), false);
+  });
+
   it('warns when a tile finds no room although much is free', async () => {
     const { look, warnings } = run(inRow([{ shapes: { 1: 2 } }, { shapes: { 2: 9 } }]), { shapes: 8 });
     assert.deepEqual(await look(0), [1]);

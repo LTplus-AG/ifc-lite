@@ -12,6 +12,15 @@ registerEnglish(readingRefusalsEn);
 
 export const readingRefusal = (key: keyof typeof readingRefusalsEn, params?: RefusalMessage['params']): Refusal => refusal(key, params);
 
-/** One refusal, or several joined, to quote in a sentence. The list must not be empty. */
-export const quotedReading = ([first, ...rest]: readonly Refusal[]): Refusal =>
-  rest.length === 0 ? first : readingRefusal('readingRefusal.list', { first, rest: quotedReading(rest) });
+/** A sentence quotes this many reasons; the rest it counts. */
+const MAX_QUOTED = 20;
+
+/** One refusal, or several joined, to quote in a sentence. The list must not be empty. Its English names all of them. */
+export function quotedReading(refusals: readonly Refusal[]): Refusal {
+  if (refusals.length === 1) return refusals[0];
+  // One reason more is quoted rather than counted.
+  const quoted = refusals.length > MAX_QUOTED + 1 ? refusals.slice(0, MAX_QUOTED) : [...refusals];
+  if (quoted.length < refusals.length) quoted.push(readingRefusal('readingRefusal.more', { count: refusals.length - quoted.length }));
+  const { message } = quoted.reduceRight((rest, first) => readingRefusal('readingRefusal.list', { first, rest }));
+  return { reason: refusals.map(({ reason }) => reason).join('; '), message };
+}

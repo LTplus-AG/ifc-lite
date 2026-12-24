@@ -22,29 +22,33 @@ import { checkLazyOnly } from './startup-chunks.mjs';
 const VIEWER = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals', 'workflow-refusals', 'reading-refusals', 'panel-hints'];
 
+/** Startup modules that raise a few of these refusals themselves, in the same English: finding it there says nothing about the catalogue. */
+const SHARED_ENGLISH = ['src/hooks/ingest/gaussianFailure.ts', 'src/lib/flow/run-session.ts', 'src/lib/flow/storage-problems.ts',
+  '../../packages/create/src/in-store/element-trim-extend.ts'];
+
 const REMEDY = 'Code of the first load takes its refusals from src/lib/startup-refusals.ts: '
   + 'find the static import that pulls the lazy catalogue into the startup graph.';
 
 /**
  * The longest plain piece of text of each section (`featureRefusal.<section>.…`, `panelHint.<section>.…`)
  * of a catalogue source. A catalogue is one object, so one piece stands for all of it.
- * Two are left out: startup carries the same English in gaussianFailure.ts and in lib/flow/run-session.ts.
+ * A piece that `shared` contains is passed over: startup code has it without the catalogue.
  */
-export function catalogueSignatures(source) {
+export function catalogueSignatures(source, shared = '') {
   const longest = new Map();
   for (const [, section, value] of source.matchAll(/^ {2}'\w+(?:Refusal|Hint)\.(\w+)[^']*': (.*),$/gm)) {
-    if (section === 'gaussian' || section === 'busy') continue;
     // Placeholders, quotes, escapes and characters a minifier may escape end a piece.
     for (const piece of value.split(/\{\w+\}|[^\x20-\x7e]|['"`\\${}]/)) {
-      if (piece.length > (longest.get(section)?.length ?? 19)) longest.set(section, piece);
+      if (piece.length > (longest.get(section)?.length ?? 19) && !shared.includes(piece)) longest.set(section, piece);
     }
   }
   return [...longest.values()];
 }
 
 export function checkRefusalsLazy(directory) {
+  const shared = SHARED_ENGLISH.map((file) => readFileSync(join(VIEWER, file), 'utf8')).join('\n');
   const groups = CATALOGUES.map((name) => ({
-    name, signatures: catalogueSignatures(readFileSync(join(VIEWER, `src/i18n/catalogues/${name}.en.ts`), 'utf8')),
+    name, signatures: catalogueSignatures(readFileSync(join(VIEWER, `src/i18n/catalogues/${name}.en.ts`), 'utf8'), shared),
   }));
   return checkLazyOnly(directory, groups, REMEDY, 'Did the catalogue move, or did its file format change?');
 }

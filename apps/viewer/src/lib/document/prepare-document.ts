@@ -58,7 +58,7 @@ export async function prepareDocument(document: DocumentSpec, state: ViewerState
       filters.set(key, { status: 'error', refusal: refusalFrom(error) });
     }
   }
-  const { aggregations, chartMessages, chartErrors } = prepareDocumentCharts(document, datasets, filters, chartSourceContext(state));
+  const { aggregations, chartMessages, chartErrors } = prepareDocumentCharts(document, datasets, filters, chartSourceContext(state), ({ reason }) => reason);
   const tables = new Map<string, TableState>();
   const providers = document.blocks.some((block) => block.kind === 'table' && block.source.kind === 'list')
     ? prepareListProviders(state, resolveRenderFrame(state.models, state.geometryResult)) : null;

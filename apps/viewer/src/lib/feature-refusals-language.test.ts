@@ -167,6 +167,42 @@ it('#14777 a quantity with its own unit, an IDS edit without a document and a wa
   assert.equal(chartMessages.get('b'), 'Filter wird ausgewertet …');
 });
 
+it('#14777 a document exported by a workflow or a script keeps the English reason, the panel shows the chosen language', async () => {
+  const { useViewerStore } = await import('@/store');
+  const { prepareDocument } = await import('@/lib/document/prepare-document');
+  const { prepareDocumentCharts } = await import('@/lib/document/prepare-charts');
+  const { chartElementFilterKey, readChartFilter } = await import('@/lib/charts/source-filter');
+  setLocale('de');
+  const filter = { selector: 'material=NULL' };
+  const chart = { id: 'c', source: 'elements', type: 'bar', title: 'C', dimension: 'type', measure: { agg: 'count' }, filter };
+  const document = { version: 1, id: 'd', name: 'D', page: { size: 'A4', orientation: 'portrait' }, blocks: [{ kind: 'chart', id: 'b', chart }] } as never;
+  const reading = readChartFilter(filter.selector);
+  assert.ok(!reading.ok);
+  const exported = await prepareDocument(document, { ...useViewerStore.getState(), models: new Map(), activeModelId: null });
+  assert.equal(exported.chartMessages.get('b'), reading.refusal.reason);
+  assert.match(reading.refusal.reason, /^Nothing in this selector maps to a filter rule: /);
+  const rows = { source: 'elements', columns: [{ id: 'type', label: 'Type', type: 'string' }], rows: [] };
+  const panel = prepareDocumentCharts(document, { elements: rows } as never, new Map([[chartElementFilterKey(filter)!, { status: 'error' as const, refusal: reading.refusal }]]));
+  assert.match(panel.chartMessages.get('b')!, /^Kein Teil dieses Selektors entspricht einer Filterregel: /);
+});
+
+it('#14777 a selector with thousands of unusable parts names the first ones and counts the rest', async () => {
+  const { readChartFilter } = await import('@/lib/charts/source-filter');
+  const { shownRefusal } = await import('@/lib/refusal');
+  const read = (terms: number) => {
+    const reading = readChartFilter(Array.from({ length: terms }, () => 'material=NULL').join(', '));
+    assert.ok(!reading.ok);
+    return reading.refusal;
+  };
+  setLocale('de');
+  const long = read(5000);
+  const shown = shownRefusal(long);
+  assert.equal(shown.split('material=NULL').length - 1, 20);
+  assert.ok(shown.endsWith('; und 4980 weitere.'), shown.slice(-80));
+  assert.equal(long.reason.split('material=NULL').length - 1, 5000, 'scripts get every reason');
+  assert.equal(shownRefusal(read(21)).split('material=NULL').length - 1, 21, 'a single one more is named');
+});
+
 it('#14777 a map address and a site context issue are worded in the chosen language, the stored message stays English', async () => {
   const { validateCustomBasemap, BROWSER_ACCESS_BLOCKED } = await import('@/lib/geo/custom-basemap');
   const { validateTilesetUrl } = await import('@/lib/geo/custom-3dtiles');

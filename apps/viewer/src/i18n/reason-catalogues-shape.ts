@@ -139,6 +139,7 @@ const workflowRefusals = {
 
 const readingRefusals = {
   'list': ['first', 'rest'],
+  'more': ['count'],
   'selector.group': ['index', 'reason', 'total'],
   'selector.class': ['text'],
   'selector.classAndId': ['text'],

@@ -16,11 +16,13 @@ export type DocumentChartFilterState =
   | { status: 'ok'; ids: ReadonlySet<number> }
   | { status: 'error'; refusal: Refusal };
 
-/** Same aggregation and refusal messages for subscribed preview and awaited automation. */
+/** Same aggregation and refusals for subscribed preview and awaited automation. `words` is how a refusal reads: the
+ * panel, with the PDF it prints, speaks the chosen language, automation passes the English on to scripts and logs. */
 export function prepareDocumentCharts(document: DocumentSpec | null,
   datasets: Record<ChartSource, ChartDataset>,
   sourceFilters: ReadonlyMap<string, DocumentChartFilterState>,
   savedContent: ChartSourceContext = NO_SAVED_CHART_CONTENT,
+  words: (refused: Refusal) => string = (refused) => shownRefusal(refused),
 ): { aggregations: Map<string, Aggregation | null>; chartMessages: Map<string, string>; chartErrors?: ReadonlySet<string> } {
     const aggs = new Map<string, Aggregation | null>();
     const messages = new Map<string, string>();
@@ -53,7 +55,7 @@ export function prepareDocumentCharts(document: DocumentSpec | null,
           if (filterState?.status === 'ok') dataset = applyChartFilter(baseDataset, filterState.ids);
           else {
             dataset = { ...baseDataset, rows: [] };
-            messages.set(block.id, filterState?.status === 'error' ? shownRefusal(filterState.refusal) : shownRefusal(featureRefusal('chart.resolving')));
+            messages.set(block.id, words(filterState?.status === 'error' ? filterState.refusal : featureRefusal('chart.resolving')));
             errors.add(block.id);
           }
         }

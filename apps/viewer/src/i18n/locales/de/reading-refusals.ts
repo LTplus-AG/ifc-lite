@@ -6,6 +6,7 @@
 export const readingRefusalsDe = {
   // Several reasons in one sentence
   'readingRefusal.list': '{first}; {rest}',
+  'readingRefusal.more': 'und {count} weitere',
   // Parts of a selector that make no filter rule (`lib/search/selector-to-rules.ts`)
   'readingRefusal.selector.group': 'Gruppe {index} von {total}: {reason}',
   'readingRefusal.selector.class': '{text}: kein Klassenname in IFC2X3, IFC4 oder IFC4X3',

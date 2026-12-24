@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
 import { Ifc5Exporter } from '@ifc-lite/export';
 import { useViewerStore } from '@/store';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { render, cleanup, click, advance } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { downloadedNames, clearDownloads } from '@/test/download-capture';
@@ -50,7 +51,12 @@ END-ISO-10303-21;`;
   const store = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   const model = { ...fixtureModel('model'), ifcDataStore: store, schemaVersion: 'IFC5' as const, ...(retainedGeometry ? { retainedGeometry } : {}) };
   useViewerStore.setState({ ...fixtureModels(model), activeModelId: model.id, dirtyModels: new Set(), mutationVersion: 0,
+    mutationViews: new Map(), undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(),
     sectionPlane: { ...initialState.sectionPlane, enabled: true } });
+  if (mode === 'changes') { // Without a pending edit there is nothing to export (#14717).
+    getOrCreateMutationView(useViewerStore, model.id);
+    assert.ok(useViewerStore.getState().setProperty(model.id, 1, 'Pset_Test', 'Code', 'x'));
+  }
   const exported = mock.method(Ifc5Exporter.prototype, 'export', () => ({ content: '{}', stats: { skippedCount: 0, propertyCollisions: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } }) as never);
   const ui = render(<ExportDialog surface="ribbon" initialChangesOnly={mode === 'changes'} />);
   const trigger = [...ui.querySelectorAll('button')].find((button) => button.textContent?.includes('Export IFC'));

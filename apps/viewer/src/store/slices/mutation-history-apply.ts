@@ -17,6 +17,7 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
+import { forgetReverted } from './mutation-inverse-registry.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
 
@@ -54,6 +55,7 @@ export function clearViewAndTypeOverrides(get: Get, modelId: string): void {
   const view = get().mutationViews.get(modelId);
   if (!view) return;
   view.clear();
+  forgetReverted(view);
   // Only this model's own table: a whole-table reset must never reach another
   // loaded model's table through `syncTypeOverride`'s legacy fallback.
   authoredDataStore(get(), modelId)?.entities?.clearTypeOverrides?.();

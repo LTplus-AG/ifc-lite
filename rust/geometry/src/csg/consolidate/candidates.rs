@@ -46,6 +46,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
     if !base_complete {
         return None;
     }
+    crate::kernel::mesh_bridge::zz_mesh("emit-base", &output);
+    println!("ZZ buckets {} plans {} multi-tri raw {} supported cells {} folds {}", buckets.len(), plans.len(), plans.iter().filter(|p| p.raw.len() > 1).count(), supported.cells.len(), supported.folded_buckets.len());
     if count_open_boundary_edges_at(&output, 1.0e4) > 0 {
         let mut accepted = false;
         let seam = build_seam_map(plans);
@@ -61,6 +63,10 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
             let raw_conformed = plans.iter().any(|plan| plan.raw_conformed.is_some());
             let (mut candidate, complete) = emit_plans(plans, true);
             supported_cells::append_mesh(&mut candidate, retained_cells);
+            println!("ZZ conform1 complete {complete} raw_conformed {raw_conformed}");
+            crate::kernel::mesh_bridge::zz_mesh("conform1", &candidate);
+            { let mut c = candidate.clone(); c.clean_degenerate(); crate::kernel::mesh_bridge::zz_mesh("conform1-clean", &c);
+              let mut c = candidate.clone(); c.clean_degenerate_watertight(); crate::kernel::mesh_bridge::zz_mesh("conform1-watertight", &c); }
             if let Some(candidate) =
                 complete_conformed_candidate(candidate, complete, raw_conformed)
             {
@@ -76,6 +82,9 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                 }
                 let (mut candidate, complete) = emit_plans(plans, true);
                 supported_cells::append_mesh(&mut candidate, retained_cells);
+                crate::kernel::mesh_bridge::zz_mesh("conform2", &candidate);
+                { let mut c = candidate.clone(); c.clean_degenerate(); crate::kernel::mesh_bridge::zz_mesh("conform2-clean", &c);
+                  let mut c = candidate.clone(); c.clean_degenerate_watertight(); crate::kernel::mesh_bridge::zz_mesh("conform2-watertight", &c); }
                 if let Some(candidate) =
                     complete_conformed_candidate(candidate, complete, false)
                 {
@@ -87,7 +96,10 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
-            if let Some(candidate) = source_boundary::build(plans, buckets) {
+            let sb = source_boundary::build(plans, buckets);
+            println!("ZZ not accepted; source boundary {}", sb.is_some());
+            if let Some(candidate) = sb {
+                crate::kernel::mesh_bridge::zz_mesh("source-boundary", &candidate);
                 let source_indices = candidate.indices.clone();
                 if let Some(candidate) = complete_conformed_candidate(candidate, true, true) {
                     // Cleanup must not erase a certified boundary or a whole
@@ -164,6 +176,7 @@ pub(super) fn prefer_raw_if_cleaner(
             // Without a retained fold, keep the existing thin-cell policy.
             if raw_bad < cons_bad && (supported.folded_buckets.is_empty()
                 || !supported_cells::has_uncertified_needle(mesh, supported)) {
+                println!("ZZ prefer raw");
                 output = mesh.clone(); // Preserve all raw metadata and plane tags.
             }
         }

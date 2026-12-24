@@ -197,7 +197,32 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     if super::budget::tripped() { return (Mesh::new(), false, false); }
     let c = orient_outward(c);
     let (tris, changed, conforming) = difference_all_lenient_with_conformity(&h, &[&c]);
+    {
+        println!("ZZ h {} open {:?} c {} open {:?} raw64 {} open {:?} conforming {conforming}", h.len(), zz_open(&h), c.len(), zz_open(&c), tris.len(), zz_open(&tris));
+        zz_mesh("raw32", &tris_to_mesh_without_plane_tags(&tris));
+    }
     (tris_to_mesh_without_plane_tags(&tris), changed, conforming)
+}
+pub(crate) fn zz_mesh(tag: &str, m: &Mesh) {
+    let p = |i: u32| { let i = i as usize * 3; [m.positions[i] as f64, m.positions[i+1] as f64, m.positions[i+2] as f64] };
+    let t: Vec<Tri> = m.indices.chunks_exact(3).map(|c| [p(c[0]), p(c[1]), p(c[2])]).collect();
+    println!("ZZ {tag} {} open {:?} needles {}", t.len(), zz_open(&t), m.needs_degenerate_cleanup());
+    let mut e: std::collections::BTreeMap<([i64;3],[i64;3]), (i32, [f64;3], [f64;3])> = Default::default();
+    let k = |p: [f64;3]| p.map(|v| (v / 1e-4).round() as i64);
+    for t in &t { for i in 0..3 { let (p, q) = (t[i], t[(i+1)%3]); let (a, b) = (k(p), k(q)); if a == b { continue; }
+        if a < b { e.entry((a,b)).or_insert((0,p,q)).0 += 1 } else { e.entry((b,a)).or_insert((0,p,q)).0 -= 1 } } }
+    for (_, (c, p, q)) in e.iter().filter(|(_, v)| v.0 != 0).take(14) { println!("ZZE {tag} {c} {p:?} {q:?}"); }
+}
+/// open edges: exact, 0.1 mm, 1 mm grid
+pub(crate) fn zz_open(t: &[Tri]) -> [i32; 3] {
+    let one = |g: f64| {
+        let mut e: std::collections::HashMap<([i64;3],[i64;3]), i32> = Default::default();
+        let k = |p: [f64;3]| p.map(|v| if g == 0.0 { (v + 0.0).to_bits() as i64 } else { (v / g).round() as i64 });
+        for t in t { for i in 0..3 { let (a, b) = (k(t[i]), k(t[(i+1)%3])); if a == b { continue; }
+            if a < b { *e.entry((a,b)).or_default() += 1 } else { *e.entry((b,a)).or_default() -= 1 } } }
+        e.values().map(|v| v.abs()).sum::<i32>()
+    };
+    [one(0.0), one(1e-4), one(1e-3)]
 }
 
 /// `host − (∪ cutters)` as a `Mesh` — the batched void-group subtract.

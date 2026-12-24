@@ -172,6 +172,7 @@ fn evaluate_candidate(
     product_id: u32,
     budget: &mut budget::PlanBudget,
 ) -> Result<Candidate, String> {
+    source.check_units(product_id)?;
     let opening_edits=super::evaluated_openings::prepare(source,product_id,
         ctx.styles.void_index.get(&product_id).map_or(&[],Vec::as_slice),ctx.exclusive)?;
     if matches!(ctx.request.mapping,Mapping::ExistingUv {..}) { return Err("Evaluated occurrence conversion requires a new planar or box mapping".into()); }

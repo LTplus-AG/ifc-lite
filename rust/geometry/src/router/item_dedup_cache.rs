@@ -33,7 +33,7 @@ pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// One published item. See [`ItemDedupCache`].
 pub(super) struct CachedItem {
-    pub(super) mesh: Mesh,
+    pub(super) mesh: Arc<Mesh>,
     pub(super) rep: Option<u128>,
     /// `None` for an item that lost nothing.
     pub(super) reports: Option<ItemFailures>,
@@ -49,7 +49,22 @@ pub(super) struct CachedItem {
 #[derive(Default)]
 pub struct ItemDedupCacheState {
     pub(super) meshes: Mutex<FxHashMap<u128, Arc<CachedItem>>>,
+    /// Secondary index from direct-solid `rep_identity` (bit 127 set) to the
+    /// first published [`Arc<Mesh>`], so every user of a repeated direct solid
+    /// shares one unplaced source without copying it a second time.
+    pub(super) by_rep_identity: Mutex<FxHashMap<u128, Arc<Mesh>>>,
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
     pub(super) mapped: mapped::MappedLeaves,
+}
+
+impl ItemDedupCacheState {
+    /// Return the first published unplaced mesh for a direct-solid `rep_identity`.
+    pub fn get_by_rep_identity(&self, rep_identity: u128) -> Option<Arc<Mesh>> {
+        self.by_rep_identity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&rep_identity)
+            .cloned()
+    }
 }

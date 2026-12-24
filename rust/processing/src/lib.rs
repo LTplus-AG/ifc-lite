@@ -134,8 +134,8 @@ pub use processor::instancing::{
 #[allow(deprecated)] // the deprecated delegates stay exported until the next major
 pub use processor::{
     convert_mesh_to_site_local, detect_schema_version, is_quick_spatial_type_ci, native_to_baked,
-    process, Batching, BuildingStorey, Features, FrameEvent, ModelStructure, OnBatch,
-    ProcessingRequest, ProcessingSink,
+    process, Batching, BuildingStorey, Features, FrameEvent, JobConverter, JobMesh, JobOutput,
+    ModelStructure, OnBatch, ProcessingRequest, ProcessingSink,
     process_geometry,
     process_geometry_filtered,
     process_geometry_filtered_with_quality, process_geometry_filtered_with_quality_and_ids,

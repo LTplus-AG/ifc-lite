@@ -196,7 +196,8 @@ impl GeometryRouter {
                     shared
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(source_id, source_arc);
+                        .entry(source_id)
+                        .or_insert(source_arc);
                 }
             }
             (None, [source]) => {

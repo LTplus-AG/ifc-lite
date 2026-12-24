@@ -120,12 +120,20 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
     }
 }
 
+pub(super) type ConverterJobOutput = (Vec<crate::element::ProducedMesh>, Vec<(crate::RawInstanceOccurrence, crate::element::StyleSource)>);
+
 /// Mesh one job on the calling rayon worker, borrowing that worker's persistent
 /// caches by thread index so a shared point list is parsed once per worker for
 /// the whole model, not per chunk/part. `.map`/`.flatten_iter()` at the call
 /// site keeps the former `flat_map_iter` order; the caches are pure
 /// memoization, so meshes are byte-identical.
 pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::element::ProducedMesh> {
+    run_job_inner(job, ctx, true, false).0
+}
+pub(super) fn run_job_for_converter(job: &EntityJob, ctx: &PassContext<'_>, allow_instancing: bool) -> ConverterJobOutput {
+    run_job_inner(job, ctx, allow_instancing, true)
+}
+fn run_job_inner(job: &EntityJob, ctx: &PassContext<'_>, allow_instancing: bool, return_occurrences: bool) -> ConverterJobOutput {
     // A job runs here under whatever lexical resource state this thread
     // already carries: a stolen job inside another caller's scope, or a worker
     // still in a stopped terminal domain, is refused or degraded by it without
@@ -135,13 +143,13 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     }
     let run = || {
         with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
-            mesh_job(job, ctx, points, decoder)
+            mesh_job(job, ctx, points, decoder, allow_instancing, return_occurrences)
         })
     };
     // Request cancellation reaches the worker explicitly: a job not yet started
     // is skipped, and one already meshing stops at its product's resource checkpoints.
     if ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     ifc_lite_geometry::resource::with_cancellation(ctx.cancel.clone(), run)
 }
@@ -180,7 +188,7 @@ fn with_worker_caches<'c, T>(
 /// The per-job router: a fresh one at the pass scale, armed with the model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
-fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
+fn job_router(ctx: &PassContext<'_>, allow_instancing: bool) -> GeometryRouter {
     let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
@@ -195,8 +203,8 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
             mapped_items: ctx.mapped_item_cache.clone(),
         },
         ctx.material_layers.clone(),
-        ctx.instancing_plan.as_ref(),
-        ctx.indexed_colour_split_ids.as_ref(),
+        ctx.instancing_plan.as_ref().filter(|_| allow_instancing),
+        ctx.indexed_colour_split_ids.as_ref().filter(|_| allow_instancing),
     );
     // A job already inside a resource scope (stolen into another caller's, or
     // in a stopped terminal domain) can be degraded by it: keep its cuts out of
@@ -212,13 +220,13 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
 }
 
 fn mesh_job<'c>(
-    job: &EntityJob,
-    ctx: &PassContext<'c>,
+    job: &EntityJob, ctx: &PassContext<'c>,
     worker_point_cache: &mut FxHashMap<u32, (f64, f64, f64)>,
     worker_decoder_cache: &mut DecoderCaches<'c>,
-) -> Vec<crate::element::ProducedMesh> {
+    allow_instancing: bool, return_occurrences: bool,
+) -> ConverterJobOutput {
     if ctx.skipped_entity_ids.contains(&job.id) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let mut local_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals(); // #7678
@@ -231,11 +239,11 @@ fn mesh_job<'c>(
         Ok(entity) => entity,
         Err(_) => {
             ctx.diag.note_refused_input(decoder.refused_records() > 0);
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
     };
 
-    let local_router = job_router(ctx);
+    let local_router = job_router(ctx, allow_instancing);
     let metadata = crate::element::ElementMeshMetadata {
         global_id: job.global_id.clone(),
         name: job.name.clone(),
@@ -278,7 +286,8 @@ fn mesh_job<'c>(
     // The run never invalidates its own model; it refuses only if a callback
     // replaced the decoder or held an owner. Then it publishes nothing.
     let Ok(mut produced) = produced else {
-        return super::run_snapshot::refused_by_context();
+        let _: Vec<crate::element::ProducedMesh> = super::run_snapshot::refused_by_context();
+        return (Vec::new(), Vec::new());
     };
     let failed_items = produced.take_failed_items();
     // `into_parts` gives one source per mesh, in order; they are paired again
@@ -303,13 +312,17 @@ fn mesh_job<'c>(
 
     // #1623 Phase 2: hand this element's don't-bake occurrences to the shared
     // collector (resolved into InstanceRecords later; empty on the flat path).
-    if !produced.instance_occurrences.is_empty() {
-        if let Ok(mut acc) = ctx.raw_instance_collector.lock() {
-            acc.extend(produced.instance_occurrences.into_iter().zip(occurrence_styles));
+    let occurrences = if return_occurrences {
+        produced.instance_occurrences.into_iter().zip(occurrence_styles).collect()
+    } else {
+        if !produced.instance_occurrences.is_empty() {
+            if let Ok(mut acc) = ctx.raw_instance_collector.lock() {
+                acc.extend(produced.instance_occurrences.into_iter().zip(occurrence_styles));
+            }
         }
-    }
-
-    produced.meshes.into_iter().zip(mesh_styles).map(|(mesh, style)| crate::element::ProducedMesh { mesh, style }).collect()
+        Vec::new()
+    };
+    (produced.meshes.into_iter().zip(mesh_styles).map(|(mesh, style)| crate::element::ProducedMesh { mesh, style }).collect(), occurrences)
 }
 
 /// Remove the meshes no `f32` vertex buffer holds, each with its style.

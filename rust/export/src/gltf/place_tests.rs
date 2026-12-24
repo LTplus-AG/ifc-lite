@@ -87,17 +87,32 @@ fn copies_of_every_size_are_copies() {
     }
 }
 
-#[test]
-fn a_copy_under_a_mapping_is_not_compared() {
-    // A map 50 m out inside a map 50 m back adds up to no move at all, yet the
-    // vertices were rounded at 50 m. The product alone cannot tell, and a limit
-    // wide enough for 999 m would pass a cut of a tenth of a millimetre.
-    let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
-    for x in [0.0, 50.0, 999.0, 5e6] {
-        let mut mapping = mat4::IDENTITY;
-        mapping[3] = x;
-        let mapped = InstanceMeta { local_transform: Some(mapping), ..meta(TURNED) };
-        assert!(frame.placement(&mapped).is_none(), "{x}");
+/// Under mappings that move by `steps` one after the other, rounded to f32
+/// after each as meshing does, then placed by `TURNED` with one corner off.
+fn check_mapped(steps: &[f64], off: f32) -> bool {
+    let mut points = P;
+    let mut mapping = mat4::IDENTITY;
+    for x in steps {
+        points.iter_mut().step_by(3).for_each(|p| *p = (*p as f64 + x) as f32);
+        mapping[3] += x;
     }
-    assert!(frame.placement(&meta(TURNED)).is_some());
+    let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
+    let at = frame.placement(&InstanceMeta { local_transform: Some(mapping), ..meta(TURNED) }).unwrap();
+    let mut p: Vec<f32> = points.chunks(3).flat_map(|c| {
+        mat4::transform_point(&TURNED, [c[0] as f64, c[1] as f64, c[2] as f64]).map(|v| v as f32)
+    }).collect();
+    p[4] += off;
+    let (_, n, i) = bake(&TURNED, [0.0; 3]);
+    let source = Triangles { positions: &P, normals: &N, indices: &I, origin: [0.0; 3] };
+    is_copy(source, Triangles { positions: &p, normals: &n, indices: &i, origin: [0.0; 3] }, &at)
+}
+
+#[test]
+fn a_copy_under_mappings_gets_no_wider_limit() {
+    assert!(check_mapped(&[], 0.0) && check_mapped(&[20.0], 0.0) && check_mapped(&[50.0, -50.0], 0.0));
+    // Out and back adds up to no move. The vertices were rounded on the way,
+    // but a cut of a tenth of a millimetre must not pass as that rounding.
+    for steps in [&[][..], &[20.0], &[50.0, -50.0], &[999.0, -999.0]] {
+        assert!(!check_mapped(steps, 1e-4), "{steps:?}");
+    }
 }

@@ -39,12 +39,11 @@ impl BakedFrame {
     /// From the shape's Y-up coordinates to its place (row-major), or `None`
     /// for a sheared copy, which gets its own triangles.
     ///
-    /// Also `None` for a copy under a mapping. Meshing rounds such a copy to
-    /// f32 once per mapping level, and only the product of the levels is known
-    /// here, so no honest limit exists to compare it by. Mapped copies come as
-    /// uses of their shape, which need no comparison.
+    /// A copy under several mappings was rounded to f32 once per level, and
+    /// only the product of the levels is known here. [`is_copy`] allows nothing
+    /// extra for that: such a copy may fail and then gets its own triangles.
     pub(super) fn placement(&self, meta: &InstanceMeta) -> Option<Placement> {
-        if !meta.instanceable || meta.canonical_transform.is_some() || meta.local_transform.is_some() {
+        if !meta.instanceable || meta.canonical_transform.is_some() {
             return None;
         }
         self.placement_of(&compose_world_meta(meta))

@@ -351,3 +351,120 @@ fn slivers_on_an_interface_are_no_layer() {
         assert_eq!(ids(&host), [100], "offset {offset}, swapped {swap}");
     }
 }
+
+/// The wall's twelve triangles, wound outward, for corners numbered from
+/// `first`: four at the bottom, counter-clockwise from above, then four on top.
+/// Triangles 0 to 3 are the caps, 4 and 5 one long face.
+fn box_triangles(first: usize) -> Vec<[usize; 3]> {
+    let mut triangles = vec![[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]];
+    for a in 0..4 {
+        let b = (a + 1) % 4;
+        triangles.extend([[a, b, b + 4], [a, b + 4, a + 4]]);
+    }
+    triangles.into_iter().map(|t| t.map(|corner| corner + first)).collect()
+}
+
+/// A triangle's corners seen from the wall's centre, and its vertex normal.
+type Face = ([crate::Vector3<f64>; 3], crate::Vector3<f64>);
+
+/// The triangles of the slabs when the wall is a face set that doesn't say
+/// whether it is closed. Corners 1 to 8 are the wall's, 9 to 16 those of a box inside it.
+fn face_set_slabs(triangles: &[[usize; 3]]) -> Vec<Face> {
+    let mut points = Vec::new();
+    for (x, y, bottom, top) in [(2., 0.15, 0., 3.), (1., 0.12, 1., 2.)] {
+        for z in [bottom, top] {
+            for (x, y) in [(-x, -y), (x, -y), (x, y), (-x, y)] {
+                points.push(format!("({x:?},{y:?},{z:?})"));
+            }
+        }
+    }
+    let triangles: Vec<String> = triangles.iter().map(|[a, b, c]| format!("({a},{b},{c})")).collect();
+    let extrusion = "#6=IFCEXTRUDEDAREASOLID(#4,#2,#5,3);";
+    let content = wall(1., [0.; 3], false, false);
+    assert!(content.contains(extrusion));
+    let content = content.replace(
+        extrusion,
+        &format!(
+            "#6=IFCTRIANGULATEDFACESET(#17,$,$,({}),$);\n#17=IFCCARTESIANPOINTLIST3D(({}));",
+            triangles.join(","),
+            points.join(",")
+        ),
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let element = decoder.decode_by_id(9).unwrap();
+    let output = GeometryRouter::new()
+        .process_element_with_material_layers(&element, &mut decoder, &buildup(1.), &FxHashMap::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.sub_meshes.iter().map(|sub| sub.geometry_id).collect::<Vec<_>>(), [200, 201, 200]);
+    let centre = crate::Vector3::new(0., 0., 1.5);
+    let mut out = Vec::new();
+    for sub in &output.sub_meshes {
+        for triangle in sub.mesh.indices.chunks_exact(3) {
+            let corners: [crate::Vector3<f64>; 3] = std::array::from_fn(|i| local_point(&sub.mesh, triangle[i], false) - centre);
+            let at = triangle[0] as usize * 3;
+            let normal: [f64; 3] = std::array::from_fn(|k| f64::from(sub.mesh.normals[at + k]));
+            out.push((corners, crate::Vector3::from(normal)));
+        }
+    }
+    out
+}
+
+/// Whether a face seen from the wall's centre looks away from it, by its winding.
+/// Its vertex normal has to agree.
+fn looks_away((corners, normal): &Face) -> bool {
+    let wound = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+    assert!(wound.dot(normal) > 0., "a vertex normal points against the winding");
+    wound.dot(&corners[0]) > 0.
+}
+
+/// The slabs are open, so nothing after the cut can turn them. A wall wound
+/// inward, wholly or in part, has to come out of the cut as one wound outward.
+#[test]
+fn the_slabs_of_a_wall_face_outward_however_it_is_wound() {
+    let all: Vec<usize> = (0..12).collect();
+    for (name, turned) in [("no face", &all[..0]), ("every face", &all[..]), ("both caps", &all[..4]), ("one long face", &all[4..6])] {
+        let mut triangles = box_triangles(1);
+        for &i in turned {
+            triangles[i].swap(1, 2);
+        }
+        let slabs = face_set_slabs(&triangles);
+        let inward = slabs.iter().filter(|face| !looks_away(face)).count();
+        assert_eq!(inward, 0, "{name} wound inward: {inward} of {} triangles still are", slabs.len());
+    }
+}
+
+/// The shell of a cavity faces into the cavity, whichever way the file winds the
+/// pair.
+#[test]
+fn a_cavity_in_a_layered_wall_stays_a_cavity() {
+    for turned in [false, true] {
+        let mut triangles = box_triangles(1);
+        triangles.extend(box_triangles(9));
+        for (i, triangle) in triangles.iter_mut().enumerate() {
+            if (i >= 12) != turned {
+                triangle.swap(1, 2);
+            }
+        }
+        let slabs = face_set_slabs(&triangles);
+        let (cavity, shell): (Vec<_>, Vec<_>) =
+            slabs.iter().partition(|(corners, _)| corners.iter().all(|p| p.x.abs() < 1.01 && p.y.abs() < 0.121 && p.z.abs() < 0.51));
+        assert!(!cavity.is_empty() && !shell.is_empty());
+        assert!(shell.into_iter().all(looks_away), "turned {turned}: the wall faces inward");
+        assert!(!cavity.into_iter().any(looks_away), "turned {turned}: the cavity's shell faces the wall");
+    }
+}
+
+/// An open surface has no outside: it keeps the winding of the file.
+#[test]
+fn an_open_layered_wall_keeps_its_winding() {
+    for inward in [false, true] {
+        let mut triangles = box_triangles(1);
+        triangles.drain(..4);
+        if inward {
+            triangles.iter_mut().for_each(|triangle| triangle.swap(1, 2));
+        }
+        let slabs = face_set_slabs(&triangles);
+        assert!(slabs.iter().all(|face| looks_away(face) != inward), "inward {inward}: the winding changed");
+    }
+}

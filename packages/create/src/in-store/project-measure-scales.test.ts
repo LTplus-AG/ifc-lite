@@ -4,7 +4,10 @@
 
 import { expect, it } from 'vitest';
 import { IfcParser, declareProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { projectMeasureScales } from './project-measure-scales.js';
+import { resolveSpatialAnchor } from './resolve-anchor.js';
+import { addSpaceToStore } from './space.js';
 
 const FEET = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('a','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -50,5 +53,38 @@ it('refuses to write measures to a shared model whose units are not known at all
 it('refuses a kind that the file declares in a way that cannot be read, and does not take it for SI (#14923)', () => {
   for (const source of [new Uint8Array(1), new Uint8Array(0)]) {
     expect(() => projectMeasureScales(rebuilt(source, new Map([['LENGTHUNIT', foot], ['AREAUNIT', null]])))).toThrow(/IfcAreaMeasure/);
+  }
+});
+
+// A storey with a placement and a context: only the units can stop a new element here.
+const STOREY = FEET.replace('ENDSEC;\nEND-ISO', `#20=IFCCARTESIANPOINT((0.,0.,0.));
+#21=IFCAXIS2PLACEMENT3D(#20,$,$);
+#22=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);
+#23=IFCLOCALPLACEMENT($,#21);
+#24=IFCBUILDINGSTOREY('0000000000000000000002',$,'S',$,$,#23,$,$,.ELEMENT.,0.);
+ENDSEC;
+END-ISO`);
+
+it('writes nothing of a new room to a shared model none of whose units can be read, and says why (#14923)', async () => {
+  const addRoom = async (known?: Parameters<typeof declareProjectUnits>[1]) => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STOREY).buffer as ArrayBuffer);
+    if (known) declareProjectUnits(store.entityIndex, known);
+    const view = new MutablePropertyView(null, 'shared');
+    const add = () => new StoreEditor(store, view).runAtomic((draft) =>
+      addSpaceToStore(draft, resolveSpatialAnchor(store, 24, draft.getMutationView()), { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3 }));
+    return { view, add };
+  };
+  const unreadable = new Map(['LENGTHUNIT', 'AREAUNIT', 'VOLUMEUNIT'].map((type) => [type, null] as const));
+  for (const known of [unreadable, new Map<string, null>()]) {
+    const { view, add } = await addRoom(known);
+    expect(add).toThrow(/units are not known/);
+    expect(view.getNewEntities()).toEqual([]);
+    expect(view.getMutations()).toEqual([]);
+  }
+  // The same model with its units, as shared and as the owner has it.
+  for (const known of [undefined, new Map([['LENGTHUNIT', foot]])]) {
+    const { view, add } = await addRoom(known);
+    const { spaceId } = add();
+    expect(view.getNewEntities().some((entity) => entity.expressId === spaceId)).toBe(true);
   }
 });

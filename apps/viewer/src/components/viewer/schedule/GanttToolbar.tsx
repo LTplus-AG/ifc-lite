@@ -36,12 +36,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useViewerStore, countGeneratedTasks, type GanttTimeScale } from '@/store';
-import { toast } from '@/components/ui/toast';
+import { useViewerStore, type GanttTimeScale } from '@/store';
+import { isSchedulePending } from '@/store/slices/pending-outside-view';
+import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AnimationSettingsPopover } from './AnimationSettingsPopover';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
+import { discardScheduleQuestion } from './schedule-utils';
 
 interface GanttToolbarProps {
   onOpenGenerate?: () => void;
@@ -72,7 +74,6 @@ const SCALE_OPTIONS: Array<{ value: GanttTimeScale; labelKey: TranslationKey }> 
 // Radix Select rejects '' as a SelectItem value — use a sentinel for the
 // "All tasks" option and translate at the API boundary.
 const ALL_SCHEDULES_SENTINEL = '__all__';
-const localizedCount = (locale: string, count: number) => ({ count, formattedCount: formatLocaleNumber(locale, count) });
 
 export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, generateBlockedReason }: GanttToolbarProps) {
   const { t, locale } = useTranslation();
@@ -85,8 +86,9 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
   const playbackSpeed = useViewerStore(s => s.playbackSpeed);
   const playbackLoop = useViewerStore(s => s.playbackLoop);
   const animationEnabled = useViewerStore(s => s.animationEnabled);
-  const pendingGeneratedCount = useViewerStore(s => countGeneratedTasks(s.scheduleData));
-  const clearGeneratedSchedule = useViewerStore(s => s.clearGeneratedSchedule);
+  const pending = useViewerStore(isSchedulePending);
+  const discardSchedule = useViewerStore(s => s.discardSchedule);
+  const { confirmDialog } = useDialogs();
   const undoDepth = useViewerStore(s => s.scheduleUndoStack.length);
   const redoDepth = useViewerStore(s => s.scheduleRedoStack.length);
   const undoScheduleEdit = useViewerStore(s => s.undoScheduleEdit);
@@ -337,21 +339,13 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
         </div>
       )}
 
-      {/* Discard pending generated schedule — only visible when at least
-          one locally-generated task exists. Keeps extracted tasks intact
-          so partial-authoring workflows can still revert just the
-          pending tail. */}
-      {pendingGeneratedCount > 0 && (
+      {/* Discard edits and generated tasks together: the panel then shows
+          the schedule of the active model's file again (#14946). */}
+      {pending && (
         <IconButton
-          label={t('schedule.toolbar.discardPendingAriaLabel', localizedCount(locale, pendingGeneratedCount))}
-          tooltip={t('schedule.toolbar.discardPendingTooltip', localizedCount(locale, pendingGeneratedCount))}
+          label={t('schedule.toolbar.discardChanges')}
           size="icon-sm"
-          onClick={() => {
-            const removed = clearGeneratedSchedule();
-            if (removed > 0) {
-              toast.success(t('schedule.toolbar.discardedToast', localizedCount(locale, removed)));
-            }
-          }}
+          onClick={() => void confirmDialog(discardScheduleQuestion(t)).then(yes => { if (yes) discardSchedule(); })}
           className="text-warn hover:text-foreground"
         >
           <Trash2 className="h-4 w-4" />

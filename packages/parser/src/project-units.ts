@@ -15,7 +15,7 @@ import {
   type MeasureUnit,
 } from './project-units-symbols.js';
 import { CONVERSION_BASED_UNIT_FACTORS } from './unit-extractor.js';
-import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitWalk } from './project-unit-walk.js';
+import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitPlace, type UnitWalk } from './project-unit-walk.js';
 
 export type { MeasureUnit };
 export { measureUnit };
@@ -120,18 +120,18 @@ export function resolveUnitByRef(
 }
 
 function resolveUnit(extractor: EntityExtractor, entityIndex: EntityByIdIndexLike,
-  ref: number, readEntity: UnitEntityReader | undefined, walk: UnitWalk): UnitEntry | null {
-  const entry = walkDeclaredUnit(extractor, entityIndex, ref, readEntity, walk);
+  ref: number, readEntity: UnitEntityReader | undefined, walk: UnitWalk, place: UnitPlace = 'unit'): UnitEntry | null {
+  const entry = walkDeclaredUnit(extractor, entityIndex, ref, readEntity, walk, place);
   return entry?.resolved ? { ...entry, resolved: entry.resolved } : null;
 }
 
 /** The only way into {@link resolveDeclaredUnit}: a cycle, or on the parsed-source
  *  path a chain past the depth cap, is refused before anything is read (#7547). */
 function walkDeclaredUnit(extractor: EntityExtractor, entityIndex: EntityByIdIndexLike,
-  ref: number, readEntity: UnitEntityReader | undefined, walk: UnitWalk): DeclaredUnit | null {
+  ref: number, readEntity: UnitEntityReader | undefined, walk: UnitWalk, place: UnitPlace = 'unit'): DeclaredUnit | null {
   if (!enterUnit(walk, ref)) return null;
   try {
-    return resolveDeclaredUnit(extractor, entityIndex, ref, readEntity, walk);
+    return resolveDeclaredUnit(extractor, entityIndex, ref, readEntity, walk, place);
   } finally {
     walk.path.delete(ref);
   }
@@ -149,11 +149,12 @@ function resolveDeclaredUnit(
   ref: number,
   readEntity: UnitEntityReader | undefined,
   walk: UnitWalk,
+  place: UnitPlace,
 ): DeclaredUnit | null {
   // @raw-entity-enumeration-ok resolve a declared unit from the parsed source index
   const entRef = entityIndex.byId.get(ref);
   // Free at the top level and for a named unit in the top-level unit; else charged before the read (#7547).
-  if (!chargeRead(walk, entRef, 'unit')) return null;
+  if (!chargeRead(walk, entRef, place)) return null;
   const entity = readEntity ? readEntity(ref) : entRef ? extractor.extractEntity(entRef) : null;
   if (!entity) return null;
   const attrs = entity.attributes ?? [];
@@ -217,10 +218,11 @@ function resolveDeclaredUnit(
         }
       }
       leaveDerived(walk);
-      const symbol = composeWithinLimit(parts); // undefined past the engine's string limit (#7547)
+      // Unresolved when incomplete, also with no readable element at all, or past the engine's string limit (#7547).
+      const symbol = incomplete ? undefined : composeWithinLimit(parts);
       if (symbol === undefined) return { unitType, resolved: null, monetary: false };
       if (symbol.length === 0) return null;
-      return { unitType, resolved: incomplete ? null : { symbol, siScale: scale }, monetary: false };
+      return { unitType, resolved: { symbol, siScale: scale }, monetary: false };
     }
     case 'IFCMONETARYUNIT': {
       // [0]=Currency (IfcLabel string in IFC4+, IfcCurrencyEnum in IFC2x3)
@@ -254,37 +256,36 @@ function resolveDerivedElement(
   return { symbol: entry.resolved.symbol, unitScale: entry.resolved.siScale, exponent };
 }
 
-function conversionFactorScale(
-  extractor: EntityExtractor,
-  entityIndex: EntityByIdIndexLike,
-  measureRef: number,
-  readEntity: UnitEntityReader | undefined,
-  withOffset: boolean,
-  walk: UnitWalk,
-): number | null {
+/** A product of two sound factors can still overflow or round to zero (#14048). */
+const usableScale = (scale: number): number | null => Number.isFinite(scale) && scale > 0 ? scale : null;
+
+function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityByIdIndexLike, measureRef: number,
+  readEntity: UnitEntityReader | undefined, withOffset: boolean, walk: UnitWalk): number | null {
   // @raw-entity-enumeration-ok read the source measure in a conversion-based unit
   const ref = entityIndex.byId.get(measureRef);
   if (!chargeRead(walk, ref, 'factor')) return null;
   const measure = readEntity ? readEntity(measureRef) : ref ? once(walk, ref, 'factor', () => extractor.extractEntity(ref)) : null;
   if (!measure || measure.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return null;
-  const attrs = measure.attributes ?? [];
   // [0]=ValueComponent (number or [type, number]), [1]=UnitComponent
-  const valueAttr = attrs[0];
-  let value: number | undefined;
-  if (typeof valueAttr === 'number') value = valueAttr;
-  else if (Array.isArray(valueAttr) && valueAttr.length === 2 && typeof valueAttr[1] === 'number') value = valueAttr[1];
-  if (value === undefined || !(Number.isFinite(value) && value > 0)) return null;
+  const [valueAttr, compRef] = measure.attributes ?? [];
+  const value = Array.isArray(valueAttr) && valueAttr.length === 2 ? valueAttr[1] : valueAttr;
+  if (typeof value !== 'number' || usableScale(value) === null) return null;
 
   // A dangling or unreadable UnitComponent leaves the factor unknown, not SI
-  // (#4690). A component that is not an IfcSIUnit is taken at 1.0, as before:
-  // the Rust resolver follows it, this reader does not.
-  const compRef = attrs[1];
+  // (#4690). A component that is not an IfcSIUnit is resolved as a unit of its
+  // own, as in Rust; one with an offset, or under one, leaves it unknown too.
   // @raw-entity-enumeration-ok follow the source unit component reference
   const cRef = typeof compRef === 'number' ? entityIndex.byId.get(compRef) : undefined;
+  // A native reader's record decides its type: an edit may have retyped or added it.
+  const current = readEntity && typeof compRef === 'number' ? readEntity(compRef) : null;
+  const compType = (readEntity ? current : cRef)?.type.toUpperCase();
+  if (typeof compRef === 'number' && compType && compType !== 'IFCSIUNIT') {
+    const unit = withOffset ? null : once(walk, cRef, 'factorUnit', () => resolveUnit(extractor, entityIndex, compRef, readEntity, walk, 'factorUnit'));
+    return !unit || unit.resolved.siOffset ? null : usableScale(value * unit.resolved.siScale);
+  }
   if (!chargeRead(walk, cRef, 'factorUnit')) return null;
-  const comp = readEntity && typeof compRef === 'number' ? readEntity(compRef) : cRef ? once(walk, cRef, 'factorUnit', () => extractor.extractEntity(cRef)) : null;
-  if (!comp) return null;
-  if (comp.type.toUpperCase() !== 'IFCSIUNIT') return readEntity || withOffset ? null : value;
+  const comp = readEntity ? current : cRef ? once(walk, cRef, 'factorUnit', () => extractor.extractEntity(cRef)) : null;
+  if (comp?.type.toUpperCase() !== 'IFCSIUNIT') return null;
   const cAttrs = comp.attributes ?? [];
   const name = typeof cAttrs[3] === 'string' ? cAttrs[3] : null;
   // An offset over a unit that has its own offset (°C) would need both.
@@ -292,7 +293,7 @@ function conversionFactorScale(
   const prefixAttr = cAttrs[2];
   const prefix = typeof prefixAttr === 'string' && prefixAttr !== '$' ? prefixAttr : null;
   const res = name ? siUnitSymbolAndScale(name, prefix) : null;
-  return res ? value * res.scale : null;
+  return res ? usableScale(value * res.scale) : null;
 }
 
 /**

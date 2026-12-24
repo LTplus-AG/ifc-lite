@@ -121,7 +121,10 @@ function rendererStub(): Renderer {
   return {
     getGPUDevice: () => device, getPipeline: () => ({}), isReady: () => true, getScene: () => null, getModelPlacementBounds: () => null, requestRender: () => {}, isGpuTessellationEnabled: () => false,
     getExternalTileLayer: () => layer, setExternalTileLayer: (next: Layer | null) => { if (layer !== next) layer?.destroy(); layer = next; },
-    getCamera: () => ({ fitToBounds() {}, getPosition: () => ({ x: 5, y: 5, z: 5 }), getTarget: () => ({ x: 0, y: 0, z: 0 }) }),
+    getCamera: () => ({
+      fitToBounds() {}, getPosition: () => ({ x: 5, y: 5, z: 5 }), getTarget: () => ({ x: 0, y: 0, z: 0 }), getUp: () => ({ x: 0, y: 1, z: 0 }),
+      getFOV: () => 1, getAspect: () => 1.5, getActiveLensShift: () => ({ x: 0, y: 0 }), getProjectionMode: () => 'perspective', getOrthoSize: () => 10,
+    }),
   } as unknown as Renderer;
 }
 

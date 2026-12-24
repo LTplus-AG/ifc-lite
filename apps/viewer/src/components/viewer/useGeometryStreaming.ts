@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { completeAfterReleasedReplays } from '@/lib/geometry-backing/released-scene-replay';
+import { useReleasedRedraws } from '@/lib/geometry-backing/released-redraw';
 /**
  * Geometry streaming hook for the 3D viewport.
  *
@@ -85,6 +86,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   const lastGeometryLengthRef = useRef(0);
   const lastGeometryRef = useRef<MeshData[] | null>(null);
   const lastReplacementVersionRef = useRef(geometryReplacementVersion);
+  const releasedRedraws = useReleasedRedraws(), lastRedrawsRef = useRef(releasedRedraws);
   const cameraFittedRef = useRef(false);
   const robustFitAccRef = useRef(createRobustFitBoundsAccumulator());
   const fitExcludedIdsRef = useRef(fitExcludedIds); fitExcludedIdsRef.current = fitExcludedIds; // read at finalize
@@ -202,8 +204,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const lastLength = lastGeometryLengthRef.current;
 
     // ── Classify the change ──
-    const isReplacement = geometryReplacementVersion !== lastReplacementVersionRef.current;
-    lastReplacementVersionRef.current = geometryReplacementVersion;
+    const isReplacement = geometryReplacementVersion !== lastReplacementVersionRef.current || releasedRedraws !== lastRedrawsRef.current;
+    lastReplacementVersionRef.current = geometryReplacementVersion; lastRedrawsRef.current = releasedRedraws;
     const isIncremental = !isReplacement && currentLength > lastLength && lastLength > 0;
     const isNewFile = currentLength > 0 && lastLength === 0;
     const isCleared = currentLength === 0;
@@ -301,7 +303,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     renderer.requestRender();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ensureQueuePump` is a new function on every render, so following the rule would run this on every render.
-  }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
+  }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, releasedRedraws, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
 
   useEffect(() => {
     return () => {

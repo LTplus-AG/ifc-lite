@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { parseExpressSchema } from './generator-schema.js';
 import { generateTypeScript, type GeneratedCode } from './typescript-generator.js';
+import { generateSchemaRegistryFiles, SCHEMA_REGISTRY_DECODER_FILE } from './typescript-schema-registry.js';
 import { generateTypeIds } from './type-ids-generator.js';
 import { generateSerializers } from './serialization-generator.js';
 import { generateRust } from './rust-generator.js';
@@ -149,8 +150,13 @@ export function generateFromSchema(
   writeFileSync(`${outputDir}/selects.ts`, tsCode.selects);
   console.log(`  ✓ ${outputDir}/selects.ts`);
 
-  writeFileSync(`${outputDir}/schema-registry.ts`, tsCode.schemaRegistry);
+  // `tsCode.schemaRegistry`, the string callers get, carries its decoder itself.
+  const registryFiles = generateSchemaRegistryFiles(schema);
+  writeFileSync(`${outputDir}/schema-registry.ts`, registryFiles.registry);
   console.log(`  ✓ ${outputDir}/schema-registry.ts`);
+
+  writeFileSync(`${outputDir}/${SCHEMA_REGISTRY_DECODER_FILE}`, registryFiles.decoder);
+  console.log(`  ✓ ${outputDir}/${SCHEMA_REGISTRY_DECODER_FILE}`);
 
   writeFileSync(`${outputDir}/type-ids.ts`, typeIds);
   console.log(`  ✓ ${outputDir}/type-ids.ts`);

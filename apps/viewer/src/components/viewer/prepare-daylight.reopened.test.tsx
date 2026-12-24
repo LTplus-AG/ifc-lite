@@ -12,14 +12,17 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
 import { act } from 'react';
+import { getGlobalRenderer } from '../../lib/renderer-ref.js';
 import { createRoot } from 'react-dom/client';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, Renderer } from '@ifc-lite/renderer';
 import type { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { dismiss, getToasts } from '../ui/toast-store.js';
+import { storedSceneDrawn } from '../../lib/geometry-backing/stored-scene-read.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { emptyPlacementState, importPlacements } from '../../lib/model-placement/state.js';
 import type { PhotorealSceneData } from '../../lib/photoreal/photoreal-scene.js';
+import { drawnModelsRead } from '../../lib/photoreal/photoreal-stored-shapes.js';
 import { PhotorealSceneSync } from '../../lib/photoreal/photoreal-scene-sync.js';
 import { initialPhotorealStats } from '../../lib/photoreal/photoreal-types.js';
 import { getOpfsAnalysisBacking } from '../../services/opfs-cache/opfs-analysis-backing.js';
@@ -367,4 +370,31 @@ it('#14932 a running Trace ends with the reason when the copy can no longer be r
   assert.match(session.failed[0]?.message ?? '', /“house” could not be read/);
   assert.equal(session.sent.length, 0);
   session.sync.dispose();
+});
+
+for (const [light, collect] of [['the daylight', daylight], ['Trace', collected]] as const) {
+  it(`#14932 ${light} started while a reopened model is drawn but not read yet waits for all of its shapes`, async () => {
+    const first = await collect(await firstOpening());
+    assert.ok(first);
+    let early: Promise<PhotorealSceneData | undefined> | undefined;
+    await reopen({ inGap: async () => {
+      const scene = getGlobalRenderer()?.getScene();
+      assert.ok(scene);
+      early = collect(scene as unknown as Scene);
+      // Time enough to finish with what is drawn: it must not.
+      await Promise.race([early, new Promise((resolve) => { setTimeout(resolve, 300); })]);
+    } });
+    const again = await early;
+    assert.ok(again);
+    assert.deepEqual(triangles(again), triangles(first));
+  });
+}
+
+it('#14932 the wait for a drawn model ends when its drawing is withdrawn, and with the reason of the caller that is cancelled', async () => {
+  const withdrawn = storedSceneDrawn({ id: 'other', name: 'other' });
+  const caller = new AbortController(), cancelled = drawnModelsRead(caller.signal), waiting = drawnModelsRead(new AbortController().signal);
+  caller.abort(new Error('cancelled'));
+  await assert.rejects(cancelled, /cancelled/);
+  withdrawn(false);
+  await waiting;
 });

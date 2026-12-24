@@ -50,6 +50,7 @@ export {
   type DataMapping,
   type MatchResult,
   type ImportStats,
+  type CsvImportFailure,
   type ImportProgress,
   type CsvParseOptions,
 } from './csv-connector.js';

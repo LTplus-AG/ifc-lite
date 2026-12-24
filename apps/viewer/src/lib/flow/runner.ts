@@ -18,15 +18,18 @@
 
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
 import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
-import { runFlow, checkAvailability, type FlowData, type HostFeatures, type FlowDocument, type MemoCache, type RunResult } from '@ifc-lite/flow';
+import { runFlow, checkAvailability, type FlowData, type HostFeatures, type FlowDocument, type MemoCache, type RunLogEntry, type RunResult } from '@ifc-lite/flow';
 import { BROWSER_FEATURES, AUTOMATION_FEATURES, createStandardRegistry, isExactExternalCapability, isExternalCapability, missingExternalGrants, invalidateGlobalIdIndex, referencedSecrets, type FlowHost } from '@ifc-lite/flow-nodes';
 import { NativeReviewCaptures, readPortableReview } from '@ifc-lite/sdk/review';
 import { liveReviewModels } from '../review/collect.js';
 import { useViewerStore } from '@/store/index.js';
 import type { BimContext } from '@ifc-lite/sdk';
+import { RefusalError } from '../refusal.js';
+import { rememberRunRefusal } from './run-refusals';
 import { publishFlowParamDefs } from './param-kinds.js';
 import { BrowserTrackingStore } from './persistence.js';
 import { createViewerBcfWriteGateway } from '../bcf-publication/flow-gateway.js';
+import { detailedFlowRefusal, flowError, flowRefusal, flowRefusalFrom, unavailableNodes } from './flow-refusals';
 
 /** BCF write nodes share the viewer's durable publication outbox (#6896). */
 const bcfWrites = createViewerBcfWriteGateway();
@@ -79,9 +82,9 @@ export interface ViewerRunInput {
   readonly resume?: ReadonlyMap<string, ReadonlyMap<string, FlowData>>;
 }
 
-export class FlowCapabilityError extends Error {
+export class FlowCapabilityError extends RefusalError {
   constructor(readonly problems: readonly string[]) {
-    super(`the graph declares malformed capabilities: ${problems.join('; ')}`);
+    super(flowRefusal('capabilities', { details: problems.join('; ') }));
     this.name = 'FlowCapabilityError';
   }
 }
@@ -97,9 +100,9 @@ export class FlowCapabilityError extends Error {
  * their `HostFeatures.secrets` reflects the real environment, and their own
  * `validateSecretReferences` runs the equivalent check against it.
  */
-export class FlowSecretUnavailableError extends Error {
+export class FlowSecretUnavailableError extends RefusalError {
   constructor(readonly names: readonly string[]) {
-    super(`this graph references secret(s) ${names.join(', ')}, which are never available in the viewer — run it via the CLI or MCP instead`);
+    super(flowRefusal('secrets', { names: names.join(', ') }));
     this.name = 'FlowSecretUnavailableError';
   }
 }
@@ -118,15 +121,15 @@ export async function approveFlowHosts(doc: FlowDocument, signal: AbortSignal, c
   const requests = parsed.value.filter(isExternalCapability);
   if (requests.length) rejectViewerSecrets(doc);
   if (requests.some(cap => cap.scope !== 'network' || !isExactExternalCapability(cap))) {
-    throw new Error('The viewer can only approve exact network.fetch hostnames. Run flows requiring secrets via CLI or MCP.');
+    throw flowError('exactHosts');
   }
   const approved = new Map<string, Capability>();
   for (const cap of requests) {
     const host = cap.target?.raw.toLowerCase();
-    if (!host || !confirm) throw new Error('Flow network access requires viewer approval.');
+    if (!host || !confirm) throw flowError('networkApproval');
     if (approved.has(host)) continue;
     signal.throwIfAborted();
-    if (!await confirm(host, signal)) throw new Error(`Flow network access denied for ${host}`);
+    if (!await confirm(host, signal)) throw flowError('networkDenied', { host });
     signal.throwIfAborted();
     approved.set(host, cap);
   }
@@ -139,7 +142,7 @@ export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult>
   rejectViewerSecrets(input.doc);
   const approved = (input.networkGrants ?? []).filter(cap => cap.scope === 'network' && isExactExternalCapability(cap));
   const missing = missingExternalGrants(parsed.value, approved);
-  if (missing.length) throw new Error(`Flow capability denied: ${missing.map(cap => cap.raw).join(', ')}`);
+  if (missing.length) throw new RefusalError(detailedFlowRefusal(`Flow capability denied: ${missing.map(cap => cap.raw).join(', ')}`, 'capabilityDenied', { capability: missing.map(cap => cap.raw).join(', ') }));
 
   const captures = new NativeReviewCaptures();
   const host: FlowHost = {
@@ -151,7 +154,7 @@ export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult>
     bcfWrites,
     review: { snapshot(request) {
       if (request.savedAnalysisRuns === undefined && request.savedValidationReports === undefined) {
-        throw new Error("review.snapshot: the viewer supports supplied historical inputs; native session captures are unavailable");
+        throw flowError('reviewSnapshot');
       }
       return readPortableReview(captures, liveReviewModels, request, id => !!useViewerStore.getState().models.get(id)?.ifcDataStore);
     } },
@@ -165,7 +168,7 @@ export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult>
   // Restored nodes do not run again, so a replayed AI proposal needs no AI service.
   const unavailable = checkAvailability(input.doc, flowRegistry(), features, { inputs: input.inputs, restored: new Set(input.resume?.keys()) })
     .filter((n) => !input.resume?.has(n.nodeId) && (n.status === 'unknown' || n.status === 'unavailable'));
-  if (unavailable.length) throw new Error(unavailable.map((n) => `${n.nodeId}: ${n.reasons.join(', ')}`).join('; '));
+  if (unavailable.length) throw unavailableNodes(unavailable);
   // Flow script nodes use the synchronous SDK inside their QuickJS VM.
   if (parsed.value.some(({ scope, action }) => scope === 'export' && action === 'create') &&
     input.doc.nodes.some(({ type, id }) => (type === 'script.run' || type === 'script.list') && !input.resume?.has(id))) {
@@ -183,16 +186,19 @@ export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult>
       inputs: input.inputs,
       signal: input.signal,
       resume: input.resume,
+      onError: (entry, error) => {
+        const refused = flowRefusalFrom(error);
+        if (refused.message) rememberRunRefusal(entry, refused);
+      },
     }),
   );
   // The model was written but the sets were not saved: the next run would
   // not know these elements exist. That is a failed run, not a green one.
   if (tracking.persistError === undefined) return result;
-  return {
-    ...result,
-    ok: false,
-    log: [...result.log, { nodeId: TRACKING_NODE_ID, laneKey: null, level: 'error', message: `tracked sets could not be saved to browser storage: ${tracking.persistError}` }],
-  };
+  const refused = flowRefusal('trackingNotSaved', { reason: tracking.persistError });
+  const entry: RunLogEntry = { nodeId: TRACKING_NODE_ID, laneKey: null, level: 'error', message: refused.reason };
+  rememberRunRefusal(entry, refused);
+  return { ...result, ok: false, log: [...result.log, entry] };
 }
 
 export function viewerFlowFeatures(automation: boolean, ai = false): HostFeatures {

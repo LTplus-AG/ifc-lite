@@ -12,6 +12,8 @@
  */
 
 import type { StateCreator } from 'zustand';
+import type { Refusal } from '@/lib/refusal';
+import { flowStorageProblems } from '@/lib/flow/storage-problems';
 import type { FlowDocument, RunResult } from '@ifc-lite/flow';
 import { isContributedFlowId } from '../../services/extensions/host-flows.js';
 import { BrowserTrackingStore, canCreateFlow, isFlowWithinSizeLimit, loadSavedFlows, newFlowDocument, saveFlows, storageMayHoldFlow, type SavedFlow } from '../../lib/flow/persistence.js';
@@ -48,7 +50,7 @@ export interface FlowSlice {
   flowProgress: string | null;
   flowRunWarnings: string[];
   flowArtifacts: WorkflowArtifact[];
-  flowStorageError: string | null;
+  flowStorageError: Refusal | null;
   setFlowView: (view: 'editor' | 'player') => void;
   setFlowProgress: (progress: string | null) => void;
   setFlowRunWarnings: (warnings: string[]) => void;
@@ -62,7 +64,8 @@ export interface FlowSlice {
   flowSelectedNodeId: string | null;
   flowRunning: boolean;
   flowLastRun: RunResult | null;
-  flowLastError: string | null;
+  /** Why the last run did not happen or stopped: English for scripts and the assistant, a message to show (#14911). */
+  flowLastError: Refusal | null;
   /**
    * When the last run started and finished, and the graph version it ran.
    * Publish scopes "this run's" mutations to this CLOSED window: an
@@ -92,7 +95,7 @@ export interface FlowSlice {
   setFlowDoc: (doc: FlowDocument) => void;
   setFlowSelectedNodeId: (id: string | null) => void;
   setFlowRunning: (running: boolean) => void;
-  setFlowLastRun: (run: RunResult | null, error?: string | null, window?: FlowRunWindow | null) => void;
+  setFlowLastRun: (run: RunResult | null, error?: Refusal | null, window?: FlowRunWindow | null) => void;
 }
 
 export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set, get) => ({
@@ -120,7 +123,7 @@ export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set,
     const doc = newFlowDocument(name.trim() || 'Untitled flow');
     const next = [...savedFlows, { doc, updatedAt: Date.now() }];
     const persisted = saveFlows(next);
-    set({ flowStorageError: persisted ? null : 'Workflow is available in memory, but browser storage refused the save.' });
+    set({ flowStorageError: persisted ? null : flowStorageProblems.unsaved });
     set({ savedFlows: next, activeFlowId: doc.id, flowDoc: doc, flowDirty: !persisted, flowSelectedNodeId: null, flowLastRun: null, flowLastError: null, flowLastRunWindow: null, flowArtifacts: [], flowProgress: null, flowRunWarnings: [] });
     return doc.id;
   },
@@ -134,13 +137,13 @@ export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set,
   saveFlow: () => {
     const { activeFlowId, flowDoc, savedFlows } = get();
     if (!activeFlowId || !flowDoc) return;
-    if (!isFlowWithinSizeLimit(flowDoc)) { set({ flowStorageError: 'Workflow exceeds the 500 KB save limit. Use external file slots for large definitions.' }); return; }
+    if (!isFlowWithinSizeLimit(flowDoc)) { set({ flowStorageError: flowStorageProblems.saveSize }); return; }
     const entry: SavedFlow = { doc: flowDoc, updatedAt: Date.now() };
     const next = savedFlows.some((f) => f.doc.id === activeFlowId)
       ? savedFlows.map((f) => (f.doc.id === activeFlowId ? entry : f))
       : [...savedFlows, entry];
     const persisted = saveFlows(next);
-    set({ flowStorageError: persisted ? null : 'Workflow is available in memory, but browser storage refused the save.' });
+    set({ flowStorageError: persisted ? null : flowStorageProblems.unsaved });
     set({ savedFlows: next, flowDirty: !persisted });
   },
 
@@ -151,7 +154,7 @@ export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set,
     // refused, as is one storage cannot rule out; a graph storage provably never
     // held (its save was refused too) is still removable.
     if (!persisted && storageMayHoldFlow(id)) {
-      set({ flowStorageError: 'Browser storage could not record the deletion, so the workflow is kept.' });
+      set({ flowStorageError: flowStorageProblems.notDeleted });
       return false;
     }
     // The sidecar is the graph's; a graph deleted here and re-imported later
@@ -166,7 +169,7 @@ export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set,
 
   importFlow: (doc) => {
     const { savedFlows } = get();
-    if (!isFlowWithinSizeLimit(doc)) { set({ flowStorageError: 'Workflow exceeds the 500 KB import limit. Use external file slots for large definitions.' }); return null; }
+    if (!isFlowWithinSizeLimit(doc)) { set({ flowStorageError: flowStorageProblems.importSize }); return null; }
     if (!canCreateFlow(savedFlows.length)) return null;
     // `ext:` ids are reserved for extension-contributed graphs: a saved graph
     // carrying one would be taken for a contribution and closed or made
@@ -176,7 +179,7 @@ export const createFlowSlice: StateCreator<FlowSlice, [], [], FlowSlice> = (set,
     const imported: FlowDocument = { ...doc, id };
     const next = [...savedFlows, { doc: imported, updatedAt: Date.now() }];
     const persisted = saveFlows(next);
-    set({ flowStorageError: persisted ? null : 'Workflow is available in memory, but browser storage refused the save.' });
+    set({ flowStorageError: persisted ? null : flowStorageProblems.unsaved });
     set({ savedFlows: next, activeFlowId: id, flowDoc: imported, flowDirty: !persisted, flowSelectedNodeId: null, flowLastRun: null, flowLastError: null, flowLastRunWindow: null, flowArtifacts: [], flowProgress: null, flowRunWarnings: [] });
     return id;
   },

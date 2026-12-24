@@ -167,9 +167,9 @@ export function composeReport(input: ComposeReportInput): ReportLayout {
       // never a "ran and found nothing" result — see `aggregate()` in
       // `@ifc-lite/charts`, which only ever throws or returns a full
       // `Aggregation`, empty categories included). That is a different
-      // claim from "no data" and gets a different string, matching the
-      // on-screen card (`ChartCard.tsx`'s `subtitleFor`) word for word so
-      // the report never disagrees with what the user saw while editing.
+      // claim from "no data" and gets a different string, the English
+      // of the on-screen card (`ChartCard.tsx`'s `subtitleFor`), so the
+      // report never disagrees with what the user saw while editing.
       subtitle: chart.message ?? (agg
         ? `${plural(agg.categories.length, 'bucket')} · ${agg.spec.measure.agg === 'count' ? countRows(agg.total, agg.spec.source) : `${agg.total.toLocaleString()} ${agg.unit ?? ''}`.trim()}`
         : 'Cannot aggregate — edit the chart'),

@@ -157,6 +157,13 @@ function refusalTextsIn(object) {
   return [propertyNamed(object, 'error'), propertyNamed(object, 'refused')].filter(Boolean);
 }
 
+/** Whether text is written at `expr` itself; text behind a name is found where that name is thrown or shown. */
+function ownText(expr) {
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) return ownText(expr.expression);
+  if (ts.isConditionalExpression(expr)) return ownText(expr.whenTrue) || ownText(expr.whenFalse);
+  return ts.isStringLiteralLike(expr) || ts.isTemplateExpression(expr);
+}
+
 /** The expressions of `node` that a user reads, if it is one of the shapes above. */
 function messagesIn(node, refusals) {
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
@@ -175,6 +182,9 @@ function messagesIn(node, refusals) {
     // `new Error(`${what}: ${reason}`)` hands on a finished sentence; a fixed one is new English.
     return refusals === 'thrown' && text ? [text] : [];
   }
+  // A helper that hands its caller a finished sentence, such as the hint of an empty chart (#14911).
+  if (refusals === 'thrown' && ts.isReturnStatement(node) && node.expression) return ownText(node.expression) ? [node.expression] : [];
+  if (refusals === 'thrown' && ts.isArrowFunction(node) && !ts.isBlock(node.body)) return ownText(node.body) ? [node.body] : [];
   return [];
 }
 
@@ -183,12 +193,16 @@ const hasSpace = (text) => /\s/.test(text.trim());
 /**
  * A bare code (`'cap'`) names a refusal for the caller; a sentence is for the user.
  * A placeholder can split one so that no piece has a space inside it: `Wall ${id} missing`.
+ * An allowlisted piece (`IFC`) is no finding by itself, but it is part of the sentence.
  */
-const sentenceIn = (texts) => texts.find(hasSpace) ?? (hasSpace(texts.join('')) ? texts.map((text) => text.trim()).join(' … ') : undefined);
+function sentenceIn(texts) {
+  const own = texts.filter((text) => !isAllowlistedLiteral(text));
+  return own.find(hasSpace) ?? (own.length > 0 && hasSpace(texts.join('')) ? texts.map((text) => text.trim()).filter(Boolean).join(' … ') : undefined);
+}
 
 /**
  * `refusals`: also the reasons an operation refuses with; `'thrown'` adds the
- * errors it throws, for code whose caller shows them.
+ * errors it throws and the sentences it returns, for code whose caller shows them.
  * Fixed texts, each with its line. A message counts once however many pieces it has.
  */
 export function findNoticeLiterals(source, { fileName = 'fixture.ts', refusals = false } = {}) {
@@ -197,8 +211,8 @@ export function findNoticeLiterals(source, { fileName = 'fixture.ts', refusals =
   const found = [];
   const visit = (node) => {
     for (const message of messagesIn(node, refusals)) {
-      const texts = textsOf(message).filter((text) => !isAllowlistedLiteral(text));
-      const text = refusals && !ts.isCallExpression(node) ? sentenceIn(texts) : texts[0];
+      const texts = textsOf(message);
+      const text = refusals && !ts.isCallExpression(node) ? sentenceIn(texts) : texts.find((piece) => !isAllowlistedLiteral(piece));
       if (text) found.push({ line: sourceFile.getLineAndCharacterOfPosition(message.getStart()).line + 1, text: text.trim() });
     }
     ts.forEachChild(node, visit);

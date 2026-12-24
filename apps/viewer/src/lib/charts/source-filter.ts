@@ -19,6 +19,7 @@
  */
 import { trimSelectorWhitespace } from '@ifc-lite/query';
 import { readSelector } from '@/lib/search/selector-to-rules';
+import { selectorProblems } from '@/lib/search/selector-problems';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import type { EvaluatorModel } from '@ifc-lite/rules';
 import type { FilterGroup } from '@ifc-lite/rules';
@@ -50,13 +51,13 @@ export function readChartFilter(text: string, options: { schemaVersion?: string 
   if (reading.rules.length === 0) {
     return {
       ok: false,
-      refusal: reading.unsupported.length > 0 ? featureRefusal('chart.noRuleParts', { parts: reading.unsupported.join('; ') }) : featureRefusal('chart.noRule'),
+      refusal: reading.unsupported.length > 0 ? featureRefusal('chart.noRuleParts', { parts: selectorProblems(reading.unsupported) }) : featureRefusal('chart.noRule'),
     };
   }
   if (reading.unsupported.length > 0) {
     return {
       ok: false,
-      refusal: featureRefusal('chart.partial', { parts: reading.unsupported.join('; ') }),
+      refusal: featureRefusal('chart.partial', { parts: selectorProblems(reading.unsupported) }),
     };
   }
   return { ok: true, groups: reading.groups };

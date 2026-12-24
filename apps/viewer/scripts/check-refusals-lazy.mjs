@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Guard: the English of the editing, feature and storage refusals loads with the code
+ * Guard: the English of the refusals and panel hints loads with the code
  * that raises them, never at viewer startup (#14777). Startup code has its own
  * small catalogue, `src/i18n/catalogues/startup-refusals.en.ts`; one static
  * import of `src/lib/feature-refusals.ts` from there would bring in the rest.
@@ -20,20 +20,20 @@ import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { checkLazyOnly } from './startup-chunks.mjs';
 
 const VIEWER = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals'];
+const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals', 'workflow-refusals', 'reading-refusals', 'panel-hints'];
 
 const REMEDY = 'Code of the first load takes its refusals from src/lib/startup-refusals.ts: '
   + 'find the static import that pulls the lazy catalogue into the startup graph.';
 
 /**
- * The longest plain piece of text of each section (`featureRefusal.<section>.…`)
+ * The longest plain piece of text of each section (`featureRefusal.<section>.…`, `panelHint.<section>.…`)
  * of a catalogue source. A catalogue is one object, so one piece stands for all of it.
- * The Gaussian texts are left out: startup carries the same English in gaussianFailure.ts.
+ * Two are left out: startup carries the same English in gaussianFailure.ts and in lib/flow/run-session.ts.
  */
 export function catalogueSignatures(source) {
   const longest = new Map();
-  for (const [, section, value] of source.matchAll(/^ {2}'\w+Refusal\.(\w+)[^']*': (.*),$/gm)) {
-    if (section === 'gaussian') continue;
+  for (const [, section, value] of source.matchAll(/^ {2}'\w+(?:Refusal|Hint)\.(\w+)[^']*': (.*),$/gm)) {
+    if (section === 'gaussian' || section === 'busy') continue;
     // Placeholders, quotes, escapes and characters a minifier may escape end a piece.
     for (const piece of value.split(/\{\w+\}|[^\x20-\x7e]|['"`\\${}]/)) {
       if (piece.length > (longest.get(section)?.length ?? 19)) longest.set(section, piece);

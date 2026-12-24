@@ -129,6 +129,11 @@ class MemoryOpfsHost implements OpfsStorageHost {
   beforeManifestOpen?: () => Promise<void>;
   syncSupported = true;
 
+  async makeRoom(): Promise<void> {}
+  async makeRoomAfterScan(): Promise<void> {}
+  async trim(): Promise<void> {}
+  async markUsed(): Promise<void> {}
+
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
     if (this.gateGetKeyDir) await this.gateGetKeyDir;
     if (this.failGetKeyDirError) throw this.failGetKeyDirError;
@@ -954,7 +959,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     host.gateGetKeyDir = new Promise<void>((res) => { releaseGate = res; });
     const replies: Array<Record<string, unknown>> = [];
     const dispatch = createSerializedOpfsDispatcher(ctrl, (msg) => { replies.push(msg); });
-    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized' });
+    const pOpen = dispatch({ id: 1, kind: 'beginCold', key: 'serialized', requiredBytes: 0 });
     const pClose = dispatch({ id: 2, kind: 'close' });
     const pLookup = dispatch({ id: 3, kind: 'lookupEntityRels', expressId: 1 });
     await Promise.resolve();
@@ -967,7 +972,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
 
     // Serialized worker RPC exposes exact `findTileForProduct` lookup over `tile_products.sst`.
     replies.length = 0;
-    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile' });
+    await dispatch({ id: 10, kind: 'beginCold', key: 'find-tile', requiredBytes: 0 });
     await dispatch({
       id: 11,
       kind: 'appendScan',

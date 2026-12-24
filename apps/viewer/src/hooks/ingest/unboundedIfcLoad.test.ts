@@ -1422,6 +1422,46 @@ for (const [when, failing, failure, code, says] of [
   });
 }
 
+it('ends an open model with one message and a Retry when its storage worker is lost, also while nothing waits for it (#14653)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('lost-worker.ifc', 33);
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const workers: { onerror?: (event: { message: string }) => void }[] = [];
+    const Served = globalThis.Worker;
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      constructor(url: URL) { super(url); workers.push(this as never); }
+    } });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const errors: { message: string; code: string; retry: unknown }[] = [];
+    const model = () => useViewerStore.getState().models.get('lost');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'lost', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('lost'),
+        publish: () => {}, settle: () => {}, onError: (message, code, retry) => { errors.push({ message, code, retry }); },
+      });
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const started = workers.length;
+      workers[0]!.onerror?.({ message: 'gone' }); // The session starts its storage worker first.
+      await waitFor(() => errors.length > 0, 'the loss is reported');
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual(errors.map(({ code, retry }) => [code, retry]), [['unbounded_storage_lost', undefined]]);
+      assert.match(errors[0]!.message, /can no longer read the working files.*Load the file again/);
+      assert.equal(model()?.loadState, 'error');
+      assert.equal(model()?.loadError, errors[0]!.message);
+      assert.equal(layer(), null, 'no part of the model stays in the view');
+      assert.equal(workers.length, started, 'a crashed worker is not replaced');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
 const GIB = 1024 ** 3;
 for (const [why, storageApi, handles, code, retry, says] of [
   ['has no file storage', undefined, true, 'unbounded_storage_unsupported', null, /cannot store the working files/],

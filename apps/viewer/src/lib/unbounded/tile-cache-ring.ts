@@ -45,7 +45,7 @@ function readSegHeaderGen(h: SyncAccessHandleLike): number {
   return dv.getUint32(0, true) === SEG_HEADER_MAGIC ? (dv.getUint32(4, true) >>> 0) : 0;
 }
 
-function isQuotaExceededError(err: unknown): boolean {
+export function isQuotaExceededError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { name?: unknown; code?: unknown };
   return e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014;

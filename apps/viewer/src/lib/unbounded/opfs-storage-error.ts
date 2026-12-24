@@ -41,6 +41,9 @@ export class OpfsSilenceError extends OpfsRequestError {
   override get storageLost(): boolean { return true; }
 }
 
+/** The worker that has the files of an open model is gone, and with it the way to read them (#14653). */
+export function workerLost(message: string): OpfsRequestError { return new OpfsRequestError(message, 'worker', 'NotReadableError'); }
+
 function requestError(error: unknown): OpfsRequestError | undefined {
   // The scan driver adds a failed rollback to the error that caused it.
   const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;

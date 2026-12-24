@@ -20,6 +20,7 @@ import { useViewerStore } from '@/store';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureStep, MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { pathForGuid, registerEntityPath, registerStoreSlot } from '@/lib/collab/entity-paths';
 
 const store = () => useViewerStore.getState();
 
@@ -287,5 +288,72 @@ describe('undo of an added element (#14743)', () => {
     store().undo(MODEL_ID);
     assert.deepEqual(session(), before);
     for (const ids of exported()) assert.ok(ids.includes(first) && ids.includes(second) && ids.includes(placement));
+  });
+});
+
+/**
+ * #14829: detecting rooms recorded only the IfcSpace records, so an undo left
+ * their placements, shapes, properties and relationships in the model, and a
+ * shared room was sent nothing.
+ */
+describe('spaces generated from walls (#14829)', () => {
+  const s = () => useViewerStore.getState();
+  const initial = s();
+  const view = () => s().getMutationView(MODEL_ID)!;
+  const records = () => view().getNewEntities().map(({ expressId, type }) => `${expressId} ${type}`).sort();
+  const sets = (id: number) => [...view().getForEntity(id), ...view().getQuantitiesForEntity(id)].map(set => set.name).sort();
+
+  /** Four walls around one 4 x 3 m room. */
+  function addWalls(): void {
+    const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
+    corners.forEach((Start, i) => {
+      const wall = s().addWall(MODEL_ID, STOREY, { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 });
+      assert.ok('expressId' in wall, 'error' in wall ? wall.error : '');
+    });
+  }
+
+  function generate(): number {
+    const result = s().generateSpacesFromWalls(MODEL_ID, STOREY);
+    assert.ok('emitted' in result, 'error' in result ? result.error : '');
+    assert.equal(result.emitted.length, 1);
+    return result.emitted[0].result.spaceId;
+  }
+
+  beforeEach(async () => {
+    await seedModelingSession();
+    useViewerStore.setState({ collabRoomId: null, collabSession: null, collabRoomModels: new Map(), canCollabEdit: () => true });
+  });
+  afterEach(() => useViewerStore.setState(initial));
+
+  it('one undo removes the spaces with everything written for them, and one redo brings it back', () => {
+    addWalls();
+    const before = records();
+    const space = generate();
+    const after = records(), named = sets(space);
+    assert.ok(after.some(record => record.endsWith('IfcRelSpaceBoundary')) && after.some(record => record.endsWith('IfcExtrudedAreaSolid')));
+    assert.ok(named.includes('Pset_SpaceCommon') && named.includes('Qto_SpaceBaseQuantities'));
+    s().undo(MODEL_ID);
+    assert.deepEqual(records(), before);
+    s().redo(MODEL_ID);
+    assert.deepEqual(records(), after);
+    assert.deepEqual(sets(space), named);
+  });
+
+  it('a shared room gets the space with its shape, placement and relationships', () => {
+    addWalls();
+    const dataStore = s().models.get(MODEL_ID)!.ifcDataStore!;
+    const slot = { slotId: 'm0', pathPrefix: '/m0' };
+    registerStoreSlot(dataStore, slot);
+    const sent: string[] = [];
+    useViewerStore.setState({
+      collabRoomId: 'room', collabRoomModels: new Map([[MODEL_ID, slot]]),
+      collabSession: { roomId: 'room', transact: (run: () => void) => run() } as never,
+      mirrorEntityCreate: (_model, id, type, key) => { sent.push(type.toUpperCase()); if (key) registerEntityPath(dataStore, id, pathForGuid(dataStore, key)); },
+      mirrorAttributeEdit: () => {}, mirrorEntityRemove: () => {}, mirrorEntityGeometry: () => {},
+    });
+    generate();
+    for (const type of ['IFCSPACE', 'IFCLOCALPLACEMENT', 'IFCEXTRUDEDAREASOLID', 'IFCRELAGGREGATES', 'IFCRELSPACEBOUNDARY']) {
+      assert.ok(sent.includes(type), `${type} was sent`);
+    }
   });
 });

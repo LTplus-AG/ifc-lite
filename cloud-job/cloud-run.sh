@@ -4,7 +4,7 @@
 #   or: cloud-run.sh <name> <commit> rust "<crate> <crate>..."  = clippy for the workspace, nextest and doc tests for these crates, as in CI
 # Without a mode it runs jobs/<name>.cmd. Progress: ~/job/progress, result: ~/job/report.txt, end marker: ~/job/done
 set -u
-HERE=$(cd "$(dirname "$0")" && pwd); NAME=$1; SHA=$2; MODE=${3:-cmd}
+export HERE; HERE=$(cd "$(dirname "$0")" && pwd); NAME=$1; SHA=$2; MODE=${3:-cmd}
 W=$HOME/job; rm -rf "$W"; mkdir -p "$W/tmp" "$W/tools"; R=$W/report.txt; T0=$SECONDS
 export TMPDIR=$W/tmp/ TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # The run log cuts each message at about 2,000 characters: summary.txt has the result first, detail-1..3.txt the failures.

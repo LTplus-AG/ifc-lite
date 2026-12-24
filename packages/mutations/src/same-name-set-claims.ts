@@ -6,7 +6,7 @@
  * `getForEntity`/`getQuantitiesForEntity`'s shared helper for entities that
  * carry two (or more) base property/quantity sets sharing a name (a type
  * pset and an occurrence pset, say). A mutation key
- * (`${entityId}:${setName}:${memberName}`) has no identity past the set
+ * (`overlayRowKey`) has no identity past the set
  * NAME, so it can't tell apart which instance a SET/DELETE on an existing
  * member, or a brand-new member, was meant for. Both must still land on
  * exactly ONE instance: the FIRST one (in base-set order) whose own base
@@ -24,6 +24,7 @@
  * qset paths themselves drifted before this file existed.
  */
 
+import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import {
   deleteSurvivesOnInstance, memberHiddenByRemoval, renameHiddenIds,
   type DeleteIdentity, type RenameHiddenIds,
@@ -72,45 +73,20 @@ export function computeSetClaims<S extends { name: string }, M extends { name: s
   return { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets, hiddenOwnerForMember };
 }
 
-/** Whether `key` is currently written for a member of `setName`. */
-export function targetsSet(targets: ReadonlyMap<string, readonly [string, string]>, key: string, setName: string): boolean {
-  return targets.get(key)?.[0] === setName;
-}
-
-/** A key reused after whole-set deletion belongs only to the set it now targets. */
-export function targetedMutation<Mut>(
-  mutations: ReadonlyMap<string, Mut>, targets: ReadonlyMap<string, readonly [string, string]> | undefined,
-  key: string, setName: string,
-): Mut | undefined {
-  const target = targets?.get(key);
-  return target && target[0] !== setName ? undefined : mutations.get(key);
-}
-
 /** Enumerate every overlay mutation currently targeting `setName` on `entityId`. */
 export function setPropertyMutations<Mut>(
   entityId: number,
   setName: string,
   keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
   mutations: ReadonlyMap<string, Mut>,
-  targets: ReadonlyMap<string, readonly [string, string]>,
 ): Array<readonly [propName: string, mutation: Readonly<Mut>]> {
   const keys = keysByEntity.get(entityId);
   if (!keys) return [];
-  const prefix = `${entityId}:${setName}:`;
+  const prefix = overlayRowPrefix(entityId, setName);
   const rows: Array<readonly [string, Readonly<Mut>]> = [];
   for (const key of keys) {
-    const target = targets.get(key);
-    let propName: string;
-    if (target) {
-      if (target[0] !== setName) continue;
-      propName = target[1];
-    } else if (key.startsWith(prefix)) {
-      propName = key.slice(prefix.length);
-    } else {
-      continue;
-    }
-    const mutation = mutations.get(key);
-    if (mutation) rows.push([propName, mutation]);
+    const mutation = key.startsWith(prefix) ? mutations.get(key) : undefined;
+    if (mutation) rows.push([key.slice(prefix.length), mutation]);
   }
   return rows;
 }
@@ -118,10 +94,10 @@ export function setPropertyMutations<Mut>(
 /** Native member ids removed or live-claimed by rename mutations targeting `setName` on `entityId`. */
 export function hiddenIdsForSet(
   entityId: number, setName: string, keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
-  mutations: ReadonlyMap<string, DeleteIdentity & { readonly renameRemoval?: string }>, targets: ReadonlyMap<string, readonly [string, string]>,
+  mutations: ReadonlyMap<string, DeleteIdentity & { readonly renameRemoval?: string }>,
   excludeClaimProp?: string,
 ): RenameHiddenIds | undefined {
-  const rows = setPropertyMutations(entityId, setName, keysByEntity, mutations, targets);
+  const rows = setPropertyMutations(entityId, setName, keysByEntity, mutations);
   return renameHiddenIds(rows, setName, excludeClaimProp);
 }
 
@@ -131,7 +107,6 @@ export function hiddenIdsForSet(
  * name, plus any genuinely-new member this instance claims as the first
  * instance of its set name.
  *
- * @param memberKey builds the mutation-map key, e.g. `propertyKey`/`quantityKey`.
  * @param applySet builds the output row for an own member a SET mutation targets.
  * @param passthrough builds the output row for an own member with no mutation
  *   applied here (either unmutated, or mutated on a sibling instance instead).
@@ -149,11 +124,9 @@ export function mutatedMembersForInstance<
   claims: SetClaims<S>,
   mutations: ReadonlyMap<string, Mut>,
   entityMemberKeys: ReadonlySet<string> | undefined,
-  memberKey: (entityId: number, setName: string, memberName: string) => string,
   applySet: (member: M, mutation: Mut) => Out,
   passthrough: (member: M) => Out,
   buildNew: (name: string, mutation: Mut) => Out,
-  targets?: ReadonlyMap<string, readonly [string, string]>,
   setHiddenIds?: RenameHiddenIds,
 ): Out[] {
   const { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets, hiddenOwnerForMember } = claims;
@@ -161,15 +134,13 @@ export function mutatedMembersForInstance<
   const owners = claimingInstanceForMember.get(set.name);
   const hiddenOwners = hiddenOwnerForMember?.get(set.name);
   const isEligible = !eligibleSets || eligibleSets.has(set);
-  const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
   for (const member of members) {
     if (!isEligible) {
       mutatedMembers.push(passthrough(member));
       continue;
     }
-    const key = memberKey(entityId, set.name, member.name);
-    const mutation = forSet(key);
+    const mutation = mutations.get(overlayRowKey(entityId, set.name, member.name));
     if (memberHiddenByRemoval(mutation, member.expressId, set.name, setHiddenIds)) {
       if (mutation?.operation === 'SET'
         && !owners?.has(member.name)
@@ -202,14 +173,14 @@ export function mutatedMembersForInstance<
   }
 
   // Hidden-owner SET rows are emitted in-place above; append any remaining
-  // hidden-owner SET rows (e.g. keyed via targets) or genuinely new members
+  // hidden-owner SET rows or genuinely new members
   // on the first instance of this set name.
   if (isEligible && entityMemberKeys) {
     const isFirst = firstInstanceOfSetName.get(set.name) === set;
-    const setPrefix = `${entityId}:${set.name}:`;
+    const setPrefix = overlayRowPrefix(entityId, set.name);
     for (const key of entityMemberKeys) {
       if (!key.startsWith(setPrefix)) continue;
-      const mutation = forSet(key);
+      const mutation = mutations.get(key);
       if (!mutation || mutation.operation !== 'SET') continue;
       const memberName = key.slice(setPrefix.length);
       if (owners?.has(memberName)) continue; // owned by a surviving member on some instance

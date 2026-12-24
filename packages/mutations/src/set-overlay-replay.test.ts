@@ -418,8 +418,8 @@ describe('a set whose name starts another set name (#14584)', () => {
     const rows = journalOf(session);
     const { before, after } = rows[1].setOverlay!;
     for (const side of [before, after]) {
-      expect(side.entries.map(([key]) => key)).toContain(quantityKey(1, 'Q', 'Extra:Count'));
-      delete side.otherSets; // Not recorded then.
+      (side.entries as unknown[]).unshift([quantityKey(1, 'Q', 'Extra:Count'), { operation: 'SET', value: 3, quantityType: QuantityType.Count }]);
+      Object.assign(side, { ownRows: undefined }); // Not recorded then.
     }
     const fresh = new MutablePropertyView(null, 'm');
     fresh.applyMutations(rows);

@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { formatLocaleNumber, localeCount, useTranslation } from '@/i18n';
 import { bsddDataTypeLabel, type BsddClassProperty } from '@/services/bsdd';
 import { BsddQuantityAdd } from './BsddQuantityAdd.js';
+import { memberKey } from './memberKey.js';
 
 interface BsddPropertySetProps {
   psetName: string;
@@ -38,16 +39,16 @@ export function BsddPropertySet({
   onAddAll,
 }: BsddPropertySetProps) {
   const { t, locale } = useTranslation();
-  const makeKey = (p: BsddClassProperty) => isAttrGroup ? p.name : `${psetName}:${p.name}`;
+  const makeKey = (p: BsddClassProperty) => isAttrGroup ? p.name : memberKey(psetName, p.name);
   const allAlreadyExist = props.every(
     (p) =>
       existingSet.has(makeKey(p)) ||
-      addedKeys.has(`${psetName}:${p.name}`),
+      addedKeys.has(memberKey(psetName, p.name)),
   );
   const addableCount = props.filter(
     (p) =>
       !existingSet.has(makeKey(p)) &&
-      !addedKeys.has(`${psetName}:${p.name}`),
+      !addedKeys.has(memberKey(psetName, p.name)),
   ).length;
 
   return (
@@ -94,7 +95,7 @@ export function BsddPropertySet({
         <div className="border-t-2 border-line-strong divide-y divide-line-strong">
           {props.map((prop) => {
             const existKey = makeKey(prop);
-            const addedKey = `${psetName}:${prop.name}`;
+            const addedKey = memberKey(psetName, prop.name);
             const alreadyExists = existingSet.has(existKey) || addedKeys.has(addedKey);
 
             return (

@@ -6,7 +6,17 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '../src/index.js';
 import { collectEffectiveChanges, type EffectiveChangesSnapshot, type EffectiveChangesResolvers } from '../src/effective-changes.js';
-import { propertyKey, quantityKey, type PropertyMutation, type QuantityMutation } from '../src/types.js';
+import { cooperativeOverlay } from '../src/cooperative-overlay-access.js';
+import type { PropertyMutation, QuantityMutation } from '../src/types.js';
+
+/** The key that the overlay gives the row of `name`. */
+function rowKey(kind: 'property' | 'quantity', entityId: number, setName: string, name: string): string {
+  const view = new MutablePropertyView(null, 'm');
+  if (kind === 'property') view.setProperty(entityId, setName, name, null);
+  else view.setQuantity(entityId, setName, name, 0);
+  const state = cooperativeOverlay(view).capture();
+  return [...(kind === 'property' ? state.propertyMutations : state.quantityMutations).keys()][0];
+}
 
 /** Empty snapshot — every test overrides only the fields it needs. */
 function emptySnapshot(): EffectiveChangesSnapshot {
@@ -779,8 +789,8 @@ describe('EffectiveChangesResolvers with no extractors registered (maintainer-re
           : [],
     };
 
-    const propKey = propertyKey(1, 'Pset_Base', 'Status');
-    const qtyKey = quantityKey(1, 'Qto_Base', 'Area');
+    const propKey = rowKey('property', 1, 'Pset_Base', 'Status');
+    const qtyKey = rowKey('quantity', 1, 'Qto_Base', 'Area');
 
     const snapshot: EffectiveChangesSnapshot = {
       ...emptySnapshot(),
@@ -840,7 +850,7 @@ describe('deleted vs SET-null (CodeRabbit finding on ExportChangesReviewDialog.t
   };
 
   it('a SET property mutation whose value is null is NOT marked deleted, even though newValue stringifies to undefined just like a DELETE', () => {
-    const propKey = propertyKey(1, 'Pset_Base', 'Status');
+    const propKey = rowKey('property', 1, 'Pset_Base', 'Status');
     const snapshot: EffectiveChangesSnapshot = {
       ...emptySnapshot(),
       propertyKeysByEntity: new Map([[1, new Set([propKey])]]),
@@ -855,7 +865,7 @@ describe('deleted vs SET-null (CodeRabbit finding on ExportChangesReviewDialog.t
   });
 
   it('a DELETE property mutation IS marked deleted', () => {
-    const propKey = propertyKey(1, 'Pset_Base', 'Status');
+    const propKey = rowKey('property', 1, 'Pset_Base', 'Status');
     const snapshot: EffectiveChangesSnapshot = {
       ...emptySnapshot(),
       propertyKeysByEntity: new Map([[1, new Set([propKey])]]),
@@ -869,7 +879,7 @@ describe('deleted vs SET-null (CodeRabbit finding on ExportChangesReviewDialog.t
   });
 
   it('a SET quantity mutation whose value is null is NOT marked deleted', () => {
-    const qtyKey = quantityKey(1, 'Qto_Base', 'Area');
+    const qtyKey = rowKey('quantity', 1, 'Qto_Base', 'Area');
     const snapshot: EffectiveChangesSnapshot = {
       ...emptySnapshot(),
       quantityKeysByEntity: new Map([[1, new Set([qtyKey])]]),
@@ -882,7 +892,7 @@ describe('deleted vs SET-null (CodeRabbit finding on ExportChangesReviewDialog.t
   });
 
   it('a DELETE quantity mutation IS marked deleted', () => {
-    const qtyKey = quantityKey(1, 'Qto_Base', 'Area');
+    const qtyKey = rowKey('quantity', 1, 'Qto_Base', 'Area');
     const snapshot: EffectiveChangesSnapshot = {
       ...emptySnapshot(),
       quantityKeysByEntity: new Map([[1, new Set([qtyKey])]]),

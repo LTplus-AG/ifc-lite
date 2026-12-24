@@ -22,7 +22,9 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { historyForEntity, replaceHistoryRow } from './indexed-mutation-history.js';
 import { readPropertyMutation, readPropertyValue, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { readQuantitiesForEntity, type QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { attributeKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { ownRows } from './stored-set-rows.js';
+import { attributeKey } from './types.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Kind = SetOverlaySnapshot['kind'];
@@ -69,7 +71,7 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
   };
   if (kind === 'property') return {
     key: name,
-    row: () => propertyState(readPropertyMutation(overlay.propertyMutations, overlay.propertyTargets, entityId, setName, name)),
+    row: () => propertyState(readPropertyMutation(overlay.propertyMutations, entityId, setName, name)),
     shown: once(() => {
       const value = readPropertyValue(overlay, entityId, setName, name);
       return value === undefined ? ABSENT : set(value);
@@ -77,7 +79,7 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
   };
   return {
     key: name,
-    row: () => quantityState(overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
+    row: () => quantityState(overlay.quantityMutations.get(overlayRowKey(entityId, setName, name))),
     shown: once(() => {
       const quantity = findQuantityInBaseSets(overlay.quantities?.() ?? readQuantitiesForEntity(overlay, entityId), setName, name);
       return quantity ? set(quantity.value) : ABSENT;
@@ -91,7 +93,7 @@ function setState(masked: boolean, created: { properties: { name: string }[] } |
   return set([masked, members && members.map(member => member.name)]);
 }
 
-/** A whole-set edit writes every row of its set, also those it leaves as they are, but none of `Q:Extra` when it is an edit of `Q`. */
+/** A whole-set edit writes every row of its set, also those it leaves as they are. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
@@ -105,17 +107,11 @@ function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['se
     },
     ...own,
   }];
-  const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(side.kind === 'property'
-    ? side.entries.map(([key, row]) => [key, propertyState(row)])
-    : side.entries.map(([key, row]) => [key, quantityState(row)]));
+  const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(ownRows(side)
+    .map(([member, row]) => [member, kind === 'property' ? propertyState(row as PropertyMutation) : quantityState(row as QuantityMutation)]));
   const old = rows(before), next = rows(after);
-  const others = new Set([...before.otherSets ?? [], ...after.otherSets ?? []].map(([key]) => key));
-  for (const key of new Set([...old.keys(), ...next.keys()])) {
-    if (others.has(key)) continue;
-    writes.push({
-      slot: memberSlot(overlay, kind, entityId, setName, key.slice(maskKey.length + 1)),
-      before: old.get(key) ?? NONE, after: next.get(key) ?? NONE,
-    });
+  for (const member of new Set([...old.keys(), ...next.keys()])) {
+    writes.push({ slot: memberSlot(overlay, kind, entityId, setName, member), before: old.get(member) ?? NONE, after: next.get(member) ?? NONE });
   }
   return writes;
 }

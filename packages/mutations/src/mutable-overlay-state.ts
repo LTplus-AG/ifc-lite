@@ -11,13 +11,14 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import { otherSetRowsOf, recordedSides, rowsOfOtherSets } from './other-set-rows.js';
-import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
+import { ownRows } from './stored-set-rows.js';
+import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
+import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
   EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
-import { quantityKey } from './types.js';
+import { propertyKey } from './types.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
@@ -151,12 +152,12 @@ export class MutableOverlayState extends OverlayRevisions {
 
   /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
-    return this.quantityMutations.get(quantityKey(entityId, qsetName, quantityName));
+    return this.quantityMutations.get(overlayRowKey(entityId, qsetName, quantityName));
   }
 
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
   getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
-    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations, this.propertyTargets);
+    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations);
   }
 
   /** Narrow creations by effective class; source rows remain conservative
@@ -257,36 +258,31 @@ export class MutableOverlayState extends OverlayRevisions {
 
   /** Deep-copy only the rows owned by this set on this entity (#5965). */
   protected captureSetOverlay(kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): SetOverlaySnapshot {
-    const maskKey = `${entityId}:${setName}`, prefix = `${maskKey}:`;
-    const owns = kind === 'property'
-      ? (key: string) => targetsSet(this.propertyTargets, key, setName)
-      : (key: string) => key.startsWith(prefix);
-    const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
-      [...(keys ?? [])].filter(owns).map((key): [string, M] => [key, rows.get(key)!]);
-    const detached = detachedIds(this.detachedSets, entityId, kind, setName), others = [...this.otherQuantityRows({ kind, entityId, setName })];
+    const maskKey = `${entityId}:${setName}`, prefix = overlayRowPrefix(entityId, setName);
+    // The text of a stored row is the same for both kinds.
+    const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) => [...(keys ?? [])].filter(key => key.startsWith(prefix))
+      .map((key): [string, M] => [propertyKey(entityId, setName, key.slice(prefix.length)), rows.get(key)!]);
+    const detached = detachedIds(this.detachedSets, entityId, kind, setName), ownRows = true;
     return structuredClone(kind === 'property'
       ? {
-        kind, entityId, setName, ...detached, masked: this.deletedPsets.has(maskKey),
+        kind, entityId, setName, ownRows, ...detached, masked: this.deletedPsets.has(maskKey),
         entries: rowsUnder(this.propertyKeysByEntity.get(entityId), this.propertyMutations),
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, ...detached, ...(others.length > 0 && { otherSets: others.map(key => [key, { ...this.quantityMutations.get(key)! }]) }), masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, ownRows, ...detached, masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });
   }
 
-  protected sourceQuantitySets(_entityId: number): QuantitySet[] { return []; } // of the file, also deleted ones
-  private otherQuantityRows(of: Parameters<typeof rowsOfOtherSets>[1]) { return rowsOfOtherSets(this.overlayState(), of, () => this.sourceQuantitySets(of.entityId)); }
-  /** Replace the set's current rows with its undo or redo snapshot (#5965), but not those of `Q:Extra` with those of `Q` (#14584). */
+  /** Replace the set's current rows with its undo or redo snapshot (#5965). */
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;
-    const others = this.otherQuantityRows(copy), isOther = otherSetRowsOf(copy); // before anything changes
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId, copy.kind);
-    const prefix = `${entityId}:${setName}:`;
+    const prefix = overlayRowPrefix(entityId, setName);
     const maskKey = `${entityId}:${setName}`;
     const [masks, sets] = copy.kind === 'property'
       ? [this.deletedPsets, this.newPsets as Map<number, Map<string, unknown>>]
@@ -298,14 +294,14 @@ export class MutableOverlayState extends OverlayRevisions {
     else sets.delete(entityId);
     if (copy.kind === 'property') {
       for (const key of this.propertyKeysByEntity.get(entityId) ?? []) {
-        if (targetsSet(this.propertyTargets, key, setName)) this.deletePropertyMutation(entityId, key);
+        if (key.startsWith(prefix)) this.deletePropertyMutation(entityId, key);
       }
-      for (const [key, row] of copy.entries) this.setPropertyMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
+      for (const [member, row] of ownRows(copy)) this.setPropertyMutation(entityId, prefix + member, row as PropertyMutation, [setName, member]);
     } else {
       for (const key of this.quantityKeysByEntity.get(entityId) ?? []) {
-        if (key.startsWith(prefix) && !others.has(key)) this.deleteQuantityMutation(entityId, key);
+        if (key.startsWith(prefix)) this.deleteQuantityMutation(entityId, key);
       }
-      for (const [key, row] of copy.entries) if (!others.has(key) || !isOther(key, row)) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
+      for (const [member, row] of ownRows(copy)) this.setQuantityMutation(entityId, prefix + member, row as QuantityMutation, [setName, member]);
     }
   }
 
@@ -313,7 +309,16 @@ export class MutableOverlayState extends OverlayRevisions {
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
     this.markOverlayChanged(mutation.entityId, before.kind);
     mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
-    mutation.setOverlay = recordedSides(before, mutation.setOverlay.after);
+  }
+
+  /** Keep a replayed deletion, also of a quantity that this view does not show. It is then `retained` in the
+   * history, with the rows of this view: undo restores them, not those of the view that recorded it (#14841). */
+  protected replayQuantityDeletion(mutation: Mutation, setName: string, name: string, retained: boolean): void {
+    const { entityId } = mutation, before = retained && mutation.setOverlay && this.captureSetOverlay('quantity', entityId, setName);
+    this.setQuantityMutation(entityId, overlayRowKey(entityId, setName, name), { operation: 'DELETE' }, [setName, name]);
+    const record = { ...mutation };
+    if (before) this.stampSetOverlay(record, before);
+    if (retained) this.mutationHistory.push(record);
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */

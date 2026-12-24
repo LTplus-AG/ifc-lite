@@ -15,8 +15,7 @@
 import { isReadOnly } from './detached-sets.js';
 import type { PropertyOverlayContext } from './property-overlay-ops.js';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { targetedMutation } from './same-name-set-claims.js';
-import { propertyKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
 
 export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
   const replaced = ctx.newPsets.get(entityId)?.get(psetName);
@@ -25,8 +24,8 @@ export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: nu
   const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !isReadOnly('property', set));
   if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
   for (const { name } of replaced.properties) {
-    const key = propertyKey(entityId, psetName, name);
-    const row = targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName);
+    const key = overlayRowKey(entityId, psetName, name);
+    const row = ctx.propertyMutations.get(key);
     // A renamed member's row also hides the member it came from.
     if (!row || row.renamedFrom || row.renameDestination || row.renameRemoval || row.deleteAll) continue;
     // As `deletePropertySet` left it: a member of the file's deleted set stays deleted.
@@ -41,9 +40,7 @@ export function dropReplacedQuantities(ctx: QuantityOverlayContext, entityId: nu
   const inFile = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName);
   if (inFile.length && !ctx.deletedQsets.has(`${entityId}:${qsetName}`)) return;
   for (const { name } of replaced.quantities) {
-    const key = quantityKey(entityId, qsetName, name);
-    // `Q:X` with `A` has the key of `Q` with `X:A`, and may have written the row since.
-    if ((ctx.quantityTargets.get(key)?.[0] ?? qsetName) !== qsetName) continue;
+    const key = overlayRowKey(entityId, qsetName, name);
     if (inFile.some(set => set.quantities.some(quantity => quantity.name === name))) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, name]);
     else ctx.deleteQuantityMutation(entityId, key);
   }

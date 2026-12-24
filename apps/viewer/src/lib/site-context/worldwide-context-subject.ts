@@ -5,6 +5,7 @@
 import { resolveTransformOperation } from '@ifc-lite/geo';
 import { matchContextSubject, type ContextSnapshot, type SiteContextLayer } from '@ifc-lite/site-context';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useViewerStore } from '@/store';
 import { modelPlacement } from './site-context-anchor';
 import { modelFootprint } from './site-context-subject';
@@ -15,7 +16,16 @@ export async function markWorldwideSubject(snapshot: ContextSnapshot, layer: Sit
   const { frame } = modelPlacement(model);
   const crs = frame?.spatialReference.horizontal?.id;
   if (!frame || !crs) return;
-  const footprint = modelFootprint(model, canonicalRendererPlacement(frame));
+  let footprint: Array<[number, number]> | null;
+  try {
+    footprint = await modelFootprint(model, canonicalRendererPlacement(frame));
+  } catch (error) {
+    if (error instanceof ModelShapesUnreadableError || error instanceof ModelShapesChangedError) {
+      layer.issues.push({ code: 'context-subject-unreadable', severity: 'warning', message: error.message });
+      return;
+    }
+    throw error;
+  }
   if (!footprint) return;
   let ring = footprint.map(([x, y]) => ({ x, y }));
   if (crs !== snapshot.frame.crs) {

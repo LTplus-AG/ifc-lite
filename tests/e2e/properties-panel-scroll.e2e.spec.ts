@@ -48,6 +48,26 @@ async function wheelDown(page: Page) {
   await page.mouse.wheel(0, 3000);
 }
 
+/** Wheels in small steps until the heading of the property set and its `IsExternal` row can both be hit. */
+async function expectPropertySetReachable(page: Page) {
+  const { x, bottom } = await measure(page);
+  await page.mouse.move(x + 60, bottom - 25);
+  await expect.poll(async () => {
+    const hit = await page.evaluate(() => {
+      const row = document.querySelector('[data-prop-key$="IsExternal"]');
+      const heading = [...document.querySelectorAll('.properties-tabs-list ~ * *')]
+        .find((el) => /^Pset_(Space|Wall)Common$/.test(el.textContent?.trim() ?? ''));
+      return [heading, row].every((el) => {
+        if (!el) return false;
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + 30, box.y + box.height / 2));
+      });
+    });
+    if (!hit) await page.mouse.wheel(0, 60);
+    return hit;
+  }, { intervals: [100] }).toBe(true);
+}
+
 for (const { name, viewport, entity, split, nameStays } of [
   { name: 'a space in a short window', viewport: { width: 1280, height: 720 }, entity: SPACE, split: false, nameStays: true },
   { name: 'a wall in a short window with the sidebar split', viewport: { width: 1280, height: 720 }, entity: WALL, split: true, nameStays: false },
@@ -58,6 +78,7 @@ for (const { name, viewport, entity, split, nameStays } of [
 
     test('the wheel brings the property sets into view, under the find box and the tabs', async ({ page }) => {
       await openPanel(page, entity, split);
+      await expectPropertySetReachable(page);
       const pane = page.locator('[data-detach-root]').filter({ has: page.locator('.properties-tabs-list') });
       await wheelDown(page);
       await expect.poll(async () => (await measure(page)).content).toBeGreaterThanOrEqual(USABLE);
@@ -69,3 +90,20 @@ for (const { name, viewport, entity, split, nameStays } of [
     });
   });
 }
+
+test('a resize past the height where the name stops staying keeps the reading position', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openPanel(page, WALL, false);
+  await expectPropertySetReachable(page);
+  const scrollTop = () => page.locator('.properties-tabs-list').evaluate((tabs) => {
+    for (let el = tabs.parentElement; el; el = el.parentElement) if (el.scrollTop > 0) return el.scrollTop;
+    return 0;
+  });
+  const before = await scrollTop();
+  expect(before).toBeGreaterThan(0);
+  const title = page.locator('[data-detach-root]').getByRole('heading', { level: 2 });
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await expect(title).not.toBeInViewport();
+  expect(await scrollTop()).toBe(before);
+});

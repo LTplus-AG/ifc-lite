@@ -85,7 +85,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
       value={propertiesActiveTab === 'bsdd' && !bsdd ? 'properties' : propertiesActiveTab}
       onValueChange={(v) => setPropertiesActiveTab(v as 'properties' | 'quantities' | 'bsdd' | 'raw-step')}
     >
-      <TabsList className="properties-tabs-list sticky top-10 z-10 w-full">
+      <TabsList className="properties-tabs-list sticky top-[calc(var(--properties-sticky-top)+2.5rem)] z-10 w-full">
         <TabsTrigger value="properties" title={t('properties.panel.tab.properties')} className="properties-tab-trigger flex-1 min-w-0 text-xs">
           <FileText className="h-3 w-3 shrink-0 panel-compact-icon" />
           <span className="panel-compact-text">{t('properties.panel.tab.properties')}</span>

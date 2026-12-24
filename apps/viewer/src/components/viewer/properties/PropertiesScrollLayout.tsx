@@ -4,17 +4,28 @@
 
 import type { ReactNode } from 'react';
 
+/** Publishes the header's height, which the sticky find box and tabs sit under. */
+function trackHeaderHeight(header: HTMLDivElement | null) {
+  const panel = header?.parentElement;
+  if (!header || !panel) return;
+  const publish = () => panel.style.setProperty('--properties-header-height', `${header.getBoundingClientRect().height}px`);
+  publish();
+  const observer = new ResizeObserver(publish);
+  observer.observe(header);
+  return () => observer.disconnect();
+}
+
 /**
- * One scroll container for the Properties panel (#14517), below `header`. In a
- * panel too short to keep the header in view, the header scrolls too: see the
- * `properties-scroll-*` rules in `index.css`.
+ * One scroll container for the Properties panel (#14517). `header` stays at its
+ * top unless the panel is too short for that: see the `properties-scroll-*`
+ * rules in `index.css`.
  */
 export function PropertiesScrollLayout({ header, children }: { header: ReactNode; children: ReactNode }) {
   return (
     <div className="properties-scroll-frame">
-      <div className="properties-scroll-panel flex flex-col bg-background scrollbar-thin">
-        {header}
-        <div className="properties-scroll-body scrollbar-thin">{children}</div>
+      <div className="properties-scroll-panel bg-background scrollbar-thin">
+        <div ref={trackHeaderHeight} className="properties-scroll-header">{header}</div>
+        {children}
       </div>
     </div>
   );

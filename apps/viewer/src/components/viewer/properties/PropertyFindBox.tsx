@@ -15,7 +15,7 @@ export function PropertyFindBox({ value, onChange, hasMatches }: {
 }) {
   const { t } = useTranslation();
   return <>
-    <div className="sticky top-0 z-10 flex h-10 items-center gap-2 border-b bg-background px-3 text-muted-foreground">
+    <div className="sticky top-[var(--properties-sticky-top)] z-10 flex h-10 items-center gap-2 border-b bg-background px-3 text-muted-foreground">
       <Search className="size-4 shrink-0" aria-hidden="true" />
       <Input type="search" value={value} onChange={(event) => onChange(event.target.value)}
         aria-label={t('properties.panel.findLabel')} placeholder={t('properties.panel.findPlaceholder')}

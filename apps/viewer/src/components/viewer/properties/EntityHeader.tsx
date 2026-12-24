@@ -36,7 +36,7 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged }: Entit
   const { t } = useTranslation();
   const title = name || entityType;
   return (
-    <div className="shrink-0 border-b border-border bg-background">
+    <div className="border-b border-border bg-background">
       <div className="px-3 pt-2.5">
         <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
           {title}

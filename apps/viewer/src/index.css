@@ -659,34 +659,32 @@ body {
 }
 
 /* Properties panel (#14517): one scroll container, so the property sets never
-   get only the leftover height. The element name stays above it, except in a
-   panel too short for that (split sidebar, low window), where the whole panel
-   scrolls. The find box (40px) and the tabs (32px) stick to the top of either. */
+   get only the leftover height. The find box (40px) and the tabs (32px) stick
+   to its top, under the element name, except in a panel too short for the name
+   as well (split sidebar, low window), where the name scrolls away. The scroll
+   container is the same in both, so a resize keeps the reading position.
+   `PropertiesScrollLayout` sets `--properties-header-height`. */
 .properties-scroll-frame {
   height: 100%;
   container: properties-panel / size;
 }
 
 .properties-scroll-panel {
+  --properties-sticky-top: 0px;
   height: 100%;
   overflow: hidden auto;
-  scroll-padding-top: 72px;
-}
-
-.properties-scroll-body {
-  flex: none;
+  scroll-padding-top: calc(var(--properties-sticky-top) + 72px);
 }
 
 @container properties-panel (min-height: 400px) {
   .properties-scroll-panel {
-    overflow: hidden;
+    --properties-sticky-top: var(--properties-header-height, 0px);
   }
 
-  .properties-scroll-body {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden auto;
-    scroll-padding-top: 72px;
+  .properties-scroll-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
   }
 }
 

@@ -78,7 +78,7 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
 function flattenNodes(path: string, nodes: IfcxNode[], lostEdges: LostEdges): PreComposedNode {
   const result: PreComposedNode = {
     path,
-    children: {},
+    children: Object.create(null), // `__proto__` is a name like any other
     inherits: {},
     attributes: {},
   };

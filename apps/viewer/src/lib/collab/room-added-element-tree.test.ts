@@ -56,8 +56,8 @@ const STEP = [
 ].join('\n');
 
 /** A shared model in the owner's viewer store, and one recipient who joined before anything was added. */
-async function sharedRoom({ wallIn = LOWER, shape = false } = {}) {
-  const bytes = new TextEncoder().encode(STEP.replace('(#50),#30)', `(#50),#${wallIn})`));
+async function sharedRoom({ wallIn = LOWER, shape = false, edit = (text: string) => text } = {}) {
+  const bytes = new TextEncoder().encode(edit(STEP.replace('(#50),#30)', `(#50),#${wallIn})`)));
   const store: IfcDataStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
   registerStoreSlot(store, SLOT);
   const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
@@ -538,5 +538,57 @@ describe('an element added to a shared room is in its storey for everyone (#1469
       assert.deepEqual(store.spatialHierarchy?.byStorey.get(localIdOf(model, room.path(UPPER))) ?? [], [], who);
       assert.equal(download(store).get('Added wall'), 'Level 0', who);
     }
+  });
+});
+
+describe('records of the file in a shared room (#14773)', () => {
+  /** Every record of the room that has no GlobalId of its own, with its attributes. */
+  const records = (doc: RoomDoc) => [...collab.iterEntities(doc)].map(([path, entity]) => ({ path, ...collab.entityToJSON(entity) }))
+    .filter(({ meta }) => meta['ifc-lite::sourceExpressId'] !== undefined);
+  const attribute = (record: { attributes: Record<string, unknown> }, name: string) => record.attributes[`bsi::ifc::prop::${name}`];
+
+  it('refer to records that are in the room', async () => {
+    const room = await sharedRoom();
+    room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' });
+    const found = records(room.doc), byId = new Map(found.map((record) => [record.meta['ifc-lite::sourceExpressId'], record]));
+    const to = (id: number) => ({ 'ifc-lite::entityPath': byId.get(id)?.path });
+    assert.deepEqual([...byId.keys()].sort(), [20, 5, 6, 7].sort());
+    assert.deepEqual(attribute(byId.get(20)!, 'RelativePlacement'), to(6));
+    assert.deepEqual(attribute(byId.get(7)!, 'WorldCoordinateSystem'), to(6));
+    assert.deepEqual(attribute(byId.get(6)!, 'Location'), to(5));
+    assert.deepEqual(attribute(byId.get(5)!, 'Coordinates'), [0, 0, 0]);
+    for (const { who, notices } of await room.others()) assert.deepEqual(notices, [], who);
+  });
+
+  it('leave out what refers to a record that is not there', async () => {
+    const room = await sharedRoom({ edit: (text) => text.replace('#6=IFCAXIS2PLACEMENT3D(#5,$,$)', '#6=IFCAXIS2PLACEMENT3D(#5,#9999,$)') });
+    room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' });
+    const axes = records(room.doc).find(({ meta }) => meta['ifc-lite::sourceExpressId'] === 6)!;
+    assert.ok(attribute(axes, 'Location'));
+    assert.equal(attribute(axes, 'Axis'), undefined);
+  });
+
+  it('are not followed without end', async () => {
+    // A chain of placements longer than an edit should bring along.
+    const chain = Array.from({ length: 2_500 }, (_, i) => `#${1000 + i}=IFCLOCALPLACEMENT(${i === 2_499 ? '$' : `#${1001 + i}`},#6);`).join('\n');
+    const room = await sharedRoom({ edit: (text) => text.replace('#20=IFCLOCALPLACEMENT($,#6);', `#20=IFCLOCALPLACEMENT(#1000,#6);\n${chain}`) });
+    room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' });
+    const found = records(room.doc), paths = new Set(found.map(({ path }) => path));
+    assert.ok(found.length <= 2_100, `${found.length} records`);
+    const targets = found.map((record) => attribute(record, 'PlacementRelTo') as { 'ifc-lite::entityPath'?: string } | null | undefined);
+    assert.deepEqual(targets.filter((target) => target && !paths.has(target['ifc-lite::entityPath'] ?? '')), []);
+  });
+
+  it('come back with their name when a delete from before the share is undone', async () => {
+    const room = await sharedRoom();
+    useViewerStore.getState().removeEntity(MODEL, FILE_WALL);
+    useViewerStore.getState().undo(MODEL);
+    for (const { who, model, store } of await room.others()) {
+      assert.equal(store.entities.getName(localIdOf(model, room.path(FILE_WALL))), 'File wall', who);
+      assert.equal(download(store).get('File wall'), 'Level 0', who);
+    }
+    const { attributes } = collab.entityToJSON(collab.getEntity(room.doc, room.path(FILE_WALL))!);
+    assert.deepEqual(attributes['bsi::ifc::class'], { code: 'IfcWall', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcWall' });
+    assert.equal(attribute({ attributes }, 'ObjectPlacement'), undefined, 'no number of this model');
   });
 });

@@ -19,11 +19,13 @@ register('../../test/collab-session-race-hook.mjs', import.meta.url);
 
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
+import { PropertyValueType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
 import { joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
 import { roomStepExportSource } from './room-step-export.js';
@@ -61,7 +63,7 @@ async function ownersRoom() {
     modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
     schemaVersion: 'IFC4', fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(STEP),
   }], new Map([['owner', SLOT]]));
-  return { doc, blobs };
+  return { doc, blobs, store };
 }
 
 /** What someone who joins now has as their model. */
@@ -85,15 +87,16 @@ async function late({ doc, blobs }: { doc: RoomDoc; blobs: collab.MemoryBlobStor
   };
 }
 
-/** The viewer store as someone in that room. */
-async function join() {
-  const { doc: owners, blobs } = await ownersRoom();
+/** The viewer store as someone in that room: someone who joined, or with the file itself open, as the owner has. */
+async function join({ owner = false } = {}) {
+  const { doc: owners, blobs, store } = await ownersRoom();
   let session!: CollabSession;
   hook.__collabSessionCreated = (created) => {
     session = created;
     roomYjs.applyUpdate(created.doc as RoomDoc, roomYjs.encodeStateAsUpdate(owners));
   };
   await state().startCollab({ roomId: `attributes-${++rooms}`, role: 'editor' });
+  if (owner) useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('owner'), ifcDataStore: store }), collabRoomModels: new Map([['owner', SLOT]]) });
   const modelId = [...state().collabRoomModels.keys()][0];
   assert.ok(modelId, 'joined');
   modelEditTarget(state(), modelId);
@@ -167,5 +170,25 @@ describe('attributes edited in a shared room (#14822)', () => {
     room.edit('Name', 'Newer edit', 'Older edit');
     assert.deepEqual((await room.late()).wall().slice(0, 2), ['Newer edit', '']);
     assert.equal('Name' in attributes(room.doc), false);
+  });
+});
+
+describe('an element of the file whose delete is undone in a shared room (#14773)', () => {
+  it('is for everyone what it was, with the edits made in the room', async () => {
+    const room = await join({ owner: true }), before = collab.entityToJSON(collab.getEntity(room.doc, path(WALL))!);
+    room.edit('Name', 'Renamed', 'Wall');
+    state().setProperty(room.modelId, room.id(WALL), 'Pset_Own', 'Status', 'New', PropertyValueType.Label);
+    state().mirrorPlacementEdit(room.modelId, room.id(WALL), [1, 2, 0]);
+    const edited = collab.entityToJSON(collab.getEntity(room.doc, path(WALL))!);
+    assert.notDeepEqual(edited, before);
+    assert.ok(state().removeEntity(room.modelId, room.id(WALL)));
+    assert.equal(collab.hasEntity(room.doc, path(WALL)), false);
+    assert.equal(entityForPath((await room.late()).model, path(WALL)), null);
+    state().undo(room.modelId);
+    assert.deepEqual(collab.entityToJSON(collab.getEntity(room.doc, path(WALL))!), edited);
+    const { model, wall } = await room.late(), id = entityForPath(model, path(WALL))!;
+    assert.equal(wall()[0], 'Renamed');
+    assert.equal(model.spatialHierarchy?.elementToStorey.get(id), entityForPath(model, path(STOREY)));
+    assert.equal(model.getProperties(id).find(({ name }) => name === 'Pset_Own')?.properties[0]?.value, 'New');
   });
 });

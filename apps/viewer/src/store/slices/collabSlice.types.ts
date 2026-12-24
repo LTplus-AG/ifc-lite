@@ -247,6 +247,8 @@ export interface CollabSlice {
    * or edit rights.
    */
   mirrorEntityRemove: (modelId: string, entityId: number) => void;
+  /** Give the room back an element whose deletion here is undone, as it was. False when it was not deleted in this room. */
+  mirrorEntityRestore: (modelId: string, entityId: number) => boolean;
   /**
    * Mirror a local element creation (addElement) to the room: creates the
    * entity node + records an identity placement baseline (the mesh blob is

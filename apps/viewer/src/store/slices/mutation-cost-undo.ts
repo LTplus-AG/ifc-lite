@@ -19,9 +19,9 @@
 
 import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { MeshData } from '@ifc-lite/geometry';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
-import { attributeNamesForStore } from '../../lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, ifcClassUri, referenceAttributeSlotsForStore } from '../../lib/collab/schema-attribute-names.js';
 import { pathForEntity } from '../../lib/collab/entity-paths.js';
 import { shareRecords } from './mutation-room-slots.js';
 import { initialRoomAttributes } from '../../sdk/adapters/store-adapter-collab.js';
@@ -47,6 +47,7 @@ export function mirrorCreateEntityRedo(
 ): void {
   const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
   if (!store) throw new Error('the model is not loaded');
+  if (state.mirrorEntityRestore(modelId, entity.expressId)) return;
   const view = state.mutationViews.get(modelId);
   if (view && !pathForEntity(store, entity.expressId) && !costEntityRoomKeys.has(entity)) {
     // Added before the model was shared: the room has no name for it yet, nor for all it refers to.
@@ -84,17 +85,22 @@ export function mirrorSourceEntityRestore(
 ): void {
   const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
   if (!store) return;
+  if (state.mirrorEntityRestore(modelId, entityId)) return;
   const entity = store.getEntity?.(entityId);
   if (!entity) return;
-  const names = getAttributeNamesAcrossSchemas(entity.type);
+  // Deleted before the model was shared: the room gets what its seed would have. References are not among that.
+  const names = attributeNamesForStore(store, entity.type), references = referenceAttributeSlotsForStore(store, entity.type);
   const guid = store.entities.getGlobalId(entityId)
-    ?? (names[0] === 'GlobalId' && typeof entity.attributes[0] === 'string' ? entity.attributes[0] : null);
-  state.mirrorEntityCreate(modelId, entityId, entity.type, guid, null);
+    || (names[0] === 'GlobalId' && typeof entity.attributes[0] === 'string' ? entity.attributes[0] : null);
+  const code = normalizeIfcTypeName(entity.type), edits = state.mutationViews.get(modelId)?.getAttributeMutationsForEntity(entityId) ?? [];
+  state.mirrorEntityCreate(modelId, entityId, entity.type, guid, null, { 'bsi::ifc::class': { code, uri: ifcClassUri(code) } });
   mirrorRestoredMeshes(state, modelId, entityId, meshes);
   entity.attributes.forEach((value, index) => {
     const name = names[index];
-    if (name) state.mirrorAttributeEdit(modelId, entityId, name, value);
+    if (!name || name === 'GlobalId' || references[index] || value === null || value === undefined) return;
+    state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, value);
   });
+  for (const { name, value } of edits) state.mirrorAttributeEdit(modelId, entityId, name, value);
 }
 
 /**

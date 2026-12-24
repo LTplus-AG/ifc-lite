@@ -42,6 +42,7 @@ import {
   roleCanComment,
   roleCanEdit,
   runMirrorEntityCreate,
+  runMirrorEntityRestore,
   runMirrorEntityGeometry,
 } from './collabSlice.mirrors.js';
 import {
@@ -315,11 +316,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   collabTranslateEntity: (modelId, entityId, deltaIfc) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId);
+    const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return applyCollabTranslateEntity({
       session, store, apis, rt, entityId, deltaIfc,
@@ -328,11 +326,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   collabRotateEntity: (modelId, entityId, deltaYaw) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId);
+    const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return applyCollabRotateEntity({
       session, store, apis, rt, entityId, deltaYaw,
@@ -341,11 +336,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   mirrorEntityRemove: (modelId, entityId) => {
-    const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const docApi = attempt?.apis?.doc;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, attempt = liveCollabAttempt(), docApi = attempt?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !docApi || !rt || !get().canCollabEdit()) return;
     rt.mirrorEntityDelete(docApi, session, store, entityId);
     // The room holds this deletion, or it never had the record: either way nothing is left to send.
@@ -353,6 +345,14 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
+  },
+
+  mirrorEntityRestore: (modelId, entityId) => {
+    const session = get().collabSession, store = roomStoreFor(get(), modelId), attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
+    if (!runMirrorEntityRestore({ session, store, attempt, apis, rt, models: get().models, modelId, entityId })) return false;
+    took(get, modelId, store, entityId, { kind: 'record' });
+    return true;
   },
 
   mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId) => {

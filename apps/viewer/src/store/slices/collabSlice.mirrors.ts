@@ -12,7 +12,8 @@
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -35,6 +36,8 @@ export function roleCanComment(role: CollabRole | null): boolean {
 
 /** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
 function normalizeIfcClass(stepType: string): string {
+  const known = normalizeIfcTypeName(stepType);
+  if (known !== known.toUpperCase()) return known;
   if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
   const rest = stepType.slice(3);
   return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
@@ -88,9 +91,16 @@ export function applyMirroredPlacementEdit(params: {
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
-  attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+  noteAppliedPlacement(attempt, rt, globalId, baseline, next);
   return sent;
+}
+
+/** The mesh on screen is at `placement` already. */
+function noteAppliedPlacement(attempt: CollabAttempt, rt: CollabSessionRuntime, globalId: number,
+  baseline: LocalPlacement | null, placement: LocalPlacement | null): void {
+  if (!placement) return;
+  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, placement));
+  attempt.placementAppliedYaw.set(globalId, rt.yawOf(placement) - rt.yawOf(baseline));
 }
 
 /** The entity's live placement, else its baseline, else the origin. The result
@@ -162,6 +172,26 @@ export function applyCollabRotateEntity(params: {
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
   rt.mirrorPlacement(docApi, session, store, entityId, next);
   reconcile(next);
+  return true;
+}
+
+/** Give the room back an element deleted here, as it was. False when nothing is noted of it. */
+export function runMirrorEntityRestore(params: {
+  session: CollabSession;
+  store: IfcDataStore;
+  attempt: CollabAttempt;
+  apis: CollabAttemptApis;
+  rt: CollabSessionRuntime;
+  models: Map<string, FederatedModel>;
+  modelId: string;
+  entityId: number;
+}): boolean {
+  const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
+  const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
+  if (!path || !before) return false;
+  session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
+  noteAppliedPlacement(attempt, rt, toGlobalIdFromModels(models, modelId, entityId),
+    apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
   return true;
 }
 

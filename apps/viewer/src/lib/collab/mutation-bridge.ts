@@ -25,7 +25,8 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
+import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore } from './schema-attribute-names';
@@ -51,11 +52,7 @@ export interface CollabDocApi {
   /** Tombstone an entity (Yjs preserves it as a delete; observers see a `delete`). */
   deleteEntity(doc: CollabSession['doc'], path: string): boolean;
   /** Create an entity node (idempotent). Used to mirror a local addElement. */
-  createEntity(
-    doc: CollabSession['doc'],
-    path: string,
-    options?: { ifcClass?: string; attributes?: Record<string, unknown>; meta?: Record<string, unknown> },
-  ): void;
+  createEntity(doc: CollabSession['doc'], path: string, options?: CreateEntityOptions): void;
   /** The `usd::xformop` attribute key, so the inbound observer can route it to `onPlacement`. */
   XFORMOP_KEY: string;
   /** Decode a `usd::xformop` attribute value back to a normalized placement (null if malformed). */
@@ -162,6 +159,7 @@ export function mirrorEntityDelete(
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
+  noteDeletedRoomEntity(session.doc, path);
   session.transact(() => {
     api.deleteEntity(session.doc, path);
   });

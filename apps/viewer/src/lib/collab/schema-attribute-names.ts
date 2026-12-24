@@ -91,3 +91,5 @@ export const numberAttributeSlotsForStore = perClass((store, type): readonly boo
   });
   return names.map((_, index) => found.some(slots => slots[index]));
 });
+
+export const ifcClassUri = (code: string): string => `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${code}`;

@@ -82,7 +82,6 @@ export function encodeRoomAttributeValue(
   value: unknown,
   allowReferences: boolean,
   resolvePath: (expressId: number) => string | null = expressId => pathForEntity(store, expressId),
-  budget?: ReferenceTraversalBudget,
 ): unknown {
   if (!allowReferences) return value;
   let encoded: unknown;
@@ -90,7 +89,7 @@ export function encodeRoomAttributeValue(
   let nodes = 0;
   while (pending.length > 0) {
     const frame = pending.pop()!;
-    assertValueBudget(++nodes, frame.depth, budget);
+    assertValueBudget(++nodes, frame.depth);
     const item = frame.value;
     if (typeof item === 'string') {
       const match = STEP_REFERENCE.exec(item);

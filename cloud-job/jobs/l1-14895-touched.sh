@@ -1,7 +1,7 @@
 # Tests of the touched area of 8a09c0da6a (#14895), then the red proof of its new tests.
 . "$HERE/jobs/l1-lib.sh"
-C=abacd7c5bc; B4=b4da168ef3bbb2bff9910c98dc3b7d638903e084; V=apps/viewer/src; G=src/lib/geometry-backing
-C=$(git rev-parse $C^{commit}) || { git fetch -q --deepen=50 origin HEAD; C=$(git rev-parse abacd7c5bc^{commit}); }
+B4=b4da168ef3bbb2bff9910c98dc3b7d638903e084; V=apps/viewer/src; G=src/lib/geometry-backing
+git cat-file -e $B4^{commit} 2>/dev/null || git fetch -q origin $B4 || echo 'RC STOPPED: commit below not found'
 all touched '[cC]lash|opfsReopen|lib/agent-tools/|lib/geometry-backing/|utils/instanced|lib/drawing/|useDrawing|view-pdf|measure|[eE]xploded|held-lift|[lL]evel-?([dD]isplay|[aA]rrival|[sS]hift)|lib/model-placement/|[eE]xport'
 pkg() { (cd packages/$2 && pnpm run test) > /tmp/$1.log 2>&1; local rc=$?; echo "RC $1 exit=$rc $(sed -E "s/$(printf '\033')\[[0-9;]*m//g" /tmp/$1.log | grep -aE '^ *(Test Files|Tests) |^(#|.) (tests|pass|fail|skipped) [0-9]' | tr -s ' \n' ' ')"; }
 pkg renderertests renderer; pkg geometrytests geometry

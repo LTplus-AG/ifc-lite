@@ -6,7 +6,6 @@
 
 use super::{admit_mesh_range, missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
 use crate::alignment::AlignmentCurve;
-use crate::alignment_arc_length::ArcLengthMap;
 use crate::axis_projection::linear_placement_axes;
 use crate::math::tol;
 use crate::profiles::ProfileProcessor;
@@ -237,10 +236,7 @@ fn try_resolve_axis2_placement_linear(
 }
 
 enum CachedLinearBasis {
-    Gradient {
-        alignment: AlignmentCurve,
-        arc_map: ArcLengthMap,
-    },
+    Gradient(AlignmentCurve),
     Polyline(Vec<Point3<f64>>),
 }
 
@@ -248,11 +244,12 @@ impl CachedLinearBasis {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn sample(&self, distance_along: f64) -> Option<(Point3<f64>, Vector3<f64>)> {
         match self {
-            Self::Gradient { alignment, arc_map } => {
-                let station = arc_map
-                    .horizontal_station(distance_along)
-                    .max(0.0)
-                    .min(alignment.horizontal_length());
+            Self::Gradient(alignment) => {
+                // DistanceAlong on an IfcGradientCurve is measured along its
+                // horizontal BaseCurve, matching IfcSectionedSolidHorizontal
+                // (#7584), the buildingSMART alignment implementation guide,
+                // and IfcOpenShell.
+                let station = distance_along.max(0.0).min(alignment.horizontal_length());
                 let frame = alignment.evaluate(station);
                 Some((frame.origin, frame.tangent))
             }
@@ -275,13 +272,13 @@ fn sample_basis(
         return Ok(cached.sample(distance_along));
     }
     let built = if basis_curve.ifc_type == IfcType::IfcGradientCurve {
-        // DistanceAlong is 3D arc length; keep the existing station rebase.
+        // Evaluate along the horizontal BaseCurve station while keeping the
+        // vertical profile's authored station rebase.
         let Some(alignment) = sampled(AlignmentCurve::parse(basis_curve, decoder))?.flatten()
         else {
             return Ok(None);
         };
-        let arc_map = ArcLengthMap::new(&alignment);
-        CachedLinearBasis::Gradient { alignment, arc_map }
+        CachedLinearBasis::Gradient(alignment)
     } else {
         let Some(samples) = sampled(ProfileProcessor::new(IfcSchema::new()).get_curve_points(
             basis_curve,

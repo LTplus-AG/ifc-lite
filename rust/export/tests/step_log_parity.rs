@@ -56,8 +56,9 @@ struct MergedCase {
     unit_reconciliation: Option<String>,
     models: Vec<MergedInput>,
     expected: Vec<String>,
+    /// Every warning about one of the models, sorted (#14870).
     #[serde(default)]
-    whole_warnings: Vec<String>,
+    warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -227,8 +228,10 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
         };
         let (out, stats) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
         // The TypeScript merge names a model by its name alone.
-        let warnings: Vec<String> = stats.warnings.iter().map(|w| w.replacen("Model \"", "", 1).replacen("\": ", ": ", 1)).collect();
-        assert_eq!(whole(&warnings), whole(&case.whole_warnings), "{}", case.name);
+        let mut warnings: Vec<String> =
+            stats.warnings.iter().filter_map(|w| w.strip_prefix("Model \"")).map(|w| w.replacen("\": ", ": ", 1)).collect();
+        warnings.sort();
+        assert_eq!(warnings, case.warnings, "{}", case.name);
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];
         let got: Vec<String> = data
             .lines()

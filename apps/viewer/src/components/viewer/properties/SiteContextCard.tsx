@@ -109,6 +109,8 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
   };
   // A style without images takes them off the meshes; `terrainImagery` still records what was draped.
   const showsTerrainImagery = model.geometryResult?.meshes.some((mesh) => mesh.textureRef) ?? false;
+  // Ground that could carry an image and has none, although the terrain counts as having one.
+  const lostImagery = model.geometryResult?.meshes.some((mesh) => mesh.uvs && !mesh.textureRef) ?? false;
   const number = (value: number) => formatLocaleNumber(locale, value, { maximumFractionDigits: 0, useGrouping: false });
   return (
     <section className="border-b border-border" aria-labelledby={`site-context-card-${model.id}`}>
@@ -139,7 +141,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
         {!info.imagery && model.terrainImagery && showsTerrainImagery && (
           <Row label={t('siteContext.card.imagery')} value={`${model.terrainImagery.sourceName} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, model.terrainImagery.displayedGsd, { maximumFractionDigits: 2 }) })}`} />
         )}
-        {info.kind === 'terrain' && info.planBox && !info.imagery && (
+        {info.kind === 'terrain' && info.planBox && (!info.imagery || lostImagery) && (
           <div className="px-3 py-2">
             <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={draping} onClick={() => { void drape(); }}>
               {t('siteContext.card.drape')}

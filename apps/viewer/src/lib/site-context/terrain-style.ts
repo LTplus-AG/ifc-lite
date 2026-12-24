@@ -44,9 +44,32 @@ function terrainYRange(meshes: readonly MeshData[], anyHasUvs: boolean): { minY:
   return Number.isFinite(minY) ? { minY, maxY } : { minY: 0, maxY: 0 };
 }
 
+/** How a mesh looked before an image was put on it. */
+interface Undraped {
+  color: MeshData['color'];
+  /** From the texture coordinates of the image back to those of the terrain. */
+  uvs: (image: Float32Array) => Float32Array;
+}
+
+/** By the reference to the image, which goes along through cuts, alignments and copies of the mesh. */
+const undrapedBy = new WeakMap<NonNullable<MeshData['textureRef']>, Undraped>();
+
+export function rememberUndraped(textureRef: NonNullable<MeshData['textureRef']>, undraped: Undraped): void {
+  undrapedBy.set(textureRef, undraped);
+}
+
+/** `mesh` as it was before its image. A mesh without one is returned as it is; null when that is not known. */
+export function undrapedMesh(mesh: MeshData): MeshData | null {
+  if (!mesh.textureRef) return mesh;
+  const undraped = undrapedBy.get(mesh.textureRef);
+  return undraped ? stripTexture(mesh, undraped.color) : null;
+}
+
+/** `mesh` without its image. An image has texture coordinates of its own, and the next one starts from the terrain's (#14919). */
 export function stripTexture(mesh: MeshData, color: [number, number, number, number]): MeshData {
-  const { textureRef: _ref, textureBitmap: _bmp, texture: _tex, ...rest } = mesh;
-  return { ...rest, color };
+  const { textureRef, textureBitmap: _bmp, texture: _tex, ...rest } = mesh;
+  const undraped = textureRef && undrapedBy.get(textureRef);
+  return { ...rest, ...(undraped && mesh.uvs ? { uvs: undraped.uvs(mesh.uvs) } : {}), color };
 }
 
 /** The index buffer of the surface each elevation band was split from, by the band's own. The entry goes with the band. */

@@ -21,6 +21,7 @@ import { buildingColour, surfaceColour } from './context-materials';
 import { resolveContextPalette, type ContextVisualStyle } from './context-lookdev';
 import { baselineTerrainForCut, reconcileTerrainReplacement, releaseTerrainReplacementForCut } from './terrain-replacement';
 import { isSkirtMesh, joinElevationBands, snapshotForMeshes, stripTexture, terrainInStyle } from './terrain-style';
+import { forgetCoveredImages } from './uncut-terrain';
 
 /** Preserve un-banded base meshes, draped textured meshes, and imagery attribution per terrain model. */
 const savedOriginalMeshes = new Map<string, MeshData[]>();
@@ -119,7 +120,13 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
     // The whole terrain is coloured, not what a regional one on top leaves of it. That is taken out again below.
     const base = baselineTerrainForCut(modelId, model);
     const geometry = base.geometry;
-    if (!geometry || geometry.meshes.length === 0) continue;
+    const imagesOff = info.kind === 'terrain' && style !== 'satellite-natural';
+    if (imagesOff) forgetCoveredImages(modelId);
+    if (!geometry || geometry.meshes.length === 0) {
+      // A pad covers all of it. Its image is switched off all the same.
+      if (imagesOff && geometry && info.imagery) state.updateSiteContextModel(modelId, { imagery: undefined });
+      continue;
+    }
 
     const currentMeshes = geometry.meshes;
     const hasDraped = currentMeshes.some((m) => Boolean(m.textureRef || m.textureBitmap));

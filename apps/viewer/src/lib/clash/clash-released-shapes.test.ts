@@ -14,6 +14,7 @@ import type { StoreApi } from 'zustand';
 import type { ClashRule } from '@ifc-lite/clash';
 import { decodeInstancedShard } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
+import { createBimContext } from '@ifc-lite/sdk';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
@@ -23,6 +24,9 @@ import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-m
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { notifyReleasedGeometryMetadataChanged } from '@/lib/geometry-backing/released-geometry-metadata';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
+import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
+import { LocalBackend } from '@/sdk/local-backend';
 import { useViewerStore } from '@/store';
 import { drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { seedCoincidentWalls } from '@/test/clash-run-fixture';
@@ -371,4 +375,34 @@ it('#14902 an error that names no model is passed on unchanged', async () => {
   release('A');
   const cause = new GeometryUnavailableError('Shapes made on the graphics card are still loading');
   assert.throws(() => refuseReleasedShapes(cause), (err) => err === cause);
+});
+
+for (const what of ['run', 'duplicates'] as const) {
+  for (const [how, move] of Object.entries({ moved: place, 'moved and put back': () => { place(); place(); } })) {
+    it(`#14850 without workers, a clash ${what} says that the models changed when one is ${how} while the shapes are read back`, async (t) => {
+      await seedCoincidentWalls(2, 4);
+      await back(t);
+      release('A');
+      const moves = releaseWhileReading(t, move);
+      assert.match(String(await withoutWorkers(what)), /models changed during the run/);
+      assert.ok(moves() > 0, 'setup: moved while the stored copy was read');
+      assert.equal(useViewerStore.getState().clashResult, null);
+    });
+  }
+}
+
+it('#14850 clash.analyze says that the placement changed when its model is moved while the shapes are read back', async (t) => {
+  await seedCoincidentWalls(1, 2);
+  await back(t);
+  release('A');
+  const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+  const rules = [{ id: 'walls', name: 'Walls', a: 'IfcWall', b: 'IfcWall', mode: 'hard', tolerance: 0, clearance: 0 }];
+  const analyze = () => dispatchMainViewerTool(host, 'viewer_operation_inspect', { operation_id: 'clash.analyze', model_id: 'A', input: { rules } }, { canEdit: () => false });
+  const undisturbed = await analyze();
+  assert.equal(undisturbed.isError, false, undisturbed.text);
+  const moves = releaseWhileReading(t, place);
+  const out = await analyze();
+  assert.ok(moves() > 0, 'setup: moved while the stored copy was read');
+  assert.equal(out.isError, true);
+  assert.match(out.text, /placement changed during clash analysis/);
 });

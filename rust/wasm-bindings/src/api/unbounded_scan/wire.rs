@@ -65,7 +65,13 @@ pub const M_EVICTED_NON_DRAWABLE: usize = 12;
 pub const M_NON_DRAWABLE_OLD: usize = 13;
 pub const M_SKIPPED_ITEMS: usize = 14;
 pub const M_SKIPPED_ITEMS_OLD: usize = 15;
-pub const MAP_COUNT: usize = 16;
+// Face set -> its point list, and point list -> its row in `PointLists`, each
+// with the generation before.
+pub const M_FACE_SETS: usize = 16;
+pub const M_FACE_SETS_OLD: usize = 17;
+pub const M_POINT_LISTS: usize = 18;
+pub const M_POINT_LISTS_OLD: usize = 19;
+pub const MAP_COUNT: usize = 20;
 
 pub const V_SHARED_PARENTS: usize = 0;
 pub const V_POINT_PAIRS: usize = 1;
@@ -137,6 +143,7 @@ pub struct ChunkOutput {
     pub truncated_eof: bool,
     pub u32s: Vec<Vec<u32>>,
     pub prod_world_xyz: Vec<f32>,
+    pub prod_points: Vec<f32>,
     pub shared_place_mats: Vec<f64>,
     pub spatial_node_kinds: Vec<u8>,
     pub spatial_node_elevations: Vec<f64>,
@@ -153,6 +160,7 @@ impl Default for ChunkOutput {
             truncated_eof: false,
             u32s: empty_vecs(U32_COL_COUNT),
             prod_world_xyz: Vec::new(),
+            prod_points: Vec::new(),
             shared_place_mats: Vec::new(),
             spatial_node_kinds: Vec::new(),
             spatial_node_elevations: Vec::new(),
@@ -194,8 +202,9 @@ impl ChunkOutput {
     }
 
     #[inline(never)]
-    pub(super) fn push_product(&mut self, xyz: [f32; 3], cols: [u32; 7]) {
+    pub(super) fn push_product(&mut self, xyz: [f32; 3], points: [f32; 9], cols: [u32; 7]) {
         self.prod_world_xyz.extend_from_slice(&xyz);
+        self.prod_points.extend_from_slice(&points);
         self.push_cols(COL_PROD_IDS, &cols);
     }
 

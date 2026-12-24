@@ -12,6 +12,7 @@ mod eviction;
 mod header;
 mod parse;
 mod placement;
+mod point_lists;
 mod promotion;
 mod records;
 mod representation;
@@ -69,6 +70,8 @@ export interface UnboundedScanChunk {
     spatialContainIds: Uint32Array;
     spatialContainCounts: Uint32Array;
     prodWorldXyz: Float32Array;
+    /** Nine per product: the first point of its point list, then the box of the list. NaN when it draws none or none is known. */
+    prodPoints: Float32Array;
     sharedPlaceMats: Float64Array;
     spatialNodeKinds: Uint8Array;
     spatialNodeElevations: Float64Array;
@@ -159,6 +162,7 @@ fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
         col_idx += 1;
     }
     set_prop(&obj, "prodWorldXyz", &JsValue::from(js_sys::Float32Array::from(out.prod_world_xyz.as_slice())));
+    set_prop(&obj, "prodPoints", &JsValue::from(js_sys::Float32Array::from(out.prod_points.as_slice())));
     set_f64(&obj, "sharedPlaceMats", &out.shared_place_mats);
     set_prop(&obj, "spatialNodeKinds", &JsValue::from(js_sys::Uint8Array::from(out.spatial_node_kinds.as_slice())));
     set_f64(&obj, "spatialNodeElevations", &out.spatial_node_elevations);

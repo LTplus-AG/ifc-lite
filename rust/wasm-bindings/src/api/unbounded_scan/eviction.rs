@@ -32,9 +32,10 @@ impl UnboundedStreamScannerCore {
         self.m_put(live, id, kind);
     }
 
-    /// A redefinition replaces every earlier classification of `id`.
+    /// A redefinition replaces every earlier classification of `id`, also as a face set.
     pub(super) fn forget_non_drawable(&mut self, id: u32) {
         for map in NON_DRAWABLE_TABLES { self.maps[map].remove(&id); }
+        for map in [M_FACE_SETS, M_FACE_SETS_OLD] { self.maps[map].remove(&id); }
     }
 
     pub(super) fn non_drawable_kind(&self, id: u32) -> Option<u32> {

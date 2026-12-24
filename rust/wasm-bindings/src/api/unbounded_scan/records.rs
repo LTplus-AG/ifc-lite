@@ -12,7 +12,7 @@ use super::core::{
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
     parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_CONTEXT, K_DIR,
-    K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
+    K_FACE_SET, K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_POINT_LIST, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_MATERIAL_DEF, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
@@ -150,7 +150,7 @@ impl UnboundedStreamScannerCore {
         if self.cur_block_end.saturating_sub(self.cur_block_start) >= BLOCK_TARGET_BYTES {
             self.flush_cur_block(out);
         }
-        if self.rec_body.is_empty() && self.rec_kind != K_SKIP_BODY && self.rec_stream_rel == 0 { return; }
+        if self.rec_body.is_empty() && !matches!(self.rec_kind, K_SKIP_BODY | K_POINT_LIST) && self.rec_stream_rel == 0 { return; }
 
         if matches!(self.rec_kind, K_POINT | K_DIR | K_AXIS2D | K_AXIS3D) {
             self.invalidate_shared_input(id, out);
@@ -169,6 +169,8 @@ impl UnboundedStreamScannerCore {
             K_AXIS3D => { self.capture_axis(id, false); return; }
             K_AXIS2D => { self.capture_axis(id, true); return; }
             K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
+            K_POINT_LIST => { self.finish_point_list(id); return; }
+            K_FACE_SET => { self.capture_face_set(id); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => {
                 if let Some(rm) = parse_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {

@@ -222,16 +222,17 @@ impl UnboundedStreamScannerCore {
                 }
                 if unresolved == 0 && cur != 0 { unresolved = cur; }
             }
-            let rep_map_id = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_else(|| {
+            let (rep_map_id, item) = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_else(|| {
                 if flags & PRODUCT_COUNTED == 0 { out.truncated_record_count += 1; }
-                0
+                (0, 0)
             });
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
             if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
                 if unresolved == 0 { unresolved = if place != 0 { place } else { pid }; }
                 (fx, fy, fz) = (0.0, 0.0, 0.0);
             }
-            out.push_product([fx, fy, fz], [pid, rgba, unresolved, rep_map_id, s_lo, s_hi, rlen]);
+            let points = if unresolved == 0 { self.placed_points(item, &acc) } else { [f32::NAN; 9] };
+            out.push_product([fx, fy, fz], points, [pid, rgba, unresolved, rep_map_id, s_lo, s_hi, rlen]);
         }
     }
 }

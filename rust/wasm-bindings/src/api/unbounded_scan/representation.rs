@@ -249,10 +249,12 @@ impl UnboundedStreamScannerCore {
         Some(Shape { class, items })
     }
 
-    /// Some(0) is a known direct body or no eligible representation. None
-    /// means a missing dependency could change which representation wins.
+    /// The map the body is drawn from, and its first drawable item (0 when
+    /// uncertain). A zero map is a known direct body or no eligible
+    /// representation. None means a missing dependency could change which
+    /// representation wins.
     #[inline(never)]
-    pub(super) fn resolve_rep_map_id(&self, prod_rep_id: u32, member: bool) -> Option<u32> {
+    pub(super) fn resolve_rep_map_id(&self, prod_rep_id: u32, member: bool) -> Option<(u32, u32)> {
         let (count, start) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
         if count == INCOMPLETE_LIST { return None; }
         let reps = self.v(V_PROD_SHAPE_REPS).get(start as usize..)?.get(..count as usize)?;
@@ -273,16 +275,20 @@ impl UnboundedStreamScannerCore {
             }
         }
         if primary { return self.select_hint(shapes, true, fallback, member); }
-        let hint = self.select_hint(shapes.clone(), false, legacy | fallback, member)?;
+        let mut hint = self.select_hint(shapes.clone(), false, legacy | fallback, member)?;
         // Even a point-only primary can suppress a legacy winner. Compare
         // both admissions only if a context could change that decision.
-        if possible_primary && self.select_hint(shapes, true, fallback, member)? != hint { return None; }
+        if possible_primary {
+            let other = self.select_hint(shapes, true, fallback, member)?;
+            if other.0 != hint.0 { return None; }
+            if other.1 != hint.1 { hint.1 = 0; }
+        }
         Some(hint)
     }
 
-    fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32, member: bool) -> Option<u32> {
+    fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32, member: bool) -> Option<(u32, u32)> {
         // The tier locks the first drawable item, even for a zero map ID.
-        let (mut best_tier, mut best_map) = (4u32, 0u32);
+        let (mut best_tier, mut best) = (4u32, (0u32, 0u32));
         let mut unknown_tier = u32::MAX;
         for Shape { class, items } in shapes {
             if best_tier == DIRECT { break; }
@@ -301,6 +307,8 @@ impl UnboundedStreamScannerCore {
             for &item in items {
                 let map = if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
                     map
+                } else if self.face_set_list(item).is_some() {
+                    0
                 } else if let Some(kind) = self.non_drawable_kind(item) {
                     if kind != MEMBER_FACE || !member { continue; }
                     0
@@ -313,10 +321,10 @@ impl UnboundedStreamScannerCore {
                     unknown_tier = unknown_tier.min(tier);
                 }
                 best_tier = tier;
-                best_map = map;
+                best = (map, item);
                 break;
             }
         }
-        (unknown_tier > best_tier).then_some(best_map)
+        (unknown_tier > best_tier).then_some(best)
     }
 }

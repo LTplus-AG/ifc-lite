@@ -7,7 +7,7 @@
 
 use super::after_quote::AfterQuote;
 use super::header::Phase;
-use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_CONTEXT, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
+use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_CONTEXT, K_FACE_SET, K_POINT_LIST, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -69,6 +69,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rel_truncated: bool,
     pub contexts: FxHashMap<u32, super::representation::Context>,
     pub promotions: super::promotion::Promotions,
+    pub(super) points: super::point_lists::PointLists,
     #[cfg(test)]
     pub promotion_visits: usize,
 
@@ -104,7 +105,7 @@ impl UnboundedStreamScannerCore {
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
             rel_guid_boundary: None, rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
-            contexts: Default::default(), promotions: Default::default(),
+            contexts: Default::default(), promotions: Default::default(), points: Default::default(),
             #[cfg(test)]
             promotion_visits: 0,
             cur_block_active: false, cur_block_min_id: 0, cur_block_max_id: 0,
@@ -314,6 +315,7 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     fn step_record_body(&mut self, chunk: &[u8], start: usize, base_off: u64, out: &mut ChunkOutput) -> usize {
         let mut hit = start;
+        if self.rec_kind == K_POINT_LIST { hit += self.points.read(&chunk[start..]); }
         while hit < chunk.len() && !matches!(chunk[hit], b';' | b'\'' | b'/') {
             hit += 1;
         }
@@ -385,7 +387,7 @@ impl UnboundedStreamScannerCore {
         let rem = self.rec_body_cap.saturating_sub(self.rec_body.len());
         let take = rem.min(s.len());
         if take > 0 { self.rec_body.extend_from_slice(&s[..take]); }
-        if s.len() > rem && self.rec_stream_rel == 0 { self.rec_body_truncated = true; }
+        if s.len() > rem && self.rec_stream_rel == 0 && self.rec_kind != K_FACE_SET { self.rec_body_truncated = true; }
     }
 
     #[inline(never)]

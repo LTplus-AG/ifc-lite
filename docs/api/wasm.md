@@ -721,10 +721,20 @@ recovers a block's byte offset. The remaining columns use the following types.
 
 | Field | Type |
 | --- | --- |
-| `prodWorldXyz` | `Float32Array` |
+| `prodWorldXyz` | `Float32Array`, 3 values per product |
+| `prodPoints` | `Float32Array`, 9 values per product |
 | `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
 | `spatialNodeKinds` | `Uint8Array` |
 | `spatialNodeNames` | `string[]` |
+
+`prodWorldXyz` is the origin of the product's placement. Some writers give all
+products one placement and put the real place into the coordinates. `prodPoints`
+then tells where a product is: its first point, and the lowest and the highest
+corner of the box around all its points, through the placement and in the length
+unit of the file. It is known when the first drawable item of the product is a
+triangulated, triangulated irregular or polygonal face set, and the scanner has
+passed that item, its point list and the placement, within the same `pushChunk()`
+or recently before. Otherwise the nine values are `NaN`.
 
 ### ClashChunkWorker
 

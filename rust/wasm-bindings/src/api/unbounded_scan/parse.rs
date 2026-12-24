@@ -6,7 +6,8 @@
 //! [`super::UnboundedStreamScanner`].
 
 use ifc_lite_core::hash::fnv1a64;
-use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
+use super::point_lists::step_number;
+use ifc_lite_core::parser::skip_step_trivia;
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 use ifc_lite_core::IfcType;
 use ifc_lite_processing::style::default_color_for_type;
@@ -42,6 +43,8 @@ pub(super) const K_UNIT_ASSIGN: u8 = 26;
 pub(super) const K_OPENING: u8 = 27;
 pub(super) const K_CONTEXT: u8 = 28;
 pub(super) const REL_MATERIAL_DEF: u8 = 29;
+pub(super) const K_FACE_SET: u8 = 30;
+pub(super) const K_POINT_LIST: u8 = 31;
 pub(super) const IDENTITY_AFFINE: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 /// Outcome of reading an optional `#id` attribute: distinguishes explicit `$`/`*`
@@ -284,12 +287,7 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) ->
 #[inline(never)]
 fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
     let start = skip_trivia(bytes, i)?;
-    let (number, len) = read_step_number(bytes.get(start..)?)?;
-    let val = match number {
-        StepNumber::Integer(value) => value as f64,
-        StepNumber::Real(value) => value,
-        StepNumber::Unrepresentable(_) => return None,
-    };
+    let (val, len) = step_number(bytes.get(start..)?)?;
     Some((val, skip_trivia(bytes, start + len)?))
 }
 
@@ -347,8 +345,10 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
         IfcType::IfcSite => K_SPATIAL_FIRST + 1,
         IfcType::IfcBuilding => K_SPATIAL_FIRST + 2,
         IfcType::IfcBuildingStorey => K_SPATIAL_FIRST + 3,
-        IfcType::IfcCartesianPointList3D | IfcType::IfcCartesianPointList2D
-        | IfcType::IfcTriangulatedFaceSet | IfcType::IfcPolygonalFaceSet | IfcType::IfcPolyLoop
+        IfcType::IfcCartesianPointList3D => K_POINT_LIST,
+        IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork
+        | IfcType::IfcPolygonalFaceSet => K_FACE_SET,
+        IfcType::IfcCartesianPointList2D | IfcType::IfcPolyLoop
         | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
         | IfcType::IfcClosedShell | IfcType::IfcOpenShell | IfcType::IfcFacetedBrep
         | IfcType::IfcTextureVertexList | IfcType::IfcIndexedPolygonalFace
@@ -380,7 +380,9 @@ pub(super) fn body_cap_for_kind(k: u8) -> usize {
         REL_PROPS..=REL_CONTAINED => super::core::MAX_REC_STRING_BYTES + 3,
         K_POINT | K_DIR => 128,
         REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => 4096,
-        K_SKIP_BODY => 0,
+        // The reference to its point list, the first attribute.
+        K_FACE_SET => 64,
+        K_SKIP_BODY | K_POINT_LIST => 0,
         _ => 16_384,
     }
 }

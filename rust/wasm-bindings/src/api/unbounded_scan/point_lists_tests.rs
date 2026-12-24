@@ -1,0 +1,210 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14545: the place of a product whose coordinates stand in a point list.
+
+use super::super::wire::{ChunkOutput, COL_PROD_IDS, COL_PROD_REP_MAP_IDS};
+use super::super::UnboundedStreamScanner;
+
+/// One placement at the origin for all, as in the reported file.
+const SHARED: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT($,#2);";
+const LIST: &str = "((1240.091,-1735.817,74.),(1244.5,-1738.5,74.401),(1239.,-1700.,70.))";
+const PLACED: [f32; 9] = [1240.091, -1735.817, 74.0, 1239.0, -1738.5, 70.0, 1244.5, -1700.0, 74.401];
+
+fn list(id: u32, points: &str) -> String { format!("#{id}=IFCCARTESIANPOINTLIST3D({points});") }
+fn faces(id: u32, list: u32) -> String { format!("#{id}=IFCTRIANGULATEDFACESET(#{list},$,$,((1,2,3)),$);") }
+fn shape(id: u32, item: u32) -> String {
+    format!("#{id}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#{item}));#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{id}));", id + 1)
+}
+fn product(id: u32, shape: u32) -> String { format!("#{id}=IFCWALL($,$,$,$,$,#3,#{shape},$);") }
+/// List `id`, its face set, its shape (two records) and the product `id + 4`.
+fn object(id: u32, points: &str) -> [String; 4] {
+    [list(id, points), faces(id + 1, id), shape(id + 2, id + 1), product(id + 4, id + 3)]
+}
+
+fn scan(chunks: &[&str]) -> Vec<ChunkOutput> {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let mut offset = 0;
+    chunks.iter().map(|chunk| {
+        let out = scanner.process_chunk_internal(chunk.as_bytes(), offset, false);
+        offset += chunk.len() as u64;
+        assert_eq!(out.prod_points.len(), 9 * out.col(COL_PROD_IDS).len());
+        out
+    }).collect()
+}
+
+/// The points of the one product of a file scanned in one push.
+fn points(src: &str) -> Vec<f32> {
+    let out = scan(&[src]).remove(0);
+    assert_eq!(out.col(COL_PROD_IDS).len(), 1);
+    assert_eq!(out.truncated_record_count, 0);
+    out.prod_points
+}
+
+fn unknown(points: &[f32]) -> bool { !points.is_empty() && points.iter().all(|v| v.is_nan()) }
+
+#[test]
+fn one_placement_for_all_products_does_not_hide_where_they_are() {
+    let src = format!("{SHARED}{}{}", object(10, LIST).concat(), object(20, "((-9.,8.,7.),(1.,2.,3.))").concat());
+    let out = scan(&[&src]).remove(0);
+    assert_eq!(out.col(COL_PROD_IDS), &[14, 24]);
+    assert_eq!(out.prod_world_xyz, [0.0; 6], "the placement is reported as before");
+    assert_eq!(out.prod_points[..9], PLACED);
+    assert_eq!(out.prod_points[9..], [-9.0, 8.0, 7.0, -9.0, 2.0, 3.0, 1.0, 8.0, 7.0]);
+}
+
+#[test]
+fn every_order_of_the_records_finds_the_list() {
+    let [a, b, c, d] = object(10, LIST);
+    for order in [[&a, &b, &c, &d], [&d, &c, &b, &a], [&b, &d, &a, &c]] {
+        let src: String = order.into_iter().map(String::as_str).collect();
+        assert_eq!(points(&format!("{src}{SHARED}")), PLACED);
+    }
+}
+
+#[test]
+fn records_of_an_earlier_push_are_found_and_later_ones_are_not() {
+    let [a, b, c, d] = object(10, LIST);
+    let out = scan(&[SHARED, &a, &b, &c, &d]);
+    assert_eq!(out[4].prod_points, PLACED);
+    // The list, or the face set too, comes in a later push.
+    let out = scan(&[SHARED, &format!("{b}{c}{d}"), &a]);
+    assert!(unknown(&out[1].prod_points));
+    assert_eq!(out[1].prod_world_xyz, [0.0; 3]);
+    let out = scan(&[SHARED, &format!("{c}{d}"), &format!("{a}{b}")]);
+    assert!(unknown(&out[1].prod_points));
+}
+
+#[test]
+fn a_file_cut_anywhere_reads_the_same_list() {
+    let object = object(10, "(\n(1.24E3,/* a, (b; */-1735.817,74.), (+1244.5 ,-17385.e-1,74.401/**/),(1239,-1700.,.7e2)),$");
+    let src = format!("{SHARED}{}", object.concat());
+    let want: [f32; 9] = [1240.0, -1735.817, 74.0, 1239.0, -1738.5, 70.0, 1244.5, -1700.0, 74.401];
+    for width in [1, 2, 3, 7, 11] {
+        let parts: Vec<&str> = src.as_bytes().chunks(width).map(|c| std::str::from_utf8(c).unwrap()).collect();
+        let found: Vec<f32> = scan(&parts).into_iter().flat_map(|out| out.prod_points).collect();
+        assert_eq!(found, want, "in pushes of {width} bytes");
+    }
+    for cut in 0..=src.len() {
+        let found: Vec<f32> = scan(&[&src[..cut], &src[cut..]]).into_iter().flat_map(|out| out.prod_points).collect();
+        assert_eq!(found, want, "cut at {cut}");
+    }
+}
+
+#[test]
+fn points_and_box_follow_the_placement() {
+    // The local x axis points along the world's y, local y along its -x.
+    let turned = "#1=IFCCARTESIANPOINT((100.,200.,5.));#5=IFCDIRECTION((0.,0.,1.));#6=IFCDIRECTION((0.,1.,0.));\
+                  #2=IFCAXIS2PLACEMENT3D(#1,#5,#6);#3=IFCLOCALPLACEMENT($,#2);";
+    let found = points(&format!("{turned}{}", object(10, "((1.,2.,3.),(11.,-4.,0.))").concat()));
+    assert_eq!(found, [98.0, 201.0, 8.0, 98.0, 201.0, 5.0, 104.0, 211.0, 8.0]);
+}
+
+#[test]
+fn polygonal_and_irregular_face_sets_have_a_place_too() {
+    for set in ["IFCPOLYGONALFACESET(#10,.T.,(#90),$)", "IFCTRIANGULATEDIRREGULARNETWORK(#10,$,.F.,((1,2,3)),$,(0))"] {
+        let [a, _, c, d] = object(10, LIST);
+        assert_eq!(points(&format!("{SHARED}{a}#11={set};{c}{d}")), PLACED, "{set}");
+    }
+    // Its triangles do not fit into what is kept of an ordinary record.
+    let long = format!("IFCTRIANGULATEDIRREGULARNETWORK(#10,$,.F.,({}(1,2,3)),$,(0))", "(1,2,3),".repeat(4000));
+    let [a, _, c, d] = object(10, LIST);
+    assert_eq!(points(&format!("{SHARED}{a}#11={long};{c}{d}")), PLACED);
+}
+
+#[test]
+fn only_the_first_item_drawn_counts() {
+    let base = format!("{SHARED}{}{}{}{}", list(10, LIST), faces(11, 10), list(30, "((5.,5.,5.))"), faces(31, 30));
+    let body = |items: &str| format!("#12=IFCSHAPEREPRESENTATION($,'Body',$,({items}));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));{}", product(14, 13));
+    assert_eq!(points(&format!("{base}{}", body("#11,#31"))), PLACED);
+    assert_eq!(points(&format!("{base}{}", body("#31,#11"))), [5.0; 9]);
+    // A point is not drawn. A solid is, but says nothing about its place here.
+    assert_eq!(points(&format!("{base}{}", body("#1,#11"))), PLACED);
+    let solid = "#40=IFCEXTRUDEDAREASOLID(#41,#2,#42,1.);";
+    assert!(unknown(&points(&format!("{base}{solid}{}", body("#40,#11")))));
+    // The points of a map are not in the frame of the product.
+    let mapped = format!("{base}#50=IFCREPRESENTATIONMAP(#2,#12);#51=IFCMAPPEDITEM(#50,#52);\
+        #60=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#51));#61=IFCPRODUCTDEFINITIONSHAPE($,$,(#60));{}", product(14, 61));
+    let out = scan(&[&mapped]).remove(0);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[50]);
+    assert!(unknown(&out.prod_points));
+}
+
+#[test]
+fn a_list_that_cannot_be_read_leaves_the_product_at_its_placement() {
+    for bad in ["()", "$", "(())", "((1.,2.))", "((1.,2.,3.,4.))", "((1.,2.,3.),(4.,5.))", "((1.,x,3.))", "((1.,2.,3.),$)",
+        "((1.,2.,1.E400))", "((1.,2.,3.)", "((1.,(2.),3.))", "((1.5.2,2.,3.))", "('1.',(1.,2.,3.))", "1.,2.,3."] {
+        assert!(unknown(&points(&format!("{SHARED}{}", object(10, bad).concat()))), "{bad}");
+    }
+    let long = format!("((1.,2.,3.{}))", "0".repeat(100));
+    for cut in [0, SHARED.len() + 80] {
+        let src = format!("{SHARED}{}", object(10, &long).concat());
+        let found: Vec<f32> = scan(&[&src[..cut], &src[cut..]]).into_iter().flat_map(|out| out.prod_points).collect();
+        // Only a number that has to be copied is limited.
+        assert_eq!(unknown(&found), cut > 0, "cut at {cut}");
+    }
+    // No list, no face set, no placement.
+    let [a, b, c, d] = object(10, LIST);
+    assert!(unknown(&points(&format!("{SHARED}{b}{c}{d}"))));
+    assert!(unknown(&points(&format!("{SHARED}{a}#11=IFCTRIANGULATEDFACESET($,$,$,((1,2,3)),$);{c}{d}"))));
+    assert!(unknown(&points(&[a, b, c, d].concat())));
+}
+
+#[test]
+fn tags_behind_the_points_do_not_count() {
+    let tagged = "((1.,2.,3.),(4.,5.,6.)),('it''s (7.,8.,9.)','b;')";
+    assert_eq!(points(&format!("{SHARED}{}", object(10, tagged).concat())), [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+}
+
+#[test]
+fn the_box_shows_a_long_object_wherever_its_far_end_is_listed() {
+    let filler = "(0.,0.,0.),".repeat(5000);
+    let found = points(&format!("{SHARED}{}", object(10, &format!("({filler}(2500.,1.,0.),{filler}(1.,1.,1.))")).concat()));
+    assert_eq!(found, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2500.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_new_record_with_the_same_number_replaces_the_old_one() {
+    let first = format!("{SHARED}{}{}{}", list(10, LIST), faces(11, 10), shape(12, 11));
+    for (again, want) in [
+        (list(10, "((7.,7.,7.))"), Some([7.0; 9])),
+        (list(10, "$"), None),
+        (format!("{}{}", list(20, "((6.,6.,6.))"), faces(11, 20)), Some([6.0; 9])),
+        ("#11=IFCEXTRUDEDAREASOLID(#41,#2,#42,1.);".into(), None),
+        ("#10=IFCDIRECTION((0.,0.,1.));".into(), Some(PLACED)), // the list of this number was read
+    ] {
+        let found = points(&format!("{first}{again}{}", product(14, 13)));
+        match want {
+            Some(want) => assert_eq!(found, want, "{again}"),
+            None => assert!(unknown(&found), "{again}"),
+        }
+    }
+}
+
+#[test]
+fn the_newest_lists_survive_whatever_came_before() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    scanner.process_chunk_internal(SHARED.as_bytes(), 0, false);
+    // Each push ends between the face set and the shape of its last object.
+    let (mut offset, mut rest, mut lost) = (1000u64, String::new(), 0);
+    for push in 0..60u32 {
+        let mut src = std::mem::take(&mut rest);
+        for k in 0..1000 {
+            let id = 100 + 10 * (push * 1000 + k);
+            let [a, b, c, d] = object(id, &format!("(({id}.,1.,2.))"));
+            src += &format!("{a}{b}");
+            if k == 999 { rest = format!("{c}{d}"); } else { src += &format!("{c}{d}"); }
+        }
+        let out = scanner.process_chunk_internal(src.as_bytes(), offset, false);
+        offset += src.len() as u64;
+        lost += out.truncated_record_count;
+        for (id, found) in out.col(COL_PROD_IDS).iter().zip(out.prod_points.chunks_exact(9)) {
+            assert_eq!(found[0], (id - 4) as f32);
+        }
+        assert_eq!(out.col(COL_PROD_IDS).len(), if push == 0 { 999 } else { 1000 });
+        let kept = &scanner.inner.points;
+        assert!(kept.rows.len().max(kept.old_rows.len()) <= super::MAX_KEPT * super::ROW);
+    }
+    assert_eq!(lost, 0);
+}

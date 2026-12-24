@@ -2732,6 +2732,7 @@ jobs:
             scripts/lib/crates-io.test.mjs \
             scripts/lib/module-size-ratchet.test.mjs \
             scripts/lib/npm-pack-output.test.mjs \
+            scripts/lib/replacing-loads.test.mjs \
             scripts/lib/pr-green-sweep.test.mjs \
             scripts/lib/refwalk-classify.test.mjs \
             scripts/lib/rust-major-offset.test.mjs \

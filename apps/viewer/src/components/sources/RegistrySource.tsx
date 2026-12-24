@@ -14,6 +14,7 @@ import { registryEn } from '@/i18n/catalogues/registry.en';
 import { useViewerStore } from '@/store';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { sanitizeModelFilename } from '@/lib/export/download';
+import { editedSince, unexportedEdits } from '@/lib/export/unexported-edits';
 import { RegistryError } from '@/lib/registry/protocol';
 import { parseRegistryAddress } from '@/lib/registry/connection';
 import { clearRegistrySession, registryTransport, updateRegistryWorkspace as update, useRegistryWorkspace } from '@/lib/registry/workspace';
@@ -84,19 +85,26 @@ export function RegistrySource({ expanded, navigationDisabled, onToggle, onBusyC
     if (requested && !available.some(item => item.tag === requested)) setError(t('registry.releaseMissing'));
   };
   const pull = async (reference: string, signal: AbortSignal) => {
-    const before = useViewerStore.getState();
-    if (before.models.size && !await confirmDialog({
+    const before = useViewerStore.getState().models, agreed = unexportedEdits();
+    let replaced = false;
+    // Also in an empty viewer: a schedule, or edits that wait for Retry, can have outlived their model (#14927).
+    const checkAnswer = () => {
+      if ((!replaced && useViewerStore.getState().models !== before) || editedSince(agreed)) throw new RegistryError(t('registry.sessionChanged'));
+    };
+    if ((before.size > 0 || agreed.count > 0) && !await confirmDialog({
       description: t('registry.replaceWarning'), confirmLabel: t('registry.replaceSession'), destructive: true,
     })) return;
     signal.throwIfAborted();
     const received = await artifacts.pull(repository, reference, signal);
     signal.throwIfAborted();
-    const current = useViewerStore.getState();
-    if (current.models !== before.models || current.mutationVersion !== before.mutationVersion) {
-      throw new RegistryError(t('registry.sessionChanged'));
-    }
+    checkAnswer();
     const modelId = crypto.randomUUID();
-    await loadFile(new File([received.bytes], sanitizeModelFilename(received.filename), { type: 'application/x-step' }), { kind: 'primary', modelId });
+    await loadFile(new File([received.bytes], sanitizeModelFilename(received.filename), { type: 'application/x-step' }), { kind: 'primary', modelId }, {
+      beforePrimaryReset: checkAnswer,
+      onPrimaryReset: () => { replaced = true; },
+      // The models that were open can be back and edited again, so Retry starts with the question.
+      retryOperation: () => { void run(again => pull(reference, again)); },
+    });
     signal.throwIfAborted();
     const state = useViewerStore.getState();
     const loaded = state.models.get(modelId);

@@ -153,17 +153,16 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           // full-content hash (this load's identity pass) and, if the source
           // changed with its mtime preserved, purge + auto-reload.
           // Fire-and-forget so the instant hit above is never delayed.
-          if (revalidateAgainst) {
-            void revalidateServedCacheHit({
-              file,
-              target,
-              modelId,
-              identity: opts.placementIdentity(),
-              cacheKey: servedKey,
-              expectedHash: revalidateAgainst,
-              supersession: watchLoadSupersession('any'),
-            });
-          }
+          // Also without a stored hash: until a hash confirms them, these contents may be older than the file (#14860).
+          void revalidateServedCacheHit({
+            file,
+            target,
+            modelId,
+            identity: opts.placementIdentity(),
+            cacheKey: servedKey,
+            expectedHash: revalidateAgainst,
+            supersession: watchLoadSupersession('any'),
+          });
           return true;
         }
         loadRejected = true; // passed the source check, then not adopted: the next servable entry may serve

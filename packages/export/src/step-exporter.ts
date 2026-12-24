@@ -19,6 +19,7 @@ import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
+import { reportRoundedRecords } from './rounded-records.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
 import {
@@ -261,7 +262,8 @@ export class StepExporter {
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
       [generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length],
-    ]);
+    ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
+    reportRoundedRecords(pass);
     return { pass };
   }
 
@@ -353,8 +355,7 @@ export class StepExporter {
       isReadableSourceRef: this.isReadableSourceRef,
       allocateExpressId: () => allocatedExpressId(this.nextExpressId++),
       ownerHistory: this.ownerHistory,
-      applySourceLineMutations: (expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected) =>
-        applySourceLineMutations(this.mutationView, expressId, entityText, recordType, attributeMutations, sourceSchema, overlayActive, onRejected),
+      applySourceLineMutations: (...args) => applySourceLineMutations(this.mutationView, ...args),
     };
   }
 

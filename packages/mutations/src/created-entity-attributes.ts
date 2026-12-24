@@ -3,50 +3,79 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Named reads of an overlay-created entity's attributes (#5198). A created
- * entity has no `EntityTable` row and no source bytes. Its attributes are the
- * positional payload it was created with, in the layout of its authored
- * class. Consumers that match on `GlobalId`, `Name` or `Tag` need those by
- * name.
- *
- * Precedence mirrors the rest of this package: a queued named attribute edit
- * (`setAttribute`) wins over the authored payload.
+ * Named reads of an overlay-created entity's attributes (#5198, #14984). A
+ * created entity has no `EntityTable` row and no source bytes. Its attributes
+ * are resolved in the same order export uses
+ * (`packages/parser/src/effective-entity-record.ts`): effective class after
+ * retype, then positional overrides (including a `null` clear), then queued
+ * named edits, then the authored payload re-laid out by name.
  */
 
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { NewEntity } from './types.js';
-import { allSchemaAttributeNames } from './schema-attribute-names.js';
+import { allSchemaAttributeNames, schemaAttributeNames, type ModelSchema } from './schema-attribute-names.js';
 
 /**
- * Attribute names of a class in declaration order. Newest schema first: a
- * class the IFC4X3 table carries is laid out as IFC4X3 declares it; older
- * schemas only fill classes it dropped.
+ * Attribute names of a class in declaration order. Uses the model's declared
+ * schema when provided and it defines the class, falling back to the newest
+ * bundled schema that declares the class (#14984).
  */
-function attributeNames(type: string): readonly string[] {
+function attributeNames(type: string, schema?: ModelSchema): readonly string[] {
+  if (schema) {
+    const own = schemaAttributeNames(schema, type);
+    if (own) return own;
+  }
   return allSchemaAttributeNames(type)[0] ?? [];
 }
 
+function stringAttributeValue(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'literal' in raw && typeof raw.literal === 'string') {
+    return raw.literal;
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'typed' in raw) {
+    const typed = raw.typed;
+    if (typed && typeof typed === 'object' && 'value' in typed && typeof typed.value === 'string') {
+      return typed.value;
+    }
+  }
+  return '';
+}
+
 /**
- * The string value of attribute `name` on an overlay-created entity: a queued
- * named edit, else the authored positional value. `''` when the class has no
- * such attribute or the slot is unset or non-textual.
+ * The effective string value of attribute `name` on an overlay-created entity:
+ * retype layout first, then positional override (winning over named edits,
+ * including a `null` clear), then queued named edit, else authored positional
+ * value re-laid out by name. `''` when the effective class has no such
+ * attribute or the slot is unset or non-textual.
  */
 export function createdEntityStringAttribute(
   view: MutablePropertyView,
   entity: NewEntity,
   name: string,
+  schema?: ModelSchema,
 ): string {
+  const effectiveType = view.getEntityTypeMutation(entity.expressId)?.newType ?? entity.type;
+  const targetNames = attributeNames(effectiveType, schema);
+  const targetIndex = targetNames.indexOf(name);
+  if (targetIndex < 0) return '';
+
+  const positional = view.getPositionalMutationsForEntity(entity.expressId);
+  if (positional?.has(targetIndex)) {
+    return stringAttributeValue(positional.get(targetIndex));
+  }
+
   for (const edit of view.getAttributeMutationsForEntity(entity.expressId)) {
     if (edit.name === name) return edit.value;
   }
-  const index = attributeNames(entity.type).indexOf(name);
-  if (index < 0) return '';
-  const raw = entity.attributes[index];
-  if (typeof raw === 'string') return raw;
-  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'literal' in raw && typeof raw.literal === 'string') return raw.literal;
-  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'typed' in raw) {
-    const value = raw.typed.value;
-    return typeof value === 'string' ? value : '';
+
+  let sourceIndex = targetIndex;
+  if (effectiveType.toUpperCase() !== entity.type.toUpperCase()) {
+    const sourceNames = attributeNames(entity.type, schema);
+    if (sourceNames.length > 0) {
+      sourceIndex = sourceNames.indexOf(name);
+      if (sourceIndex < 0) return '';
+    }
   }
-  return '';
+  return stringAttributeValue(entity.attributes[sourceIndex]);
 }

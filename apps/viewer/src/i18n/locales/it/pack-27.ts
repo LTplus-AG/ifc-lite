@@ -116,9 +116,9 @@ export const pack27It = {
   'layersPanel.merge.toastLoadedRef': 'Ref «{ref}» caricato ({count} layer).',
   'layersPanel.merge.discardEditsTitle': 'Scartare le modifiche non esportate?',
   'layersPanel.merge.discardEditsDescription': {
-    one: 'I modelli aperti hanno {count} modifica non esportata. Caricando «{ref}» i modelli vengono chiusi e la modifica viene scartata.',
-    other: 'I modelli aperti hanno {count} modifiche non esportate. Caricando «{ref}» i modelli vengono chiusi e le modifiche vengono scartate.',
-    many: 'I modelli aperti hanno {count} modifiche non esportate. Caricando «{ref}» i modelli vengono chiusi e le modifiche vengono scartate.',
+    one: '{count} modifica non è stata esportata. Caricando «{ref}» i modelli aperti vengono chiusi e la modifica viene scartata.',
+    other: '{count} modifiche non sono state esportate. Caricando «{ref}» i modelli aperti vengono chiusi e le modifiche vengono scartate.',
+    many: '{count} modifiche non sono state esportate. Caricando «{ref}» i modelli aperti vengono chiusi e le modifiche vengono scartate.',
   },
   'layersPanel.merge.discardEditsConfirm': 'Carica e scarta modifiche',
   'layersPanel.merge.editedWhileLoading': 'I modelli aperti sono stati modificati durante il caricamento di «{ref}», quindi restano aperti. Esporta le modifiche o carica di nuovo il ref.',

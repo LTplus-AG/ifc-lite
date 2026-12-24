@@ -10,17 +10,33 @@
  * `step-attribute-mutations.ts` (#3184).
  */
 
+import type { NoteWhole } from './rounded-records.js';
+import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { isTypedMarker } from './attribute-real-slots.js';
+import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
   serializeAttributeValue,
-  serializeStepValue,
+  serializeSlotValue,
+  stepIntegerDigits,
   tokenIsRealLiteral,
 } from './step-serialization.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+
+/** Told of an attribute edit that was not written, and why. The reason starts with the value. */
+export type OnRejected = (attrName: string, reason: string) => void;
+
+/** The reason for a value {@link serializeNamedAttribute} refuses. */
+export function notANumber(value: string): string {
+  return `${JSON.stringify(value)} is not a number and the slot is REAL-typed`;
+}
+
+/** The reason for a name the class does not have in the schema of the file (#14967). */
+export function noSuchAttribute(value: string, entityType: string, schemaVersion: IfcSchemaVersion): string {
+  return `${JSON.stringify(value)} has no place, because ${IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType} has no such attribute in ${schemaVersion}`;
+}
 
 /**
  * Serialize one NAMED attribute override into its slot — the single point
@@ -49,9 +65,11 @@ export function serializeNamedAttribute(
   value: string,
   currentToken: string,
   realSlots: ReadonlySet<number>,
+  schemaVersion: IfcSchemaVersion,
+  note?: NoteWhole,
 ): string | null {
-  if (getEnumTypedSlots(entityType).has(index)) return serializeEnumToken(value);
-  if (getStringTypedSlots(entityType).has(index)) return serializeStringSlot(value);
+  if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
+  if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
   if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
@@ -71,7 +89,14 @@ export function serializeNamedAttribute(
     // rather than inferred from absence.
     return null;
   }
-  return serializeAttributeValue(value, currentToken);
+  if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())) {
+    const digits = stepIntegerDigits(value.trim());
+    // From 1e21 on only a REAL could be written, which is not valid here (#14817).
+    if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
+    note?.(value, digits);
+    return digits;
+  }
+  return serializeAttributeValue(value, currentToken, note);
 }
 
 /**
@@ -89,10 +114,12 @@ export function serializePositionalOverride(
   currentToken: string,
   realSlots: ReadonlySet<number>,
   schemaVersion: IfcSchemaVersion,
+  note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeStepValue(value);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value);
+  const form = { note, registry: typeRegistry(schemaVersion) };
+  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
-  const forceReal = realSlots.has(index) || tokenIsRealLiteral(currentToken);
-  return serializeStepValue(value, forceReal);
+  const whole = getWholeTypedSlots(entityType, schemaVersion).has(index);
+  return serializeSlotValue(value, { ...form, real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole });
 }

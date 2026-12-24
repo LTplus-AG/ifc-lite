@@ -10,6 +10,7 @@
  * structure unification, and infrastructure deduplication.
  */
 
+import { changesInFile } from './rounded-records.js';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes, parseSourceHeader } from '@ifc-lite/parser';
 import { buildMergedHeader, mergedEnums } from './merged-header.js';
@@ -195,7 +196,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.byteLength,
-        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount, doc.changedValueWarnings,
       ),
     };
   }
@@ -209,7 +210,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.size,
-        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount, doc.changedValueWarnings,
       ),
     };
   }
@@ -219,7 +220,7 @@ export class MergedExporter {
     allEntityLines: string[];
     unitWarnings: UnitWarnings;
     normalizedModelCount: number;
-    normalizeWarnings: Set<string>;
+    normalizeWarnings: Set<string>; changedValueWarnings: string[];
     droppedContainerCount: number;
     totalEntities: number;
   }> {
@@ -329,6 +330,7 @@ export class MergedExporter {
     }
 
     finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const changedValues = models.flatMap(({ id }) => (baked.changedValues.get(id) ?? []).map((change) => ({ ...change, finalId: change.recordId + setup.modelOffsets.get(id)! })));
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
 
@@ -338,6 +340,7 @@ export class MergedExporter {
       unitWarnings,
       normalizedModelCount,
       normalizeWarnings,
+      changedValueWarnings: changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message),
       droppedContainerCount: containerDrops?.count ?? 0,
       totalEntities,
     };

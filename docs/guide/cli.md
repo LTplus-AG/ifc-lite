@@ -1060,6 +1060,8 @@ Supply at least one `--rename` or `--set`. Renames run in order before value edi
 
 A move creates a missing destination set and removes an emptied source set. With `--type`, each rename skips owners missing its source set or property. The command reports each skip on stderr or in the JSON `skipped` array with the express ID and reason. The JSON `mutated` count includes each changed owner once. Later edits still apply to the full selection.
 
+Warnings of the export go to stderr, or to `stats.warnings` with `--json`. One of them names a value that was not written as given: a whole number from 1e21 cannot be written, so its property has no value in the file.
+
 With `--id`, a missing source is an error. Ambiguous sources, predefined sets and occupied destinations still stop the command before it writes output.
 
 ---

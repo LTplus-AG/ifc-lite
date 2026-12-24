@@ -32,21 +32,10 @@ export const pack39It = {
   "schedule.toolbar.undoTooltip": "Annulla ({keys})",
   "schedule.toolbar.redoScheduleEdit": "Ripristina modifica al programma",
   "schedule.toolbar.redoTooltip": "Ripristina ({keys})",
-  "schedule.toolbar.discardedToast": {
-    "one": "Scartata {formattedCount} attività in sospeso.",
-    "other": "Scartate {formattedCount} attività in sospeso.",
-    "many": "Scartate {formattedCount} attività in sospeso."
-  },
-  "schedule.toolbar.discardPendingAriaLabel": {
-    "one": "Scarta {formattedCount} attività generata in sospeso",
-    "other": "Scarta {formattedCount} attività generate in sospeso",
-    "many": "Scarta {formattedCount} attività generate in sospeso"
-  },
-  "schedule.toolbar.discardPendingTooltip": {
-    "one": "Scarta {formattedCount} attività del programma in sospeso",
-    "other": "Scarta {formattedCount} attività del programma in sospeso",
-    "many": "Scarta {formattedCount} attività del programma in sospeso"
-  },
+  "schedule.toolbar.discardChanges": "Scarta le modifiche al programma",
+  "schedule.toolbar.discardQuestion": "Tutte le modifiche al programma mostrato e tutte le attività generate andranno perse. L’operazione non può essere annullata.",
+  "schedule.toolbar.discardConfirm": "Scarta",
+  "schedule.toolbar.changedMeanwhile": "Nel frattempo il programma o il modello attivo è cambiato. Non è stato scartato né sostituito nulla.",
   "schedule.toolbar.noDates": "Nessuna data",
   "schedule.toolbar.noDatesTitle": "Nessuna data reale: utilizzo di un intervallo sintetico",
   "schedule.toolbar.scaleHour": "Ora",
@@ -232,6 +221,7 @@ export const pack39It = {
   "schedule.animation.taskType.userDefined": "Definito dall'utente",
   "schedule.animation.taskType.notDefined": "Non definito",
   "schedule.panel.pendingSourceSchedule": "Il diagramma di Gantt mostra le modifiche in sospeso. Le modifiche alla pianificazione IFC di questo modello devono essere riconciliate separatamente.",
+  "schedule.panel.otherModelEdited": "Questo è il programma modificato di “{owner}”. Il programma di “{active}” apparirà quando queste modifiche saranno scartate.",
   "schedule.panel.importReplaceWarning": "Importare \"{fileName}\" sostituirà il programma attuale e la sua cronologia di annullamento.",
   "schedule.panel.replace": "Sostituisci",
   'scriptPanel.files.export': 'Esporta lo script salvato',

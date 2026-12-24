@@ -15,7 +15,6 @@ import { useViewerStore, isIfcxDataStore } from '@/store';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
-import { recordRecentFiles } from '@/lib/recent-files';
 import {
   supportsFileSystemAccess,
   openIfcFilesWithHandles,
@@ -32,7 +31,7 @@ import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
 import { useModelRefresh } from './useModelRefresh';
-import { logRefusedComposition, useAddIfcxLayer } from './useAddIfcxLayer';
+import { useAddIfcxLayer } from './useAddIfcxLayer';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
 import { useOpenModels } from './useOpenModels';
 import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
@@ -91,7 +90,6 @@ export function useFileCommands(): FileCommands {
   const addIfcxLayer = useAddIfcxLayer(addIfcxOverlays, loadFilesSequentially);
   const { openFile, openPicked, openStack } = useOpenModels({ loadFile, loadFilesSequentially, loadFederatedIfcx });
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
-  const clearAllModels = useViewerStore((s) => s.clearAllModels);
 
   // Share dialog host. Owned here (not by a toolbar or tab panel) because
   // this hook is mounted by the active toolbar for the whole session, while its

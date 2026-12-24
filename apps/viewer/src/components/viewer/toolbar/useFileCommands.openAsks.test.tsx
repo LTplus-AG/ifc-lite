@@ -19,6 +19,7 @@ import { resolve } from '@/i18n/registry';
 import { collectChangedModels } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
 import { loadDemoLayerStack } from '@/lib/layers/demo-stack';
+import { getRecentFiles } from '@/lib/recent-files';
 import { loadDemoProject } from '@/lib/tours/demo-kit';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
@@ -94,19 +95,21 @@ function watched(file: File): { file: File; reads: () => number } {
 afterEach(() => {
   cleanup();
   for (const { id } of getToasts()) dismiss(id);
+  localStorage.clear();
   act(() => { state().resetViewerState(); state().clearAllModels(); state().setError(null); });
 });
 
-const WAYS: { way: string; files: string[]; start: (container: HTMLElement, files: File[]) => void }[] = [
-  { way: 'Open with one file', files: ['wall.ifcx'], start: (container, files) => choose(container, '#file-input-open', files) },
-  { way: 'Open with several files', files: ['wall.ifcx', 'other.ifc'], start: (container, files) => choose(container, '#file-input-open', files) },
-  { way: 'Open with IFCX files as a stack', files: ['wall.ifcx', 'second.ifcx'], start: (container, files) => choose(container, '#file-input-open', files) },
-  { way: 'a recent file, a sample or a script', files: ['wall.ifcx'], start: (_, [file]) => send('ifc-lite:load-file', file) },
+/** `recent`: the opened files are offered as recent ones afterwards. */
+const WAYS: { way: string; files: string[]; recent?: true; start: (container: HTMLElement, files: File[]) => void }[] = [
+  { way: 'Open with one file', files: ['wall.ifcx'], recent: true, start: (container, files) => choose(container, '#file-input-open', files) },
+  { way: 'Open with several files', files: ['wall.ifcx', 'other.ifc'], recent: true, start: (container, files) => choose(container, '#file-input-open', files) },
+  { way: 'Open with IFCX files as a stack', files: ['wall.ifcx', 'second.ifcx'], recent: true, start: (container, files) => choose(container, '#file-input-open', files) },
+  { way: 'a recent file, a sample or a script', files: ['wall.ifcx'], recent: true, start: (_, [file]) => send('ifc-lite:load-file', file) },
   { way: 'the sample layer stack', files: ['wall.ifcx'], start: (_, files) => send('ifc-lite:load-layer-stack', files) },
   { way: 'the file input of the Layers panel', files: ['wall.ifcx'], start: (container, files) => choose(container, 'input[accept=".ifcx"]', files) },
 ];
 
-for (const { way, files, start } of WAYS) {
+for (const { way, files, recent, start } of WAYS) {
   describe(`Unexported edits and ${way} (#14927)`, () => {
     it('asks before a file is read, and Cancel changes nothing', async () => {
       const container = await openViewer();
@@ -135,6 +138,7 @@ for (const { way, files, start } of WAYS) {
       await settle();
       assert.deepEqual(opened().sort(), [...files].sort(), 'every file is loaded, and once');
       assert.equal(unexported(), 0);
+      if (recent) assert.deepEqual(getRecentFiles().map(({ name }) => name), [...files, OPEN]);
     });
 
     it('does not ask without edits', async () => {

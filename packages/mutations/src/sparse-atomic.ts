@@ -7,6 +7,7 @@ import { adoptCompoundRecords } from './compound-recording.js';
 import { onlyShapelessRows } from './overlay-revisions.js';
 import { countOverlayRestores, overlayRestoreCount } from './overlay-restores.js';
 import { sparseOverlay } from './sparse-overlay.js';
+import { assertSynchronousEdit } from './synchronous-edit.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { guardMutableEntities } from './mutable-entity-guard.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
@@ -22,11 +23,7 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     // Undo brings back the records a recorded clear removed, so their ids stay taken (#14449).
     const draft = access.draft({ ...transaction.state }, record ? nextExpressId : undefined);
     const shapes = draft.getShapeRevision(), result = edit(draft);
-    if (result !== null && (typeof result === 'object' || typeof result === 'function')
-      && 'then' in result && typeof result.then === 'function') {
-      void Promise.resolve(result).catch(error => console.error('Discarded asynchronous overlay transaction failed', error));
-      throw new TypeError('Overlay transactions must be synchronous; prepare asynchronous work before editing');
-    }
+    assertSynchronousEdit(result);
     if (view.getMutationRevision() !== revision || view.peekNextExpressId() !== nextExpressId) throw new Error('The IFC overlay changed during a prepared transaction.');
     guard.validate();
     const prepared = withoutEntityExposure(() => transaction.finish(cooperativeOverlay(draft).capture(), record));

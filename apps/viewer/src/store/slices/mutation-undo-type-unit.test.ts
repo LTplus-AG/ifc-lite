@@ -26,6 +26,7 @@ DATA;
 #3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #4=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);
 #5=IFCUNITASSIGNMENT((#2));
+#6=IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.);
 #${WALL}=IFCWALL('0Wall00000000000000101',$,'Wall',$,$,$,$,'T1',$);
 #110=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(5),$);
 #111=IFCPROPERTYSINGLEVALUE('Gap',$,IFCLENGTHMEASURE(20.),#3);
@@ -110,7 +111,7 @@ const CASES: Record<string, { before?: Edit[]; edit: Edit; writes: string | null
   'a renamed list changed to a number': { before: [rename('List', 'Items')], edit: inPanel('Items', 5, Type.Integer), writes: "IFCPROPERTYSINGLEVALUE('Items',$,IFCINTEGER(5),$);" },
   'a renamed range, deleted': { before: [rename('Range', 'Span')], edit: remove('Span'), writes: null },
   'a renamed property with another unit': {
-    before: [rename('Load', 'Mass')], edit: inCode('Mass', 8, 'METRE'), writes: "IFCPROPERTYSINGLEVALUE('Mass',$,IFCMASSMEASURE(8.),#2);",
+    before: [rename('Load', 'Mass')], edit: inCode('Mass', 8, 'GRAM'), writes: "IFCPROPERTYSINGLEVALUE('Mass',$,IFCMASSMEASURE(8.),#6);",
   },
 };
 

@@ -65,6 +65,8 @@ function wallsIn(text: string): string[] {
 
 /** What one changes-only export did: the walls in its file, or the refusal it showed. */
 type Outcome = string[] | string;
+/** The text of the last file, or of the last refusal. */
+let last = '';
 
 async function exportFromDialog(): Promise<Outcome> {
   written = []; clearDownloads();
@@ -83,13 +85,15 @@ async function exportFromDialog(): Promise<Outcome> {
   await waitFor(() => shell().includes(resolve('exportDialog.resultSuccessTitle')) || shell().includes(refusal),
     'the dialog showed neither a success nor the refusal');
   const refused = shell().includes(refusal);
+  last = shell();
   cleanup();
   if (refused) {
     assert.deepEqual(downloadedNames(), [], 'a refused export downloads nothing');
     return 'no pending changes';
   }
   assert.match(downloadedNames()[0], /_changes\.ifcx$/);
-  return wallsIn(await written[0].text());
+  last = await written[0].text();
+  return wallsIn(last);
 }
 
 async function exportFromAssistant(): Promise<Outcome> {
@@ -98,12 +102,14 @@ async function exportFromAssistant(): Promise<Outcome> {
     changes_only: true, include_geometry: false, apply_mutations: true, visible_only: false, only_known_properties: false } }, { canEdit: () => true });
   if (result.isError) {
     assert.match(result.text, /no pending changes/);
+    last = result.text;
     return 'no pending changes';
   }
   const { artifact } = (result.structured as { result: { artifact: { artifact_id: string } } }).result;
   const read = await readArtifact(host, artifact.artifact_id, 0, 65536);
   assert.equal(read.next_offset, null);
-  return wallsIn(Buffer.from(read.data, 'base64').toString('utf8'));
+  last = Buffer.from(read.data, 'base64').toString('utf8');
+  return wallsIn(last);
 }
 
 const store = () => useViewerStore.getState();
@@ -115,6 +121,20 @@ for (const [surface, run] of [['export dialog', exportFromDialog], ['assistant o
   describe(`changes-only IFCX export from the ${surface} (#14717)`, () => {
     it('refuses when nothing was edited', async () => {
       assert.equal(await run(), 'no pending changes');
+    });
+
+    it('writes georeferencing that is the only edit, and says why when IFCX cannot hold it (#14805)', async () => {
+      step(() => {
+        store().setGeorefFields('A', 'projectedCRS', [{ field: 'name', value: 'EPSG:2056' }]);
+        store().setGeorefFields('A', 'mapConversion', [{ field: 'eastings', value: 2600000 }, { field: 'northings', value: 1200000 }, { field: 'orthogonalHeight', value: 400 }]);
+      });
+      assert.deepEqual(await run(), []);
+      const { data } = JSON.parse(last) as { data: Array<{ path: string; attributes: Record<string, object> }> };
+      assert.deepEqual(data.map(node => node.path), ['0proj00000000000000000']);
+      assert.partialDeepStrictEqual(data[0].attributes['ifclite::georeference::v1'], { IfcMapConversion: { Eastings: 2600000 } });
+      step(() => store().setGeorefField('A', 'projectedCRS', 'name', 'LV95'));
+      assert.equal(await run(), 'no pending changes');
+      assert.ok(last.includes(resolve('exportDialog.ifcxGeoref.epsgCode')), last);
     });
 
     it('leaves out an element whose edit was undone', async () => {

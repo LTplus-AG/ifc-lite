@@ -65,6 +65,10 @@ export interface MapConversion {
   factorX?: number;          // IfcMapConversionScaled X factor
   factorY?: number;          // IfcMapConversionScaled Y factor
   factorZ?: number;          // IfcMapConversionScaled Z factor
+  /** Mandatory coordinates the file leaves unset. They read as 0 above, which is not a position the file states. */
+  unstated?: Array<'eastings' | 'northings' | 'orthogonalHeight'>;
+  /** Factors the file states as 0. They read as unset above, but no model has an axis of that length. */
+  zeroFactors?: Array<'factorX' | 'factorY' | 'factorZ'>;
 }
 
 /**
@@ -122,6 +126,8 @@ export interface GeoreferenceInfo {
   mapConversion?: MapConversion;
   projectedCRS?: ProjectedCRS;
   source?: 'mapConversion' | 'rigidOperation' | 'ePSetMapConversion' | 'siteLocation';
+  /** IFCX: the paths of the nodes that carry the georeference, so that an export can put it back there. */
+  ifcxPaths?: string[];
   // Computed transformation matrix (4x4) from local to world coordinates
   transformMatrix?: number[];
 }

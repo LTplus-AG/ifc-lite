@@ -52,6 +52,11 @@ function parseOptionalString(value: unknown): { ok: true; value: string | undefi
   if (value === undefined) return { ok: true, value: undefined };
   return typeof value === 'string' ? { ok: true, value } : { ok: false };
 }
+/** Which of `names` a marker lists; `undefined` without one, and `null` for anything else. */
+function parseNames<T extends string>(value: unknown, names: readonly T[]): T[] | undefined | null {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) && value.every((name) => names.includes(name)) ? names.filter((name) => value.includes(name)) : null;
+}
 function parseMapConversion(value: unknown): MapConversion | null {
   if (!record(value)) return null;
   // A rigid operation is refused whatever carries it: an ePSet_RigidOperation reports the ePSet source (#12262).
@@ -64,6 +69,9 @@ function parseMapConversion(value: unknown): MapConversion | null {
   const factorX = parseOptionalFinite(value.factorX);
   const factorY = parseOptionalFinite(value.factorY);
   const factorZ = parseOptionalFinite(value.factorZ);
+  const unstated = parseNames(value.unstated, ['eastings', 'northings', 'orthogonalHeight']);
+  const zeroFactors = parseNames(value.zeroFactors, ['factorX', 'factorY', 'factorZ']);
+  if (unstated === null || zeroFactors === null) return null;
   if (!xAxisAbscissa.ok || !xAxisOrdinate.ok || !scale.ok || !factorX.ok || !factorY.ok || !factorZ.ok) return null;
   return {
     id: value.id,
@@ -78,6 +86,8 @@ function parseMapConversion(value: unknown): MapConversion | null {
     ...(factorX.value !== undefined ? { factorX: factorX.value } : {}),
     ...(factorY.value !== undefined ? { factorY: factorY.value } : {}),
     ...(factorZ.value !== undefined ? { factorZ: factorZ.value } : {}),
+    ...(unstated?.length ? { unstated } : {}),
+    ...(zeroFactors?.length ? { zeroFactors } : {}),
   };
 }
 function parseProjectedCrs(value: unknown): ProjectedCRS | null {
@@ -294,6 +304,8 @@ export function restoreRoomSpatialFacts(store: IfcDataStore, context: RoomSpatia
     && store.entities.getTypeName(resources.projectedCRS.id) === 'IfcProjectedCRS') {
     georef.projectedCRS.id = resources.projectedCRS.id;
   }
+  // The nodes of the file that carry it, which an export has to use again (#14805).
+  if (georef && previous?.ifcxPaths) georef.ifcxPaths = previous.ifcxPaths;
   store.georeferencing = georef;
   store.lengthUnitScale = context.lengthUnitScale;
 }

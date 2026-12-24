@@ -5,7 +5,7 @@
 import type { DerivedEntities, StringTable, SpatialHierarchy, EntityTable, PropertyTable, QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
-import type { extractGeoreference } from './georeference.js';
+import type { IfcxGeoreference } from './georeference.js';
 import type { Evaluator, ParamDiagnostic } from './param/evaluator.js';
 
 /**
@@ -50,7 +50,9 @@ export interface IfcxParseResult {
   /** Parse time in milliseconds */
   parseTime: number;
   /** Canonical IFC EXPRESS attributes carried by the IFCX georeference extension. */
-  georeferencing?: ReturnType<typeof extractGeoreference>;
+  georeferencing?: IfcxGeoreference;
+  /** Paths of the nodes that carry it; an inheriting node carries a copy. */
+  georeferencePaths?: string[];
 }
 
 export interface IfcxParseOptions {

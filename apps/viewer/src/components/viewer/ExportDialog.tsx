@@ -56,7 +56,7 @@ import {
   type SchemaVersion,
   type UnitReconciliationMode,
 } from './export-dialog-runner';
-import { changesGeoreferencing } from '@/lib/geo/georef-changes';
+import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-changes';
 
 interface ExportDialogProps {
   surface: ExportSurface; trigger?: React.ReactNode;
@@ -200,6 +200,13 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [exportScope, changesOnly, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
   );
 
+  const georefLeftOut = useMemo(() => {
+    void mutationVersion; // the view changes in place
+    if (!isIfc5) return [];
+    const edits = applyMutations || changesOnly ? { georef: georefMutations.get(selectedModelId), view: getMutationView(selectedModelId) } : undefined;
+    return ifcxGeorefNotes(ifcxGeoreferencing(selectedModel?.ifcDataStore, edits?.georef, edits?.view, changesOnly).leftOut);
+  }, [isIfc5, applyMutations, changesOnly, selectedModelId, selectedModel?.ifcDataStore, georefMutations, getMutationView, mutationVersion]);
+
   /**
    * Resolve local (per-model) hidden/isolated expressIds for `modelId` from
    * EVERY active visibility channel — hidden/isolated entities, the Class
@@ -341,7 +348,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         onlyKnownProperties={onlyKnownProperties}
         setOnlyKnownProperties={setOnlyKnownProperties}
         modifiedCount={modifiedCount}
-        georefEditsLeftOut={isIfc5 && changesGeoreferencing(selectedModel?.ifcDataStore, georefMutations.get(selectedModelId))}
+        georefLeftOut={georefLeftOut}
       />
 
       {/* The LandXML-derived IFC download never consumes section options, so it must not offer them. */}

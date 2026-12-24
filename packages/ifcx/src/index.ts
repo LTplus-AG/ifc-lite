@@ -80,6 +80,7 @@ export {
 } from './pointcloud-extractor.js';
 export { buildHierarchy } from './hierarchy-builder.js';
 export { IFCX_LENGTH_UNIT_SCALE } from './units.js';
+export { checkIfcxGeoreference, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxGeoreference } from './georeference.js';
 export {
   findTraversalRoots,
   findTraversalSeeds,

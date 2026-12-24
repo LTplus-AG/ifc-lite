@@ -1271,7 +1271,34 @@ not hide the others. These child nodes have no class: readers show them as part
 of their element. The order in which the pieces arrive in `geometryResult.meshes`
 does not change the file. `stats.meshCount` counts the mesh nodes written.
 
+The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
+`IfcProject` node or on the node an IFCX source has it on. Edits passed as
+`georefMutations` are merged over it, unless `applyMutations` is `false`. A
+`changesOnly` file holds it only when an edit changes it. IFCX geometry is in
+metres, so the offsets and `Scale` are converted to metres. As in the viewer, a
+map unit the source does not state is read as metres, or as the project unit for
+the IFC2X3 `ePset_MapConversion`.
+
+The format holds an EPSG code and one map conversion. `result.stats.georeferencingLeftOut`
+says what is missing, with a `reason` and the IFC attributes:
+
+- Nothing is written when the name of the reference system has no EPSG code or
+  several (`EPSG:2056+5728` is two), when it is a geographic system, when a part of it or `Eastings`,
+  `Northings` or `OrthogonalHeight` is not stated, when the map unit cannot be converted,
+  when `Scale` is not above 0 or a factor is 0, when the X axis has no direction, or when the factors of an
+  `IfcMapConversionScaled` differ by axis. An unset axis or `Scale` takes the default of IFC.
+  A geographic source is written once its name, `Eastings`, `Northings` and a height other than 0
+  were all edited.
+- Nothing is written when the session edited the IFC records the values were read
+  from, for example with `setAttribute` on the `IfcMapConversion` or on the length
+  unit of the project. Use `georefMutations`.
+- The description, geodetic and vertical datum, projection and zone of the
+  reference system have no place in IFCX. They are listed only when they were
+  edited, and a well-known text whenever the source has one.
+- The latitude and longitude of `IfcSite` are not written, and not listed.
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
+It does not write georeferencing.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional
 `effectiveSpatialEdges` array when exporting a live `mutationView`. Supply the

@@ -7,10 +7,11 @@
  * openings, projections and surface features that belong to it (each needs exactly one host, #14626), and a material
  * usage whose only association was this product. They are removed with it in one atomic edit, so undo restores every one
  * of them and redo removes them again. */
-import { effectiveReferencers, HOST_FEATURE_RELATIONS } from '@ifc-lite/export/step-records';
+import { effectiveReferencers } from '@ifc-lite/export/step-records';
 import { recordCompoundMutation, StoreEditor } from '@ifc-lite/mutations';
-import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { AnchorEntityReader } from './resolve-anchor.js';
+import { featureTie, hostedFeatures, refs } from './hosted-features.js';
 import { axis3d, composeFrame, refId } from './host-geometry-frame.js';
 import { retireProductPlacement, retireProductShape } from './product-shape-retire.js';
 
@@ -50,41 +51,6 @@ function reparentPlan(reader: AnchorEntityReader, featurePlacements: readonly nu
     plan.push({ placementId: id, parent, frame });
   }
   return plan;
-}
-
-function refs(value: unknown): number[] {
-  return (Array.isArray(value) ? value : [value]).map(refId).filter((id): id is number => id !== null);
-}
-
-/** Which relationship between features and their host `entity` is, when it is one and the file's schema declares it. */
-const featureTie = (reader: AnchorEntityReader, entity: { readonly type: string }) =>
-  HOST_FEATURE_RELATIONS.find(({ type }) => type === entity.type.toUpperCase() && reader.declares(type));
-
-/** The features (openings, projections, surface features) that lose their host with `removedId`, innermost first, and the
- * relationships that tie them to it. `removedId` is the host, or one of these relationships itself (#14854). A feature
- * another host still has through the same kind of relationship stays, as in the Rust delete (`plan/delete/unhost.rs`). So
- * does the feature of a relationship the file's schema does not declare (`IfcRelAdheresToElement` before IFC4X3), where
- * nothing says that it needs a host, and whatever a malformed relationship names that is no feature, such as a wall. */
-function hostedFeatures(reader: AnchorEntityReader, removedId: number): { features: number[]; relationships: number[] } {
-  const ties = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
-    const entity = reader.entity(id);
-    if (!entity) return [];
-    const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];
-    return [{ id, type, host: refId(slot(hostAttr)), features: new Set(refs(slot(featureAttr))) }];
-  }));
-  const isFeature = (id: number) => getInheritanceChainAcrossSchemas(reader.entity(id)?.type ?? '').includes('IfcFeatureElement');
-  const relationships: number[] = [];
-  const gone = new Set([removedId]);
-  // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
-  for (const host of gone) for (const tie of ties) {
-    if (tie.host !== host && tie.id !== host) continue;
-    if (tie.id !== removedId) relationships.push(tie.id);
-    for (const feature of tie.features) {
-      if (isFeature(feature) && !ties.some(other => other.type === tie.type && other.features.has(feature) && other.id !== removedId && !gone.has(other.host ?? -1))) gone.add(feature);
-    }
-  }
-  gone.delete(removedId);
-  return { features: [...gone].reverse(), relationships };
 }
 
 /** Removes `productId`, and what only it used; returns every removed id (empty when `productId` was not live).

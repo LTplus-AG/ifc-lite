@@ -203,8 +203,8 @@ async function finalizeAfterClick(page: Page): Promise<void> {
 
 /**
  * Open a file only once the renderer has started; a slow start is a separate matter from what these tests check. The
- * viewer keeps no scene of a cold load that ends before it (`not-armed`, `not-streamed`, #14598), and a reopen waits
- * three seconds for it, then loads the file from scratch.
+ * viewer keeps no scene of a cold load that ends before it (`not-armed`, `not-streamed`, #14598). A reopen waits for the
+ * renderer by itself (#14639).
  */
 async function waitForRenderer(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });

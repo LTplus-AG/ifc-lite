@@ -107,7 +107,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
   useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 7, geometryResult }));
 }
 
-let file: File;
+export let file: File;
 /** Open the model the first time and store its copy, as the writer lays it out. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;

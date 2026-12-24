@@ -183,7 +183,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       trace.span('cache.snapshotRead', () => stream.gpu),
       trace.span('cache.read', () => stream.meta),
       stream.source,
-      waitRendererReady(isStale),
+      waitRendererReady(isStale, trace),
     ]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();

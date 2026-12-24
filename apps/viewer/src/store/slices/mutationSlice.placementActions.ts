@@ -13,7 +13,7 @@ import { refused, refusal } from '@/lib/refusal';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { presentEntityRotation, rotateImplicitRefEntity } from './mutation-rotate-entity.js';
@@ -83,7 +83,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       //   renderer.z = -ifc.y
       const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
       const rendererDelta: [number, number, number] = [delta[0], delta[2], -delta[1]];
-      get().setPendingMeshTranslations(new Map([[globalId, displayedMove(get(), modelId, rendererDelta)]]));
+      moveElementMesh(get(), modelId, globalId, rendererDelta);
 
       // Record the mesh translation against the mutation id so undo /
       // redo can move the rendered mesh back / forward — the mutation
@@ -157,7 +157,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
         const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
         const rendererDelta: [number, number, number] = [dx, dz, -dy];
-        get().setPendingMeshTranslations(new Map([[globalId, displayedMove(get(), modelId, rendererDelta)]]));
+        moveElementMesh(get(), modelId, globalId, rendererDelta);
         // Record so undo / redo can move the rendered mesh — see the
         // matching note in `translateEntity`.
         if (mutation) {

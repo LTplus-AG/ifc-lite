@@ -1,6 +1,6 @@
 # #14672 + #14755 with the commits below them (#14635, #14624, #14748): types, lint, the tests touched since main, and the new tests without the fix
 . "$(dirname "$0")/l2-lib.sh"; M=4ac5bb01bda6775d398ff47dfcc04359cc479e68
-F=512a5b3a024868ebdc2e86ec9bbd804818502f91 # the last commit of the fix
+B=22de137649d1b641e21f1e4b8a1f92c21069e94c; U=78c958e66198ce8625e77cf2660464403ba0506c # before #14672, before #14755
 git cat-file -e $M 2>/dev/null || git fetch -q origin $M
 if [ "${1:-}" != red ]; then
 for p in export create parser mcp sandbox sdk; do f=$(touched $M HEAD $p); [ -z "$f" ] || part touched-$p "pnpm --filter @ifc-lite/$p exec vitest run $f" & done
@@ -12,11 +12,12 @@ part lint "pnpm lint" & part api-surface "node scripts/check-api-surface.mjs" &
 wait
 part types "pnpm typecheck"
 fi
-# The new tests against the source before the last commit: these have to fail.
-git worktree add -q --detach $H/before HEAD && ( cd $H/before && git checkout -q "$F"~1 -- $(git diff --name-only "$F"~1 "$F" -- 'packages/*/src/*.ts' | grep -v '\.test\.ts$') )
+# The new tests against the source from before each issue: these have to fail.
+for c in $B $U; do git cat-file -e $c 2>/dev/null || git fetch -q origin $c; done
+git worktree add -q --detach $H/before HEAD && ( cd $H/before && git checkout -q $U -- $(git diff --name-only --diff-filter=M $U HEAD -- packages/mutations/src | grep -v '\.test\.ts$') )
 for d in $(git ls-files 'packages/*/package.json' package.json | xargs -n1 dirname); do [ ! -d $d/node_modules ] || ln -s "$PWD/$d/node_modules" "$H/before/$d/node_modules"; done
 part red-mutations "cd $H/before/packages/mutations && ./node_modules/.bin/vitest run src/undone-quantity-unit.test.ts" red
-git checkout -q "$F"~1 -- packages/mutations/src
+git checkout -q $U -- packages/mutations/src
 part red-export "pnpm --filter @ifc-lite/mutations run build && pnpm --filter @ifc-lite/export exec vitest run src/undone-quantity-unit.test.ts" red
 git checkout -q HEAD -- packages/mutations/src
 # Copies that pass on only the unit an edit named, as before #14672: the two tests of the copies have to fail.
@@ -25,4 +26,7 @@ sed -i 's/units\.quantity(set, q)/q.unit/' $C/roof-plane-copy.ts; sed -i 's/unit
 echo "RESULT copies changed: $(git diff --name-only -- $C | wc -l) of 2 files"
 part red-create "pnpm --filter @ifc-lite/mutations run build && pnpm --filter @ifc-lite/create exec vitest run src/in-store/roof-plane-quantities.e2e.test.ts src/in-store/copy-keeps-units.test.ts" red
 git checkout -q HEAD -- $C
+git checkout -q $B -- $(git diff --name-only --diff-filter=M $B HEAD -- packages/export/src | grep -v '\.test\.ts$')
+part red-export-units "pnpm --filter @ifc-lite/export exec vitest run src/named-unit-export.test.ts src/quantity-set-edits.test.ts" red
+git checkout -q HEAD -- packages/export/src
 show

@@ -15,6 +15,15 @@ import type { QuantityUnitEdit } from './quantity-journal-match.js';
 import { editedQuantityUnit, quantityUnitNeed, unitChoices } from './unit-choice.js';
 
 type ExplicitUnit = Pick<CollectedQuantity, 'explicitUnit' | 'explicitUnitSiScale' | 'explicitUnitUnresolved'>;
+/** Quantities read although their unit in the file is refused, as an edit may replace that unit. */
+export const refusedUnits = new WeakMap<CollectedQuantity, CurrentQuantityRefusal>();
+/** Refuses a quantity that still needs a unit that was refused (#7353). */
+export function requireUnit<T extends CollectedQuantity>(quantity: T): T {
+    const refusal = refusedUnits.get(quantity);
+    if (refusal) throw refusal;
+    return quantity;
+}
+
 /** The unit a quantity of `ifcType` reads in once an edit named `name` and the model is saved. */
 export type NamedUnitReader = (name: string, ifcType: string) => ExplicitUnit;
 
@@ -59,6 +68,6 @@ export function editedTypeQuantity(
         throw new CurrentQuantityRefusal('Current quantity unit removal is unconfirmed');
     }
     const unit = editedQuantityUnit(stated, original.type === row.type, symbol);
-    if (unit === 'kept') return { ...original, ...quantity };
+    if (unit === 'kept') return { ...requireUnit(original), ...quantity };
     return typeof unit === 'object' ? { ...quantity, ...readUnit(unit.named, ifcType) } : quantity;
 }

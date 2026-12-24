@@ -135,6 +135,26 @@ export function normalizeMapUnitName(unitName: string): string {
   return normalized;
 }
 
+/** Whether the record is a length unit of that name, as {@link normalizeMapUnitName} spells it. */
+export function isLengthUnitNamed({ type, attributes }: { type: string; attributes: readonly unknown[] }, name: string): boolean {
+  // An empty label is not a unit name, and it is reachable: the caller guards
+  // `crs.mapUnit !== undefined`, not `!== ''`, and `normalizeMapUnitName('')`
+  // is `''`. The comparison below folds a non-string Name attribute to `''`
+  // too, so without this an empty MapUnit binds to whichever unit happens to
+  // have a malformed name rather than to nothing.
+  if (name === '') return false;
+  const token = (value: unknown) => typeof value === 'string' ? value.replace(/\./g, '').toUpperCase() : '';
+  if (token(attributes[1]) !== 'LENGTHUNIT') return false;
+  const typeName = type.toUpperCase();
+  // The prefix is part of the unit, so it is part of the comparison. The
+  // old test asked only whether the preferred name was `METRE` and the
+  // file's unit was a metre of any prefix, which both missed a reusable
+  // `.MILLI.` unit and would have matched one for a plain-metre request
+  // had the prefix been read (#3274).
+  if (typeName === 'IFCSIUNIT') return normalizeMapUnitName(`${token(attributes[2])}${token(attributes[3])}`) === name;
+  return typeName === 'IFCCONVERSIONBASEDUNIT' && typeof attributes[2] === 'string' && normalizeMapUnitName(attributes[2]) === name;
+}
+
 /** Resolve only an assigned source length unit, matching STEP writer eligibility.
  * Overlay-created projects/assignments/units cannot supply source STEP bytes;
  * `projectIds` must already contain only current effective IfcProject ids,
@@ -143,13 +163,6 @@ export function normalizeMapUnitName(unitName: string): string {
  * Deleted references and unsupported names return null. #7355 */
 export function findSourceProjectLengthUnit(preferredUnitName: string, store: IfcDataStore, projectIds: readonly number[], isDeleted: (id: number) => boolean): number | null {
   const extractor = new EntityExtractor(store.source);
-  // An empty label is not a unit name, and it is reachable: the caller guards
-  // `crs.mapUnit !== undefined`, not `!== ''`, and `normalizeMapUnitName('')`
-  // is `''`. Both comparisons below fold a non-string Name attribute to `''`
-  // too, so without this an empty MapUnit binds to whichever unit happens to
-  // have a malformed name rather than to nothing.
-  if (preferredUnitName === '') return null;
-
   // Only source records carry the bytes `extractEntity` reads, so an
   // overlay-created project is skipped rather than shadowing the file's own.
   // @raw-entity-enumeration-ok the effective project set is filtered to source records because this fallback must decode source STEP bytes
@@ -171,33 +184,7 @@ export function findSourceProjectLengthUnit(preferredUnitName: string, store: If
     // @raw-entity-enumeration-ok point lookup for each referenced source unit after effective deletion filtering
     const unitRef = store.entityIndex.byId.get(unitId);
     const unit = unitRef ? extractor.extractEntity(unitRef) : null;
-    if (!unit) continue;
-
-    const typeName = unit.type.toUpperCase();
-    const attrs = unit.attributes ?? [];
-    const unitType = typeof attrs[1] === 'string' ? attrs[1].replace(/\./g, '').toUpperCase() : '';
-    if (unitType !== 'LENGTHUNIT') continue;
-
-    if (typeName === 'IFCSIUNIT') {
-      const prefix = typeof attrs[2] === 'string' ? attrs[2].replace(/\./g, '').toUpperCase() : '';
-      const name = typeof attrs[3] === 'string' ? attrs[3].replace(/\./g, '').toUpperCase() : '';
-      // The prefix is part of the unit, so it is part of the comparison. The
-      // old test asked only whether the preferred name was `METRE` and the
-      // file's unit was a metre of any prefix, which both missed a reusable
-      // `.MILLI.` unit and would have matched one for a plain-metre request
-      // had `combined` been read (#3274).
-      const combined = prefix ? `${prefix}${name}` : name;
-      if (normalizeMapUnitName(combined) === preferredUnitName) {
-        return unitId;
-      }
-    }
-
-    if (typeName === 'IFCCONVERSIONBASEDUNIT') {
-      const name = typeof attrs[2] === 'string' ? normalizeMapUnitName(attrs[2]) : '';
-      if (name === preferredUnitName) {
-        return unitId;
-      }
-    }
+    if (unit && isLengthUnitNamed({ type: unit.type, attributes: unit.attributes ?? [] }, preferredUnitName)) return unitId;
   }
 
   return null;

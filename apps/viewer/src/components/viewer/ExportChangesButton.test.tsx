@@ -184,11 +184,14 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     try {
       for (const [models, message] of [
         [[missing, planned], `error: Export failed: ${NO_DATA}; ${REASON}`],
-        [[missing, planned, good], `info: Exported 1 of 3 models — 2 skipped (${NO_DATA}; ${REASON})`],
-        [[planned, missing, good], `info: Exported 1 of 3 models — 2 skipped (${REASON})`],
+        // With a refused schedule the message is an error, which stays until it is dismissed.
+        [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}; ${REASON})`],
+        [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${REASON})`],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${REASON})`],
+        [[missing, good], `info: Exported 1 of 2 models — 1 skipped (${NO_DATA})`],
       ] as const) {
         shown.length = 0;
-        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map([edit('missing'), edit('good')]), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned' });
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model !== planned).map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned' });
         const container = renderButton();
         await act(async () => { findToolbarButton(container).click(); });
         await act(async () => { findDialogExportButton().click(); });

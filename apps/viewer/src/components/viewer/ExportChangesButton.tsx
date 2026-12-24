@@ -280,8 +280,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
         : t('notices.export.models', { models: files.length, count: exportedChanges });
       if (skipped.length > 0) {
-        // The empty-pset note rides along: a skipped model must not hide it (#5201).
-        toast.info(
+        // A refused schedule is an error: that message stays. The empty-pset note rides along: a skipped model must not hide it (#5201).
+        toast[skipped.some(({ reason }) => reason === scheduleRefused) ? 'error' : 'info'](
           t('notices.export.someSkipped', {
             exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skippedReason(skipped, scheduleRefused),
           }) + unrepresentedPsetsNote(unrepresented),

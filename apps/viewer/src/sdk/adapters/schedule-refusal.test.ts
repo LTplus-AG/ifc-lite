@@ -173,6 +173,7 @@ describe('schedule changes that cannot be exported', () => {
 
   it('goes by the version it writes, also when the header is too long to read the version from', async () => {
     // The parser reads 256 KiB of a header. A file whose version stands behind that is opened as IFC4.
+    // Opening it that way is a known fault that loses the dates of its tasks, not correct behaviour.
     const long = WITH_SCHEDULE.replace("FILE_DESCRIPTION((''),", `FILE_DESCRIPTION(('${'x'.repeat(262_144)}'),`);
     const model = await editedModel(long);
     assert.equal(model.dataStore.schemaVersion, 'IFC4');

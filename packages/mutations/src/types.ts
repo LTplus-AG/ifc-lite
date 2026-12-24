@@ -188,15 +188,15 @@ export interface PropertyMutation {
  * Quantity mutation for overlay tracking
  */
 export interface QuantityMutation {
-  /** Operation type */
   operation: 'SET' | 'DELETE';
-  /** New value (for SET operations) */
   value?: number;
   /** Quantity type (Length, Area, Volume, etc.) */
   quantityType?: number;
   unit?: string;
   /** Explicitly clear an inherited source unit rather than retaining it. */
   unitRemoved?: boolean;
+  /** Deferred file-unit check recorded before a quantity source was connected (#15109). */
+  pendingUnit?: { symbol: string | null | undefined; siScale?: number; named?: boolean };
 }
 
 /**

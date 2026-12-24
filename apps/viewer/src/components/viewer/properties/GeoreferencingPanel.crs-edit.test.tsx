@@ -84,19 +84,28 @@ it('picking a CRS without a zone writes no zone edit when there was none', async
   assert.equal('mapZone' in (pending()?.projectedCRS ?? {}), false);
 });
 
-for (const code of ['4326', '2154']) {
-  it(`picking EPSG:${code}, listed without a projection, leaves no old projection or zone in the file`, async () => {
-    const { data } = await open(UTM32);
-    await pick(code);
-    const line = /IFCPROJECTEDCRS\(.*\);/.exec(await exportText('m', data))?.[0] ?? '';
-    // Name, Description, GeodeticDatum, VerticalDatum, MapProjection, MapZone, MapUnit
-    assert.match(line, new RegExp(`^IFCPROJECTEDCRS\\('EPSG:${code}','[^']*','[^']*','EPSG:5728',\\$,\\$,`));
-    assert.doesNotMatch(line, /UTM|32N/);
-    useViewerStore.getState().undo('m');
-    const undone = await reopened(data);
-    assert.deepEqual([undone?.name, undone?.mapProjection, undone?.mapZone, undone?.geodeticDatum], ['EPSG:32632', 'UTM', '32N', 'WGS84']);
-  });
-}
+it('picking EPSG:2154, listed without a projection, leaves no old projection or zone in the file', async () => {
+  const { data } = await open(UTM32);
+  await pick('2154');
+  const line = /IFCPROJECTEDCRS\(.*\);/.exec(await exportText('m', data))?.[0] ?? '';
+  // Name, Description, GeodeticDatum, VerticalDatum, MapProjection, MapZone, MapUnit
+  assert.match(line, /^IFCPROJECTEDCRS\('EPSG:2154','[^']*','[^']*','EPSG:5728',\$,\$,/);
+  assert.doesNotMatch(line, /UTM|32N/);
+  useViewerStore.getState().undo('m');
+  const undone = await reopened(data);
+  assert.deepEqual([undone?.name, undone?.mapProjection, undone?.mapZone, undone?.geodeticDatum], ['EPSG:32632', 'UTM', '32N', 'WGS84']);
+});
+
+// An IfcProjectedCRS states its position in a length unit, so the metres of the old CRS would be read as degrees.
+it('picking EPSG:4326, which is in degrees, is refused with the reason and leaves the file as it was (#14848)', async () => {
+  const { data } = await open(UTM32);
+  await pick('4326');
+  assert.equal(getToasts().at(-1)?.message, en['properties.georef.unknownMapUnit'].replace('{unit}', 'degree'));
+  assert.equal(pending(), undefined, 'nothing is left pending');
+  assert.deepEqual(useViewerStore.getState().undoStacks.get('m') ?? [], []);
+  const line = /IFCPROJECTEDCRS\(.*\);/.exec(await exportText('m', data))?.[0];
+  assert.equal(line, "IFCPROJECTEDCRS('EPSG:32632','WGS 84 / UTM zone 32N','WGS84','EPSG:5728','UTM','32N',#69);");
+});
 
 it('an entry without a datum clears the old one in the file, and nothing is written where the old CRS had none', async () => {
   const { data } = await open(UTM32);

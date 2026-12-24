@@ -49,7 +49,7 @@ export const georeferencingDe = {
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenziert durch eine IFC4X3-IfcRigidOperation oder eine IfcWellKnownText-KBS-Definition. Diese Ansicht ist schreibgeschützt.',
   'properties.georef.geographicCrsReadOnly': 'Dieses Modell liegt auf einem IfcGeographicCRS (Länge und Breite). Änderungen am KBS oder am Höhenbezug lassen sich nicht in der IFC-Datei speichern. Die Position kann weiterhin bearbeitet werden.',
   'properties.georef.unknownInFile': 'Die Georeferenzierung in der Datei dieses Modells konnte nicht gelesen werden, daher könnte eine Änderung ihre Koordinaten überschreiben. Zum Bearbeiten die IFC-Datei selbst öffnen.',
-  'properties.georef.unknownMapUnit': 'Die Karteneinheit „{unit}“ lässt sich nicht in eine IFC-Datei schreiben. Eine andere Einheit wählen.',
+  'properties.georef.unknownMapUnit': 'Die Karteneinheit „{unit}“ lässt sich nicht in eine IFC-Datei schreiben. Eine andere Einheit oder ein anderes Koordinatensystem wählen.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa und XAxisOrdinate beschreiben die Drehung nur gemeinsam, und diese Datei enthält keinen oder nur einen der beiden Werte. Stattdessen die Modelldrehung als Winkel eingeben.',
   'properties.georef.positionFirst': 'Diese Datei nennt ihr Koordinatenreferenzsystem, aber keine Position. Deshalb lässt sich dieser Wert nicht allein speichern. Zuerst die Position des Modells eingeben.',
   'properties.georef.noProjectedCrs': 'Kein projiziertes KBS',

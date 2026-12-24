@@ -64,17 +64,19 @@ const NO_GROUPS: ReadonlySet<number> = new Set();
 
 /**
  * State the systems of each written element. A `changesOnly` file also gets a node for every other element of the source
- * whose systems the session changed. Returns the groups whose members are not in the file.
+ * whose systems the session changed. Returns the groups whose members are not in the file, and the members whose change
+ * is lost because the file has no node for them, such as an opening.
  */
 export function writeSystemMembers(
   dataStore: IfcDataStore, view: MutablePropertyView | null, rows: readonly Ifc5EntityRow[], maps: Pick<Ifc5EntityMaps, 'entityUuids'>,
   written: ReadonlyMap<number, IfcxNodeOutput>, changesOnly: boolean, nodes: IfcxNodeOutput[],
-): Ifc5ElementRef[] {
+): { groupMembersLeftOut: Ifc5ElementRef[]; membersWithoutNode: Ifc5EntityRow[] } {
   const now = memberships(dataStore, view);
   const before = changesOnly || dataStore.schemaVersion === 'IFC5' ? memberships(dataStore, null) : now;
   const rowOf = new Map(rows.map((row) => [row.expressId, row]));
   const isNew = (id: number): boolean => view?.hasNewEntity?.(id) === true;
-  const inFile = (id: number): boolean => written.has(id) || (changesOnly && rowOf.has(id) && !isNew(id));
+  // Not every row of the source has a path: openings and type objects are in no file.
+  const inFile = (id: number): boolean => written.has(id) || (changesOnly && maps.entityUuids.has(id) && !isNew(id));
   const byClass = new Map<string, boolean>();
   const isSystem = (id: number): boolean => {
     const type = rowOf.get(id)?.type ?? '';
@@ -83,13 +85,15 @@ export function writeSystemMembers(
     return known;
   };
   const leftOut = new Set<number>();
+  const membersWithoutNode: Ifc5EntityRow[] = [];
   for (const member of new Set([...now.keys(), ...(changesOnly ? before.keys() : [])])) {
     const row = rowOf.get(member);
-    if (!row || !inFile(member)) continue;
+    if (!row) continue;
     const groups = now.get(member) ?? NO_GROUPS;
     const former = before.get(member) ?? NO_GROUPS;
     const changed = changesOnly && (groups.size !== former.size || [...groups].some((group) => !former.has(group)));
-    if (!changed && !written.has(member)) continue;
+    if (changed && !written.has(member) && !maps.entityUuids.has(member)) membersWithoutNode.push(row);
+    if (!inFile(member) || (!changed && !written.has(member))) continue;
     const refs: { ref: string }[] = [];
     for (const group of groups) {
       // What an IFCX file states of a group stays, whatever its class.
@@ -104,8 +108,9 @@ export function writeSystemMembers(
     if (node) (node.attributes ??= {})[ATTR.PART_OF_SYSTEM] = value;
     else nodes.push({ path: maps.entityUuids.get(member)!, attributes: { [ATTR.PART_OF_SYSTEM]: value } });
   }
-  return [...leftOut].flatMap((id) => {
+  const groupMembersLeftOut = [...leftOut].flatMap((id) => {
     const row = rowOf.get(id);
     return row ? [{ entityId: id, type: row.type, name: row.name }] : [];
   });
+  return { groupMembersLeftOut, membersWithoutNode };
 }

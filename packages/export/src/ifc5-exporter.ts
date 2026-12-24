@@ -254,7 +254,12 @@ export class Ifc5Exporter {
     }
 
     if (!options.changesOnly) nodes.push(...writeSpaceBoundaries(this.dataStore, maps, emittedNodes));
-    const groupMembersLeftOut = writeSystemMembers(this.dataStore, options.applyMutations !== false ? this.mutationView : null, rows, maps, emittedNodes, options.changesOnly === true, nodes);
+    const { groupMembersLeftOut, membersWithoutNode } = writeSystemMembers(this.dataStore, options.applyMutations !== false ? this.mutationView : null, rows, maps, emittedNodes, options.changesOnly === true, nodes);
+    for (const row of membersWithoutNode) {
+      const kind = kindOf(row);
+      const reason = kind === 'type' ? 'changed-type' : kind === 'opening' ? kind : null;
+      if (reason && !leftOutElements.some(({ entityId }) => entityId === row.expressId)) leftOutElements.push({ entityId: row.expressId, type: row.type, name: row.name, reason });
+    }
 
     // Add a document root node that contains the project (IFCX convention).
     const rootChildren: Record<string, string> = Object.create(null);

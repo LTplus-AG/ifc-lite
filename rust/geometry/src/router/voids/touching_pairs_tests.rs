@@ -108,6 +108,18 @@ fn openings_authored_many_times_over_are_aligned_like_one() {
     assert!(got[..5000].iter().all(|b| *b == once[0]) && got[5000..].iter().all(|b| *b == once[1]));
 }
 
+/// #14697: interleaved duplicates with the same run start must spend the
+/// comparison budget once, and the result must go back to each original box.
+#[test]
+fn repeated_halves_with_equal_run_starts_keep_their_order() {
+    let back = [[-1.0, -1.5, 2.0e-5], [0.0, 0.8, 0.3]];
+    let pair = aligned(300.0, &[back, FRONT]);
+    assert_eq!(pair[0][0][2], pair[1][1][2]);
+    let repeated = [back, FRONT].repeat(500);
+    assert!(repeated.len() * (repeated.len() - 1) / 2 > MAX_COMPARISONS);
+    assert_eq!(aligned(300.0, &repeated), pair.repeat(500));
+}
+
 #[test]
 fn beyond_the_work_limit_no_opening_moves() {
     let back = [[-1.0 + 2.0e-5, -1.5, 2.0e-5], [-1.0e-5, 0.8, 0.3]];

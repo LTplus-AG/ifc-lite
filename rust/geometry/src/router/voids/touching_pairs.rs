@@ -21,7 +21,6 @@
 use super::CutterKind;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::Vector3;
-use std::cmp::Ordering;
 
 /// Files write lengths to about this much (metres).
 const AUTHORED: f64 = 1.0e-6;
@@ -35,18 +34,13 @@ type Box3 = [[f64; 3]; 2];
 /// Put the faces that touching pairs of boxes share onto one plane. The boxes
 /// are in the frame `axes` around `centre`, in the coordinates they were stored in.
 pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centre: Vector3<f64>) {
-    let corners = |opening: &CutterKind| match opening {
-        CutterKind::Rectangular(lo, hi, _) => Some([(*lo).into(), (*hi).into()]),
-        _ => None,
-    };
-    let mut boxes: Vec<Box3> = openings.iter().filter_map(corners).collect();
+    if openings.len() < 2 {
+        return;
+    }
+    let (boxes, slots) = sweep_order(openings);
     if boxes.len() < 2 {
         return;
     }
-    // Sweep along the run: only boxes that meet there are looked at together,
-    // and boxes authored twice count once.
-    boxes.sort_by(by_corners);
-    boxes.dedup_by(|a, b| by_corners(a, b).is_eq());
     let furthest = |side: usize, pick: fn(f64, f64) -> f64| {
         std::array::from_fn(|k| boxes.iter().map(|b| b[side][k]).fold(boxes[0][side][k], pick))
     };
@@ -81,10 +75,7 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
         }
     }
     planes.iter_mut().for_each(Planes::keep_boxes_open);
-    for opening in openings.iter_mut() {
-        let Some(at) = corners(opening).and_then(|b| boxes.binary_search_by(|o| by_corners(o, &b)).ok()) else {
-            continue;
-        };
+    for (opening, at) in openings.iter_mut().zip(slots) {
         if let CutterKind::Rectangular(lo, hi, _) = opening {
             for (side, corner) in [lo, hi].into_iter().enumerate() {
                 for (k, planes) in planes.iter_mut().enumerate() {
@@ -95,9 +86,41 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
     }
 }
 
-fn by_corners(a: &Box3, b: &Box3) -> Ordering {
-    let differ = a.iter().flatten().zip(b.iter().flatten()).map(|(a, b)| a.total_cmp(b));
-    differ.fold(Ordering::Equal, Ordering::then)
+/// Sweep by the lower corner along the run. Break ties on all remaining
+/// coordinates so duplicate boxes occupy one slot in the comparison budget.
+/// Keep the slot for each opening to write the planes back in file order.
+fn sweep_order(openings: &[CutterKind]) -> (Vec<Box3>, Vec<usize>) {
+    let mut order: Vec<_> = openings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, op)| matches!(op, CutterKind::Rectangular(..)).then_some((0.0, i)))
+        .collect();
+
+    // Stable passes from the least significant coordinate to the first give
+    // lexicographic order without a separate sort specialized for whole boxes.
+    for coord in (0..6).rev() {
+        for (key, i) in &mut order {
+            if let CutterKind::Rectangular(lo, hi, _) = &openings[*i] {
+                *key = if coord < 3 { lo[coord] } else { hi[coord - 3] };
+            }
+        }
+        super::geom::sort_by_value(&mut order);
+    }
+
+    let mut boxes = Vec::<Box3>::new();
+    let mut slots = vec![0; openings.len()];
+    for (_, i) in order {
+        if let CutterKind::Rectangular(lo, hi, _) = &openings[i] {
+            let bounds: Box3 = [(*lo).into(), (*hi).into()];
+            // Match total_cmp, including its distinction between signed zeros.
+            let bits = |b: &Box3| b.map(|corner| corner.map(f64::to_bits));
+            if boxes.last().is_none_or(|last| bits(last) != bits(&bounds)) {
+                boxes.push(bounds);
+            }
+            slots[i] = boxes.len() - 1;
+        }
+    }
+    (boxes, slots)
 }
 
 /// Per frame axis, the largest distance rounding explains between two faces that

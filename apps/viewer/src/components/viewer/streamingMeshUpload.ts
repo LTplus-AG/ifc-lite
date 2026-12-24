@@ -67,7 +67,10 @@ export interface UploadStreamingMeshesArgs {
   geometry: MeshData[];
   currentLength: number;
   unchangedLength: boolean;
+  /** Queue the meshes for the frame-by-frame upload; a finalize follows. */
   isStreaming: boolean;
+  /** No more meshes of this source will arrive. */
+  sourceComplete: boolean;
   isIncremental: boolean;
   isNewFile: boolean;
   currentLevelY: ReadonlyMap<number, number> | undefined;
@@ -91,6 +94,7 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
     currentLength,
     unchangedLength,
     isStreaming,
+    sourceComplete,
     isIncremental,
     isNewFile,
     currentLevelY,
@@ -162,6 +166,6 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
 
   if (!appendFailed) {
     lastGeometryLengthRef.current = currentLength;
-    if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+    if (sourceComplete) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
   }
 }

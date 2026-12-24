@@ -236,16 +236,15 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
 
   readEntityPosition: (modelId, expressId) => {
     // Mirror of `readEntityRotation`'s lazy-create pattern. Used by
-    // `GeometryEditCard` to seed its inputs AND by `GizmoOverlay`
-    // as its "is this entity movable?" gate — one code path means
-    // the controls and the visual gizmo agree on availability.
+    // `GeometryEditCard` to seed its inputs, and as the "is this entity
+    // movable?" gate of whatever offers a move.
     //
     // The STEP chain needs the mutation view + editor; but the collab
     // fallback (recipient's IFCX-reconstructed store) reads placement
     // straight from the doc, so it must NOT be gated on the view. A
     // freshly-joined recipient creates its MutablePropertyView lazily
     // *after* first selection, so gating the whole read on the view would
-    // hide the gizmo on the first selection. Try the STEP chain when we
+    // hide the card on the first selection. Try the STEP chain when we
     // can, then always offer the collab fallback.
     const view = get().mutationViews.get(modelId);
     const dataStore = get().models.get(modelId)?.ifcDataStore;
@@ -257,9 +256,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
     }
     // No STEP chain (recipient's IFCX-reconstructed store): fall back to the
-    // collab placement so the move gizmo + geometry card still surface. The
-    // gizmo's origin comes from the mesh bbox, so a [0,0,0] here is fine — this
-    // is purely the "is this entity movable?" gate.
+    // collab placement so the geometry card still surfaces.
     return get().readCollabPlacement(modelId, expressId)?.location ?? null;
   },
 });

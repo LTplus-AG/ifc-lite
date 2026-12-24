@@ -17,6 +17,14 @@ const DENSE_MAX_SLOTS: usize = (PAYLOAD_MASK as usize) - 2;
 
 type Edge = (u32, u32);
 
+/// Classification of one welded edge in Stage 1 adjacency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EdgeKind {
+    Closed,
+    Boundary,
+    NonManifold,
+}
+
 /// Reset a scratch `Vec<u32>` to `len` filled with `fill`, shrinking after an
 /// outsized mesh so small meshes never clear a retained giant buffer (#3988).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -118,6 +126,7 @@ impl EdgeAdjacency {
                     if (packed & PAYLOAD_MASK) == hi {
                         let existing = links[ci];
                         if existing == NONMANIFOLD {
+                            links[slot] = NONMANIFOLD;
                             return;
                         }
                         if existing == UNPAIRED {
@@ -129,6 +138,7 @@ impl EdgeAdjacency {
                             let paired = (existing & PAYLOAD_MASK) as usize;
                             links[ci] = NONMANIFOLD;
                             links[paired] = NONMANIFOLD;
+                            links[slot] = NONMANIFOLD;
                         }
                         return;
                     }
@@ -146,23 +156,28 @@ impl EdgeAdjacency {
         }
     }
 
-    /// Return `(closed_edge, neighbors)` where each neighbor entry is `(tri, Option<same_dir>)`.
+    /// Return `(edge_kind, neighbors)` where each neighbor entry is `(tri, Option<same_dir>)`.
     /// On the dense fast path `Some(same_dir)` lets the caller compute `need_flip`
     /// in O(1) (`flip[t] ^ same_dir`) without reading `nb`'s triangle vertices.
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(super) fn neighbors(&self, edge: Edge, slot: usize) -> (bool, [(usize, Option<bool>); 2]) {
+    pub(super) fn neighbors(&self, edge: Edge, slot: usize) -> (EdgeKind, [(usize, Option<bool>); 2]) {
         #[cfg(all(target_arch = "wasm32", not(test)))]
         let _ = edge;
         match &self.storage {
             Storage::Dense { links, .. } => {
                 let val = links[slot];
-                if val >= NONMANIFOLD {
-                    (false, [(NONE, None), (NONE, None)])
-                } else {
+                if val < NONMANIFOLD {
                     let nb = (val & PAYLOAD_MASK) as usize / 3;
                     let same_dir = (val & SAME_DIR_BIT) != 0;
-                    (true, [(nb, Some(same_dir)), (NONE, None)])
+                    (EdgeKind::Closed, [(nb, Some(same_dir)), (NONE, None)])
+                } else {
+                    let kind = if val == UNPAIRED {
+                        EdgeKind::Boundary
+                    } else {
+                        EdgeKind::NonManifold
+                    };
+                    (kind, [(NONE, None), (NONE, None)])
                 }
             }
             #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -174,7 +189,12 @@ impl EdgeAdjacency {
                         *target = (source, None);
                     }
                 }
-                (inc.count() == 2, neighbors)
+                let kind = match inc.count() {
+                    2 => EdgeKind::Closed,
+                    1 => EdgeKind::Boundary,
+                    _ => EdgeKind::NonManifold,
+                };
+                (kind, neighbors)
             }
         }
     }
@@ -183,6 +203,96 @@ impl EdgeAdjacency {
     pub(super) fn wide_for_test() -> Self {
         Self { storage: Storage::Wide(FxHashMap::default()), force_wide: true }
     }
+}
+
+/// Reusable BFS buffers for Stage 1 component traversal.
+#[derive(Default)]
+pub(super) struct BfsScratch {
+    pub(super) flip: Vec<bool>,
+    pub(super) visited: Vec<bool>,
+    pub(super) comp: Vec<usize>,
+    pub(super) stack: Vec<usize>,
+}
+
+/// Outcome of walking one Stage-1 connected component.
+pub(super) struct CompOutcome {
+    pub(super) orientable: bool,
+    pub(super) closed: bool,
+    pub(super) has_nonmanifold: bool,
+    pub(super) any_internal_flip: bool,
+}
+
+/// BFS one Stage-1 connected component, propagating consistent orientation
+/// across shared welded edges and recording any boundary edges for Stage 2.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(super) fn walk_stage1_component(
+    seed: usize,
+    tv: impl Fn(usize) -> [u32; 3],
+    edge_tris: &EdgeAdjacency,
+    bfs: &mut BfsScratch,
+    comp_boundary: &mut Vec<(u32, u8)>,
+) -> CompOutcome {
+    bfs.comp.clear();
+    bfs.stack.clear();
+    bfs.stack.push(seed);
+    bfs.visited[seed] = true;
+    let mut orientable = true;
+    let mut closed = true;
+    let mut has_nonmanifold = false;
+    let mut any_internal_flip = false;
+
+    while let Some(t) = bfs.stack.pop() {
+        bfs.comp.push(t);
+        let v = tv(t);
+        let dirs = if bfs.flip[t] {
+            [(v[0], v[2]), (v[2], v[1]), (v[1], v[0])]
+        } else {
+            [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])]
+        };
+        for (slot, &(a, b)) in dirs.iter().enumerate() {
+            if a == b {
+                continue;
+            }
+            let key = if a < b { (a, b) } else { (b, a) };
+            let original_slot = if bfs.flip[t] { 2 - slot } else { slot };
+            let (edge_kind, neighbors) = edge_tris.neighbors(key, t * 3 + original_slot);
+            match edge_kind {
+                EdgeKind::Closed => {}
+                EdgeKind::Boundary => {
+                    closed = false;
+                    if !any_internal_flip && !has_nonmanifold {
+                        comp_boundary.push((t as u32, original_slot as u8));
+                    }
+                }
+                EdgeKind::NonManifold => {
+                    closed = false;
+                    has_nonmanifold = true;
+                }
+            }
+            for (nb, same_dir) in neighbors {
+                if nb == NONE || nb == t {
+                    continue;
+                }
+                let need_flip = same_dir.map_or_else(
+                    || {
+                        let nv = tv(nb);
+                        [(nv[0], nv[1]), (nv[1], nv[2]), (nv[2], nv[0])].contains(&(a, b))
+                    },
+                    |same| bfs.flip[t] ^ same,
+                );
+                if !bfs.visited[nb] {
+                    bfs.visited[nb] = true;
+                    bfs.flip[nb] = need_flip;
+                    any_internal_flip |= need_flip;
+                    bfs.stack.push(nb);
+                } else if bfs.flip[nb] != need_flip {
+                    orientable = false;
+                }
+            }
+        }
+    }
+
+    CompOutcome { orientable, closed, has_nonmanifold, any_internal_flip }
 }
 
 /// #3988: two incident triangles fit in two words. Once there are more than

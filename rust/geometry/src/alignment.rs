@@ -18,6 +18,7 @@ use crate::{Error, Result, TessellationQuality};
 
 mod parse;
 mod segments;
+pub(crate) mod station;
 
 use parse::{parse_horizontal, parse_vertical, t_alignment_curve};
 use segments::{h_cum_start, h_eval, h_length, v_eval, v_length, v_start, HSeg, TransitionKind, VSeg};
@@ -46,6 +47,9 @@ pub struct AlignmentCurve {
     /// IFC4x3 `IfcGradientCurve` vertical profile; when present it
     /// replaces `vertical` (see [`Self::from_gradient_curve`]).
     gradient: Option<GradientProfile>,
+    /// Exact authored length of a chord-tessellated `IfcCompositeCurve`
+    /// horizontal layout, used to admit endpoint stations (#15022).
+    authored_length: Option<f64>,
 }
 
 impl AlignmentCurve {
@@ -127,7 +131,7 @@ impl AlignmentCurve {
             _ => Vec::new(),
         };
 
-        Ok(Some(Self { horizontal, vertical, gradient: None }))
+        Ok(Some(Self { horizontal, vertical, gradient: None, authored_length: None }))
     }
 
     pub(crate) fn uses_approximation(&self) -> bool {
@@ -229,6 +233,7 @@ impl AlignmentCurve {
         let mut alignment = Self::from_points(&pts)?;
         alignment.vertical.clear();
         alignment.gradient = Some(profile);
+        alignment.authored_length = station::authored_composite_length(&base, decoder)?;
         Ok(Some(alignment))
     }
 
@@ -246,7 +251,9 @@ impl AlignmentCurve {
             return Ok(None);
         }
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, p.z)).collect();
-        Self::from_points(&pts).map(Some)
+        let mut alignment = Self::from_points(&pts)?;
+        alignment.authored_length = station::authored_composite_length(curve, decoder)?;
+        Ok(Some(alignment))
     }
 
     /// One horizontal + one vertical Line segment per edge of a 3D point chain.
@@ -286,7 +293,7 @@ impl AlignmentCurve {
                 "IfcPolyline directrix degenerated to zero horizontal length".to_string(),
             ));
         }
-        Ok(Self { horizontal, vertical, gradient: None })
+        Ok(Self { horizontal, vertical, gradient: None, authored_length: None })
     }
 
     /// Evaluate the placement frame at the given station (cumulative

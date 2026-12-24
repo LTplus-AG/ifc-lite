@@ -42,6 +42,7 @@ fn dense_horizontal_lookup_preserves_boundary_and_extrapolation() {
         horizontal,
         vertical: vec![],
         gradient: None,
+        authored_length: None,
     };
     for (station, expected) in [
         (0.0, 0.0),
@@ -85,6 +86,7 @@ fn base_frame_axes_and_cant_stub() {
     // Straight directrix along +X, no slope.
     let curve = AlignmentCurve {
         gradient: None,
+        authored_length: None,
         horizontal: vec![HSeg::Line {
             sx: 0.0,
             sy: 0.0,
@@ -115,6 +117,7 @@ fn polyline_directrix_evaluates_piecewise() {
     // Edge 2: heading π/2, length 10, gradient 0.1
     let curve = AlignmentCurve {
         gradient: None,
+        authored_length: None,
         horizontal: vec![
             HSeg::Line {
                 sx: 0.0,
@@ -377,6 +380,7 @@ END-ISO-10303-21;
 fn station_in_a_vertical_gap_uses_the_nearer_bracketing_segment() {
     let curve = AlignmentCurve {
         gradient: None,
+        authored_length: None,
         horizontal: vec![HSeg::Line {
             sx: 0.0,
             sy: 0.0,

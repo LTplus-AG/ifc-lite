@@ -21,6 +21,7 @@ mod grid;
 mod grid_frame;
 mod heading;
 pub(crate) mod linear;
+mod linear_basis;
 mod validate;
 mod validated_chain;
 #[cfg(test)]

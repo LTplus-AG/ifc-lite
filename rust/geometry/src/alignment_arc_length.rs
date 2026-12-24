@@ -104,6 +104,16 @@ impl ArcLengthMap {
         Self { stations, lengths, warps }
     }
 
+    pub(crate) fn total_length(&self) -> f64 {
+        self.lengths.last().copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn horizontal_station_checked(&self, distance: f64) -> crate::Result<f64> {
+        let total = self.total_length();
+        let admitted = crate::alignment::station::admit_station(distance, total, total)?;
+        Ok(self.horizontal_station(admitted))
+    }
+
     pub(crate) fn horizontal_station(&self, distance: f64) -> f64 {
         if distance <= 0.0 {
             let speed = if self.lengths.len() > 1 {

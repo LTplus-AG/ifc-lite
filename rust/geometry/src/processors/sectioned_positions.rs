@@ -9,9 +9,6 @@
 //! `curve_walk.rs`), split out so the processor stays within its
 //! module-size budget.
 
-#[path = "sectioned_positions/station.rs"]
-mod station;
-
 use crate::math::{tol, v3};
 use ifc_lite_core::slot::{IfcAxis2PlacementLinear, IfcDistanceExpression, IfcPointByDistanceExpression};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
@@ -80,10 +77,6 @@ impl PositionAlongDirectrix {
                 location.ifc_type
             )));
         }
-        let distance = location.attr(IfcPointByDistanceExpression::DISTANCE_ALONG);
-        let distance_along = distance.and_then(|v| v.as_float()).ok_or_else(|| {
-            Error::geometry("IfcPointByDistanceExpression.DistanceAlong is required".to_string())
-        })?;
         let basis = decoder.decode_by_id(
             location
                 .ref_at(IfcPointByDistanceExpression::BASIS_CURVE)
@@ -98,12 +91,11 @@ impl PositionAlongDirectrix {
                 "CrossSectionPosition BasisCurve differs from Directrix".to_string(),
             ));
         }
-        let distance_along =
-            if distance.is_some_and(|v| v.typed_value("IFCPARAMETERVALUE").is_some()) {
-                station::parameter_distance(distance_along, &basis, decoder)?
-            } else {
-                distance_along
-            };
+        let distance_along = crate::alignment::station::resolve_distance_along(
+            location.attr(IfcPointByDistanceExpression::DISTANCE_ALONG),
+            &basis,
+            decoder,
+        )?;
         let axis = read_direction(entity, IfcAxis2PlacementLinear::AXIS.index(), decoder)?;
         let ref_direction = read_direction(
             entity,
@@ -189,17 +181,17 @@ impl PositionAlongDirectrix {
     }
 
     /// Convert `distance_along` to a horizontal-projection station so
-    /// `AlignmentCurve::evaluate` (which is parameterised on horizontal
-    /// station) sees a consistent input. When the IFC author specified
-    /// the distance as 3D arc length, invert its cumulative mapping.
-    pub(super) fn horizontal_station(&self, map: Option<&ArcLengthMap>) -> f64 {
+    /// `AlignmentCurve::evaluate_checked` sees a consistent input. When the
+    /// IFC author specified the distance as 3D arc length, admit it against
+    /// the directrix's 3D arc length before inverting the mapping (#15022).
+    pub(super) fn checked_horizontal_station(&self, map: Option<&ArcLengthMap>) -> Result<f64> {
         if self.along_horizontal {
-            return self.distance_along;
+            return Ok(self.distance_along);
         }
-        let Some(map) = map else {
-            return self.distance_along;
-        };
-        map.horizontal_station(self.distance_along)
+        match map {
+            Some(map) => map.horizontal_station_checked(self.distance_along),
+            None => Ok(self.distance_along),
+        }
     }
 }
 

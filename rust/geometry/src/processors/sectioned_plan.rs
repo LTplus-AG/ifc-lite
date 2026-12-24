@@ -134,6 +134,14 @@ fn sample(
     // Preserve the canonical NaN-last station order.
     authored.sort_by(|a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
 
+    // Refuse out-of-range authored stations before probing or allocating (#15022).
+    if let Some(curve) = alignment {
+        for (_, pos) in &authored {
+            let station = pos.checked_horizontal_station(arc_map.as_ref())?;
+            curve.evaluate_checked(station)?;
+        }
+    }
+
     // Walk authored pairs, subdividing intermediate stations
     // wherever the alignment curves significantly between them. The
     // subdivision counts come first: a loft of rings base did not sweep
@@ -144,7 +152,7 @@ fn sample(
             let (prev_pos, this_pos) = (&authored[i - 1].1, &authored[i].1);
             subdivisions(prev_pos, this_pos, alignment, arc_map.as_ref(), quality)
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let points = |section: &Section| {
         section
             .iter()

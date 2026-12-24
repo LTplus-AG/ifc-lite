@@ -4,14 +4,17 @@
 
 //! IfcLinearPlacement resolution (#859): sample the basis curve at the authored distance.
 
-use super::{admit_mesh_range, missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
-use crate::alignment::AlignmentCurve;
+use super::linear_basis::{sample_basis, BasisSample};
+use super::{admit_mesh_range, missing, unsupported, Axis2Placement, PlacementError, PlacementResult};
+use crate::alignment::station::resolve_distance_along;
 use crate::axis_projection::linear_placement_axes;
 use crate::math::tol;
-use crate::profiles::ProfileProcessor;
-use crate::{Point3, TessellationQuality, Vector3};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType, SchemaVersion};
+use crate::Vector3;
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType, SchemaVersion};
 use nalgebra::Matrix4;
+
+#[cfg(test)]
+pub(super) use super::linear_basis::sample_polyline_at_distance;
 
 // Output transform of a sampled placement: the origin is the curve sample plus
 // `lateral*right + vertical*up + longitudinal*tangent`. Basis is
@@ -138,32 +141,11 @@ fn try_resolve_axis2_placement_linear(
         return Err(unsupported(decoder, location.id, location.ifc_type));
     }
 
-    // IfcPointByDistanceExpression: 0 DistanceAlong (IfcLengthMeasure),
+    // IfcPointByDistanceExpression: 0 DistanceAlong (IfcCurveMeasureSelect),
     //                               1 OffsetLateral (optional),
     //                               2 OffsetVertical (optional),
     //                               3 OffsetLongitudinal (optional),
     //                               4 BasisCurve (IfcCurve).
-    let distance_along = location
-        .attr(slot::IfcPointByDistanceExpression::DISTANCE_ALONG)
-        .and_then(|v| v.as_float())
-        .filter(|v| v.is_finite())
-        .ok_or_else(|| missing(decoder, location.id, "a readable DistanceAlong"))?;
-    let offset_lateral = optional_offset(
-        &location,
-        slot::IfcPointByDistanceExpression::OFFSET_LATERAL.index(),
-    )
-    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetLateral"))?;
-    let offset_vertical = optional_offset(
-        &location,
-        slot::IfcPointByDistanceExpression::OFFSET_VERTICAL.index(),
-    )
-    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetVertical"))?;
-    let offset_longitudinal = optional_offset(
-        &location,
-        slot::IfcPointByDistanceExpression::OFFSET_LONGITUDINAL.index(),
-    )
-    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetLongitudinal"))?;
-
     let basis_curve = decoder
         .resolve_optional(
             &location,
@@ -171,14 +153,41 @@ fn try_resolve_axis2_placement_linear(
         )?
         .ok_or_else(|| missing(decoder, location.id, "BasisCurve"))?;
 
-    let (origin, tangent) =
-        sample_basis(&basis_curve, distance_along, decoder)?.ok_or_else(|| {
-            missing(
+    let distance_along = match resolve_distance_along(
+        location.attr(slot::IfcPointByDistanceExpression::DISTANCE_ALONG),
+        &basis_curve,
+        decoder,
+    ) {
+        Ok(distance) => distance,
+        Err(crate::Error::ProgramStopped(stop)) => return Err(PlacementError::ProgramStopped(stop)),
+        Err(crate::Error::CoreError(err)) => return Err(PlacementError::Decode(err)),
+        Err(_) => return Err(missing(decoder, location.id, "a resolvable DistanceAlong")),
+    };
+    let [offset_lateral, offset_vertical, offset_longitudinal] = read_offsets(&location, decoder)?;
+
+    admit_mesh_range(
+        [distance_along, offset_lateral, offset_vertical, offset_longitudinal],
+        location.id,
+        decoder,
+    )?;
+
+    let (origin, tangent) = match sample_basis(&basis_curve, distance_along, decoder)? {
+        BasisSample::Sample(pair) => pair,
+        BasisSample::OutOfRange => {
+            return Err(missing(
+                decoder,
+                location.id,
+                "a DistanceAlong within the basis curve",
+            ));
+        }
+        BasisSample::Unresolvable => {
+            return Err(missing(
                 decoder,
                 placement.id,
                 "a resolvable CartesianPosition or RelativePlacement",
-            )
-        })?;
+            ));
+        }
+    };
 
     // Build the curve-aligned frame with world-up. Railway alignments
     // are near-horizontal so this is well-conditioned; in the
@@ -203,8 +212,7 @@ fn try_resolve_axis2_placement_linear(
         + x_axis * offset_longitudinal
         + y_axis * offset_lateral
         + z_axis * offset_vertical;
-    // The sampler ends at the curve's end, so the station is checked as written.
-    admit_mesh_range([distance_along, position.x, position.y, position.z], location.id, decoder)?;
+    admit_mesh_range([position.x, position.y, position.z], location.id, decoder)?;
 
     // IFC4X3 `IfcAxis2PlacementLinear.Axis` / `RefDirection` (attrs 1, 2)
     // orient the frame, expressed in the curve frame above (#7791). The
@@ -235,64 +243,24 @@ fn try_resolve_axis2_placement_linear(
     Ok(m)
 }
 
-enum CachedLinearBasis {
-    Gradient(AlignmentCurve),
-    Polyline(Vec<Point3<f64>>),
-}
-
-impl CachedLinearBasis {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn sample(&self, distance_along: f64) -> Option<(Point3<f64>, Vector3<f64>)> {
-        match self {
-            Self::Gradient(alignment) => {
-                // DistanceAlong on an IfcGradientCurve is measured along its
-                // horizontal BaseCurve, matching IfcOpenShell (documented in
-                // Richard Brice's IFC Alignment Geometry Implementation Guide,
-                // §8.2.1) and IfcSectionedSolidHorizontal (#7584).
-                let station = distance_along.max(0.0).min(alignment.horizontal_length());
-                let frame = alignment.evaluate(station);
-                Some((frame.origin, frame.tangent))
-            }
-            Self::Polyline(samples) => sample_polyline_at_distance(samples, distance_along),
-        }
-    }
-}
-
-/// Existing gradient/polyline sampling, before local orientation and offsets.
-fn sample_basis(
-    basis_curve: &DecodedEntity,
-    distance_along: f64,
-    decoder: &mut EntityDecoder,
-) -> PlacementResult<Option<(Point3<f64>, Vector3<f64>)>> {
-    if let Some(cached) = decoder
-        .get_linear_basis_cached(basis_curve.id)
-        .and_then(|any| any.downcast::<CachedLinearBasis>().ok())
-    {
-        crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
-        return Ok(cached.sample(distance_along));
-    }
-    let built = if basis_curve.ifc_type == IfcType::IfcGradientCurve {
-        // Evaluate along the horizontal BaseCurve station while keeping the
-        // vertical profile's authored station rebase.
-        let Some(alignment) = sampled(AlignmentCurve::parse(basis_curve, decoder))?.flatten()
-        else {
-            return Ok(None);
-        };
-        CachedLinearBasis::Gradient(alignment)
-    } else {
-        let Some(samples) = sampled(ProfileProcessor::new(IfcSchema::new()).get_curve_points(
-            basis_curve,
-            decoder,
-            TessellationQuality::Medium,
-        ))?
-        .filter(|pts| pts.len() >= 2) else {
-            return Ok(None);
-        };
-        CachedLinearBasis::Polyline(samples)
-    };
-    let result = built.sample(distance_along);
-    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
-    Ok(result)
+/// Read the three optional offsets of `IfcPointByDistanceExpression`.
+fn read_offsets(location: &DecodedEntity, decoder: &EntityDecoder) -> PlacementResult<[f64; 3]> {
+    let lateral = optional_offset(
+        location,
+        slot::IfcPointByDistanceExpression::OFFSET_LATERAL.index(),
+    )
+    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetLateral"))?;
+    let vertical = optional_offset(
+        location,
+        slot::IfcPointByDistanceExpression::OFFSET_VERTICAL.index(),
+    )
+    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetVertical"))?;
+    let longitudinal = optional_offset(
+        location,
+        slot::IfcPointByDistanceExpression::OFFSET_LONGITUDINAL.index(),
+    )
+    .ok_or_else(|| missing(decoder, location.id, "a readable OffsetLongitudinal"))?;
+    Ok([lateral, vertical, longitudinal])
 }
 
 /// Null/absent offsets default to zero; authored unreadable or nonfinite values
@@ -322,60 +290,4 @@ fn read_linear_direction(
             .map(Some)
             .ok_or_else(|| missing(decoder, rel.id, "a non-zero linear direction")),
     }
-}
-
-/// Walk a polyline-sampled curve and interpolate to a target arc length.
-///
-/// Returns the 3D position at `distance` along the polyline plus the unit
-/// tangent of the segment containing it. The caller is expected to pass a
-/// densely-sampled polyline from
-/// [`ProfileProcessor::get_curve_points`][crate::profiles::ProfileProcessor::get_curve_points]
-/// — the precision of the result is bounded by the sampler's spacing.
-///
-/// Behaviour at the extremes:
-/// - `distance <= 0`: returns the first sample with the first segment's tangent.
-/// - `distance >= total length`: returns the last sample with the last segment's tangent.
-/// - Empty / single-sample polyline: `None` (the caller should fall back).
-pub(super) fn sample_polyline_at_distance(
-    samples: &[Point3<f64>],
-    distance: f64,
-) -> Option<(Point3<f64>, Vector3<f64>)> {
-    if samples.len() < 2 {
-        return None;
-    }
-
-    if distance <= 0.0 {
-        let tangent = (samples[1] - samples[0])
-            .try_normalize(tol::DIRECTION_MIN_LEN)
-            .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
-        return Some((samples[0], tangent));
-    }
-
-    let mut acc = 0.0;
-    for window in samples.windows(2) {
-        let a = window[0];
-        let b = window[1];
-        let seg = b - a;
-        let len = seg.norm();
-        if len < 1e-12 {
-            continue;
-        }
-        if acc + len >= distance {
-            let t = ((distance - acc) / len).clamp(0.0, 1.0);
-            let position = a + seg * t;
-            let tangent = (seg / len)
-                .try_normalize(tol::DIRECTION_MIN_LEN)
-                .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
-            return Some((position, tangent));
-        }
-        acc += len;
-    }
-
-    // distance past the end of the curve — clamp to last sample, last segment tangent.
-    let last = samples[samples.len() - 1];
-    let prev = samples[samples.len() - 2];
-    let tangent = (last - prev)
-        .try_normalize(tol::DIRECTION_MIN_LEN)
-        .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
-    Some((last, tangent))
 }

@@ -266,14 +266,29 @@ mod sample_polyline_tests {
     }
 
     #[test]
-    fn clamps_past_end() {
+    fn refuses_out_of_range_distances() {
         let samples = vec![
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(3.0, 4.0, 0.0), // length 5
         ];
-        let (p, t) = sample_polyline_at_distance(&samples, 99.0).unwrap();
-        assert!((p - Point3::new(3.0, 4.0, 0.0)).norm() < 1e-9);
-        assert!((t.norm() - 1.0).abs() < 1e-9, "tangent must be unit");
+        // #15022: out-of-range stations before 0 or past the end are refused
+        // instead of silently clamping to the endpoints.
+        for bad in [-1.0, -0.01, 5.01, 99.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                sample_polyline_at_distance(&samples, bad).is_none(),
+                "distance {bad} must be refused",
+            );
+        }
+        // Endpoints (and floating-point rounding at the end) remain admitted.
+        for (d, want) in [
+            (0.0, Point3::new(0.0, 0.0, 0.0)),
+            (5.0, Point3::new(3.0, 4.0, 0.0)),
+            (5.0 + 1e-12, Point3::new(3.0, 4.0, 0.0)),
+        ] {
+            let (p, t) = sample_polyline_at_distance(&samples, d).expect("valid endpoint");
+            assert!((p - want).norm() < 1e-9);
+            assert!((t.norm() - 1.0).abs() < 1e-9, "tangent must be unit");
+        }
     }
 
     #[test]

@@ -138,7 +138,7 @@ export function removeInstancedTemplatesForModelIn(scene: SceneInstanceLayer, br
     const flatPieces = scene.meshDataMap.get(eid);
     const validFlat = flatPieces?.filter((piece) => Boolean(piece?.positions || piece?.compact));
     const flatBox = validFlat && validFlat.length > 0
-      ? worldAabbFromPieces(validFlat)
+      ? worldAabbFromPieces(validFlat, eid)
       : (!flatPieces ? scene.modelTranslations.releasedEntityBounds(eid) : null);
     if (flatBox) {
       scene.boundingBoxes.set(eid, flatBox);

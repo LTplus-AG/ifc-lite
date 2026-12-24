@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { RenderPipeline } from './pipeline.js';
 import { Scene } from './scene.js';
+import { filterVisibleSelectionBoxes } from './scene-snapshot-batches.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = {
   MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16,
@@ -175,11 +176,11 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
     assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), moved);
     assert.equal(scene.raycast({ x: 22.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID);
 
-    assert.equal(scene.rotateMeshesForEntity(ENTITY_ID, Math.PI / 2, [22.5, 0, 0.5]), true);
+    assert.equal(scene.rotateMeshesForEntity(ENTITY_ID, Math.PI / 2, [22, 0, 0.5]), true);
     const rotated = scene.getEntityBoundingBox(ENTITY_ID);
     assert.ok(rotated);
     assert.equal(rotated.min.x, 1.5, 'repeated part stays in box after rotating plain part');
-    assert.ok(Math.abs(rotated.max.x - 23) < 1e-5, 'rotated plain part stays in box');
+    assert.ok(Math.abs(rotated.max.x - 22.5) < 1e-5, 'off-center rotation shrinks max.x from 23 to 22.5');
     assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), rotated);
   });
 
@@ -248,5 +249,93 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
     assert.equal(first.min.x, 9.5);
     assert.equal(first.max.x, 31);
     assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), first);
+  });
+
+  it('scopes color-merged entityIds vertices per entity when folding plain bounds into a mixed entity', async () => {
+    const OTHER_ID = 99;
+    const { device, pipeline } = fakeGpu();
+    const scene = new Scene(undefined, () => true);
+    scene.setQuantizedBatches(true);
+    scene.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 0);
+
+    const aPos = boxPositions(20);
+    const bPos = boxPositions(100);
+    const positions = new Float32Array(aPos.length + bPos.length);
+    positions.set(aPos, 0);
+    positions.set(bPos, aPos.length);
+    const normals = new Float32Array(positions.length).fill(Math.SQRT1_2);
+    const indices = new Uint32Array(BOX_INDICES.length * 2);
+    indices.set(BOX_INDICES, 0);
+    for (let i = 0; i < BOX_INDICES.length; i++) indices[BOX_INDICES.length + i] = BOX_INDICES[i] + 8;
+    const entityIds = new Uint32Array(16);
+    entityIds.fill(ENTITY_ID, 0, 8);
+    entityIds.fill(OTHER_ID, 8, 16);
+
+    scene.queueMeshes([{
+      expressId: ENTITY_ID,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      color: [1, 0, 0, 1],
+      positions,
+      normals,
+      indices,
+      entityIds,
+    }]);
+    scene.flushPending(device, pipeline, 1000);
+    await scene.finalizeStreamingAsync(device, pipeline);
+
+    const mixed = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(mixed);
+    assert.equal(mixed.min.x, -0.5, 'includes repeated part');
+    assert.equal(mixed.max.x, 21, 'excludes other entity vertices at x=[100..101]');
+
+    const other = scene.getEntityBoundingBox(OTHER_ID);
+    assert.ok(other);
+    assert.equal(other.min.x, 100, 'other entity starts at its own vertices');
+    assert.equal(other.max.x, 101);
+
+    scene.releaseGeometryData();
+    assert.equal(scene.removeInstancedTemplatesForModel(0), 1);
+    const plainOnly = scene.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(plainOnly);
+    assert.equal(plainOnly.min.x, 20, 'released plain bounds stay scoped to ENTITY_ID');
+    assert.equal(plainOnly.max.x, 21, 'released plain bounds exclude OTHER_ID');
+  });
+
+  it('scopes color-merged entityIds vertices in filterVisibleSelectionBoxes when an instanced model is hidden', () => {
+    const OTHER_ID = 99;
+    const { device } = fakeGpu();
+    const scene = new Scene(undefined, () => true);
+    scene.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 1);
+    const aPos = boxPositions(20);
+    const bPos = boxPositions(100);
+    const positions = new Float32Array(aPos.length + bPos.length);
+    positions.set(aPos, 0);
+    positions.set(bPos, aPos.length);
+    const normals = new Float32Array(positions.length).fill(Math.SQRT1_2);
+    const indices = new Uint32Array(BOX_INDICES.length * 2);
+    indices.set(BOX_INDICES, 0);
+    for (let i = 0; i < BOX_INDICES.length; i++) indices[BOX_INDICES.length + i] = BOX_INDICES[i] + 8;
+    const entityIds = new Uint32Array(16);
+    entityIds.fill(ENTITY_ID, 0, 8);
+    entityIds.fill(OTHER_ID, 8, 16);
+    const shared: MeshData = {
+      expressId: ENTITY_ID,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      color: [1, 0, 0, 1],
+      positions,
+      normals,
+      indices,
+      entityIds,
+    };
+    const boxes = new Map([[ENTITY_ID, { min: { x: -0.5, y: 0, z: -1 }, max: { x: 21, y: 1, z: 1 } }]]);
+    const meshDataMap = new Map([[ENTITY_ID, [shared]], [OTHER_ID, [shared]]]);
+    const instancedEntityMap = new Map([[ENTITY_ID, [{ templateIndex: 0, byteOffset: 0 }]]]);
+    const filtered = filterVisibleSelectionBoxes(boxes, new Set([1]), meshDataMap, instancedEntityMap, scene.getInstancedTemplates(), [undefined]);
+    const box = filtered.get(ENTITY_ID);
+    assert.ok(box, 'visible plain part remains in selection boxes');
+    assert.equal(box.min.x, 20, 'hidden instanced model excluded');
+    assert.equal(box.max.x, 21, 'other entity vertices at x=[100..101] excluded');
   });
 });

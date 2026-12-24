@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Camera, type Renderer } from '@ifc-lite/renderer';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { seedSharedMeshedIds } from '@/lib/object-count';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -487,6 +488,60 @@ describe('Walk mode on reopened models (#14770)', () => {
       assert.equal(hook()?.world?.entities, 0, 'removed model shapes are cleared from the collision world');
     } finally {
       releaseRead();
+    }
+  });
+
+  it('waits while a reopened model\'s drawn scene is still reading its data instead of spawning onto a partial world (#14752)', async () => {
+    await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
+    let gapLoading = false;
+    let gapWorld: WalkHookSnapshot['world'] | undefined;
+    let gapFeet: WalkHookSnapshot['feet'] | undefined;
+    await reopen({
+      inGap: async () => {
+        const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
+        controller = createWalkController(rig.renderer, () => true, () => 0);
+        for (let i = 0; i < 4; i++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
+        gapLoading = walkStatusStore.get().loading;
+        gapWorld = hook()?.world ?? null;
+        gapFeet = hook()?.feet ?? null;
+      },
+    });
+    assert.equal(gapLoading, true, 'shows loading hint while the drawn stored scene waits for its metadata');
+    assert.equal(gapWorld, null, 'must not build a partial collision world before the reopened model publishes');
+    assert.equal(gapFeet, null, 'must not spawn or drop the walker before the reopened model publishes');
+
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null,
+      'walker spawns on elevated flat slab once reopen publishes');
+    const state = hook()!;
+    assert.equal(walkStatusStore.get().error, null);
+    assert.equal(state.world?.entities, 5, 'indexes both stored flat and instanced shapes once reopen finishes');
+    assert.ok(Math.abs(state.feet!.y - 4.3) < 0.05,
+      `walker stands on the elevated flat floor instead of having fallen during the gap (y=${state.feet!.y})`);
+  });
+
+  it('resumes normal walk setup without hanging when a drawn stored scene read is withdrawn (#14752)', async () => {
+    await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
+    const endRead = storedSceneDrawn({ id: MODEL, name: 'house.ifc' });
+    try {
+      const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
+      controller = createWalkController(rig.renderer, () => true, () => 0);
+      for (let i = 0; i < 4; i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      assert.equal(walkStatusStore.get().loading, true, 'holds walk mode while stored scene read is open');
+      assert.equal(hook()?.world, null, 'waits before building collision world while stored scene read is open');
+
+      endRead(false);
+      await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null,
+        'walk resumes after withdrawn stored scene read');
+      const state = hook()!;
+      assert.equal(walkStatusStore.get().error, null);
+      assert.equal(state.world?.entities, 5, 'builds from resident geometry once the withdrawn read ends');
+      assert.ok(Math.abs(state.feet!.y - 4.3) < 0.05, `spawns cleanly on the resident floor (y=${state.feet!.y})`);
+    } finally {
+      endRead(false);
     }
   });
 });

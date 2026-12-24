@@ -29,6 +29,7 @@ import {
   readStoredModels,
   type StoredBinding,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { getViewerState, peekViewerStore } from '@/store/viewerStoreHandle';
 import type { WalkBounds, WalkGeometrySource, WalkPiece } from './walkCollisionWorld.js';
 import { walkStatusStore } from './walkStatusStore.js';
@@ -39,8 +40,9 @@ export interface LoadedStoredWalk {
   readonly boundsById: ReadonlyMap<number, WalkBounds>;
 }
 
-/** Whether any visible model keeps its flat meshes in a browser-stored copy. */
+/** Whether any visible model keeps its flat meshes in a browser-stored copy, or a drawn stored scene is still reading its data. */
 export function hasStoredWalkModels(): boolean {
+  if (storedSceneRead()) return true;
   const state = peekViewerStore()?.getState();
   if (!state) return false;
   for (const model of state.models.values()) {
@@ -219,6 +221,7 @@ export class StoredWalkLoader {
   private loadedSig = '';
   private builtSig = '';
   private worldHasStored = false;
+  private waitingSceneRead = false;
   private data: LoadedStoredWalk | null = null;
   private disposed = false;
 
@@ -232,6 +235,19 @@ export class StoredWalkLoader {
    * world should be built with {@link current}, or `'ready'` when up to date.
    */
   sync(hasWorld: boolean): 'wait' | 'rebuild' | 'ready' {
+    if (storedSceneRead()) {
+      this.waitingSceneRead = true;
+      if (!walkStatusStore.get().loading || walkStatusStore.get().error !== null) {
+        walkStatusStore.set({ loading: true, error: null });
+      }
+      return 'wait';
+    }
+    if (this.waitingSceneRead) {
+      this.waitingSceneRead = false;
+      this.failed = false;
+      this.failedSig = '';
+      if (!this.inFlight) walkStatusStore.set({ loading: false, error: null });
+    }
     const sig = storedWalkSignature();
     if (sig) {
       if (this.loadedSig !== sig) {
@@ -284,6 +300,7 @@ export class StoredWalkLoader {
     this.loadedSig = '';
     this.builtSig = '';
     this.worldHasStored = false;
+    this.waitingSceneRead = false;
     this.data = null;
   }
 

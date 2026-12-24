@@ -116,7 +116,8 @@ function selectsMove(id: number, isSelected: (id: number) => boolean, scopes: re
 }
 
 /** Nodes that list new elements at their parent, and take moved ones from the old parent to the new. `maps` and `scope` describe the whole model.
- *  `isWritten` tells which new elements the file holds. The move of another one is held if the selection names what moved it. */
+ *  `isWritten` tells which elements the file holds. The move of one of the source is held if the selection names what moved it.
+ *  An element goes below the closest parent that the file or its source has: below another one nothing would lead to it. */
 export function changedPlaces(
   dataStore: IfcDataStore, view: MutablePropertyView, maps: Ifc5EntityMaps, scope: Ifc5TreeScope,
   isWritten: (id: number) => boolean, { hiddenEntityIds, isolatedEntityIds, stripPathPrefix }: Pick<Ifc5ExportOptions, 'hiddenEntityIds' | 'isolatedEntityIds' | 'stripPathPrefix'>,
@@ -134,6 +135,14 @@ export function changedPlaces(
     if (!isRetyped(id) && (parent === undefined || (maps.entityUuids.has(parent) && !isRetyped(parent)))) return false;
     return !source().parents.has(id) || source().parents.get(id) !== parents.get(id);
   };
+  let tree = readTree;
+  const sourceTree = (): IfcxSourceTree | null => tree === undefined ? tree = ifcxSourceTree(dataStore) : tree;
+  let sourceNodes: Set<string> | undefined;
+  const isInSource = (path: string): boolean => {
+    const ifcx = sourceTree();
+    sourceNodes ??= new Set(ifcx ? [...ifcx.paths].map((node) => stripNodePathPrefix(node, stripPathPrefix)) : source().maps.entityUuids.values());
+    return sourceNodes.has(path);
+  };
   const lists = new Map<string, Children>();
   const listOf = (path: string): Children => {
     let children = lists.get(path);
@@ -147,19 +156,20 @@ export function changedPlaces(
   const unlisted = new Map<string, [name: string, parent: string]>();
   for (const [id, path] of maps.entityUuids) {
     if (!parents.has(id)) continue;
-    const holder = parents.get(id);
-    const parent = holder === undefined ? maps.rootPath : maps.entityUuids.get(holder)!;
     if (view.hasNewEntity(id)) { if (!isWritten(id)) continue; }
     else if (scope.parentOf.get(id) === before.parentOf.get(id) && !(scope.placed.has(id) && hasPlaceElsewhere(id)) && !isListedElsewhere(id)) continue;
     else if (hiddenEntityIds?.has(id) || !selectsMove(id, isSelected, [scope, before], maps, isRetyped)) continue;
-    else moved.set(path, parent);
+    let holder = parents.get(id);
+    while (holder !== undefined && !isWritten(holder) && !isInSource(maps.entityUuids.get(holder)!)) holder = parents.get(holder);
+    const parent = holder === undefined ? maps.rootPath : maps.entityUuids.get(holder)!;
+    if (!view.hasNewEntity(id)) moved.set(path, parent);
     unlisted.set(path, [`${maps.childNames.get(id)}_${path}`, parent]);
   }
   // A second entry of one name replaces the first. Names count for the whole source: a node also has the children it inherits.
   const names = new Set<string>();
   if (unlisted.size > 0) {
-    const sourceTree = readTree === undefined ? ifcxSourceTree(dataStore) : readTree;
-    for (const [holder, name, child] of sourceTree ? ifcxEntries(sourceTree, stripPathPrefix) : exportedEntries(source())) {
+    const ifcx = sourceTree();
+    for (const [holder, name, child] of ifcx ? ifcxEntries(ifcx, stripPathPrefix) : exportedEntries(source())) {
       names.add(name);
       const parent = moved.get(child);
       if (parent === holder) unlisted.delete(child); // the source lists it there already

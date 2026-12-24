@@ -31,3 +31,10 @@ pub fn units_per_project(
     let projects: Vec<u32> = first.into_iter().chain(later.iter().copied()).collect();
     ProjectUnitMap::resolve(content, &projects, decoder)
 }
+
+/// [`units_per_project`] for a caller without a scan: it finds the projects
+/// itself, which reads the whole file once.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn units_of_file(content: &[u8], decoder: &mut EntityDecoder) -> Option<ProjectUnitMap> {
+    ProjectUnitMap::resolve(content, &ifc_lite_core::find_project_ids(content), decoder)
+}

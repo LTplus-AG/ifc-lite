@@ -10,7 +10,6 @@ use crate::prepass::UnitScales;
 use crate::processor::{
     diagnostics, native_to_baked, FrameEvent, ProcessingRequest, ProcessingSink,
 };
-use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::GeometryRouter;
 
 /// The auxiliary router, the IfcSite and IfcBuilding placements and the mesh
@@ -37,10 +36,10 @@ pub(super) fn placement_phase(
             let matrix = match own_units {
                 // Written in its own project's units (#14634).
                 Some(scales) => {
-                    seed(&mut s.decoder, scales);
+                    scales.seed(&mut s.decoder);
                     let matrix =
                         diagnostics::unit_router(scales).resolve_scaled_placement(&entity, &mut s.decoder);
-                    seed(&mut s.decoder, unit_scales);
+                    unit_scales.seed(&mut s.decoder);
                     matrix
                 }
                 None => router.resolve_scaled_placement(&entity, &mut s.decoder),
@@ -58,10 +57,7 @@ pub(super) fn placement_phase(
     // `fast_first_batch`, plus the #957 synthetic type jobs appended at the
     // end), and the frame must not be a function of the schedule.
     let detected_rtc_offset =
-        (!cancelled).then(|| match &s.project_units {
-            Some(units) => router.detect_rtc_offset_for_projects(content, units, &mut s.decoder),
-            None => router.detect_rtc_offset_for_file(content, &mut s.decoder),
-        }).flatten();
+        (!cancelled).then(|| router.detect_rtc_offset_for_projects(content, s.project_units.as_ref(), &mut s.decoder)).flatten();
 
     // The three-tier frame selection lives on `MeshFrame::select`; this is
     // the site-tier caller (the browser pre-pass passes no site).
@@ -76,8 +72,4 @@ pub(super) fn placement_phase(
     );
     sink.on_frame(&FrameEvent { frame, baked_basis });
     (router, site_transform, building_transform, frame)
-}
-
-fn seed(decoder: &mut EntityDecoder, scales: &UnitScales) {
-    decoder.seed_unit_scales(scales.geometry_length_scale(), scales.plane_angle_to_radians);
 }

@@ -88,6 +88,24 @@ fn the_first_relationship_decides_and_a_second_project_is_counted_14634() {
     assert_eq!(map.in_several_projects(), 1);
 }
 
+/// One owner is one reference. A list there is malformed, and taking one of its
+/// members would choose a project's units by chance.
+#[test]
+fn a_link_with_a_list_where_the_schema_has_one_reference_is_ignored_14634() {
+    let map = map(&file(
+        MM,
+        "#20=IFCRELCONTAINEDINSPATIALSTRUCTURE('c',$,$,$,(#10),(#4,#3));\n\
+         #21=IFCRELAGGREGATES('a',$,$,$,(#4),(#11));\n\
+         #22=IFCRELVOIDSELEMENT('v',$,$,$,#4,(#12,#13));\n\
+         #23=IFCRELCONTAINEDINSPATIALSTRUCTURE('ok',$,$,$,(#14),#4);",
+    ))
+    .expect("the units differ");
+    for id in [10, 11, 12, 13] {
+        assert_eq!(scale(&map, id), None, "#{id}");
+    }
+    assert_eq!(scale(&map, 14), Some(0.001), "premise: a well-formed link counts");
+}
+
 #[test]
 fn a_loop_of_relationships_ends_without_an_owner_14634() {
     let map = map(&file(

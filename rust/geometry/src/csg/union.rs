@@ -77,7 +77,8 @@ impl ClippingProcessor {
         // Pure-Rust exact kernel. On an empty/invalid kernel result
         // fall back to a plain merge (overlap not removed) + record the failure,
         // preserving the legacy never-Err contract.
-        let raw_u = crate::kernel::mesh_bridge::union(mesh_a, mesh_b);
+        let (raw_u, conforming) = crate::kernel::mesh_bridge::union_with_conformity(mesh_a, mesh_b);
+        self.note_conformity(conforming);
         let result = consolidate(self, raw_u);
         if result.is_empty() || !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Union, BoolFailureReason::KernelOutputInvalid);

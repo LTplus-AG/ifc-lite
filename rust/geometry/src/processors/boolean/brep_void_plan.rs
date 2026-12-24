@@ -198,7 +198,7 @@ impl ReadyVoids {
             // No void reaches the Outer solid: the cutter IS its Outer shell.
             GroupCut::Rejected(GroupReject::NoOverlap | GroupReject::Unchanged) => (outer, false),
             GroupCut::Cut(hollow) | GroupCut::Retessellated(hollow) if !hollow.is_empty() => {
-                recorder.absorb_failures(clipper.take_failures());
+                recorder.absorb(&clipper);
                 (hollow, false)
             }
             GroupCut::Rejected(reject) => {

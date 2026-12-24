@@ -9,7 +9,7 @@
 
 use crate::diagnostics::BoolFailure;
 use ifc_lite_core::IfcSchema;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 mod bounded_prism_mesh;
 mod bounded_prism_plan;
@@ -55,6 +55,7 @@ pub(crate) const MAX_OPERAND_PATH_NODES: usize = 64;
 
 pub(crate) use operand::{boolean_operator, OperandPath, MAX_OPERAND_VISITS};
 pub(crate) use bounded_prism_plan::BoundedPrismPlan;
+pub(crate) use failures::records_a_loss;
 pub(crate) use half_space_plan::HalfSpacePlan;
 pub(crate) use polygonal_group_execution::GroupExecution;
 pub(crate) use polygonal_prism::host_stays_on_kept_side;
@@ -81,6 +82,8 @@ pub struct BooleanClippingProcessor {
     /// and drained from any internal `ClippingProcessor` instances. Drainable
     /// via [`Self::take_failures`].
     failures: RefCell<Vec<BoolFailure>>,
+    /// See [`Self::doubt`].
+    doubts: Cell<usize>,
     /// Per-build small-cut skip (#1286). When set, a solid-solid DIFFERENCE
     /// whose cutter is far smaller than its host is dropped (host rendered
     /// un-cut) even at a full tessellation tier. Scoped to this processor
@@ -105,6 +108,7 @@ impl BooleanClippingProcessor {
         Self {
             schema: IfcSchema::new(),
             failures: RefCell::new(Vec::new()),
+            doubts: Cell::new(0),
             skip_small_cuts,
         }
     }

@@ -25,6 +25,8 @@ mod topology_diagnostic;
 mod union;
 
 pub use group_cut::{GroupCut, GroupReject};
+#[cfg(test)]
+pub(crate) use group_cut::CUTS_NONCONFORMING;
 pub use normals::calculate_normals;
 pub(crate) use consolidate::{tri_is_needle, ConsolidationBoundary, ConsolidationOutcome};
 
@@ -163,6 +165,8 @@ pub struct ClippingProcessor {
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
     failures: RefCell<Vec<BoolFailure>>,
+    /// Whether a cut here did not conform, so its result may miss a part (#14799).
+    unproven: std::cell::Cell<bool>,
 }
 
 impl ClippingProcessor {
@@ -172,6 +176,7 @@ impl ClippingProcessor {
             epsilon: 1e-6,
             length_unit_scale: 1.0,
             failures: RefCell::new(Vec::new()),
+            unproven: Default::default(),
         }
     }
 
@@ -338,6 +343,7 @@ impl ClippingProcessor {
         crate::kernel::budget::begin();
         let (raw, changed, conforming) =
             crate::kernel::mesh_bridge::subtract_with_change(host_mesh, opening_mesh, opening);
+        self.note_conformity(conforming);
         // Deterministic escalation guardrail (#1109): if the exact predicate
         // cascade escalated past the per-boolean budget, the cut bailed mid-
         // arrangement. Discard the partial result (its `changed` bit too) and
@@ -386,11 +392,7 @@ impl ClippingProcessor {
         }
     }
 
-    /// Intersect two meshes using CSG boolean operations on the pure-Rust
-    /// exact kernel.
-    ///
-    /// Returns the intersection of two meshes (the volume where both
-    /// overlap).
+    /// The volume where both meshes overlap, cut on the pure-Rust exact kernel.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn intersection_mesh(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<Mesh> {
         record_csg_op(2, mesh_a.triangle_count(), mesh_b.triangle_count());
@@ -398,9 +400,10 @@ impl ClippingProcessor {
             return Ok(Mesh::new());
         }
 
-        // Pure-Rust exact kernel. An empty result is legitimate
-        // (disjoint operands → empty intersection).
-        let result = self.consolidate(crate::kernel::mesh_bridge::intersection(mesh_a, mesh_b));
+        // An empty result is legitimate: disjoint operands.
+        let (raw, conforming) = crate::kernel::mesh_bridge::intersection_with_conformity(mesh_a, mesh_b);
+        self.note_conformity(conforming);
+        let result = self.consolidate(raw);
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Intersection, BoolFailureReason::KernelOutputInvalid);
             return Ok(Mesh::new());

@@ -249,7 +249,24 @@ fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
         let (volume, failures) = mesh(&format!("{plane}#30=IFCHALFSPACESOLID(#33,.F.);\n{cut}"), 50);
         let volume = volume.expect("meshes");
         assert!((volume - 16.0).abs() < 1e-3, "{z}: volume {volume}, expected 16; {failures:?}");
+        assert!(failures.is_empty(), "{z}: nothing left as authored is no loss (#14799): {failures:?}");
     }
+}
+
+/// Without an AgreementFlag the file does not say which side of the plane goes.
+/// The default takes all of A here, the other side nothing: a loss (#14799).
+#[test]
+fn issue_14799_a_cutter_emptied_by_a_half_space_without_a_side_is_recorded() {
+    let clip = |flag: &str| {
+        format!(
+            "#31=IFCCARTESIANPOINT((0.,0.,3.));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
+#30=IFCHALFSPACESOLID(#33,{flag});\n#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#30);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+        )
+    };
+    assert_eq!(assert_one_loss(&clip("$"), 16.0, "no flag"), BoolFailureReason::EmptyOperand);
+    let (volume, failures) = mesh(&clip(".T."), 50);
+    assert!((volume.expect("meshes") - 16.0).abs() < 1e-3 && failures.is_empty(), "the same as authored: {failures:?}");
 }
 
 /// The item itself, and the hole of a cutter, still come back from such a clip.
@@ -314,7 +331,8 @@ fn issue_14734_a_hole_that_its_own_clip_removes_is_gone() {
     let (volume, failures) = mesh(tail, 50);
     let volume = volume.expect("meshes");
     assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
-    // The clip itself is no loss. The empty hole is recorded as any (#14799).
+    // The clip itself is no loss. A hole emptied by a bounded half-space is
+    // recorded, unlike one that a plain half-space or a solid empties (#14799).
     assert!(!failures.iter().any(|reason| matches!(reason, BoolFailureReason::UnsupportedOperand(_))), "{failures:?}");
 }
 
@@ -326,4 +344,5 @@ fn issue_14734_a_hole_that_is_empty_as_authored_drops_nothing() {
     let (volume, failures) = mesh(tail, 50);
     let volume = volume.expect("meshes");
     assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
+    assert!(failures.is_empty(), "nor is it recorded as one (#14799): {failures:?}");
 }

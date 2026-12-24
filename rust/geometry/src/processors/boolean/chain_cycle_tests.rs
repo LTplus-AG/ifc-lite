@@ -1433,18 +1433,81 @@ fn emptied_intermediate_chain(op: &str) -> String {
     )
 }
 
-/// A UNION over the emptied intermediate: the second operand survives and
-/// the emptied first operand is recorded as `EmptyOperand` under UNION.
+/// A UNION over the empty intermediate: the second operand survives. Both
+/// blocks were read and they share only a face, so the intersection is empty as
+/// authored: nothing was lost and nothing is recorded (#14799).
 #[test]
-fn a_union_over_an_emptied_intermediate_records_the_loss_once() {
+fn a_union_over_an_intersection_empty_as_authored_records_nothing() {
     let (out, failures) = process_root(&emptied_intermediate_chain("UNION"), 11);
     let mesh = out.expect("UNION(empty intersection, B) is B");
     assert_eq!(mesh.triangle_count(), 12, "the second operand's block must survive");
-    let empty_unions = failures
-        .iter()
-        .filter(|f| f.op == BoolOp::Union && matches!(f.reason, BoolFailureReason::EmptyOperand))
-        .count();
-    assert_eq!(empty_unions, 1, "the emptied first operand is on record once: {failures:?}");
+    assert!(failures.is_empty(), "no loss, no record: {failures:?}");
+}
+
+/// The same for a cutter: `#1 - (#1 ∩ #2)` cuts nothing here,
+/// and `#1 - (#2 - #2)` neither. Both used to count as a lost cutter (#14799).
+#[test]
+fn a_cutter_empty_as_authored_records_nothing() {
+    for cutter in ["INTERSECTION.,#1,#2", "DIFFERENCE.,#2,#2"] {
+        let data = format!(
+            "{TWO_BLOCKS}#10=IFCBOOLEANRESULT(.{cutter});\n#11=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#10);\n"
+        );
+        let (out, failures) = process_root(&data, 11);
+        assert_eq!(out.expect("resolves").triangle_count(), 12, "{cutter}: the host stays whole");
+        assert!(failures.is_empty(), "{cutter}: no loss, no record: {failures:?}");
+    }
+}
+
+/// An intersection whose kernel run was refused is empty too, but that says
+/// nothing about the operands: the step above records it.
+#[test]
+fn a_cutter_emptied_by_a_refused_kernel_run_is_recorded() {
+    let data = format!(
+        "{TWO_BLOCKS}#10=IFCBOOLEANRESULT(.INTERSECTION.,#1,#1);\n#11=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#10);\n"
+    );
+    let profile = crate::kernel::budget::TestProfile::new();
+    profile.set_cap(Some(1));
+    let (out, failures) = process_root(&data, 11);
+    assert_eq!(out.expect("resolves").triangle_count(), 12, "the host comes back un-cut");
+    assert_eq!(dropped_operand_records(&failures), (0, 1), "{failures:?}");
+}
+
+/// A cut whose arrangement did not conform can lose the whole operand, so its
+/// empty result stays on record; the same cut that conforms is as authored.
+#[test]
+fn a_cutter_emptied_by_a_nonconforming_cut_is_recorded() {
+    use crate::csg::CUTS_NONCONFORMING;
+    let data = format!(
+        "{TWO_BLOCKS}#10=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#1);\n#11=IFCBOOLEANRESULT(.UNION.,#10,#2);\n"
+    );
+    for (nonconforming, records) in [(false, 0), (true, 1)] {
+        CUTS_NONCONFORMING.set(usize::from(nonconforming));
+        let (out, failures) = process_root(&data, 11);
+        CUTS_NONCONFORMING.set(0);
+        assert_eq!(out.expect("resolves").triangle_count(), 12, "the UNION keeps its second operand");
+        assert_eq!(dropped_operand_records(&failures), (0, records), "nonconforming {nonconforming}: {failures:?}");
+    }
+}
+
+/// The doubt outlives the step: a cut that did not conform left a part of #1,
+/// and what is empty further up because of that part is on record.
+#[test]
+fn a_cutter_emptied_after_a_nonconforming_cut_is_recorded() {
+    use crate::csg::CUTS_NONCONFORMING;
+    // #5 cuts one half off #1, and #11 is where the other half meets #5. Only
+    // the first cut does not conform.
+    let data = format!(
+        "{TWO_BLOCKS}#5=IFCBLOCK($,0.5,1.,1.);\n\
+#10=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#5);\n#11=IFCBOOLEANRESULT(.INTERSECTION.,#10,#5);\n\
+#12=IFCBOOLEANRESULT(.DIFFERENCE.,#2,#11);\n"
+    );
+    for (nonconforming, records) in [(false, 0), (true, 1)] {
+        CUTS_NONCONFORMING.set(usize::from(nonconforming));
+        let (out, failures) = process_root(&data, 12);
+        CUTS_NONCONFORMING.set(0);
+        assert_eq!(out.expect("resolves").triangle_count(), 12, "the host stays whole");
+        assert_eq!(dropped_operand_records(&failures), (0, records), "nonconforming {nonconforming}: {failures:?}");
+    }
 }
 
 /// The counter-case: an emptied intermediate still empties a DIFFERENCE
@@ -1464,7 +1527,7 @@ fn a_union_above_an_emptied_difference_still_keeps_its_second_operand() {
     let (out, failures) = process_root(&emptied_intermediate_chain("DIFFERENCE"), 12);
     let mesh = out.expect("UNION(DIFFERENCE(empty, x), B) is B");
     assert_eq!(mesh.triangle_count(), 12, "the second operand's block must survive: {failures:?}");
-    assert_eq!(dropped_operand_records(&failures), (0, 1), "the emptied operand is on record once: {failures:?}");
+    assert!(failures.is_empty(), "empty as authored, so no record (#14799): {failures:?}");
 }
 
 /// An INTERSECTION whose cutter has no mesher records `UnsupportedOperand`

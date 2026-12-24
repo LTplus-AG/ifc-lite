@@ -124,4 +124,38 @@ describe('camera floor', () => {
     flying.lift(1000, 10, 2000);
     assert.equal(1300 + flying.lift(1000, 1300, 2900), 1300, 'also when it is moved up on the way down');
   });
+
+  it('a floor that goes away and comes back never makes the camera jump', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    const drawn = [1660];
+    for (let i = 0; i <= 200; i++) {
+      const now = 2000 + i * 1000 / 60;
+      drawn.push(10 + floor.lift(now < 2400 ? null : 1500, 10, now));
+    }
+    assert.equal(drawn[1], 1660, 'from where it was');
+    assert.ok(largestStep(drawn) < 0.03 * 1650, `spread out, not ${largestStep(drawn)} m in one frame`);
+    assert.equal(drawn.at(-1), 1500);
+  });
+
+  it('a floor that goes away for good lets the camera down to the height the user chose', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    const drawn = heights(floor, null, 10, 2000);
+    assert.equal(drawn[0], 1660);
+    assert.ok(drawn.every((y, i) => i === 0 || y <= drawn[i - 1]), 'only downwards');
+    assert.ok(largestStep(drawn) < 0.03 * 1650, `spread over a second, not ${largestStep(drawn)} m in one frame`);
+    assert.equal(drawn.at(-1), 10);
+    assert.equal(floor.lift(null, -500, 9000), 0, 'and holds it nowhere after that');
+  });
+
+  it('a camera that flies up while the floor goes away is drawn where it is', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    floor.lift(null, 10, 2000);
+    assert.equal(1700 + floor.lift(null, 1700, 2100), 1700);
+    const above = new CameraFloor();
+    heights(above, 1660, 1700);
+    assert.deepEqual(new Set(heights(above, null, 1700, 2000)), new Set([1700]), 'one that was above it stays where it is');
+  });
 });

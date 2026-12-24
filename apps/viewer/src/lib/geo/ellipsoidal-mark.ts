@@ -10,8 +10,8 @@ import { useViewerStore } from '@/store';
  * reloaded model would shift by the geoid height (#14679). `marked`: the marks as they were before.
  */
 export function carryEllipsoidalMark(marked: ReadonlySet<string>, modelId: string, previousId = modelId): void {
-  if (!marked.has(previousId)) return;
-  const shown = useViewerStore.getState().cesiumSourceModelId;
+  const { cesiumSourceModelId: shown, cesiumEllipsoidalModelIds } = useViewerStore.getState();
+  if (!marked.has(previousId) || cesiumEllipsoidalModelIds.has(modelId)) return;
   useViewerStore.setState((state) => ({
     cesiumEllipsoidalModelIds: new Set([...state.cesiumEllipsoidalModelIds, modelId]),
     ...(shown === modelId ? { cesiumHeightsAreEllipsoidal: true, cesiumTerrainSaveHeight: null } : {}),

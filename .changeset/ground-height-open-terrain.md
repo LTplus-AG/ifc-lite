@@ -8,6 +8,6 @@ This applies to every place that offers a ground height: the Georeference tab, p
 
 A suggested height is dropped as soon as the model has another position or the 3D world is switched off, so it cannot be saved at the wrong place. On the placement globe, a new pin or closing the dialog stops the requests of the pin before, and one time limit of 8 seconds covers the whole pick.
 
-The 3D world no longer waits for the ground height. The model appears first and the suggestion is filled in when the terrain service answers. A height entered in the meantime is kept. If the ground turns out to lie above the camera, the camera rises to it over one second; a camera above the ground stays where it is.
+The 3D world no longer waits for the ground height. The model appears first and the suggestion is filled in when the terrain service answers. A height entered in the meantime is kept. If the ground turns out to lie above the camera, the camera rises to it over one second, and it goes down as gently when there is no ground height any more; a camera above the ground stays where it is.
 
 Open-Meteo is no longer contacted.

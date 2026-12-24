@@ -26,3 +26,17 @@ export function registerLiveSeedStore(
   }
   registerEntityMaps(liveStore, idToPath, pathToId);
 }
+
+/** Bind an IFCX store to its paths in the room. Its entity table has the path of every element, as GlobalId. */
+export function registerIfcxSeedStore(store: IfcDataStore, pathInRoom: (path: string) => string): void {
+  const idToPath = new Map<number, string>();
+  const pathToId = new Map<string, number>();
+  const { entities } = store;
+  for (let row = 0; row < entities.count; row++) {
+    const id = entities.expressId[row];
+    const path = pathInRoom(entities.getGlobalId(id));
+    idToPath.set(id, path);
+    pathToId.set(path, id);
+  }
+  registerEntityMaps(store, idToPath, pathToId);
+}

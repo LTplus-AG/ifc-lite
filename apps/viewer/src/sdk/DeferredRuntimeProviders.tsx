@@ -131,7 +131,7 @@ export function DeferredRuntimeProviders({
           for (const waiter of pending) waiter.reject(error);
         } else {
           console.warn('[DeferredRuntimeProviders] Failed to load deferred viewer runtime:', error);
-          if (isChunkLoadError(error)) recoverChunkLoad();
+          if (isChunkLoadError(error)) recoverChunkLoad(error);
         }
       },
     );

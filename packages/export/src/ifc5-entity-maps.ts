@@ -15,6 +15,8 @@ import { generateUuid, stepTypeToClassName, stripNodePathPrefix } from './ifc5-e
 export interface Ifc5EntityMaps {
   /** UUID path for each entity expressId */
   entityUuids: Map<number, string>;
+  /** The path of every row, also of one that is not emitted. */
+  pathOf: Map<number, string>;
   /** Real names from SpatialNode tree (reliable for spatial containers) */
   spatialNodeNames: Map<number, string>;
   /** Effective parent→children map, keyed by parent expressId (`undefined` for document-root bucket). */
@@ -64,6 +66,7 @@ export function buildIfc5EntityMaps(
   // (computed once from the parsed source, not re-derived per export) may
   // still list it as contained (#2046, #2047).
   const entityUuids = new Map<number, string>();
+  const pathOf = new Map<number, string>();
   // Nodes of one path are one element to a reader, so a GlobalId stands only for the first row of the source that has
   // it, omitted or deleted or not: a path must depend neither on a filter nor on an edit of another element.
   const owners = new Map<string, number>();
@@ -85,6 +88,7 @@ export function buildIfc5EntityMaps(
     const own = row.globalId ? stripNodePathPrefix(row.globalId, stripPathPrefix) : '';
     const path = own && !claimed.has(own) && (owners.get(own) ?? id) === id ? own : freePath(id);
     claimed.add(path);
+    pathOf.set(id, path);
     if (!isOmitted(id)) entityUuids.set(id, path);
   }
 
@@ -198,7 +202,7 @@ export function buildIfc5EntityMaps(
     claimed.add(path);
     return path;
   };
-  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames, rootPath, newPath };
+  return { entityUuids, pathOf, spatialNodeNames, childrenOf, rootIds, childNames, rootPath, newPath };
 }
 
 /** Take the parent from one member of every loop, so that all of its members can be reached from the document root. */

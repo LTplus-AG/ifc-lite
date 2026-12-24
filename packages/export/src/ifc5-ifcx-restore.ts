@@ -17,6 +17,7 @@ import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
+import { restoreIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { withoutComments } from './step-comment-skip.js';
 
@@ -333,13 +334,15 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     for (const [path, attributes] of patchesByPath) if (Object.keys(attributes).length > 0) restoredData.push({ path, attributes });
   }
 
+  const georeference = restoreIfc5Georeference(dataStore, mutationView, options, restoredData);
   const file: IfcxFile = {
     ...(isPlainObject(parsed.extraTopLevel) ? parsed.extraTopLevel : {}),
-    header: parsed.header, imports: parsed.imports, schemas: parsed.schemas, data: restoredData,
+    header: parsed.header, imports: parsed.imports, schemas: { ...parsed.schemas, ...georeference.schemas }, data: restoredData,
   };
   const content = options.prettyPrint !== false ? JSON.stringify(file, null, 2) : JSON.stringify(file);
   return {
     content,
-    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [] },
+    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [],
+      georeferencingLeftOut: georeference.leftOut },
   };
 }

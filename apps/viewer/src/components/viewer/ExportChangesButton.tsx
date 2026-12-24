@@ -356,7 +356,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   }
 
   const tooltip = totalCount === 0 // only edits that no file holds
-    ? t('exportDialog.ifcxGeorefNote')
+    ? [...new Set(changed.models.flatMap(model => model.georefLeftOut ?? []))].map(note => t(note)).join(' ')
     : modelCount > 1
       ? t('exportChangesButton.tooltipMulti', { models: modelCount, count: totalCount })
       : t('exportChangesButton.tooltipSingle', { count: totalCount });

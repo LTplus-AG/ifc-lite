@@ -28,7 +28,7 @@ import {
   projectPlaneAngleUnitToDegrees,
   readRigidTranslation,
 } from './georef-coordinate-operation.js';
-import { TRANSFORM_NUMERIC_SLOTS } from './georef-map-conversion.js';
+import { TRANSFORM_NUMERIC_SLOTS, unstatedCoordinates } from './georef-map-conversion.js';
 import {
   getString,
   getNumber,
@@ -325,6 +325,7 @@ function readEPSetGeoreference(
         factorX: getNumber(values['FactorX']) || undefined,
         factorY: getNumber(values['FactorY']) || undefined,
         factorZ: getNumber(values['FactorZ']) || undefined,
+        ...unstatedCoordinates(values['Eastings'], values['Northings'], values['OrthogonalHeight']),
       };
 
   // Reject only when there is nothing to georeference by: no CRS name AND no

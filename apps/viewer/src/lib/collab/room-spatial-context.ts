@@ -294,6 +294,8 @@ export function restoreRoomSpatialFacts(store: IfcDataStore, context: RoomSpatia
     && store.entities.getTypeName(resources.projectedCRS.id) === 'IfcProjectedCRS') {
     georef.projectedCRS.id = resources.projectedCRS.id;
   }
+  // The nodes of the file that carry it, which an export has to use again (#14805).
+  if (georef && previous?.ifcxPaths) georef.ifcxPaths = previous.ifcxPaths;
   store.georeferencing = georef;
   store.lengthUnitScale = context.lengthUnitScale;
 }

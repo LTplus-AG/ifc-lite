@@ -257,7 +257,7 @@ export interface IfcxExportInvocation {
    * only for the legacy single-model slot, which is provably the sole model
    * loaded — nothing else to wrongly include.
    */
-  maxExpressId?: number; models: ReadonlyMap<string, FederatedModel>; // models: resolves the renderer index
+  maxExpressId?: number; models: ReadonlyMap<string, FederatedModel>; georefMutations?: GeorefMutationData; // models: resolves the renderer index
   /** Room slot prefix a recipient's room model must drop from its node paths (#4444). */
   stripPathPrefix?: string;
 }
@@ -356,7 +356,7 @@ export async function buildChangedArtifacts(
         artifact = await deps.exportIfcx(entry.id, dataStore, view, {
           geometryResult,
           idOffset: model?.idOffset ?? 0,
-          maxExpressId: model?.maxExpressId, models: state.models,
+          maxExpressId: model?.maxExpressId, models: state.models, georefMutations: state.georefMutations.get(entry.id),
           stripPathPrefix: roomExportPathPrefix(state, entry.id),
         });
       } else {

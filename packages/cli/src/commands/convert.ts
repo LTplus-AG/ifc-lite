@@ -20,6 +20,7 @@ import {
   StepExporter,
   analyzeConversionLoss,
   exportIfcxToStep,
+  type Ifc5GeoreferenceLeftOut,
   type Ifc5LeftOutElement,
   type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
@@ -151,6 +152,7 @@ export async function convertCommand(args: string[]): Promise<void> {
     const warnings = [
       ...(leftOutElements.length ? [openingsWarning(leftOutElements)] : []),
       ...(groupMembersLeftOut.length ? [groupsWarning(groupMembersLeftOut)] : []),
+      ...result.stats.georeferencingLeftOut.map(georeferencingWarning),
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
       ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
@@ -222,6 +224,22 @@ const namesOf = (elements: readonly Pick<Ifc5LeftOutElement, 'entityId' | 'name'
 function groupsWarning(groups: Parameters<typeof namesOf>[0]): string {
   return `IFCX cannot state what belongs to a group that is no system (preserved in STEP provenance), so ${groups.length} `
     + `${groups.length === 1 ? 'group has' : 'groups have'} no members in the file: ${namesOf(groups)}.`;
+}
+
+const GEOREFERENCING_REASONS: Record<Exclude<Ifc5GeoreferenceLeftOut['reason'], 'notCarried'>, (named: string, value: string) => string> = {
+  epsgCode: (_, value) => `the name of the coordinate reference system has to hold one EPSG code and is ${JSON.stringify(value)}`,
+  geographic: (_, value) => `IFCX holds no coordinates in degrees, and ${JSON.stringify(value)} is a geographic system`,
+  mapUnit: (_, value) => `the map unit${value && ` ${JSON.stringify(value)}`} cannot be converted to metres`,
+  incomplete: (named) => `the file does not state ${named}`,
+  invalid: (named) => `IFCX does not allow the value of ${named}`,
+  factors: (named) => `IFCX has one scale, and ${named} differ`,
+  recordEdits: () => 'its records were edited',
+};
+
+function georeferencingWarning({ reason, attributes, value = '' }: Ifc5GeoreferenceLeftOut): string {
+  const named = attributes.join(', ');
+  return reason === 'notCarried' ? `IFCX has no place for ${named} of the coordinate reference system (preserved in STEP provenance).`
+    : `The georeferencing is not written (preserved in STEP provenance): ${GEOREFERENCING_REASONS[reason](named, value)}.`;
 }
 
 /** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */

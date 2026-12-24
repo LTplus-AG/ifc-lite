@@ -4,12 +4,15 @@
 
 /**
  * What the session's georeferencing edits change. The edits alone do not tell: undo and typing the old value back both
- * leave that value behind as an entry (#14719). The answer depends on who asks: the IFCX note compares with the values
+ * leave that value behind as an entry (#14719). The answer depends on who asks: an IFCX export compares with the values
  * the panel shows, the count of a STEP export with the records that export edits.
  */
 
 import type { TranslationKey } from '@/i18n';
-import { declaresMapConversionScaled, isExpressibleMapUnit } from '@ifc-lite/export';
+import {
+  declaresMapConversionScaled, isExpressibleMapUnit, resolveIfc5Georeference, type Ifc5Georeference, type Ifc5GeoreferenceLeftOut,
+} from '@ifc-lite/export';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, parseSourceHeader,
   type IfcDataStore, type MapConversion,
@@ -17,6 +20,7 @@ import {
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
+import { pendingGeorefFields } from './pending-georef-fields';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
@@ -152,17 +156,43 @@ function losesValues(
   return !declaresMapConversionScaled(header?.schemaIdentifiers?.[0] ?? target);
 }
 
+/** Why an IFCX file has no georeferencing, or not all of it (#14805). */
+const IFCX_NOTES = {
+  notCarried: 'exportDialog.ifcxGeoref.notCarried', epsgCode: 'exportDialog.ifcxGeoref.epsgCode', geographic: 'exportDialog.ifcxGeoref.geographic',
+  mapUnit: 'exportDialog.ifcxGeoref.mapUnit', incomplete: 'exportDialog.ifcxGeoref.incomplete', invalid: 'exportDialog.ifcxGeoref.invalid',
+  factors: 'exportDialog.ifcxGeoref.factors', recordEdits: 'exportDialog.ifcxGeoref.recordEdits',
+} as const satisfies Record<Ifc5GeoreferenceLeftOut['reason'], TranslationKey>;
+
+export const ifcxGeorefNotes = (leftOut: readonly Ifc5GeoreferenceLeftOut[]): TranslationKey[] => leftOut.map(({ reason }) => IFCX_NOTES[reason]);
+
+/** The edits in effect, for an IFCX export. An undone edit leaves the 0 the panel shows for a coordinate the file does not state. */
+export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
+  if (!changesGeoreferencing(dataStore, edits)) return undefined;
+  const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown> } = { mapConversion: {}, projectedCRS: {} };
+  for (const { entity, field, value } of pendingGeorefFields(dataStore, edits)) inEffect[entity][field] = value;
+  return inEffect;
+}
+
+/** The georeferencing an IFCX export writes, and what it leaves out. `changesOnly`: that of the edits alone. */
+export function ifcxGeoreferencing(
+  dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, mutationView: MutablePropertyView | null | undefined, changesOnly: boolean,
+): Ifc5Georeference {
+  return dataStore ? resolveIfc5Georeference({ dataStore, mutationView, georefMutations: ifcxGeorefEdits(dataStore, edits), changesOnly }) : { leftOut: [] };
+}
+
 /**
  * A model's pending georeferencing edits. `edited` is what the warnings before they are lost count, `written` whether
  * the model's own file gets any of them, and `leftOut` the note to show when it does not get all. One edit can do both:
  * a plain IfcMapConversion takes new Eastings but not the factors changed beside them (#14804).
  */
 export function pendingGeoreferencing(
-  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: MutablePropertyView | null | undefined,
 ): { edited: boolean; written: boolean; leftOut: TranslationKey | null } {
   if (schemaVersion === 'IFC5') {
-    const edited = changesGeoreferencing(dataStore, edits);
-    return { edited, written: false, leftOut: edited ? 'exportDialog.ifcxGeorefNote' : null };
+    if (!changesGeoreferencing(dataStore, edits)) return { edited: false, written: false, leftOut: null };
+    const { value, leftOut } = ifcxGeoreferencing(dataStore, edits, view, true);
+    // Neither written nor left out is an edit that says the same in metres: the model's own file has it already.
+    return { edited: true, written: value !== undefined, leftOut: ifcxGeorefNotes(leftOut)[0] ?? null };
   }
   const written = writesGeoreferencing(dataStore, edits, view);
   const leftOut = written ? losesValues(schemaVersion, dataStore, edits, view) : changesGeoreferencing(dataStore, edits);

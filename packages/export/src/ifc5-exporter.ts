@@ -33,6 +33,7 @@ import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
+import { writeIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { writeSystemMembers } from './ifc5-systems.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
@@ -283,8 +284,9 @@ export class Ifc5Exporter {
       for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null, sourceTree)) nodes.push(place);
     }
     nodes.push(...appearance.images);
+    const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
     const stepSchemas = options.preserveStep
-      ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes) : {};
+      ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes, options.georefMutations) : {};
 
     // Determine required imports by scanning which attribute namespaces are used
     const imports = collectRequiredImports(nodes);
@@ -299,7 +301,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...stepSchemas },
+      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
       data: nodes,
     };
 
@@ -320,6 +322,7 @@ export class Ifc5Exporter {
         leftOutElements,
         parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
         groupMembersLeftOut,
+        georeferencingLeftOut: georeference.leftOut,
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
       },

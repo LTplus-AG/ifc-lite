@@ -95,5 +95,13 @@ export function extractMapConversion(entity: IfcEntity): MapConversion | null {
     factorX: getNumber(entity.attributes[8]) || undefined,
     factorY: getNumber(entity.attributes[9]) || undefined,
     factorZ: getNumber(entity.attributes[10]) || undefined,
+    ...unstatedCoordinates(entity.attributes[2], entity.attributes[3], entity.attributes[4]),
   };
+}
+
+/** Which of the three mandatory coordinates have no value. Every reader reports them as 0. */
+export function unstatedCoordinates(eastings: unknown, northings: unknown, orthogonalHeight: unknown): Pick<MapConversion, 'unstated'> {
+  const values = { eastings, northings, orthogonalHeight };
+  const unstated = (['eastings', 'northings', 'orthogonalHeight'] as const).filter(name => getNumber(values[name]) === undefined);
+  return unstated.length ? { unstated } : {};
 }

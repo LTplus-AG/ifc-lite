@@ -25,11 +25,12 @@ function pointHeight(coordinates: string | undefined): number {
  * (#14578). Reads only the records on the way, and nothing at all when every
  * storey has an elevation. The saved index keeps the file's own values, so an
  * index saved before this rule needs no new scan. Closing the model aborts
- * `signal`, which stops the reading.
+ * `signal`, which stops the reading. `unreadStoreys` counts those whose height
+ * stays unknown because the reading reached its limits.
  */
 export async function addPlacementElevations(
   file: UnboundedFileReader,
-  index: Pick<ScanCompletePayload, 'spatialTree' | 'blocks'>,
+  index: Pick<ScanCompletePayload, 'spatialTree' | 'blocks' | 'unreadStoreys'>,
   signal: AbortSignal,
 ): Promise<void> {
   const { nodes } = index.spatialTree;
@@ -39,8 +40,10 @@ export async function addPlacementElevations(
     .map((node) => [node.expressId, node.expressId]));
   if (at.size === 0) return;
   const blocks = EntityBlockIndex.fromSerialized(index.blocks);
+  let unread = 0;
   const readArgs = async () => {
-    const { records } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
+    const { records, truncated } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
+    if (truncated) for (const id of at.values()) if (!records.has(id)) unread++;
     return [...at].flatMap(([storey, id]) => {
       const record = records.get(id);
       return record ? [[storey, splitStepArgs(record.body)] as const] : [];
@@ -53,6 +56,7 @@ export async function addPlacementElevations(
     }));
   }
   const heights = new Map((await readArgs()).map(([storey, args]) => [storey, pointHeight(args[0])]));
+  index.unreadStoreys = unread;
   index.spatialTree = {
     ...index.spatialTree,
     nodes: nodes.map((node) => ({ ...node, elevation: heights.get(node.expressId) ?? node.elevation })),

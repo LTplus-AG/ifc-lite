@@ -22,8 +22,8 @@ import {
 import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
-import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
-import { fetchStepRecords, MAX_BLOCK_READ_BYTES, type UnboundedFileReader } from './step-record-fetch.js';
+import type { DecodedStepRecord } from './step-record-decode.js';
+import { fetchStepRecords, RECORD_LIMITS, UnreadRecordError, type LocatedStepRecord, type UnboundedFileReader } from './step-record-fetch.js';
 import type { ProductBoundsSource } from './unbounded-product-bounds.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
@@ -74,6 +74,7 @@ export class UnboundedDataStore implements IfcDataStore {
   private readonly hydrated = new Map<number, HydratedEntry>();
   /** Active single-slot fallback for an entry whose retained bytes exceed `MAX_HYDRATED_BYTES`. */
   private activeOversized: { uid: number; entry: HydratedEntry } | null = null;
+  private readonly unread = new Set<number>();
   private activeEntityId: number | null = null;
   private readonly inFlight = new Map<string, Promise<HydratedEntry | null>>();
   private readonly spatialMeta = new Map<number, { name: string; type: string }>();
@@ -167,6 +168,7 @@ export class UnboundedDataStore implements IfcDataStore {
   clearHydrationCache(): void {
     this.hydrationGeneration++;
     this.hydrated.clear();
+    this.unread.clear();
     this.activeOversized = null;
     this.hydratedBytes = 0;
     this.notifyHydrationListeners({ kind: 'invalidated' });
@@ -182,6 +184,8 @@ export class UnboundedDataStore implements IfcDataStore {
 
   isIndexReady(): boolean { return this.indexReady; }
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
+  /** Its record could not be looked for in the whole file. */
+  isEntityUnread(expressId: number): boolean { return this.unread.has(expressId >>> 0); }
   isEntityHydrated(expressId: number): boolean { return this.hydrated.has(expressId >>> 0); }
   isEntitySetsTruncated(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.setsTruncated); }
   hasOmittedPredefinedSets(expressId: number): boolean { return Boolean(this.getCached(expressId >>> 0)?.predefinedSetsOmitted); }
@@ -240,17 +244,13 @@ export class UnboundedDataStore implements IfcDataStore {
     for (const fn of this.hydrationListeners) fn(event);
   }
 
-  /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. */
-  async fetchStepRecord(expressId: number): Promise<(DecodedStepRecord & { byteOffset: number }) | null> {
+  /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. Rejects when a part of the file it can stand in is not read. */
+  async fetchStepRecord(expressId: number): Promise<LocatedStepRecord | null> {
     const uid = expressId >>> 0;
-    const spans = this.blocks.findSpansForId(uid);
-    for (const sp of spans) {
-      if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) continue;
-      const buf = await this.file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer();
-      const rec = findStepRecordInBlock(new Uint8Array(buf), uid);
-      if (rec) return { ...rec, byteOffset: sp.start + rec.localOffset };
-    }
-    return null;
+    const { records, truncated } = await fetchStepRecords(this.file, this.blocks, [uid], Infinity, undefined, RECORD_LIMITS);
+    const record = records.get(uid);
+    if (!record && truncated) throw new UnreadRecordError(uid);
+    return record ?? null;
   }
 
   /** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. */
@@ -281,10 +281,12 @@ export class UnboundedDataStore implements IfcDataStore {
     if (!this.indexReady) return null;
     const { hi, lo } = fnv1a64Ascii(guid);
     const candidates = await this.opfs.lookupGuid(hi, lo);
+    let unread: unknown;
     for (const id of candidates) {
-      const ent = await this.getEntityAsync(id);
+      const ent = await this.getEntityAsync(id).catch((error: unknown) => { unread = error; return null; });
       if (ent && ent.globalId === guid) return ent.expressId;
     }
+    if (unread) throw unread;
     return null;
   }
 
@@ -321,7 +323,10 @@ export class UnboundedDataStore implements IfcDataStore {
   }
 
   private async runHydration(uid: number, gen: number): Promise<HydratedEntry | null> {
-    const rec = await this.fetchStepRecord(uid);
+    const rec = await this.fetchStepRecord(uid).catch((error: unknown) => {
+      if (error instanceof UnreadRecordError && this.hydrationGeneration === gen) this.unread.add(uid);
+      throw error;
+    });
     if (!rec) return null;
     const entity = decodeEntitySummary(rec, this.schemaVersion);
 

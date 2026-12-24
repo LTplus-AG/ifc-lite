@@ -161,7 +161,7 @@ export function isRecoverableClosureLimitError(error: unknown): boolean {
   return error instanceof RangeError && isRecoverableClosureLimitMessage(error.message);
 }
 
-/** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
+/** Never splits a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   return planSparseReads(index, ids, budget).reads.map(({ start, byteLength }) => ({ start, byteLength }));
 }

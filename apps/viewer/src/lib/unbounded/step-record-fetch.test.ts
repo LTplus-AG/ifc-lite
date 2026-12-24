@@ -1,0 +1,85 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { afterEach, describe, it, mock } from 'node:test';
+import { EntityBlockIndex } from './entity-block-index.js';
+import { addPlacementElevations } from './storey-placement-elevation.js';
+import { UnboundedDataStore } from './unbounded-data-store.js';
+import { SPATIAL_STOREY } from './unbounded-spatial-tree.js';
+
+const MIB = 1024 * 1024, HIGH = 1_000_000;
+
+/** `count` blocks of `length` bytes, one behind the other. Each holds a low and a high id, as when both alternate in the file. */
+function wideBlocks(count: number, length: number) {
+  const index = new EntityBlockIndex(count), column = (of: (i: number) => number) => Uint32Array.from({ length: count }, (_, i) => of(i));
+  index.appendBatch(column(() => 1), column(i => HIGH + i), column(i => i * length), new Uint32Array(count), column(() => length));
+  return { index, blocks: index.finalize() };
+}
+
+/** A file without any record that counts what is read of it. */
+function blankFile(size: number) {
+  const file = { size, bytes: 0, reads: 0, slice: (start = 0, end = size) => {
+    file.reads++;
+    file.bytes += end - start;
+    return { arrayBuffer: async () => new ArrayBuffer(end - start) };
+  } };
+  return file;
+}
+
+const storeys = (count: number) => ({ nodes: Array.from({ length: count }, (_, i) =>
+  ({ expressId: 1000 + i, kind: SPATIAL_STOREY, elevation: Number.NaN, name: '', parentId: 0, containedCount: 0 })) });
+
+describe('records in a file whose ids say little about their place (#14661)', () => {
+  afterEach(() => mock.restoreAll());
+
+  /** Count the candidate blocks that the index hands out, by whichever way. */
+  function countCandidates() {
+    const seen = { count: 0 }, { findSpansForId, blocksInFileOrder } = EntityBlockIndex.prototype;
+    mock.method(EntityBlockIndex.prototype, 'findSpansForId', function (this: EntityBlockIndex, ...args: Parameters<typeof findSpansForId>) {
+      const spans = findSpansForId.apply(this, args);
+      seen.count += spans.length;
+      return spans;
+    });
+    if (blocksInFileOrder) mock.method(EntityBlockIndex.prototype, 'blocksInFileOrder', function (this: EntityBlockIndex, ...args: Parameters<typeof blocksInFileOrder>) {
+      const blocks = blocksInFileOrder.apply(this, args);
+      seen.count += blocks?.length ?? 0;
+      return blocks;
+    });
+    return seen;
+  }
+
+  it('looks at each block once for all storeys together', async () => {
+    const seen = countCandidates(), file = blankFile(2000 * 64);
+    const index = { spatialTree: storeys(1000), blocks: wideBlocks(2000, 64).blocks };
+    await addPlacementElevations(file, index, new AbortController().signal);
+    assert.ok(seen.count <= 2000, `${seen.count} candidates`);
+    assert.equal(index.spatialTree.nodes.length, 1000);
+  });
+
+  it('gives up before the first read when there are too many places, and says for how many storeys', async () => {
+    const seen = countCandidates(), file = blankFile(300_000 * 64);
+    const index: Parameters<typeof addPlacementElevations>[1] = { spatialTree: storeys(3), blocks: wideBlocks(300_000, 64).blocks };
+    await addPlacementElevations(file, index, new AbortController().signal);
+    assert.deepEqual([seen.count, file.reads], [0, 0]);
+    assert.equal(index.unreadStoreys, 3);
+  });
+
+  it('reads at most 64 MiB for a single record, and never says that the file lacks it', async () => {
+    const file = blankFile(100 * MIB), { index } = wideBlocks(400, MIB / 4);
+    const opfs = { lookupGuid: async () => [5000] };
+    const store = new UnboundedDataStore(file, index, opfs as never, 'IFC4', 1);
+    store.updateIndex(index, 1, 1);
+    await assert.rejects(store.fetchStepRecord(5000), /#5000 could not be looked for/);
+    assert.ok(file.bytes > 60 * MIB && file.bytes <= 64 * MIB, `${file.bytes} bytes`);
+    await assert.rejects(store.findByGlobalIdAsync('0123456789abcdefghijkl'), /#5000 could not be looked for/);
+    assert.equal(store.isEntityUnread(5000), false);
+    await assert.rejects(store.hydrateEntityAsync(5000));
+    assert.equal(store.isEntityUnread(5000), true, 'the panel can say so');
+    store.updateIndex(index, 1, 1);
+    assert.equal(store.isEntityUnread(5000), false);
+    // An id beyond all blocks is not in the file.
+    assert.equal(await store.fetchStepRecord(HIGH + 400), null);
+  });
+});

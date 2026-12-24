@@ -1264,6 +1264,13 @@ materials, property sets, and georeferencing) plus a compact
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
 
+An element in one colour is written as one mesh on its own node. An element whose
+pieces have different colours or opacities gets one child mesh node per colour
+(and a textured one gets a node per piece), so a fully transparent piece does
+not hide the others. These child nodes have no class: readers show them as part
+of their element. The order in which the pieces arrive in `geometryResult.meshes`
+does not change the file. `stats.meshCount` counts the mesh nodes written.
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional

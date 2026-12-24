@@ -81,7 +81,7 @@ const EXPORTS: Record<string, () => Promise<unknown>> = {
     const { geometryResult, ifcDataStore: dataStore, idOffset, maxExpressId } = model();
     const { content } = await exportModelIfcx({ modelId: MODEL, geometryResult, idOffset, maxExpressId, models: state().models, dataStore, options: { includeGeometry: true, includeProperties: false, onlyTreeEntities: false } });
     const { data } = JSON.parse(content) as { data: { path: string; attributes?: Record<string, unknown> }[] };
-    return data.filter(({ attributes }) => attributes?.['usd::usdgeom::mesh']).map(({ path, attributes }) => [path, attributes?.['usd::usdgeom::mesh'], attributes?.['bsi::ifc::presentation::diffuseColor']]);
+    return data.filter(({ attributes }) => attributes?.['usd::usdgeom::mesh']).map(({ path, attributes }) => [path, attributes?.['usd::usdgeom::mesh'], attributes?.['bsi::ifc::presentation::diffuseColor'], attributes?.['bsi::ifc::presentation::opacity']]);
   },
   async glb() {
     const { blob } = await produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' });
@@ -112,7 +112,7 @@ it('#14770 every export writes the same shapes when the file is opened again', a
   await firstOpening();
   const first = await outputs();
   assert.equal((first.shapes as { totalTriangles: number }).totalTriangles, 72, 'three ordinary boxes and three instanced ones');
-  assert.deepEqual(['ifcx', 'glb', 'kmz', 'viewPdf'].map((name) => (first[name] as unknown[]).length), [5, 6, 6, 6], 'IFCX writes one shape per element');
+  assert.deepEqual(['ifcx', 'glb', 'kmz', 'viewPdf'].map((name) => (first[name] as unknown[]).length), [6, 6, 6, 6], 'also the two colours of wall 5, which IFCX merged into one shape (#14901)');
   await reopen();
   assert.deepEqual(await outputs(), first);
   assert.equal(model().geometryResult.meshes.length, 0, 'an export does not keep the shapes in memory');

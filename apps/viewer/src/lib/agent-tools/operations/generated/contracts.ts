@@ -1830,6 +1830,7 @@ export const operationContracts: readonly OperationContract[] = [
         model_id: str(),
         changes: int(),
         skipped_psets: int(),
+        warnings: s21(),
         georeferencing_left_out: bool(),
         elements_left_out: s21()
       })),

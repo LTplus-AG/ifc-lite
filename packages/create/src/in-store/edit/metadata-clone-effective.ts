@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
-import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET, propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { copiedUnits } from '../copied-quantity-unit.js';
 import { readFileRecord } from '../step-record-attrs.js';
 import { carryDetachedSets } from '../deleted-definitions.js';
 
@@ -49,47 +50,57 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   const quantities = namedMembers(view.getQuantitiesForEntity(source).filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
-    + quantities.reduce((sum, set) => sum + 1 + set.members.length, 0)
+    + quantities.reduce((sum, set) => sum + 1 + set.members.length
+      + set.members.filter(quantity => view.getQuantityMutation(source, set.name, quantity.name)?.unitRemoved).length, 0)
     + changes.filter(change => change.deleted || change.setGlobalId !== undefined).length);
   const total = (writesByEditor.get(editor) ?? 0) + writes;
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');
   writesByEditor.set(editor, total);
+  const units = copiedUnits(store, view, source);
   for (const target of targets) {
-    const existingProperties = new Set(view.getForEntity(target).map(set => set.name));
+    const targetSets = view.getForEntity(target), existingProperties = new Set(targetSets.map(set => set.name));
+    // The inputs of a parametric object are read-only: such a target keeps its own, whatever the source changed in a set of that name.
+    const inputs = targetSets.some(set => set.globalId === PARAMETER_VALUES_SET) ? PARAMETER_VALUES_SET : undefined;
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
     for (const set of properties) {
+      if (set.name === inputs) continue;
       if (existingProperties.has(set.name)) {
         carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
-      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: property.unit })));
+      const propertyUnits = new Map(set.members.map(property => [property, units.property(property)] as const));
+      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property) })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The constructor preserves empty/null members; typed values also retain
       // their native declared data type through the normal mutation writer.
       for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(propertyKey(source, set.name, property.name))) {
-        view.setProperty(target, set.name, property.name, property.value, property.type, property.unit, false, property.dataType);
+        view.setProperty(target, set.name, property.name, property.value, property.type, propertyUnits.get(property), false, property.dataType);
       }
       existingProperties.add(set.name);
     }
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
     carryDetachedSets(store, editor, target, changes);
+    // The target may share a predefined set of the name, which stays (#14924).
     for (const { kind, setName, setGlobalId } of changes) {
-      if (setName === undefined || setGlobalId !== undefined) continue;
-      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
+      if (setName === undefined || setName === inputs || setGlobalId !== undefined) continue;
+      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName, { besidePredefined: true }));
       if (kind === 'qset-deleted' && !existingQuantities.has(setName)) retainDeletedSet(view, view.deleteQuantitySet(target, setName));
     }
     for (const change of changes) {
-      if (!change.deleted || change.setName === undefined) continue;
-      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName));
+      if (!change.deleted || change.setName === undefined || change.setName === inputs) continue;
+      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName, { besidePredefined: true }));
       if (change.kind === 'quantity' && !quantities.some(set => set.name === change.setName)) retainDeletedSet(view, view.deleteQuantitySet(target, change.setName));
     }
     for (const set of quantities) {
-      if (existingQuantities.has(set.name)) continue;
-      const mutation = view.createQuantitySet(target, set.name, set.members.map(quantity => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantity.unit })));
+      if (set.name === inputs || existingQuantities.has(set.name)) continue;
+      const quantityUnits = set.members.map((quantity, i) => units.quantity(set.from[i], quantity));
+      const mutation = view.createQuantitySet(target, set.name, set.members.map((quantity, i) => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantityUnits[i] ?? undefined })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isQuantitySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
+      // The copy may read the source's saved set, so a unit the session removed is removed here as well.
+      set.members.forEach((quantity, i) => { if (quantityUnits[i] === null) view.setQuantity(target, set.name, quantity.name, quantity.value, quantity.type, null); });
       existingQuantities.add(set.name);
     }
   }
@@ -117,15 +128,16 @@ function unroundedValue(store: IfcDataStore, view: MutablePropertyView, source: 
 }
 
 /** Named mutations claim the first owning instance of each member. Keep that
- * priority in the overlay while export retains the distinct saved definitions. */
+ * priority in the overlay while export retains the distinct saved definitions.
+ * `from` holds the set each member was read from. */
 function namedMembers<S extends { name: string }, M extends { name: string }>(
   sets: readonly S[], members: (set: S) => readonly M[],
-): { name: string; members: M[] }[] {
-  const groups = new Map<string, { name: string; members: M[]; names: Set<string> }>();
+): { name: string; members: M[]; from: S[] }[] {
+  const groups = new Map<string, { name: string; members: M[]; from: S[]; names: Set<string> }>();
   for (const set of sets) {
-    const group = groups.get(set.name) ?? { name: set.name, members: [], names: new Set<string>() };
+    const group = groups.get(set.name) ?? { name: set.name, members: [], from: [], names: new Set<string>() };
     for (const member of members(set)) if (!group.names.has(member.name)) {
-      group.names.add(member.name); group.members.push(member);
+      group.names.add(member.name); group.members.push(member); group.from.push(set);
     }
     groups.set(set.name, group);
   }

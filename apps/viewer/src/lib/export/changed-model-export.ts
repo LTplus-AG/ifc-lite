@@ -68,7 +68,7 @@ export async function exportChangedModelToStep(
     content = spliceScheduleIntoExport({ content }, modelId, dataStore, invocation.scheduleState).content;
   }
 
-  return packagePortableIfcAsync(modelId, content, serialized.resources);
+  return { ...await packagePortableIfcAsync(modelId, content, serialized.resources), warnings: result.stats.warnings };
 }
 
 /**

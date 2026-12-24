@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 
 function viewWithSets(): MutablePropertyView {
   const view = new MutablePropertyView(null, 'm');
@@ -258,5 +259,64 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     const sets = view.getForEntity(60);
     expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
     expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Reference', 'NewMember']);
+  });
+
+  /** An ordinary set was deleted by name before the reader listed the predefined one (#14924). */
+  function deletedBeforeReader(): MutablePropertyView {
+    const view = new MutablePropertyView(null, 'm');
+    const ordinary = { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 250 }, { name: 'Other', type: PropertyValueType.Real, value: 5 }] };
+    view.setOnDemandExtractor(() => [ordinary]);
+    view.deletePropertySet(60, 'Twin');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] }, ordinary]);
+    return view;
+  }
+
+  it('a deletion by name never hides the predefined set, whose own values are read (#14924)', () => {
+    const view = deletedBeforeReader();
+    expect(view.getForEntity(60)).toEqual([{ name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] }]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
+    expect(view.getPropertyValue(60, 'Twin', 'Other')).toBeNull();
+    expect(view.getEffectiveChanges(60).map(change => [change.kind, change.setName])).toEqual([['pset-deleted', 'Twin']]);
+    expect(() => view.setProperty(60, 'Twin', 'LiningDepth', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+  });
+
+  it('a new ordinary set after such a deletion is listed beside the predefined one (#14924)', () => {
+    const view = deletedBeforeReader();
+    view.createPropertySet(60, 'Twin', [{ name: 'New', value: 1, type: PropertyValueType.Integer }], true);
+    expect(view.getForEntity(60).map(set => [set.predefined ?? false, set.properties.map(p => p.name)])).toEqual([[true, ['LiningDepth']], [false, ['New']]]);
+  });
+
+  it('deletes an ordinary set beside a predefined one only when asked to, and undoes it (#14924)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    const before = view.getForEntity(60);
+    expect(() => view.deletePropertySet(60, 'Twin')).toThrow(/predefined property set/);
+    const mutation = view.deletePropertySet(60, 'Twin', { besidePredefined: true });
+    expect(view.getForEntity(60).map(set => set.globalId)).toEqual(['g1']);
+    expect(mutation.besidePredefined).toBe(true);
+    const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) }, reopened = new MutablePropertyView(null, 'm');
+    restoreOverlay(reopened, snapshotOverlay(view, options), options);
+    expect(reopened.getMutations().map(row => row.besidePredefined)).toEqual([true]);
+    expect(mutation.setOverlay!.after.entries.map(([key]) => key)).toEqual(['60:Twin:Other']);
+    view.restoreSetOverlay(mutation.setOverlay!.before);
+    expect(view.getForEntity(60)).toEqual(before);
+    expect(view.hasChanges()).toBe(false);
+  });
+
+  it('refuses a GlobalId together with besidePredefined, which would delete every ordinary set of the name (#14924)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => ['g1', 'g2'].map(globalId => (
+      { name: 'Twin', globalId, properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] })));
+    // @ts-expect-error the two options exclude each other
+    expect(() => view.deletePropertySet(60, 'Twin', { globalId: 'g1', besidePredefined: true })).toThrow(/either a GlobalId or besidePredefined/);
+    expect(view.getMutations()).toEqual([]);
+    expect(view.getForEntity(60).map(set => set.globalId)).toEqual(['g1', 'g2']);
+    // An option that is present but not set does not hide the other one.
+    view.deletePropertySet(60, 'Twin', { globalId: 'g1', besidePredefined: undefined });
+    expect(view.getForEntity(60).map(set => set.globalId)).toEqual(['g2']);
   });
 });

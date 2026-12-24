@@ -55,7 +55,7 @@ export class Sandbox {
    * a retired module's heap for as long as the caller holds the sandbox.
    */
   private module: QuickJSWASMModule | null = null;
-  private config: Required<SandboxConfig>;
+  private config: Required<Omit<SandboxConfig, 'onExportWarnings'>> & Pick<SandboxConfig, 'onExportWarnings'>;
   private readonly state: SandboxEvalState = {
     runtime: null,
     vm: null,
@@ -127,6 +127,7 @@ export class Sandbox {
       jsonBridgeArguments: config.jsonBridgeArguments ?? false,
       network: config.network ?? { grants: [] },
       semantic: config.semantic ?? { grants: [] },
+      onExportWarnings: config.onExportWarnings,
     };
   }
 
@@ -174,7 +175,8 @@ export class Sandbox {
 
       // Build the bim API inside the sandbox
       this.state.bridge = buildBridge(
-        this.state.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments },
+        this.state.vm, this.sdk, this.config.permissions,
+        { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments, onExportWarnings: this.config.onExportWarnings },
         this.config.network.grants, this.config.network.transport, this.config.limits.maxDumpDepth,
         this.config.semantic.grants, this.config.semantic.runner,
       );

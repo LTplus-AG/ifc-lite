@@ -16,24 +16,35 @@ import { ToolErrorCode, ToolExecutionError } from '../errors.js';
  * Scoped rather than returning the buffer (#2183): each Rust exporter below
  * takes the WHOLE file, so the source really is materialised — but only for the
  * duration of one export, so the buffer never outlives the tool call.
+ *
+ * `warnings` is what baking the edits could not write, such as the unit of a
+ * value (#14672). A tool that writes an IFC file reports them with its result.
  */
 export async function withIfcBytes<T>(
   m: ReturnType<typeof resolveModel>,
-  fn: (bytes: Uint8Array) => Promise<T>,
+  fn: (bytes: Uint8Array, warnings: readonly string[]) => Promise<T>,
 ): Promise<T> {
   if (m.store.schemaVersion === 'IFC5') {
     throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'This export needs an IFC STEP model. The loaded model is IFCX.' });
   }
   if (m.backend.hasPendingChanges()) {
-    const content = m.bim.export.ifc(undefined, { includeMutations: true });
-    return fn(typeof content === 'string' ? new TextEncoder().encode(content) : content);
+    const warnings: string[] = [];
+    const content = m.bim.export.ifc(undefined, { includeMutations: true, onWarnings: list => { warnings.push(...list); } });
+    return fn(typeof content === 'string' ? new TextEncoder().encode(content) : content, warnings);
   }
-  if (m.store.source.byteLength > 0) return m.store.source.withMaterializedAsync(fn);
-  if (m.filePath) return fn(await readFile(m.filePath));
+  if (m.store.source.byteLength > 0) return m.store.source.withMaterializedAsync(bytes => fn(bytes, []));
+  if (m.filePath) return fn(await readFile(m.filePath), []);
   throw new ToolExecutionError({
     code: ToolErrorCode.UNSUPPORTED_OPERATION,
     message: 'Model has no in-memory source bytes and no file path to re-read for export.',
   });
+}
+
+/** The export's warnings as an IFC-writing tool returns them, in its text and its structured result; nothing without any. */
+export function exportWarnings(warnings: readonly string[]): { text: string; fields: { warnings?: string[] } } {
+  return warnings.length > 0
+    ? { text: warnings.map(warning => `\nWarning: ${warning}`).join(''), fields: { warnings: [...warnings] } }
+    : { text: '', fields: {} };
 }
 
 /**

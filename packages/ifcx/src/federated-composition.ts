@@ -75,9 +75,6 @@ export function composeFederated(
   const totalPaths = allPaths.size;
 
   for (const path of allPaths) {
-    // Skip hierarchical paths - they're references, not definitions
-    if (path.includes('/')) continue;
-
     const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
     rememberOwn(pre, pre);
     preComposed.set(path, pre);

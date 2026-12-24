@@ -264,8 +264,12 @@ async function seedModel(
     const idToPath = new Map<number, string>();
     const pathToId = new Map<string, number>();
     if (parsed.idToPath) {
+      const held = new Set(Array.from(collab.iterEntities(doc), ([path]) => path));
       for (const [id, path] of parsed.idToPath) {
-        const qualified = collab.prefixPathForSlot(slot, path);
+        // A room seeded before #14937 holds `/wall` as `/m0/wall`.
+        const before = path.startsWith('/') ? `${slot.pathPrefix}${path}` : '';
+        const now = collab.prefixPathForSlot(slot, path);
+        const qualified = !held.has(now) && held.has(before) ? before : now;
         idToPath.set(id, qualified);
         pathToId.set(qualified, id);
       }

@@ -61,9 +61,6 @@ export class PathIndex {
     // First pass: collect all direct path definitions
     for (const layer of layers) {
       for (const [path, nodes] of layer.nodesByPath) {
-        // Skip non-UUID paths for now (they're hierarchical references)
-        if (path.includes('/')) continue;
-
         let entry = this.byUuid.get(path);
         if (!entry) {
           entry = {

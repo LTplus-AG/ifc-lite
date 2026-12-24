@@ -73,15 +73,6 @@ export function unwrittenContent(
   return content.sort();
 }
 
-/** Nodes named by a path of child names, such as `wall/Window`, which several layers are composed without. */
-export function ignoredNodes(layers: readonly IfcxFile[], composed: ReadonlyMap<string, ComposedNode>): { path: string; layer: string }[] {
-  return layers.flatMap(({ header, data }, i) => {
-    const paths = new Set(data.map(({ path }) => path).filter(path => path.includes('/') && !composed.has(path)));
-    const id = paramRecord(header)?.id;
-    return [...paths].map(path => ({ path, layer: `layer ${i + 1}${typeof id === 'string' && id ? ` (${id})` : ''}` }));
-  });
-}
-
 /** Edges to nodes that no layer holds, as the path of the node and the edge. A deleted node is no loss. */
 export function danglingEdges(
   layers: readonly IfcxFile[], composed: ReadonlyMap<string, ComposedNode>, known: Pick<ReadonlyMap<string, unknown>, 'has'>,

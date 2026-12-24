@@ -61,9 +61,10 @@ While several models upload, the progress row names the model it is on
 ("model 2 of 3"). A recipient exports each room model separately. A shared
 STEP model with native authored annotations exports back to `.ifc` while its
 portable source covers the complete room model; other room models export to
-`.ifcx` (merged export is STEP-only). The IFCX file carries the model's own `/<GlobalId>`
-paths, never the room's slot, so it opens in any viewer and diffs against the
-other copy's export.
+`.ifcx` (merged export is STEP-only). The IFCX file carries the paths of the
+original file, never the room's slot, so it opens in any viewer, diffs against
+the other copy's export and can be laid over the original. In a room shared
+before a room could hold several models, the paths keep a leading slash.
 
 Textured models share their UV coordinates and image pixels with the geometry.
 Recipients do not need the original IFCZIP or access to its image filenames.

@@ -11,6 +11,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { LEGACY_ROOM_SLOT, roomModelIdFor, roomSlotRef } from './model-slot-ref.js';
 import { roomExportPathPrefix } from './room-export-paths.js';
+import { createCollabDoc, seedFromIfcx, seedFromStep, snapshotToIfcx } from '@ifc-lite/collab';
+import { RelationshipType } from '@ifc-lite/data';
+import { Ifc5Exporter } from '@ifc-lite/export';
+import { parseFederatedIfcx } from '@ifc-lite/ifcx';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { buildIfcxDataStore, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { buildStepSeedSource } from './step-seed.js';
 
 describe('roomExportPathPrefix (#4444)', () => {
   it('names the slot prefix for a recipient room model, in every slot', () => {
@@ -50,5 +57,73 @@ describe('roomExportPathPrefix (#4444)', () => {
     assert.equal(roomExportPathPrefix(live, roomModelIdFor('other-room', 'm0')), undefined);
     const off = { collabRoomId: null, collabRoomModels: new Map([[roomModelIdFor('r1', 'm0'), roomSlotRef(0)]]) };
     assert.equal(roomExportPathPrefix(off, 'room:r1:m0'), undefined);
+  });
+});
+
+describe('a change saved from a room is laid over the original file (#14937)', () => {
+  const roomId = 'ab12cd34ef56';
+  const slot = roomSlotRef(1);
+  const bytes = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer;
+  const read = async (text: string): Promise<IfcDataStore> => buildIfcxDataStore(await parseIfcx(bytes(text)), bytes(text));
+
+  /** Path, class, description and parents of every element. */
+  const elements = ({ entities, relationships }: Pick<IfcDataStore, 'entities' | 'relationships'>): string[] =>
+    Array.from(entities.expressId).slice(0, entities.count).map((id) => {
+      const parents = [RelationshipType.ContainsElements, RelationshipType.Aggregates].flatMap((type) => relationships.getRelated(id, type, 'inverse'));
+      return `${entities.getGlobalId(id)} ${entities.getTypeName(id)} "${entities.getDescription(id)}" in ${parents.map((parent) => entities.getGlobalId(parent)).join(' and ')}`;
+    }).sort();
+
+  /** What a recipient saves after describing the element `path` of the room's second model. */
+  async function savedFromRoom(seed: (doc: ReturnType<typeof createCollabDoc>) => void, path: string): Promise<string> {
+    const doc = createCollabDoc();
+    seed(doc);
+    const store = await read(JSON.stringify(snapshotToIfcx(doc, { slot })));
+    const id = Array.from(store.entities.expressId).find((row) => store.entities.getGlobalId(row) === `${slot.pathPrefix}/${path}`);
+    assert.ok(id, `${path} is in the room`);
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setAttribute(id, 'Description', 'edited');
+    const modelId = roomModelIdFor(roomId, slot.slotId);
+    const stripPathPrefix = roomExportPathPrefix({ collabRoomId: roomId, collabRoomModels: new Map([[modelId, slot]]) }, modelId);
+    return new Ifc5Exporter(store, null, view).export({ visibleOnly: true, isolatedEntityIds: new Set([id]), stripPathPrefix }).content;
+  }
+  async function check(original: string, seed: (doc: ReturnType<typeof createCollabDoc>) => void, path: string): Promise<void> {
+    const changes = await savedFromRoom(seed, path);
+    const over = await parseFederatedIfcx([{ name: 'original.ifcx', buffer: bytes(original) }, { name: 'changes.ifcx', buffer: bytes(changes) }]);
+    const before = elements(await read(original));
+    assert.deepEqual(elements(over), before.map((line) => line.startsWith(`${path} `) ? line.replace('""', '"edited"') : line));
+    assert.equal(before.filter((line) => line.startsWith(`${path} `)).length, 1);
+  }
+
+  const node = (path: string, code: string, children: Record<string, string> = {}) =>
+    ({ path, children, attributes: { 'bsi::ifc::class': { code, uri: '' }, 'bsi::ifc::prop::Name': path } });
+  // `wall` and `/wall` are two elements, and so are `a/wall` and `/a/wall`.
+  const walls = ['wall', '/wall', 'a/wall', '/a/wall', 'wall/', '0aBcDeFgHiJkLmNoPqRsT1'];
+  const ifcx = JSON.stringify({
+    header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
+    data: [node('project', 'IfcProject', { storey: '/storey' }), node('/storey', 'IfcBuildingStorey', Object.fromEntries(walls.map((path, i) => [`wall ${i}`, path]))),
+      ...walls.map((path) => node(path, 'IfcWall'))],
+  });
+  for (const path of walls) {
+    it(`IFCX: ${path}`, () => check(ifcx, (doc) => { seedFromIfcx(doc, ifcx, { slot: roomSlotRef(0) }); seedFromIfcx(doc, ifcx, { slot }); }, path));
+  }
+
+  it('STEP: over the full IFCX export of the original', async () => {
+    const guid = (n: number): string => `0aBcDeFgHiJkLmNoPqRsT${n}`;
+    const store = await new IfcParser().parseColumnar(bytes(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('o','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDINGSTOREY('${guid(2)}',$,'Storey',$,$,$,$,$,$,$);
+#3=IFCWALL('${guid(3)}',$,'Wall',$,$,$,$,$,$);
+#4=IFCWALL('${guid(4)}',$,'Wall',$,$,$,$,$,$);
+#5=IFCRELAGGREGATES('${guid(5)}',$,$,$,#1,(#2));
+#6=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(6)}',$,$,$,(#3,#4),#2);
+ENDSEC;
+END-ISO-10303-21;`), { disableWorkerScan: true });
+    await check(new Ifc5Exporter(store).export().content, (doc) => seedFromStep(doc, buildStepSeedSource(store, 'model', slot), { slot }), guid(3));
   });
 });

@@ -109,14 +109,14 @@ export function slotPath(slot: ModelSlotRef, guid: string): string {
 }
 
 /**
- * Qualify a file-defined IFCX path with the slot. IFCX paths may or may not
- * carry a leading slash; the result always has the form `<prefix>/<rest>` so
- * `pathInSlot` recognises it, and the original spelling is kept verbatim
- * after the prefix (a legacy slot returns the path unchanged).
+ * Qualify a file-defined IFCX path with the slot: `<prefix>/<path>`, the path
+ * verbatim, so `/wall` becomes `/m0//wall`. Dropping its slash put it on the
+ * path of a node `wall`, and no export could tell the two apart (#14937). A
+ * legacy slot returns the path unchanged.
  */
 export function prefixPathForSlot(slot: ModelSlotRef, path: string): string {
   if (slot.pathPrefix === '') return path;
-  return path.startsWith('/') ? `${slot.pathPrefix}${path}` : `${slot.pathPrefix}/${path}`;
+  return `${slot.pathPrefix}/${path}`;
 }
 
 /** Whether an entity path belongs to `slot` (every path belongs to the legacy slot). */

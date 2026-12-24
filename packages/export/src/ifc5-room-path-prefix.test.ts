@@ -5,9 +5,9 @@
 /**
  * `Ifc5ExportOptions.stripPathPrefix` (#4444): a store reconstructed from a
  * shared room keys its entities by room path (`/<slotId>/<GlobalId>`), and an
- * export of it must carry the model's own `/<GlobalId>` paths — the same file
- * a single-model room (`/<GlobalId>` keys, no slot) exports — with every
- * `children` reference re-homed the same way.
+ * export of it must carry the paths of the original file (#14937) — bare
+ * GlobalIds for a STEP model, the file's own paths for an IFCX one — with
+ * every `children` reference re-homed the same way.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -67,7 +67,7 @@ function exportNodes(store: IfcDataStore, stripPathPrefix?: string): IfcxNodeLik
 function entityNodes(nodes: IfcxNodeLike[]): Map<string, { children: string[]; name: unknown }> {
   const out = new Map<string, { children: string[]; name: unknown }>();
   for (const node of nodes) {
-    if (!node.path.startsWith('/')) continue; // the synthetic document root (a generated UUID)
+    if (!node.attributes?.['bsi::ifc::class']) continue; // the synthetic document root
     out.set(node.path, {
       children: Object.values(node.children ?? {}).filter((c): c is string => typeof c === 'string').sort(),
       name: node.attributes?.['bsi::ifc::prop::Name'],
@@ -78,8 +78,10 @@ function entityNodes(nodes: IfcxNodeLike[]): Map<string, { children: string[]; n
 
 describe('stripNodePathPrefix (#4444)', () => {
   it('removes the slot from a room path and leaves everything else alone', () => {
-    expect(stripNodePathPrefix('/m1/0BTBFw6f90Nfh9rP1dlXrb', '/m1')).toBe('/0BTBFw6f90Nfh9rP1dlXrb');
-    expect(stripNodePathPrefix('/m1/nested/ifcx/path', '/m1')).toBe('/nested/ifcx/path');
+    expect(stripNodePathPrefix('/m1/0BTBFw6f90Nfh9rP1dlXrb', '/m1')).toBe('0BTBFw6f90Nfh9rP1dlXrb');
+    expect(stripNodePathPrefix('/m1/nested/ifcx/path', '/m1')).toBe('nested/ifcx/path');
+    expect(stripNodePathPrefix('/m1//wall', '/m1')).toBe('/wall');
+    expect(stripNodePathPrefix('/m1/', '/m1')).toBe('/m1/'); // nothing would be left
     // Another slot, a bare STEP GlobalId, a legacy room path, a prefix that is
     // only a spelling prefix (`/m1` vs `/m10`), and no prefix at all.
     expect(stripNodePathPrefix('/m0/0BTBFw6f90Nfh9rP1dlXrb', '/m1')).toBe('/m0/0BTBFw6f90Nfh9rP1dlXrb');
@@ -92,16 +94,16 @@ describe('stripNodePathPrefix (#4444)', () => {
 });
 
 describe('Ifc5Exporter stripPathPrefix (#4444)', () => {
-  const singleModelRoom = storeKeyedBy((guid) => `/${guid}`);
+  const original = storeKeyedBy((guid) => guid);
   const slotM1 = storeKeyedBy((guid) => `/m1/${guid}`);
 
-  it('exports a slot-keyed store with exactly the paths and children of a single-model room export', () => {
-    const reference = entityNodes(exportNodes(singleModelRoom));
+  it('exports a slot-keyed store with exactly the paths and children of the original model', () => {
+    const reference = entityNodes(exportNodes(original));
     const stripped = entityNodes(exportNodes(slotM1, '/m1'));
-    expect([...stripped.keys()].sort()).toEqual([`/${GUIDS.storey}`, `/${GUIDS.wall}`, `/${GUIDS.slab}`].sort());
+    expect([...stripped.keys()].sort()).toEqual([GUIDS.storey, GUIDS.wall, GUIDS.slab].sort());
     expect(stripped).toEqual(reference);
     // Containment survives the re-homing: the storey lists both members by their stripped paths.
-    expect(stripped.get(`/${GUIDS.storey}`)?.children).toEqual([`/${GUIDS.wall}`, `/${GUIDS.slab}`].sort());
+    expect(stripped.get(GUIDS.storey)?.children).toEqual([GUIDS.wall, GUIDS.slab].sort());
   });
 
   it('without the option the slot leaks into every path (the pre-#4444 recipient export)', () => {

@@ -11,10 +11,9 @@
  * (or `/<GlobalId>` in a room shared before slots existed). That path is what
  * the mirror needs: an outbound edit names the room entity by it, and the
  * inbound apply resolves it by slot. It is not what an exported file should
- * carry: the slot is the room's namespace, not the model's, and two copies of
- * one file exported from a room must read like two exports of that file — the
- * `/<GlobalId>` paths a single-model room has always exported — so either
- * round-trips into a plain viewer and diffs against the other.
+ * carry: the slot is the room's namespace, not the model's. The file gets the
+ * paths of the original one, so that a change saved from the room can be laid
+ * over it (#14937).
  *
  * Only the recipient's reconstructed models are affected. An owner's models
  * are in a room slot too (`collabRoomModels` lists them) but keep their own

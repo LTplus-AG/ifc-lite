@@ -219,6 +219,11 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
 }
 
+/** Upload instanced shapes of another model, in global ids, as the drain of a streamed load does. */
+export function addOccurrences(scene: Scene, occurrences: [number, number, number?][], modelIndex: number): void {
+  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), modelIndex);
+}
+
 /** Give the model a view of edits, as the panels and a shared session do before the first one. */
 export function editable(): MutablePropertyView {
   const view = new MutablePropertyView(null, MODEL), store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;

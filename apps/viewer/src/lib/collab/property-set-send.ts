@@ -9,17 +9,28 @@
  */
 
 import type { CollabSession } from '@ifc-lite/collab';
-import type { PropertySet } from '@ifc-lite/data';
+import type { Property, PropertySet } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity } from './entity-paths';
 import { mirrorProperty, mirrorPropertyDelete, type CollabDocApi } from './mutation-bridge';
+import { propertyValueTypeFor } from './property-type';
 
 interface RoomMap { get(key: string): unknown; entries(): IterableIterator<[string, unknown]> }
 
-function roomSet(session: CollabSession, path: string, name: string): Map<string, { value?: unknown }> {
+interface RoomProperty { value?: unknown; type?: unknown }
+
+function roomSet(session: CollabSession, path: string, name: string): Map<string, RoomProperty> {
   const entity = session.doc.getMap('entities').get(path) as RoomMap | undefined;
   const set = (entity?.get('psets') as RoomMap | undefined)?.get(name) as RoomMap | undefined;
-  return new Map(set?.entries() as Iterable<[string, { value?: unknown }]> | undefined);
+  return new Map(set?.entries() as Iterable<[string, RoomProperty]> | undefined);
+}
+
+/** Whether the room has the property as it is here: the value, and the IFC type it is declared with. */
+function agrees(api: CollabDocApi, there: RoomProperty, { value, type, dataType }: Property): boolean {
+  if (there.value !== value || typeof there.type !== 'string') return false;
+  // Without a declared type only the kind of value is known here, and sending would replace a finer one in the room.
+  return dataType === undefined ? there.type === (api.PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel') || propertyValueTypeFor(there.type) === type
+    : there.type.toUpperCase() === dataType.toUpperCase();
 }
 
 /** `sets`: the sets of this name the element has now, none when it was removed. False when the room lacks the element. */
@@ -33,9 +44,9 @@ export function mirrorPropertySet(
   if (sets.length > 0 && wanted.size === 0) return false;
   const shared = roomSet(session, path, name);
   session.transact(() => {
-    for (const { name: property, value, type, dataType } of wanted.values()) {
-      const there = shared.get(property);
-      if (there && there.value === value) continue;
+    for (const own of wanted.values()) {
+      const { name: property, value, type, dataType } = own, there = shared.get(property);
+      if (there && agrees(api, there, own)) continue;
       mirrorProperty(api, session, store, entityId, name, property, value, type, dataType);
     }
     for (const property of shared.keys()) if (!wanted.has(property)) mirrorPropertyDelete(api, session, store, entityId, name, property);

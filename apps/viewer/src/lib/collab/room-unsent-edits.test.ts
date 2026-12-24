@@ -304,6 +304,14 @@ describe('a whole property set in a room (#14867)', () => {
     assert.deepEqual(sets.flatMap(({ properties }) => properties.map(({ name, value }) => [name, value])), [['Mark', 'M1']]);
   });
 
+  it('gives the room the type of a property too when only that changed', async (t) => {
+    const room = await join(t), there = () => collab.getPropertyValue(room.doc, room.path(WALL), 'Pset_Count', 'n');
+    for (const [type, name] of [[PropertyValueType.Integer, 'IfcInteger'], [PropertyValueType.Real, 'IfcReal']] as const) {
+      state().createPropertySet(room.modelId, room.id(WALL), 'Pset_Count', [{ name: 'n', value: 1, type }]);
+      assert.deepEqual([there()?.value, there()?.type], [1, name]);
+    }
+  });
+
   it('is gone for the others when it is removed, and an undo returns it', async (t) => {
     const room = await join(t);
     assert.equal(shared(room, 'Pset_Own', 'Status'), 'New');

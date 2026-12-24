@@ -157,6 +157,7 @@ export const noticesFr = {
   'notices.dxf.alignedToModel': 'Il est aligné sur le géoréférencement du modèle.',
   'notices.dxf.assumedMillimetres': 'Le fichier n’indique aucune unité ; le millimètre a donc été supposé. L’alignement sur le géoréférencement est désactivé, car une unité erronée placerait le dessin très loin ; activez-le manuellement une fois les unités confirmées.',
   // Placement and federation
+  'notices.placement.headingNotApplied': 'La rotation enregistrée de « {model} » n’a pas été appliquée : une version antérieure de la visionneuse l’avait enregistrée autour d’un point erroné, très éloigné du modèle. Tournez à nouveau le modèle.',
   'notices.placement.notRestored': 'Les placements de modèles enregistrés n’ont pas pu être restaurés. Vous pouvez importer un manifeste de placement.',
   'notices.placement.notSaved': 'Le placement du modèle est actif mais n’a pas pu être enregistré. Exportez un manifeste de placement pour le conserver.',
   'notices.placement.notStarted': 'Impossible de démarrer le repositionnement.',

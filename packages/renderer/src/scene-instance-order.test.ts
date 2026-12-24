@@ -11,6 +11,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import type { InstanceFrame } from './instance-frame.js';
 import { materializeShardOccurrences } from './scene-instance-materialization.js';
 import { Scene } from './scene.js';
 
@@ -68,6 +69,17 @@ const NORMALS: [string, (outward: number[]) => number[]][] = [
   ['both broad faces downward', (n) => (n[2] === 0 ? [0, 0, 0] : [0, 0, -1])],
 ];
 
+function mockDevice(): GPUDevice {
+  const buffer = ({ size }: GPUBufferDescriptor) => {
+    const data = new ArrayBuffer(size);
+    return { size, getMappedRange: () => data, unmap() {}, destroy() {} };
+  };
+  return {
+    limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
+    createBuffer: buffer, createBindGroup: () => ({}), queue: { writeBuffer() {} },
+  } as unknown as GPUDevice;
+}
+
 describe('triangle order of mirrored copies', () => {
   for (const [name, normal] of NORMALS) {
     it(`a thin box with ${name} faces outward in every copy`, () => {
@@ -116,14 +128,7 @@ describe('triangle order of mirrored copies', () => {
   });
 
   it('the scene hands out the same order, keyed or not, and joins no records that read it differently', () => {
-    const buffer = ({ size }: GPUBufferDescriptor) => {
-      const data = new ArrayBuffer(size);
-      return { size, getMappedRange: () => data, unmap() {}, destroy() {} };
-    };
-    const device = {
-      limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
-      createBuffer: buffer, createBindGroup: () => ({}), queue: { writeBuffer() {} },
-    } as unknown as GPUDevice;
+    const device = mockDevice();
     const box = thinBox(() => [0, 0, 0]);
     const mirrored: [number, Float32Array][] = [[0, scale(-3, 0.2, 1)]];
     for (const templateKeys of [undefined, ['21:7']]) {
@@ -136,6 +141,52 @@ describe('triangle order of mirrored copies', () => {
       assert.equal(piece.indices, mesh.indices, 'both ways out agree');
       scene.addInstancedShard(device, shard([box], mirrored, keyed));
       assert.equal(scene.getInstancedTemplates().length, 2);
+    }
+  });
+
+  it('keeps mirrored copies outward with a model alignment frame', () => {
+    const assertNormalsOutward = ({ positions: p, normals: n, indices }: MeshData, what: string): void => {
+      for (let t = 0; t < indices.length; t += 3) {
+        const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+        const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+        const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+        const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+        for (const k of [a, b, c]) {
+          const d = n[k] * fx + n[k + 1] * fy + n[k + 2] * fz;
+          assert.ok(d > 0, `${what}: normal opposes face (dot ${d})`);
+        }
+      }
+    };
+    const device = mockDevice();
+    const box = thinBox((n) => n);
+    const s = shard([box], [[0, scale(1, 1, 1)], [0, scale(-3, 0.2, 1)]], { ownOrder: true });
+
+    // Rotated + unevenly stretched positive-det frame (det = 2 * 2 * 0.5 = 2).
+    const c = Math.cos(Math.PI / 6) * 2, sn = Math.sin(Math.PI / 6) * 2;
+    const stretchedFrame: InstanceFrame = { map: (x, y, z) => [c * x + sn * z + 100, 0.5 * y + 5, -sn * x + c * z - 50] };
+    // Mirroring frame (det = -1): flips plain -> mirrored and mirrored -> double-mirrored.
+    const mirrorFrame: InstanceFrame = { map: (x, y, z) => [-x + 10, y, z] };
+
+    for (const [label, frame, plainVol, mirroredVol, mirroredKeepsTemplate] of [
+      ['stretched frame', stretchedFrame, 0.002, 0.0012, false],
+      ['mirroring frame', mirrorFrame, 0.001, 0.0006, true],
+    ] as const) {
+      const [plain, mirrored] = materializeShardOccurrences(s, 0, 'k', undefined, undefined, frame);
+      near(signedVolume(plain), plainVol, `${label} shard plain`);
+      near(signedVolume(mirrored), mirroredVol, `${label} shard mirrored`);
+      assertNormalsOutward(plain, `${label} shard plain`);
+      assertNormalsOutward(mirrored, `${label} shard mirrored`);
+      assert.equal(mirrored.indices === box.indices, mirroredKeepsTemplate, `${label} mirrored index sharing`);
+
+      const scene = new Scene();
+      scene.addInstancedShard(device, s, 1);
+      assert.equal(scene.setModelInstanceFrame(1, frame), true);
+      const [scenePlain] = scene.getInstancedMeshDataPieces(10) ?? [];
+      const [sceneMirrored] = scene.getInstancedMeshDataPieces(11) ?? [];
+      near(signedVolume(scenePlain), plainVol, `${label} scene plain`);
+      near(signedVolume(sceneMirrored), mirroredVol, `${label} scene mirrored`);
+      assertNormalsOutward(scenePlain, `${label} scene plain`);
+      assertNormalsOutward(sceneMirrored, `${label} scene mirrored`);
     }
   });
 });

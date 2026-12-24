@@ -16,7 +16,7 @@ use crate::generated::step_log_tables::{DEFINED_TYPE_BASES, SELECT_LEAVES, SELEC
 use crate::step_text::quoted;
 
 use super::attrs::is_real_slot;
-use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, step_integer, to_step_real};
+use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
 
 /// A value no STEP spelling exists for: a non-finite number where `$` is not a
 /// legal reading, or an INTEGER of 1e21 or more.
@@ -30,6 +30,15 @@ pub(crate) struct Unwritable(pub(crate) String);
 /// hence the scan rather than a binary search.
 fn express_base(token: &str) -> Option<&'static str> {
     DEFINED_TYPE_BASES.iter().find(|r| r.0.eq_ignore_ascii_case(token)).map(|r| r.1)
+}
+
+/// The base of a typed value's `token` in a file of `schema`: IFC4's, but for a
+/// count, which is an INTEGER in IFC4X3 (#14817).
+pub(crate) fn typed_base(token: &str, schema: &str) -> Option<&'static str> {
+    if token == super::counts::COUNT_MEASURE && super::counts::are_whole(schema) {
+        return Some("INTEGER");
+    }
+    express_base(token)
 }
 
 /// `coerceLogical`.
@@ -60,31 +69,32 @@ pub(crate) fn large_integer_digits(value: &Value) -> Option<String> {
 /// `serializeTypedMarker`: `IFC<TYPE>(<inner>)`, the inner value written for
 /// the type's EXPRESS base.
 pub(crate) fn typed_marker(type_name: &str, value: &Value) -> Result<String, Unwritable> {
-    let mut token = type_name.to_uppercase();
-    if !token.starts_with("IFC") {
-        token = format!("IFC{token}");
-    }
+    typed_marker_in(type_name, value, "IFC4")
+}
+
+/// The `IFC…` token a `{ typed }` marker's type is written as.
+pub(crate) fn typed_token(type_name: &str) -> String {
+    let token = type_name.to_uppercase();
+    if token.starts_with("IFC") { token } else { format!("IFC{token}") }
+}
+
+/// [`typed_marker`] with the type read in `schema`.
+fn typed_marker_in(type_name: &str, value: &Value, schema: &str) -> Result<String, Unwritable> {
+    let token = typed_token(type_name);
     // The token is written bare, outside any string quotes: a `(`, `;` or
     // newline in an untrusted `typed.type` would close the attribute list and
     // inject whole records into DATA (the class-name guard of EXPORT-STEP-26).
     if !super::entities::is_entity_name(&token) {
         return Err(Unwritable(format!("Cannot write {type_name:?} as a STEP type name: it is not an IFC identifier")));
     }
-    let inner = match express_base(&token) {
+    let inner = match typed_base(&token, schema) {
         Some("REAL") => to_step_real(js_to_number(value))?,
         Some("NUMBER") => match large_integer_digits(value) {
             Some(digits) => digits,
             None => to_step_real(js_to_number(value))?,
         },
-        Some("INTEGER") => match large_integer_digits(value) {
-            Some(digits) => digits,
-            None => {
-                let n = js_to_number(value).trunc();
-                step_integer(n).ok_or_else(|| {
-                    Unwritable(format!("Cannot write {} as a STEP INTEGER: it is not a finite value below 1e21", js_number_to_string(n)))
-                })?
-            }
-        },
+        // Rounded as the TypeScript writer does (#14819); `counts::note_records` names it.
+        Some("INTEGER") => super::counts::integer_digits(value)?,
         Some("BOOLEAN") => if coerce_logical(value) == Some(true) { ".T." } else { ".F." }.to_string(),
         Some("LOGICAL") => match coerce_logical(value) {
             Some(true) => ".T.".to_string(),
@@ -119,11 +129,11 @@ fn as_number(value: &Value, top: bool) -> Option<f64> {
 }
 
 /// `serializeStepValue(value, forceReal)`.
-pub(crate) fn step_value(value: &Value, force_real: bool) -> Result<String, Unwritable> {
-    step_value_at(value, force_real, false, true)
+pub(crate) fn step_value(value: &Value, force_real: bool, schema: &str) -> Result<String, Unwritable> {
+    step_value_at(value, force_real, schema, false, true)
 }
 
-fn step_value_at(value: &Value, force_real: bool, in_list: bool, top: bool) -> Result<String, Unwritable> {
+fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, top: bool) -> Result<String, Unwritable> {
     if value.is_null() {
         return Ok("$".to_string());
     }
@@ -147,7 +157,7 @@ fn step_value_at(value: &Value, force_real: bool, in_list: bool, top: bool) -> R
     }
     if let Value::Array(items) = value {
         let parts: Result<Vec<String>, Unwritable> =
-            items.iter().map(|v| step_value_at(v, force_real, true, false)).collect();
+            items.iter().map(|v| step_value_at(v, force_real, schema, true, false)).collect();
         return Ok(format!("({})", parts?.join(",")));
     }
     if let Value::Object(m) = value {
@@ -157,7 +167,7 @@ fn step_value_at(value: &Value, force_real: bool, in_list: bool, top: bool) -> R
         if let Some(typed) = m.get("typed") {
             let ty = typed.get("type").map(json_to_js_string).unwrap_or_default();
             let inner = typed.get("value").cloned().unwrap_or(Value::Null);
-            return typed_marker(&ty, &inner);
+            return typed_marker_in(&ty, &inner, schema);
         }
         return Ok("'[object Object]'".to_string());
     }
@@ -181,7 +191,7 @@ fn step_value_at(value: &Value, force_real: bool, in_list: bool, top: bool) -> R
 
 /// `serializeQualifiedSelectSlot`: a scalar in a SELECT slot written as the
 /// one defined-type member of its value's family, when there is exactly one.
-fn qualified_select(upper: &str, index: usize, value: &Value) -> Result<Option<String>, Unwritable> {
+fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str) -> Result<Option<String>, Unwritable> {
     let Some(select) = SELECT_SLOTS.iter().find(|r| r.0 == upper && usize::from(r.1) == index).map(|r| r.2) else {
         return Ok(None);
     };
@@ -206,7 +216,7 @@ fn qualified_select(upper: &str, index: usize, value: &Value) -> Result<Option<S
     for family in families {
         let matches: Vec<&str> = leaves.iter().filter(|(_, b)| b == family).map(|(m, _)| *m).collect();
         match matches.as_slice() {
-            [one] => return typed_marker(one, value).map(Some),
+            [one] => return typed_marker_in(one, value, schema).map(Some),
             [] => continue,
             _ => return Ok(None),
         }
@@ -238,23 +248,29 @@ fn token_is_real_literal(token: &str) -> bool {
 /// `serializePositionalOverride`.
 pub(crate) fn positional_override(upper: &str, index: usize, value: &Value, current: &str, schema: &str) -> Result<String, Unwritable> {
     if is_marker(value) {
-        return step_value(value, false);
+        return step_value(value, false, schema);
     }
-    if let Some(q) = qualified_select(upper, index, value)? {
+    if let Some(q) = qualified_select(upper, index, value, schema)? {
         return Ok(q);
     }
+    if let Some(digits) = super::counts::slot_digits(upper, index, value, schema)? {
+        return Ok(digits);
+    }
     let force_real = is_real_slot(upper, index, schema) || token_is_real_literal(current);
-    step_value(value, force_real)
+    step_value(value, force_real, schema)
 }
 
 /// `serializeAttributeSlot`: one authored attribute of a created entity.
 pub(crate) fn attribute_slot(upper: &str, index: usize, value: &Value, schema: &str) -> Result<String, Unwritable> {
     if is_marker(value) {
-        return step_value(value, false);
+        return step_value(value, false, schema);
     }
-    if let Some(q) = qualified_select(upper, index, value)? {
+    if let Some(q) = qualified_select(upper, index, value, schema)? {
         return Ok(q);
     }
-    step_value(value, is_real_slot(upper, index, schema))
-        .map_err(|e| Unwritable(format!("{upper} attribute {index}: {}", e.0)))
+    let named = |e: Unwritable| Unwritable(format!("{upper} attribute {index}: {}", e.0));
+    if let Some(digits) = super::counts::slot_digits(upper, index, value, schema).map_err(named)? {
+        return Ok(digits);
+    }
+    step_value(value, is_real_slot(upper, index, schema), schema).map_err(named)
 }

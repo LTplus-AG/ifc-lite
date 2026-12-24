@@ -103,17 +103,19 @@ pub fn export_step_with_log(
     opts: &StepOptions,
     log: &MutationLog,
 ) -> io::Result<(String, LogExportStats)> {
-    bake(content, opts, log, false, false)
+    bake(content, opts, log, false, None)
 }
 
 /// [`export_step_with_log`]; `fresh_sets` gives every regenerated set a new
 /// GlobalId, as the merge bake needs (`freshEditedSetGlobalIds`, #12616).
-/// `keep_quantity_numbers`: the merge leaves out what its own target lacks (#14882).
-pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, keep_quantity_numbers: bool) -> io::Result<(String, LogExportStats)> {
+/// `merge_target`: the schema of the merge this bake is for. The merge leaves out the
+/// `IfcQuantityNumber`s its target lacks (#14882), and that target decides whether a
+/// count keeps a fraction (#14817).
+pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, merge_target: Option<&str>) -> io::Result<(String, LogExportStats)> {
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buf = Vec::with_capacity(content.len());
-    let stats = emit(content, opts, explicit_schema, log, fresh_sets, keep_quantity_numbers, &mut buf)?;
+    let stats = emit(content, opts, explicit_schema, log, fresh_sets, merge_target, &mut buf)?;
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats))
 }
@@ -131,7 +133,7 @@ pub fn export_step_with_log_to_writer<W: Write>(
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, explicit_schema, log, false, false, &mut buffered)?;
+    let stats = emit(content, opts, explicit_schema, log, false, None, &mut buffered)?;
     buffered.flush()?;
     Ok(stats)
 }
@@ -220,7 +222,7 @@ fn emit<W: Write>(
     explicit_schema: Option<String>,
     log: &MutationLog,
     fresh_sets: bool,
-    keep_quantity_numbers: bool,
+    merge_target: Option<&str>,
     out: &mut W,
 ) -> io::Result<LogExportStats> {
     let mut src = Source::index(content);
@@ -242,6 +244,7 @@ fn emit<W: Write>(
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
+    pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(merge_target.unwrap_or(&target)));
     pass.warnings.extend(src.duplicates.iter().map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)));
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
@@ -255,6 +258,7 @@ fn emit<W: Write>(
     prepare::prepare_edited_lines(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
+    super::counts::note_records(&mut pass);
 
     let typed_properties = src.preserve_latin1 || (crate::schema_typed_properties::applies(&source_label, &target)
         && (!pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()));
@@ -272,7 +276,7 @@ fn emit<W: Write>(
             || !pass.left_out.is_empty() || pass.generated.iter().any(|(_, line)| crate::schema_quantity_number::omitted_record(line, &target).is_some())
             || upgrade.seeds(content).next().is_some());
     // Without a conversion only what this log wrote is left out: a record already in the file stays (#14882).
-    if !converting && !keep_quantity_numbers {
+    if !converting && merge_target.is_none() {
         let numbers: Vec<u32> = pass.generated.iter().chain(&pass.created_lines)
             .filter_map(|(_, line)| crate::schema_quantity_number::omitted_record(line, &target))
             .chain(retyped_numbers(&pass, &target)).collect();

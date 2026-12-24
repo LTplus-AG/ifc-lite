@@ -82,10 +82,10 @@ export function serializeNamedAttribute(
   if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())
     && (attrName === undefined || attrIndex(entityType, attrName, stepSourceSchema(schemaVersion)) === index)) {
     const digits = stepIntegerDigits(value.trim());
-    if (digits !== null) {
-      note?.(value, digits);
-      return digits;
-    }
+    // From 1e21 on only a REAL could be written, which is not valid here (#14817).
+    if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
+    note?.(value, digits);
+    return digits;
   }
   return serializeAttributeValue(value, currentToken, note);
 }

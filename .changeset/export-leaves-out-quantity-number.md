@@ -1,5 +1,6 @@
 ---
 "@ifc-lite/export": minor
+"@ifc-lite/wasm": minor
 "@ifc-lite/sdk": minor
 "@ifc-lite/cli": minor
 "@ifc-lite/viewer": minor

@@ -334,7 +334,7 @@ export function serializeStepValue(value: IfcAttributeValue, forceReal = false):
   return serializeSlotValue(value, { real: forceReal });
 }
 
-/** How a slot is written: REAL literals only, or whole numbers only (rounded). `note` is told of each whole number; `registry` has the types of the file, if not IFC4's. */
+/** How a slot is written: REAL literals only, or whole numbers only (rounded, also from text; refused from 1e21, #14817). `note` is told of each whole number; `registry` has the types of the file, if not IFC4's. */
 export interface SlotForm { real?: boolean; whole?: boolean; note?: NoteWhole; registry?: SchemaRegistry }
 
 /**
@@ -360,7 +360,7 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
       return '$';
     }
     if (form.real) return toStepReal(value);
-    if (form.whole && !Number.isInteger(value)) return serializeInnerByBase(value, 'INTEGER', form.note);
+    if (form.whole) return serializeInnerByBase(value, 'INTEGER', form.note);
     return Number.isInteger(value) ? integralToken(value) : toStepReal(value);
   }
   if (Array.isArray(value)) {
@@ -377,6 +377,7 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
     return serializeTypedMarker(value.typed.type, value.typed.value, form);
   }
   const trimmed = String(value).trim();
+  if (form.whole && isCompleteStepNumericLiteral(trimmed)) return serializeInnerByBase(trimmed, 'INTEGER', form.note);
   if (trimmed === '$' || trimmed === '*') return trimmed;
   if (/^#\d+$/.test(trimmed)) return trimmed;
   if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();

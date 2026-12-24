@@ -262,39 +262,54 @@ where
     bounds
 }
 
+/// How often [`ProjectUnitMap::placement_bounds`] may read a file's size in
+/// records that several units share.
+const SHARED_READS: usize = 16;
+
 impl ProjectUnitMap {
     /// [`scan_placement_bounds`] of a file whose projects use different units
     /// (#14634), in metres. A raw coordinate says nothing until its project is
     /// known, so the points are those an element reaches over its references,
-    /// each read in the units of that element; one that elements share counts
-    /// for the first. `own_scale` is the first project's. Elements whose unit
-    /// geometry refuses are passed over: for the first project it is `None`.
+    /// each read in the units of that element. One that elements in different
+    /// units share is a point in each of them. `own_scale` is the first
+    /// project's. Elements whose unit geometry refuses are passed over: for the
+    /// first project it is `None`.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn placement_bounds(&self, content: &[u8], own_scale: Option<f64>, decoder: &mut EntityDecoder) -> ModelBounds {
         let (mut placed, mut all) = (ModelBounds::new(), ModelBounds::new());
-        let mut seen: FxHashSet<u32> = FxHashSet::default();
-        let mut open: Vec<u32> = Vec::new();
+        // The elements of the first project's units, then those of each group.
+        let mut elements = vec![Vec::new(); self.groups().len() + 1];
         let mut scanner = EntityScanner::new(content);
         while let Some((element, kind, start, end)) = scanner.next_entity() {
-            if !crate::is_geometry_job(kind, &content[start..end]) {
-                continue;
+            if crate::is_geometry_job(kind, &content[start..end]) {
+                elements[self.group_of(element).map_or(0, |group| group + 1)].push(element);
             }
-            let scale = match self.scales_for(element) {
+        }
+        let mut seen: FxHashSet<u32> = FxHashSet::default();
+        let mut read = 0usize;
+        for (place, mut open) in elements.into_iter().enumerate() {
+            let scale = match place.checked_sub(1).map(|group| &self.groups()[group]) {
                 Some(scales) => scales.length_unit_refused.is_none().then_some(scales.geometry_length_scale()),
                 None => own_scale,
             };
             let Some(scale) = scale else { continue };
+            // Every group reads what it shares with the others once more. A file
+            // made of many units and one shared body would take forever, so past
+            // a few times its size a shared point counts for the earlier units.
+            if read <= content.len().saturating_mul(SHARED_READS) {
+                seen.clear();
+            }
             let point_of = |record: &StepRecord| {
                 let (x, y, z) = record.point_at(0)?;
                 let point = [x * scale, y * scale, z * scale];
                 in_mesh_range(point).then_some(point)
             };
-            open.push(element);
             while let Some(id) = open.pop() {
                 if !seen.insert(id) {
                     continue;
                 }
                 let Some(bytes) = decoder.get_raw_bytes(id) else { continue };
+                read += bytes.len();
                 let Some(record) = StepRecord::parse(bytes) else { continue };
                 if record.keyword_is(b"IFCCARTESIANPOINT") {
                     if let Some([x, y, z]) = point_of(&record) {

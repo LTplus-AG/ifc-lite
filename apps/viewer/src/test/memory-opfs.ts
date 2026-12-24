@@ -140,6 +140,8 @@ export class MemoryStorageWorker implements StorageWorker {
   private readonly dispatch;
   /** Set by a `close()` that does not return, or by a test: nothing comes from this worker any more. */
   stuck = false;
+  /** The browser does not free the files at once when this worker is terminated. */
+  keepsLocks = false;
 
   constructor(readonly opfs: MemoryOpfs) {
     const outer = opfs.onStuck;
@@ -163,7 +165,7 @@ export class MemoryStorageWorker implements StorageWorker {
 
   terminate(): void {
     this.terminated = true;
-    this.opfs.release(this);
+    if (!this.keepsLocks) this.opfs.release(this);
   }
 }
 

@@ -162,7 +162,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: '', done: 0, total: 0 });
     try {
-      const unread = storedSceneRead();
+      const unread = storedSceneRead(abortController.signal);
       if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
       const stamp = captureAnalysisStamp(true), since = rulesFrom ?? useViewerStore.getState();
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
@@ -265,7 +265,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     state.setClashRunning(true);
     let resolved: ClashRule[], tagInputs: ClashModelTagInputs | null, now: ViewerState;
     try {
-      const unread = storedSceneRead();
+      const unread = storedSceneRead(prepared.controller.signal);
       if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
       if (!stillWanted(myEpoch)) return;
       now = useViewerStore.getState();
@@ -324,7 +324,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: 'duplicates', done: 0, total: 0 });
     try {
-      const unread = storedSceneRead();
+      const unread = storedSceneRead(abortController.signal);
       if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
       const stamp = captureAnalysisStamp(true);
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);

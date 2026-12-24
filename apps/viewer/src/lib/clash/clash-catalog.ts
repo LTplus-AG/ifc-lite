@@ -70,7 +70,7 @@ export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
-  const unread = storedSceneRead();
+  const unread = storedSceneRead(signal);
   if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const begun = useViewerStore.getState();

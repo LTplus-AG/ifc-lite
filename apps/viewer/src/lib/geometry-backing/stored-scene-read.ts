@@ -30,10 +30,17 @@ export function storedSceneDrawn({ id, name }: { id: string; name: string }): En
 /**
  * Settles once no drawn scene waits for its data; undefined when none does, so that nobody yields for nothing.
  * Rejects when a scene was withdrawn: what is loaded instead is not what the waiting operation was started on.
+ * `signal` ends only this caller's wait, with its reason; the read goes on for the model and for everyone else.
  */
-export function storedSceneRead(): Promise<unknown> | undefined {
+export function storedSceneRead(signal?: AbortSignal): Promise<unknown> | undefined {
   if (reads.size === 0) return undefined;
   const all = Promise.all(reads.values());
   all.catch(() => { /* swallow-ok: some callers only ask whether there is a read */ });
-  return all;
+  if (!signal) return all;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    void all.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
 }

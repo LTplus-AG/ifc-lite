@@ -18,8 +18,7 @@ const emptyGeometry = (): GeometryResult => ({
 });
 
 /** Finalizes a primary model with `patch`, logging what it registers and publishes. */
-async function finalize(patch: FinalizePatch, geometry = emptyGeometry()) {
-  const log: string[] = [];
+async function finalize(patch: FinalizePatch, geometry = emptyGeometry(), log: string[] = []) {
   const activity = { published: false } as ModelFinalizerContext['activity'];
   await createModelFinalizer({
     modelId: 'm', fileName: 'm.ifc', target: { kind: 'primary' }, file: undefined, processedModel: undefined, options: undefined,
@@ -35,10 +34,9 @@ async function finalize(patch: FinalizePatch, geometry = emptyGeometry()) {
 }
 
 it('#12980 a caller wraps the registry publication, so its own writes share one store flush', async () => {
-  let wrapped: string[] = [];
-  const { log, published } = await finalize({ publishWith: (publish) => { wrapped = ['before']; publish(); wrapped.push('after'); } });
-  assert.deepEqual(log, ['offset 0', 'model']);
-  assert.deepEqual(wrapped, ['before', 'after']);
+  const log: string[] = [];
+  const { published } = await finalize({ publishWith: (publish) => { log.push('before'); publish(); log.push('after'); } }, undefined, log);
+  assert.deepEqual(log, ['offset 0', 'before', 'model', 'after']);
   assert.equal(published, true);
 });
 

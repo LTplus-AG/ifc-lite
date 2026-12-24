@@ -107,7 +107,8 @@ export class NativeFlowRunner {
     let finalized: FlowCheckpoint | null = null, paused: FlowCheckpoint | null = null, finalizeFailed = false;
     let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: string | null = null;
     try {
-      await storedSceneRead(); // a drawn model without data would count as empty, and the result would be kept (#14752)
+      // A drawn model without data would count as empty, and the result would be kept (#14752).
+      await storedSceneRead(session.controller.signal)?.catch((error: unknown) => { session.check(); throw error; });
       session.check();
       // AI nodes get the Assistant's model, spending one root budget per run; a
       // resume continues the paused run's budget, and its restored nodes need no model.

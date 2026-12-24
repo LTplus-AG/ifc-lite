@@ -330,6 +330,27 @@ it('a tool that fails when it hears of the model harms neither the load, the sto
   assert.equal(calls.filter((call) => call.arguments.includes(failure)).length, 1, 'the error is reported once');
 });
 
+it('a flow that is cancelled before the data is read ends at once, and the model goes on loading (#14752)', options, async (t) => {
+  const first = ifc('first', 3), before = state().flowDoc;
+  t.after(() => useViewerStore.setState({ flowDoc: before }));
+  useViewerStore.setState({ flowDoc: { flowVersion: 1, id: 'walls', name: 'Walls', capabilities: ['model.read'], inputs: [], outputs: [],
+    nodes: [{ id: 'walls', type: 'model.byType', params: { type: 'IfcWall' } }], edges: [] } as never });
+  const runner = new NativeFlowRunner(createBimContext({ backend: new LocalBackend(useViewerStore) }), async () => assert.fail('no other model'));
+  const cancel = new AbortController();
+  const outcome = await reopen(t, first.file, 'before the data is read', async () => {
+    const running = runner.run(undefined, {}, cancel.signal);
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(state().flowRunning, true);
+    cancel.abort();
+    const ended = await Promise.race([running, new Promise<null>((late) => { setTimeout(late, 1000, null); })]);
+    assert.ok(ended, 'it does not wait for the data');
+    assert.deepEqual([ended.state, ended.error, state().flowRunning], ['cancelled', 'Workflow cancelled or superseded', false]);
+    assert.equal(state().models.get('first')?.ifcDataStore, null, 'the data is still being read');
+  });
+  assert.equal(outcome, 'served');
+  assert.equal((await runner.run()).state, 'completed', 'the next one can start');
+});
+
 for (const ending of ['served', 'miss'] as const) it(`a flow started before the data is read ${ending === 'served' ? 'waits for it' : 'fails when the copy is withdrawn'}, and does not count nothing (#14752)`, options, async (t) => {
   const first = ifc('first', 3), before = state().flowDoc;
   t.after(() => useViewerStore.setState({ flowDoc: before }));

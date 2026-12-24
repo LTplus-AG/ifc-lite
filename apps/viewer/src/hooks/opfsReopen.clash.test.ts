@@ -101,7 +101,9 @@ it('#14752 a run started in between shows as running, finds the clashes of the f
   const found = () => {
     const state = useViewerStore.getState(), { clashResult, clashError } = state;
     assert.equal(clashError, null);
-    assert.equal(isAnalysisStale(analysisStampOf(clashResult), state), false);
+    const stamp = analysisStampOf(clashResult);
+    assert.ok(stamp, 'without a stamp no later change would show the result as out of date');
+    assert.equal(isAnalysisStale(stamp, state), false);
     return clashResult?.clashes.map(({ a, b }) => [a.ref, b.ref].sort()).sort();
   };
   for (const [name, run] of Object.entries(runs)) {
@@ -145,8 +147,8 @@ it('#14752 a run started in between that is cancelled, cleared or torn down befo
         end();
         await Promise.resolve();
         assert.equal(useViewerStore.getState().clashRunning, false, `${name} ${how}: at once`);
+        assert.equal(await Promise.race([early.then(() => 'ended'), new Promise((late) => { setTimeout(late, 1000, 'still waits'); })]), 'ended', `${name} ${how}: before the data is there`);
       } });
-      await early;
     });
     const { clashResult, clashError, clashRunning } = useViewerStore.getState();
     assert.deepEqual([kinds, clashResult, clashError, clashRunning], [[], null, null, false], `${name} ${how}`);

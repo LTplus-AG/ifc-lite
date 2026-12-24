@@ -11,8 +11,8 @@
  */
 
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAttributeNamesForSchema } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { noteSlot, type RoundedSlots } from './rounded-records.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
@@ -57,13 +57,13 @@ export function applyOverlayEntityOverrides(
   }
   const args = parsed;
   // By the schema of the file: IFC2X3 orders some classes differently (#14967).
-  const attrNames = getAttributeNamesForSchema(entityType, schemaVersion);
+  const attrNames = schemaAttributeNames(entityType, schemaVersion);
 
   const named: Array<[number, string]> = [];
   for (const [attrName, value] of attributeOverrides ?? []) {
     const index = attrNames.indexOf(attrName);
     if (index >= 0) named.push([index, value]);
-    else onRejected?.(attrName, noSuchAttribute(entityType, schemaVersion));
+    else onRejected?.(attrName, noSuchAttribute(value, entityType, schemaVersion));
   }
 
   // Grow to the class's FULL declared arity as soon as any override names a
@@ -98,7 +98,7 @@ export function applyOverlayEntityOverrides(
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index], notANumber(value), value);
+      onRejected?.(attrNames[index], notANumber(value));
       continue;
     }
     args[index] = serialized;

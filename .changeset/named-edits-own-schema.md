@@ -12,4 +12,4 @@ Also fixed:
 - Text, enumerations, numbers and references are written in the form the schema of the file asks for. In IFC2X3, a reference to a date, such as `CreationDate` of `IfcWorkSchedule`, was written as text.
 - A created record that is filled up to its full length gets the number of attributes its class has in that schema: 8 for an IFC2X3 `IfcBeam`, not 9.
 - `Coordinates` of `IfcTriangulatedFaceSet` and `IfcPolygonalFaceSet` can be set to another point list by name. The edit used to be refused as "not a number".
-- If the class has no attribute of that name in the schema of the file, `stats.warnings` now says so.
+- If the class has no attribute of that name in the schema of the file, `stats.warnings` now says so, and `effectiveSourceRecord` and `effectiveCreatedRecord` list the edit in `notWritten`.

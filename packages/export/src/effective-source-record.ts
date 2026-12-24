@@ -26,8 +26,9 @@ export interface EffectiveSourceRecord {
   text: string;
   /**
    * Pending edits the exporter DECLINES to write for this record, each as the
-   * reason it gives: a record whose argument list does not scan, or a
-   * non-numeric value for a REAL-typed slot. The exporter keeps the source
+   * reason it gives: a record whose argument list does not scan, a
+   * non-numeric value for a REAL-typed slot, or a name the class does not have
+   * in the schema of the file. The exporter keeps the source
    * slot and warns; a reader must say so too rather than report the source
    * value as if no edit were pending.
    */
@@ -56,7 +57,7 @@ export function effectiveSourceRecord(
     named,
     (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4',
     true,
-    (name, reason, refused) => { if (refused !== undefined) notWritten.push(`${name} = ${reason}`); },
+    (name, reason) => notWritten.push(`${name} = ${reason}`),
   );
   if (result.unreadable) notWritten.push('the record\'s argument list does not scan, so no pending edit can be placed');
   return { text: result.text, notWritten, unreadable: result.unreadable };
@@ -108,7 +109,7 @@ export function effectiveCreatedRecord(
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
       args, type, named, positional, schema,
-      (name, reason, refused) => { if (refused !== undefined) notWritten.push(`${name} = ${reason}`); },
+      (name, reason) => notWritten.push(`${name} = ${reason}`),
     );
   }
   const upper = type.toUpperCase();

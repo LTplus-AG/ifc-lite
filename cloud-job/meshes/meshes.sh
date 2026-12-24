@@ -14,6 +14,9 @@ for v in "$@"; do n=${v%%=*} s=${v#*=} t=$SECONDS
   [ -e "$W/src" ] || git worktree add -q --detach "$W/src" "$s"; git -C "$W/src" checkout -q -f --detach "$s" || exit 2
   d=$W/src/rust/processing/src/processor/diagnostics.rs; grep -q 'const WORST_HOSTS_LIMIT: usize = 16;' "$d" || { echo "RESULT STOP list limit"; exit 2; }
   sed -i 's/const WORST_HOSTS_LIMIT: usize = 16;/const WORST_HOSTS_LIMIT: usize = usize::MAX;/' "$d"; cp "$H/train_table.rs" "$W/src/rust/processing/examples/"
+  # SPLIT=1: the seam step of #14552 says how many pairs it compares; only a message, no change to the mesh.
+  j=$W/src/rust/geometry/src/router/voids/prism_cut/tjunction_close.rs
+  [ -z "${SPLIT:-}" ] || ! grep -q 'max_pairs: usize' "$j" || { sed -i 's/^    if candidates.is_empty() || open_edges.saturating_mul/    if max_pairs != usize::MAX { eprintln!("SPLITPAIRS {}", open_edges.saturating_mul(candidates.len())); }\n&/' "$j"; grep -q SPLITPAIRS "$j" || { echo "RESULT STOP split message"; exit 2; }; }
   (cd "$W/src" && CARGO_TARGET_DIR=$W/target cargo build --locked --release -p ifc-lite-processing --example train_table) > "$W/build-$n.log" 2>&1 || { tail -30 "$W/build-$n.log"; echo "RESULT STOP build $n"; exit 3; }
   cp "$W/target/release/examples/train_table" "$W/bin/$n"; echo "RESULT built $n ${s:0:10} $((SECONDS-t)) s"
 done

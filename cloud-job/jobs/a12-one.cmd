@@ -1,1 +1,0 @@
-bash $HERE/meshes/both.sh base=f7a7189dadbdeea4989f741cbc19a2639f688ecd f14444=1f5c2e6e1715bc83bfb1753ccb6e2724257ca040

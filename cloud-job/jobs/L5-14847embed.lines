@@ -1,0 +1,6 @@
+pnpm --filter @ifc-lite/viewer-embed test
+pnpm --filter @ifc-lite/embed-sdk test
+pnpm --filter @ifc-lite/viewer-embed typecheck
+cd apps/viewer-embed && node ../../scripts/typecheck-tests.mjs
+pnpm --filter @ifc-lite/embed-sdk exec tsc --noEmit
+: one red expected; cd apps/viewer-embed && P=src/bridge/cameraIntent.ts; O=10453529d248d71024ed9029b5c4f8b2a0a1aa90; git fetch -q origin $O && git show "${O}:apps/viewer-embed/$P" > $P && npx vitest run src/bridge/cameraIntent.test.ts; r=$?; git checkout -q -- $P; exit $r

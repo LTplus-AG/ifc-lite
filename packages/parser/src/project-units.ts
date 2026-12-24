@@ -4,6 +4,7 @@
 
 // Display units mirror rust/core/src/project_units/. Both use unit_symbol_vectors.json.
 import type { EntityRef } from './types.js';
+import { cleanEnum, isOtherUnit, statedUnitType } from './unit-record-type.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
 import type { IfcSourceBytes } from './source-bytes.js';
@@ -86,12 +87,6 @@ function walkDeclaredUnit(extractor: EntityExtractor, entityIndex: EntityByIdInd
     walk.path.delete(ref);
   }
 }
-
-// Unit records whose UnitType is attribute 1. Anything else falls through to the strict walk.
-const TYPED_UNITS = new Set(['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT']);
-
-const cleanEnum = (v: unknown): string | null =>
-  typeof v === 'string' ? v.replace(/\./g, '').trim().toUpperCase() : null;
 
 function resolveDeclaredUnit(
   extractor: EntityExtractor,
@@ -329,9 +324,7 @@ export function extractProjectUnits(
     if (readEntity && types) {
       const point = readEntity;
       const unit = point(unitRef);
-      const type = unit?.type.toUpperCase();
-      const kind = type && TYPED_UNITS.has(type) ? cleanEnum(unit?.attributes[1]) : null;
-      if (type === 'IFCMONETARYUNIT' || (kind && !types.has(kind))) continue;
+      if (isOtherUnit(unit, types)) continue;
       reader = id => id === unitRef ? unit : point(id);
     }
     const walk = newUnitWalk(!reader);
@@ -344,7 +337,7 @@ export function extractProjectUnits(
     if (!entry) {
       // @raw-entity-enumeration-ok the kind of a parsed unit that has no usable scale
       const record = entityIndex.byId.get(unitRef), lost = record ? extractor.extractEntity(record) : null;
-      const kind = lost && TYPED_UNITS.has(lost.type.toUpperCase()) ? cleanEnum(lost.attributes?.[1]) : null;
+      const kind = statedUnitType(lost);
       if (kind) unread.add(kind);
       else broken = true;
       continue;

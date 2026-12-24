@@ -6,7 +6,7 @@ import { before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry } from '@ifc-lite/geometry/compact';
-import { atLoadedHeight, atOneHeight, bringToLevel, copyLiftedPositions, heldLift, missingLift, noteHeldLift } from './held-lift.js';
+import { atLoadedHeight, atOneHeight, bringToLevel, copyLiftedPositions, heldLift, missingLift, noteHeldLift, replacePositions } from './held-lift.js';
 
 before(async () => { await loadCompactGeometry(); });
 
@@ -94,8 +94,7 @@ it('a move by hand, a turned model or a lift of another model does not start a r
   bringToLevel([lifted], at(2, 3));
   const [attempts] = await readWhile([a, b, lifted], () => {
     a.positions[0] += 1; // the scene moves the array in place and records no lift
-    b.positions = copyLiftedPositions(b.positions); // as a turn or an undo does
-    lifted.positions = copyLiftedPositions(lifted.positions);
+    for (const m of [b, lifted, lifted]) replacePositions(m, copyLiftedPositions(m.positions)); // as a turn or an undo does
     noteHeldLift(b.positions, 0);
     bringToLevel([other], at(2, 4));
   });
@@ -103,15 +102,20 @@ it('a move by hand, a turned model or a lift of another model does not start a r
 });
 
 it('reads again when a mesh of its own was lifted, also when it is back or has another array by then', async () => {
+  const turn = (m: MeshData, from = m.positions) => replacePositions(m, copyLiftedPositions(from));
   const lift = (m: MeshData) => bringToLevel([m], at(2, m.expressId)), lower = (m: MeshData) => bringToLevel([m], new Map());
+  const liftedBefore = mesh();
+  lift(liftedBefore);
   const cases: Array<(m: MeshData) => void> = [
     lift,
     (m) => { lift(m); lower(m); },
-    (m) => { m.positions = copyLiftedPositions(m.positions); lift(m); },
-    (m) => { const loaded = m.positions.slice(); lift(m); m.positions = loaded; },
+    (m) => { turn(m); lift(m); },
+    (m) => { const loaded = m.positions.slice(); lift(m); turn(m, loaded); },
+    (m) => { const loaded = m.positions.slice(); turn(m); lift(m); turn(m, loaded); turn(m); },
+    (m) => { const loaded = m.positions.slice(); replacePositions(m, liftedBefore.positions); turn(m, loaded); },
   ];
-  for (const change of cases) {
-    const m = mesh(2);
+  // The compact one has no array of its own at the start.
+  for (const change of cases) for (const m of [mesh(2), compactMesh()]) {
     assert.deepEqual(await readWhile([mesh(1), m], () => change(m)), [2, [0, 0]]);
   }
 });

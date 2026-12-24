@@ -143,7 +143,7 @@ export class SharedSetDetachments {
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
-    const mint = splitRelationIds(pass, ctx, index.relations);
+    const mint = splitRelationIds(pass, ctx);
     for (const [relId, detached] of this.byRel) {
       for (const setId of detached.keys()) candidates.add(setId);
       const relation = index.relations.get(relId);

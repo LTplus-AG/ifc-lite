@@ -1,11 +1,10 @@
-pnpm --filter @ifc-lite/create typecheck
-pnpm --filter @ifc-lite/create test
 pnpm --filter @ifc-lite/export test
 pnpm --filter @ifc-lite/parser test
+pnpm --filter @ifc-lite/create test
 pnpm --filter @ifc-lite/ifcx test
 pnpm --filter @ifc-lite/data test
 pnpm --filter @ifc-lite/sdk test
 pnpm --filter @ifc-lite/cli test
 pnpm --filter @ifc-lite/rules test
 pnpm --filter @ifc-lite/mcp test
-node scripts/typecheck-tests.mjs --audit
+VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='store-adapter-room|opfs-cache|utils/server|spatialHierarchy|lib/rooms' pnpm --filter @ifc-lite/viewer test

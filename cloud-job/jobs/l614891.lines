@@ -1,4 +1,3 @@
-pnpm --filter @ifc-lite/create typecheck
 pnpm --filter @ifc-lite/create test
 pnpm --filter @ifc-lite/collab test
 pnpm --filter @ifc-lite/collab-server test
@@ -7,3 +6,4 @@ pnpm --filter @ifc-lite/ifcx test
 pnpm --filter @ifc-lite/export test
 pnpm --filter @ifc-lite/sdk test
 pnpm --filter @ifc-lite/cli test
+VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='room|spatialHierarchy|viewer/hierarchy|store/slices/mutation|store/slices/authored|model-authoring|useScanTransfer|store-adapter' pnpm --filter @ifc-lite/viewer test

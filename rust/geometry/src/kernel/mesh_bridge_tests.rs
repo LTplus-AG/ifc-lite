@@ -5,7 +5,7 @@
 //! Tests for `mesh_bridge` — split out of the module to keep it under its
 //! size ratchet budget (`_tests.rs` siblings are ratchet-exempt).
 
-use super::super::arrangement::cube_mesh;
+use super::super::arrangement::{boolean, cube_mesh};
 use super::*;
 
 fn mesh_volume(m: &Mesh) -> f64 {

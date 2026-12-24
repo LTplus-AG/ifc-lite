@@ -3,7 +3,7 @@
 use super::{Construction, ConstructionBatch, ConstructionDiagnostic, ConstructionEvaluation,
     ConstructionExecutionError};
 use crate::{BoolFailure, BoolOp, Error, Mesh, Result};
-use crate::processors::boolean::{BooleanClippingProcessor, solid_execution::SolidBooleanPlan};
+use crate::processors::boolean::{records_a_loss, BooleanClippingProcessor, solid_execution::SolidBooleanPlan};
 
 #[derive(Debug, Clone)]
 pub(super) enum Instruction {
@@ -24,7 +24,7 @@ impl Instruction {
 #[derive(Clone)]
 struct Evaluated {
     mesh: Mesh,
-    empty_recorded: bool,
+    empty_explained: bool,
     diagnostics: Vec<BoolFailure>,
 }
 // Charge records and copies before allocation: shared empty DAGs can double
@@ -82,14 +82,15 @@ impl State {
     }
     fn boolean(&mut self, plan: SolidBooleanPlan, mut first: Evaluated,
         second: Evaluated) -> Result<Evaluated> {
-        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_recorded);
+        let lossless = !records_a_loss(&first.diagnostics) && !records_a_loss(&second.diagnostics);
+        let result = plan.evaluate(&self.recorder, first.mesh, second.mesh, second.empty_explained, lossless);
         // Drain even when numerical execution failed; the error owns evidence.
         let emitted = self.recorder.take_failures();
         let failures = self.record(emitted)?;
-        let (mesh, dropped) = result?;
+        let (mesh, explained) = result?;
         first.diagnostics.extend(second.diagnostics);
         first.diagnostics.extend(failures);
-        Ok(Evaluated { empty_recorded: mesh.is_empty() && (first.empty_recorded || dropped),
+        Ok(Evaluated { empty_explained: mesh.is_empty() && (first.empty_explained || explained),
             mesh, diagnostics: first.diagnostics })
     }
     fn run(&mut self, root: usize) -> Result<Evaluated> {
@@ -107,8 +108,8 @@ impl State {
                             let result = plan.evaluate(&self.recorder);
                             let emitted = self.recorder.take_failures();
                             let diagnostics = self.record(emitted)?;
-                            let (mesh, empty_recorded) = result?;
-                            self.values[index] = Some(Evaluated { mesh, empty_recorded, diagnostics });
+                            let (mesh, empty_explained) = result?;
+                            self.values[index] = Some(Evaluated { mesh, empty_explained, diagnostics });
                         }
                         Instruction::Csg { root } => {
                             stack.push(Frame::Finish(index, None));
@@ -134,11 +135,11 @@ impl State {
                         // Production reports this before entering the second
                         // operand, including when that operand later fails.
                         if first.mesh.is_empty() && operator == BoolOp::Union {
-                            if !first.empty_recorded {
+                            if !first.empty_explained {
                                 first.diagnostics.extend(self.record(vec![BoolFailure::new(
                                     BoolOp::Union, crate::BoolFailureReason::EmptyOperand)])?);
                             }
-                            first.empty_recorded = true;
+                            first.empty_explained = true;
                         }
                         stack.push(Frame::Finish(index, Some(first)));
                         stack.push(Frame::Enter(second));

@@ -108,7 +108,24 @@ pub enum GroupReject {
 /// arrangement.
 const MAX_CUTTERS_PER_ARRANGEMENT: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// Lets a test see an operand cut whose arrangement did not conform.
+    pub(crate) static OPERAND_CUT_NONCONFORMING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ClippingProcessor {
+    /// [`Self::subtract_operand`], and whether the arrangement conformed in
+    /// budget: without that, an empty cut does not prove that the operand
+    /// covers the base.
+    pub(crate) fn subtract_operand_with_conformity(&self, base: &Mesh, operand: &Mesh) -> (GroupCut, bool) {
+        let mut conformed = false;
+        let cut = self.subtract_single(base, operand, false, &mut conformed);
+        #[cfg(test)]
+        let conformed = conformed && !OPERAND_CUT_NONCONFORMING.get();
+        (cut, conformed)
+    }
+
     /// Subtract a GROUP of pairwise-disjoint opening cutters from the host in
     /// ONE conforming arrangement per chunk (disjoint-cutter batching).
     ///

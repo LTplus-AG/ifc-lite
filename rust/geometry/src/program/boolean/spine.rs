@@ -29,7 +29,7 @@ impl BooleanMachine {
         decoder: &mut EntityDecoder) -> Result<()> {
         if steps.retained.is_some() { return self.retained_steps(steps, recorder, decoder); }
         let Some(node) = steps.nodes.pop() else {
-            self.value = Some((steps.mesh, steps.empty_recorded));
+            self.value = Some((steps.mesh, steps.empty_explained));
             return Ok(());
         };
         if steps.mesh.is_empty() {
@@ -41,10 +41,10 @@ impl BooleanMachine {
                     return Ok(());
                 }
                 // UNION(empty, B) = B: the step runs on the second operand
-                // alone, and the emptied first operand is on record once.
+                // alone, and a lost first operand is on record once.
                 Ok(BoolOp::Union) => {
-                    recorder.record_empty_operand(BoolOp::Union, steps.empty_recorded);
-                    steps.empty_recorded = true;
+                    recorder.record_empty_operand(BoolOp::Union, steps.empty_explained);
+                    steps.empty_explained = true;
                 }
                 // Unknown or unreadable: the step records it, mesh unchanged.
                 Ok(BoolOp::Unknown) | Err(_) => {}
@@ -101,7 +101,9 @@ impl BooleanMachine {
         recorder: &BooleanClippingProcessor) -> Result<()> {
         let clipped = plan.clip(&host)?;
         let kept = self.clip_result(host, clipped, plan.point, plan.normal, recorder);
-        self.applied(steps, (kept, false))
+        // A plane that covers all of a losslessly read host leaves nothing.
+        let explained = !recorder.lost_since(steps.mark);
+        self.applied(steps, (kept, explained))
     }
 
     /// A host that never reaches the removed side loses nothing; otherwise

@@ -25,6 +25,8 @@ mod topology_diagnostic;
 mod union;
 
 pub use group_cut::{GroupCut, GroupReject};
+#[cfg(test)]
+pub(crate) use group_cut::OPERAND_CUT_NONCONFORMING;
 pub use normals::calculate_normals;
 pub(crate) use consolidate::{tri_is_needle, ConsolidationBoundary, ConsolidationOutcome};
 
@@ -295,7 +297,7 @@ impl ClippingProcessor {
     /// `mesh_bridge::subtract` is unchanged.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn subtract_mesh(&self, host_mesh: &Mesh, opening_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(host_mesh, opening_mesh, true)
+        self.subtract_single(host_mesh, opening_mesh, true, &mut false)
     }
 
     /// Boolean DIFFERENCE operand: the same cut, validation, gates and failure records
@@ -303,11 +305,11 @@ impl ClippingProcessor {
     /// guard changed 21 elements in two of 121 models: 11 improved, 7 worsened, 3 unchanged.
     /// Twenty had no openings and escaped that census. Keep operand semantics unchanged.
     pub fn subtract_operand(&self, base_mesh: &Mesh, operand_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(base_mesh, operand_mesh, false)
+        self.subtract_operand_with_conformity(base_mesh, operand_mesh).0
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool) -> GroupCut {
+    fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool, conformed: &mut bool) -> GroupCut {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.single_subtract_calls = c.single_subtract_calls.saturating_add(1));
         record_csg_op(0, host_mesh.triangle_count(), opening_mesh.triangle_count());
@@ -338,6 +340,7 @@ impl ClippingProcessor {
         crate::kernel::budget::begin();
         let (raw, changed, conforming) =
             crate::kernel::mesh_bridge::subtract_with_change(host_mesh, opening_mesh, opening);
+        *conformed = conforming;
         // Deterministic escalation guardrail (#1109): if the exact predicate
         // cascade escalated past the per-boolean budget, the cut bailed mid-
         // arrangement. Discard the partial result (its `changed` bit too) and
@@ -386,29 +389,32 @@ impl ClippingProcessor {
         }
     }
 
-    /// Intersect two meshes using CSG boolean operations on the pure-Rust
-    /// exact kernel.
-    ///
-    /// Returns the intersection of two meshes (the volume where both
-    /// overlap).
+    /// The volume where both meshes overlap, cut on the pure-Rust exact kernel.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn intersection_mesh(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<Mesh> {
+        self.intersection_with_conformity(mesh_a, mesh_b).map(|(mesh, _)| mesh)
+    }
+
+    /// [`Self::intersection_mesh`], and whether the arrangement conformed in
+    /// budget: without that, an empty result does not prove the operands apart.
+    pub(crate) fn intersection_with_conformity(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<(Mesh, bool)> {
         record_csg_op(2, mesh_a.triangle_count(), mesh_b.triangle_count());
         if mesh_a.is_empty() || mesh_b.is_empty() {
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), true));
         }
 
-        // Pure-Rust exact kernel. An empty result is legitimate
-        // (disjoint operands → empty intersection).
-        let result = self.consolidate(crate::kernel::mesh_bridge::intersection(mesh_a, mesh_b));
+        // An empty result is legitimate: disjoint operands.
+        let (raw, conforming) = crate::kernel::mesh_bridge::intersection_with_conformity(mesh_a, mesh_b);
+        let result = self.consolidate(raw);
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Intersection, BoolFailureReason::KernelOutputInvalid);
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), false));
         }
         if self.accept_gates_reject(BoolOp::Intersection, &result) {
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), false));
         }
-        Ok(result).inspect(|m| self.record_topology_tear(BoolOp::Intersection, m))
+        self.record_topology_tear(BoolOp::Intersection, &result);
+        Ok((result, conforming))
     }
 
     /// Validate mesh for common issues

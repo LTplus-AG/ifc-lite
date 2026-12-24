@@ -28,19 +28,25 @@ pub(crate) struct SolidBooleanPlan {
 
 impl SolidBooleanPlan {
     /// Apply the step to `first` (the host so far) and `second` (the meshed
-    /// operand). The `bool` is true only when the result is empty because an
-    /// operand was dropped and that loss is already on record.
+    /// operand). `lossless`: nothing was lost while either was meshed.
+    ///
+    /// The `bool` is true only when the result is empty and that needs no
+    /// record of its own: an operand was dropped and that loss is on record, or
+    /// the file describes nothing here. The second needs the kernel's word (a
+    /// conforming cut within its budget, nothing recorded) on lossless operands:
+    /// `INTERSECTION(B, C)` of two solids apart is empty as authored (#14799).
     pub(crate) fn evaluate(
         self,
         recorder: &BooleanClippingProcessor,
         first: Mesh,
         second: Mesh,
-        second_loss_recorded: bool,
+        second_explained: bool,
+        lossless: bool,
     ) -> Result<(Mesh, bool)> {
         if second.is_empty() {
-            recorder.record_empty_operand(self.operator, second_loss_recorded);
+            recorder.record_empty_operand(self.operator, second_explained);
             return Ok(if self.operator == BoolOp::Intersection {
-                // Emptied by a dropped operand that is now on record.
+                // Emptied by an operand that is explained or now on record.
                 (Mesh::new(), true)
             } else {
                 (first, false)
@@ -62,12 +68,18 @@ impl SolidBooleanPlan {
             return Ok((first, false));
         }
         let clipper = ClippingProcessor::with_unit_scale(self.length_unit_scale);
+        let mark = recorder.failure_mark();
+        let authored = |mesh: &Mesh| {
+            mesh.is_empty() && lossless && !recorder.lost_since(mark) && !crate::kernel::budget::tripped()
+        };
         match self.operator {
             BoolOp::Difference => {
-                let outcome = clipper.subtract_operand(&first, &second);
+                let (outcome, conforming) = clipper.subtract_operand_with_conformity(&first, &second);
                 recorder.absorb_failures(clipper.take_failures());
                 // A rejection keeps the host un-cut; any failure is on record above.
-                Ok((outcome.into_mesh().unwrap_or(first), false))
+                let mesh = outcome.into_mesh().unwrap_or(first);
+                let explained = conforming && authored(&mesh);
+                Ok((mesh, explained))
             }
             BoolOp::Union => {
                 let result = clipper.union_mesh(&first, &second);
@@ -75,9 +87,12 @@ impl SolidBooleanPlan {
                 result.map(|m| (m, false))
             }
             BoolOp::Intersection => {
-                let result = clipper.intersection_mesh(&first, &second);
+                let result = clipper.intersection_with_conformity(&first, &second);
                 recorder.absorb_failures(clipper.take_failures());
-                result.map(|m| (m, false))
+                result.map(|(mesh, conforming)| {
+                    let explained = conforming && authored(&mesh);
+                    (mesh, explained)
+                })
             }
             // The spine step records and returns before an unknown operator
             // reaches here; keep the host rather than panic.

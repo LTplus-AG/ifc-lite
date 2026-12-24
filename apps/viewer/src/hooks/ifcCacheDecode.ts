@@ -67,6 +67,7 @@ function hydrateCacheStore(
   extras: {
     source: Uint8Array;
     contentKey?: string;
+    dropCensus?: IfcDataStore['dropCensus'];
     fileSize: number;
     entityIndex: IfcDataStore['entityIndex'];
     /** Builds the on-demand property/quantity/material maps; absent without a source. */
@@ -79,6 +80,7 @@ function hydrateCacheStore(
     fileSize: extras.fileSize,
     parseTime: 0,
     selectionRelationshipIndex: cacheStore.selectionRelationshipIndex,
+    dropCensus: extras.dropCensus,
     // Seeded with the key stored at write: the lazy fallback FNV-hashes the
     // whole source on the main thread (~0.6 s at 343 MB) the first time a
     // symbolic-annotation lookup asks for it.
@@ -203,6 +205,7 @@ export async function decodeCachedMetadata(
   const dataStore = trace.span('cache.hydrate', () => hydrateCacheStore(cacheStore, {
     source,
     contentKey: cacheResult.sourceContentKey,
+    dropCensus: cacheResult.dropCensus,
     fileSize: sourceBuffer?.byteLength ?? 0,
     entityIndex,
     onDemandMaps,

@@ -105,7 +105,8 @@ export interface DropCensus {
     unknownClasses: ClassCensusEntry[];
     /** Count of distinct `IFCREL*` classes seen on the wire. */
     relClassesSeen: number;
-    /** Count of distinct `IFCREL*` classes routed into a relationship-graph bucket. */
+    /** Count of distinct `IFCREL*` classes routed into a relationship-graph bucket.
+     * A class whose records were all refused as too wide gives no edge and is not counted (#14738). */
     relClassesIndexed: number;
     /** `IFCREL*` classes seen but never indexed as a relationship-graph edge. */
     unindexedRelClasses: ClassCensusEntry[];
@@ -188,7 +189,12 @@ export function buildDropCensus(input: DropCensusInput): DropCensus {
         c => c.isRootDescendant || input.alwaysRelevantTypes.has(c.type),
     );
     const unknownClasses = byClass.filter(c => !c.knownInSchema);
-    const unindexedRelClasses = byClass.filter(c => input.relUnindexedTypes.has(c.type));
+    const allRefused = (type: string) => {
+        const refused = input.refusedByType?.get(type) ?? 0;
+        return refused > 0 && refused === input.scannedByType.get(type);
+    };
+    const relUnindexedTypes = new Set([...input.relSeenTypes].filter(type => input.relUnindexedTypes.has(type) || allRefused(type)));
+    const unindexedRelClasses = byClass.filter(c => relUnindexedTypes.has(c.type));
 
     return {
         ran: true,
@@ -201,7 +207,7 @@ export function buildDropCensus(input: DropCensusInput): DropCensus {
         unexpectedSkippedClasses,
         unknownClasses,
         relClassesSeen: input.relSeenTypes.size,
-        relClassesIndexed: input.relSeenTypes.size - input.relUnindexedTypes.size,
+        relClassesIndexed: input.relSeenTypes.size - relUnindexedTypes.size,
         unindexedRelClasses,
     };
 }

@@ -204,6 +204,16 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     (`404` on these routes, a re-parse on an upload) and is dropped from the
     cache, so the next `cache/check` reports it absent and the client uploads.
 
+!!! note "A cache hit does not repeat the refused-record warning"
+    A STEP record with more than 256 attributes or 16,777,216 values is left
+    out of the data model. The server logs one warning when a Parquet route
+    builds that model, with the number of refused records and up to ten of them
+    by number.
+    The stored model does not carry that list, so a cache hit logs nothing, and
+    no response names the records, from a parse or from the cache. To see the
+    warning again, evict the file with `DELETE /api/v1/cache/{key}` and upload
+    it again.
+
 !!! note "Optional bearer-token auth"
     When `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) is set, all parse and cache
     endpoints require an `Authorization: Bearer <token>` header and return 401

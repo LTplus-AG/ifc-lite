@@ -138,9 +138,9 @@ describe('parseGLBToMeshData baseColorFactor decode', () => {
       ],
       nodes: [{ mesh: 0, extras: { expressId: 42 } }],
       bufferViews: [
-        { byteOffset: posOffset, byteLength: posBytes.length },
-        { byteOffset: norOffset, byteLength: norBytes.length },
-        { byteOffset: idxOffset, byteLength: idxBytes.length },
+        { buffer: 0, byteOffset: posOffset, byteLength: posBytes.length },
+        { buffer: 0, byteOffset: norOffset, byteLength: norBytes.length },
+        { buffer: 0, byteOffset: idxOffset, byteLength: idxBytes.length },
       ],
       accessors: [
         { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },

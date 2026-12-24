@@ -33,6 +33,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ifc-lite/cache": "workspace:^",
     "@ifc-lite/codegen": "workspace:^",
     "@ifc-lite/data": "workspace:^",
     "@ifc-lite/encoding": "workspace:^",

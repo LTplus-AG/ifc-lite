@@ -2,23 +2,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { loadGLBToMeshData } from '@ifc-lite/cache';
 import { describe, expect, it } from 'vitest';
-import { placeMesh } from './glb-placement.js';
 import { parseGLBToMeshData } from './glb.js';
 
 const TRIANGLE = [0, 0, 0, 1, 0, 0, 0, 2, 0];
-const UP = [0, 0, 1, 0, 0, 1, 0, 0, 1];
 
 /** One triangle with 16-bit indices, the layout our Rust writer uses. */
-function glb(nodes: unknown[], primitives = 1): Uint8Array {
+function glb(nodes: unknown[], primitives = 1, normal = [0, 0, 1]): Uint8Array {
   const bin = new Uint8Array(80);
-  bin.set(new Uint8Array(new Float32Array([...TRIANGLE, ...UP]).buffer), 0);
+  bin.set(new Uint8Array(new Float32Array([...TRIANGLE, ...normal, ...normal, ...normal]).buffer), 0);
   bin.set(new Uint8Array(new Uint16Array([0, 1, 2]).buffer), 72);
-  const primitive = { attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 };
   const json = {
     asset: { version: '2.0' },
     nodes,
-    meshes: [{ primitives: Array.from({ length: primitives }, () => primitive) }],
+    meshes: [{
+      primitives: Array.from({ length: primitives }, (_, material) => (
+        { attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material })),
+    }],
+    materials: Array.from({ length: primitives }, (_, i) => (
+      { pbrMetallicRoughness: { baseColorFactor: [i, 0, 1, 0.5] } })),
     accessors: [
       { bufferView: 0, byteOffset: 0, componentType: 5126, count: 3, type: 'VEC3' },
       { bufferView: 0, byteOffset: 36, componentType: 5126, count: 3, type: 'VEC3' },
@@ -84,14 +87,27 @@ describe('parseGLBToMeshData: placement', () => {
 
   it('turns the normal of a stretched slope against the stretch', () => {
     const r = 1 / Math.sqrt(3);
-    const normals = new Float32Array([r, r, r]);
-    const stretched = [3, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Parameters<typeof placeMesh>[0];
-    placeMesh(stretched, new Float32Array([1, 0, 0]), normals, new Uint32Array(0));
+    const stretched = [3, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const [mesh] = parseGLBToMeshData(glb([{ mesh: 0, matrix: stretched }], 1, [r, r, r]));
     const size = Math.hypot(1 / 3, 5, 1);
-    [1 / 3, 5, 1].forEach((v, k) => expect(normals[k]).toBeCloseTo(v / size, 6));
+    [1 / 3, 5, 1].forEach((v, k) => expect(mesh.normals[k]).toBeCloseTo(v / size, 6));
+  });
+
+  it('leaves the shared shape alone when one of its copies is mirrored', () => {
+    const mirror = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const meshes = parseGLBToMeshData(glb([{ mesh: 0, matrix: mirror }, { mesh: 0 }, { mesh: 0, matrix: mirror }]));
+    expect(meshes.map((m) => Array.from(m.indices))).toEqual([[0, 2, 1], [0, 1, 2], [0, 2, 1]]);
   });
 
   it('reads every primitive of a mesh', () => {
     expect(parseGLBToMeshData(glb([{ mesh: 0, extras: { expressId: 3 } }], 2)).map((m) => m.expressId)).toEqual([3, 3]);
+  });
+
+  it('reads 16-bit indices and two parts exactly as the reader in the cache package', () => {
+    const file = glb([{ mesh: 0, translation: [4, 5, 6], extras: { expressId: 3 } }], 2);
+    const meshes = parseGLBToMeshData(file);
+    expect(meshes.map((m) => m.color.map((c) => Math.round(c * 100) / 100))).toEqual([[0, 0, 1, 0.5], [1, 0, 1, 0.5]]);
+    expect(meshes.map((m) => m.indices)).toEqual([new Uint32Array([0, 1, 2]), new Uint32Array([0, 1, 2])]);
+    expect(meshes).toEqual(loadGLBToMeshData(file).map((m) => ({ ...m, ifcType: 'IfcElement' })));
   });
 });

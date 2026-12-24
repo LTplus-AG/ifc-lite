@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: {
     alias: {
+      '@ifc-lite/cache': path.resolve(__dirname, '../cache/src/index.ts'),
       // Before the bare `@ifc-lite/codegen` below, as the two schema subpaths
       // already are: these keys are matched as PREFIXES in declaration order,
       // so the root entry would otherwise rewrite
@@ -25,6 +26,7 @@ export default defineConfig({
       // render-frame helpers the exporters restore through are a subpath.
       '@ifc-lite/geometry/world-frame': path.resolve(__dirname, '../geometry/src/world-frame.ts'),
       '@ifc-lite/geometry/geometry-class': path.resolve(__dirname, '../geometry/src/geometry-class.ts'),
+      '@ifc-lite/geometry/compact': path.resolve(__dirname, '../geometry/src/compact.ts'),
       '@ifc-lite/geometry': path.resolve(__dirname, '../geometry/src/index.ts'),
       '@ifc-lite/ifcx': path.resolve(__dirname, '../ifcx/src/index.ts'),
       // The parser's scan worker and worker-parser import it for message

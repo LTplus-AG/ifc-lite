@@ -15,6 +15,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
+mod angular;
 pub(super) mod bounded;
 pub(super) mod bounds;
 mod bspline;

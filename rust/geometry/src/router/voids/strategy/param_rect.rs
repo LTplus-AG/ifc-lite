@@ -10,10 +10,12 @@ use super::super::geom::{
 };
 use super::super::flush::{flush_band_at, FLUSH_BAND};
 use super::super::hygiene;
+use super::super::RectParam;
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
 use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
+use crate::rect_fast::{RectFastStats, MAX_FAST_OPENINGS};
 use crate::{Mesh, Point3};
 
 /// Flag-gated. ORIGIN-AWARE: it handles both the world mesh (origin 0, native
@@ -28,6 +30,10 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> 
     Some(Cut::Whole { mesh, residual: None })
 }
 
+#[path = "param_rect_tilt.rs"]
+mod tilt;
+use tilt::{settle_tilt, Faces, Opening, Settled};
+
 /// Two authored coordinates this close are the same one.
 const TOUCH: f64 = 1.0e-6;
 
@@ -36,14 +42,8 @@ const TOUCH: f64 = 1.0e-6;
 /// end inside the material is the floor of a niche and stays where it is. An
 /// opening that only touches the host from outside must not enter it either.
 ///
-/// The host's faces are at `half` on either side; the stored ones, `mesh`, are
-/// the same faces if they are within `rounding` of them. Asking where the file
-/// puts them keeps the band the same however far the wall is from the origin.
-fn clear_host_faces(opening: (f64, f64), mesh: (f64, f64), half: f64, rounding: f64) -> (f64, f64) {
-    let face = |stored: f64, authored: f64| {
-        if (stored - authored).abs() <= rounding { authored } else { stored }
-    };
-    let (low, high) = (face(mesh.0, -half), face(mesh.1, half));
+/// `mesh` are the stored faces of the host, `(low, high)` its [`host_faces`].
+fn clear_host_faces(opening: (f64, f64), mesh: (f64, f64), (low, high): (f64, f64)) -> (f64, f64) {
     let (mut near, mut far) = opening;
     if far <= low + TOUCH {
         far = far.min(mesh.0);
@@ -56,6 +56,46 @@ fn clear_host_faces(opening: (f64, f64), mesh: (f64, f64), half: f64, rounding: 
         near = near.min(mesh.0) - FLUSH_BAND;
     }
     (near, far)
+}
+
+/// Where the file puts the host's two faces across an axis: at `half` on either
+/// side, if the stored ones, `mesh`, are within `rounding` of that. Asking the
+/// file keeps the flush band the same however far the wall is from the origin.
+fn host_faces(mesh: (f64, f64), half: f64, rounding: f64) -> (f64, f64) {
+    let face = |stored: f64, authored: f64| {
+        if (stored - authored).abs() <= rounding { authored } else { stored }
+    };
+    (face(mesh.0, -half), face(mesh.1, half))
+}
+
+/// Cut `boxes` out of the host, both in the host's frame, and turn the result
+/// back into the world.
+fn cut_boxes(host_f: &Mesh, host: &RectParam, boxes: &[Faces]) -> Option<(Mesh, RectFastStats)> {
+    // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
+    for a in 0..boxes.len() {
+        for b in (a + 1)..boxes.len() {
+            let (amn, amx) = boxes[a];
+            let (bmn, bmx) = boxes[b];
+            if (0..3).all(|i| amn[i] < bmx[i] - 1.0e-4 && bmn[i] < amx[i] - 1.0e-4) {
+                return None;
+            }
+        }
+    }
+
+    let mut stats = RectFastStats::default();
+    let cut_f = crate::rect_fast::subtract_rect_openings(host_f, boxes, &mut stats)?;
+    let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut_f);
+    // Emit as a local-frame mesh (small positions + origin), then run the SAME
+    // hygiene the production output applies — in the small frame, where it is
+    // precise — so the self-check sees exactly what downstream will keep.
+    let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
+    hygiene::clean_void_output(&mut out);
+    // The cellular cut is outward in F. F's third axis is the sweep, so F is
+    // left-handed for a downward sweep or a mirrored map (not for both).
+    rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
+
+    // Self-check: never emit a non-watertight cut; defer to the exact kernel.
+    crate::exact_topology::strict_closed_mesh(&out).then_some((out, stats))
 }
 
 /// Put the box's faces across `axis` back where the file has them, where storing
@@ -83,6 +123,10 @@ impl Execution {
         let param = ctx.param.as_ref()?;
         let host = &param.host;
         let rt = host.r.transpose();
+        // `rect_fast` takes no more, but below every pair is looked at first.
+        if param.openings.len() > MAX_FAST_OPENINGS {
+            return None;
+        }
 
         // Host expressed in F (small coords) + reconciliation against the real mesh.
         // ORIGIN-AWARE: the mesh may already be in a per-element local frame (wasm
@@ -124,11 +168,10 @@ impl Execution {
         let rounding = flush_band_at(f64::from(low.coords.amax().max(high.coords.amax())));
 
         // Opening boxes in F with the in-bounds + through-cut handling.
-        let mut boxes: Vec<([f64; 3], [f64; 3])> = Vec::with_capacity(param.openings.len());
-        // Axes on which storage may have moved a host face onto or past a floor.
-        let mut unclear = [false; 3];
+        let mut openings: Vec<Opening> = Vec::with_capacity(param.openings.len());
         for op in &param.openings {
-            let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
+            let turn = rt * op.r;
+            let map = signed_permutation_map(&turn, 1.0e-3)?;
             let cf = rotate_point(
                 &rt,
                 op.center.x - host.center.x,
@@ -163,50 +206,42 @@ impl Execution {
             // only an end that is on a host face (`clear_host_faces`). The earlier
             // full-thickness override over-cut multi-prism openings (each authored box is
             // a thin slice; extending each to the full thickness removes too much).
-            let mut bmin = [cf[0] - half_f[0], cf[1] - half_f[1], cf[2] - half_f[2]];
-            let mut bmax = [cf[0] + half_f[0], cf[1] + half_f[1], cf[2] + half_f[2]];
-            (bmin[pen], bmax[pen]) =
-                clear_host_faces((bmin[pen], bmax[pen]), (hmn[pen], hmx[pen]), host.half[pen], rounding);
-            if bmin.iter().chain(&bmax).any(|v| !v.is_finite()) {
+            openings.push(Opening::new(cf, half_f, &turn, &map, pen));
+        }
+
+        let faces: [(f64, f64); 3] = std::array::from_fn(|k| host_faces((hmn[k], hmx[k]), host.half[k], rounding));
+        let Settled { mut boxes, moved, exact } =
+            settle_tilt(&openings, &(faces.map(|f| f.0), faces.map(|f| f.1)), &(hmn, hmx));
+        // Where the tilt moves an end, hand on no wall that this stage can cut with
+        // every opening lengthened, and do hand on one that it cannot cut like that
+        // if the moved ends open too much.
+        let longer = if moved {
+            let all: Vec<Faces> = openings.iter().map(Opening::lengthened).collect();
+            cut_boxes(&host_f, host, &all)
+        } else {
+            None
+        };
+        if !exact && longer.is_none() {
+            return None;
+        }
+        // Axes on which storage may have moved a host face onto or past a floor.
+        let mut unclear = [false; 3];
+        for (opening, (bmin, bmax)) in openings.iter().zip(&mut boxes) {
+            let pen = opening.pen;
+            (bmin[pen], bmax[pen]) = clear_host_faces((bmin[pen], bmax[pen]), (hmn[pen], hmx[pen]), faces[pen]);
+            if bmin.iter().chain(bmax.iter()).any(|v| !v.is_finite()) {
                 return None;
             }
             unclear[pen] |= [bmin[pen], bmax[pen]].iter().any(|end| {
                 end.abs() < host.half[pen] && [hmn[pen], hmx[pen]].iter().any(|face| (end - face).abs() <= rounding)
             });
-            boxes.push((bmin, bmax));
         }
         // The result is stored around the wall's own centre, fine enough for both.
         for k in (0..3).filter(|&k| unclear[k]) {
             restore_faces(&mut host_f, k, host.half[k], rounding);
         }
 
-        // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
-        for a in 0..boxes.len() {
-            for b in (a + 1)..boxes.len() {
-                let (amn, amx) = boxes[a];
-                let (bmn, bmx) = boxes[b];
-                if (0..3).all(|i| amn[i] < bmx[i] - 1.0e-4 && bmn[i] < amx[i] - 1.0e-4) {
-                    return None;
-                }
-            }
-        }
-
-        let mut stats = crate::rect_fast::RectFastStats::default();
-        let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
-        let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut_f);
-        // Emit as a local-frame mesh (small positions + origin), then run the SAME
-        // hygiene the production output applies — in the small frame, where it is
-        // precise — so the self-check sees exactly what downstream will keep.
-        let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
-        hygiene::clean_void_output(&mut out);
-        // The cellular cut is outward in F. F's third axis is the sweep, so F is
-        // left-handed for a downward sweep or a mirrored map (not for both).
-        rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
-
-        // Self-check: never emit a non-watertight cut; defer to the exact kernel.
-        if !crate::exact_topology::strict_closed_mesh(&out) {
-            return None;
-        }
+        let (out, stats) = cut_boxes(&host_f, host, &boxes).or(longer)?;
         self.record_rect_fast(&stats);
         crate::rect_fast::param_record_fire();
         Some(out)

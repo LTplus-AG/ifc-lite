@@ -35,6 +35,20 @@ use crate::mesh_check::{closed_enough_to_emit, signed_volume, Degenerate, EdgeLe
 /// f64 op ⇒ bit-deterministic native==wasm.
 use crate::kernel::mesh_bridge::SNAP_GRID;
 
+/// build_cellular is O(cells * openings) and cells grow with the opening count, so
+/// a crafted host with thousands of tiny openings is O(N^3). 128 is far above any
+/// real wall (1-20 openings); past it the exact kernel (bounded, #1121) takes over.
+pub(crate) const MAX_FAST_OPENINGS: usize = 128;
+
+/// The largest coordinate of a host with these bounds, and the scale-aware near-edge
+/// epsilon: two grid lines closer than this would collapse into one f32 at that
+/// magnitude, cracking the cut. max(|coord|)·2^-21 keeps >= 4 f32 ULP between distinct
+/// lines; floored at the snap grid so origin-scale hosts stay permissive.
+pub(crate) fn near_eps(min: &[f64; 3], max: &[f64; 3]) -> (f64, f64) {
+    let mag = min.iter().chain(max).fold(0.0f64, |mag, c| mag.max(c.abs()));
+    (mag, (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID))
+}
+
 #[inline]
 fn snap(c: f64) -> f64 {
     (c / SNAP_GRID).round() * SNAP_GRID
@@ -296,11 +310,6 @@ pub(crate) fn subtract_rect_openings_from_world(
         stats.defer_no_openings += 1;
         return None;
     }
-    // build_cellular is O(cells * openings) and cells grow with the opening count,
-    // so a crafted host with thousands of tiny openings is O(N^3) -> unbounded
-    // hang. 128 is far above any real wall (1-20 openings); defer the pathological
-    // case to the exact kernel (bounded per-element, #1121) rather than hang.
-    const MAX_FAST_OPENINGS: usize = 128;
     // cells x openings. Real hosts stay tiny: across the 120-file IFC corpus
     // the largest firing is 1860 (a 20-window wall is ~1e4). A 128-opening
     // staggered curtain host is ~1.7e7 cells (257^3) but ~2e9 cells x openings.
@@ -318,14 +327,7 @@ pub(crate) fn subtract_rect_openings_from_world(
         }
     };
 
-    // Scale-aware near-edge epsilon: two grid lines closer than this would
-    // collapse into one f32 at the host's world magnitude, cracking the cut.
-    // max(|coord|)·2^-21 keeps >= 4 f32 ULP between distinct lines; floored at the
-    // snap grid so origin-scale hosts stay permissive.
-    let mag = (0..3)
-        .map(|k| bx.min[k].abs().max(bx.max[k].abs()))
-        .fold(0.0f64, f64::max);
-    let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
+    let (mag, near_eps) = near_eps(&bx.min, &bx.max);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
     let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
     // The faces the openings were made for decide whether one of them enters.

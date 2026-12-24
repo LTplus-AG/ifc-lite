@@ -103,16 +103,17 @@ pub fn export_step_with_log(
     opts: &StepOptions,
     log: &MutationLog,
 ) -> io::Result<(String, LogExportStats)> {
-    bake(content, opts, log, false)
+    bake(content, opts, log, false, false)
 }
 
 /// [`export_step_with_log`]; `fresh_sets` gives every regenerated set a new
 /// GlobalId, as the merge bake needs (`freshEditedSetGlobalIds`, #12616).
-pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool) -> io::Result<(String, LogExportStats)> {
+/// `keep_quantity_numbers`: the merge leaves out what its own target lacks (#14882).
+pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, keep_quantity_numbers: bool) -> io::Result<(String, LogExportStats)> {
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buf = Vec::with_capacity(content.len());
-    let stats = emit(content, opts, explicit_schema, log, fresh_sets, &mut buf)?;
+    let stats = emit(content, opts, explicit_schema, log, fresh_sets, keep_quantity_numbers, &mut buf)?;
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats))
 }
@@ -130,7 +131,7 @@ pub fn export_step_with_log_to_writer<W: Write>(
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, explicit_schema, log, false, &mut buffered)?;
+    let stats = emit(content, opts, explicit_schema, log, false, false, &mut buffered)?;
     buffered.flush()?;
     Ok(stats)
 }
@@ -211,6 +212,7 @@ fn emit<W: Write>(
     explicit_schema: Option<String>,
     log: &MutationLog,
     fresh_sets: bool,
+    keep_quantity_numbers: bool,
     out: &mut W,
 ) -> io::Result<LogExportStats> {
     let mut src = Source::index(content);
@@ -259,9 +261,17 @@ fn emit<W: Write>(
     if target_is_ifc2x3 || temporal_buffer { checks.forms.defer_temporal_values(); }
     let may_prune_upgrade = crate::schema_unrooted_upgrade::Upgrade::between(&source_label, &target).filter(|upgrade|
         !pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()
-            || !pass.left_out.is_empty() || upgrade.seeds(content).next().is_some());
+            || !pass.left_out.is_empty() || pass.generated.iter().any(|(_, line)| crate::schema_quantity_number::omitted_record(line, &target).is_some())
+            || upgrade.seeds(content).next().is_some());
+    // Without a conversion only what this log wrote is left out: a record already in the file stays (#14882).
+    if !converting && !keep_quantity_numbers {
+        let numbers: Vec<u32> = pass.generated.iter().chain(&pass.created_lines)
+            .filter_map(|(_, line)| crate::schema_quantity_number::omitted_record(line, &target)).collect();
+        pass.omitted_type_assignments.extend(numbers);
+    }
+    let omits_quantities = !converting && !pass.omitted_type_assignments.is_empty();
     let mut new_entities = pass.new_entity_count;
-    let may_drop_assignment = !pass.overlay.retypes.is_empty()
+    let may_drop_assignment = omits_quantities || !pass.overlay.retypes.is_empty()
         && (!src.of_type("IFCRELDEFINESBYTYPE").is_empty() || !pass.omitted_type_assignments.is_empty()
             || pass.overlay.retypes.values().any(|(ty, _)| ty.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE")));
     let delay_header = defer_varying || may_prune_upgrade.is_some() || may_drop_assignment;

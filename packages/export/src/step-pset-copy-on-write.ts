@@ -79,6 +79,11 @@ export interface KeptSetGlobalIdOptions {
    * onto another model's copy and lose the edit.
    */
   freshEditedSetGlobalIds?: boolean;
+  /**
+   * Write an `IfcQuantityNumber` even where the schema lacks it (#14882). For the same
+   * merge: it converts afterwards, and leaves out and reports what its own target lacks.
+   */
+  keepQuantityNumbers?: boolean;
 }
 
 /** What `settle` reads to tell whether anything else still names a set. */

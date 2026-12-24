@@ -147,7 +147,7 @@ impl<'w> Body<'w> {
 
     /// Keep omitted IDs for the final dependency pass, even when their lines were never written.
     pub(crate) fn note_omitted(&mut self, id: u32) {
-        if self.prune_upgrade.is_some() { self.omitted.insert(id); }
+        if self.prune_upgrade.is_some_and(Upgrade::removes_obsolete) { self.omitted.insert(id); }
     }
 
     pub(crate) fn prune_type_assignments(&mut self, target: &str, ids: HashSet<u32>) {
@@ -209,7 +209,7 @@ impl<'w> Body<'w> {
             let pruned = if let Some(upgrade) = self.prune_upgrade {
                 upgrade.prune(source, self.omitted)
             } else {
-                self.assignment_target.and_then(|target| crate::schema_unrooted_upgrade::prune_with_issue(source, &self.omitted, target, 11500))
+                self.assignment_target.and_then(|target| crate::schema_unrooted_upgrade::prune_assignments(source, &self.omitted, target))
             };
             let (rewritten, delta, omitted) = match pruned {
                 Some((body, omitted, losses)) => {

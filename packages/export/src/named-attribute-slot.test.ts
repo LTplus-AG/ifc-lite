@@ -43,7 +43,9 @@ function casesOf(schema: Schema): Case[] {
       .filter(({ index }) => !['REAL', 'NUMBER'].includes(resolveExpressBase(attributes[index].type.replace(/(\[\])+$/, ''), registry) ?? ''))
       // Nor can a reference stand in a SELECT of measures only.
       .filter(({ index }) => !registry.selects[attributes[index].type]
-        || getSelectMembers(attributes[index].type, registry).some((member) => registry.entities[member]));
+        || getSelectMembers(attributes[index].type, registry).some((member) => registry.entities[member]))
+      // One reference is refused in place of the list of points; that has its own test below.
+      .filter(({ type, name }) => `${type}.${name}` !== 'IfcOffsetCurveByDistances.OffsetValues');
   });
 }
 
@@ -170,5 +172,29 @@ describe('attributes set by name in an exported IFC2X3 file (#14967)', () => {
     const index = getEffectiveEntityIndex(store, view, true);
     expect(index.refGroupsOf?.(22, sourceGroups)).toEqual([99, [24]]);
     expect(index.refGroupsOf?.(created)).toEqual([98, [24]]);
+  });
+});
+
+describe('references set by name (#14967)', () => {
+  it('finds and writes a reference with leading zeros as the record it names', async () => {
+    const { store, view } = await openIfc2x3();
+    const created = view.createEntity('IfcRelCoversSpaces', ['1000000000000000000002', null, null, null, '#23', ['#24']]).expressId;
+    const index = getEffectiveEntityIndex(store, view, true);
+    view.setAttribute(created, 'RelatedSpace', '#0021');
+    view.setPositionalAttribute(created, 5, ['#0020']);
+
+    expect(index.refGroupsOf?.(created)).toEqual([21, [20]]);
+    expect(index.refsOf(created)).toEqual(expect.arrayContaining([21, 20]));
+    expect(effectiveCreatedRecord(view, created, 'IFC2X3')?.text).toContain('$,$,$,#21,(#20));');
+  });
+
+  it('keeps a list of points when one reference is set in its place, and says so', () => {
+    const line = '#5=IFCOFFSETCURVEBYDISTANCES(#1,(#2,#3),$);';
+    const refused: string[] = [];
+    const { text } = applySourceLineMutations(null, 5, line, 'IfcOffsetCurveByDistances', new Map([['OffsetValues', '#7']]), 'IFC4X3', false,
+      (name, reason) => refused.push(`${name} ${reason}`));
+
+    expect(text).toBe(line);
+    expect(refused).toEqual([expect.stringContaining('OffsetValues "#7" is not a number')]);
   });
 });

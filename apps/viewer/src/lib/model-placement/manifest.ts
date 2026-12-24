@@ -99,6 +99,15 @@ export function makePlacementManifest(
       locked: placements.get(instanceId)?.locked ?? false })) };
 }
 
+/** The point `entry` turns about, measured from where `model` stands now. Throws when it could not be drawn. */
+export function pivotFrom(entry: PlacementManifestEntry, model: PlacementSource | undefined): Translation {
+  const { angle, pivot } = entry.rotation ?? ZERO_ROTATION, now = pivotFrameOffset(model), saved = entry.pivotOffset;
+  if (angle === 0 || !now || !saved || equalTranslation(saved, now)) return pivot;
+  const moved = addTranslation(pivot, subtractTranslation(saved, now));
+  assertRenderableTranslation(moved);
+  return moved;
+}
+
 /** Unambiguous fingerprint matching only. Duplicate sources need explicit instance
  * bindings, never a filename match or an ordinal that can shift after removal. */
 export class PlacementManifestTargetError extends Error {
@@ -125,10 +134,7 @@ export function resolvePlacementManifest(
     }
     if (result.has(id)) throw new PlacementManifestTargetError('conflict', 'Two saved placements cannot target the same model instance.');
     const rotation = entry.rotation ?? ZERO_ROTATION;
-    // The same point, measured from where the model stands now.
-    const now = pivotFrameOffset(model), saved = entry.pivotOffset;
-    const pivot = rotation.angle && now && saved && !equalTranslation(saved, now)
-      ? addTranslation(rotation.pivot, subtractTranslation(saved, now)) : rotation.pivot;
+    const pivot = pivotFrom(entry, model);
     result.set(id, { translation: [...entry.translation],
       rotation: { angle: rotation.angle, pivot: [...pivot] }, locked: entry.locked });
   }

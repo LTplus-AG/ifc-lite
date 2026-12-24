@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { saveWorkspacePlacements, restoreWorkspacePlacements, placementFrameKey } from './persistence';
+import { parsePlacementManifest, resolvePlacementManifest } from './manifest';
 import { emptyPlacementState, importPlacements, beginPlacement, previewPlacement, resetPlacements } from './state';
 
+const BOX = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
 function storage() {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
@@ -62,6 +64,34 @@ describe('workspace placement persistence (#4226)', () => {
     const edited = state('b');
     edited.modelPlacement = importPlacements(edited.modelPlacement, new Map([['b', { translation: [4, 0, 0], locked: false }]]));
     assert.equal(restoreWorkspacePlacements(disk, edited).size, 0);
+  });
+
+  it('keeps a loaded model that has no place in this session when the frame has 1000 sources (#14889)', () => {
+    const disk = storage(), old = state('old');
+    old.models = new Map(Array.from({ length: 1000 }, (_, index) => [`old-${index}`, { ...fixtureModel(`old-${index}`), sourceContentHash: `old-${index}` }]));
+    old.modelPlacement = importPlacements(old.modelPlacement, new Map([...old.models.keys()].map((id) => [id, { translation: [1, 0, 0], locked: false }])));
+    saveWorkspacePlacements(disk, old);
+    const current = state('current', 'new-source');
+    current.models.set('last', { ...fixtureModel('last'), sourceContentHash: 'old-999' });
+    current.modelPlacement = importPlacements(current.modelPlacement, new Map([['current', { translation: [42, 0, 0], locked: false }]]));
+    saveWorkspacePlacements(disk, current);
+    assert.deepEqual(restoreWorkspacePlacements(disk, state('again', 'old-999')).get('again')?.translation, [1, 0, 0]);
+  });
+
+  it('leaves out a saved place that cannot be drawn and restores the others; a file with one is refused (#14889)', () => {
+    const disk = storage(), two = state('a');
+    const at = (id: string, x: number) => ({ ...fixtureModel(id), sourceContentHash: `source-${id}`,
+      geometryResult: { ...(fixtureModel(id).geometryResult ?? { meshes: [], totalTriangles: 0, totalVertices: 0 }), coordinateInfo: { originShift: { x, y: 0, z: 0 }, originalBounds: BOX, shiftedBounds: BOX, hasLargeCoordinates: false } } });
+    two.models = new Map([['a', at('a', 0)], ['b', at('b', 0)]]);
+    const place = (x: number) => ({ translation: [x, 0, 0] as const, rotation: { angle: 1, pivot: [x, 0, 0] as const }, locked: false });
+    two.modelPlacement = importPlacements(two.modelPlacement, new Map([['a', place(1)], ['b', place(2)]]));
+    saveWorkspacePlacements(disk, two);
+    const key = 'ifc-lite:placements:v1:' + placementFrameKey(two), manifest = parsePlacementManifest(disk.getItem(key) ?? '');
+    manifest.models[0].pivotOffset = [1e200, 0, 0];
+    disk.setItem(key, JSON.stringify(manifest));
+    const opened = { ...two, modelPlacement: emptyPlacementState() };
+    assert.deepEqual([...restoreWorkspacePlacements(disk, opened)], [['b', place(2)]]);
+    assert.throws(() => resolvePlacementManifest(manifest, opened.models, manifest.frameKey), /renderable/);
   });
 
   it('keeps what is saved for a model that has no place in this session, and saves no copy that cannot be told apart (#14889)', () => {

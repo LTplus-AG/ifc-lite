@@ -381,6 +381,14 @@ describe('restoreWorkspacePlacements falls back to the pre-#4936 (v1.47.0) legac
 
     const restored = restoreWorkspacePlacements(disk, state).get('a');
     assert.deepEqual(restored?.translation, [7, 0, 0], 'a real placement saved under the v1.47.0 key must still be found');
+
+    // #14889: the first save under the current key takes along what it has not read yet.
+    const other = { ...fixtureModel('other'), sourceContentHash: 'source-other', loadedAt: 2 };
+    const both = { ...state, models: new Map([...state.models, ['other', other]]),
+      modelPlacement: importPlacements(emptyPlacementState(), new Map([['other', { translation: [1, 0, 0], locked: false }]])) };
+    saveWorkspacePlacements(disk, both);
+    assert.ok(savedUnder(disk, placementFrameKey(state)), 'saved under the current key');
+    assert.deepEqual(restoreWorkspacePlacements(disk, state).get('a')?.translation, [7, 0, 0]);
   });
 
   it('does not fall back once the workspace is pinned by an explicit re-alignment (#4936 round 6 review)', async () => {

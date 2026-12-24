@@ -16,7 +16,7 @@ import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutat
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { modelRotationBaker } from './rotation-bake.js';
 import { emptyPlacementState } from './state.js';
-import { moveElementMesh } from './move-element.js';
+import { holdElementMoves, moveElementMesh, movesInFile, releaseElementMoves } from './move-element.js';
 import { settleQueuedMoves } from './settle-moves.js';
 
 const state = () => useViewerStore.getState();
@@ -89,6 +89,23 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     settleQueuedMoves('ifc');
     assert.equal(wall.positions[0], 10);
     assert.equal(wall.compact, undefined, 'the records describe the place before');
+  });
+
+  it('is forgotten when the element was meshed again with it, also if a re-alignment let go of it in between', () => {
+    holdElementMoves();
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const meshed = movesInFile(state, 'ifc');
+    releaseElementMoves(state);
+    assert.equal(state().pendingElementMoves!.size, 1, 'setup: it waits to be drawn');
+    meshed(new Set([1]));
+    assert.equal(state().pendingMeshTranslations, null);
+  });
+
+  it('stays when it was made after the file was read for the new mesh', () => {
+    const meshed = movesInFile(state, 'ifc');
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    meshed(new Set([1]));
+    assert.deepEqual([...state().pendingMeshTranslations!], [[1, [10, 0, 0]]]);
   });
 
   it('takes the move out of the queue and leaves the storey lift in it', () => {

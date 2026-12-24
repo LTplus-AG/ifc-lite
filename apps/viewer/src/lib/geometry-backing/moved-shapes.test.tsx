@@ -22,7 +22,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { subscribeModelRotationSync, withModelRotationsUnbaked } from '@/components/viewer/useModelRotationSync';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { useViewerStore } from '@/store';
 import { FLAT, INSTANCED, at, cleanUp, device, exported, lift, load, move, queueExploded, storeOf, triangle, unmount } from '@/test/moved-shapes-fixture';
@@ -179,6 +179,31 @@ for (const releasedTurned of [false, true]) for (const turnsFirst of [false, tru
     assert.deepEqual(whole(drawn)[FLAT], then[FLAT], 'and drawn there, from the copy stored at the other heading');
   });
 }
+
+it('#14908 a copy that is being written while models are aligned is stored at the heading it is kept under', async (t) => {
+  const loaded = await load(t), { model, tap } = loaded, { getState } = useViewerStore;
+  t.after(subscribeModelRotationSync());
+  const turn = (degrees: number) => act(async () => getState().setModelRotation([model.id], { angle: degrees * Math.PI / 180, pivot: [5, 0, 0] }));
+  const read = async () => { await tap.seal(); return (await exported(loaded))[FLAT]; };
+  const straight = await read();
+  await turn(90);
+  const turned = await read();
+  assert.notDeepEqual(turned, straight, 'setup: the heading shows');
+  await turn(0);
+  await loaded.release();
+  assert.equal(loaded.mesh.positions.length, 0, 'setup: released');
+  // The copy for the next heading waits before it reads the stored vertices.
+  const source = tap.backing(model.id)!, reader = source.carryReader, lease = reader.leaseChunks.bind(reader);
+  let open!: () => void, waiting = 0;
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  reader.leaseChunks = async (...args) => { waiting++; await gate; return lease(...args); };
+  await turn(90);
+  while (waiting === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  await act(() => withModelRotationsUnbaked(async () => { open(); await tap.seal(); }));
+  assert.deepEqual(await read(), turned);
+  await turn(0);
+  assert.deepEqual(await read(), straight);
+});
 
 it('#14895 nothing is released while a move has not reached the shapes', async (t) => {
   const loaded = await load(t);

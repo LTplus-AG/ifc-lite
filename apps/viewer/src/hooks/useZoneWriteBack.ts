@@ -54,11 +54,13 @@ import {
   type WriteBackSummary,
   type ZoneSet,
 } from '@/lib/zones';
+import { assertZoneInputsCurrent, awaitZoneSceneReady, captureZoneInputsSnapshot } from '@/lib/zones/zone-stored-meshes';
 import { gatherProvedVolumes } from './useZoneApportionment.js';
+import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync.js';
 // The numbers themselves come from ONE place, shared with the table export:
 // two producers of a per-zone volume is exactly the disagreement #2508's
 // verification bar exists to prevent.
-import { contextFor, ensureZoneApportionment, quantitySetsFor, quantitySetsWithStatusFor, zoneFactsFor, type ModelContext } from './zoneFacts.js';
+import { contextFor, ensureZoneApportionment, ensureZoneApportionmentAsync, quantitySetsFor, quantitySetsWithStatusFor, zoneFactsFor, type ModelContext } from './zoneFacts.js';
 
 /** This command skips unavailable IFC models and reports only files it wrote. */
 function writableContextFor(modelId: string, cache: Map<string, ModelContext | null>): ModelContext | null {
@@ -360,8 +362,18 @@ export function removeZoneWriteBack(zoneSet: ZoneSet, plan = planZoneRemoval(zon
   return { removed: targets.length, modelIds, blocked: null };
 }
 
+/** Wait for any in-flight stored-scene read, ensure apportionment is fresh, verify inputs did not change, and write back. */
+export async function applyZoneWriteBackAsync(zoneSet: ZoneSet, basis: VolumeBasis): Promise<ZoneWriteBackResult> {
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+  const before = captureZoneInputsSnapshot(zoneSet);
+  await ensureZoneApportionmentAsync(zoneSet);
+  const liveSet = assertZoneInputsCurrent(zoneSet, before, true);
+  return applyZoneWriteBack(liveSet, basis);
+}
+
 export function useZoneWriteBack() {
   const write = useCallback((zoneSet: ZoneSet, basis: VolumeBasis) => applyZoneWriteBack(zoneSet, basis), []);
+  const writeAsync = useCallback((zoneSet: ZoneSet, basis: VolumeBasis) => applyZoneWriteBackAsync(zoneSet, basis), []);
   const remove = useCallback((zoneSet: ZoneSet) => removeZoneWriteBack(zoneSet), []);
-  return { write, remove };
+  return { write, writeAsync, remove };
 }

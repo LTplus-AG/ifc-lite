@@ -44,6 +44,7 @@ import type { RenderFrameOffsets } from '@/components/viewer/tools/measure-modes
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { resolveRenderFrame } from './useRenderFrameOffsets.js';
+import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync.js';
 import { collidesByName } from './useZoneWriteBack.js';
 import {
   emitSpatialZones,
@@ -51,7 +52,9 @@ import {
   type EmitRefusal,
   type ZoneMembership,
 } from '@/lib/zones/emit-spatial-zones.js';
-import type { ZoneSet } from '@/lib/zones';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { assertNoDisplacedStoredModels, awaitZoneSceneReady } from '@/lib/zones/zone-stored-meshes';
+import { zoneSetRevision, type ZoneSet } from '@/lib/zones';
 
 /** What one model's emission did, named so the panel can say which model. */
 export interface ModelEmitOutcome {
@@ -290,9 +293,27 @@ export function removeZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitRemoval {
   return { removed, blocked: null };
 }
 
+/** Wait for any in-flight stored-scene read, refresh assignments, and emit `IfcSpatialZone` entities. */
+export async function emitZoneSpatialZonesAsync(zoneSet: ZoneSet): Promise<ZoneEmitResult> {
+  const beforeRev = zoneSetRevision(zoneSet);
+  const beforeName = zoneSet.name;
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+  const after = useViewerStore.getState();
+  assertNoDisplacedStoredModels(after);
+  const liveSet = after.zoneSets.find((s) => s.id === zoneSet.id);
+  if (!liveSet || liveSet.name !== beforeName || zoneSetRevision(liveSet) !== beforeRev) {
+    throw new ModelShapesChangedError({
+      id: after.models.keys().next().value ?? '',
+      name: zoneSet.name,
+    });
+  }
+  return emitZoneSpatialZones(liveSet);
+}
+
 /** React-facing handles. */
 export function useZoneSpatialZones() {
   const emit = useCallback((zoneSet: ZoneSet) => emitZoneSpatialZones(zoneSet), []);
+  const emitAsync = useCallback((zoneSet: ZoneSet) => emitZoneSpatialZonesAsync(zoneSet), []);
   const remove = useCallback((zoneSet: ZoneSet) => removeZoneSpatialZones(zoneSet), []);
-  return { emit, remove };
+  return { emit, emitAsync, remove };
 }

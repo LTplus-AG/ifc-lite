@@ -42,11 +42,11 @@ import {
 import type { ZoneSet } from '../lib/zones/types.js';
 import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/result-source';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
-import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import {
-  assertNoDisplacedStoredModels,
   assertNoUnreadStoredModels,
+  assertZoneInputsCurrent,
   awaitZoneSceneReady,
+  captureZoneInputsSnapshot,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
   verifyZoneStoredPieces,
@@ -196,53 +196,13 @@ export function computeZoneApportionmentNow(
   return entry;
 }
 
-/** Snapshot of zone, assignment, and model inputs across an async OPFS readback. */
-function captureApportionmentSnapshot(zoneSet: ZoneSet) {
-  const state = useViewerStore.getState();
-  return {
-    hadSet: state.zoneSets.some((s) => s.id === zoneSet.id),
-    revision: zoneSetRevision(zoneSet),
-    assignments: state.zoneAssignments,
-    models: state.models,
-    placementRevision: state.modelPlacement.revision,
-    geometryContentVersion: state.geometryContentVersion,
-    mutationVersion: state.mutationVersion,
-  };
-}
-
-function assertApportionmentSnapshotCurrent(
-  zoneSet: ZoneSet,
-  before: ReturnType<typeof captureApportionmentSnapshot>,
-): ZoneSet {
-  const state = useViewerStore.getState();
-  assertNoDisplacedStoredModels(state);
-  const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id);
-  const setChanged = before.hadSet
-    ? !liveSet || zoneSetRevision(liveSet) !== before.revision
-    : Boolean(liveSet && zoneSetRevision(liveSet) !== before.revision);
-  if (
-    setChanged
-    || state.zoneAssignments !== before.assignments
-    || state.models !== before.models
-    || state.modelPlacement.revision !== before.placementRevision
-    || state.geometryContentVersion !== before.geometryContentVersion
-    || state.mutationVersion !== before.mutationVersion
-  ) {
-    throw new ModelShapesChangedError({
-      id: state.models.keys().next().value ?? before.models.keys().next().value ?? '',
-      name: zoneSet.name,
-    });
-  }
-  return liveSet ?? zoneSet;
-}
-
 /** Read any OPFS-stored flat meshes first, then apportion every straddler of `zoneSet`. */
 export async function computeZoneApportionmentAsync(zoneSet: ZoneSet): Promise<ZoneApportionmentEntry> {
   await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-  const snapshot = captureApportionmentSnapshot(zoneSet);
+  const snapshot = captureZoneInputsSnapshot(zoneSet);
   const ids = straddlerIdsFor(zoneSet.id);
   const loaded = await readZoneStoredPieces(ids);
-  const liveSet = assertApportionmentSnapshotCurrent(zoneSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(zoneSet, snapshot);
   return computeZoneApportionmentNow(liveSet, loaded);
 }
 
@@ -293,9 +253,9 @@ export async function computeZoneApportionmentForElementAsync(
   globalId: number,
 ): Promise<ApportionOneResult> {
   await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-  const snapshot = captureApportionmentSnapshot(zoneSet);
+  const snapshot = captureZoneInputsSnapshot(zoneSet);
   const loaded = await readZoneStoredPieces([globalId]);
-  const liveSet = assertApportionmentSnapshotCurrent(zoneSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(zoneSet, snapshot);
   return computeZoneApportionmentForElement(liveSet, globalId, loaded);
 }
 

@@ -28,6 +28,7 @@
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_SCHEDULE_IMPORT_REASON } from '@/store/unboundedStreaming';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { rememberSchedule, replacesOtherSchedule } from '@/store/slices/pending-outside-view';
 import { toast } from '@/components/ui/toast';
@@ -137,6 +138,11 @@ export function useScheduleFileImport() {
   const importSeqRef = useRef(0);
 
   const applyScheduleImport = useCallback((result: ScheduleImportResult, fileName: string) => {
+    // Checked here too: a streamed model can open while the file is read or the banner waits (#14809).
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      toast.error(translate(UNBOUNDED_SCHEDULE_IMPORT_REASON));
+      return;
+    }
     // Same commit path GenerateScheduleDialog uses: attribute the
     // schedule to the active model (or '__legacy__' for single-model
     // sessions with no explicit active id) and let the store's dirty

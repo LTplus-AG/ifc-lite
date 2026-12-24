@@ -181,7 +181,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v12` or `-parquet-v14` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v13` or `-parquet-v16` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -515,8 +515,8 @@ the server's resident memory and finishes materially sooner than the default
 variant; the table it produces is the same one either way, byte for byte. The
 harness and the measured deltas are in `scripts/perf/README.md` under #9582.
 
-The two variants are separate cache entries (`-datamodel-v13` and
-`-datamodel-rooted-v13`), and each is served only to a request that names it, so
+The two variants are separate cache entries (`-datamodel-v14` and
+`-datamodel-rooted-v14`), and each is served only to a request that names it, so
 send the SAME value to the parse route, to `/cache/check`, and to
 `GET /api/v1/parse/data-model/{key}`. A rooted parse writes only the rooted
 table; fetching without the parameter afterwards asks for the full one and
@@ -750,7 +750,7 @@ Two further consequences:
   more out. Under `shared-shapes` it carries the placement of every shared shape.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
-  (`-parquet-v14` / `-parquet-v15`) and never cross-serve, so a check that omits
+  (`-parquet-v16` / `-parquet-v17`) and never cross-serve, so a check that omits
   it answers about the other entry. `@ifc-lite/server-client` does this for you.
 
 #### Sharing across stream batches (opt-in)
@@ -789,7 +789,7 @@ reordered batch.
 - **Requires `parquet_layout=shared-shapes`.** Without the rotation columns
   nothing can be placed, so `stream_shapes=cross-batch` on the default layout
   answers `400`. Every other route ignores the parameter.
-- **Cache.** Both stream modes fill the same `-parquet-v15` entry, a whole-model
+- **Cache.** Both stream modes fill the same `-parquet-v17` entry, a whole-model
   blob with one row group per batch, which `/cache/geometry/{hash}` serves and
   `decodeParquetGeometry` decodes either way. A cache hit replays to a
   cross-batch client batch by batch, bases included. A batch-local client
@@ -849,19 +849,19 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v12            # POST /parse JSON response
-{SHA256}-{filter}-parquet-v14         # Geometry (default layout)
-{SHA256}-{filter}-parquet-v15         # Geometry (parquet_layout=shared-shapes)
-{SHA256}-{filter}-parquet-metadata-v9 # Metadata header
-{SHA256}-{filter}-datamodel-v13       # Properties & hierarchy
-{SHA256}-{filter}-datamodel-rooted-v13 # Same, rooted-only entities table (data_model_entities=rooted)
-{SHA256}-{filter}-symbolic-v8         # 2D symbol stream
+{SHA256}-{filter}-json-v13            # POST /parse JSON response
+{SHA256}-{filter}-parquet-v16         # Geometry (default layout)
+{SHA256}-{filter}-parquet-v17         # Geometry (parquet_layout=shared-shapes)
+{SHA256}-{filter}-parquet-metadata-v10 # Metadata header
+{SHA256}-{filter}-datamodel-v14       # Properties & hierarchy
+{SHA256}-{filter}-datamodel-rooted-v14 # Same, rooted-only entities table (data_model_entities=rooted)
+{SHA256}-{filter}-symbolic-v9         # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
 # satisfy the other. Both pairs are built from the same geometry pipeline, so
-# a bump of -parquet-v14 almost always needs a bump of -parquet-optimized-v6.
-# It shares the flat route's -datamodel-v13 above rather than having a data
+# a bump of -parquet-v16 almost always needs a bump of -parquet-optimized-v7.
+# It shares the flat route's -datamodel-v14 above rather than having a data
 # model of its own: since #5129 this route writes one too, gated on
 # has_current_data_model before a replay (the same #3869 rule the flat route
 # already applied, now also checked by the ?sha256= probe below) so a hit
@@ -869,8 +869,8 @@ Cache keys are derived from file content:
 # entry with no data model behind it.
 # The optimized key ignores parquet_layout: this route has only ever emitted
 # one payload shape, so there is no second namespace to select between.
-{SHA256}-{filter}-parquet-optimized-v6          # Optimized geometry
-{SHA256}-{filter}-parquet-optimized-metadata-v7 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v7: move with the geometry)
+{SHA256}-{filter}-parquet-optimized-v7          # Optimized geometry
+{SHA256}-{filter}-parquet-optimized-metadata-v8 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v8: move with the geometry)
 ```
 
 The two geometry keys are LAYOUTS, not versions: they coexist, and a request
@@ -1383,8 +1383,8 @@ try {
 - [API Reference](../api/typescript.md) - Complete API documentation
 - [Architecture](../architecture/overview.md) - System design details
 
-Symbolic sidecars are cached under `-symbolic-v8` and full JSON responses under
-`-json-v12`, which carry direct fill provenance, each fill's authored `style` and lower-first
+Symbolic sidecars are cached under `-symbolic-v9` and full JSON responses under
+`-json-v13`, which carry direct fill provenance, each fill's authored `style` and lower-first
 space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.

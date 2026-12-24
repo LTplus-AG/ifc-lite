@@ -21,6 +21,13 @@ import { posthog } from './analytics.js';
 /** True under a `ChunkErrorBoundary`, which has a fallback for a failed chunk. */
 export const ChunkBoundaryContext = createContext(false);
 
+/**
+ * The menu or dialog `chunk` is, for a host that stays mounted after it is closed. Without it the placeholder of
+ * a missing chunk could not tell that the user opened it again. Chunks further inside have their own ways to open.
+ * A {@link lazyDialog} needs no host.
+ */
+export const ChunkHostContext = createContext<{ chunk: unknown; open: boolean; close: () => void } | null>(null);
+
 const reportedChunks = new WeakSet<object>();
 
 /** Share reporting when the same rejected import reaches multiple consumers. */
@@ -36,15 +43,31 @@ export function captureUnavailableChunk(error: unknown, label?: string): void {
   });
 }
 
-function unavailable(err: unknown): () => null {
+type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
+
+function unavailable(err: unknown, chunk: () => unknown, dialog: boolean): (props: Partial<DialogProps>) => null {
   let reported = false;
-  return function ChunkUnavailable() {
-    const hasBoundary = useContext(ChunkBoundaryContext);
+  let mounted = false;
+  return function ChunkUnavailable(props: Partial<DialogProps>) {
+    const hasBoundary = useContext(ChunkBoundaryContext) && !dialog;
+    const onOpenChange = dialog ? props.onOpenChange : undefined;
+    const nearest = useContext(ChunkHostContext);
+    const host = nearest?.chunk === chunk() ? nearest : null;
+    const open = host?.open ?? (!dialog || props.open !== false);
+    const close = host?.close;
     useEffect(() => {
-      if (reported || hasBoundary) return;
-      reported = true;
-      captureUnavailableChunk(err);
-    }, [hasBoundary]);
+      if (!reported && !hasBoundary) {
+        reported = true;
+        captureUnavailableChunk(err);
+      }
+      // React keeps the failed import, so opening this again loads nothing: say so again.
+      if (open && mounted) recoverChunkLoad(err);
+      mounted = true;
+      // Nothing is there to be closed, and the next request has to count as an opening.
+      if (!open) return;
+      if (close) close();
+      else onOpenChange?.(false);
+    }, [hasBoundary, open, close, onOpenChange]);
     if (hasBoundary) throw err;
     return null;
   };
@@ -53,14 +76,24 @@ function unavailable(err: unknown): () => null {
 // Same constraint as React.lazy.
 export function lazyChunk<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
+  dialog = false,
 ): LazyExoticComponent<T> {
-  return lazy(() =>
+  const chunk: LazyExoticComponent<T> = lazy(() =>
     load().catch((err: unknown) => {
       if (!isChunkLoadError(err)) throw err;
-      recoverChunkLoad();
+      recoverChunkLoad(err);
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
-      // The placeholder ignores its props, so it can stand in for any component type T.
-      return { default: unavailable(err) as unknown as T };
+      // The placeholder reads no props but a lazyDialog's own, so it can stand in for any component type T.
+      return { default: unavailable(err, () => chunk, dialog) as unknown as T };
     }),
   );
+  return chunk;
+}
+
+/**
+ * A dialog that stays mounted after it is closed, inside a panel or tab that works without it. When it is missing it
+ * says so and closes, on every opening. A `ChunkErrorBoundary` around it would take the panel down with it (#14702).
+ */
+export function lazyDialog(load: () => Promise<{ default: ComponentType<DialogProps> }>): LazyExoticComponent<ComponentType<DialogProps>> {
+  return lazyChunk(load, true);
 }

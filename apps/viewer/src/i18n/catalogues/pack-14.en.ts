@@ -90,7 +90,7 @@ export const pack14En = {
     one: '{countDisplay} selected room was left as it was: it is not a plan extrusion on a storey, or no walls enclose it',
     other: '{countDisplay} selected rooms were left as they were: they are not plan extrusions on a storey, or no walls enclose them',
   },
-  'roomTool.wasmFailed': "The room engine didn't load, so rooms can't be derived: reload the page and try again",
+  'roomTool.wasmFailed': "The room engine didn't load, so rooms can't be derived right now. Try again later",
   'roomTool.palette': 'Make rooms',
   'roomTool.loading': 'Reading the walls… try again in a moment',
   'roomTool.noWalls': 'No walls on this storey enclose a room: draw the walls, or switch to Draw',

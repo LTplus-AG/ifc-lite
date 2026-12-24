@@ -12,8 +12,8 @@
  */
 
 import {
-  extractProjectUnits, findFileUnit, getAttributeNamesForSchema, getAttributeTypeForSchema, measureUnit, normalizeIfcTypeName, normalizeMapUnitName, readFileUnits, standardUnit,
-  type FileUnit, type IfcEntity, type StandardUnit,
+  extractProjectUnits, findFileUnit, getAttributeNamesForSchema, getAttributeTypeForSchema, getInheritanceChainAcrossSchemas, measureUnit, normalizeIfcTypeName, normalizeMapUnitName,
+  readCurrentProjectUnits, readFileUnits, standardUnit, type FileUnit, type IfcEntity, type ProjectUnits, type StandardUnit,
 } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -157,7 +157,17 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
   const lost = new Map<string, { count: number; first: { subject: string; entityId: number }[] }>();
   let pending: string[] = [];
   let fileUnits: FileUnit[] | undefined;
-  let projectUnits: ReturnType<typeof extractProjectUnits> | undefined;
+  let projectUnits: ProjectUnits | undefined;
+  /** The project's units as the session leaves them, by the `UnitType` they were read for; null when they cannot be read. */
+  const currentUnits = new Map<string | null | undefined, ProjectUnits | null>();
+  const currentProjectUnits = (unitType: string | null | undefined): ProjectUnits | null => {
+    let units = currentUnits.get(unitType);
+    if (units === undefined) {
+      units = readCurrentProjectUnits(ctx.dataStore, asMetadataReadView(ctx.mutationView), undefined, unitType ? new Set([unitType]) : undefined).value;
+      currentUnits.set(unitType, units);
+    }
+    return units;
+  };
   const canName = (id: number) => pass.willBeEmitted(id) && !pass.withheldRefIds.has(id);
   const isNamedUnit = (id: number) => !NOT_NAMED_UNITS.has(effective.typeOf(id) ?? '');
   const unitsOfFile = () => fileUnits ??= readFileUnits(ctx.dataStore,
@@ -213,8 +223,17 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
       }
       // `$` reads as the project's unit, so a name that is that unit loses nothing.
       projectUnits ??= extractProjectUnits(ctx.dataStore.source, ctx.dataStore.entityIndex);
-      const inherited = measure && measureUnit(measure) ? projectUnits.unitForMeasure(measure) : null;
-      if (inherited?.symbol === text && (siScale === undefined || inherited.siScale === siScale)) return null;
+      const inheritsFrom = (units: ProjectUnits | null) => {
+        const inherited = measure && measureUnit(measure) ? units?.unitForMeasure(measure) : null;
+        return inherited?.symbol === text && (siScale === undefined || inherited.siScale === siScale);
+      };
+      if (inheritsFrom(projectUnits)) {
+        if (inheritsFrom(currentProjectUnits(unitType))) return null;
+        // The session gave the project another unit, in which `$` would now be read.
+        if (namedOnly && getInheritanceChainAcrossSchemas(effective.typeOf(entityId) ?? '').includes('IfcTypeObject')) {
+          throw new Error(`Type quantity ${subject} of #${entityId} names the unit ${JSON.stringify(text)}, which the project no longer uses and the file does not have`);
+        }
+      }
       return lose(text, subject, entityId);
     },
     reportDropped(id, { subject, entityId }) {

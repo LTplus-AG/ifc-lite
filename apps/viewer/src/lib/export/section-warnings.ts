@@ -12,11 +12,23 @@ function recordsIn(content: Uint8Array, ids: ReadonlySet<number>): Set<number> {
   return found;
 }
 
+/** Kept elements a line names before it only counts the rest. */
+const NAMED_ELEMENTS = 3;
+
+function keptElements(kept: readonly number[], all: number): string {
+  const more = kept.length - NAMED_ELEMENTS;
+  const named = kept.slice(0, NAMED_ELEMENTS).map((id) => `#${id}`).join(', ');
+  return `The section kept ${kept.length} of these ${all} elements: ${named}${more > 0 ? ` and ${more} more` : ''}.`;
+}
+
 /**
  * `stats` of an export without the warnings about records a section cut removed
  * from it (#14968). A line goes when the cut took away every record it is about.
  * It stays when it is about the whole file, or when none of its records was in
  * the file before the cut, as the cut says nothing about those.
+ *
+ * A unit warning can be about many elements and names only the first few. When
+ * the cut removed some of them, the line also says which elements are left.
  *
  * `cropped` is the direct output of `exportSectionedStep`: the cut keeps the ids
  * of the records it keeps, and numbers new geometry above all ids of `content`.
@@ -39,14 +51,28 @@ export function statsAfterSectionCut<S extends StepExportResult['stats']>(stats:
   const ids = new Set([...recordsByLine.values()].flatMap((records) => [...records]));
   const before = recordsIn(content, ids);
   const after = recordsIn(cropped, before);
-  const applies = (message: string): boolean => {
-    const records = [...recordsByLine.get(message) ?? []].filter((id) => before.has(id));
-    return records.length === 0 || records.some((id) => after.has(id));
-  };
+  const unitLines = new Set(stats.unitWarnings);
+  /** Each line about records → how it reads after the cut, or `null` when it no longer applies. */
+  const lines = new Map<string, string | null>();
+  for (const [message, records] of recordsByLine) {
+    const all = [...records].filter((id) => before.has(id));
+    const kept = all.filter((id) => after.has(id));
+    if (all.length > 0 && kept.length === 0) lines.set(message, null);
+    else if (unitLines.has(message) && kept.length < all.length) lines.set(message, `${message} ${keptElements(kept, all.length)}`);
+  }
+  const textsAfter = (messages: readonly string[]) => messages.flatMap((message) => {
+    const line = lines.get(message);
+    return line === null ? [] : [line ?? message];
+  });
+  const entriesAfter = <T extends { message: string }>(entries: readonly T[]) => entries.flatMap((entry) => {
+    const line = lines.get(entry.message);
+    return line === null ? [] : [line === undefined ? entry : { ...entry, message: line }];
+  });
   return {
     ...stats,
-    warnings: stats.warnings.filter(applies),
-    recordWarnings: stats.recordWarnings?.filter(({ message }) => applies(message)),
-    changedValues: stats.changedValues?.filter(({ message }) => applies(message)),
+    warnings: textsAfter(stats.warnings),
+    unitWarnings: stats.unitWarnings && textsAfter(stats.unitWarnings),
+    recordWarnings: stats.recordWarnings && entriesAfter(stats.recordWarnings),
+    changedValues: stats.changedValues && entriesAfter(stats.changedValues),
   };
 }

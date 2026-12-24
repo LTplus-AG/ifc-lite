@@ -160,10 +160,10 @@ export function generatePropertyAndQuantitySetEntities(
     });
   }
 
-  for (const warning of units.warnings()) {
-    pass.warnings.push(warning);
-    pass.unitWarnings.push(warning);
-    console.warn(`[StepExporter] ${warning}`);
+  for (const { message, recordIds } of units.warnings()) {
+    warnAboutRecords(pass, recordIds, message);
+    pass.unitWarnings.push(message);
+    console.warn(`[StepExporter] ${message}`);
   }
 
   // Point every affected type object's HasPropertySets at the psets this

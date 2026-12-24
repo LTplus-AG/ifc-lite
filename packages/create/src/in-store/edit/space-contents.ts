@@ -11,7 +11,7 @@ import { refToken } from '../copy-frame.js';
 import { asRef, refList } from '../style-entity-reader.js';
 
 /** The slots of the relations that give an object its place: the place, and what it holds. */
-const HOLDING = {
+export const HOLDING = {
   IFCRELAGGREGATES: { place: 4, held: 5 },
   // Nesting counts as aggregation, as in the parsed tree.
   IFCRELNESTS: { place: 4, held: 5 },

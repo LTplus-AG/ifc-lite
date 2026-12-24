@@ -422,6 +422,63 @@ describe('exported journal after undo and redo (#14640)', () => {
   });
 });
 
+describe('which edit an undo or redo means (#15136)', () => {
+  /** The session and both replays agree after every step. */
+  const agree = ({ view }: Host, when: string) => { for (const way of ['exported', 'records'] as const) expect(shown(replay(view, way)), `${way} after ${when}`).toEqual(shown(view)); };
+
+  it.each([['names the records', true], ['only writes', false]])('an abandoned deletion stays undone when a later one is undone: a host that %s', (_host, named) => {
+    const host = new Host(open(), named);
+    host.edit(v => v.deleteQuantity(WALL, QSET, 'Long'));
+    host.undo();
+    host.edit(v => v.setQuantity(WALL, QSET, 'Long', 2, Length));
+    host.edit(v => v.deleteQuantity(WALL, QSET, 'Long'));
+    host.undo(); agree(host, 'the undo of the second deletion');
+    expect(journal(host.view).map(row => row.newValue)).toEqual([2]);
+    host.undo(); agree(host, 'the undo of the edit');
+    expect(journal(host.view)).toEqual([]);
+  });
+
+  it.each([['names the records', true], ['only writes', false]])('a redo of a deletion is no undo of the edit that made the set: a host that %s', (_host, named) => {
+    const host = new Host(open(), named);
+    host.edit(v => v.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_New' }));
+    host.edit(v => v.deletePropertySet(WALL, 'Pset_New'));
+    host.undo(); agree(host, 'the undo');
+    host.redo(); agree(host, 'the redo');
+    expect(journal(host.view)).toHaveLength(3);
+  });
+
+  it.each([['names the records', true], ['only writes', false]])('a redo of a rename does not bring back an abandoned deletion of its source: a host that %s', (_host, named) => {
+    const host = new Host(open(), named);
+    host.edit(v => v.deletePropertySet(WALL, PSET));
+    host.undo();
+    host.edit(v => v.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_New' }));
+    const renamed = journal(host.view).map(row => row.id);
+    host.undo(); agree(host, 'the undo');
+    host.redo(); agree(host, 'the redo');
+    expect(journal(host.view).map(row => row.id)).toEqual(renamed);
+  });
+
+  it.each([['names the records', true], ['only writes', false]])('an undone set of the same members as the later one stays undone: a host that %s', (_host, named) => {
+    const host = new Host(open(), named);
+    host.edit(v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 3, quantityType: Area }]));
+    host.undo();
+    host.edit(v => v.setQuantity(WALL, 'Qto_New', 'A', 1, Area));
+    host.edit(v => v.deleteQuantity(WALL, 'Qto_New', 'A'));
+    host.undo(); agree(host, 'the undo of the deletion');
+    host.undo(); agree(host, 'the undo of the quantity');
+    expect(journal(host.view)).toEqual([]);
+  });
+
+  it.each([['names the records', true], ['only writes', false]])('an undone deletion that changed nothing stays undone: a host that %s', (_host, named) => {
+    const host = new Host(open(), named);
+    host.edit(v => v.setProperty(WALL, 'Pset_New', 'A', 'a', Label));
+    host.edit(v => v.deleteProperty(WALL, 'Pset_New', 'A'));
+    for (let twice = 0; twice < 2; twice++) { host.edit(v => v.deletePropertySet(WALL, 'Pset_New')); host.undo(); }
+    host.undo(); agree(host, 'the undo of the property\'s deletion');
+    expect(journal(host.view).map(row => row.type)).toEqual(['CREATE_PROPERTY']);
+  });
+});
+
 describe('random edits, undos and redos (#14640)', () => {
   /** A small seeded generator, so that a failure can be repeated. */
   const generator = (seed: number) => () => {
@@ -463,7 +520,10 @@ describe('random edits, undos and redos (#14640)', () => {
     ]);
   }
 
-  it.each(Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, run) => run + Number(process.env.JOURNAL_SEED ?? 0)))('replays the session, seed %i', seed => {
+  /** Found by longer runs (#15136). */
+  const FOUND = [7012, 7200, 7348, 8043, 8193, 8472, 102092, 104259, 104945];
+  const RUNS = Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, run) => run + Number(process.env.JOURNAL_SEED ?? 0));
+  it.each(process.env.JOURNAL_RUNS ? RUNS : [...RUNS, ...FOUND])('replays the session, seed %i', seed => {
     const random = generator(seed), host = new Host(open(seed % 2 === 1), seed % 4 > 1), steps: string[] = [];
     for (let step = 0; step < 40; step++) {
       const kind = random();

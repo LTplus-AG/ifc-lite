@@ -185,10 +185,15 @@ function scopeOf({ type, psetName, attributeName }: Mutation): JournalScope | nu
   return psetName === undefined ? null : [type.includes('QUANTITY') ? 'quantity' : 'property', psetName];
 }
 
-/** Whether `snapshot` is the state that a live record itself stores: whoever changes and restores
- * it, as a copy does, completes that edit and undoes none. */
-export function completesRecord(history: Mutation[], snapshot: SetOverlaySnapshot): boolean {
-  return historyForEntity(history, snapshot.entityId).some(row => !row.undone && row.setOverlay?.after === snapshot);
+/** Put back a whole set. A snapshot that a record itself stores names that record, so no values are compared: its `before` undoes a
+ * live one, its `after` redoes an undone one. Whoever changes and restores the `after` of a live record, as a copy does, completes that edit. */
+export function restoreSetRecorded(context: () => Overlay, snapshot: SetOverlaySnapshot, write: () => void, replaying: Replaying): void {
+  if (replaying.id !== null) return write();
+  const { entityId, kind, setName } = snapshot;
+  const row = historyForEntity(context().mutationHistory, entityId).find(({ setOverlay, undone }) => setOverlay?.after === snapshot || (!undone && setOverlay?.before === snapshot));
+  const completes = row?.setOverlay?.after === snapshot && !row.undone;
+  if (row && !completes) return replayRecorded(context, row, row.undone ? 'redo' : 'undo', write, replaying);
+  return completes ? write() : writeUnrecorded(context, entityId, [kind, setName], write);
 }
 
 function inScope(row: Mutation, [kind, name]: JournalScope): boolean {
@@ -204,19 +209,31 @@ function setMark(history: Mutation[], { undone: _, ...row }: Mutation, undone: b
   replaceHistoryRow(history, undone ? { ...row, undone: true } : row);
 }
 
+/** Whether an edit that left `after` can have been in effect when `next` was recorded, as far as that record knows. */
+function precedes(after: State, { before, rows, file }: Write): boolean {
+  if (rows) return sameState(after, rows.before, true);
+  if (!before || after.row === 'none') return !before || file === true || before.row !== 'set';
+  return !file && sameState(after, before, false);
+}
+
 /** Mark the undone edits that show again, given the edits that an undo may have brought back, newest first:
- * for every member the newest that fits, unless a later edit of it is still in effect. */
+ * for every member the newest that fits, unless a later edit of it is still in effect. An edit that such a
+ * later one was not recorded after had been undone before it, and stays undone. */
 function markShownAgain(overlay: Overlay, edits: Iterable<Mutation>, concerned: (row: Mutation) => boolean, single: boolean): void {
-  const settled = new Set<string>();
+  const settled = new Map<string, Write>();
   for (const row of edits) {
     if (!concerned(row)) continue;
-    const writes = writesOf(overlay, row).filter(({ slot }) => !settled.has(slot.key));
+    const writes = writesOf(overlay, row);
     if (row.undone) {
-      if (!writes.length || !writes.every(({ slot, after }) => sameState(after, slot.row(), true))) continue;
+      const open = writes.filter(({ slot }) => !settled.has(slot.key));
+      if (!open.length || !open.every(({ slot, after }) => sameState(after, slot.row(), true))) continue;
+      // What an edit left as it was does not tell whether it is in effect.
+      if (open.every(({ before, after }) => before && sameState(before, after, true))) continue;
+      if (!writes.every(({ slot, after }) => { const next = settled.get(slot.key); return !next || precedes(after, next); })) continue;
       setMark(overlay.mutationHistory, row, false);
     }
     if (single || row.setOverlay) return; // a whole-set edit wrote every member
-    for (const { slot } of writes) settled.add(slot.key);
+    for (const write of writes) settled.set(write.slot.key, write);
   }
 }
 

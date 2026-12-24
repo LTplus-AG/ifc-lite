@@ -30,7 +30,8 @@ export interface Ifc5ExportOptions {
   /** Only export visible entities */
   visibleOnly?: boolean;
   /** The file is laid over its source: of the entities in `isolatedEntityIds` it holds what they state, but no parent or
-   *  root entry, except for elements the session created or moved (default: false). */
+   *  root entry, except for elements the session created or moved. An element of the source keeps its path, so an edited
+   *  GlobalId is not in the file but named in the result. Not together with `preserveStep` (default: false). */
   changesOnly?: boolean;
   /** Hidden entity IDs (local expressIds) */
   hiddenEntityIds?: Set<number>;
@@ -76,6 +77,8 @@ export interface Ifc5ExportResult {
     leftOutElements: Ifc5LeftOutElement[];
     /** Elements in the file without the parametric data (`ifcxparam::*`) they have in the IFCX source (#14872). */
     parametricDataLeftOut: Ifc5ElementRef[];
+    /** Elements in a `changesOnly` file whose edited GlobalId is not in it: the path is what finds them in the source (#14869). */
+    globalIdsLeftOut: Ifc5ElementRef[];
   };
 }
 

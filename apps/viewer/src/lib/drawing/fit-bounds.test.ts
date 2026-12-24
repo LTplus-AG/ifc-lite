@@ -134,6 +134,20 @@ describe('drawingFitBounds', () => {
     assert.deepEqual(rounded(drawingFitBounds(d)), box(0, 0, 10, 8));
   });
 
+  it('frames the bend of a curved axis between near bubbles, as far as it is in reach itself (#14579)', () => {
+    const minX = (x0: number, bend: number) => {
+      const axis = { ...gridAxis(10, x0, 0, x0, 8), via: [{ x: bend, y: 0, z: 4 }] };
+      const d = drawingOf({
+        cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'], // reach 2.5 m
+        gridSymbols: planGridSymbols([axis], false),
+      }, box(-100, -1, 10, 9));
+      return drawingFitBounds(d).min.x;
+    };
+    assert.equal(minX(0, -2), -2, 'the bend is in the frame');
+    assert.ok(minX(0, -5) > -0.5, 'a bend out of reach leaves the bubbles alone');
+    assert.equal(minX(-90, -2), 0, 'a site axis that only passes by adds nothing');
+  });
+
   it('frames a section bubble without its line, which spans the whole scene elevation (#13210)', () => {
     const d = drawingOf({
       cutPolygons: [cut(1, 0, 0, 10, 8)] as Drawing2D['cutPolygons'],

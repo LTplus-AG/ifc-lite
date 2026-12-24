@@ -244,6 +244,81 @@ fn a_curve_that_cannot_be_followed_draws_no_axis() {
     }
 }
 
+/// Axis A as a composite of `(0,0) → (4,0)` and a second line between the points
+/// `from` and `to`, in the direction `sense` gives it.
+fn two_parts(from: &str, to: &str, sense: &str) -> String {
+    format!(
+        "#51=IFCCOMPOSITECURVE((#230,#231),.F.);\n#230=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#232);\n\
+         #231=IFCCOMPOSITECURVESEGMENT(.DISCONTINUOUS.,{sense},#233);\n\
+         #232=IFCPOLYLINE((#220,#221));\n#233=IFCPOLYLINE((#222,#223));\n\
+         #220=IFCCARTESIANPOINT((0.,0.));\n#221=IFCCARTESIANPOINT((4000.,0.));\n\
+         #222=IFCCARTESIANPOINT(({from}));\n#223=IFCCARTESIANPOINT(({to}));"
+    )
+}
+
+#[test]
+fn an_axis_whose_parts_do_not_meet_is_not_drawn() {
+    let indexed = |second: &str, rows: &str| {
+        format!(
+            "#51=IFCINDEXEDPOLYCURVE(#224,(IFCLINEINDEX((1,2)),IFCLINEINDEX({second})),.F.);\n\
+             #224=IFCCARTESIANPOINTLIST2D(((0.,0.),(4000.,0.),{rows}));"
+        )
+    };
+    // The file is in millimetres.
+    for (name, curve, drawn) in [
+        ("parts that meet", two_parts("4000.,0.", "4000.,3000.", ".T."), true),
+        ("the second backwards", two_parts("4000.,3000.", "4000.,0.", ".F."), true),
+        ("half a millimetre", two_parts("4000.5,0.", "4000.,3000.", ".T."), true),
+        ("a gap", two_parts("9000.,5000.", "9000.,9000.", ".T."), false),
+        ("a gap of two millimetres", two_parts("4002.,0.", "4002.,3000.", ".T."), false),
+        ("the wrong end first", two_parts("4000.,0.", "4000.,3000.", ".F."), false),
+        ("indices that meet", indexed("(2,3)", "(4000.,3000.)"), true),
+        ("a point listed twice", indexed("(3,4)", "(4000.,0.),(4000.,3000.)"), true),
+        ("indices that do not meet", indexed("(3,4)", "(9000.,5000.),(9000.,9000.)"), false),
+    ] {
+        let data = grid(&curve);
+        let course = course(&data);
+        assert_eq!(course.is_some(), drawn, "{name}: {course:?}");
+        if let Some(course) = course {
+            let want = [[0., 0.], [4., 0.], [4., 3.]];
+            let near = |(a, b): (&[f64; 2], [f64; 2])| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3;
+            let [first, .., last] = course.as_slice() else { panic!("{name}: {course:?}") };
+            assert!(near((first, want[0])) && near((last, want[2])), "{name}: {course:?}");
+        }
+        assert_eq!(data.grid_axes.len(), if drawn { 4 } else { 3 }, "{name}: its neighbours stay");
+    }
+}
+
+#[test]
+fn an_arc_and_a_line_a_rounded_angle_apart_still_meet() {
+    // A quarter of a 5 m circle that ends 0.2 mm past the start of the line.
+    let data = grid(
+        "#51=IFCCOMPOSITECURVE((#230,#231),.F.);\n#230=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#232);\n\
+         #231=IFCCOMPOSITECURVESEGMENT(.DISCONTINUOUS.,.T.,#233);\n\
+         #232=IFCTRIMMEDCURVE(#234,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.57084)),.T.,.PARAMETER.);\n\
+         #233=IFCPOLYLINE((#220,#221));\n#234=IFCCIRCLE(#235,5000.);\n#235=IFCAXIS2PLACEMENT2D(#222,$);\n\
+         #220=IFCCARTESIANPOINT((0.,5000.));\n#221=IFCCARTESIANPOINT((-4000.,5000.));\n#222=IFCCARTESIANPOINT((0.,0.));",
+    );
+    let course = course(&data).expect("the axis is drawn");
+    let (first, last) = (course[0], course[course.len() - 1]);
+    assert!(near(first, [5., 0.]) && near(last, [-4., 5.]), "{course:?}");
+    assert!(course.len() > 8, "the arc stays an arc: {course:?}");
+}
+
+#[test]
+fn the_precision_a_file_states_does_not_move_the_gap() {
+    for (at, drawn) in [("4000.5", true), ("4002.", false)] {
+        let curve = two_parts(&format!("{at},0."), &format!("{at},3000."), ".T.");
+        let content = GRID.replace("#51=IFCINDEXEDPOLYCURVE(#50,$,.F.);", &curve);
+        for precision in ["1.E-05", "5000.", "$"] {
+            let content = content.replace("3,1.E-05,", &format!("3,{precision},"));
+            assert!(content.contains(&format!("3,{precision},")), "the fixture still states one");
+            let data = extract_symbolic_data(&content).expect("symbolic extraction must complete");
+            assert_eq!(course(&data).is_some(), drawn, "{at} mm at {precision}");
+        }
+    }
+}
+
 /// `count` half circles in a row, which list few points and are drawn with many.
 fn waves(count: usize) -> String {
     let rows: Vec<String> = (0..=2 * count)

@@ -24,7 +24,8 @@ pub(super) fn decompose_tri(
     faces: &[Face],
     segs: &[(usize, V3, V3)],
     edge_pts: &[Vec<V3>; 3],
-    coplanar_face_n: Option<V3>,
+    tri_n: Option<V3>,
+    coplanar_faces: &[Face],
     band: f64,
     out: &mut Vec<PTri>,
     inside: &mut Vec<PTri>,
@@ -140,7 +141,7 @@ pub(super) fn decompose_tri(
             p,
             n: [pool.nrm[a], pool.nrm[b], pool.nrm[c]],
         };
-        if host_tri_inside_cutter(pf, centroid, coplanar_face_n, band) {
+        if host_tri_inside_cutter(pf, centroid, tri_n, coplanar_faces, band) {
             inside.push(piece);
         } else {
             out.push(piece);

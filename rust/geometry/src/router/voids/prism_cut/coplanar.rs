@@ -14,10 +14,11 @@
 
 use super::super::flush::flush_band_at;
 use super::extension::{
-    point_inside, ring_contains_ring, ring_is_simple, tri_touches_slab_footprint,
+    point_in_or_on, point_inside, ring_is_simple, tri_touches_slab_footprint,
 };
-use super::frame::PrismFrame;
+use super::frame::{Face, PrismFrame};
 use super::kit::{add, cross, dot, normalize, scale, sub, V2, V3};
+use super::plane2::{pip, seg_cross_param};
 use super::ptri::PTri;
 
 /// Parallel-normal cosine threshold for coplanar host/cutter face detection.
@@ -40,23 +41,64 @@ pub(super) fn tri_unit_normal(t: &PTri) -> Option<V3> {
 #[inline]
 pub(super) fn tri_coplanar_with_plane(t: &PTri, tri_n: V3, m: V3, c: f64, band: f64) -> bool {
     dot(tri_n, m).abs() > COPLANAR_NORMAL_COS
-        && t.p.iter().all(|&p| (dot(p, m) - c).abs() <= band)
+        && (dot(t.p[0], m) - c).abs() <= band
+        && (dot(t.p[1], m) - c).abs() <= band
+        && (dot(t.p[2], m) - c).abs() <= band
 }
 
 /// Classify a host triangle (or decomposed sub-triangle) against `pf`.
-/// When `coplanar_face_n` is `Some(n)`, the triangle lies on a cutter face
-/// plane; shifting strictly inward along `-n` removes same-normal coplanar
-/// faces and retains opposite-normal grazing faces deterministically.
+/// Only when `centroid` lies on the bounded domain of a coplanar cutter face
+/// (not merely its infinite plane) do we shift strictly inward along `-n` to
+/// remove same-normal coplanar faces and retain opposite-normal grazing faces.
 #[inline]
 pub(super) fn host_tri_inside_cutter(
     pf: &PrismFrame,
     centroid: V3,
-    coplanar_face_n: Option<V3>,
+    tri_n: Option<V3>,
+    coplanar_faces: &[Face],
     band: f64,
 ) -> bool {
-    match coplanar_face_n {
-        Some(n) => pf.contains(sub(centroid, scale(n, 2.0 * band))),
-        None => pf.contains(centroid),
+    if let Some(n) = tri_n {
+        if coplanar_faces
+            .iter()
+            .any(|&face| point_on_bounded_face(pf, face, centroid, band))
+        {
+            return pf.contains(sub(centroid, scale(n, 2.0 * band)));
+        }
+    }
+    pf.contains(centroid)
+}
+
+/// True iff `p` lies within `band` of the bounded 2D domain of `face` (so
+/// points on the infinite extension of a face plane beyond its outline never
+/// trigger an inward shift across another nearby boundary).
+fn point_on_bounded_face(pf: &PrismFrame, face: Face, p: V3, band: f64) -> bool {
+    match face {
+        Face::Cap { j } => {
+            if (dot(p, pf.d) - pf.planes[j]).abs() > band {
+                return false;
+            }
+            let q = pf.to2(p);
+            (j > 0 && point_in_or_on(q, &pf.profiles[j - 1], band))
+                || (j < pf.profiles.len() && point_in_or_on(q, &pf.profiles[j], band))
+        }
+        Face::Strip { k, i } => {
+            let w = dot(p, pf.d);
+            if w < pf.planes[k] - band || w > pf.planes[k + 1] + band {
+                return false;
+            }
+            let prof = &pf.profiles[k];
+            let a = prof[i];
+            let b = prof[(i + 1) % prof.len()];
+            let e2 = [b[0] - a[0], b[1] - a[1]];
+            let len = (e2[0] * e2[0] + e2[1] * e2[1]).sqrt();
+            if len < 1.0e-9 {
+                return false;
+            }
+            let q = pf.to2(p);
+            let s = ((q[0] - a[0]) * e2[0] + (q[1] - a[1]) * e2[1]) / len;
+            s >= -band && s <= len + band
+        }
     }
 }
 
@@ -67,11 +109,18 @@ pub(super) struct CoplanarHost<'a> {
 }
 
 impl<'a> CoplanarHost<'a> {
-    pub(super) fn for_plane(host: &'a [PTri], m: V3, c: f64, band: f64) -> Self {
+    pub(super) fn for_plane(
+        host: &'a [PTri],
+        host_normals: &[Option<V3>],
+        m: V3,
+        c: f64,
+        band: f64,
+    ) -> Self {
         let tris = host
             .iter()
-            .filter_map(|t| {
-                let n = tri_unit_normal(t)?;
+            .zip(host_normals)
+            .filter_map(|(t, &n)| {
+                let n = n?;
                 tri_coplanar_with_plane(t, n, m, c, band).then_some((t, n))
             })
             .collect();
@@ -121,6 +170,95 @@ fn point_on_tri(p: V3, t: &PTri, n: V3, band: f64) -> bool {
     true
 }
 
+/// Whether `p` lies within `eps` of any edge of `poly`.
+fn point_on_ring_boundary(p: V2, poly: &[V2], eps: f64) -> bool {
+    let n = poly.len();
+    let eps2 = eps * eps;
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[(i + 1) % n];
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let ap = [p[0] - a[0], p[1] - a[1]];
+        let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+        if len2 < 1.0e-20 {
+            if ap[0] * ap[0] + ap[1] * ap[1] <= eps2 {
+                return true;
+            }
+            continue;
+        }
+        let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
+        let dx = p[0] - (a[0] + ab[0] * t);
+        let dy = p[1] - (a[1] + ab[1] * t);
+        if dx * dx + dy * dy <= eps2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Full polygon containment `inner ⊆ outer` (sound for non-convex rings):
+/// checks every vertex of `inner`, every sub-segment of every edge of `inner`
+/// split at crossings/contacts with `outer`, and verifies no vertex or edge
+/// midpoint of `outer` enters the strict interior of `inner`.
+fn polygon_contains_polygon(outer: &[V2], inner: &[V2], eps: f64) -> bool {
+    let ni = inner.len();
+    let no = outer.len();
+    if ni < 3 || no < 3 {
+        return false;
+    }
+    if !inner.iter().all(|&p| point_in_or_on(p, outer, eps)) {
+        return false;
+    }
+    // Every edge of `inner` must stay inside-or-on `outer` along its whole span.
+    for i in 0..ni {
+        let a = inner[i];
+        let b = inner[(i + 1) % ni];
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+        let mut ts: Vec<f64> = vec![0.0, 1.0];
+        for j in 0..no {
+            let c = outer[j];
+            let d = outer[(j + 1) % no];
+            if let Some(t) = seg_cross_param(a, b, c, d) {
+                ts.push(t.clamp(0.0, 1.0));
+            }
+            if len2 >= 1.0e-20 {
+                let ac = [c[0] - a[0], c[1] - a[1]];
+                let t = (ac[0] * ab[0] + ac[1] * ab[1]) / len2;
+                if t > 0.0 && t < 1.0 {
+                    let dx = c[0] - (a[0] + ab[0] * t);
+                    let dy = c[1] - (a[1] + ab[1] * t);
+                    if dx * dx + dy * dy <= eps * eps {
+                        ts.push(t);
+                    }
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.dedup_by(|x, y| (*x - *y).abs() < 1.0e-12);
+        for w in ts.windows(2) {
+            let tm = (w[0] + w[1]) * 0.5;
+            let mid = [a[0] + ab[0] * tm, a[1] + ab[1] * tm];
+            if !point_in_or_on(mid, outer, eps) {
+                return false;
+            }
+        }
+    }
+    // No vertex or edge midpoint of `outer` may poke strictly inside `inner`.
+    for j in 0..no {
+        let c = outer[j];
+        let d = outer[(j + 1) % no];
+        if pip(c, inner) && !point_on_ring_boundary(c, inner, eps) {
+            return false;
+        }
+        let mid = [(c[0] + d[0]) * 0.5, (c[1] + d[1]) * 0.5];
+        if pip(mid, inner) && !point_on_ring_boundary(mid, inner, eps) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Extend interior step caps of a multi-slab prism into provably empty space
 /// when one adjacent slab's profile strictly contains the other's (e.g. a
 /// lintel-flanged window whose step plane sits flush on a rotated wall face).
@@ -136,8 +274,8 @@ pub(super) fn extend_interior_step_caps(
     }
     let contain_eps = 1.0e-6 * (1.0 + pf.corner_mag());
     for j in 1..pf.planes.len() - 1 {
-        let lo_in_hi = ring_contains_ring(&pf.profiles[j], &pf.profiles[j - 1], contain_eps);
-        let hi_in_lo = ring_contains_ring(&pf.profiles[j - 1], &pf.profiles[j], contain_eps);
+        let lo_in_hi = polygon_contains_polygon(&pf.profiles[j], &pf.profiles[j - 1], contain_eps);
+        let hi_in_lo = polygon_contains_polygon(&pf.profiles[j - 1], &pf.profiles[j], contain_eps);
         if lo_in_hi == hi_in_lo {
             continue;
         }
@@ -185,7 +323,7 @@ pub(super) fn extend_interior_step_caps(
 
 /// Swept trapezoid `[na_band, nb_band, nb, na]` and interior probe for an
 /// acute-angle profile edge extension (`0.01 <= min_sin < 0.1`), checking the
-/// full corner-slide footprint rather than just the orthogonal strip.
+/// full corner-slide footprint starting at the flush band (`flush_band_at`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn shallow_edge_sweep(
     a: V2,

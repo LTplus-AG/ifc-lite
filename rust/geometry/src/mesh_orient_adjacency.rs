@@ -8,10 +8,10 @@
 use rustc_hash::FxHashMap;
 
 const NONE: usize = usize::MAX;
-const UNPAIRED: u32 = u32::MAX;
-const NONMANIFOLD: u32 = u32::MAX - 1;
+pub(super) const UNPAIRED: u32 = u32::MAX;
+pub(super) const NONMANIFOLD: u32 = u32::MAX - 1;
 const SAME_DIR_BIT: u32 = 1u32 << 31;
-const PAYLOAD_MASK: u32 = SAME_DIR_BIT - 1;
+pub(super) const PAYLOAD_MASK: u32 = SAME_DIR_BIT - 1;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 const DENSE_MAX_SLOTS: usize = (PAYLOAD_MASK as usize) - 2;
 
@@ -118,6 +118,7 @@ impl EdgeAdjacency {
                     if (packed & PAYLOAD_MASK) == hi {
                         let existing = links[ci];
                         if existing == NONMANIFOLD {
+                            links[slot] = NONMANIFOLD;
                             return;
                         }
                         if existing == UNPAIRED {
@@ -129,6 +130,7 @@ impl EdgeAdjacency {
                             let paired = (existing & PAYLOAD_MASK) as usize;
                             links[ci] = NONMANIFOLD;
                             links[paired] = NONMANIFOLD;
+                            links[slot] = NONMANIFOLD;
                         }
                         return;
                     }
@@ -176,6 +178,26 @@ impl EdgeAdjacency {
                 }
                 (inc.count() == 2, neighbors)
             }
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_boundary_slot(&self, edge: Edge, slot: usize) -> bool {
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        let _ = edge;
+        match &self.storage {
+            Storage::Dense { links, .. } => links[slot] == UNPAIRED,
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            Storage::Wide(edges) => edges[&edge].count() == 1,
+        }
+    }
+
+    #[inline]
+    pub(super) fn dense_links(&self) -> Option<&[u32]> {
+        match &self.storage {
+            Storage::Dense { links, .. } => Some(links),
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            Storage::Wide(_) => None,
         }
     }
 

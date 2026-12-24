@@ -60,7 +60,7 @@ void main() {
   // From the camera to the sphere of that radius around the place where the picture was taken. The sky has no distance,
   // but nobody sees clouds shift by a degree or two.
   vec3 seen = normalize(off + ray * (sqrt(max(0.0, along * along - dot(off, off) + land * land)) - along));
-  float heading = degrees(atan(seen.x, -seen.z)), rise = degrees(asin(seen.y));
+  float heading = degrees(atan(seen.x, -seen.z)), rise = degrees(asin(clamp(seen.y, -1.0, 1.0)));
   // The gap in the strip lies behind the visitor; headings count from the strip's middle, so none wraps inside it.
   float middle = 0.5 * (frame.x + frame.y);
   heading = middle + mod(heading - middle + 180.0, 360.0) - 180.0;

@@ -143,6 +143,7 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   }
   if (psetName === undefined || propName === undefined) return [];
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
+  // A quantity that keeps the unit of the file has no unit in its row, though the record names it (#14755).
   // A deletion names the type and unit of what it deleted as its own.
   const deleted = type === 'DELETE_PROPERTY' && record.valueType !== undefined;
   const rows = record.rows;
@@ -151,9 +152,9 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
     before: type.startsWith('CREATE') || (kind === 'quantity' && oldValue === null) ? ABSENT // only a deleted quantity has no old value
       : deleted ? set(oldValue ?? null, record.valueType, record.oldUnit === null ? undefined : record.unit, record.dataType)
       : record.oldValueType !== undefined ? set(oldValue ?? null, record.oldValueType, record.oldUnit ?? undefined, record.oldDataType)
-        : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnit ?? undefined),
+        : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined),
     after: type.startsWith('DELETE') ? ABSENT
-      : kind === 'quantity' ? set(newValue, record.quantityType, record.unit)
+      : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit)
         : set(newValue ?? null, record.valueType, record.unit, record.dataType),
     file: record.oldFromFile,
     ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),

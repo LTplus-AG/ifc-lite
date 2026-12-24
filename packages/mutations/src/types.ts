@@ -74,14 +74,15 @@ export interface Mutation {
   oldQuantityType?: number;
   /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  oldUnitFromFile?: true | 'unused';
+  unitFromFile?: true | 'unused';
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
-
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
-
   /** New IFC class keyword for UPDATE_ENTITY_TYPE (canonical PascalCase, e.g. "IfcColumn"). */
   entityType?: string;
   /** Optional PredefinedType to set on the retyped entity. Validated against the
@@ -193,7 +194,6 @@ export interface QuantityMutation {
   value?: number;
   /** Quantity type (Length, Area, Volume, etc.) */
   quantityType?: number;
-  /** Unit (optional). */
   unit?: string;
   /** Explicitly clear an inherited source unit rather than retaining it. */
   unitRemoved?: boolean;

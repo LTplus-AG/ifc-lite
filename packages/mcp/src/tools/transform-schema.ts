@@ -30,6 +30,13 @@ export const FILE_WRITE_ANNOTATIONS: ToolAnnotations = {
 export const stringList: JsonSchema = { type: 'array', items: { type: 'string' } };
 
 /**
+ * Output field of a transform that writes pending edits into its IFC file: what those
+ * edits could not write, such as the unit of a value. Absent without warnings, and
+ * without a description because every client pays for the bytes of tools/list.
+ */
+export const EDIT_WARNINGS: JsonSchema = { type: 'array', items: { type: 'string' } };
+
+/**
  * A transform's structured result carries the written path and byte count
  * on success or the shared toolError payload on failure. The root anyOf
  * describes output, so input-schema advertising restrictions do not apply.
@@ -39,9 +46,9 @@ export function fileOutputSchema(extra: Record<string, JsonSchema>): JsonSchema 
     type: 'object',
     properties: {
       filePath: { type: 'string', description: 'Absolute path of the written file.' },
-      bytes: { type: 'integer', description: 'Size of the written file in bytes.' },
+      bytes: { type: 'integer', description: 'Size of the written file.' },
       ...extra,
-      code: { type: 'string', description: 'Error results only: the error code.' },
+      code: { type: 'string', description: 'Error results only.' },
       message: { type: 'string', description: 'Error results only.' },
       details: { type: 'object', description: 'Error results only.' },
       hint: { type: 'string', description: 'Error results only.' },

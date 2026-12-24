@@ -182,7 +182,8 @@ export function useIfcFederation(
       // The caller learns why THIS add failed even when a newer add owns the shared error state.
       options?.onError?.(message);
       if (isCurrent) {
-        reportFederationError(message, 'federated_add_failed',
+        // Surroundings say so in their own panel; the card would say the open model failed (#14702).
+        if (!options?.siteContextArrival) reportFederationError(message, 'federated_add_failed',
           options?.retryOperation === undefined ? () => { void addSource(source, options); } : options.retryOperation);
         setLoading(false);
       }

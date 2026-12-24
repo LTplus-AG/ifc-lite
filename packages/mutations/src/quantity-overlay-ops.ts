@@ -10,8 +10,9 @@ import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
+import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
-import { keptExplicitUnit } from './quantity-explicit-unit.js';
+import { inheritedFileUnit, isRecordedFileUnit, keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
 import { rowsOfOtherSets } from './other-set-rows.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
@@ -32,6 +33,7 @@ export interface QuantityOverlayContext {
   refuseParameterValues: (entityId: number, name: string, action: string) => void;
   resolveBaseEntityId: (entityId: number) => number;
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
+  hasQuantityBase: () => boolean;
   setQuantityMutation: (entityId: number, key: string, mutation: QuantityMutation, target: readonly [string, string]) => void;
   deleteQuantityMutation: (entityId: number, key: string) => void;
   markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
@@ -148,6 +150,9 @@ export function createQuantitySetOverlay(
   return mutation;
 }
 
+/** Asks for the unit the quantity has in the file, whatever an edit named since; `symbol` as in {@link isRecordedFileUnit}. */
+export interface FileUnit { symbol: string | null | undefined }
+
 /** Set a single quantity value (creating its quantity set if absent). */
 export function writeQuantityOverlay(
   ctx: QuantityOverlayContext,
@@ -156,12 +161,22 @@ export function writeQuantityOverlay(
   quantName: string,
   value: number,
   qType: QuantityType,
-  unit: string | null | undefined,
+  requested: string | null | undefined | FileUnit,
   skipHistory: boolean,
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+
+  const own = ctx.deletedQsets.has(`${entityId}:${qsetName}`) ? undefined : findQuantityInBaseSets(baseQsets, qsetName, quantName);
+  const recorded = typeof requested === 'object' && requested !== null ? requested : undefined;
+  // Before the source is connected, a unit without a symbol cannot be checked; it is left to the file.
+  const fromFile = recorded !== undefined && (isRecordedFileUnit(own, qType, recorded.symbol) || (recorded.symbol === null && !ctx.hasQuantityBase()));
+  if (recorded?.symbol === null && !fromFile) {
+    throw new Error(`Cannot restore the unit of quantity "${qsetName}.${quantName}" on #${entityId}: the record has no symbol for it, and this file does not state such a unit there.`);
+  }
+  // In a file that states another unit there, or none, the recorded symbol is written like one an edit names.
+  const unit = fromFile ? undefined : typeof requested === 'object' ? requested?.symbol ?? null : requested;
 
   const before = quantityHistoryBefore(
     ctx.quantityMutations.get(key),
@@ -169,10 +184,12 @@ export function writeQuantityOverlay(
     ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
     qsetName,
     quantName,
+    own,
   );
 
-  const unitRemoved = unit === null || (unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
-  const effectiveUnit = unit === undefined ? before.oldUnit ?? undefined : unit ?? undefined;
+  const unitRemoved = unit === null || (!fromFile && unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
+  const effectiveUnit = fromFile ? undefined : unit === undefined ? before.namedUnit : unit ?? undefined;
+  const inherited = inheritedFileUnit(own, qType, effectiveUnit, unitRemoved) ?? (fromFile ? { fromFile: true as const } : undefined);
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
@@ -213,9 +230,11 @@ export function writeQuantityOverlay(
     oldValue: before.oldValue,
     oldQuantityType: before.oldQuantityType,
     oldUnit: before.oldUnit,
+    ...(before.oldUnitFromFile ? { oldUnitFromFile: before.oldUnitFromFile } : {}),
     newValue: value,
     quantityType: qType,
-    unit: effectiveUnit,
+    unit: effectiveUnit ?? inherited?.symbol,
+    ...(inherited ? { unitFromFile: inherited.fromFile } : {}),
     unitRemoved,
   };
 

@@ -16,6 +16,7 @@
 import { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError } from '@ifc-lite/parser';
 import { resolve as translate } from '../i18n/registry.js';
 
+import { isStaleDeploymentError } from './stale-deployment.js';
 import {
   classifyLoadError,
   messageOf,
@@ -38,15 +39,13 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
   if (err instanceof WasmSourceSizeError) {
     return translate('viewportLighting.container.loadErrorCard.sourceTooLarge', { limit: `${WASM_SOURCE_BYTE_LIMIT / (1024 ** 3)} GiB` });
   }
+  // No advice to reload: that helps only when a newer version is live, which its own notice says (#14702).
+  if (isStaleDeploymentError(err)) return translate('viewerShell.missingFile.message');
   const kind = classifyLoadError(err, context);
   const subject = fileName ? `"${fileName}"` : 'the model';
   switch (kind) {
     case 'wasm_engine_load':
-      return (
-        `Couldn't load the 3D geometry engine — a required file failed to download. ` +
-        `This usually means the app updated in the background, or a proxy/antivirus blocked it. ` +
-        `Please reload the page (Ctrl/Cmd+Shift+R). If it persists, check your network or extensions.`
-      );
+      return translate('viewerShell.missingFile.message');
     case 'wasm_simd_unsupported':
       return translate('viewportLighting.container.loadErrorCard.wasmSimdUnsupported');
     case 'out_of_memory':

@@ -233,13 +233,6 @@ export function unmodifiedSourceMembers(
   return found;
 }
 
-/** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
-export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
-  // Probed: callers pass partial, duck-typed views.
-  const positional = view.getPositionalMutationsForEntity?.(id);
-  return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
-}
-
 /**
  * The GlobalId a regenerated set, or the relation written for it, keeps from
  * the source record it replaces (#12616), so a tool tracking the set by

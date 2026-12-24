@@ -83,6 +83,14 @@ export function activeChangesJsonMutations(
   return [...records, ...georefRecords, ...unrecorded];
 }
 
+/** The pending changes of the JSON delta: the elements its records name, and one for all its georeference records,
+ * which name none. A value typed back keeps both its records in that file, so it counts (#14719). */
+export function changesJsonCount(
+  modelId: string, view: MutablePropertyView | null | undefined, store: StoreApi<ViewerState>,
+): number {
+  return new Set(activeChangesJsonMutations(modelId, view?.getMutations() ?? [], store).map(mutation => mutation.entityId)).size;
+}
+
 /** The elements a changes-only IFCX file holds: those with an edit still in effect (#14717).
  * Without georeference edits, which that file does not carry. */
 export function changedEntityIds(

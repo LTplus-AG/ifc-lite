@@ -54,7 +54,8 @@
  * Every native (`readEntity`) caller already counts its reads and refuses with
  * its own "exceed the read limit" error (#7353), which this walk must not
  * pre-empt. That limit also bounds a native chain's depth. There the path set
- * alone refuses a cycle, as before #7547.
+ * alone refuses a cycle, as before #7547. A native caller that must not throw
+ * asks for the depth cap and the budget first (`resolveCurrentUnit` in `named-units.ts`, #14672).
  *
  * A trip is sticky (`refused`). The top level then refuses the whole authored
  * unit, rather than hand back a symbol and scale composed of the elements the
@@ -84,6 +85,16 @@ const MAX_UNIT_RESOLVE_READS = 256;
  * charge per visit, and a full parse each time. Rust has no such cap.
  */
 const MAX_UNIT_RESOLVE_BYTES = 64 * 1024;
+
+/** References one attribute of a session's record may hold where a reader limits it, as for the sets of a type. */
+export const MAX_RECORD_REFERENCES = 4096;
+
+/**
+ * Every read of the widest flat derived unit within that limit: the unit, and for each element the element, its unit,
+ * that unit's factor and the factor's own unit ({@link FLAT_UNIT}). On top come the reads the walk may be charged.
+ * The walk charges no read of a record the file does not have, so a caller that supplies such records counts to this.
+ */
+export const MAX_UNIT_RECORD_READS = 1 + 4 * MAX_RECORD_REFERENCES + MAX_UNIT_RESOLVE_READS;
 
 const NAMED_UNIT = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT'];
 

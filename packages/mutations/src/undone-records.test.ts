@@ -233,7 +233,7 @@ it('refuses a saved session whose undo fields are of the wrong kind', () => {
   restoreOverlay(restored, saved, options);
   expect(restored.getMutations()).toEqual(view.getMutations());
   const accepted = Object.entries({
-    oldFromFile: 'false', oldValueType: 'Label', oldUnit: 5, oldDataType: 7, unitRemoved: 'no',
+    oldFromFile: 'false', oldUnitFromFile: 'yes', unitFromFile: false, oldValueType: 'Label', oldUnit: 5, oldDataType: 7, unitRemoved: 'no',
   }).filter(([field, value]) => {
     const dto = JSON.parse(saved);
     dto.journal.at(-1)[field] = value;

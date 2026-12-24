@@ -52,6 +52,7 @@ import { storeyFollowUpTools } from './storey-follow-ups.js';
 import { storeyTools } from './storeys.js';
 import { georeferencingWriteTool } from './georef.js';
 import { georeferencingFixTool } from './georef-doctor.js';
+import { exportWarnings } from './export-source.js';
 import { DESTRUCTIVE, DESTRUCTIVE_NOT_IDEMPOTENT, FILE_WRITE, READ_ONLY } from './annotations.js';
 
 interface MutationContext {
@@ -354,13 +355,16 @@ const modelSave: Tool = {
     }
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     const schema = (input.schema as string | undefined) ?? m.store.schemaVersion;
-    const content = m.bim.export.ifc(undefined, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' }); // no ref list: whole model (#4738)
+    const warnings: string[] = [];
+    const content = m.bim.export.ifc(undefined, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3', onWarning: message => warnings.push(message) }); // no ref list: whole model (#4738)
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
     await writeOutputFile(filePath, text, ctx, { encoding: 'utf-8' });
-    return okResult(`Wrote ${fmtInt(text.length)} bytes to ${filePath}.`, {
+    const reported = exportWarnings(warnings);
+    return okResult(`Wrote ${fmtInt(text.length)} bytes to ${filePath}.${reported.text}`, {
       filePath,
       bytes: text.length,
       schema,
+      ...reported.fields,
     });
   },
 };

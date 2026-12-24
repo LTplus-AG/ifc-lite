@@ -8,8 +8,8 @@
  * cold startup bundle until activated.
  */
 
-import { Suspense, useCallback, useLayoutEffect, useState } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { Suspense, useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { ChunkHostContext, lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
 import { KEYBOARD_PRIORITY, registerKeyboardBinding, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useTourStore } from '@/lib/tours/tour-store';
@@ -27,11 +27,24 @@ const TourHost = lazyChunk(() =>
   import('@/components/tours/TourHost').then((m) => ({ default: m.TourHost })),
 );
 const SearchModal = lazyChunk(() =>
-  import('./SearchModal').then((m) => ({ default: m.SearchModal })),
+  import('./SearchModal').then((m) => ({
+    // Part of the chunk: what stands in for a missing one must not take the shortcuts over (#14702).
+    default: ({ onMounted }: { onMounted: () => void }) => <><m.SearchModal /><NotifyMounted onMounted={onMounted} /></>,
+  })),
 );
 const ModelToolRail = lazyChunk(() =>
   Promise.all([import('./model/ModelToolRail'), loadBuiltinCommands()]).then(([m]) => ({ default: m.ModelToolRail })),
 );
+
+/** Tells `chunk`, if it would not load, whether its menu or dialog is open. `close` must be stable. */
+function ChunkHost({ chunk, open, close, children }: { chunk: unknown; open: boolean; close: () => void; children: ReactNode }) {
+  const host = useMemo(() => ({ chunk, open, close }), [chunk, open, close]);
+  return <ChunkHostContext.Provider value={host}>{children}</ChunkHostContext.Provider>;
+}
+
+const closeContextMenu = () => { useViewerStore.getState().closeContextMenu(); };
+const closeAnonymizedExport = () => { useViewerStore.getState().setAnonymizedExportRequested(false); };
+const closeSearchModal = () => { useViewerStore.getState().setSearchModalOpen(false); };
 
 function PendingEntityContextMenu() {
   // This commits only while Suspense is showing its fallback. Radix takes
@@ -44,7 +57,7 @@ function PendingEntityContextMenu() {
     ignoreModifiers: true,
     allowInTextEntry: true,
     active: () => useViewerStore.getState().contextMenu.isOpen,
-    run: () => { useViewerStore.getState().closeContextMenu(); },
+    run: closeContextMenu,
   }), []);
   return null;
 }
@@ -57,7 +70,6 @@ export function EntityContextMenuHost() {
   // Radix handles normal dismissal once mounted, including submenu scroll.
   useLayoutEffect(() => {
     if (!isOpen) return;
-    const { closeContextMenu } = useViewerStore.getState();
     const handleWheel = (event: WheelEvent) => {
       if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       closeContextMenu();
@@ -71,13 +83,22 @@ export function EntityContextMenuHost() {
   }, [isOpen]);
 
   if (!mounted) return null;
-  return <Suspense fallback={<PendingEntityContextMenu />}><EntityContextMenu /></Suspense>;
+  return (
+    <ChunkHost chunk={EntityContextMenu} open={isOpen} close={closeContextMenu}>
+      <Suspense fallback={<PendingEntityContextMenu />}><EntityContextMenu /></Suspense>
+    </ChunkHost>
+  );
 }
 
 export function AnonymizedExportDialogHost() {
-  const mounted = useLatch(useViewerStore((s) => s.anonymizedExportRequested));
+  const requested = useViewerStore((s) => s.anonymizedExportRequested);
+  const mounted = useLatch(requested);
   if (!mounted) return null;
-  return <Suspense fallback={null}><AnonymizedExportDialog surface="context_menu" /></Suspense>;
+  return (
+    <ChunkHost chunk={AnonymizedExportDialog} open={requested} close={closeAnonymizedExport}>
+      <Suspense fallback={null}><AnonymizedExportDialog surface="context_menu" /></Suspense>
+    </ChunkHost>
+  );
 }
 
 export function TourHostLazy() {
@@ -92,7 +113,8 @@ function NotifyMounted({ onMounted }: { onMounted: () => void }) {
 }
 
 export function SearchModalHost() {
-  const mounted = useLatch(useViewerStore((s) => s.searchModalOpen));
+  const isOpen = useViewerStore((s) => s.searchModalOpen);
+  const mounted = useLatch(isOpen);
   const [ready, setReady] = useState(false);
   const markReady = useCallback(() => setReady(true), []);
 
@@ -107,9 +129,7 @@ export function SearchModalHost() {
         state.setSearchModalOpen(true);
       }
     }, { allowInTextEntry: true });
-    const removeEscape = registerKeyboardCommand('ui.closeOverlay', () => {
-      useViewerStore.getState().setSearchModalOpen(false);
-    }, {
+    const removeEscape = registerKeyboardCommand('ui.closeOverlay', closeSearchModal, {
       active: () => useViewerStore.getState().searchModalOpen,
       priority: KEYBOARD_PRIORITY.activeOverlay,
       allowInTextEntry: true,
@@ -120,10 +140,11 @@ export function SearchModalHost() {
 
   if (!mounted) return null;
   return (
-    <Suspense fallback={null}>
-      <SearchModal />
-      <NotifyMounted onMounted={markReady} />
-    </Suspense>
+    <ChunkHost chunk={SearchModal} open={isOpen} close={closeSearchModal}>
+      <Suspense fallback={null}>
+        <SearchModal onMounted={markReady} />
+      </Suspense>
+    </ChunkHost>
   );
 }
 

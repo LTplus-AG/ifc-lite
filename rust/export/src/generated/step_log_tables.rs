@@ -5,7 +5,7 @@
 //! Schema facts for the mutation-log STEP writer (`crate::step_log`, #5941),
 //! computed by running the TypeScript `StepExporter`'s own functions, which
 //! are that writer's parity target: `attrIndex`, `getEnumTypedSlots`,
-//! `getStringTypedSlots`, `getRealTypedSlots` and
+//! `getStringTypedSlots`, `getRealTypedSlots`, `getWholeTypedSlots` and
 //! `declaredNominalValueType`.
 //!
 //! DO NOT EDIT - regenerate with
@@ -1952,6 +1952,54 @@ pub static SLOT_ROWS: &[SlotRow] = &[
     ("IFCWORKTIME", [640, 640, 641, 640, 640, 640, 641], &SlotMasks { enums: 2, strings: 53, reals: [0, 0, 0] }),
     ("IFCZONE", [102, 642, 642, 642, 102, 642, 642], &SlotMasks { enums: 0, strings: 61, reals: [0, 0, 0] }),
     ("IFCZSHAPEPROFILEDEF", [643, 643, 643, 643, 643, 643, 643], &SlotMasks { enums: 1, strings: 2, reals: [504, 504, 504] }),
+];
+
+/// `(UPPERCASE type, INTEGER slots in IFC2X3, IFC4 and IFC4X3, those that hold a list)`
+/// (`getWholeTypedSlots`), sorted. A type without a row has none.
+pub static WHOLE_SLOTS: &[(&str, [u16; 3], u16)] = &[
+    ("IFCBEZIERCURVE", [1, 0, 0], 0),
+    ("IFCBSPLINECURVE", [1, 1, 1], 0),
+    ("IFCBSPLINECURVEWITHKNOTS", [0, 33, 33], 32),
+    ("IFCBSPLINESURFACE", [0, 3, 3], 0),
+    ("IFCBSPLINESURFACEWITHKNOTS", [0, 387, 387], 384),
+    ("IFCCALENDARDATE", [7, 0, 0], 0),
+    ("IFCCOORDINATEDUNIVERSALTIMEOFFSET", [3, 0, 0], 0),
+    ("IFCDERIVEDUNITELEMENT", [2, 2, 2], 0),
+    ("IFCDIMENSIONALEXPONENTS", [127, 127, 127], 0),
+    ("IFCELECTRICALBASEPROPERTIES", [8192, 0, 0], 0),
+    ("IFCGEOMETRICREPRESENTATIONCONTEXT", [4, 4, 4], 0),
+    ("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [4, 4, 4], 0),
+    ("IFCINDEXEDCOLOURMAP", [0, 8, 8], 8),
+    ("IFCINDEXEDPOLYGONALFACE", [0, 1, 1], 1),
+    ("IFCINDEXEDPOLYGONALFACEWITHVOIDS", [0, 3, 3], 3),
+    ("IFCINDEXEDTRIANGLETEXTUREMAP", [0, 8, 8], 8),
+    ("IFCLOCALTIME", [19, 0, 0], 0),
+    ("IFCMATERIALLAYER", [0, 64, 64], 0),
+    ("IFCMATERIALLAYERWITHOFFSETS", [0, 64, 64], 0),
+    ("IFCMATERIALPROFILE", [0, 16, 16], 0),
+    ("IFCMATERIALPROFILESETUSAGE", [0, 2, 2], 0),
+    ("IFCMATERIALPROFILESETUSAGETAPERING", [0, 18, 18], 0),
+    ("IFCMATERIALPROFILEWITHOFFSETS", [0, 16, 16], 0),
+    ("IFCMOVE", [512, 0, 0], 0),
+    ("IFCORDERACTION", [512, 0, 0], 0),
+    ("IFCOWNERHISTORY", [144, 144, 144], 0),
+    ("IFCPIXELTEXTURE", [112, 224, 224], 0),
+    ("IFCPOLYGONALFACESET", [0, 8, 8], 8),
+    ("IFCQUANTITYCOUNT", [0, 0, 8], 0),
+    ("IFCRATIONALBEZIERCURVE", [1, 0, 0], 0),
+    ("IFCRATIONALBSPLINECURVEWITHKNOTS", [0, 33, 33], 32),
+    ("IFCRATIONALBSPLINESURFACEWITHKNOTS", [0, 387, 387], 384),
+    ("IFCRECURRENCEPATTERN", [0, 126, 126], 14),
+    ("IFCREFERENCE", [0, 8, 8], 8),
+    ("IFCREINFORCEMENTBARPROPERTIES", [0, 0, 32], 0),
+    ("IFCRELCONNECTSPATHELEMENTS", [384, 384, 384], 384),
+    ("IFCSITE", [1536, 1536, 1536], 1536),
+    ("IFCSTAIRFLIGHT", [768, 768, 768], 0),
+    ("IFCTASK", [512, 1024, 1024], 0),
+    ("IFCTEXTURECOORDINATEINDICES", [0, 0, 1], 1),
+    ("IFCTEXTURECOORDINATEINDICESWITHVOIDS", [0, 0, 5], 5),
+    ("IFCTRIANGULATEDFACESET", [0, 24, 24], 24),
+    ("IFCTRIANGULATEDIRREGULARNETWORK", [0, 0, 56], 56),
 ];
 
 /// `(schema, UPPERCASE type, attribute list, PredefinedType list)` from

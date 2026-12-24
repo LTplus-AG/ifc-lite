@@ -27,7 +27,7 @@ pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (Stri
 /// target schema is unsupported, or `InvalidData` with the record diagnostic if
 /// conversion is refused.
 pub fn try_export_merged(models: &[&[u8]], opts: &MergedOptions) -> std::io::Result<String> {
-    super::emit_text(&whole_models(models), opts).map(|(out, _)| out)
+    super::emit_text(&whole_models(models), opts).map(|(out, ..)| out)
 }
 
 #[cfg(test)]

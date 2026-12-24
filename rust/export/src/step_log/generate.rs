@@ -200,7 +200,7 @@ fn pset_lines(
             let id = pass.allocate()?;
             let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
             let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
-            let value = super::counts::property_token(pass, host, &pset.name, prop, value);
+            let value = super::counts::property_token(pass, host, id, &pset.name, prop, value);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
@@ -269,7 +269,7 @@ fn qset_lines(
             } else {
                 ""
             };
-            let value = super::counts::quantity_token(pass, host, &qset.name, &q.name, q.ty, q.value)?;
+            let value = super::counts::quantity_token(pass, host, id, &qset.name, q)?;
             lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
@@ -353,7 +353,9 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
             ));
             continue;
         };
-        let (mutated, delivery) = pass.mutate_line(host, &source_line)?;
+        let (mutated, mut delivery) = pass.mutate_line(host, &source_line)?;
+        let upper = pass.type_of(host).unwrap_or_default();
+        std::mem::take(&mut delivery.rounded).report(pass, host, &upper);
         let pre_narrow = super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&resolved));
         let (line, repointed, changed) = match pre_narrow {
             Some(unfiltered) => {

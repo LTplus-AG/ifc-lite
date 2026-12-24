@@ -740,7 +740,8 @@ for (const { entityId, message } of edited.stats.changedValues ?? []) console.wa
 `stats.changedValues` holds only these changes. `entityId` is the element or type
 of a property, or the record itself for a value set directly on one. `recordId`,
 `attribute` and `written` say where the value is and what was written (`null` if
-it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
+it was left out). The Rust writer returns the same lines from
+`exportStepWithWarnings`. `exportToStep` returns the text alone, so use `StepExporter` to
 see them. A merged export (`MergedExporter`) has these lines in `stats.warnings`
 only, without `changedValues`. It puts the name of the model in front of each line,
 and lists only values that are in the merged file.
@@ -1590,6 +1591,7 @@ The Rust exporter crate backs several more one-call formats on `GeometryProcesso
 | `exportKmzFromMeshes(meshes, latitude, longitude, altitude, xAxisAbscissa?, xAxisOrdinate?, name?, altitudeMode?)` | Google Earth KMZ with a supported COLLADA `model.dae`; preserves each mesh origin and accepts IFC map-conversion grid-north components |
 | `exportJson(bytes, pretty?, includeProperties?, includeQuantities?)` | Plain JSON entity dump |
 | `exportStep(bytes, schema?, included?, mutationsJson?)` | STEP/IFC re-export (Rust path) |
+| `exportStepWithWarnings(bytes, schema?, included?, mutationsJson?)` | The same, returned as `{ content, warnings }` |
 | `exportHbjson(bytes, name)` | Honeybee HBJSON energy/daylight model built from the `IfcSpace` volumes |
 | `exportDfjson(bytes, name)` | Dragonfly DFJSON energy model (extruded `Room2D` plates) built from the `IfcSpace` volumes |
 | `exportMerged(buffers, schema?)` | Merge several IFC byte buffers into one STEP file (Rust path) |
@@ -1712,6 +1714,15 @@ them natively, streaming every record the log does not touch:
 // `view` is the session's MutablePropertyView, `bytes` the source file.
 await gp.ensureExtras();
 const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
+```
+
+`exportStepWithWarnings` takes the same arguments and also returns the warnings,
+for example that `2.5` was written as `3` because the property holds whole
+numbers only:
+
+```typescript
+const saved = gp.exportStepWithWarnings(bytes, '', undefined, view.exportMutations());
+for (const warning of saved?.warnings ?? []) console.warn(warning);
 ```
 
 The output is byte-identical to `new StepExporter(store, view).export(...)`

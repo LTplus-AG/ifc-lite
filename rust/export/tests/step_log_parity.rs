@@ -26,6 +26,8 @@ struct Case {
     schema: Option<String>,
     log: serde_json::Value,
     expected: Vec<String>,
+    #[serde(default, rename = "wholeWarnings")]
+    whole_warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +56,8 @@ struct MergedCase {
     unit_reconciliation: Option<String>,
     models: Vec<MergedInput>,
     expected: Vec<String>,
+    #[serde(default)]
+    whole_warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +103,15 @@ fn is_guid_then_quote(tail: &str) -> bool {
     b.len() > 22 && b[22] == b'\'' && b[..22].iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$')
 }
 
+/// The warnings for values rounded, or left out, where only whole numbers can
+/// stand (#14870), sorted: the two writers walk the edits in another order.
+fn whole(warnings: &[String]) -> Vec<String> {
+    let endings = ["holds whole numbers only.", "cannot be written as a whole number, so the property was written without a value."];
+    let mut found: Vec<String> = warnings.iter().filter(|w| endings.iter().any(|end| w.ends_with(end))).cloned().collect();
+    found.sort();
+    found
+}
+
 fn max_id(source: &[String]) -> u32 {
     source
         .iter()
@@ -121,7 +134,8 @@ fn rust_writer_matches_typescript_step_exporter() {
             schema: case.schema.clone(),
             ..StepOptions::default()
         };
-        let (out, _) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
+        let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
+        assert_eq!(whole(&stats.warnings), whole(&case.whole_warnings), "{}", case.name);
         let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));
@@ -211,7 +225,10 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             unit_reconciliation,
             ..MergedOptions::default()
         };
-        let (out, _) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
+        let (out, stats) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
+        // The TypeScript merge names a model by its name alone.
+        let warnings: Vec<String> = stats.warnings.iter().map(|w| w.replacen("Model \"", "", 1).replacen("\": ", ": ", 1)).collect();
+        assert_eq!(whole(&warnings), whole(&case.whole_warnings), "{}", case.name);
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];
         let got: Vec<String> = data
             .lines()

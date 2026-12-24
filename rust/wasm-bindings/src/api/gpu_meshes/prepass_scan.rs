@@ -24,6 +24,34 @@ pub(super) struct ScannedPrepass {
     pub(super) external_styles: bool,
 }
 
+/// Resolves and reports one meta and answers with its plane-angle scale.
+pub(super) type OnMeta<'f> = dyn FnMut(
+        &ColumnsDiscovery,
+        &mut EntityDecoder<'_>,
+        MetaMode,
+        Option<&ProjectUnitMap>,
+    ) -> Result<f64, JsValue>
+    + 'f;
+
+/// The meta over the complete index, in the units of every project. `early` is
+/// the plane-angle scale of a meta already out. That one stands unless the file's
+/// projects differ in their units: it read all of them in the first one's
+/// (#14634), and as no job is out yet, the host still takes a new one.
+#[inline(never)]
+pub(super) fn tail_meta(
+    content: &[u8],
+    discovery: &ColumnsDiscovery,
+    decoder: &mut EntityDecoder<'_>,
+    early: Option<f64>,
+    on_meta: &mut OnMeta<'_>,
+) -> Result<f64, JsValue> {
+    let units = discovery.project_units(content, decoder);
+    match early {
+        Some(scale) if units.is_none() => Ok(scale),
+        _ => on_meta(discovery, decoder, MetaMode::SmallFileSingle, units.as_ref()),
+    }
+}
+
 #[inline(never)]
 fn emit_meta(
     api: &IfcAPI,
@@ -48,6 +76,9 @@ pub(super) fn scan(
     mode: PrepassMode<'_>,
     disabled_types: &rustc_hash::FxHashSet<String>,
 ) -> Result<ScannedPrepass, JsValue> {
+    let on_meta: &mut OnMeta<'_> = &mut |discovery, decoder, mode, units| {
+        emit_meta(api, content, on_event, discovery, decoder, mode, units)
+    };
     match mode {
         PrepassMode::Sharded(columns) => {
             // Discover file-order classes before sorting/deduplicating columns.
@@ -66,16 +97,7 @@ pub(super) fn scan(
             }
             let index = Arc::new(index);
             let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
-            let units = discovery.project_units(content, &mut decoder);
-            let plane_angle_to_radians = emit_meta(
-                api,
-                content,
-                on_event,
-                &discovery,
-                &mut decoder,
-                MetaMode::SmallFileSingle,
-                units.as_ref(),
-            )?;
+            let plane_angle_to_radians = tail_meta(content, &discovery, &mut decoder, None, on_meta)?;
             ifc_lite_core::report_scan_diagnostics(0, false);
             Ok(ScannedPrepass {
                 index,
@@ -86,22 +108,15 @@ pub(super) fn scan(
                 external_styles: !sparse,
             })
         }
-        PrepassMode::Serial => scan_serial(content, disabled_types, api.emits_sparse_facts(), |discovery, decoder, mode, units| {
-            emit_meta(api, content, on_event, discovery, decoder, mode, units)
-        }),
+        PrepassMode::Serial => scan_serial(content, disabled_types, api.emits_sparse_facts(), on_meta),
     }
 }
 
-pub(super) fn scan_serial<'a>(
-    content: &'a [u8],
+pub(super) fn scan_serial(
+    content: &[u8],
     disabled_types: &rustc_hash::FxHashSet<String>,
     collect_sparse_facts: bool,
-    mut on_meta: impl FnMut(
-        &ColumnsDiscovery,
-        &mut EntityDecoder<'a>,
-        MetaMode,
-        Option<&ProjectUnitMap>,
-    ) -> Result<f64, JsValue>,
+    on_meta: &mut OnMeta<'_>,
 ) -> Result<ScannedPrepass, JsValue> {
     let mut index = SerialIndex::new(content.len());
     let mut discovery = ColumnsDiscovery::default();
@@ -136,18 +151,8 @@ pub(super) fn scan_serial<'a>(
     }
     discovery.prepass_spans = shared.prepass_spans;
     discovery.later_project_ids = shared.later_project_ids;
-    let units = discovery.project_units(content, &mut index.decoder(content));
-    let plane_angle_to_radians = match plane_angle {
-        Some(scale) if units.is_none() => scale,
-        // No early meta, or one that read every project in the first one's
-        // units (#14634): no job is out yet, so the host still takes a new one.
-        _ => on_meta(
-            &discovery,
-            &mut index.decoder(content),
-            MetaMode::SmallFileSingle,
-            units.as_ref(),
-        )?,
-    };
+    let plane_angle_to_radians =
+        tail_meta(content, &discovery, &mut index.decoder(content), plane_angle, on_meta)?;
     let oversized_id_count = scanner.skipped_oversized_ids();
     let malformed_record_found = scanner.malformed_record_start().is_some();
     ifc_lite_core::report_scan_diagnostics(oversized_id_count, malformed_record_found);

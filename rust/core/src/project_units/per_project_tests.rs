@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::ProjectUnitMap;
-use crate::{build_entity_index, find_project_ids, EntityDecoder};
+use crate::{build_entity_index, find_project_ids, EntityDecoder, UnitScales};
 
 const MM: &str = "#92=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);";
 const M: &str = "#92=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);";
@@ -126,6 +126,59 @@ fn an_undeclared_unit_keeps_the_first_project_s_14634() {
     let site = map.scales_for(4).expect("the site of project two");
     assert_eq!(site.length_unit_scale, 1.0);
     assert!((site.plane_angle_to_radians - 1.0_f64.to_radians()).abs() < 1e-9);
+}
+
+/// Project one in centimetres and degrees: neither is a default a reader falls
+/// back to.
+fn beside_centimetres_and_degrees(second_unit: &str) -> String {
+    file(second_unit, "").replace("#82=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#82=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);").replace(
+        "#80=IFCUNITASSIGNMENT((#82));",
+        "#80=IFCUNITASSIGNMENT((#82,#83));\n#83=IFCCONVERSIONBASEDUNIT($,.PLANEANGLEUNIT.,'DEGREE',#84);\n\
+         #84=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#85);\n\
+         #85=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);",
+    )
+}
+
+#[test]
+fn a_project_that_declares_no_readable_unit_record_keeps_the_first_one_s_14634() {
+    let file = beside_centimetres_and_degrees(MM);
+    assert!(map(&file).is_some(), "premise: millimetres differ");
+    for (what, from, to) in [
+        ("no unit assignment", "'Two',$,$,$,$,$,#90)", "'Two',$,$,$,$,$,$)"),
+        ("an assignment that is not in the file", "#90=IFCUNITASSIGNMENT((#92));\n", ""),
+        ("an empty assignment", "#90=IFCUNITASSIGNMENT((#92));", "#90=IFCUNITASSIGNMENT(());"),
+        ("a unit that is not in the file", MM, ""),
+    ] {
+        assert_eq!(file.matches(from).count(), 1, "premise: {what}");
+        assert_eq!(map(&file.replace(from, to)), None, "{what}");
+    }
+}
+
+/// A declared unit is read as in a file of its own, also when its record is
+/// unusual: a unit geometry refuses stays refused and does not turn into the
+/// first project's.
+#[test]
+fn a_declared_length_unit_reads_as_in_a_file_of_its_own_14634() {
+    for (unit, scale, refused) in [
+        ("#92=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METER.);", 0.001, false),
+        ("#92=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'FOOT',$);", 0.3048, false),
+        ("#92=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#93);", 1.0, true),
+        (
+            "#92=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#93);\n\
+             #93=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#94);\n#94=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            1.0,
+            true,
+        ),
+    ] {
+        let file = beside_centimetres_and_degrees(unit);
+        let map = map(&file).expect("the units differ");
+        let read = map.scales_for(4).expect("the site of project two");
+        let mut decoder = EntityDecoder::with_index(file.as_bytes(), build_entity_index(file.as_bytes()));
+        let alone = UnitScales::resolve_complete(&mut decoder, 2);
+        assert_eq!((read.length_unit_scale, read.length_unit_refused), (alone.length_unit_scale, alone.length_unit_refused), "{unit}");
+        assert_eq!((read.geometry_length_scale(), read.length_unit_refused.is_some()), (scale, refused), "{unit}");
+        assert!((read.plane_angle_to_radians - 1.0_f64.to_radians()).abs() < 1e-9, "{unit}: undeclared angles");
+    }
 }
 
 /// The fixture's #10 and #11 draw in the context of their own project, #12 and

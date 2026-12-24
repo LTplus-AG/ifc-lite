@@ -60,6 +60,15 @@ fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
     unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE) == Some(unit_type)
 }
 
+/// Whether a project's assignment lists a unit of this type, usable or not. The
+/// resolvers here answer an absent unit with their default, so a caller with a
+/// better default has to ask (#14634).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn declares_unit(decoder: &mut EntityDecoder, project_id: u32, unit_type: &str) -> bool {
+    let units = assigned_units(decoder, project_id).ok().flatten().unwrap_or_default();
+    units.into_iter().any(|unit| decoder.decode_by_id(unit).is_ok_and(|unit| is_unit_type(&unit, unit_type)))
+}
+
 /// The SI-prefix multiplier of an `IFCSIUNIT` (attr 2): absent, `$` or
 /// unreadable means the base unit.
 fn si_prefix_scale(unit: &DecodedEntity) -> f64 {

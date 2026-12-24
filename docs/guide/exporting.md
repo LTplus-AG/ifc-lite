@@ -967,7 +967,7 @@ When `visibleOnly` is enabled, the exporter:
 2. Checks each product entity against `hiddenEntityIds` / `isolatedEntityIds`
 3. Walks `#ID` references transitively to include all dependent geometry, properties, and materials
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
-5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
+5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`. When a feature itself is selected in `isolatedEntityIds` (and not hidden) while its host is excluded, `StepExporter` and `MergedExporter` leave it out and record a warning in `stats.warnings` (prefixed with the model label in merged exports)
 
 Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 
@@ -1309,9 +1309,12 @@ attribute, property, property-set, and entity-deletion edits.
 
 With `visibleOnly`, openings, projections and surface features follow their host
 as in the [visible-only export](#visible-only-export) of an IFC file. An opening
-itself is written only with `onlyTreeEntities: false`. Otherwise
-`stats.leftOutElements` names it, also when it was selected without its host.
-With `changesOnly` each edited element counts for itself.
+itself is written only with `onlyTreeEntities: false`; otherwise
+`stats.leftOutElements` names it with `reason: 'opening'` when its host is in
+the export. When a selected, non-hidden opening, projection or surface feature
+is left out because its host element is excluded, `stats.leftOutElements` names
+it with `reason: 'host-excluded'`. With `changesOnly` each edited element counts
+for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
 digit; a bounded value is written as `null`. Under a pset-qualified key

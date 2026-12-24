@@ -101,6 +101,7 @@ export const noticesDe = {
   'notices.export.quantityReason.notWritable': 'Name oder Wert lassen sich in IFCX nicht speichern',
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.openingsLeftOut': { one: '{count} Öffnung ist nicht als eigenes Bauteil in der Datei: {names}', other: '{count} Öffnungen sind nicht als eigene Bauteile in der Datei: {names}' },
+  'notices.export.hostedFeaturesLeftOut': { one: '{count} Merkmal ist nicht in der Datei, weil sein Trägerelement nicht im Export enthalten ist: {names}', other: '{count} Merkmale sind nicht in der Datei, weil ihr Trägerelement nicht im Export enthalten ist: {names}' },
   'notices.export.typesLeftOut': { one: '{count} geänderter Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} geänderte Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },
   'notices.export.typesNotWritten': { one: '{count} Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },
   'notices.export.parametricLeftOut': { one: '{count} Bauteil ist ohne seine parametrischen Daten in der Datei: {names}', other: '{count} Bauteile sind ohne ihre parametrischen Daten in der Datei: {names}' },

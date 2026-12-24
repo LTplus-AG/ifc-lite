@@ -10,7 +10,7 @@ import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/pars
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { configureMutationView } from '@/utils/configureMutationView.js';
-import { createPhotorealPresetLookup, PhotorealEditWatch } from './photoreal-viewer-lookups';
+import { createPhotorealPresetLookup, PhotorealEditWatch, photorealPresetKey } from './photoreal-viewer-lookups';
 import { useViewerStore } from '@/store';
 import type { PhotorealPresetId } from './photoreal-material-presets';
 import { collectPhotorealScene, isFreshGroup } from './photoreal-scene';
@@ -215,6 +215,28 @@ it('reads live material edits, every association, and no set it cannot open (#12
   view.deleteEntity(52);
   assert.equal(slice(50), undefined, 'a layer edit reads the element whole, where glass and oak disagree');
   assert.equal(slice(10), 'timber', 'and keys each element apart');
+});
+
+it('#14932 the preset key changes with every edit that reaches a material, and with no other', async () => {
+  const store = await parse(AUTHORED), view = new MutablePropertyView(store.properties ?? null, 'key');
+  configureMutationView(view, store);
+  view.setExpressIdWatermark(1000); // new records get ids of their own
+  let last = photorealPresetKey(store, view);
+  const changes = (edit: () => unknown): boolean => { edit(); const before = last; last = photorealPresetKey(store, view); return last !== before; };
+  const others = (after: string) => {
+    assert.equal(changes(() => view.setProperty(10, 'Pset_Own', 'Room', after)), false, `a property after ${after}`);
+    assert.equal(changes(() => view.setAttribute(10, 'Name', after)), false, `an element's name after ${after}`);
+  };
+  others('nothing');
+  assert.equal(changes(() => view.setAttribute(40, 'Name', 'Glass')), true);
+  others('a renamed material');
+  assert.equal(changes(() => view.setAttribute(40, 'Name', 'Oak')), true, 'renamed once more');
+  assert.equal(changes(() => view.deleteEntity(52)), true);
+  others('a deleted layer');
+  const link = view.createEntity('IFCRELASSOCIATESMATERIAL', ['0'.repeat(22), null, null, null, ['#60'], '#40']);
+  assert.equal(changes(() => {}), true, 'a new link');
+  others('a new link');
+  assert.equal(changes(() => { view.deleteEntity(link.expressId); view.restoreNewEntity({ ...link, attributes: [...link.attributes.slice(0, 5), '#41'] }); }), true, 'the same link to another material');
 });
 
 it('gives no preset, once logged, when the material graph cannot be read (#12436)', async (t) => {

@@ -25,9 +25,9 @@ const MAX_PLACED_IN_VAIN = 8;
 
 interface View { eye: Point; height: number; forward?: Point; lens?: DemandLens }
 
-const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => v === b[i]);
+const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => Object.is(v, b[i]));
 const sameLens = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
-  && a.fovY === b.fovY && a.aspect === b.aspect && a.orthoHalfHeight === b.orthoHalfHeight;
+  && Object.is(a.fovY, b.fovY) && Object.is(a.aspect, b.aspect) && Object.is(a.orthoHalfHeight, b.orthoHalfHeight);
 
 interface DemandOptions {
   cache: TileCache;

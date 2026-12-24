@@ -38,6 +38,7 @@ export interface GpuCodecRuntime {
     quantize: (data: Float32Array, stride: number, lattice?: LatticeFrame) => QuantizedVertexData | null,
     createStatic: StaticGpuBufFn,
     allocated: GPUBuffer[],
+    order: Uint32Array | null,
   ): StagedBatchTuple;
   asm(
     device: GPUDevice,
@@ -46,6 +47,7 @@ export interface GpuCodecRuntime {
     indexCount: number,
     arenaUsage: number,
     track: (buffer: GPUBuffer) => GPUBuffer,
+    order: Uint32Array | null,
   ): [indexBuffer: GPUBuffer, disposeTransient: () => void] | null;
   free(device?: GPUDevice | null): void;
   inst(

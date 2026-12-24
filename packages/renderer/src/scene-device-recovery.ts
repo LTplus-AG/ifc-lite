@@ -337,6 +337,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
     }
   }
   for (const [eid, occurrences] of host.instancedEntityMap) {
+    for (const { templateIndex: at } of occurrences) { const t = host.instancedTemplates[at]; if (t && !(eid >= t.firstEntityId!)) t.firstEntityId = eid; }
     if (host.instanceSuppression.has(eid)) continue;
     for (const occurrence of occurrences) {
       const cpu = host.instancedTemplateCpu[occurrence.templateIndex];

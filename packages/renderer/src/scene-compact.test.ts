@@ -1212,6 +1212,22 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.deepEqual([...lod1Of(page0, 0), ...lod1Of(page1, 0)].sort(), bucketLod1, 'per-page clustering: no entity spans the two pages here');
   });
 
+  it('writes a page in the same order whatever order its meshes arrived in, as a see-through page blends with itself (#14934)', async () => {
+    // Compact cell 1 holds boxes of chunk cells 0 and 1, so its page has two parts; entity 2001 has two boxes.
+    const boxes = [...lodBoxes(2000, 17, 14), ...lodBoxes(3000, 33, 12), { expressId: 2001, at: [18, 3, 0] as [number, number, number], size: 0.1, color: GREY }];
+    const drawn = async (order: readonly Box[]): Promise<string[]> => {
+      const scene = await lodScene(true), gpu = fakeGpu();
+      upload(scene, gpu, compactBatch(order, 1));
+      settle(scene, gpu);
+      const [page] = pages(scene);
+      assert.equal(page.lodParts?.length, 2);
+      return triangles(page, u16(page.indexBuffer));
+    };
+    const first = await drawn(boxes);
+    assert.equal(first.length, boxes.length * 12);
+    assert.deepEqual(await drawn([...boxes].reverse()), first);
+  });
+
   it('move the meshes of a bucket that would stay exact f32 (#9068) to buckets at the end of the stream', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     // Row 1 is a sliver on level 11 (the fixture writes 1024 steps per metre; read on level 11, its 1-step-thick

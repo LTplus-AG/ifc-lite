@@ -15,9 +15,9 @@
  * (b) they share the frame origin the rebuild would choose, and (c) they share
  * one encoding: f32, or quantized against one lattice origin. The vertex
  * buffer is then a GPU copy of the fragments' buffers. Only the indices are
- * rebased on the CPU (they are fragment-local), and the bucket's LOD1 is built
- * from a positions-and-entity gather, the only part of the merged records it
- * reads. Anything else falls back to the full rebuild.
+ * written anew: fragment-local ones are rebased, in entity order (#14934), and the
+ * bucket's LOD1 is built from a positions-and-entity gather, the only part of
+ * the merged records it reads. Anything else falls back to the full rebuild.
  *
  * Output: the indices, bounds, LOD1, entity lane and normals are those of the
  * rebuild. Quantized positions are encoded against the shared lattice origin
@@ -46,6 +46,7 @@ import type { MeshUniformSlot } from './mesh-uniform-arena.js';
 import { LOD_MIN_TRIANGLES, lodCellSizeForBounds, simplifyIndicesByClustering } from './lod-simplify.js';
 import { laneIdsOf } from './batch-entities.js';
 import { gpuCodec } from './gpu-codec-loader.js';
+import { entityIndexOrder, mergedIndices } from './entity-index-order.js';
 
 /** What one fragment uploaded: whole registered meshes, in upload order. */
 interface FragmentRun {
@@ -194,18 +195,14 @@ export class StreamAssembly {
         if (bytes > 0) encoder.copyBufferToBuffer(fragment.vertexBuffer, 0, vertexBuffer, offset, bytes);
         offset += bytes;
       }
-      const gpuIdx = gpuCodec?.asm(device, encoder, runs, indexCount, arenaUsage, track);
+      const order = entityIndexOrder(meshes); // the vertices are copied as they are, only the indices follow it
+      const gpuIdx = gpuCodec?.asm(device, encoder, runs, indexCount, arenaUsage, track, order);
       try { device.queue.submit([encoder.finish()]); } finally { gpuIdx?.[1](); }
       perfTally('gpu.assembleCopy', offset + (gpuIdx ? indexCount * 4 : 0));
       const wantLod = Boolean(options.lod && indexCount >= LOD_MIN_TRIANGLES * 3);
       let indices: Uint32Array | null = null;
       if (!gpuIdx || options.onMerged || wantLod) {
-        indices = new Uint32Array(indexCount);
-        for (let base = 0, at = 0, m = 0; m < meshes.length; m++) {
-          const source = meshes[m]!.indices;
-          for (let i = 0; i < source.length; i++) indices[at++] = source[i]! + base;
-          base += meshes[m]!.positions.length / 3;
-        }
+        indices = mergedIndices(meshes, indexCount, order);
       }
       const indexBuffer = gpuIdx ? gpuIdx[0] : track(createStaticGpuBuffer(device, indices!, GPUBufferUsage.INDEX | arenaUsage));
       const uniform = createBatchUniform(device, pipeline);

@@ -34,6 +34,7 @@ import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import { bindSectionExclusions } from './section-exclusions.js';
 import { indexedBatchesHolding } from './batch-highlight.js';
 import { drawSelectionHighlights } from './selection-highlight-draw.js';
+import { DrawOrder } from './draw-order.js';
 import { computeNativeTransparentSplitDepth } from './external-tile-layer.js';
 import { drawInstancedOpaqueSubpass, drawInstancedTransparentSubpass, drawTexturedSubpass, drawTransparentIndividualMeshes } from './renderer-subpasses.js';
 import {
@@ -177,6 +178,14 @@ export function encodeGeometryPasses(f: GeometryPassFrame): GeometryPassResult {
     return { selectedMeshesForMask: [], stream: undefined };
 }
 
+const drawOrders = new WeakMap<Scene, DrawOrder<BatchedMesh, GeometryPassFrame['directTemplates'][number]>>();
+
+function drawOrderOf(scene: Scene): DrawOrder<BatchedMesh, GeometryPassFrame['directTemplates'][number]> {
+    let order = drawOrders.get(scene);
+    if (!order) drawOrders.set(scene, (order = new DrawOrder()));
+    return order;
+}
+
 function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly BatchedMesh[]): GeometryPassResult {
     const { device, pipeline, scene, camera, options, main, counters, frustum, rteCullCamera, relativeToEyeFrame, xray, instancePool } = f;
     let stream: StreamFrameStats | undefined;
@@ -195,7 +204,8 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         clipping: f.sectionPlaneData?.enabled === true || options.clipBox?.enabled === true || f.extraClipPlanes.length > 0, edges: f.needsObjectIdPass, instancedDiscards });
     const flatMode = opaqueMode();
     // Draw stream: once engaged, plain opaque whole batches move to it; the rest stay in this loop.
-    const loopBatches = f.drawStream.begin(device, pipeline, allBatchedMeshes, scene.getPickGeometryRevision(),
+    const drawOrder = drawOrderOf(scene); // the frame's lists in an order that does not depend on the load (#14934); a list that still streams in is not final
+    const loopBatches = f.drawStream.begin(device, pipeline, scene.hasStreamingFragments() ? allBatchedMeshes : drawOrder.batches(allBatchedMeshes), scene.getPickGeometryRevision(),
         `${f.partialBatchEpoch}|${xray.active}|${options.emphasizeOverrides === true}|${f.hasVisibilityFiltering}`, scene.getSpatialChunking()?.cellSize ?? 0, {
             visibility: (b) => (scene.isGpuTessellatedBatch(b) ? 'none' : f.hasVisibilityFiltering ? f.batchVisibility.classify(b, f.visibilityVersion, options.hiddenIds, options.isolatedIds) : 'all'),
             alpha: (b) => f.alphaForBatch(b, b.color[3]), colorOverrides: f.colorOverrides, colorOverrideGen: f.colorOverrideGen, emphasize: options.emphasizeOverrides === true, xrayActive: xray.active,
@@ -283,7 +293,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
     const instancedOpaque = drawInstancedOpaqueSubpass({
         pass: main.pass, device, pipeline, bindPipeline: main.bind, tpl,
         getOpaqueMode: () => opaqueMode(scene.instancedMayDiscard()), deferPost: f.deferPost,
-        instancedTemplates: f.directTemplates, instancePool,
+        instancedTemplates: drawOrder.templates(f.directTemplates), instancePool,
         frustum, rteCullCamera, cullCam, contribThresholdPx, relativeToEyeFrame,
     });
     const { visibleInstanced, visibleInstancedRuns } = instancedOpaque;

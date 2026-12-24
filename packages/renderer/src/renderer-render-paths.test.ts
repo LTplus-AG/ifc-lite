@@ -4739,3 +4739,27 @@ describe('#8564 review: draw order around transparent IFC', () => {
     });
 
 });
+
+describe('the frame draws in an order that does not depend on the load (#14934)', () => {
+    it('for see-through and opaque batches, whatever order they arrived in', () => {
+        const colours: [number, number, number, number][] = [[0.2, 0.4, 0.8, 0.5], [0.9, 0.4, 0.1, 0.5], GREY, [1, 0, 0, 1]];
+        const parts = colours.map((colour, i) => triangle(i + 1, colour));
+        const drawn = (order: readonly MeshData[]): number[] => {
+            const h = makeHarness();
+            try {
+                const scene = sceneOf(h);
+                for (const part of order) scene.appendToBatches([part], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+                h.stats.draws.length = 0;
+                h.render();
+                const entityOf = new Map<unknown, number>(scene.getBatchedMeshes().map((batch) => [batch.vertexBuffer, batch.expressIds[0]!]));
+                return h.stats.draws.flatMap((buffer) => entityOf.get(buffer) ?? []);
+            } finally {
+                h.renderer.destroy();
+            }
+        };
+        const first = drawn(parts);
+        assert.equal(new Set(first).size, parts.length, 'every batch is drawn');
+        assert.deepEqual(drawn([...parts].reverse()), first);
+        assert.deepEqual(drawn([parts[2]!, parts[0]!, parts[3]!, parts[1]!]), first);
+    });
+});

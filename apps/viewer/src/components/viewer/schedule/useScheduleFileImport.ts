@@ -27,8 +27,8 @@
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
-import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { hasUnboundedStreamingModel, UNBOUNDED_SCHEDULE_IMPORT_REASON } from '@/store/unboundedStreaming';
+import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import type { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { sanitizeFilename } from '@/lib/export/download.js';

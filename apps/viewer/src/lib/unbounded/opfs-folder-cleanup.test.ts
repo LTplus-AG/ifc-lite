@@ -690,6 +690,17 @@ describe('opening a large file with little space left (#14767)', () => {
     assert.deepEqual(opfs.keys(), [B], 'removing it would not be enough');
   });
 
+  it('does not test a full storage again when it could not look at the old folders', async () => {
+    const opfs = new FolderOpfs();
+    opfs.hidesQuota = true;
+    opfs.seed(A, GIB, 10);
+    opfs.quota = opfs.usage();
+    opfs.onLock = name => { if (name.includes('cleanup')) throw new Error('not now'); };
+    assert.equal(await admitted(opfs), 'storage-full');
+    assert.deepEqual(storage.received, ['probeSyncAccessHandle']);
+    assert.deepEqual(opfs.keys(), [A]);
+  });
+
   it('says that the storage is full when the old folders could not be removed', async () => {
     const opfs = new FolderOpfs();
     opfs.hidesQuota = true;

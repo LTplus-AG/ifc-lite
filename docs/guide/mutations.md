@@ -69,8 +69,7 @@ Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 selected element. Omitting the option removes all ordinary sets of that name. A
 predefined set such as `IfcDoorLiningProperties` is read-only: a deletion by name
 throws if one has the name. With `{ besidePredefined: true }` it removes the
-ordinary sets and keeps the predefined one. The derived
-`IfcxParam_Values` set (see below) stays refused. The journal record then carries
+ordinary sets and keeps the predefined one. The journal record then carries
 `besidePredefined: true`; a replay refuses the deletion without it. The view
 built in the quick start reads no quantities, so install a quantity extractor
 before reading quantity set GlobalIds.
@@ -179,9 +178,9 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
-To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves. Otherwise the view compares values to find the edit, which can be ambiguous.
+To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves. Otherwise the view compares values, which can be ambiguous.
 
-An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it, so a replayed journal gives the model the session shows. To filter records yourself, use `recordsInEffect(records)`: a rename has two records per element, and it is undone on that element only when both are.
+An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it. To filter records yourself, use `recordsInEffect(records)`, which counts a rename as undone only when both of its records are.
 
 Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
@@ -190,11 +189,11 @@ IFC type and unit after a `setProperty` call. Recording defaults to off.
 The extra history lives in memory and does not survive serialization.
 The adapter's own `undo()` and `redo()` still return `false`.
 
-Single-property edits record what an undo needs beside the old value: `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before (`oldUnit: null`: no edit had set a unit). Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(entityId, psetName, propName)`, so that the file's own property shows and is saved again. Older history entries do not have these fields: their old value comes back with the type of the edit.
+Single-property edits also record `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(…)`, so that the file's own property shows and is saved again. Older entries without these fields come back with the type of the edit.
 
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 
-For a quantity with its own unit in the file, `oldUnitFromFile: true` records that no edit had named or removed a unit before, with the symbol of the file's unit in `oldUnit` (`null` if it cannot be read); Undo gives the quantity that unit again. `unitFromFile` and `unit` say the same about the quantity after the edit. A flag is `'unused'` while an edit gives the quantity a kind that the file's unit does not fit. `oldUnitSiScale` and `unitSiScale` record the unit's SI size, because a file may call 0.3 m a `FOOT`. `setQuantityInFileUnit` writes a value in the file's unit. On a file that states no such unit there, a replay writes the recorded symbol as a named unit, or throws if there is none or it would mean another size.
+For a quantity with its own unit in the file, `oldUnitFromFile` and `unitFromFile` say that no edit had named or removed a unit before or after the edit, with the symbol of the file's unit in `oldUnit` and `unit`, and its SI size in `oldUnitSiScale` and `unitSiScale`; Undo gives the quantity that unit again. `setQuantityInFileUnit` writes a value in the file's unit. On a file without that unit, a replay writes the symbol as a named unit, or throws if it would mean another size.
 
 A generated property or quantity keeps the unit of the member it replaces. A unit an edit names is written by its symbol (`mm`, `ft²`, `°`, `kg`), its name (`MILLIMETRE`) or its record (`#id`): STEP export reuses the file's unit of that kind and size, or adds one. It can add SI units and the common imperial, time, angle and mass units; any other has to be in the file. A standard name always means its standard size: `ft` is 0.3048 m, also in a file whose own `FOOT` has another factor. But repeating the symbol shown for the file's own unit means that unit, also on copies. A quantity takes only a named unit (`IfcNamedUnit`), no derived unit or currency. A unit is written as `$`, so that the value is read in the project's unit, if it is unknown, was deleted, does not fit the value, or stands for two sizes in the file; also if a quantity changes its kind without naming a unit. `stats.warnings`, and on its own `stats.unitWarnings`, then names the unit and the first three values it belongs to. An element whose existing sets state more than 512 different units still stops the export.
 

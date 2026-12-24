@@ -150,14 +150,19 @@ describe('units of a set that is written again', () => {
     expect(saved.warnings).toEqual([]);
   });
 
-  it('says that an unedited range and a renamed member lose a unit whose record was deleted', async () => {
+  it('says that an unedited range, a renamed and a moved member lose a unit whose record was deleted', async () => {
     const model = await open(file(["#71=IFCPROPERTYBOUNDEDVALUE('Range','kept',IFCLENGTHMEASURE(9.),IFCLENGTHMEASURE(4.),#30,$);"]).replace('(#41,', '(#71,#41,'));
     model.view.renameProperty([BEAM], { psetName: 'Pset_Own', propName: 'Length' }, { psetName: 'Pset_Own', propName: 'Long' });
-    model.view.deleteEntity(30);
+    model.view.renameProperty([BEAM], { psetName: 'Pset_Own', propName: 'Mass' }, { psetName: 'Pset_New', propName: 'Mass' });
+    for (const unit of [30, 36]) model.view.deleteEntity(unit);
     const { text, warnings } = await save(model);
+    expect(text).not.toMatch(/IFCPROPERTY.*#3[06]\b/);
     expect(text).toContain("('Range','kept',IFCLENGTHMEASURE(9.),IFCLENGTHMEASURE(4.),$,$)");
     expect(text).toContain("('Long',$,IFCLENGTHMEASURE(30.),$)");
-    for (const name of ['Range', 'Long']) expect(warnings.filter(w => w.includes('The unit "#30" ') && w.includes(`Pset_Own.${name} of`)), name).toHaveLength(1);
+    expect(text).toContain("('Mass',$,IFCMASSMEASURE(250.),$)");
+    for (const [unit, name] of [[30, 'Pset_Own.Range'], [30, 'Pset_Own.Long'], [36, 'Pset_New.Mass']]) {
+      expect(warnings.filter(w => w.includes(`The unit "#${unit}" `) && w.includes(`${name} of`)), `${name}`).toHaveLength(1);
+    }
   });
 
   it('writes a quantity without its unit once the edit removes it', async () => {

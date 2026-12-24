@@ -101,7 +101,7 @@ export function collectRenameSources(
       }
       let members = reused.get(set.name);
       if (!members) reused.set(set.name, members = new Map());
-      members.set(prop.name, [{ id: source.id, name: source.name }]);
+      members.set(prop.name, [reusedMember(view, source, source.name)]);
     }
     if (renamedProps.size) {
       const sourceName = set.renamedFrom ?? set.name;
@@ -117,11 +117,16 @@ const UNIT_SLOTS: Readonly<Record<string, readonly number[]>> = {
 };
 
 /** The slots of a property record that name a unit the session deleted; it is copied without them (#14672). */
-export function deletedUnitSlots(view: MutablePropertyView | null, type: string, slots: readonly unknown[]): number[] {
+function deletedUnitSlots(view: MutablePropertyView | null, type: string, slots: readonly unknown[]): number[] {
   return (UNIT_SLOTS[type.toUpperCase()] ?? []).filter((slot) => {
     const id = Number(String(slots[slot]).trim().replace('#', ''));
     return id > 0 && view?.isDeleted?.(id) === true;
   });
+}
+
+/** `member` as a regenerated set reuses it under `name`. */
+export function reusedMember(view: MutablePropertyView, { id, record }: LiveMember, name: string): SourceMember {
+  return { id, name, losesUnit: deletedUnitSlots(view, record.type, record.attributes).length > 0 };
 }
 
 /** A copied member record, with the values that were rounded in it and the messages about edits it refused. */

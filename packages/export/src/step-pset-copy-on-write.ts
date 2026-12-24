@@ -38,7 +38,7 @@ import {
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
-import { deletedUnitSlots } from './step-renamed-members.js';
+import { reusedMember } from './step-renamed-members.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -236,8 +236,7 @@ export function unmodifiedSourceMembers(
     const name = overlayMemberName(view, entityId, setName, member);
     const mut = view.getPropertyMutation(entityId, setName, name);
     if (mut !== undefined && !deletePassesThroughMember(mut, id)) continue;
-    const losesUnit = deletedUnitSlots(view, member.record.type, member.record.attributes).length > 0;
-    const entry = reusable === false ? null : { id, name, losesUnit };
+    const entry = reusable === false ? null : reusedMember(view, member, name);
     const rows = found.get(name);
     if (rows) rows.push(entry);
     else found.set(name, [entry]);

@@ -3,7 +3,7 @@
 "@ifc-lite/mutations": minor
 ---
 
-Deleting an ordinary property set by name no longer hides a predefined set of the same name, such as `IfcDoorLiningProperties`. This could happen when an older journal was imported before the property reader was installed.
+Deleting an ordinary property set by name no longer hides a predefined set of the same name, such as `IfcDoorLiningProperties`.
 
 Copying or splitting an element no longer fails when it has a predefined set and an ordinary set of the same name, and the last property of the ordinary set was deleted.
 

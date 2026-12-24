@@ -20,7 +20,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { replayReleasedGeometry, type Renderer } from '@ifc-lite/renderer/core';
+import { replayReleasedGeometry, type InstanceFrame, type Renderer } from '@ifc-lite/renderer/core';
 import { releasedGeometryMetadataVersion, subscribeReleasedGeometryMetadata } from './released-geometry-metadata';
 import { replayState as state, settleWaiter, type ReplayOnce, type ReplayToken } from './released-scene-replay';
 // Static: this module is itself loaded on demand, and a dynamic import of a module the eager
@@ -142,9 +142,9 @@ export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: 
   for await (const batch of releasedBatches(meshes.filter(isReleasedMesh), lift)) yield placeNewMeshesAtCurrentLevel(batch, lift);
 }
 
-/** A private copy: the lift moves transforms, and the reader may hand the same decode out again. */
-export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>): DecodedInstancedShard {
-  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance, transform: instance.transform.slice() })) };
-  liftNewInstancedOccurrences(copy, lift);
+/** A private copy: the lift is written into the instances, and the reader may hand the same decode out again. */
+export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>, frame?: InstanceFrame | null): DecodedInstancedShard {
+  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance })) };
+  liftNewInstancedOccurrences(copy, lift, frame);
   return copy;
 }

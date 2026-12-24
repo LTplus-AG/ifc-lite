@@ -160,13 +160,13 @@ it('#14770 a reopened model aligned to another model is refused by every reader'
     const annex = fixtureModel('annex', { idOffset: 100 }), { coordinateInfo } = model().geometryResult;
     annex.geometryResult = { meshes: [wall(101, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: structuredClone(coordinateInfo) };
     useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', annex) }));
-    const { counts, movedModelIds } = await realignFederationModels<RealignableModel>({
+    const result = await realignFederationModels<RealignableModel>({
       models: [...state().models], anchorModelId: 'annex', anchorModel: annex,
-      anchorGeoref: { spatialReference: places.annex, coordinateInfo },
       resolveGeoref: (id, { geometryResult }) => ({ spatialReference: places[id], coordinateInfo: geometryResult?.coordinateInfo }),
-      updateModel: (id, patch) => state().updateModel(id, patch),
+      commit: (patches) => { for (const [id, patch] of patches) state().updateModel(id, patch); },
     });
-    assert.deepEqual([counts.aligned, movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
+    assert.ok(!result.stale);
+    assert.deepEqual([result.counts.aligned, result.movedModelIds], [1, [MODEL]], `${what}: the reopened model was moved`);
     for (const [name, read] of Object.entries(READERS)) await assert.rejects(read(), DISPLACED, `${what}: ${name}`);
   }
 });

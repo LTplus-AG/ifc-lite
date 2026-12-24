@@ -22,6 +22,7 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { capturePreAlignment } from '@/hooks/ingest/federationRealign';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
+import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
 import { disposeRemeshClient, requestRemesh, setRemeshClientFactory, watchModelUnloads, type RemeshClientLike } from './remesh-service';
 
 const MODEL_ID = 'ifc';
@@ -314,6 +315,31 @@ describe('requestRemesh (#6232)', () => {
     useViewerStore.getState().updateModel(MODEL_ID, { alignmentReference: findReferenceSpatialModel()!.placement });
     const realigned = await remeshed();
     assert.ok(Math.abs(Math.abs(realigned - aligned) - 100) < 0.01, `the re-mesh follows the re-align 100 m (x ${aligned} -> ${realigned})`);
+  });
+
+  it('meshes again around the new origin when a far model moves the federation meanwhile (#14950)', async () => {
+    await seed({ x: 0, y: 0, z: 0, needsShift: false });
+    const wall = await addWall();
+    const pending = requestRemesh(useViewerStore.getState, MODEL_ID, [wall], 'shape');
+    await flush();
+    const far = Object.assign(fixtureModel('far', { idOffset: 1_000_000 }), { loadedAt: 9 });
+    const { coordinateInfo } = structuredClone(useViewerStore.getState().models.get(MODEL_ID)!.geometryResult!);
+    const origin = { x: 5000, y: 7000, z: 0 };
+    far.geometryResult = { meshes: [], totalTriangles: 0, totalVertices: 0,
+      coordinateInfo: { ...coordinateInfo, wasmRtcOffset: origin, wasmRtcFrame: { ...origin, needsShift: true } } };
+    useViewerStore.setState((state) => ({ models: new Map([...state.models, ['far', far]]) }));
+    convergeFederationRtcFrame();
+    const [moved] = wallMeshes(wall);
+    assert.equal(moved.origin![0], -5000, 'fixture: the wall is drawn around the new origin');
+
+    clients[0].calls[0].resolve(answer([mesh(wall, 7)]));
+    await flush();
+    assert.equal(wallMeshes(wall)[0], moved, 'the shape made around the old origin is not used');
+    assert.equal(clients[0].calls.length, 2);
+    assert.deepEqual(clients[0].calls[1].request.frame, { ...origin, needsShift: true });
+    clients[0].calls[1].resolve(answer([mesh(wall, 7 - 5000)]));
+    assert.equal((await pending).status, 'applied');
+    assert.equal(wallMeshes(wall)[0].positions[0], -4993);
   });
 
   it('reports only targets that produced replacement meshes in producedGlobalIds (#13182)', async () => {

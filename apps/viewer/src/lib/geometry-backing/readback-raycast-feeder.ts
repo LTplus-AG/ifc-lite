@@ -86,6 +86,7 @@ function instancedModelIndex(scene: object, expressId: number): number | undefin
 export class ReadbackRaycastFeeder {
   private leases: MeshLease[] = [];
   private controller: AbortController | undefined;
+  private installed = false;
   lastOutcome: FeedOutcome = 'resident';
   lastError: Error | undefined;
 
@@ -228,6 +229,7 @@ export class ReadbackRaycastFeeder {
         return this.finish('cancelled');
       }
       this.swap(leases, meshes, { x, y });
+      this.installed = true;
       return this.finish('fed');
     } catch (error) {
       if (signal.aborted || error instanceof ShapesMovedError) return this.finish('cancelled');
@@ -246,9 +248,15 @@ export class ReadbackRaycastFeeder {
   }
 
   private swap(leases: MeshLease[], meshes: MeshData[], at?: { x: number; y: number }): void {
+    this.installed = false;
     this.host.setReadbackRaycastMeshes(meshes.length > 0 ? meshes : null, at);
     for (const lease of this.leases) lease.release();
     this.leases = leases;
+  }
+
+  /** Whether `'fed'` readback meshes are still installed on the renderer (not cleared since). */
+  isInstalled(): boolean {
+    return this.installed;
   }
 
   /** Drop readback pieces and leases (tool closed, model changed). */

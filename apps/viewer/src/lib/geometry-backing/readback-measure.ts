@@ -14,7 +14,7 @@ import { useViewerStore } from '@/store';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { ReadbackRaycastFeeder, type FeedOutcome } from './readback-raycast-feeder';
 import { sceneHoldsReleasedShapes } from './scene-released';
-import { feedStoredMeasureReadback } from './stored-measure-readback';
+import { feedStoredMeasureReadback, storedMeasureFeeder } from './stored-measure-readback';
 
 const feeders = new WeakMap<Renderer, ReadbackRaycastFeeder>();
 
@@ -56,4 +56,10 @@ export function feedReadbackAt(renderer: Renderer, x: number, y: number,
   visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }): Promise<FeedOutcome> {
   if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).prepare(x, y, visibility);
   return feedStoredMeasureReadback(renderer);
+}
+
+/** Whether a `'fed'` readback is still installed on `renderer` (not cleared before the caller acted). */
+export function readbackStillCurrent(renderer: Renderer): boolean {
+  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).isInstalled();
+  return storedMeasureFeeder(renderer).isInstalled();
 }

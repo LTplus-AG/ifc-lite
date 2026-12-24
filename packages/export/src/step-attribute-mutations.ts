@@ -24,7 +24,7 @@ import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
+import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
 import { unreadableRecordEditsDroppedWarning } from './step-export-types.js';
 import type { SourceLineMutations } from './step-exporter.js';
 import { noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
@@ -88,7 +88,7 @@ export function applySourceLineMutations(
   attributeMutations: Map<string, string> | undefined,
   sourceSchema: IfcSchemaVersion,
   overlayActive: boolean,
-  onRejected?: (attrName: string, value: string) => void,
+  onRejected?: OnRejected,
   /** What was rounded in `entityText` already: a created record's own values. */
   authoredRounded?: RoundedSlots,
 ): SourceLineMutations {
@@ -220,11 +220,7 @@ export function applySourceLineMutationsReported(
     attributeMutations,
     sourceSchema,
     overlayActive,
-    (attr, value) =>
-      warnings.push(
-        `entity #${expressId}: attribute ${attr} not written - ` +
-          `${JSON.stringify(value)} is not a number and the slot is REAL-typed`,
-      ),
+    (attr, reason) => warnings.push(`entity #${expressId}: attribute ${attr} not written - ${reason}`),
     authoredRounded,
   );
   if (mutated.unreadable) {
@@ -257,7 +253,7 @@ function applyAttributeMutations(
   entityType: string,
   attributeMutations: Map<string, string>,
   schemaVersion: IfcSchemaVersion,
-  onRejected: ((attrName: string, value: string) => void) | undefined,
+  onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
 ): string {
   const frame = stepRecordFrame(entityText);
@@ -291,6 +287,7 @@ function applyAttributeMutations(
   const sourceSchema = stepSourceSchema(schemaVersion);
   for (const [attrName, value] of attributeMutations) {
     const index = attrIndex(entityType, attrName, sourceSchema);
+    if (index < 0) onRejected?.(attrName, noSuchAttribute(entityType, schemaVersion));
     if (index < 0 || index >= args.length) continue;
     // The source path shares every `$`-slot hole with the overlay-created
     // path, because a source record has plenty of `$` slots of its own. Both
@@ -300,7 +297,7 @@ function applyAttributeMutations(
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, value);
+      onRejected?.(attrName, notANumber(value), value);
       continue;
     }
     args[index] = serialized;

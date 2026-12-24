@@ -11,12 +11,11 @@
  */
 
 import type { NoteWhole } from './rounded-records.js';
-import { isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
-import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import {
   toStepReal,
   serializeAttributeValue,
@@ -25,6 +24,19 @@ import {
   tokenIsRealLiteral,
 } from './step-serialization.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+
+/** Told of an attribute edit that was not written, and why. `refused` is its value if the value is the reason, not the name. */
+export type OnRejected = (attrName: string, reason: string, refused?: string) => void;
+
+/** The reason for a value {@link serializeNamedAttribute} refuses. */
+export function notANumber(value: string): string {
+  return `${JSON.stringify(value)} is not a number and the slot is REAL-typed`;
+}
+
+/** The reason for a name the class does not have in the schema of the file (#14967). */
+export function noSuchAttribute(entityType: string, schemaVersion: IfcSchemaVersion): string {
+  return `${IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType} has no such attribute in ${schemaVersion}`;
+}
 
 /**
  * Serialize one NAMED attribute override into its slot — the single point
@@ -55,11 +67,9 @@ export function serializeNamedAttribute(
   realSlots: ReadonlySet<number>,
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
-  /** The attribute that was set, if `index` may be the place of another one in this schema; that one is not rounded. */
-  attrName?: string,
 ): string | null {
-  if (getEnumTypedSlots(entityType).has(index)) return serializeEnumToken(value);
-  if (getStringTypedSlots(entityType).has(index)) return serializeStringSlot(value);
+  if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
+  if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
   if (realSlots.has(index)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
@@ -79,8 +89,7 @@ export function serializeNamedAttribute(
     // rather than inferred from absence.
     return null;
   }
-  if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())
-    && (attrName === undefined || attrIndex(entityType, attrName, stepSourceSchema(schemaVersion)) === index)) {
+  if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())) {
     const digits = stepIntegerDigits(value.trim());
     if (digits !== null) {
       note?.(value, digits);

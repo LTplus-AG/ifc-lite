@@ -21,8 +21,8 @@
  */
 
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
-import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
-import { IFC_ENTITY_NAMES, getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
+import { getAttributeNamesForSchema, getAttributeTypeForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, getAttributeXsdTypes } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
 import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
@@ -77,7 +77,7 @@ export function serializeAttributeSlot(
  * REAL-vs-INTEGER of a geometry slot is version-invariant, so any unmapped tag
  * falls back to IFC4 — a slot missing from that version simply won't be forced.
  */
-function toDataSchemaVersion(v: IfcSchemaVersion): DataSchemaVersion {
+function toDataSchemaVersion(v: IfcSchemaVersion): 'IFC2X3' | 'IFC4' | 'IFC4X3' {
   switch (v) {
     case 'IFC2X3':
       return 'IFC2X3';
@@ -112,16 +112,17 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   const cached = realSlotCache.get(key);
   if (cached) return cached;
 
-  // Resolve positional names across the bundled schema union (2X3 + 4 + 4X3),
-  // not just the parser's IFC4-pinned registry — otherwise IFC4X3-only leaves
-  // (IfcAlignmentHorizontalSegment and the civil/alignment geometry this fix
-  // targets) return no names, and their REAL slots (StartDirection,
-  // SegmentLength, …) would still emit bare INTEGER literals.
-  const names = getAttributeNamesAcrossSchemas(entityType);
+  // The names in the order of the file's own schema: IFC2X3 has another
+  // attribute in some places (#14967). A class that schema does not have
+  // resolves across the bundled schemas.
+  const names = getAttributeNamesForSchema(entityType, dataVersion);
+  const { entities } = getSchemaRegistryForVersion(dataVersion);
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
     const xsd = getAttributeXsdTypes(dataVersion, upperType, names[i]);
     if (xsd && xsd.includes('xs:double') && !xsd.includes('xs:integer')) {
+      // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it.
+      if (Object.hasOwn(entities, getAttributeTypeForSchema(entityType, names[i], dataVersion) ?? '')) continue;
       slots.add(i);
     }
   }
@@ -158,7 +159,7 @@ const wholeSlotCache = new Map<string, ReadonlyMap<number, 'scalar' | 'list'>>()
  * XSD types also allow a dateTime or a REAL for some.
  */
 export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlyMap<number, 'scalar' | 'list'> {
-  const schema = version === 'IFC2X3' || version === 'IFC4X3' ? version : 'IFC4';
+  const schema = toDataSchemaVersion(version);
   const key = `${schema}|${entityType.toUpperCase()}`;
   const cached = wholeSlotCache.get(key);
   if (cached) return cached;

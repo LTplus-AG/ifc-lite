@@ -7,7 +7,7 @@
  * mutations (creates, tombstones, or retypes) are queued in a view.
  */
 
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema } from '@ifc-lite/parser';
 import {
   OVERLAY_BYTE_OFFSET,
   type IfcAttributeValue,
@@ -33,6 +33,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
   private readonly created: CreatedRows;
   private readonly tombstones: ReadonlySet<number>;
   private readonly retypes: ReadonlyMap<number, { newType: string }>;
+  private readonly schema: string | undefined;
   private cachedByType: Map<string, number[]> | null = null;
   private readonly cachedRefs = new Map<number, readonly number[]>();
 
@@ -43,6 +44,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
     created: CreatedRows,
     tombstones: ReadonlySet<number>,
     retypes: ReadonlyMap<number, { newType: string }>,
+    /** The schema of the model: an edit by name is resolved in it, as the writer does (#14967). */
+    schema: string | undefined,
   ) {
     this.base = base;
     this.sourceByType = sourceByType;
@@ -51,6 +54,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
     registerCreatedRows(this, created);
     this.tombstones = tombstones;
     this.retypes = retypes;
+    this.schema = schema;
   }
 
   get(id: number): ExportEntityRef | undefined {
@@ -159,13 +163,10 @@ export class OverlayIndex implements EffectiveEntityIndex {
 
       if (typeof this.view.getAttributeMutationsForEntity === 'function') {
         const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
-        // Cross-schema, not the IFC4 pin — see `applyAttributeMutations` in
-        // `step-exporter.ts` for why: an IFC4X3-only class resolves no slots
-        // under the pin, so a named override on one was silently ignored
-        // here while emission (which already uses this resolver) applied it,
-        // leaving `refGroupsOf` answering from the STALE, pre-override value
-        // (#2637 follow-up).
-        const names = getAttributeNamesAcrossSchemas(effectiveType);
+        // In the schema of the model, as the writer resolves it: another slot
+        // would leave `refGroupsOf` answering from the value before the edit
+        // (#2637 follow-up, #14967).
+        const names = getAttributeNamesForSchema(effectiveType, this.schema);
         for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
           const index = names.indexOf(name);
           if (index >= 0) effective[index] = value;
@@ -186,7 +187,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
     // either way (structural overlay activity elsewhere in the model has no
     // bearing on THIS id's own positional/attribute edits).
     if (this.tombstones.has(id)) return undefined;
-    return sourceBackedRefGroups(this.view, this.base, this.retypes, id, sourceGroups);
+    return sourceBackedRefGroups(this.view, this.base, this.retypes, id, sourceGroups, this.schema);
   }
 
   hasSourceMutation(id: number): boolean {
@@ -201,14 +202,14 @@ export class OverlayIndex implements EffectiveEntityIndex {
     if (this.tombstones.has(id)) return undefined;
     const entity = this.created.get(id);
     const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
-    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes);
+    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes, this.schema);
   }
 
   effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[]): readonly number[] {
     if (this.tombstones.has(id)) return [];
     const entity = this.created.get(id);
     const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
-    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes);
+    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes, this.schema);
   }
 
   get byType(): Map<string, number[]> {

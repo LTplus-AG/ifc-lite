@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import { setModelRotation, placementFor } from '@/lib/model-placement/state';
+import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
@@ -214,7 +214,7 @@ async function runPlanCut(): Promise<PlanCutResult> {
 function turnModel(radians = 0.5): void {
   const state = useViewerStore.getState();
   useViewerStore.setState({
-    modelPlacement: setModelRotation(state.modelPlacement, MODEL, { angle: radians, pivot: [0, 0, 0] }),
+    modelPlacement: rotatePlacements(state.modelPlacement, [MODEL], { angle: radians, pivot: [0, 0, 0] }),
   });
 }
 

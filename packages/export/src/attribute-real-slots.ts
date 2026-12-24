@@ -21,7 +21,7 @@
  */
 
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
-import { getAttributeNamesForSchema, getAttributeTypeForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getAttributeXsdTypes } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
@@ -117,12 +117,15 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   // resolves across the bundled schemas.
   const names = getAttributeNamesForSchema(entityType, dataVersion);
   const { entities } = getSchemaRegistryForVersion(dataVersion);
+  const declared = entities[IFC_ENTITY_NAMES[upperType] ?? entityType]?.allAttributes;
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
     const xsd = getAttributeXsdTypes(dataVersion, upperType, names[i]);
     if (xsd && xsd.includes('xs:double') && !xsd.includes('xs:integer')) {
-      // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it.
-      if (Object.hasOwn(entities, getAttributeTypeForSchema(entityType, names[i], dataVersion) ?? '')) continue;
+      // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it. A list
+      // of such records stays refused, as one edit by name cannot give a list.
+      const own = declared?.[i];
+      if (own && !own.isList && !own.isSet && !own.isArray && Object.hasOwn(entities, own.type)) continue;
       slots.add(i);
     }
   }

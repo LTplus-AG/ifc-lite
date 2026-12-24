@@ -42,11 +42,9 @@ export function authoredEntityRefs(value: IfcAttributeValue | string | undefined
 // An aggregate is never a scalar reference, even when it has just one member.
 function authoredSingleRef(value: IfcAttributeValue | string | undefined): number | undefined {
   if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (trimmed.length < 2 || trimmed[0] !== '#') return undefined;
-  const digits = trimmed.slice(1);
-  const id = Number.parseInt(digits, 10);
-  return Number.isInteger(id) && id > 0 && String(id) === digits ? id : undefined;
+  // Every spelling the writer takes for a reference: `#0007` is record 7 (#14967).
+  const id = Number(/^#(\d+)$/.exec(value.trim())?.[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 
 /** One authored attribute's contribution to `refGroupsOf`'s grouped shape: a

@@ -284,7 +284,7 @@ export function serializeAttributeValue(value: string, currentToken: string, not
 
   if (value === '') return '$';
   if (trimmed === '$' || trimmed === '*') return trimmed;
-  if (/^#\d+$/.test(trimmed)) return trimmed;
+  if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
 
   if (/^\.[A-Z0-9_]+\.$/i.test(current) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) {
     return `.${trimmed.replace(/^\./, '').replace(/\.$/, '').toUpperCase()}.`;
@@ -378,7 +378,7 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
   }
   const trimmed = String(value).trim();
   if (trimmed === '$' || trimmed === '*') return trimmed;
-  if (/^#\d+$/.test(trimmed)) return trimmed;
+  if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
   if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();
   return `'${escapeStepString(String(value))}'`;
 }

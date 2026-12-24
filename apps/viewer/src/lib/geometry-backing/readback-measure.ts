@@ -35,6 +35,7 @@ export function readbackFeeder(renderer: Renderer): ReadbackRaycastFeeder {
     useViewerStore.subscribe((state, previous) => {
       // And on a hide/isolate change: a surface shown again in front was not fed (r4651015157).
       if (state.models !== previous.models || state.geometryContentVersion !== previous.geometryContentVersion
+        || state.appliedEntityLevelOffsets !== previous.appliedEntityLevelOffsets
         || state.hiddenEntities !== previous.hiddenEntities || state.isolatedEntities !== previous.isolatedEntities) owned.clear();
     });
     // Fed pieces are placed at the scene's placement when they were read. A renderer-side placement change

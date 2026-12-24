@@ -4,9 +4,10 @@
 
 import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
+import { keepFolder } from './opfs-folder-cleanup.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
 import { OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
-import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
+import { folderOf, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
@@ -204,6 +205,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.rest();
     this.replaced = true;
     console.warn(`[opfs-storage] ${silence.message}: "${held[0]?.command.kind}" is waiting. Starting a new worker.`);
+    // No tab clears the index while neither worker holds it (#14851).
+    const release = this.index && keepFolder(globalThis.navigator?.locks, folderOf(this.index.file.key));
     try {
       // First, because its files are locked as long as it lives. This also ends its hold on the folder (#14767).
       this.endWorker();
@@ -213,6 +216,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       await this.reopen();
     } catch (error) {
       return this.fail(error instanceof OpfsRequestError && error.storageLost ? error : workerLost(`No new storage worker: ${String(error)}`));
+    } finally {
+      release?.();
     }
     if (this.failure) return;
     this.held = undefined;
@@ -225,7 +230,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     }
   }
 
-  /** The new worker holds the folder from its first try on. If another tab has removed it before that, no try succeeds. */
+  /** The new worker holds the folder from its first try on. Without Web Locks another tab may have removed it before that, and no try succeeds. */
   private async reopen(): Promise<void> {
     const command = this.index?.file;
     if (command) for (const wait of REOPEN_WAITS_MS) {

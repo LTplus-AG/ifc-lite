@@ -172,8 +172,7 @@ impl UnboundedStreamScannerCore {
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => {
                 if let Some(rm) = parse_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
-                    self.forget_non_drawable(id);
-                    self.m_put(M_DRAWABLE_ITEMS, id, rm);
+                    self.classify_drawable(id, rm);
                 }
                 return;
             }
@@ -207,12 +206,11 @@ impl UnboundedStreamScannerCore {
             _ => {
                 if is_drawable_rep_item(&self.rec_ifc_type) {
                     // Direct drawable. A mapped item stores its nonzero map ID above.
-                    self.forget_non_drawable(id);
-                    self.m_put(M_DRAWABLE_ITEMS, id, 0);
+                    self.classify_drawable(id, 0);
                 } else if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
                     // A bare face is drawable only for structural members.
                     // Defer that decision until the referring product is known.
-                    self.maps[M_DRAWABLE_ITEMS].remove(&id);
+                    self.forget_drawable(id);
                     let kind = if self.rec_ifc_type == IfcType::IfcFace { MEMBER_FACE } else { UNSUPPORTED_ITEM };
                     self.classify_non_drawable(id, self.rec_kind == K_SKIP_BODY, kind);
                     return;
@@ -230,13 +228,11 @@ impl UnboundedStreamScannerCore {
                     RefAttr::Absent => (0u32, 0u32),
                     RefAttr::Refused => {
                         if !counted { out.truncated_record_count += 1; }
-                        counted = true;
                         (0u32, 1u32)
                     }
                 };
                 let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
-                let mut flags = if counted { PRODUCT_COUNTED } else { 0 };
-                if ty.is_subtype_of(IfcType::IfcStructuralMember) { flags |= PRODUCT_MEMBER; }
+                let flags = if ty.is_subtype_of(IfcType::IfcStructuralMember) { PRODUCT_MEMBER } else { 0 };
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
                     self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,

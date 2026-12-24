@@ -176,7 +176,7 @@ fn clipped_axis_identifier_does_not_publish_a_map() {
         let wall = b"#300=IFCWALL($,$,$,$,$,$,#200,$);";
         let out = scanner.process_chunk_internal(wall, defs.len() as u64, true);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
-        assert_eq!(out.truncated_record_count, losses);
+        assert_eq!(out.truncated_record_count, 0);
     }
 }
 
@@ -233,7 +233,7 @@ fn clipped_representation_labels_do_not_publish_a_fallback_hint() {
             let out = scanner.process_chunk_internal(wall, definitions.len() as u64, true);
             assert_eq!(out.col(COL_PROD_IDS), &[300]);
             assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if clipped { 0 } else { 600 }]);
-            assert_eq!(out.truncated_record_count, u32::from(clipped));
+            assert_eq!(out.truncated_record_count, 0);
         }
     }
 }
@@ -553,7 +553,7 @@ fn refused_list_members_preserve_uncertainty_across_chunks() {
         let wall = b"#1=IFCWALL($,$,$,$,$,$,#20,$);";
         let out = scanner.process_chunk_internal(wall, defs.len() as u64, true);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if loss == 0 { 500 } else { 0 }]);
-        assert_eq!(out.truncated_record_count, loss);
+        assert_eq!(out.truncated_record_count, 0);
     }
 }
 
@@ -581,7 +581,7 @@ fn map_uncertainty_respects_tier_and_document_order() {
         );
         let out = scanner.process_chunk_internal(src.as_bytes(), 0, false);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{shapes} {items}");
-        assert_eq!(out.truncated_record_count, loss);
+        assert_eq!(out.truncated_record_count, 0);
         let later = b"#51=IFCMAPPEDITEM(#600,#2);#33=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#51));\
                       #3=IFCWALL($,$,$,$,$,$,#20,$);";
         let known = scanner.process_chunk_internal(later, src.len() as u64, true);
@@ -1274,7 +1274,7 @@ fn forward_map_hints_report_loss_on_the_original_product() {
         let complete = split == chain.len();
         assert_eq!(out.col(COL_PROD_IDS), &[30]);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if complete { 20 } else { 0 }]);
-        assert_eq!(out.truncated_record_count, u32::from(!complete), "split {split}");
+        assert_eq!(out.truncated_record_count, 0, "split {split}");
         let later = scanner.process_chunk_internal(chain[split..].concat().as_bytes(), first.len() as u64, false);
         assert!(later.col(COL_PROD_IDS).is_empty());
         assert_eq!(later.truncated_record_count, 0);
@@ -1285,17 +1285,17 @@ fn forward_map_hints_report_loss_on_the_original_product() {
 
     // Missing representation #101 might outrank a known fallback. Unknown
     // items in the weaker fallback cannot displace an eligible direct Body.
-    for (text, products, losses) in [
-        (FALLBACK.replace("#101=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#90));", ""), 1, 1),
-        (format!("#90=IFCFACETEDBREP(#70);{}", FALLBACK.replace("#40=IFCMAPPEDITEM(#500,#2);", "")), 1, 0),
-        (format!("{FALLBACK}#302=IFCWALL($,$,$,$,$,$,#201,$);"), 2, 2),
-        (FALLBACK.replace("(#101,#100)", "(#101,#102,#103,#100)"), 1, 1),
+    for (text, products) in [
+        (FALLBACK.replace("#101=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#90));", ""), 1),
+        (format!("#90=IFCFACETEDBREP(#70);{}", FALLBACK.replace("#40=IFCMAPPEDITEM(#500,#2);", "")), 1),
+        (format!("{FALLBACK}#302=IFCWALL($,$,$,$,$,$,#201,$);"), 2),
+        (FALLBACK.replace("(#101,#100)", "(#101,#102,#103,#100)"), 1),
     ] {
         let mut scanner = UnboundedStreamScanner::new(true);
         let out = scanner.process_chunk_internal(text.as_bytes(), 0, false);
         assert_eq!(out.col(COL_PROD_IDS).len(), products);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), vec![0; products]);
-        assert_eq!(out.truncated_record_count, losses);
+        assert_eq!(out.truncated_record_count, 0);
     }
 }
 
@@ -1328,7 +1328,7 @@ fn incomplete_representation_lists_remain_uncertain_across_chunks() {
             assert_eq!(first.truncated_record_count, u32::from(extra));
             let out = scanner.process_chunk_internal(wall, text.len() as u64, true);
             assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if extra || weaker { 0 } else { 500 }]);
-            assert_eq!(out.truncated_record_count, u32::from(extra && !weaker));
+            assert_eq!(out.truncated_record_count, 0);
         }
     }
 }
@@ -1353,7 +1353,7 @@ fn representation_classifications_survive_placement_eviction() {
             let out = scanner.process_chunk_internal(FALLBACK.as_bytes(), first.len() as u64, false);
             if count > 65_536 {
                 assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
-                assert_eq!(out.truncated_record_count, 1);
+                assert_eq!(out.truncated_record_count, 0);
             } else {
                 assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[500], "{kind} x {count}");
                 assert_eq!(out.truncated_record_count, 0);
@@ -1467,7 +1467,7 @@ fn member_flag_preserves_all_map_bits_and_product_loss() {
         #304=IFCSTRUCTURALSURFACEMEMBER($,$,$,$,$,$,#999,.SHELL.,$);");
     let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
     assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[u32::MAX, u32::MAX, u32::MAX, 0]);
-    assert_eq!(out.truncated_record_count, 1);
+    assert_eq!(out.truncated_record_count, 0);
 }
 
 // #14048 (was #13169 r4899710544): faces are skipped-body topology with a
@@ -1542,7 +1542,7 @@ fn non_drawable_generations_evict_oldest_and_charge_only_affected_products() {
     offset += one.len() as u64;
     let affected = scanner.process_chunk_internal(FALLBACK.as_bytes(), offset, true);
     assert_eq!(affected.col(COL_PROD_REP_MAP_IDS), &[0]);
-    assert_eq!(affected.truncated_record_count, 1, "the later wall has an unknown item");
+    assert_eq!(affected.truncated_record_count, 0, "evicting a map hint does not report a partial index");
 }
 
 // #13169: omitted spatial rows must not consume pending placement capacity.
@@ -1622,7 +1622,7 @@ fn pending_dependency_eviction_reports_loss_once() {
         let next = b"#23=IFCDIRECTION((1.,0.,0.));#30=IFCAXIS2PLACEMENT3D(#31,$,$);\
                      #31=IFCCARTESIANPOINT((1.,2.,3.));";
         let out = scanner.process_chunk_internal(next, first.len() as u64, false);
-        assert_eq!(out.truncated_record_count, 1, "{kind}");
+        assert_eq!(out.truncated_record_count, 0, "{kind}");
         assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[11]);
         let end = scanner.process_chunk_internal(&[], (first.len() + next.len()) as u64, true);
         assert_eq!(end.truncated_record_count, 0);
@@ -2623,7 +2623,7 @@ fn pending_placement_loss_survives_compaction() {
     assert_eq!(next.truncated_record_count, 0);
     assert_eq!(scanner.scratch_slot_counts().1, 2);
     let end = scanner.process_chunk_internal(&[], (src.len() + axes.len()) as u64, true);
-    assert_eq!(end.truncated_record_count, 1);
+    assert_eq!(end.truncated_record_count, 0);
 }
 
 // #13169 r4898530937: #10 promotes before any queue pressure. Its local
@@ -2910,11 +2910,11 @@ fn check_body_hints(cases: &[(&str, u32, u32)]) {
     let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
     assert_eq!(first.truncated_record_count, 1); // #112 only
     let mut offset = defs.len() as u64;
-    for &(shapes, map, loss) in cases {
+    for &(shapes, map, _loss) in cases {
         let src = format!("#200=IFCPRODUCTDEFINITIONSHAPE($,$,({shapes}));#300=IFCWALL($,$,$,$,$,$,#200,$);");
         let out = scanner.process_chunk_internal(src.as_bytes(), offset, false);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{shapes}");
-        assert_eq!(out.truncated_record_count, loss, "{shapes}");
+        assert_eq!(out.truncated_record_count, 0, "{shapes}");
         offset += src.len() as u64;
     }
 }
@@ -2990,9 +2990,9 @@ fn forward_contexts_resolve_without_replaying_products() {
     let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
     assert_eq!(first.col(COL_PROD_IDS), &[300]);
     assert_eq!(first.col(COL_PROD_REP_MAP_IDS), &[0]);
-    assert_eq!(first.truncated_record_count, 1);
+    assert_eq!(first.truncated_record_count, 0);
     let mut offset = defs.len() as u64;
-    for (i, (context, map, loss)) in [
+    for (i, (context, map, _loss)) in [
         ("#10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#11,$,.MODEL_VIEW.,$);", 0, 1),
         ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);", 500, 0),
         ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,1.E-5,#2,$);", 600, 0),
@@ -3011,7 +3011,7 @@ fn forward_contexts_resolve_without_replaying_products() {
         let out = scanner.process_chunk_internal(wall.as_bytes(), offset, false);
         assert_eq!(out.col(COL_PROD_IDS), &[id]);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{context}");
-        assert_eq!(out.truncated_record_count, loss);
+        assert_eq!(out.truncated_record_count, 0);
         offset += wall.len() as u64;
     }
     let end = scanner.process_chunk_internal(&[], offset, true);
@@ -3035,7 +3035,7 @@ fn clipped_subcontext_retains_its_parent_across_replacements() {
         }
         assert_eq!(losses, 1, "the subcontext definition is clipped once");
         let mut offset = defs.len() as u64;
-        for (i, (parent, map, loss)) in [
+        for (i, (parent, map, _loss)) in [
             ("", 0, 1),
             ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,$,#2,$);", 600, 0),
             ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,#2,$);", 0, 1),
@@ -3050,7 +3050,7 @@ fn clipped_subcontext_retains_its_parent_across_replacements() {
             let out = scanner.process_chunk_internal(wall.as_bytes(), offset, false);
             assert_eq!(out.col(COL_PROD_IDS), &[id]);
             assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{parent}");
-            assert_eq!(out.truncated_record_count, loss, "{parent}");
+            assert_eq!(out.truncated_record_count, 0, "{parent}");
             offset += wall.len() as u64;
         }
     }
@@ -3082,7 +3082,7 @@ fn conditional_primary_can_change_legacy_admission_without_drawing() {
     let mut scanner = UnboundedStreamScanner::new(true);
     let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
     assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
-    assert_eq!(out.truncated_record_count, 1);
+    assert_eq!(out.truncated_record_count, 0);
 }
 
 // #13169 r4899453378: an omitted context admits the Body. Neither a
@@ -3118,7 +3118,7 @@ fn context_cap_reports_omissions_and_accepts_replacement() {
     let walls = b"#300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#202,$);";
     let out = scanner.process_chunk_internal(walls, src.len() as u64, true);
     assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600, 0]);
-    assert_eq!(out.truncated_record_count, 1);
+    assert_eq!(out.truncated_record_count, 0);
 }
 
 // #13169 r4899171364: an excluded Body does not suppress a legacy shape.
@@ -3153,7 +3153,7 @@ fn primary_admission_preserves_only_relevant_map_uncertainty() {
     let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
     assert_eq!(first.truncated_record_count, 3);
     let mut offset = defs.len() as u64;
-    for (shapes, map, loss) in [
+    for (shapes, map, _loss) in [
         ("#101,#102,#999", 0, 1), ("#101,#102,#104", 0, 1),
         ("#100,#102,#106", 0, 1), ("#105,#102", 0, 1),
         ("#105,#102,#100", 500, 0), ("#107,#102", 0, 1),
@@ -3162,7 +3162,7 @@ fn primary_admission_preserves_only_relevant_map_uncertainty() {
         let src = format!("#200=IFCPRODUCTDEFINITIONSHAPE($,$,({shapes}));#300=IFCWALL($,$,$,$,$,$,#200,$);");
         let out = scanner.process_chunk_internal(src.as_bytes(), offset, false);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{shapes}");
-        assert_eq!(out.truncated_record_count, loss, "{shapes}");
+        assert_eq!(out.truncated_record_count, 0, "{shapes}");
         offset += src.len() as u64;
     }
 }
@@ -3215,7 +3215,7 @@ fn excluded_and_clipped_labels_do_not_become_legacy_maps() {
         assert_eq!(first.truncated_record_count, loss);
         let out = scanner.process_chunk_internal(b"#300=IFCWALL($,$,$,$,$,$,#200,$);", defs.len() as u64, true);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
-        assert_eq!(out.truncated_record_count, loss);
+        assert_eq!(out.truncated_record_count, 0);
     }
 }
 
@@ -3410,4 +3410,147 @@ fn truncated_planar_and_spatial_axes_are_refused() {
     assert_eq!(o_tax.col(COL_PROD_UNRESOLVED_PARENT), &[4, 14, 0], "truncated 3D/2D axes must be refused while complete $ axis resolves");
     assert_eq!(o_tax.col(COL_SHARED_PLACE_IDS), &[24], "truncated root placements #4 and #14 must not publish default-direction shared matrices");
     assert_eq!(&o_tax.prod_world_xyz[6..9], &[2.0, 0.0, 0.0]);
+}
+
+// #15083 (case 1): clearing drawable items across a chunk boundary must not
+// lose recent bodies or report a partial index when the product is intact.
+#[test]
+fn drawable_bodies_across_chunk_boundary_do_not_report_partial_index() {
+    let head = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n\
+        #1=IFCDIRECTION((0.,0.,1.));\n#2=IFCDIRECTION((1.,0.,0.));\n\
+        #3=IFCCARTESIANPOINT((0.,0.,0.));\n#4=IFCAXIS2PLACEMENT3D(#3,#1,#2);\n\
+        #5=IFCLOCALPLACEMENT($,#4);\n\
+        #6=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);\n";
+    let scan_parts = |parts: &[&[u8]]| {
+        let mut scanner = UnboundedStreamScanner::new(false);
+        let (mut at, mut truncated, mut prods, mut unresolved, mut maps) = (0u64, 0u32, Vec::new(), Vec::new(), Vec::new());
+        for &part in parts {
+            let out = scanner.process_chunk_internal(part, at, false);
+            truncated += out.truncated_record_count;
+            prods.extend_from_slice(out.col(COL_PROD_IDS));
+            unresolved.extend_from_slice(out.col(COL_PROD_UNRESOLVED_PARENT));
+            maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
+            at += part.len() as u64;
+        }
+        let end = scanner.process_chunk_internal(&[], at, true);
+        assert!(!end.truncated_eof);
+        truncated += end.truncated_record_count;
+        (truncated, prods, unresolved, maps)
+    };
+    for n in [16_000usize, 17_000] {
+        let mut a = String::from(head);
+        for i in 0..n {
+            a.push_str(&format!("#{}=IFCFACETEDBREP(#9);\n", 100 + i));
+        }
+        let last_id = 100 + n - 1;
+        let b = format!(
+            "#90001=IFCSHAPEREPRESENTATION(#6,'Body','Brep',(#{last_id}));\n\
+             #90002=IFCPRODUCTDEFINITIONSHAPE($,$,(#90001));\n\
+             #90003=IFCWALL('0000000000000000000001',$,'w',$,$,#5,#90002,$);\n\
+             ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let whole = format!("{a}{b}");
+        let (t_one, p_one, u_one, _) = scan_parts(&[whole.as_bytes()]);
+        assert_eq!((t_one, p_one.as_slice(), u_one.as_slice()), (0, &[90003][..], &[0][..]), "one chunk n={n}");
+        let (t_two, p_two, u_two, _) = scan_parts(&[a.as_bytes(), b.as_bytes()]);
+        assert_eq!((t_two, p_two.as_slice(), u_two.as_slice()), (0, &[90003][..], &[0][..]), "two chunks n={n}");
+        let small: Vec<&[u8]> = whole.as_bytes().chunks(4096).collect();
+        let (t_small, p_small, u_small, _) = scan_parts(&small);
+        assert_eq!((t_small, p_small.as_slice(), u_small.as_slice()), (0, &[90003][..], &[0][..]), "4 KiB windows n={n}");
+    }
+    // A mapped item immediately before the boundary after 17,000 bodies still keeps its map hint.
+    let mut mapped_a = String::from(head);
+    for i in 0..17_000usize {
+        mapped_a.push_str(&format!("#{}=IFCFACETEDBREP(#9);\n", 100 + i));
+    }
+    mapped_a.push_str("#500=IFCREPRESENTATIONMAP(#4,#90000);\n#89999=IFCMAPPEDITEM(#500,#4);\n");
+    let mapped_b = "#90001=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#89999));\n\
+        #90002=IFCPRODUCTDEFINITIONSHAPE($,$,(#90001));\n\
+        #90003=IFCWALL('0000000000000000000002',$,'m',$,$,#5,#90002,$);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let (t_map, p_map, u_map, m_map) = scan_parts(&[mapped_a.as_bytes(), mapped_b.as_bytes()]);
+    assert_eq!((t_map, p_map.as_slice(), u_map.as_slice(), m_map.as_slice()), (0, &[90003][..], &[0][..], &[500][..]));
+    // Referencing an older body past two generations still reports the product with 0 loss.
+    let mut far_a = String::from(head);
+    for i in 0..35_000usize {
+        far_a.push_str(&format!("#{}=IFCFACETEDBREP(#9);\n", 100 + i));
+    }
+    let far_b = "#90001=IFCSHAPEREPRESENTATION(#6,'Body','Brep',(#100));\n\
+        #90002=IFCPRODUCTDEFINITIONSHAPE($,$,(#90001));\n\
+        #90003=IFCWALL('0000000000000000000003',$,'old',$,$,#5,#90002,$);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let (t_far, p_far, u_far, _) = scan_parts(&[far_a.as_bytes(), far_b.as_bytes()]);
+    assert_eq!((t_far, p_far.as_slice(), u_far.as_slice()), (0, &[90003][..], &[0][..]));
+}
+
+// #15083 (case 2): an unpublished placement whose scratch inputs are evicted at
+// a chunk boundary leaves products with prodUnresolvedParent for late lookup
+// and must not report a partial index.
+#[test]
+fn unpublished_placement_eviction_does_not_report_partial_index() {
+    // Subcase A: shared placement before boundary with 1 child, points evicted,
+    // 2nd child arrives in chunk 2, axes evicted at chunk 3.
+    let mut c1 = String::from(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#5=IFCLOCALPLACEMENT($,#2);\n\
+         #21=IFCCARTESIANPOINT((10.,20.,30.));#22=IFCDIRECTION((0.,0.,1.));#23=IFCDIRECTION((1.,0.,0.));\n\
+         #20=IFCAXIS2PLACEMENT3D(#21,#22,#23);\n\
+         #10=IFCLOCALPLACEMENT(#5,#20);\n\
+         #30=IFCAXIS2PLACEMENT3D(#1,$,$);#11=IFCLOCALPLACEMENT(#10,#30);\n",
+    );
+    for id in 1000..1000 + 32_769u32 {
+        c1.push_str(&format!("#{id}=IFCCARTESIANPOINT((1.,2.,3.));\n"));
+    }
+    let mut c2 = format!(
+        "{DIRECT_SHAPE}\n#32=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCAXIS2PLACEMENT3D(#32,$,$);#12=IFCLOCALPLACEMENT(#10,#31);\n\
+         #90003=IFCWALL('0000000000000000000001',$,'w',$,$,#12,#99,$);\n"
+    );
+    for id in 50_000..50_000 + 16_385u32 {
+        c2.push_str(&format!("#{id}=IFCAXIS2PLACEMENT3D(#32,$,$);\n"));
+    }
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let o1 = scanner.process_chunk_internal(c1.as_bytes(), 0, false);
+    let o2 = scanner.process_chunk_internal(c2.as_bytes(), c1.len() as u64, false);
+    let o3 = scanner.process_chunk_internal(&[], (c1.len() + c2.len()) as u64, true);
+    assert_eq!(o1.truncated_record_count + o2.truncated_record_count + o3.truncated_record_count, 0);
+    assert_eq!(o2.col(COL_PROD_IDS), &[90003]);
+    assert_eq!(o2.col(COL_PROD_UNRESOLVED_PARENT), &[10]);
+
+    // Subcase B: root placement waiting on a forward direction across a boundary where points evict.
+    let mut r1 = String::from(
+        "#10=IFCLOCALPLACEMENT($,#20);#20=IFCAXIS2PLACEMENT3D(#21,#22,#23);\n\
+         #21=IFCCARTESIANPOINT((1.,2.,3.));#22=IFCDIRECTION((0.,0.,1.));\n",
+    );
+    for id in 1000..1000 + 32_769u32 {
+        r1.push_str(&format!("#{id}=IFCCARTESIANPOINT((0.,0.,0.));\n"));
+    }
+    let r2 = format!(
+        "{DIRECT_SHAPE}#23=IFCDIRECTION((1.,0.,0.));\n\
+         #90004=IFCWALL('0000000000000000000002',$,'r',$,$,#10,#99,$);\n"
+    );
+    let mut s_root = UnboundedStreamScanner::new(true);
+    let ro1 = s_root.process_chunk_internal(r1.as_bytes(), 0, false);
+    let ro2 = s_root.process_chunk_internal(r2.as_bytes(), r1.len() as u64, true);
+    assert_eq!(ro1.truncated_record_count + ro2.truncated_record_count, 0);
+    assert_eq!(ro2.col(COL_PROD_IDS), &[90004]);
+    assert_eq!(ro2.col(COL_PROD_UNRESOLVED_PARENT), &[10]);
+}
+
+// #15083 (control): genuinely unreadable, refused, truncated, or oversized records
+// must still be counted in truncated_record_count / oversized_id_count.
+#[test]
+fn unreadable_and_skipped_records_still_report_partial_index() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let src = format!(
+        "{DIRECT_SHAPE}\n\
+         #30=IFCWALL('0000000000000000000001',$,'RefusedRep',$,$,$,#4294967296,$);\n\
+         #31=IFCWALL('0000000000000000000002',$,'RefusedPlace',$,$,#4294967296,#99,$);\n\
+         #32=IFCWALL('it's',$,'BadQuote',$,$,$,#99,$);\n\
+         #33=IFCWALL('0000000000000000000004',$,'OverCap',$,$,$,#99,$){};\n\
+         #4294967296=IFCWALL('0000000000000000000005',$,'OversizedId',$,$,$,#99,$);\n",
+        " ".repeat(17_000)
+    );
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.truncated_record_count, 4, "refused rep, refused placement, bad quote, and oversized body must each count");
+    assert_eq!(out.oversized_id_count, 1, "oversized ID must still count");
+    assert_eq!(out.col(COL_PROD_IDS), &[31, 33], "skipped walls (#30, #32, #4294967296) must not appear as products");
 }

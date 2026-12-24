@@ -262,7 +262,7 @@ export class StepExporter {
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
       [generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length],
-    ]);
+    ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };
   }

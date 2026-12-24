@@ -46,7 +46,7 @@ pub fn export_merged_models_with_logs(
         let mut edits = log.clone();
         edits.georef_mutations = None;
         // A kept set GlobalId would unify onto another model's set (#12616, #12648).
-        let (text, _) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1)
+        let (text, _) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1, true)
             .map_err(|e| io::Error::new(e.kind(), format!("model {i}: {e}")))?;
         baked.push(Some(text.into_bytes()));
     }

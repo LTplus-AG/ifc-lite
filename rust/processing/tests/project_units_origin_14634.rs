@@ -166,6 +166,28 @@ fn the_native_origin_reads_every_project_in_its_own_units() {
     }
 }
 
+/// All elements stand in the project whose unit geometry refuses. How far away
+/// they are is then unknown, so the origin is that of a file without placements,
+/// and the meta still says that the model's unit is refused if it is that one.
+#[test]
+fn elements_in_a_refused_unit_alone_move_no_origin() {
+    for refused in [0, 1] {
+        let file = model([METRE, METRE], refused);
+        let unit = format!("#{}01=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", refused + 1);
+        let other_site = format!("),#{}10);", 2 - refused);
+        assert_eq!((file.matches(&unit).count(), file.matches(&other_site).count()), (1, 1), "premise");
+        let file = file
+            .replace(&unit, &format!("#{}01=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#99);", refused + 1))
+            .replace(&other_site, &format!("),#{}10);", refused + 1));
+        let content = file.as_bytes();
+        let map = units_of(content).expect("a refused unit differs from metres");
+        let site = Some(first_site(content));
+        let meta = resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), site, Some(&map), &mut decoder(content)).0;
+        assert_eq!(meta.frame, MeshFrame::RawIfc, "project {} refused", refused + 1);
+        assert_eq!(meta.length_unit_refused.is_some(), refused == 0, "project {} refused", refused + 1);
+    }
+}
+
 /// Equal units, whichever they are, need no map: the file reads as it always did.
 #[test]
 fn projects_in_equal_units_take_the_ordinary_path() {

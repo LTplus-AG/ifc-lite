@@ -101,7 +101,7 @@ function appendAuthoredMesh(state: ViewerState, modelId: string, mesh: MeshData)
     return;
   }
   const g = state.geometryResult;
-  state.setGeometryResult({
+  state.setGeometryResult(state.activeModelId, {
     ...g,
     meshes: [...g.meshes, mesh],
     totalTriangles: g.totalTriangles + mesh.indices.length / 3,

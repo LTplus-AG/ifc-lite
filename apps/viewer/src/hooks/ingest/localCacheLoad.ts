@@ -14,6 +14,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { loadedModelData } from './modelDataWriters.js';
 import { instancedShardModelRemoved, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { decideCacheHit, decideCacheLoadOutcome } from '../cacheTier.js';
 import { getCached, deleteCached, type useIfcCache } from '../useIfcCache.js';
@@ -126,13 +127,13 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           return true;
         }
         if (cacheOutcome === 'serve') {
-          const state = useViewerStore.getState();
-          if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !state.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
-          if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(state.ifcDataStore, state.geometryResult, getViewerSchemaVersion(state.ifcDataStore), {
+          const own = loadedModelData(modelId);
+          if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !own.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
+          if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(own.ifcDataStore, own.geometryResult, getViewerSchemaVersion(own.ifcDataStore), {
             loadState: 'complete', cacheState: 'hit',
             loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
           }));
-          const servedGeometry = target.kind === 'primary' ? state.geometryResult : useViewerStore.getState().models.get(modelId)?.geometryResult ?? null;
+          const servedGeometry = target.kind === 'primary' ? own.geometryResult : useViewerStore.getState().models.get(modelId)?.geometryResult ?? null;
           if (isStale()) return true;
           const cacheTotalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier });
           console.log(`[useIfc] TOTAL LOAD TIME (from cache): ${cacheTotalMs.toFixed(0)}ms`);
@@ -147,7 +148,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
           });
           trace.span('load.settleUi', () => settleLoadUi(LOAD_COMPLETE)); // #1570, as the fresh path (span: measurement)
           // #2183: compact the restored source, then drop this scope's binding to the raw file.
-          const restoredStore = target.kind === 'federated' ? federatedHitStore : state.ifcDataStore;
+          const restoredStore = target.kind === 'federated' ? federatedHitStore : own.ifcDataStore;
           if (restoredStore) runAfterModelSettled({ job: 'source-compaction', modelId, store: restoredStore }, () => void compactSource(restoredStore.source).then((o) => { if (o === 'compacted') opts.dropSourceBuffer(); }));
           // Belt-and-suspenders for BOTH tiers (#4269): revalidate the
           // full-content hash (this load's identity pass) and, if the source

@@ -22,7 +22,8 @@ import {
   type StreamingGeometryEvent,
 } from '@ifc-lite/geometry';
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
-import { type ViewerState, useViewerStore } from '@/store';
+import type { ViewerState } from '@/store';
+import { loadedModelData, type ModelDataWriters } from './modelDataWriters.js';
 import { enqueueInstancedShards } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../../utils/textureResources.js';
@@ -65,10 +66,10 @@ export interface GeometryStreamStateContext {
   firstPaint: FirstPaintMarks;
   live: Pick<LiveLoadFacts, 'shardGeneration' | 'gpuParamGen' | 'gpuParamModelGen'>;
   setProgress: ViewerState['setProgress'];
-  setGeometryResult: ViewerState['setGeometryResult'];
+  setGeometryResult: ModelDataWriters['setGeometryResult'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
+  updateMeshColors: ModelDataWriters['updateMeshColors'];
+  updateCoordinateInfo: ModelDataWriters['updateCoordinateInfo'];
 }
 
 export class GeometryStreamState {
@@ -258,7 +259,7 @@ export class GeometryStreamState {
     }
   }
 
-  /** At `complete`, PRIMARY only: finalize the active slot; federated geometry is published by addModel. */
+  /** At `complete`, PRIMARY only: finalize the model's own record; federated geometry is published by addModel. */
   completePrimarySlot(finalCoordinateInfo: CoordinateInfo): void {
     const { earlyScout, setGeometryResult, updateMeshColors, appendGeometryBatch, modelId, updateCoordinateInfo } = this.ctx;
     if (this.seenMeshCount === 0) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
@@ -266,7 +267,7 @@ export class GeometryStreamState {
       updateMeshColors(this.cumulativeColorUpdates);
     }
     // Empty models still need the exact producer metadata for authoring.
-    if (!useViewerStore.getState().geometryResult && finalCoordinateInfo) appendGeometryBatch(modelId, [], finalCoordinateInfo);
+    if (!loadedModelData(modelId).geometryResult && finalCoordinateInfo) appendGeometryBatch(modelId, [], finalCoordinateInfo);
     updateCoordinateInfo(finalCoordinateInfo);
     this.foldInstancedEvidence();
   }
@@ -277,19 +278,19 @@ export class GeometryStreamState {
     if (targetKind !== 'primary' || this.totalInstancedShardCount === 0) return;
     // An element can have both: its shard is out, but no hash came for it, only the flat mesh that may still wait here.
     this.publishMeshes(performance.now(), this.finalCoordinateInfo ?? undefined, true);
-    if (!useViewerStore.getState().geometryResult) appendGeometryBatch(modelId, [], this.finalCoordinateInfo ?? undefined);
+    if (!loadedModelData(modelId).geometryResult) appendGeometryBatch(modelId, [], this.finalCoordinateInfo ?? undefined);
     this.foldInstancedEvidence();
   }
 
   private foldInstancedEvidence(): void {
-    const { setGeometryResult } = this.ctx;
+    const { setGeometryResult, modelId } = this.ctx;
     const { allInstancedGeometryHashes, allInstancedGeometryAabbs, allInstancedGeometryVolumes } = this;
     // #924 compare parity: the streamed geometryResult holds flat
     // meshes only, so fold the instanced-only entity hashes onto it
     // before finalize reads it (no-op when hashing is off / nothing
     // was fully instanced).
     if (allInstancedGeometryHashes.size > 0) {
-      const gr = useViewerStore.getState().geometryResult;
+      const gr = loadedModelData(modelId).geometryResult;
       if (gr) {
         setGeometryResult({
           ...gr,

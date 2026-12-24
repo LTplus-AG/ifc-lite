@@ -12,7 +12,8 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
-import { type ViewerState, useViewerStore } from '@/store';
+import type { ViewerState } from '@/store';
+import { loadedModelData } from './modelDataWriters.js';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import type { LoadTarget } from '../useIfcLoader.js';
@@ -53,7 +54,7 @@ export function createServerLoadCompletion(ctx: ServerLoadCompletionContext) {
     file, modelId, target, processedModel, fileSizeMB, totalStartTime, wasHidden, isResourceRetryLoad, trace, isStale, metadataAbort, identity,
     updateModel, finalizeModel, settleLoadUi,
   } = ctx;
-  // Ends every server load, upload or processed model: the geometry is in the active slot, or a federated slot's `served`.
+  // Ends every server load, upload or processed model: the geometry is in the model's record, or a federated slot's `served`.
   return async (served?: ServedModelSink) => {
     if (file && !identity.modelSourceIdentity) {
       const fingerprint = await computeSourceFingerprintFromBlob(file);
@@ -64,8 +65,7 @@ export function createServerLoadCompletion(ctx: ServerLoadCompletionContext) {
     } else if (file && ctx.oocSession().active) {
       ctx.oocSession().resolveServerIdentity(() => placementSourceIdentity(file, () => isStale()));
     }
-    const state = useViewerStore.getState();
-    const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale, modelId) : { ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, instancedShards: [] };
+    const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale, modelId) : { ...loadedModelData(modelId), instancedShards: [] };
     if (!parts) return; // a primary's shards were queued live; a federated slot's go after `addModel` (#11861)
     await finalizeModel(parts.ifcDataStore, parts.geometryResult, getViewerSchemaVersion(parts.ifcDataStore), { loadPath: 'server' }, parts.instancedShards);
     if (isStale()) return;

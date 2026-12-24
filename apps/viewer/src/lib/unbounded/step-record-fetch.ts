@@ -12,7 +12,11 @@ export interface UnboundedFileReader {
 }
 
 export type LocatedStepRecord = DecodedStepRecord & { byteOffset: number };
-interface FetchedRecords extends BudgetedRecordBatchResult { records: Map<number, LocatedStepRecord> }
+interface FetchedRecords extends BudgetedRecordBatchResult {
+  records: Map<number, LocatedStepRecord>;
+  /** The ids that can stand in a place that was not read. `truncated` says that there are some. */
+  unread: Set<number>;
+}
 
 /** What one call may cost in a file where the ids say little about the place of a record. */
 export interface FetchLimits { probes: number; readBytes: number }
@@ -53,10 +57,23 @@ function* joinedReads(blocks: readonly EntityBlock[]): Generator<{ start: number
   if (read) yield read;
 }
 
+/** Take the ids out of the sorted `ids` that `block` can hold. */
+function takeIdsOf({ minId, maxId }: EntityBlock, ids: number[]): number[] {
+  let lo = 0, hi = ids.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ids[mid]! < minId) lo = mid + 1;
+    else hi = mid;
+  }
+  let to = lo;
+  while (to < ids.length && ids[to]! <= maxId) to++;
+  return to > lo ? ids.splice(lo, to - lo) : [];
+}
+
 /**
  * Batch fetch capped by cumulative decoded UTF-16 byte budget, and by `limits`. Reads in the order of the file: of two
- * records with one number the first counts, as for the mesher. A record behind a place that was not read is left out,
- * and `truncated` says so. An aborted `signal` stops it before the next read.
+ * records with one number the first counts, as for the mesher. A record that can stand in a place that was not read is
+ * left out and named in `unread`. An aborted `signal` stops it before the next read.
  */
 export async function fetchStepRecords(
   file: UnboundedFileReader,
@@ -69,16 +86,21 @@ export async function fetchStepRecords(
   const records = new Map<number, LocatedStepRecord>();
   const remaining = new Set<number>();
   for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
-  if (remaining.size === 0) return { records, usedBytes: 0, truncated: false };
+  const unread = new Set<number>();
+  if (remaining.size === 0) return { records, usedBytes: 0, truncated: false, unread };
   const candidates = blocks.blocksInFileOrder(Uint32Array.from(remaining).sort(), limits.probes);
-  if (!candidates) return { records, usedBytes: 0, truncated: true };
+  if (!candidates) return { records, usedBytes: 0, truncated: true, unread: remaining };
   let usedBytes = 0, readBytes = 0;
-  let truncated = false;
+  /** Reading ends before `from`. */
+  const stopAt = (from: number) => {
+    const left = [...remaining].sort((a, b) => a - b);
+    for (const block of candidates) if (block.start >= from) for (const id of takeIdsOf(block, left)) unread.add(id);
+  };
   for (const { start, end, tooLong } of joinedReads(candidates)) {
     signal?.throwIfAborted();
     if (remaining.size === 0) break;
     readBytes += end - start;
-    if (usedBytes >= maxBytes || readBytes > limits.readBytes) { truncated = true; break; }
+    if (usedBytes >= maxBytes || readBytes > limits.readBytes) { stopAt(start); break; }
     const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
     let full = false;
     for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
@@ -88,14 +110,14 @@ export async function fetchStepRecords(
       remaining.delete(id);
       usedBytes += recBytes;
     }
-    if (full) { truncated = true; break; }
+    if (full) { stopAt(start); break; }
     if (!tooLong) continue;
     // Its end is not read. A record found further on might not be the first.
     for (const id of remaining) {
       if (id < tooLong.minId || id > tooLong.maxId) continue;
       remaining.delete(id);
-      truncated = true;
+      unread.add(id);
     }
   }
-  return { records, usedBytes, truncated };
+  return { records, usedBytes, truncated: unread.size > 0, unread };
 }

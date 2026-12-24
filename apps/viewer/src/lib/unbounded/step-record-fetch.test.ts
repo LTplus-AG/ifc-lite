@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { addPlacementElevations } from './storey-placement-elevation.js';
+import { fetchStepRecords } from './step-record-fetch.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { SPATIAL_STOREY } from './unbounded-spatial-tree.js';
 
@@ -64,6 +65,39 @@ describe('records in a file whose ids say little about their place (#14661)', ()
     await addPlacementElevations(file, index, new AbortController().signal);
     assert.deepEqual([seen.count, file.reads], [0, 0]);
     assert.equal(index.unreadStoreys, 3);
+  });
+
+  it('gives up at the limit too when no two blocks can hold the same id', async () => {
+    const index = new EntityBlockIndex(64), ids = Uint32Array.of(1, 2);
+    index.appendBatch(ids, ids, Uint32Array.of(0, 64), new Uint32Array(2), Uint32Array.of(64, 64));
+    index.finalize();
+    assert.equal(index.isDisjoint, true);
+    assert.equal(index.blocksInFileOrder(ids, 1), undefined);
+    assert.equal(index.blocksInFileOrder(ids, 2)?.length, 2);
+  });
+
+  it('counts only the storeys whose own record is behind a limit', async () => {
+    const file = blankFile(6 * MIB), index = new EntityBlockIndex(64);
+    // The one block is too long to read whole and can hold #1001, but not #1000 or #1002.
+    index.appendBatch(Uint32Array.of(1001), Uint32Array.of(1001), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(6 * MIB));
+    const payload: Parameters<typeof addPlacementElevations>[1] = { spatialTree: storeys(3), blocks: index.finalize() };
+    await addPlacementElevations(file, payload, new AbortController().signal);
+    assert.equal(payload.unreadStoreys, 1);
+  });
+
+  it('takes the first of two records for one number that is written with zeros in front', async () => {
+    const read = async (...lines: string[]) => {
+      const bytes = new TextEncoder().encode(lines.join('')), index = new EntityBlockIndex(64);
+      index.appendBatch(Uint32Array.of(42), Uint32Array.of(42), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(bytes.length));
+      index.finalize();
+      const file = { size: bytes.length, slice: (from = 0, to = bytes.length) => ({ arrayBuffer: async () => bytes.slice(from, to).buffer }) };
+      return (await fetchStepRecords(file, index, [42], MIB)).records.get(42)?.body;
+    };
+    const padded = "#00000000042=IFCLABEL('first');", plain = "#42=IFCLABEL('second');";
+    assert.equal(await read(padded, plain), "('first')");
+    assert.equal(await read(padded), "('first')");
+    // A number that does not fit into 32 bits is not 42, however long it is.
+    assert.equal(await read("#4294967338=IFCLABEL('x');", "#429496729600000000042=IFCLABEL('x');", plain), "('second')");
   });
 
   it('reads at most 64 MiB for a single record, and never says that the file lacks it', async () => {

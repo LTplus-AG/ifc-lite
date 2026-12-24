@@ -84,6 +84,7 @@ export const noticesEn = {
   'notices.export.typesLeftOut': { one: '{count} changed type is not in the file, which holds only the elements themselves: {names}', other: '{count} changed types are not in the file, which holds only the elements themselves: {names}' },
   'notices.export.typesNotWritten': { one: '{count} type is not in the file, which holds only the elements themselves: {names}', other: '{count} types are not in the file, which holds only the elements themselves: {names}' },
   'notices.export.parametricLeftOut': { one: '{count} element is in the file without its parametric data: {names}', other: '{count} elements are in the file without their parametric data: {names}' },
+  'notices.export.globalIdsLeftOut': { one: 'The new GlobalId of {count} element is not in the file, which keeps the old one to match its source: {names}', other: 'The new GlobalIds of {count} elements are not in the file, which keeps the old ones to match its source: {names}' },
   'notices.export.ifcx': 'Exported IFCX: {nodes} nodes, {meshes} meshes, {properties} properties',
   'notices.export.csv.entities': 'Exported entities CSV',
   'notices.export.csv.properties': 'Exported properties CSV',

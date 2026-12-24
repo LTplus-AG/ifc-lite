@@ -134,13 +134,14 @@ function namesOf(elements: readonly Ifc5ElementRef[]): string {
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut'>, changesOnly: boolean,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut'>, changesOnly: boolean,
 ): string[] {
   const notes = [
     ['notices.export.openingsLeftOut', leftOutElements.filter(element => element.reason === 'opening')],
     ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'changed-type')],
     ['notices.export.typesNotWritten', leftOutElements.filter(element => element.reason === 'type')],
     ['notices.export.parametricLeftOut', changesOnly ? [] : parametricDataLeftOut],
+    ['notices.export.globalIdsLeftOut', globalIdsLeftOut],
   ] as const;
   return notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []);
 }

@@ -51,6 +51,10 @@ const conversion = (type: string, name: string, factor: string, si: string) =>
   `IFCCONVERSIONBASEDUNIT($,.${type}.,'${name}',#{at}1);\n#{at}1=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(${factor}),#{at}2);\n#{at}2=${si}`;
 const degree = (factor = '0.0174532925199433') => conversion('PLANEANGLEUNIT', 'DEGREE', factor, RAD);
 const foot = (name: string, factor: string) => conversion('LENGTHUNIT', name, factor, M);
+/** A length unit defined through another one that is no SI unit. */
+const over = (name: string, factor: string, unit: string) => conversion('LENGTHUNIT', name, factor, unit.replaceAll('{at}', '{at}2'));
+const ROD = over('ROD', '16.5', foot('FOOT', '0.3048'));
+const FURLONG = over('FURLONG', '10.', over('CHAIN', '4.', ROD));
 const CONTEXT_UNIT = "IFCCONTEXTDEPENDENTUNIT(#9,.LENGTHUNIT.,'PACES')";
 
 /** One project per entry, in file order. `null` = a project without a unit assignment. */
@@ -111,6 +115,13 @@ describe('projects in different units (#14566)', () => {
     const text = step([[foot('FOOT', '0.3048')], [foot('US SURVEY FOOT', '0.304800609601219')]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('ft', 'US SURVEY FOOT')]);
     assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), [length('ft (0.3048 m)', 'ft (0.3048006 m)')]);
+  });
+
+  it('streamed: reads units that are defined through other conversion units', async () => {
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    const drawn = { lengthScale: 201.168, planeAngleToRadians: Math.PI / 180 };
+    assert.deepEqual(await read(streamed(step([[FURLONG], [ROD]])), [1, 2], drawn), [length('FURLONG', 'ROD')]);
+    assert.deepEqual(await read(streamed(step([[FURLONG], [FURLONG]])), [1, 2], drawn), []);
   });
 
   it('reads an undeclared first unit as each reader draws it', async () => {

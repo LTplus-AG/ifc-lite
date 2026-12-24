@@ -59,8 +59,10 @@ export async function readMixedProjectUnits(
   const assignments = await store.fetchStepRecordsBatch(projects);
   const records = await store.fetchStepRecordsBatch(
     [...assignments.values()].flatMap((record) => parseRefList(splitStepArgs(record.body)[0])));
-  // Unit, then its conversion measure, then the measure's own unit.
-  for (let hop = 0; hop < 2; hop++) {
+  // A unit leads to its conversion measure, and that to the measure's own unit. A
+  // furlong given in chains, rods and feet does so four times, as far as
+  // `resolveExplicitUnit` follows.
+  for (let hop = 0; hop < 8; hop++) {
     const next = collectNextUnitHopRefs(records, Number.POSITIVE_INFINITY);
     if (next.length === 0) break;
     for (const [id, record] of await store.fetchStepRecordsBatch(next)) records.set(id, record);

@@ -11,7 +11,7 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import type { Mutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
+import type { Mutation, SetOverlaySnapshot } from './types.js';
 
 interface QuantityRows {
   quantityTargets: ReadonlyMap<string, readonly [string, string]>;

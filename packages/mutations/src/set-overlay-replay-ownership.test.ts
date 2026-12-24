@@ -135,7 +135,7 @@ describe.each(['property', 'quantity'] as const)('a copied %s set with a shared 
     const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
     create(session, 'Q', { 'X:A': 3 });
     const after = create(session, 'Q:X', {});
-    after.entries = [[key, { operation: 'SET', value: 50, valueType: type, quantityType }]] as typeof after.entries;
+    after.entries = [...new Map<string, unknown>([[key, { operation: 'SET', value: 50, valueType: type, quantityType }]])] as typeof after.entries;
     if (after.created && 'properties' in after.created) after.created.properties = [{ name: 'A', value: 50, type }];
     else if (after.created) after.created.quantities = [{ name: 'A', value: 50, type: quantityType }];
     session.restoreSetOverlay(after);

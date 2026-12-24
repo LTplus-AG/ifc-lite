@@ -83,3 +83,32 @@ it('replays a record of an earlier version, which has no size', () => {
   replay(record, 'redo');
   expect(read()).toMatchObject({ value: 31, unit: 'ft' });
 });
+
+describe('a target of its own that cannot check a size', () => {
+  /** `shows`: what it reads there; left out, it can only write. */
+  function plain(shows?: Quantity) {
+    const written: unknown[] = [];
+    const target = {
+      setQuantity: (...args: unknown[]) => { written.push(args.slice(3, 6)); },
+      ...(shows && { getQuantitiesForEntity: () => [{ name: SET, quantities: [shows] }] }),
+    };
+    return { target, written };
+  }
+
+  it.each(records(ODD))('refuses %s, and writes nothing, where the symbol means another size', (_, record, direction) => {
+    for (const shows of [undefined, length(), FOOT]) {
+      const { target, written } = plain(shows);
+      expect(() => replayQuantityMutation(target, record, direction)).toThrow('the recorded "ft" is 0.3 in SI units');
+      expect(written).toEqual([]);
+    }
+  });
+
+  it('writes the symbol where it means the recorded size, and for a record without a size', () => {
+    const { unitSiScale: _, ...early } = open(ODD).set(31, 'ft');
+    for (const [record, shows] of [[open(ODD).set(31, 'ft'), ODD], [open(FOOT).set(31, 'ft'), undefined], [early, undefined]] as const) {
+      const { target, written } = plain(shows);
+      replayQuantityMutation(target, record);
+      expect(written).toEqual([[31, QuantityType.Length, 'ft']]);
+    }
+  });
+});

@@ -66,6 +66,12 @@ pub fn fnv1a32(bytes: &[u8]) -> u32 {
     bytes.iter().fold(FNV32_OFFSET, |h, &b| (h ^ u32::from(b)).wrapping_mul(FNV32_PRIME))
 }
 
+/// xxh3-128 of one contiguous run, without the heap state [`ContentHash`] needs.
+/// The same rule holds: for in-memory equality only, never written to an output.
+pub fn content_key(bytes: &[u8]) -> u128 {
+    XxHash3_128::oneshot(bytes)
+}
+
 /// xxh3-128 content key. The digest gates key EQUALITY for dedup grouping and
 /// must never be persisted or written into an output: the algorithm may change.
 pub struct ContentHash(XxHash3_128);

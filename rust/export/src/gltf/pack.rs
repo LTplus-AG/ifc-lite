@@ -169,20 +169,25 @@ impl Packed {
     }
 
     /// Equal for shapes with the same stored bytes, wherever they stand.
+    /// Hashes run by run, so a small shape needs no heap state.
     pub(super) fn content_key(&self) -> u128 {
-        let mut h = ifc_lite_core::hash::ContentHash::new();
-        h.write(&(self.vertex.len() as u64).to_le_bytes())
-            .write(&(self.index.len() as u64).to_le_bytes());
+        use ifc_lite_core::hash::content_key;
+        let mut key = 0u128;
+        let mut mix = |value: u128| {
+            let mut pair = [0u8; 32];
+            pair[..16].copy_from_slice(&key.to_le_bytes());
+            pair[16..].copy_from_slice(&value.to_le_bytes());
+            key = content_key(&pair);
+        };
+        mix(content_key(&self.vertex));
+        mix(content_key(&self.index));
         if let Some((center, half)) = self.dequant {
-            for v in center.iter().chain(&half) {
-                h.write(&v.to_bits().to_le_bytes());
-            }
+            center.iter().chain(&half).for_each(|v| mix(v.to_bits() as u128));
         }
         for p in &self.parts {
-            h.write(&p.vertices.to_le_bytes()).write(&p.indices.to_le_bytes());
+            mix((p.vertices as u128) << 32 | p.indices as u128);
         }
-        h.write(&self.vertex).write(&self.index);
-        h.finish()
+        key
     }
 }
 

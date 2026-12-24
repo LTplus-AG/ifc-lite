@@ -17,6 +17,7 @@ type Result<K extends Exclude<Kind, 'makeRoom'>> = Awaited<ReturnType<OpfsStorag
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
+  beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };

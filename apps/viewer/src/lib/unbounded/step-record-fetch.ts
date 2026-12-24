@@ -28,7 +28,7 @@ const BATCH_LIMITS: FetchLimits = { probes: 262_144, readBytes: 256 * 1024 * 102
 const MAX_JOINED_READ_BYTES = 2 * 1024 * 1024;
 const MAX_GAP_BYTES = 64 * 1024;
 /** Read of one block at most, as for the mesher. A longer one holds a single long record or a long comment. */
-const MAX_BLOCK_READ_BYTES = 4 * 1024 * 1024;
+export const MAX_BLOCK_READ_BYTES = 4 * 1024 * 1024;
 
 /** A record could not be looked for in every place where it can stand. That does not mean that the file lacks it. */
 export class UnreadRecordError extends Error {

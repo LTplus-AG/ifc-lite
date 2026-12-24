@@ -98,6 +98,8 @@ END-ISO-10303-21;`;
       const { bim } = session;
       const modelId = bim.model.activeId()!;
       const read = () => bim.quantities({ modelId, expressId: 50 }).map(({ name, quantities }) => [name, ...quantities.map(({ value }) => value)]);
+      // Without any edit `bim.quantities` reads the store, which has only the related set of a type.
+      bim.store.setPositionalAttribute({ modelId, expressId: 1 }, 3, 'an edit of another record');
       expect(read()).toEqual([['Own', 2.7, 57], ['Related', 3]]);
       bim.store.setPositionalAttribute({ modelId, expressId: 30 }, 3, 5);
       bim.store.setPositionalAttribute({ modelId, expressId: 40 }, 3, 4);

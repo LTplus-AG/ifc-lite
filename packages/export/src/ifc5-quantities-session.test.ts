@@ -57,7 +57,9 @@ const PREFIX = 'bsi::ifc::v5a::';
 function exported(store: IfcDataStore, view: MutablePropertyView | null, options = {}): { file: Record<string, string>; leftOut: string[] } {
   const { content, stats } = new Ifc5Exporter(store, null, view ?? undefined).export({ onlyKnownProperties: false, onlyTreeEntities: false, ...options });
   const nodes = (JSON.parse(content) as { data: { attributes?: Record<string, { value: number; unit?: string }> }[] }).data;
-  const attributes = nodes.flatMap((node) => Object.entries(node.attributes ?? {})).filter(([key]) => key.startsWith(PREFIX));
+  const attributes = nodes.flatMap((node) => Object.entries(node.attributes ?? {}))
+    // A property has the same kind of key: a file opened from IFCX brings `Name` along as one.
+    .filter(([key, attribute]) => key.startsWith(PREFIX) && typeof attribute.value !== 'string');
   return {
     file: Object.fromEntries(attributes.map(([key, { value, unit }]) => [key.slice(PREFIX.length), `${value} ${unit}`])),
     leftOut: stats.quantitiesLeftOut.map(({ setName, quantityName, reason }) => `${setName}.${quantityName}: ${reason}`),

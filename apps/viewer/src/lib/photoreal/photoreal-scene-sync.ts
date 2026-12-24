@@ -4,7 +4,11 @@
 
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
-import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import {
+  collectPhotorealSceneAsync, photorealSceneSignatureAsync, type PhotorealCollectOptions, type PhotorealSceneData, type PhotorealVisibility,
+} from './photoreal-scene.js';
+import { isStoredPhotorealEntity, readDrawnShapes, storedShapesKey } from './photoreal-stored-shapes.js';
 import { photorealCollectVisibility } from './photoreal-clip.js';
 import { loadPhotorealOptics, lookupPhotorealOptics } from './photoreal-optics.js';
 import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
@@ -52,6 +56,8 @@ export class PhotorealSceneSync {
   private geometryEvents = 0; // scene geometry events seen; part of the content key
   private unsubscribeGeometry: (() => void) | null = null;
   private traced: PhotorealSceneData | undefined; // the scene the worker holds; its arrays are detached
+  /** What each scene with stored shapes was collected from, told without reading them. */
+  private readonly collectedFrom = new WeakMap<PhotorealSceneData, string>();
   private readonly edits = new PhotorealEditWatch(); // a material edit changes presets, not geometry
 
   constructor(private readonly host: PhotorealSceneHost) {}
@@ -87,6 +93,34 @@ export class PhotorealSceneSync {
     return this.unsubscribeGeometry ? this.geometryEvents : this.host.options.renderer.getPickGeometryRevision();
   }
 
+  private collect(frame: RenderOptions, visibility: PhotorealVisibility, options: PhotorealCollectOptions & { signal: AbortSignal }): Promise<PhotorealSceneData | null> {
+    const scene = this.host.options.renderer.getScene();
+    return storedShapesKey(scene) ? this.collectReopened(frame, visibility, options) : collectPhotorealSceneAsync(scene, visibility, options);
+  }
+
+  /**
+   * Collect the scene with the shapes a reopened model keeps in its stored copy (#14932). They are not kept in memory,
+   * so before they are read again for a rebuild, everything else that shows a change is compared: most geometry events
+   * (GPU paging, a count replay) and property edits end there.
+   */
+  private async collectReopened(frame: RenderOptions, visibility: PhotorealVisibility, options: PhotorealCollectOptions & { signal: AbortSignal }): Promise<PhotorealSceneData | null> {
+    const scene = this.host.options.renderer.getScene();
+    for (;;) {
+      const view = photorealContentKey(frame, 0, visibility.colorOverrides, sectionRangeKey(this.readSectionRange(frame)));
+      const from = `${storedShapesKey(scene)}|${view}|${await photorealSceneSignatureAsync(scene, visibility, options)}`;
+      const traced = options.unchangedFrom === undefined ? undefined : options.reuse;
+      if (traced && this.collectedFrom.get(traced) === from) return null;
+      try {
+        const data = await collectPhotorealSceneAsync(await readDrawnShapes(scene, options.signal), visibility, options);
+        const same = data ?? traced;
+        if (same) this.collectedFrom.set(same, from);
+        return data;
+      } catch (error) {
+        if (!(error instanceof ModelShapesChangedError)) throw error; // changed while it was collected: once more
+      }
+    }
+  }
+
   async collectInitial(): Promise<PhotorealSceneData | null> {
     const { options } = this.host;
     while (!this.host.disposed()) {
@@ -102,7 +136,7 @@ export class PhotorealSceneSync {
       const opticsReady = loadPhotorealOptics(this.host.signal);
       if (opticsReady) await opticsReady;
       const visibility = this.collectVisibility(frame, sceneSource, range);
-      const scene = await collectPhotorealSceneAsync(sceneSource, visibility, {
+      const scene = await this.collect(frame, visibility, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.host.disposed()) return null;
@@ -134,7 +168,7 @@ export class PhotorealSceneSync {
     const overrides = scene.getColorOverrides?.();
     const rangeKey = sectionRangeKey(this.readSectionRange(frame));
     if (photorealContentKey(frame, revision, overrides, rangeKey) !== this.content.key) {
-      if (!this.content.update(frame, revision, (id) => hasPhotorealEntity(scene, id, viewerEntityType), overrides, rangeKey)) {
+      if (!this.content.update(frame, revision, (id) => hasPhotorealEntity(scene, id, viewerEntityType) || isStoredPhotorealEntity(id), overrides, rangeKey)) {
         this.host.hide();
       }
       this.scheduleRebuild();
@@ -167,7 +201,7 @@ export class PhotorealSceneSync {
       const opticsReady = loadPhotorealOptics(this.host.signal);
       if (opticsReady) await opticsReady;
       const visibility = this.collectVisibility(frame, sceneSource, range);
-      const data = await collectPhotorealSceneAsync(sceneSource, visibility, {
+      const data = await this.collect(frame, visibility, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),
         onChanged: () => host.hide(),

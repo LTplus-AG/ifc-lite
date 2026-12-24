@@ -32,6 +32,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
 import { EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { storePropertyBase } from './step-overlay-property-base.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -84,7 +85,10 @@ function typedScalar(value: unknown): string | number | boolean | null {
 
 /** Read an entity's effective psets, falling back to on-demand extraction when the parser deferred properties. */
 export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, entityId: number, applyMutations: boolean): readonly PsetLike[] {
-  if (mutationView && applyMutations) return mutationView.getForEntity(entityId);
+  if (mutationView && applyMutations) {
+    const base = storePropertyBase(dataStore, mutationView, entityId);
+    return mutationView.getForEntity(entityId, base && (() => base));
+  }
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }

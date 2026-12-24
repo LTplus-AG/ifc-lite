@@ -18,7 +18,7 @@ import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySet
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -175,7 +175,9 @@ export function collectPropertyAndQuantitySetMutations(
 
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
-    const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
+    const storeBase = storePropertyBase(ctx.dataStore, mutationView, entityId);
+    if (storeBase && pass.willBeEmitted(entityId)) refuseBlindSetEdits(ctx.dataStore, mutationView, entityId, psetNames, storeBase);
+    const sourceBase = overlayBase?.properties.length ? overlayBase.properties : storeBase;
     const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId));
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
@@ -227,11 +229,9 @@ export function collectPropertyAndQuantitySetMutations(
   if (options.includeQuantities === false) entityQuantMutations.clear();
   // A quantity overlay with nothing under it regenerates a source quantity
   // set from the edited quantity ALONE, and the skip loop below then
-  // withholds the source lines that held its siblings (#2487). Unlike
-  // properties — whose base falls back to the `baseTable` the view was
-  // constructed with — quantities have only the opt-in
-  // `setQuantityExtractor`, so the default really is an empty base, and
-  // four in-tree callers plus every external embedder never set it.
+  // withholds the source lines that held its siblings (#2487). The default
+  // really is an empty base: `setQuantityExtractor` is opt-in. The property
+  // twin is `storePropertyBase`, passed per read instead of installed.
   //
   // The exporter is the one place that always holds the missing half: it
   // was handed the very store the view is an overlay ON. Supplying it here

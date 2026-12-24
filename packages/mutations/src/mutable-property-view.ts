@@ -141,7 +141,8 @@ export class MutablePropertyView extends MutableOverlayState {
   setQuantityExtractor(extractor: QuantityExtractor): void { this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
   getQuantityBaseRevisions(): Iterable<QuantityBaseRevision> { return this.quantityBaseRevisions?.(this) ?? []; }
-  hasPropertyBase(): boolean { return this.onDemandExtractor !== null || this.baseTable !== null; }
+  /** Whether this view can read the file's own property sets. A table without rows cannot: the parser leaves it empty and reads properties on demand. */
+  hasPropertyBase(): boolean { return this.onDemandExtractor !== null || (this.baseTable !== null && this.baseTable.count !== 0); }
   hasQuantityBase(): boolean { return this.quantityExtractor !== null; }
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
@@ -371,10 +372,9 @@ export class MutablePropertyView extends MutableOverlayState {
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
-      modelId: this.modelId,
+      modelId: this.modelId, hasPropertyBase: () => this.hasPropertyBase(),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
-      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
-      getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id), getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
       sourceQuantitySets: id => this.sourceQuantitySets(id),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),

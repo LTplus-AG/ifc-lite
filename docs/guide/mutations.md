@@ -537,7 +537,20 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
 
-A view created without a property table or on-demand extractor reports `hasPropertyBase() === false`. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+A view created without an on-demand extractor, and without a property table that has rows, reports `hasPropertyBase() === false`. The table of a store from `IfcParser` has no rows, because its properties are read on demand. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+
+Set the reader before the first edit. Without one the view sees only its own edits:
+
+```typescript
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+
+view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+```
+
+The STEP and IFCX exporters read the other properties of the model from their own store when the view has no reader, so none is lost, and leave the view as it is. Some edits still need the reader:
+
+- `deleteProperty` returns `null` and records nothing for a property the view cannot see. A property edited before in the same session, and a whole set, can be deleted.
+- A STEP export refuses the rename of a set that is in the file, and the edit of a predefined set, which a view with a reader and `setPredefinedSetNames` refuses at once.
 
 Use `MutablePropertyView.snapshotForInspection()` when a reader needs to retain the current overlay revision. It copies the overlay and shares the source tables and read configuration. Changes made to the copy are detached from the live view.
 

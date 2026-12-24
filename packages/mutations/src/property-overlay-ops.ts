@@ -17,6 +17,7 @@ export interface PropertyOverlayContext {
   detachedSets: DetachedSets;
   originalPropertySets(id: number): PropertySet[];
   modelId: string;
+  hasPropertyBase: () => boolean;
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
   propertyKeysByEntity: Map<number, Set<string>>;
@@ -261,7 +262,8 @@ export function removePropertyOverlay(
     : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
       ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval };
-  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval);
+  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval)
+    ?? (skipHistory || ctx.hasPropertyBase() ? undefined : { operation: 'DELETE' as const, ...removal }); // the file may hold it too; an undo leaves no mark
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 
@@ -375,7 +377,7 @@ export function deletePropertySetOverlay(
   for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) {
     if (targetsSet(ctx.propertyTargets, key, psetName)) ctx.deletePropertyMutation(entityId, key);
   }
-  if (baseSets.length) ctx.deletedPsets.add(`${entityId}:${psetName}`);
+  if (baseSets.length || !ctx.hasPropertyBase()) ctx.deletedPsets.add(`${entityId}:${psetName}`);
   for (const pset of baseSets) {
     for (const prop of pset.properties) {
       const key = propertyKey(entityId, psetName, prop.name);

@@ -140,6 +140,10 @@ impl ExactState {
                 crate::opening_perf_trace::record(|c| c.aabb_fallback_commits = c.aabb_fallback_commits.saturating_add(1));
                 *result = aabb_cut;
                 self.host_mutated = true;
+                #[cfg(feature = "csg_topology_gate")]
+                {
+                    self.box_replaced_open_cut |= clipper.only_topology_rejected_since(failures_before);
+                }
             }
         } else {
             // The engulfing/redundant-void guard suppressed the

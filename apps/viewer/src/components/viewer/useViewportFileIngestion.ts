@@ -140,21 +140,19 @@ export function useViewportFileIngestion(
               if (modelId) {
                 useViewerStore.getState().setSourceTag(modelId, item.tag);
                 recordDownloadedSourceFile(item.tag, item.sourceFile);
-                toast.success(`Loaded ${safeName} from ${providerTitle}`);
+                toast.success(t('notices.sources.loaded', { file: safeName, provider: providerTitle }));
               } else {
-                toast.error(`Failed to load ${safeName} from ${providerTitle}`);
+                toast.error(t('notices.sources.loadFailed', { file: safeName, provider: providerTitle }));
               }
             } catch (itemError) {
               console.error(`[sources] Failed to load ${safeName}:`, itemError);
-              toast.error(`Failed to load ${safeName} from ${providerTitle}`);
+              toast.error(t('notices.sources.loadFailed', { file: safeName, provider: providerTitle }));
             }
           }
         } catch (error) {
           console.error('[sources] Failed to load a source download batch:', error);
           toast.error(
-            error instanceof Error
-              ? `Failed to load models from cloud source: ${error.message}`
-              : 'Failed to load models from cloud source',
+            t('notices.sources.batchFailed', { reason: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }),
           );
         }
       });

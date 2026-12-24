@@ -35,10 +35,12 @@ describe('rendered panels', () => {
     assert.deepEqual(drawn({ rightExtensionActive: true }), [], 'an analysis extension owns the pane');
   });
 
-  it('shows Properties when the active panel is detached, and the split only beside a shown panel', () => {
+  it('shows Properties when the active panel is detached, and the lower panel alone when both are (#14731)', () => {
     const detached = (ids: WorkspacePanelId[]) => (id: WorkspacePanelId) => ids.includes(id);
     assert.deepEqual(sidebarPaneContent('lens', 'clash', detached(['lens'])), { shown: 'properties', secondary: 'clash' });
-    assert.deepEqual(sidebarPaneContent('lens', 'clash', detached(['lens', 'properties'])), { shown: null, secondary: null });
+    assert.deepEqual(sidebarPaneContent('lens', 'clash', detached(['lens', 'properties'])), { shown: 'clash', secondary: null });
+    assert.deepEqual(sidebarPaneContent('properties', 'lens', detached(['properties'])), { shown: 'lens', secondary: null });
+    assert.deepEqual(sidebarPaneContent('properties', 'lens', detached(['properties', 'lens'])), { shown: null, secondary: null });
     assert.deepEqual(sidebarPaneContent('lens', 'lens', detached([])), { shown: 'lens', secondary: null });
   });
 

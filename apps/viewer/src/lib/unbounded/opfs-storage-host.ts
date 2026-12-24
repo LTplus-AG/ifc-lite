@@ -6,7 +6,7 @@
  * Browser OPFS host adapter and manifest types/validation for `OpfsStorageController`.
  */
 
-import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
@@ -109,20 +109,65 @@ export function isOpfsNotFoundError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'NotFoundError';
 }
 
-export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
+/** Replace everything in an open file. It is emptied first, so a shorter content leaves no old bytes behind. */
+export function replaceContent(h: SyncAccessHandleLike, name: string, data: ArrayBuffer | Uint8Array): void {
+  h.truncate(0);
+  if (data.byteLength > 0) {
+    const written = h.write(data, { at: 0 });
+    if (written !== data.byteLength) {
+      throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
+    }
+  }
+  h.flush();
+}
+
+/**
+ * Called before each step that can stop for good, such as closing a file the browser has dropped (#14704). The step, or
+ * the next sign of life, is due within `limitMs`.
+ */
+export type SignOfLife = (limitMs?: number) => void;
+/** Silence does not tell a slow step from one that never ends, so this is more than any step takes on a slow disk. */
+export const STEP_LIMIT_MS = 600_000;
+/** For closing a file, which writes nothing, and for the first test of the storage, which can be repeated. */
+const SHORT_LIMIT_MS = 30_000;
+
+/** `h`, with a sign of life at each step. */
+export function reportSteps(h: SyncAccessHandleLike, alive: SignOfLife): SyncAccessHandleLike {
+  return {
+    getSize: () => { alive(); return h.getSize(); },
+    read: (target, options) => { alive(); return h.read(target, options); },
+    write: (source, options) => { alive(); return h.write(source, options); },
+    truncate: size => { alive(); h.truncate(size); },
+    flush: () => { alive(); h.flush(); alive(); },
+    close: () => { alive(SHORT_LIMIT_MS); try { h.close(); } finally { alive(); } },
+  };
+}
+
+/** Send a sign of life at most once a second, unless its limit is a new one. */
+export function signsOfLife(send: (limitMs: number) => void, now = () => performance.now()): SignOfLife {
+  let sent = -Infinity, last = 0;
+  return (limitMs = STEP_LIMIT_MS) => {
+    if (limitMs === last && now() - sent < 1000) return;
+    sent = now();
+    send(last = limitMs);
+  };
+}
+
+export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife = () => {}): OpfsDirLike {
+  const step = async <T>(result: Promise<T>): Promise<T> => { alive(); try { return await result; } finally { alive(); } };
   const openSync = async (name: string): Promise<SyncAccessHandleLike> => {
-    const fh = await dir.getFileHandle(name, { create: true }) as OpfsFileHandleWithSync;
+    const fh = await step(dir.getFileHandle(name, { create: true })) as OpfsFileHandleWithSync;
     if (typeof fh.createSyncAccessHandle !== 'function') {
       throw new Error('OPFS FileSystemSyncAccessHandle unavailable in this browser context');
     }
-    return fh.createSyncAccessHandle();
+    return reportSteps(await step(fh.createSyncAccessHandle()), alive);
   };
   return {
     openSync,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
       try {
-        const fh = await dir.getFileHandle(name);
-        return (await fh.getFile()).arrayBuffer();
+        const file = await step((await step(dir.getFileHandle(name))).getFile());
+        return await step(file.arrayBuffer());
       } catch (err) {
         if (isOpfsNotFoundError(err)) return null;
         throw err;
@@ -131,21 +176,14 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
       try {
-        h.truncate(0);
-        if (data.byteLength > 0) {
-          const written = h.write(data, { at: 0 });
-          if (written !== data.byteLength) {
-            throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
-          }
-        }
-        h.flush();
+        replaceContent(h, name, data);
       } finally {
         h.close();
       }
     },
     async removeEntry(name: string): Promise<void> {
       try {
-        await dir.removeEntry(name);
+        await step(dir.removeEntry(name));
       } catch (err) {
         if (isOpfsNotFoundError(err)) return;
         throw err;
@@ -154,23 +192,32 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
   };
 }
 
-export function createBrowserOpfsHost(): OpfsStorageHost {
+export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorageHost {
   return {
     async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
+      alive();
       const root = await navigator.storage.getDirectory();
+      alive();
       const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create });
+      alive();
       const dir = await base.getDirectoryHandle(`m_${key}`, { create });
-      return wrapBrowserDir(dir);
+      return wrapBrowserDir(dir, alive);
     },
     async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
+      // Another tab may do the same now, and an open file is locked.
+      const probeName = `_ifc_lite_sync_probe.${crypto.randomUUID()}.tmp`;
+      let root: FileSystemDirectoryHandle | undefined;
+      const step = () => alive(SHORT_LIMIT_MS);
       try {
-        const root = await navigator.storage.getDirectory();
-        const probeName = '_ifc_lite_sync_probe.tmp';
+        step();
+        root = await navigator.storage.getDirectory();
+        step();
         const fh = await root.getFileHandle(probeName, { create: true }) as OpfsFileHandleWithSync;
         if (typeof fh.createSyncAccessHandle !== 'function') {
           return { supported: false, reason: 'FileSystemSyncAccessHandle is unavailable in this browser context.' };
         }
-        const h = await fh.createSyncAccessHandle();
+        step();
+        const h = reportSteps(await fh.createSyncAccessHandle(), step);
         try {
           h.truncate(0);
           h.write(new Uint8Array([1]), { at: 0 });
@@ -178,10 +225,15 @@ export function createBrowserOpfsHost(): OpfsStorageHost {
         } finally {
           h.close();
         }
-        try { await root.removeEntry(probeName); } catch { /* swallow-ok: probe cleanup */ }
         return { supported: true };
       } catch (err) {
-        return { supported: false, reason: err instanceof Error ? err.message : String(err) };
+        // The browser forbids it here, as in a private window. Any other error can pass.
+        if (err instanceof Error && err.name === 'SecurityError') return { supported: false, reason: err.message };
+        throw err;
+      } finally {
+        step();
+        await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
+        alive();
       }
     },
     async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {

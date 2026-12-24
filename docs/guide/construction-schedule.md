@@ -42,7 +42,7 @@ The dialog previews the task range before you generate. Generating fills the pan
 - Undo and redo apply to schedule edits only (Ctrl/Cmd+Z while the panel is active, or the toolbar buttons).
 - Selecting tasks highlights their products in 3D.
 
-Edits stay in the viewer until you export the model to IFC, which writes them into the file.
+Edits stay in the viewer until you export the model to IFC, which writes them into the file. Dependencies keep their lags, also a lag given as a ratio or in elapsed time. A lag that does not say whether it runs in working time or in elapsed time is written as working time. If a lag has no value the viewer can use, for example the plain number of an IFC2X3 file, a message during the export gives the number of dependencies written without one. A duration whose text is not valid is written unchanged and is not counted.
 
 ## Timeline and playback
 

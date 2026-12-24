@@ -118,7 +118,8 @@ const captureContext = (context: ClashRunHostContext): ClashRunHostContext => {
     exclusionRules: [...context.exclusionRules],
     tagInputs: context.tagInputs,
     rules: context.rules,
-    elementTypes: typesDesc?.get ? [] : context.elementTypes,
+    // The main-thread runs pass the gathered elements themselves: keep their types, not their geometry (#14575).
+    elementTypes: typesDesc?.get ? [] : context.elementTypes.map(({ model, key, tag }) => ({ model, key, tag })),
     ...(context.reviews ? { reviews: new Map(context.reviews) } : {}),
   };
   if (exclDesc?.get) {

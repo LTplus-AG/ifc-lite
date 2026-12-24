@@ -45,6 +45,11 @@ interface E2EWindow {
   };
   __ifc_lite_render_frame__?: () => { timestamp: number; batchesDrawn: number; instancedDrawn: number } | undefined;
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
+  __ifc_lite_render_stats__?: () => { gpu: { meshes: number } };
+  __e2e_finalize_hold__?: { held(): number; release(): number };
+  /** The ids the uploaded batches highlight, and when the renderer wrote them. */
+  __e2e_batch_highlight__?: { ids: number[]; writtenAt: number };
+  __e2e_finalize_after_click__?: () => string;
 }
 
 async function openAndWaitComplete(page: Page, filePath: string, { hideSymbolic = false } = {}): Promise<void> {
@@ -96,6 +101,116 @@ async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | u
     ?.spans.find((s) => s.name === 'cache.writeSceneSnapshot')?.attrs);
 }
 
+/**
+ * Hold the scene's finalize once its last upload is done, until `finalizeAfterClick` releases it. The app starts it from
+ * a zero-delay timer; only that timer is kept back, and one the app cancels meanwhile never runs. Also notes what the
+ * renderer writes to its `entity-highlight` buffer. Call before `goto`: with `perfTrace` the renderer wraps its queue's
+ * own `writeBuffer` when it starts, so a later change to the prototype would see nothing.
+ */
+async function holdFinalize(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const nativeSet = window.setTimeout, nativeClear = window.clearTimeout;
+    const held = new Map<unknown, () => void>();
+    let released = false;
+    const holdingSet = (callback: TimerHandler, delay?: number, ...args: unknown[]): number => {
+      if (released || delay || typeof callback !== 'function' || !String(callback).includes('starting finalize')) return nativeSet(callback, delay, ...args);
+      const id = nativeSet(() => { /* reserves an id the app can cancel */ }, 0);
+      held.set(id, () => callback(...args));
+      return id;
+    };
+    const holdingClear = (id?: number): void => { held.delete(id); nativeClear(id); };
+    Object.assign(globalThis, { setTimeout: holdingSet, clearTimeout: holdingClear });
+    (globalThis as unknown as E2EWindow).__e2e_finalize_hold__ = {
+      held: () => held.size,
+      release: () => { released = true; const runs = [...held.values()]; held.clear(); for (const run of runs) run(); return runs.length; },
+    };
+    const nativeWriteBuffer = GPUQueue.prototype.writeBuffer;
+    GPUQueue.prototype.writeBuffer = function (this: GPUQueue, ...args: Parameters<GPUQueue['writeBuffer']>) {
+      nativeWriteBuffer.apply(this, args);
+      const [buffer, , image] = args; // [count, ids...]
+      if (buffer.label === 'entity-highlight' && image instanceof Uint32Array) {
+        (globalThis as unknown as E2EWindow).__e2e_batch_highlight__ = { ids: [...image.subarray(1, 1 + image[0])], writtenAt: performance.now() };
+      }
+    };
+  });
+}
+
+/**
+ * Click after the last upload and let the finalize start while the mesh copies the click left are in the scene: they must
+ * not cost the load its saved scene (#14580). The finalize is released once, at the first of these:
+ * - A pick on a small model copies the meshes before it reads its result back with `mapAsync`, and most copies are freed
+ *   once it is done. The poll below can see them while the pick still waits for its pipelines. If it comes too late, the
+ *   page has looked in that `mapAsync` call, armed before the click, and released before the pick could go on.
+ * - A pick on a larger model copies nothing. The highlight of the element it selected may, in a later frame, and then
+ *   keeps its copies while the element stays selected, so the poll finds them.
+ * - The highlight needs no copies if the uploaded batches can draw the element, which depends on how much was uploaded
+ *   before the click. The poll then waits until the batch highlight was prepared (the renderer wrote the element's id to
+ *   its `entity-highlight` buffer) and a frame was submitted afterwards. That is no proof that the frame shows it.
+ *   With no copies this test cannot catch #14580: scene-snapshot-compact.test.ts does in every run.
+ */
+async function finalizeAfterClick(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held()),
+    { timeout: LOAD_TIMEOUT_MS, message: '#14580 the finalize waits for the click' }).toBe(1);
+  const box = await page.locator('canvas[data-viewport="main"]').boundingBox();
+  if (!box) throw new Error('Render canvas missing');
+  const bytesBefore = await page.evaluate(() => {
+    const g = globalThis as unknown as E2EWindow;
+    const copyBytes = () => g.__ifc_lite_render_stats__!().gpu.meshes;
+    const selected = () => g.__ifc_lite_viewer_store__!.getState().selectedEntityId;
+    const nativeMapAsync = GPUBuffer.prototype.mapAsync;
+    let readBacks = 0;
+    let reason: string | null = null;
+    let released = false;
+    const release = (why: string): void => {
+      reason = why;
+      GPUBuffer.prototype.mapAsync = nativeMapAsync;
+      queueMicrotask(() => { // after the step that found the reason, before a read-back's result can arrive
+        released = g.__e2e_finalize_hold__!.release() === 1;
+      });
+    };
+    const releaseOnCopies = (seen: string): void => {
+      const bytes = reason === null ? copyBytes() : 0;
+      if (bytes > 0) release(`${bytes} bytes of mesh copies, seen ${seen}`);
+    };
+    const releaseOnBatchHighlight = (): void => {
+      const id = selected(), highlight = g.__e2e_batch_highlight__;
+      if (reason !== null || id === null || !highlight?.ids.includes(id)) return;
+      const frame = g.__ifc_lite_render_frame__!();
+      if (frame && frame.timestamp >= highlight.writtenAt) release('no mesh copies, the batches drew the highlight');
+    };
+    GPUBuffer.prototype.mapAsync = function (this: GPUBuffer, ...args: Parameters<GPUBuffer['mapAsync']>) {
+      const result = nativeMapAsync.apply(this, args);
+      readBacks++;
+      releaseOnCopies('at a read-back');
+      return result;
+    };
+    g.__e2e_finalize_after_click__ = () => {
+      releaseOnCopies('by the poll');
+      releaseOnBatchHighlight();
+      return released ? `finalize released: ${reason}`
+        : reason !== null ? `finalize never released, although the click left ${reason}`
+          : `the click left no mesh copies and no highlight drawn from the batches (${readBacks} GPU read-backs, selected ${selected()}, `
+            + `batches highlight ${g.__e2e_batch_highlight__?.ids.join(', ') || 'nothing'})`;
+    };
+    return copyBytes();
+  });
+  expect(bytesBefore, '#14580 no mesh copies before the click').toBe(0);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const outcome = () => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_after_click__!());
+  await expect.poll(outcome, { timeout: 30_000, message: '#14580 the click lets the finalize run' }).toMatch(/^finalize released: /);
+  console.log(`#14580 ${await outcome()}`); // which of the three it was: that depends on how fast the machine uploads
+}
+
+/**
+ * Open a file only once the renderer has started; a slow start is a separate matter from what these tests check. The
+ * viewer keeps no scene of a cold load that ends before it (`not-armed`, `not-streamed`, #14598), and a reopen waits
+ * three seconds for it, then loads the file from scratch.
+ */
+async function waitForRenderer(page: Page): Promise<void> {
+  await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });
+}
+
+/** Call once the scene has settled (written or adopted): the finalize's last camera fit voids a pick in flight. */
 async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{ fraction: [number, number]; expressId: number }> {
   const canvas = page.locator('canvas[data-viewport="main"]');
   const box = await canvas.boundingBox();
@@ -157,14 +272,17 @@ test.describe('OPFS instant reopen and offline app shell', () => {
 
       // 1. Cold open + OPFS write
       const coldPage = await context.newPage();
+      await holdFinalize(coldPage);
       await coldPage.goto('/?perfTrace=1');
+      await waitForRenderer(coldPage);
       const readColdIdentity = await observeFileIdentity(coldPage);
       await openAndWaitComplete(coldPage, tempIfc);
       const coldIdentity = await readColdIdentity();
       expect(coldIdentity).toBe(JSON.stringify(['AC20-FZK-Haus-e2e.ifc', originalBytes.length, stamp.getTime()]));
-      const coldPick = await pickOnCanvas(coldPage);
+      await finalizeAfterClick(coldPage);
       const writeAttrs = await waitForOpfsWrite(coldPage);
       expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
+      const coldPick = await pickOnCanvas(coldPage);
       const coldDigest = await readDigest(coldPage, FZK_PROPERTY_ENTITY);
       expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
       expect(coldDigest.storeys.length).toBeGreaterThan(0);
@@ -178,6 +296,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       // 2. Online warm reopen from OPFS (zero WASM parse)
       const warmPage = await context.newPage();
       await warmPage.goto('/?perfTrace=1');
+      await waitForRenderer(warmPage);
       await openAndWaitComplete(warmPage, tempIfc);
       const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
       const warmDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
@@ -207,6 +326,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       await context.setOffline(true);
       await warmPage.reload({ waitUntil: 'domcontentloaded' });
       expect(await warmPage.evaluate(() => window.crossOriginIsolated)).toBe(true);
+      await waitForRenderer(warmPage);
       await openAndWaitComplete(warmPage, tempIfc);
       const offlinePick = await pickOnCanvas(warmPage, coldPick.fraction);
       const offlineDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
@@ -252,12 +372,14 @@ test.describe('OPFS instant reopen and offline app shell', () => {
     const fixturePath = join(process.cwd(), COMPACT_FIXTURE);
 
     const coldPage = await context.newPage();
+    await holdFinalize(coldPage);
     await coldPage.goto('/?perfTrace=1');
-    // IFC annotations overlay the centre of this fixture. Pick the compact roof mesh.
-    await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true });
-    const coldPick = await pickOnCanvas(coldPage);
+    await waitForRenderer(coldPage);
+    await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true }); // annotations overlay the centre
+    await finalizeAfterClick(coldPage);
     const writeAttrs = await waitForOpfsWrite(coldPage);
     expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
+    const coldPick = await pickOnCanvas(coldPage); // the compact roof mesh
     const coldDigest = await readDigest(coldPage, coldPick.expressId);
     expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
     expect(coldDigest.sampleType).toBe('IfcSlab');
@@ -266,6 +388,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
 
     const warmPage = await context.newPage();
     await warmPage.goto('/?perfTrace=1');
+    await waitForRenderer(warmPage);
     await openAndWaitComplete(warmPage, fixturePath, { hideSymbolic: true });
     const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
     const warmDigest = await readDigest(warmPage);

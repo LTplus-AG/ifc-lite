@@ -1,5 +1,16 @@
 # @ifc-lite/geo
 
+## 0.4.0
+
+### Minor Changes
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Each entry of `PRECISION_GRIDS` names the credit and licence of its datum grid. `projCdnGridLoader` downloads grids without sending a referrer.
+
+### Patch Changes
+
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/data@7.4.1
+
 ## 0.3.0
 
 ### Minor Changes

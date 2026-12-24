@@ -2,13 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useEffect, useRef } from 'react';
 import type { StoreySummary } from '@ifc-lite/create';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { formatElevation, formatHeight } from '@/lib/storeys/storey-length';
-import { refusalText } from '@/lib/storeys/storey-text';
+import { refusalText, notApplied } from '@/lib/storeys/storey-text';
 import { commitStoreyInsertion, type StoreyInsertion } from './insert-storey';
 import { StoreyImpact } from './StoreyImpact';
 
@@ -41,7 +42,7 @@ export function StoreyInsertionPanel({ modelId, review, rows, readOnly, onSelect
     <div className="flex gap-2">
       <Button size="sm" disabled={readOnly || review.plan.refusals.length > 0} onClick={() => {
         const result = commitStoreyInsertion(modelId, review);
-        if (!result.ok) { toast.error(t('storeyManager.refusal.other', { reason: result.reason })); return; }
+        if (!result.ok) { toast.error(shownRefusal(notApplied(result), t)); return; }
         onCancel();
         if (result.storeyId !== null) onAdded(result.storeyId);
       }}>{t('storeyManager.insert.confirm')}</Button>

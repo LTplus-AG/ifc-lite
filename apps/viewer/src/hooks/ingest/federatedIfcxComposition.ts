@@ -11,6 +11,7 @@
  * model itself.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toast } from '../../components/ui/toast.js';
 import { layerStackEntry } from '../../lib/layers/stack.js';
@@ -74,7 +75,7 @@ export function publishIfcxLayerStack(composed: ComposedIfcxPayload, modelId: st
       if (!window.localStorage.getItem(INTRO_KEY)) {
         window.localStorage.setItem(INTRO_KEY, '1');
         state.openWorkspacePanel('layers', 'programmatic');
-        toast.info(`Composed ${count} layers - inspect, diff, publish, and merge them in the Layers panel.`);
+        toast.info(translate('notices.load.layersComposed', { count }));
       }
     } catch {
       /* swallow-ok: private-mode storage failures must never break loading */

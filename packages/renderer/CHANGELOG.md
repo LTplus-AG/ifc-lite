@@ -1,5 +1,23 @@
 # @ifc-lite/renderer
 
+## 9.4.1
+
+### Patch Changes
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the frame, picking and overlay members of `Renderer` into base classes. No behaviour change.
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the lifecycle and the mesh and point-cloud content of `Renderer` into base classes. No behaviour change.
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the state and the host objects of `Renderer` into base classes. No behaviour change. The published types no longer list most of the class's internal members, so bracket access such as `renderer['device']` no longer type-checks.
+
+- [#14481](https://github.com/LTplus-AG/ifc-lite/pull/14481) [`ca79153`](https://github.com/LTplus-AG/ifc-lite/commit/ca7915312b3a61ffe552b33e01e0773242272c2a) Thanks [@louistrue](https://github.com/louistrue)! - Split the renderer's frame body into modules for the drawing buffer, the main pass and the post passes. No behaviour change.
+
+- [#14595](https://github.com/LTplus-AG/ifc-lite/pull/14595) [`75ae605`](https://github.com/LTplus-AG/ifc-lite/commit/75ae6055285edd2ba971b0c0e69479cd2a9185d9) Thanks [@louistrue](https://github.com/louistrue)! - Sun shadows appear for every loaded scene. The shadow map was fitted to tracked model bounds, which a host that uploads geometry to the scene directly leaves unset or behind, so shadows were missing or covered only one of several models. It is now fitted to what the scene draws.
+- Updated dependencies [[`30a5bb3`](https://github.com/LTplus-AG/ifc-lite/commit/30a5bb3effa8b11024363a1d7ffb86426b96a63b), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57), [`0772298`](https://github.com/LTplus-AG/ifc-lite/commit/0772298a11b22e149c79d24c4549d46507f1f1c5)]:
+  - @ifc-lite/spatial@1.16.4
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/geometry@12.0.0
+
 ## 9.4.0
 
 ### Minor Changes

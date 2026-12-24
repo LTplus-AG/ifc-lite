@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { assertWorkflowOwner, isNativeWorkflowBusy } from '@/lib/flow/run-session';
+import { assertWorkflowOwner, isNativeWorkflowBusy, WorkflowBusy } from '@/lib/flow/run-session';
 import { showLoadError } from '@/lib/analytics';
 import { messageOf } from '@/lib/load-errors';
 import { detectFormat } from '@ifc-lite/parser';
@@ -28,7 +28,7 @@ export const reportFederationError = (
 ) => // #5851: retry required
   showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
 
-class CompositionBusy extends Error {}
+export class CompositionBusy extends Error {}
 
 // Only unexpected, unreported rejections should put the Retry card back.
 const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
@@ -46,7 +46,7 @@ const refuseWhileWorkflowRuns = (retry: (() => Promise<unknown>) | null): void =
   if (!isNativeWorkflowBusy()) return;
   const message = 'A workflow is running; wait or cancel it first';
   reportFederationError(message, 'workflow_busy', retry && retryComposition(retry));
-  throw new Error(message);
+  throw new WorkflowBusy(message);
 };
 
 // The check loadFile runs where it commits to replacing the scene, after its own reads: a workflow may
@@ -200,6 +200,8 @@ export async function addIfcxOverlayFiles(
   const ifcxOverlays = [...existingOverlays, ...newBuffers];
   const recompose = async (): Promise<CompositionOutcome> => {
     const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
+    // Before loadFile as well: a load refused only at its commit shows as a failed one, and drops an add that starts meanwhile.
+    try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
     await loadFile(
       base,
       { kind: 'primary', modelId },
@@ -207,7 +209,8 @@ export async function addIfcxOverlayFiles(
         ifcxOverlays,
         beforePrimaryReset: commit.check,
         onPrimaryReset,
-        retryOperation: offerRetry && !beforePrimaryReset ? retryComposition(recompose) : null,
+        // A Retry passes the same guard, also after the load committed: what was opened or edited since would go.
+        retryOperation: offerRetry ? retryComposition(recompose) : null,
       },
     );
     commit.settle();

@@ -23,6 +23,7 @@ import { planSpatialRelations, refsOutsideStrings, splitTopLevelArgs, STRUCTURE_
 import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
+import { findDataSection, firstStringSlot } from './step-subset-scan.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
@@ -35,34 +36,6 @@ export interface ParsedStep {
   instances: Map<number, StepRecord>;
   /** 22-char GlobalId → expressId, for rooted entities. */
   guidToId: Map<string, number>;
-}
-
-/** The first attribute's text when it is a string literal, read without splitting the whole body. */
-function firstStringSlot(body: string): string | null {
-  const start = skipStepTrivia(body, 0);
-  if (start < 0 || body[start] !== "'") return null;
-  const end = stepStringLiteralEnd(body, start);
-  if (end < 0) return null;
-  const after = skipStepTrivia(body, end);
-  return after === body.length || body[after] === ',' ? body.slice(start + 1, end - 1) : null;
-}
-
-/** Index after the DATA section opener, ignoring header strings and comments, or -1. */
-function findDataSection(text: string): number {
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "'") {
-      const end = stepStringLiteralEnd(text, i);
-      if (end < 0) return -1;
-      i = end - 1;
-    } else if (ch === '/' && text[i + 1] === '*') {
-      i = skipStepComment(text, i) - 1;
-    } else if (text.startsWith('DATA', i) && !/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) {
-      const end = skipStepTrivia(text, i + 4);
-      if (text[end] === ';') return end + 1;
-    }
-  }
-  return -1;
 }
 
 /** Voids, fills and projections: the relation pulls a feature in once its anchor (attribute 5) is kept. */
@@ -157,6 +130,10 @@ export function parseStep(text: string): ParsedStep {
     const full = data.slice(hashStart, semi + 1).trim();
     const upperType = type.toUpperCase();
     // A repeated id counts as its last record, in that record's place (#7682).
+    // Its GlobalId goes with it, unless a later record took that over (#14744).
+    const replaced = instances.get(id);
+    const lost = replaced && rooted.has(replaced.type) ? firstStringSlot(replaced.body) : null;
+    if (lost !== null && guidToId.get(lost) === id) guidToId.delete(lost);
     instances.delete(id);
     instances.set(id, { id, type: upperType, body, full, bodyStart: bodyStart - hashStart });
     // Only IfcRoot records carry a GlobalId (their first attribute); a property

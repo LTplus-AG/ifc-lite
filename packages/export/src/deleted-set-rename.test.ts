@@ -218,4 +218,16 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15076 a deleted set and a
     s.view.setAttribute(53, 'Name', 'R');
     expect(/^#50=IFCWALLTYPE\([^(]*\(([^)]*)\)/m.exec(save(s, schema))![1]).toBe('#51,#52,#54');
   });
+
+  it('a set moved with renameProperty keeps its unit, value and GlobalId when another set takes the old name', async () => {
+    const s = await open(model(schema).replace(/^#10=.*$/m, "#10=IFCPROPERTYSINGLEVALUE('N',$,IFCLENGTHMEASURE(5.),#60);\n#60=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"));
+    s.view.renameProperty([1], { psetName: 'P' }, { psetName: 'R' });
+    s.view.setPositionalAttribute(10, 2, { typed: { type: 'IFCLENGTHMEASURE', value: 99 } });
+    const before = save(s, schema);
+    s.view.setAttribute(kinds.property.otherRecord, 'Name', 'P');
+    const lines = save(s, schema).split('\n');
+    expect(before).toContain('IFCLENGTHMEASURE(99.),#60)');
+    expect(lines.filter(line => line.includes("=IFCPROPERTYSINGLEVALUE('N'") && line.includes('IFCLENGTHMEASURE'))).toEqual(before.split('\n').filter(line => line.includes("=IFCPROPERTYSINGLEVALUE('N'") && line.includes('IFCLENGTHMEASURE')));
+    expect(lines.find(line => line.includes(",'R',"))).not.toContain(guid(kinds.property.otherRecord));
+  });
 });

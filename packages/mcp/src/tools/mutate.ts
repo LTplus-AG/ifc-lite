@@ -305,7 +305,7 @@ const mutationDiff: Tool = {
     if (!view) {
       return okResult('No pending mutations.', { count: 0, mutations: [] });
     }
-    const history = view.getMutations();
+    const history = view.getMutations().map(({ rows: _, ...row }) => row); // Rows that only undo needs.
     return okResult(`${history.length} pending mutation(s).`, { count: history.length, mutations: history });
   },
 };

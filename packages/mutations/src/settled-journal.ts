@@ -137,7 +137,7 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
   // A deletion names the type and unit of what it deleted as its own.
   const deleted = type === 'DELETE_PROPERTY' && record.valueType !== undefined;
-  const rows = record.renamedPath?.rows;
+  const rows = record.rows;
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
     before: type.startsWith('CREATE') ? ABSENT
@@ -252,11 +252,9 @@ export function recordsInEffect(rows: Mutation[]): Mutation[] {
   const live = new Set(rows.map(row => row.undone ? undefined : pairOf(row)));
   live.delete(undefined);
   return rows.filter(row => !row.undone || live.has(pairOf(row))).map(row => {
-    if (!row.undone && !row.renamedPath?.rows) return row;
-    const { undone: _, ...edit } = row;
-    if (!edit.renamedPath) return edit;
-    const { rows: _rows, ...renamedPath } = edit.renamedPath; // A replay writes its own.
-    return { ...edit, renamedPath };
+    if (!row.undone && !row.rows) return row;
+    const { undone: _, rows: _rows, ...edit } = row; // A replay writes its own rows.
+    return edit;
   });
 }
 

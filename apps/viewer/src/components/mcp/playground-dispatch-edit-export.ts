@@ -106,7 +106,7 @@ export function createEditAndExportTools(
 
     async mutation_diff(m) {
       const view = m.backend.getMutationView();
-      const hist = view?.getMutations() ?? [];
+      const hist = (view?.getMutations() ?? []).map(({ rows: _, ...row }) => row);
       return { text: `${hist.length} pending mutation(s).`, structured: { count: hist.length, mutations: hist } };
     },
 

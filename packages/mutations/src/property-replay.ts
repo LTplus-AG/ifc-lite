@@ -24,7 +24,7 @@ export function replayPropertyMutation(
   const { type, entityId, psetName, propName } = mutation, undo = direction === 'undo';
   if (!psetName || !propName) return;
   // A deletion or a value alone would lose the source of a renamed property, so its rows go back as they were (#14640).
-  if (skipHistory && mutation.renamedPath?.rows && target.restoreRenamedRow) {
+  if (skipHistory && mutation.rows && target.restoreRenamedRow) {
     target.restoreRenamedRow(mutation, undo ? 'before' : 'after');
     return;
   }
@@ -44,13 +44,13 @@ export function replayPropertyMutation(
     target.setProperty(entityId, psetName, propName, value, mutation.oldValueType ?? mutation.valueType, mutation.oldUnit, skipHistory, mutation.oldDataType);
   } else {
     target.setProperty(entityId, psetName, propName, value, mutation.valueType,
-      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : mutation.unit, skipHistory, mutation.dataType);
+      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : mutation.unitRemoved ? null : mutation.unit, skipHistory, mutation.dataType);
   }
 }
 
-/** Put the overlay row of one record of a rename back as it was before or after. Without one, nothing of the session is left there. */
-export function restorePropertyRow(ctx: PropertyOverlayContext, { entityId, psetName, propName, renamedPath }: Mutation, side: 'before' | 'after'): void {
-  const row = renamedPath?.rows?.[side];
+/** Put the overlay row of a renamed property back as it was before or after an edit. Without one, nothing of the session is left there. */
+export function restorePropertyRow(ctx: PropertyOverlayContext, { entityId, psetName, propName, rows }: Mutation, side: 'before' | 'after'): void {
+  const row = rows?.[side];
   if (row === undefined || !psetName || !propName) return;
   const key = propertyKey(entityId, psetName, propName);
   if (row?.operation === 'SET') {

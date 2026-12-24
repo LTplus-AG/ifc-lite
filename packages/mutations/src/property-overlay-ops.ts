@@ -6,7 +6,7 @@
 import { attached, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { deletedPropertyBefore, propertyHistoryBefore, withFileUnit } from './property-history-before.js';
+import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, withFileUnit } from './property-history-before.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
@@ -232,7 +232,7 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }),
+    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...rowsOfEdit(prior, ctx.propertyMutations.get(key)),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };
@@ -290,7 +290,7 @@ export function removePropertyOverlay(
     oldValue,
     newValue: null,
     valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    ...deletedPropertyBefore(prior, newPset !== undefined),
+    ...deletedPropertyBefore(prior, newPset !== undefined), ...rowsOfEdit(prior, next),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);

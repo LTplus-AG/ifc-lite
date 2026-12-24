@@ -152,7 +152,7 @@ export function renamePropertyOverlay(
   } else {
     const write = writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
       property.unit, false, property.dataType, original, true);
-    write.renamedPath = { ...renamedPath, rows: { before: before.target, after: rowAt(to.psetName, to.propName) } };
+    Object.assign(write, { renamedPath, rows: { before: before.target, after: rowAt(to.psetName, to.propName) } });
   }
   const vacated = source.name !== to.psetName && source.properties.length === 1;
   const removal = removePropertyOverlay(
@@ -162,5 +162,5 @@ export function renamePropertyOverlay(
   if (!removal) {
     throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: failed to record source removal`);
   }
-  removal.renamedPath = { ...renamedPath, rows: { before: before.source, after: rowAt(source.name, property.name) } };
+  Object.assign(removal, { renamedPath, rows: { before: before.source, after: rowAt(source.name, property.name) } });
 }

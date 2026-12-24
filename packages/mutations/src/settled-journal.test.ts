@@ -377,7 +377,7 @@ describe('exported journal after undo and redo (#14640)', () => {
         expect(sets(view)).toEqual(renamed);
         replayed(renamed, 'redone');
       }
-      expect(journal(view).some(row => 'undone' in row || (row.renamedPath && 'rows' in row.renamedPath))).toBe(false);
+      expect(journal(view).some(row => 'undone' in row || 'rows' in row)).toBe(false);
       expect(view.getMutations(), 'the history keeps what it recorded').toEqual(records);
     });
   });

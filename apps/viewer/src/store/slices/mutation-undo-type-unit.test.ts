@@ -99,6 +99,9 @@ const CASES: Record<string, { before?: Edit[]; edit: Edit; writes: string | null
     before: [inCode('L', 20, 'METRE', 'Pset_New', 'IFCLENGTHMEASURE')], edit: inPanel('L', 'long', Type.Label, 'Pset_New'),
     writes: "IFCPROPERTYSINGLEVALUE('L',$,IFCLABEL('long'),$);",
   },
+  'a renamed range changed to text': { before: [rename('Range', 'Span')], edit: inPanel('Span', 'x', Type.Label), writes: "IFCPROPERTYSINGLEVALUE('Span',$,IFCLABEL('x'),$);" },
+  'a renamed list changed to a number': { before: [rename('List', 'Items')], edit: inPanel('Items', 5, Type.Integer), writes: "IFCPROPERTYSINGLEVALUE('Items',$,IFCINTEGER(5),$);" },
+  'a renamed range, deleted': { before: [rename('Range', 'Span')], edit: remove('Span'), writes: null },
   'a renamed property with another unit': {
     before: [rename('Load', 'Mass')], edit: inCode('Mass', 8, 'METRE'), writes: "IFCPROPERTYSINGLEVALUE('Mass',$,IFCMASSMEASURE(8.),#2);",
   },

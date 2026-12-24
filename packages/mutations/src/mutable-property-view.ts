@@ -187,7 +187,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
   removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, propertyKey(entityId, psetName, propName))); }
-  /** Undo or redo one record of a rename, not recorded (#14640). */
+  /** Undo or redo one record that keeps its rows, not recorded (#14640). */
   restoreRenamedRow(mutation: Mutation, side: 'before' | 'after'): void { this.write(true, mutation.entityId, ['property', mutation.psetName ?? '', mutation.propName], () => restorePropertyRow(this.overlayContext(), mutation, side)); }
   createPropertySet(
     entityId: number, psetName: string,

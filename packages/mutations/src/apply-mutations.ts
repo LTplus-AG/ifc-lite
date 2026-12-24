@@ -29,7 +29,7 @@ export interface MutationApplyTarget extends SetReplayTarget {
     propName: string,
     newValue: PropertyValue,
     valueType?: PropertyValueType,
-    unit?: string,
+    unit?: string | null,
     skipHistory?: boolean,
     dataType?: string,
   ): unknown;
@@ -179,14 +179,14 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined || mutation.unit !== undefined) {
+          if (mutation.dataType !== undefined || mutation.unit !== undefined || mutation.unitRemoved) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              mutation.unit,
+              mutation.unitRemoved ? null : mutation.unit,
               false,
               mutation.dataType,
             );

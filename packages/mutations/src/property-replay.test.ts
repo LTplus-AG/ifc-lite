@@ -49,12 +49,13 @@ it('keeps a moved namesake out of its old set when an edit of the other one is u
 it('brings back the file\'s unit of a renamed property', () => {
   const view = open();
   view.renameProperty([1], { psetName: 'A', propName: 'Gap' }, { psetName: 'A', propName: 'Space' });
-  const before = structuredClone(rows(view));
+  const before = structuredClone(rows(view)), row = structuredClone(view.getPropertyMutation(1, 'A', 'Space'));
   const edit = view.setProperty(1, 'A', 'Space', 1, Real, 'm');
   expect(rows(view).find(p => p.name === 'Space')).toMatchObject({ value: 1, unit: 'm' });
   replayPropertyMutation(view, edit, 'undo', true);
   expect(rows(view)).toEqual(before);
-  expect(view.getPropertyMutation(1, 'A', 'Space')?.renamedFrom?.unitChanged).toBe(false);
+  expect(view.getPropertyMutation(1, 'A', 'Space')).toEqual(row);
+  expect(row?.renamedFrom?.unitChanged).not.toBe(true);
 });
 
 it('undoes a record of an earlier version with the type of the edit, also on a target without the new method', () => {

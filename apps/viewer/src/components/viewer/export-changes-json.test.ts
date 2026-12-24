@@ -83,10 +83,10 @@ test('#14640 Undo and Redo of a rename of several elements never leave one half 
     assert.deepEqual([names(), active(), marks()], [['Phase', 'Phase', 'Phase'], 6, 0]);
     // The rows for Undo stay in the session: neither recorded nor direct renames bring them into the file.
     view.renameProperty([101], { psetName: 'Pset_Test', propName: 'Phase' }, { psetName: 'Pset_Test', propName: 'Step' });
-    assert.ok(view.getMutations().every(mutation => mutation.renamedPath?.rows));
+    assert.ok(view.getMutations().every(mutation => mutation.renamedPath && mutation.rows));
     const written = activeChangesJsonMutations('A', view.getMutations(), useViewerStore);
     assert.equal(written.length, 8);
-    assert.ok(written.every(mutation => mutation.renamedPath && !('rows' in mutation.renamedPath)));
+    assert.ok(written.every(mutation => mutation.renamedPath && !('rows' in mutation)));
   }
 });
 

@@ -42,3 +42,9 @@ export function withFileUnit(origin: Origin, baseSets: readonly PropertySet[]): 
   const { unit, unitSiScale, unitSiOffset } = file;
   return { ...origin, unitChanged: false, property: { ...origin.property, unit, unitSiScale, unitSiOffset } };
 }
+
+/** Both rows of an edit where a property was renamed: its value alone cannot bring back the source (#14640). */
+export function rowsOfEdit(before: PropertyMutation | undefined, after: PropertyMutation | undefined): Pick<Mutation, 'rows'> {
+  if (!before?.renamedFrom && !before?.renameDestination && !before?.renameRemoval && !before?.deleteAll) return {};
+  return { rows: structuredClone({ before, after: after ?? null }) };
+}

@@ -33,21 +33,21 @@ import type { FederatedModel } from '@/store/types';
 import { isIfcxDataStore } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
-import { toast } from '@/components/ui/toast';
-import { resolve } from '@/i18n/registry';
-import type { TranslationKey } from '@/i18n';
 import { movesInFile } from '@/lib/model-placement/move-element';
 import { snapshotFilePlacements } from '@/lib/collab/session-attempt';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
+import { forgetNotices, notice, refuse, type RemeshRefusal } from './remesh-notices';
+import { contentStamp } from './content-stamp';
+import { noteEditWhileLoading } from './edited-while-loading';
 import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, sameLoadFrame, sourceCoordinateInfo, type RenderFrameResult } from './render-frame';
 import { colourMergedAmong, groupByGlobalId } from './remesh-mesh-groups';
 import { awaitStoredSceneForRemesh, hydrateStoredForRemesh } from '@/lib/geometry-backing/hydrate-stored-model';
 
 export type { RemeshCause } from './affected-set';
+export type { RemeshRefusal } from './remesh-notices';
 type Get = () => ViewerState;
 
-export type RemeshRefusal = 'noSource' | 'noFrame' | 'colourMerged' | 'unreadable' | 'alignment';
 export interface RemeshTimings { walk: number; styles: number; worker: number; prepass: number; produce: number; frame: number; total: number }
 export type RemeshOutcome =
   | { status: 'applied'; globalIds: number[]; producedGlobalIds: number[]; csgFailures: number; ms: RemeshTimings }
@@ -74,7 +74,7 @@ let clientConfig = '';
 const styleWires = new WeakMap<IfcDataStore, Promise<StyleWire>>();
 const readyWires = new WeakMap<IfcDataStore, StyleWire>();
 const generations = new Map<string, number>();
-const noticed = new Set<string>();
+const storedNoticed = new Set<string>();
 /** Bumped by every deliberate dispose, so a request it cut off reads as stale, not failed. */
 let disposals = 0;
 
@@ -177,26 +177,6 @@ function styleWireFor(worker: RemeshClientLike, store: IfcDataStore): StyleWire 
 }
 
 
-function notice(modelId: string, key: TranslationKey, params?: Record<string, string>): void {
-  const id = `${modelId}:${key}`;
-  if (noticed.has(id)) return;
-  noticed.add(id);
-  toast.error(resolve(key, params));
-}
-
-const REFUSAL_NOTICES: Record<RemeshRefusal, TranslationKey> = {
-  noSource: 'remesh.refused.noSource',
-  noFrame: 'remesh.refused.noFrame',
-  colourMerged: 'remesh.refused.colourMerged',
-  unreadable: 'remesh.refused.unreadable',
-  alignment: 'remesh.refused.alignment',
-};
-
-function refuse(modelId: string, reason: RemeshRefusal): RemeshOutcome {
-  notice(modelId, REFUSAL_NOTICES[reason]);
-  return { status: 'refused', reason };
-}
-
 function stamp(modelId: string, ids: Iterable<number>): Map<string, number> {
   const stamps = new Map<string, number>();
   for (const id of ids) {
@@ -236,6 +216,7 @@ export function requestRemesh(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const ids = [...expressIds].sort((a, b) => a - b);
+  if (cause !== 'gpu-fallback') noteEditWhileLoading(get(), modelId, ids);
   const store = get().models.get(modelId)?.ifcDataStore;
   if (!store) return remesh(get, modelId, ids, cause);
   let pending = inFlight.get(store);
@@ -275,7 +256,7 @@ async function remeshHeld(
   if (!frame) return refuse(modelId, 'noFrame');
   let liveState = state, liveModel = model;
   const hydrateJob = hydrateStoredForRemesh(
-    get, modelId, store, noticed, (message) => notice(modelId, 'remesh.failed', { message }),
+    get, modelId, store, storedNoticed, (message) => notice(modelId, 'remesh.failed', { message }),
   );
   if (hydrateJob) {
     const hydrated = await hydrateJob;
@@ -298,7 +279,7 @@ async function remeshHeld(
     // refused whole; a new element still gets its mesh, and only the merged
     // context it would have re-cut (a host) keeps its old one (#6232).
     if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged');
-    notice(modelId, REFUSAL_NOTICES.colourMerged);
+    notice(modelId, 'remesh.refused.colourMerged');
     for (const id of merged) targets.delete(id);
   }
   const globalIds = new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id)));
@@ -308,6 +289,7 @@ async function remeshHeld(
   try {
     const dropMeshedMoves = movesInFile(get, modelId), bakedPlacements = snapshotFilePlacements(store, targets), sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable');
+    const revision = view?.getMutationRevision(), sent = contentStamp(sub.bytes); // the bytes go to the worker
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
     // request is posted within the commit that asked for it.
@@ -343,6 +325,11 @@ async function remeshHeld(
       if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
     } while (!sameAlignment(get().models.get(modelId), current));
     if (!framed.ok) return refuse(modelId, 'alignment');
+    // A move asks for no re-mesh, so it does not supersede this one. The new
+    // meshes stand where the file had the elements before it: mesh them again (#14913).
+    const now = get().mutationViews.get(modelId) ?? null;
+    if ((now !== view || now?.getMutationRevision() !== revision)
+      && contentStamp(serializeEntitySubgraph(store, now, { targets }).bytes) !== sent) return remeshHeld(get, modelId, targets, cause);
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
@@ -353,7 +340,8 @@ async function remeshHeld(
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));
       if (meshes?.length) get().mirrorEntityGeometry(modelId, id, meshes, bakedPlacements);
     }
-    for (const key of noticed) if (key.startsWith(`${modelId}:`)) noticed.delete(key);
+    forgetNotices(modelId);
+    for (const key of storedNoticed) if (key.startsWith(`${modelId}:`)) storedNoticed.delete(key);
     const producedGlobalIds = [...byGlobalId.entries()].filter(([, m]) => m.length > 0).map(([id]) => id);
     const end = performance.now();
     return {

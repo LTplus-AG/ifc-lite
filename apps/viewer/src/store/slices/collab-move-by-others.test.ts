@@ -27,6 +27,7 @@ import { requestRemesh, setRemeshClientFactory, type RemeshClientLike } from '@/
 import { getEntityCenter } from '@/utils/viewportUtils';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { waitUntil } from '@/test/settle';
+import type { RemeshRequest, RemeshResult } from '@ifc-lite/geometry/remesh';
 import { WALL, WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
 
 type Vec3 = [number, number, number];
@@ -72,11 +73,15 @@ async function saved(guid = GUID): Promise<{ point: number[]; direction: number[
   const { content } = await exportModelStep({ modelId: WALL_MODEL, dataStore: model().ifcDataStore!, mutationView: state().mutationViews.get(WALL_MODEL),
     options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never, scheduleState: null });
   const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+  return { ...placedIn(text, guid), text };
+}
+/** The point and direction a wall is placed with in this text. */
+function placedIn(text: string, guid = GUID): { point: number[]; direction: number[] | null } {
   const row = (id: string) => new RegExp(`^#${id}=\\w+\\((.*)\\);`, 'm').exec(text)![1];
   const placement = new RegExp(`IFCWALL\\('${guid}',[^\\n]*?,#(\\d+),#\\d+,`).exec(text)![1];
   const [point, , direction] = row(/#(\d+)$/.exec(row(placement))![1]).split(',');
   const numbers = (ref: string) => ref === '$' ? null : row(ref.slice(1)).replace(/[()]/g, '').split(',').map(Number);
-  return { point: numbers(point)!, direction: numbers(direction), text };
+  return { point: numbers(point)!, direction: numbers(direction) };
 }
 const near = (actual: readonly number[], expected: readonly number[], tolerance = 1e-6) =>
   assert.ok(actual.length === expected.length && actual.every((v, i) => Math.abs(v - expected[i]) <= tolerance), `${actual} is not ${expected}`);
@@ -476,7 +481,7 @@ it('an owner turn on an upside-down storey agrees between owner export, joiner e
   const ownerFile = await saved();
   near(ownerFile.direction!, [Math.cos(0.5), Math.sin(0.5), 0]);
   assert.ok(Math.abs(yawOf(collab.getEntityPlacement(room(), pathOf())) - (-0.5)) < 1e-6, 'room holds the turn in model axes');
-  assert.ok(Math.abs([...state().pendingMeshRotations!.values()][0].angle - (-0.5)) < 1e-6, 'owner picture turns in model axes');
+  assert.equal(state().pendingMeshRotations, null, 'owner turn is drawn by remesh, not pendingMeshRotations (#14913)');
 
   const guest = joiner(room(), await liveCollabAttempt()!.blobStore(), `inv-joiner-${crypto.randomUUID()}`);
   try {
@@ -502,9 +507,9 @@ for (const [where, rewrite] of [
   mesh.positions.set([x, 0, -y, x + 4 * dx, 0, -(y + 4 * dy), x + 4 * dx, 3, -(y + 4 * dy), x, 3, -y]);
   await start();
   assert.ok(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok);
-  const turned = drawn();
-  near(turned, [x, 0, -y, x - 4 * dy, 0, -(y + 4 * dx), x - 4 * dy, 3, -(y + 4 * dx), x, 3, -y], 1e-5);
-  near(await seenByNewcomer(), turned, 1e-5);
+  const expected = [x, 0, -y, x - 4 * dy, 0, -(y + 4 * dx), x - 4 * dy, 3, -(y + 4 * dx), x, 3, -y];
+  assert.equal(state().pendingMeshRotations, null, 'owner turn is drawn by remesh, not pendingMeshRotations (#14913)');
+  near(await seenByNewcomer(), expected, 1e-5);
   const file = await saved();
   near(file.point, [2, 1, 0]); near(file.direction!, [0, 1, 0]);
 });
@@ -750,4 +755,66 @@ for (const scale of [1, 1000] as const) it(`joiner IFCX export applies queued mo
     guest.reconstructor.teardown();
     useViewerStore.setState({ models: savedModels });
   }
+});
+
+/** Mesh the wall as the file has it: 4 m long, from its placement point, which is its end. `pause` holds the answer back. */
+function mesher(pause?: Promise<void>): { asked: () => number } {
+  let asked = 0;
+  setRemeshClientFactory(async () => ({ alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async (request: RemeshRequest) => {
+      const { point: [x, y, z], direction } = placedIn(new TextDecoder().decode(new Uint8Array(request.buffer))), [c, s] = direction ?? [1, 0];
+      if (asked++ === 0) await pause;
+      const positions = Float32Array.from([[0, -0.1, 0], [4, -0.1, 0], [4, 0.1, 3], [0, 0.1, 3]].flatMap(([a, b, up]) => [x + c * a - s * b, z + up, -(y + s * a + c * b)]));
+      return { meshes: [{ ...model().geometryResult!.meshes[0], expressId: WALL, origin: undefined, positions }], csgFailures: 0, ms: { prepass: 0, produce: 0 } } as unknown as RemeshResult;
+    } }) as never);
+  return { asked: () => asked };
+}
+afterEach(() => setRemeshClientFactory(null));
+/** The wall's corners here, with what is still to be drawn. */
+const own = () => {
+  const [mesh] = model().geometryResult!.meshes, by = state().pendingMeshTranslations?.get(mesh.expressId) ?? [0, 0, 0];
+  assert.equal(state().pendingMeshRotations, null, 'the new mesh has the turn');
+  return [...mesh.positions].map((value, i) => value + (mesh.origin?.[i % 3] ?? 0) + by[i % 3]);
+};
+const wallAt = ([x, y, z]: Vec3, yaw: number) => {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [[0, -0.1, 0], [4, -0.1, 0], [4, 0.1, 3], [0, 0.1, 3]].flatMap(([a, b, up]) => [x + c * a - s * b, z + up, -(y + s * a + c * b)]);
+};
+/** Wait until the mesh of an edit is here, and until everyone who joins sees the wall as it is shown here. */
+async function meshLands(edit: () => void): Promise<void> {
+  const [before] = model().geometryResult!.meshes;
+  edit();
+  await waitUntil(() => model().geometryResult!.meshes[0] !== before, 'the new mesh is here');
+  for (let tries = 0; tries < 200; tries++) {
+    const seen = await seenByNewcomer(), here = own();
+    if (seen.every((value, i) => Math.abs(value - here[i]) < 1e-5)) return;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  near(await seenByNewcomer(), own(), 1e-5);
+}
+
+it('an own turn about the end of a wall is the same for everyone who joins, also after undo and redo (#14913)', async () => {
+  mesher();
+  await share();
+  await meshLands(() => assert.ok(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok));
+  near(own(), wallAt([2, 1, 0], Math.PI / 2), 1e-5);
+  await meshLands(() => state().undo(WALL_MODEL));
+  near(own(), wallAt([2, 1, 0], 0), 1e-5);
+  await meshLands(() => state().redo(WALL_MODEL));
+  near(own(), wallAt([2, 1, 0], Math.PI / 2), 1e-5);
+});
+
+it('a move by someone else that arrives while a turned wall is meshed counts once, for everyone (#14913)', async () => {
+  let go!: () => void;
+  const worker = mesher(new Promise<void>((done) => { go = done; }));
+  await share();
+  const peer = other();
+  await meshLands(() => {
+    assert.ok(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok);
+    void waitUntil(() => worker.asked() === 1, 'the wall is being meshed').then(() => { peer.take(); peer.move([1, 0, 0.5]); peer.send(); go(); });
+  });
+  near((await saved()).point, [3, 1, 0.5]);
+  near(own(), wallAt([3, 1, 0.5], Math.PI / 2), 1e-5);
 });

@@ -32,4 +32,14 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.frame.incomplete': 'Not every selected element could be measured, so some may be outside the view',
   'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
   'unboundedStreaming.frame.ended': 'This model can no longer be read. Load the file again to zoom to elements',
+  'unboundedStreaming.unshown.heading': 'The model may not be shown completely',
+  'unboundedStreaming.unshown.uncertain': 'Some objects may be missing because this file refers to data that it does not contain.',
+  'unboundedStreaming.unshown.undrawable': {
+    one: 'So far, {countDisplay} object of this file could not be drawn: its data is unreadable or its shape is too detailed.',
+    other: 'So far, {countDisplay} objects of this file could not be drawn: their data is unreadable or their shape is too detailed.',
+  },
+  'unboundedStreaming.unshown.unplaced': {
+    one: 'The position of {countDisplay} object is not known yet, so it is not shown. Move the view to continue the search.',
+    other: 'The position of {countDisplay} objects is not known yet, so they are not shown. Move the view to continue the search.',
+  },
 } as const;

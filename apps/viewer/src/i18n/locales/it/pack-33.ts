@@ -91,6 +91,18 @@ export const pack33It = {
   "unboundedStreaming.frame.incomplete": "Non è stato possibile misurare tutti gli elementi selezionati: alcuni potrebbero trovarsi fuori dalla vista",
   "unboundedStreaming.frame.failed": "Impossibile determinare la posizione della selezione nel modello",
   "unboundedStreaming.frame.ended": "Questo modello non può più essere letto. Carica di nuovo il file per eseguire lo zoom sugli elementi",
+  "unboundedStreaming.unshown.heading": "Il modello potrebbe non essere mostrato per intero",
+  "unboundedStreaming.unshown.uncertain": "Potrebbero mancare alcuni oggetti, perché questo file rimanda a dati che non contiene.",
+  "unboundedStreaming.unshown.undrawable": {
+    one: "Finora non è stato possibile disegnare {countDisplay} oggetto di questo file: i dati non sono leggibili o la forma è troppo dettagliata.",
+    many: "Finora non è stato possibile disegnare {countDisplay} di oggetti di questo file: i dati non sono leggibili o la forma è troppo dettagliata.",
+    other: "Finora non è stato possibile disegnare {countDisplay} oggetti di questo file: i dati non sono leggibili o la forma è troppo dettagliata.",
+  },
+  "unboundedStreaming.unshown.unplaced": {
+    one: "La posizione di {countDisplay} oggetto non è ancora nota, quindi non viene mostrato. Spostare la vista per continuare la ricerca.",
+    many: "La posizione di {countDisplay} di oggetti non è ancora nota, quindi non vengono mostrati. Spostare la vista per continuare la ricerca.",
+    other: "La posizione di {countDisplay} oggetti non è ancora nota, quindi non vengono mostrati. Spostare la vista per continuare la ricerca.",
+  },
   "modelLoad.partUnreadable": "Una parte di “{model}” non è stata letta e manca nella vista 3D. Prova ad aprire di nuovo il file.",
   "modelLoad.shapesChanged": "Il modello è cambiato durante la preparazione del risultato, quindi non c’è un risultato. Riprova.",
   "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",

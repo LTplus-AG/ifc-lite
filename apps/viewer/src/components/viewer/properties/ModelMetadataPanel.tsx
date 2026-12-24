@@ -29,6 +29,7 @@ import { InspectorHeading, InspectorRow } from './inspector-ui';
 import { EXPRESS_DESCRIPTION_ATTRIBUTE, EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE } from './express-labels';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation';
 import { FederationAssumptionsNotice } from './FederationAssumptionsNotice';
+import { UnshownObjectsNotice } from './UnshownObjectsNotice';
 import { TerrainImageryCard } from './TerrainImageryCard';
 import { SiteContextCard } from './SiteContextCard';
 import { effectiveClassificationSystems } from './effective-classification-systems';
@@ -247,6 +248,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           )}
         </div>
       </div>
+
+      {/* Above the scroll area, so that it stays in sight. */}
+      <UnshownObjectsNotice model={model} />
 
       {/* `min-h-0` is required: without it `flex-1` falls back to
           min-height:auto and the ScrollArea grows past the panel's

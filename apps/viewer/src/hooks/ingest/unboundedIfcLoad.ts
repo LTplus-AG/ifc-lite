@@ -167,6 +167,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       onProgress(phase, percent) {
         if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
       },
+      onUnshown(streamingUnshown) {
+        if (owns()) useViewerStore.getState().updateModel(modelId, { streamingUnshown });
+      },
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
         if ((!published && (!isCurrent() || signal.aborted)) || !owns()) return dispose();
         const activeRenderer = session.getRenderer();
@@ -187,6 +190,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none', mixedProjectUnits: undefined,
+          // A changed file is indexed anew, and what was known about the old one no longer holds.
+          streamingUnshown: undefined,
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         fittedPose = readPose();

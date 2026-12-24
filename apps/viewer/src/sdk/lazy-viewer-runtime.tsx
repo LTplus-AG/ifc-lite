@@ -21,7 +21,7 @@ export function useViewerRuntimeReady(requested = true): boolean {
     void activate().catch((error: unknown) => {
       if (!current) return;
       if (isChunkLoadError(error)) {
-        recoverChunkLoad();
+        recoverChunkLoad(error);
         if (!hasBoundary) {
           captureUnavailableChunk(error);
           return;

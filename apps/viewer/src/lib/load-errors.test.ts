@@ -10,6 +10,7 @@ import { bundleAgeHours, classifyLoadError, errorCaptureProps } from './load-err
 import { RetainedHostError } from './retained/retained-protocol.js';
 import { RetainedStallError } from './retained/retainedGeometrySource.js';
 import { formatLoadError } from './load-error-message.js';
+import { resolve } from '../i18n/registry.js';
 import { scrubEvent } from './analytics-scrub.js';
 
 describe('classifyLoadError', () => {
@@ -730,13 +731,13 @@ describe('errorCaptureProps', () => {
 });
 
 describe('formatLoadError', () => {
-  it('gives actionable reload guidance for engine-load failures', () => {
+  it('says an engine file is missing, that the open work stays, and advises no reload (#14702)', () => {
     const msg = formatLoadError(
       new TypeError("Failed to execute 'compile' on 'WebAssembly': HTTP status code is not ok"),
       'tower.ifc',
     );
-    assert.match(msg, /geometry engine/i);
-    assert.match(msg, /reload/i);
+    assert.equal(msg, resolve('viewerShell.missingFile.message'));
+    assert.doesNotMatch(msg, /reload/i);
     // The cryptic raw message must NOT leak to the user for known failures.
     assert.doesNotMatch(msg, /HTTP status code is not ok/);
   });
@@ -799,13 +800,12 @@ describe('formatLoadError', () => {
     assert.doesNotMatch(msg, /Load failed/);
   });
 
-  it('routes the attributed engine-binary failure to the reload guidance', () => {
+  it('says the same for an engine-binary failure that names its file', () => {
     const msg = formatLoadError(
       new Error('Failed to load the WASM engine binary (ifc-lite_bg.wasm) in ifc-lite-bridge: Load failed'),
       'tower.ifc',
     );
-    assert.match(msg, /geometry engine/i);
-    assert.match(msg, /reload/i);
+    assert.equal(msg, resolve('viewerShell.missingFile.message'));
   });
 });
 

@@ -23,6 +23,7 @@ import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
+import { changesGeoreferencing, writesGeoreferencing } from '@/lib/geo/georef-changes';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
@@ -32,12 +33,11 @@ import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONL
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
-import { activeChangesJsonMutations, changedEntityIds, exportChangesJson } from './export-changes-json.js';
+import { activeChangesJsonMutations, changedEntityIds, changesJsonCount, exportChangesJson } from './export-changes-json.js';
 import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
 import type { resolveExportModel } from './export-model-selection';
 import type { ExportOutputInfo } from './export-output-format.js';
 import { stepExportResult } from './export-step-result';
-import { hasGeorefEdits } from './step-export-source';
 import type { ExportDialogShellResult } from './ExportDialogShell';
 
 export type ExportScope = 'single' | 'merged';
@@ -68,8 +68,10 @@ export function getSchemaConversionDirection(
 
 /** Parameter bag for `countExportModifications`. */
 export interface CountExportModificationsParams {
-  exportScope: ExportScope;
+  exportScope: ExportScope; changesOnly: boolean;
   selectedModelId: string;
+  /** The selected model's store, also for a model opened on its own, which `models` does not hold. */
+  selectedDataStore: IfcDataStore | null | undefined;
   schema: SchemaVersion | '';
   models: ViewerState['models'];
   getMutationView: ViewerState['getMutationView'];
@@ -88,11 +90,13 @@ export function countExportModifications(p: CountExportModificationsParams): num
   // changes banner and the "N modifications" file header must reflect that
   // one model's count — not every loaded model's (getModifiedEntityCount).
   // A merged export writes all models, so it keeps the aggregate count.
-  if (p.exportScope === 'single') {
-    let count = p.getMutationView(p.selectedModelId)?.getModifiedEntityCount() ?? 0;
-    // The single-model STEP export also applies the selected model's
-    // georeferencing edits, so count them (+1) when present.
-    if (hasGeorefEdits(p.georefMutations.get(p.selectedModelId))) count += 1;
+  // The JSON delta is always one model's, and its count follows its own records.
+  const isJson = p.changesOnly && p.schema !== 'IFC5';
+  if (p.exportScope === 'single' || isJson) {
+    const view = p.getMutationView(p.selectedModelId);
+    let count = isJson ? changesJsonCount(p.selectedModelId, view, useViewerStore) : view?.getModifiedEntityCount() ?? 0;
+    // A STEP export also writes the model's georeferencing edits (+1). An IFCX file does not (#14719); the dialog says so.
+    if (!isJson && p.schema !== 'IFC5' && writesGeoreferencing(p.selectedDataStore, p.georefMutations.get(p.selectedModelId), view)) count += 1;
     if (hasScheduleChangesForModel(p.selectedModelId, { scheduleData: p.scheduleData, scheduleIsEdited: p.scheduleIsEdited, scheduleSourceModelId: p.scheduleSourceModelId, loadedModelCount: p.models.size })) {
       const generated = countGeneratedTasks(p.scheduleData);
       count += generated > 0 ? generated : 1;
@@ -101,8 +105,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
   }
   // A merged export writes only the models `buildMergeInputs` keeps: their overlay edits, and their georeferencing
   // edits unless an IFC2X3 target cannot hold them. It splices no schedule (#10669).
-  return mergedModels(p.models).reduce((count, model) => count + (p.getMutationView(model.id)?.getModifiedEntityCount() ?? 0)
-    + (p.schema !== 'IFC2X3' && hasGeorefEdits(p.georefMutations.get(model.id)) ? 1 : 0), 0);
+  return mergedModels(p.models).reduce((count, { id, ifcDataStore }) => count + (p.getMutationView(id)?.getModifiedEntityCount() ?? 0)
+    + (p.schema !== 'IFC2X3' && writesGeoreferencing(ifcDataStore, p.georefMutations.get(id), p.getMutationView(id)) ? 1 : 0), 0);
 }
 
 /** Parameter bag for `hasFilterableExportProperties`. */
@@ -282,6 +286,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         return { success: false, message: t(RETAINED_SHAPE_ONLY_REASON) };
       }
       const idOffset = federatedModel?.idOffset ?? 0;
+      const georefNote = changesGeoreferencing(selectedModel.ifcDataStore, useViewerStore.getState().georefMutations.get(selectedModelId)) ? t('exportDialog.ifcxGeorefNote') : '';
 
       // When changesOnly, restrict to mutated entities and force applyMutations
       let localHidden: Set<number> | undefined;
@@ -293,7 +298,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Without any there is nothing to write.
         localIsolated = changedEntityIds(selectedModelId, mutationView, useViewerStore);
         if (localIsolated.size === 0) {
-          const message = t('exportChangesReviewDialog.noPendingChanges');
+          const message = [t('exportChangesReviewDialog.noPendingChanges'), georefNote].filter(Boolean).join(' ');
           toast.error(message);
           return { success: false, message };
         }
@@ -327,12 +332,12 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
       const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
-      const ifcxMsg = t('notices.export.ifcx', {
-        nodes: result.stats.nodeCount, meshes: result.stats.meshCount, properties: result.stats.propertyCount,
-      }) + losses;
+      const { nodeCount: nodes, meshCount: meshes, propertyCount: properties } = result.stats;
+      const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
+      exportedFormat = 'ifcx';
+      if (georefNote) return stepExportResult(ifcxMsg, [georefNote], t);
       if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
       else toast.success(ifcxMsg);
-      exportedFormat = 'ifcx';
       return { success: true, message: ifcxMsg };
 
     // ── Pre-IFC5 full export → STEP ──────────────────────────────────

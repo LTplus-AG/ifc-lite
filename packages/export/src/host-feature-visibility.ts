@@ -3,20 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Carries visibility between a host element and its openings and projections
- * for a visible-only STEP export. `getVisibleEntityIds` in
+ * Carries visibility between a host element and its openings, projections and
+ * surface features for a visible-only STEP export. `getVisibleEntityIds` in
  * `./visible-entity-ids.ts` classifies every entity first and calls this last.
  */
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { getFeatureElementTypes, isUnconditionalRootType } from './entity-type-sets.js';
+import { HOST_FEATURE_RELATIONS } from './host-feature-relations.js';
 import { extractRelationshipListRefsIndexed, extractRelationshipRefGroupsIndexed } from './reference-line-filter.js';
-
-const HOST_FEATURE_RELATIONS: ReadonlyArray<readonly [type: string, hostAttr: string, featureAttr: string]> = [
-  ['IFCRELVOIDSELEMENT', 'RelatingBuildingElement', 'RelatedOpeningElement'],
-  ['IFCRELPROJECTSELEMENT', 'RelatingElement', 'RelatedFeatureElement'],
-];
 
 interface HostFeatureEdge {
   readonly relId: number;
@@ -91,16 +87,16 @@ function computeSccs(
 }
 
 /**
- * Propagate visibility from building elements to their hosted openings and
- * projections using indexed iterative O(V + E) SCC + BFS traversal.
+ * Propagate visibility from building elements to their hosted openings,
+ * projections and surface features using indexed iterative O(V + E) SCC + BFS
+ * traversal.
  *
- * Resolves exact host/feature slots (`RelatingBuildingElement` /
- * `RelatedOpeningElement`, `RelatingElement` / `RelatedFeatureElement`) from
+ * Resolves the exact host/feature slots ({@link HOST_FEATURE_RELATIONS}) from
  * validated 6-slot STEP records and applies overlay mutations (both authored
  * and source-backed) via `effectiveAttributeRef` (#2347).
  *
- * A malformed or edited relation can hold a list where one reference belongs.
- * Such a list still hides a feature when any host it names is hidden, but it
+ * A malformed or edited relation can hold a list where one reference belongs,
+ * or one reference where a SET belongs. It still hides a feature when any host it names is hidden, but it
  * never brings one into the export, and it counts for nothing on a feature that
  * a valid relation to another known product hosts (#14411).
  */
@@ -142,8 +138,8 @@ export function propagateOpeningVisibility(
   const hostedFeatures = new Set<number>();
   const nodes = new Set<number>();
 
-  for (const [relType, hostAttr, featureAttr] of HOST_FEATURE_RELATIONS) {
-    const relIds = byType.get(relType) ?? [];
+  for (const { type, hostAttr, featureAttr, featureIsSet } of HOST_FEATURE_RELATIONS) {
+    const relIds = byType.get(type) ?? [];
     for (const relId of relIds) {
       // @raw-entity-enumeration-ok selected ids come from the effective bucket or a baked merge input above
       const entityRef = index ? index.get(relId) : dataStore.entityIndex.byId.get(relId);
@@ -200,16 +196,20 @@ export function propagateOpeningVisibility(
       // Infrastructure, spatial structure, and relationship entities are never
       // valid IfcElement hosts; ignoring them prevents malformed records from
       // promoting unrelated products under isolation.
-      if (relatingElementId !== undefined && relatedFeatureId !== undefined) {
+      const single = relatedFeatureId === undefined ? [] : [relatedFeatureId];
+      const features = featureIsSet ? listedFeatures : single;
+      if (relatingElementId !== undefined && features.length > 0) {
         if (isUnconditionalRoot(relatingElementId)) continue;
-        const edge: HostFeatureEdge = { relId, hostId: relatingElementId, featureId: relatedFeatureId };
-        edges.push(edge);
         nodes.add(relatingElementId);
-        nodes.add(relatedFeatureId);
-        const outList = outgoing.get(relatingElementId);
-        if (outList) outList.push(edge);
-        else outgoing.set(relatingElementId, [edge]);
-        hostedFeatures.add(relatedFeatureId);
+        let outList = outgoing.get(relatingElementId);
+        if (!outList) outgoing.set(relatingElementId, outList = []);
+        for (const featureId of features) {
+          const edge: HostFeatureEdge = { relId, hostId: relatingElementId, featureId };
+          edges.push(edge);
+          nodes.add(featureId);
+          outList.push(edge);
+          hostedFeatures.add(featureId);
+        }
         continue;
       }
       for (const hostId of relatingElementId === undefined ? listedHosts : [relatingElementId]) {

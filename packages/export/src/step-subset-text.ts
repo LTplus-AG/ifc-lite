@@ -2,10 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-/** The two text scans `parseStep` starts from: where the DATA section opens, and a record's leading string. */
+/** Two text reads of `parseStep` in `step-subset.ts` that need no parsed record. */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 /** The first attribute's text when it is a string literal, read without splitting the whole body. */
 export function firstStringSlot(body: string): string | null {

@@ -50,6 +50,12 @@ impl Plane {
         }
     }
 
+    /// The same plane seen from behind. Every signed distance has exactly the
+    /// opposite sign: [`Self::new`] would round the normal a second time.
+    pub(crate) fn reversed(&self) -> Self {
+        Self { point: self.point, normal: -self.normal }
+    }
+
     /// Calculate signed distance from point to plane
     /// Positive = in front, Negative = behind
     pub fn signed_distance(&self, point: &Point3<f64>) -> f64 {
@@ -442,7 +448,7 @@ impl ClippingProcessor {
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with_eps(mesh, plane, false)
+        self.clip_mesh_with_eps(mesh, plane)
             .map(|(clipped, _)| clipped)
     }
 
@@ -451,26 +457,29 @@ impl ClippingProcessor {
         plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal)
     }
 
-    /// [`Self::clip_mesh`], or [`Self::clip_half`] for `one_half`, also
-    /// returning the epsilon it classified with: a kept vertex lies up to that
-    /// far behind `plane`, so whoever looks for the section on the result has
-    /// to look that far too.
+    /// [`Self::clip_mesh`], also returning the epsilon it classified with: a
+    /// kept vertex lies up to that far behind `plane`, so whoever looks for the
+    /// section on the result has to look that far too.
+    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane) -> Result<(Mesh, f64)> {
+        let eps = self.clip_eps(mesh, plane);
+        Ok((self.clip_triangles(mesh, &mesh.indices, plane, eps), eps))
+    }
+
+    /// The part in front of `plane` of the triangles of `mesh` named by `indices`.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane, one_half: bool) -> Result<(Mesh, f64)> {
+    fn clip_triangles(&self, mesh: &Mesh, indices: &[u32], plane: &Plane, eps: f64) -> Mesh {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
-        let eps = self.clip_eps(mesh, plane);
-
         // Process each triangle
         let vert_count = mesh.positions.len() / 3;
-        for i in (0..mesh.indices.len()).step_by(3) {
-            if i + 2 >= mesh.indices.len() {
+        for i in (0..indices.len()).step_by(3) {
+            if i + 2 >= indices.len() {
                 break;
             }
-            let i0 = mesh.indices[i] as usize;
-            let i1 = mesh.indices[i + 1] as usize;
-            let i2 = mesh.indices[i + 2] as usize;
+            let i0 = indices[i] as usize;
+            let i1 = indices[i + 1] as usize;
+            let i2 = indices[i + 2] as usize;
 
             // Bounds check vertex indices
             if i0 >= vert_count || i1 >= vert_count || i2 >= vert_count {
@@ -496,17 +505,8 @@ impl ClippingProcessor {
 
             let triangle = Triangle::new(v0, v1, v2);
 
-            let only_touches = one_half
-                && [v0, v1, v2].iter().all(|v| plane.signed_distance(v) <= eps);
-
             // Clip triangle
             match plane_eps::clip_triangle_with_epsilon(&triangle, plane, eps) {
-                // Faces point away from their material, so a face on the plane
-                // that points into this half bounds the other one.
-                ClipResult::AllFront(tri)
-                    if only_touches && tri.cross_product().dot(&plane.normal) > 0.0 => {}
-                // The other half keeps this triangle whole.
-                ClipResult::Split(_) if only_touches => {}
                 ClipResult::AllFront(tri) => {
                     // Keep original triangle
                     add_triangle_to_mesh(&mut result, &tri);
@@ -523,7 +523,7 @@ impl ClippingProcessor {
             }
         }
 
-        Ok((result, eps))
+        result
     }
 }
 

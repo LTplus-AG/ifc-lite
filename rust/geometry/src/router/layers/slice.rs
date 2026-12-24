@@ -86,7 +86,7 @@ pub(super) fn slice_mesh_into_layers(
 
         let mut slab = match before_next {
             Some(plane) => {
-                let flipped = Plane::new(plane.point, -plane.normal);
+                let flipped = plane.reversed();
                 // band = remainder below the interface; remainder = above it.
                 match (
                     clipper.clip_half(&remainder, &flipped),

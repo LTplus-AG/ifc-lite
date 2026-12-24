@@ -351,3 +351,40 @@ fn slivers_on_an_interface_are_no_layer() {
         assert_eq!(ids(&host), [100], "offset {offset}, swapped {swap}");
     }
 }
+
+/// A sliver across a sloping boundary goes to one layer. The layers are cut with
+/// the plane and the plane turned round, which have to be exact opposites: the
+/// corners of these slivers are about as far in front as behind.
+#[test]
+fn issue_14768_a_sliver_across_a_sloping_boundary_goes_to_one_layer() {
+    use super::stack::VisualLayer;
+    let layers = [100, 101].map(|material_id| VisualLayer { material_id, thickness_m: 5. });
+    let normal = crate::Vector3::new(1., 2., 0.);
+    let (x, y) = (990., 610.);
+    let point = crate::Point3::new(f64::from(x), f64::from(y), 0.);
+    let plane = crate::csg::Plane::new(point, normal);
+    // Along the boundary, one corner a little in front of it and one behind.
+    let step = 0.000_122_070_31;
+    for (along, step) in (1..=20_u8).flat_map(|i| [step, -step].map(|step| (f32::from(i) / 4., step))) {
+        let mut host = Mesh::new();
+        // A box on either side of the boundary, away from it.
+        for from in [-6., 5.] {
+            let first = host.positions.len() as u32 / 3;
+            for z in [0., 1.] {
+                for (dx, dy) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                    host.positions.extend([x + from + dx, y + from + dy, z]);
+                }
+            }
+            let faces =
+                [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+            host.indices.extend(faces.map(|i: u32| first + i));
+        }
+        let sliver = [x + 2. * along + step, y - along, 0., x - 6. - step, y + 3., 0., x + 3., y - 1.5, 0.];
+        host.positions.extend(sliver);
+        host.indices.extend([16, 17, 18]);
+
+        let slabs = super::slice::slice_mesh_into_layers(&host, &layers, std::slice::from_ref(&plane));
+        let kept: Vec<usize> = slabs.sub_meshes.iter().map(|sub| sub.mesh.triangle_count()).collect();
+        assert!(kept == [12, 13] || kept == [13, 12], "first corner {along} along, step {step}: {kept:?}");
+    }
+}

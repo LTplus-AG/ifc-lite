@@ -42,6 +42,7 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod close_open;
 mod weld;
 #[cfg(test)]
 use weld::WELD_SCALE;
@@ -69,6 +70,9 @@ struct OrientScratch {
     /// component's span, signed volume and authored winding in it (#7755).
     closed_tris: Vec<usize>,
     closed_spans: Vec<nesting::ClosedSpan>,
+    /// Seed triangles of orientable, consistently-wound open components (#15035).
+    /// Untouched on closed meshes (cleared lazily on the first open component).
+    open_seeds: Vec<u32>,
 }
 
 thread_local! {
@@ -200,17 +204,21 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     // splits struct fields) let a read-only closure borrow one buffer while another
     // is mutated.
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
-    let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans } = &mut scratch;
-    let (tv, exact_weld) = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
-
-    // A triangle's welded corners, wound as `flipped` says.
+    let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans, open_seeds } = &mut scratch;
+    let exact_weld = weld::build_corners(mesh, vertex_count, vid_of, vpos, corner);
+    let indexed = vertex_count < mesh.indices.len();
+    let corner = corner.as_slice();
+    let triangles = if indexed { mesh.indices.as_slice() } else { corner }.as_chunks::<3>().0;
+    let tv = move |t: usize| {
+        let ids = triangles[t];
+        if indexed { ids.map(|i| corner[i as usize]) } else { ids }
+    };
     let corners = |t: usize, flipped: bool| {
         let v = tv(t);
         let (i0, i1, i2) = if flipped { (v[0], v[2], v[1]) } else { (v[0], v[1], v[2]) };
         [vpos[i0 as usize], vpos[i1 as usize], vpos[i2 as usize]]
     };
 
-    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
     edge_tris.reset(ntri, vpos.len());
     for t in 0..ntri {
         let v = tv(t);
@@ -220,60 +228,39 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         if v[2] != v[0] { edge_tris.push(v[2], v[0], base + 2); }
     }
 
-    // `clear()` + `resize(ntri, false)` reproduces the original `vec![false; ntri]`.
-    flip.clear();
-    flip.resize(ntri, false);
-    visited.clear();
-    visited.resize(ntri, false);
+    flip.clear(); flip.resize(ntri, false);
+    visited.clear(); visited.resize(ntri, false);
     closed_tris.clear(); closed_spans.clear();
-    let mut any_flip = false;
-    // The verdict, folded across components as they are discovered. `all_*`
-    // start TRUE because they are conjunctions over the components; a mesh with
-    // zero components never reaches here (`ntri < 2` bailed above), and a
-    // vacuously closed component or an inexact weld clears them below.
-    let mut verdict = OrientVerdict {
-        flipped: false,
-        all_closed: true,
-        all_orientable: true,
-        components: 0,
-    };
+    let mut repair_count = 0u32;
+    let mut verdict = OrientVerdict { flipped: false, all_closed: true, all_orientable: true, components: 0 };
 
     for seed in 0..ntri {
-        if visited[seed] {
-            continue;
-        }
+        if visited[seed] { continue; }
         verdict.components += 1;
-        // BFS the component, propagating a consistent orientation. `comp`/`stack`
-        // are cleared per component (pre-pool freshly allocated them) — identical order.
         comp.clear();
         stack.clear();
         stack.push(seed);
         visited[seed] = true;
         let mut orientable = true;
         // Only a CLOSED manifold (every welded edge shared by exactly two tris) has
-        // a meaningful "outward". An OPEN component — an `IfcTriangulatedFaceSet`
-        // TIN (`Closed=.F.`), a `SurfaceModel` sheet — would be flipped by its
-        // (meaningless) signed volume, reversing the authored normals. Track any
-        // boundary/non-manifold edge and leave such a component untouched.
-        let mut closed = true;
+        // a meaningful "outward". Open / non-manifold components stay untouched.
+        let mut open_slot = u32::MAX;
 
         while let Some(t) = stack.pop() {
             comp.push(t);
             let v = tv(t);
-            // Effective directed edges of t given its current flip.
             let dirs = if flip[t] {
                 [(v[0], v[2]), (v[2], v[1]), (v[1], v[0])]
             } else {
                 [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])]
             };
             for (slot, &(a, b)) in dirs.iter().enumerate() {
-                if a == b {
-                    continue;
-                }
+                if a == b { continue; }
                 let key = if a < b { (a, b) } else { (b, a) };
                 let original_slot = if flip[t] { 2 - slot } else { slot };
-                let (closed_edge, neighbors) = edge_tris.neighbors(key, t * 3 + original_slot);
-                if !closed_edge { closed = false; }
+                let half = t * 3 + original_slot;
+                let (closed_edge, neighbors) = edge_tris.neighbors(key, half);
+                if !closed_edge { open_slot = half as u32; }
                 for (nb, same_dir) in neighbors {
                     if nb == usize::MAX || nb == t { continue; }
                     let need_flip = same_dir.map_or_else(|| {
@@ -285,43 +272,52 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
                         flip[nb] = need_flip;
                         stack.push(nb);
                     } else if flip[nb] != need_flip {
-                        orientable = false; // contradiction (non-orientable)
+                        orientable = false;
                     }
                 }
             }
         }
 
-        // A lone needle or collapsed triangle is closed only vacuously (it
-        // pairs with itself or has no edge); the flips keep the plain answer.
+        let closed = open_slot == u32::MAX;
         verdict.all_closed &= closed && comp.len() > 1;
         verdict.all_orientable &= orientable;
 
         if !orientable || !closed {
+            let mut any_internal_flip = false;
             for &t in comp.iter() {
-                flip[t] = false; // open / non-orientable — leave winding as authored
+                any_internal_flip |= flip[t];
+                flip[t] = false;
+            }
+            if orientable && !any_internal_flip {
+                close_open::record_open_seed(open_seeds, repair_count == 0, seed as u32, open_slot);
+                repair_count += 1;
             }
             continue;
         }
 
-        // Which way it faces is decided once all are known (`nesting`); only its
-        // signed volume (AABB-centred, `kernel::signed_volume`) is taken here.
         let vol6 = signed_volume6_of(comp.iter().map(|&t| corners(t, flip[t])));
         closed_spans.push(nesting::ClosedSpan::new(closed_tris.len(), comp, flip, vol6));
         closed_tris.extend_from_slice(comp);
     }
 
+    if repair_count > 0 && exact_weld {
+        close_open::try_repair_open(&mut close_open::RepairCtx {
+            mesh, indexed, corner, vid_of, vpos, edge_tris, visited, stack, open_seeds, closed_tris, closed_spans, verdict: &mut verdict,
+        });
+    }
+
     // Face every closed component outward; a nested cavity faces inward (#7755).
     nesting::face_closed_components(closed_spans, closed_tris, flip, &corners);
 
-    for t in 0..ntri {
-        if flip[t] {
+    let mut any_flip = false;
+    for (t, &f) in flip.iter().enumerate() {
+        if f {
             mesh.indices.swap(3 * t + 1, 3 * t + 2);
             any_flip = true;
         }
     }
     verdict.flipped = any_flip;
     verdict.withdraw_topology_unless(exact_weld);
-    // Field borrows have ended (NLL); hand the now-warm scratch back to this worker.
     ORIENT_SCRATCH.with(|c| *c.borrow_mut() = Some(scratch));
     verdict
 }

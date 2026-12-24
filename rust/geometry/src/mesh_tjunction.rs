@@ -32,6 +32,9 @@ pub(super) enum Repair { None, Split, Watertight, ExactIndexed }
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
     /// only when the neighbouring face shares the original edge indices (#7292).
+    /// A thin triangle whose place that leaves open stays, so a closed operand is
+    /// still closed when it is cut (#14763). One without area is no help to the
+    /// kernel and always goes: where that leaves a hole, every sliver goes.
     /// Positions, normals and parallel vertex buffers are never extended or moved.
     pub(crate) fn clean_degenerate_exact_indexed(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, Repair::ExactIndexed);
@@ -44,21 +47,25 @@ impl Mesh {
         let whole = self.indices.len() / 3 * 3;
         // Slivers that stay, by the offset of their first index.
         let mut held: FxHashSet<usize> = FxHashSet::default();
+        let mut drop_all = false;
         for round in 0.. {
-            let (mut kept, slivers) = self.sort_out_slivers(h_eps, repair, &held);
+            let (mut kept, slivers) = self.sort_out_slivers(h_eps, &held);
             if repair == Repair::None || slivers.is_empty() {
                 self.replace_triangles(kept, whole);
                 return;
             }
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let corners: Vec<[u32; 3]> = slivers.iter().map(|&at| self.triangle(at)).collect();
-            split_across_dropped_slivers(self, &mut kept, &corners, h_eps, repair, MAX_REPEAT_PASSES);
-            if repair != Repair::Watertight {
+            // An operand's faces are split at exactly straight corners only.
+            let mut split_at = corners.clone();
+            split_at.retain(|&tri| repair != Repair::ExactIndexed || self.has_no_area(tri));
+            split_across_dropped_slivers(self, &mut kept, &split_at, h_eps, repair, MAX_REPEAT_PASSES);
+            if repair == Repair::Split {
                 self.replace_triangles(kept, whole);
                 return;
             }
             let opened = opened::opened_edges(self, &self.indices[..whole], &kept, &corners);
-            if opened.is_empty() {
+            if opened.is_empty() || drop_all {
                 self.replace_triangles(kept, whole);
                 return;
             }
@@ -67,9 +74,18 @@ impl Mesh {
             self.positions.truncate(positions);
             self.normals.truncate(normals);
             let before = held.len();
-            held.extend(slivers.iter().zip(&corners).filter(|(_, tri)| opened.touches(self, **tri)).map(|(&at, _)| at));
+            for (&at, &tri) in slivers.iter().zip(&corners) {
+                if opened.touches(self, tri) && (repair == Repair::Watertight || !self.has_no_area(tri)) {
+                    held.insert(at);
+                }
+            }
             if held.len() == before || round == MAX_REPEAT_PASSES {
-                held.extend(slivers);
+                if repair == Repair::Watertight {
+                    held.extend(slivers);
+                } else {
+                    held.clear();
+                    drop_all = true;
+                }
             }
         }
     }
@@ -77,7 +93,7 @@ impl Mesh {
     /// The triangles to keep, and the offsets of the slivers under `h_eps` that
     /// are not `held`. Invalid triangles and those with two corners in one
     /// place are in neither.
-    fn sort_out_slivers(&self, h_eps: f64, repair: Repair, held: &FxHashSet<usize>) -> (Vec<u32>, Vec<usize>) {
+    fn sort_out_slivers(&self, h_eps: f64, held: &FxHashSet<usize>) -> (Vec<u32>, Vec<usize>) {
         let vertex_count = self.positions.len() / 3;
         let mut kept = Vec::with_capacity(self.indices.len());
         let mut slivers = Vec::new();
@@ -93,14 +109,16 @@ impl Mesh {
                 continue;
             };
             if height < h_eps && !held.contains(&(k * 3)) {
-                if repair != Repair::ExactIndexed || exact_collinear([a, b, c]) {
-                    slivers.push(k * 3);
-                }
+                slivers.push(k * 3);
                 continue; // collinear / zero-area sliver
             }
             kept.extend_from_slice(tri);
         }
         (kept, slivers)
+    }
+
+    fn has_no_area(&self, tri: [u32; 3]) -> bool {
+        exact_collinear(tri.map(|i| pos_of(self, i)))
     }
 
     fn triangle(&self, at: usize) -> [u32; 3] {

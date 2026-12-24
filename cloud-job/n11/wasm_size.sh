@@ -31,7 +31,7 @@ export IFC_LITE_REQUIRE_FRESH_WASM=1
 
 measure() {
   local label=$1 sha=$2
-  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q --deepen=10 origin 2>/dev/null || git fetch -q origin "$sha"
   git checkout -q -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts 2>/dev/null || true
   git checkout -q --detach "$sha"
   bash scripts/build-wasm.sh > "$HOME/wasm-build-${label}.log" 2>&1 || { tail -40 "$HOME/wasm-build-${label}.log"; echo "RESULT STOP build-wasm failed for $label"; exit 1; }

@@ -26,7 +26,6 @@ run_t() {
 
 run_t unit-slabs cargo test --locked -p ifc-lite-geometry --lib the_slabs_of_a_wall
 run_t unit-layered-wall cargo test --locked -p ifc-lite-geometry --lib layered_wall
-run_t unit-winding cargo test --locked -p ifc-lite-geometry --lib winding::tests
 run_t feat-csg-gates cargo test --locked -p ifc-lite-geometry --no-fail-fast --features csg_manifold_gate,csg_topology_gate
 run_t feat-retained cargo test --locked -p ifc-lite-geometry --no-fail-fast --features retained-runtime
 

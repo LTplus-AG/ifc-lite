@@ -41,8 +41,10 @@ export function siConverterFor(units: ProjectUnits) {
  * common file that declares no `MASSDENSITYUNIT` converts by 1.
  */
 export function densitySiConverterFor(units: ProjectUnits) {
-  const fileUnit = units.unitForMeasure('IFCMASSDENSITYMEASURE')
-    ?? { symbol: 'kg/m³', siScale: 1.0 };
+  const declared = units.unitForMeasure('IFCMASSDENSITYMEASURE');
+  // A density in a unit that cannot be read is no number of kilograms (#14926).
+  if (!declared && !units.isOmitted('MASSDENSITYUNIT')) return () => Number.NaN;
+  const fileUnit = declared ?? { symbol: 'kg/m³', siScale: 1.0 };
   const from = resolveFromUnit('MASSDENSITYUNIT', fileUnit);
   return (value: number): number => convertValue(value, from, { scale: 1 });
 }

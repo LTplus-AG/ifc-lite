@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ProjectUnits } from './project-units.js';
+import { measureUnit } from './project-units-symbols.js';
+import type { CollectedQuantity } from './quantity-collect.js';
+import { QUANTITY_UNIT_TYPE, quantitySiScale } from './quantity-scale.js';
 
 /**
  * Scale a property value to base SI, using the file's declared units.
@@ -57,12 +60,38 @@ export function roundToScale(value: number): number {
  * transform every model-diff fingerprint adapter (CLI, viewer, MCP) applies to
  * a measure-typed `IfcPropertySingleValue` before hashing it. Shared here so
  * the three adapters cannot drift the way three independent copies would.
+ * A measure whose project unit cannot be read answers {@link inUnknownUnit}.
  */
 export function scaledPropertyValue(
   value: unknown,
   dataType: string | undefined,
   projectUnits: ProjectUnits,
 ): unknown {
+  const measure = typeof value === 'number' && dataType ? measureUnit(dataType) : undefined;
+  if (measure?.kind === 'typed' && !projectUnits.resolvedForUnitType(measure.unitType) && !projectUnits.isOmitted(measure.unitType)) {
+    return inUnknownUnit(value as number, projectUnits.writtenAs(measure.unitType));
+  }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
   return typeof scaled === 'number' ? roundToScale(scaled) : scaled;
+}
+
+/**
+ * The same for a quantity: its rounded SI value, or {@link inUnknownUnit} when
+ * its own unit or the project's cannot be read. How the file writes an own
+ * unit is not kept with the quantity, so only the number tells two apart then.
+ */
+export function scaledQuantityValue(quantity: CollectedQuantity, projectUnits: ProjectUnits): number | string {
+  const scale = quantitySiScale(quantity, projectUnits), unitType = QUANTITY_UNIT_TYPE[quantity.type];
+  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale);
+  return inUnknownUnit(quantity.value, quantity.explicitUnitUnresolved || !unitType ? '' : projectUnits.writtenAs(unitType));
+}
+
+/**
+ * A number in a unit that cannot be read, to compare with another file's
+ * (#14926). As a bare number it would equal the same number in any other unit,
+ * and as `NaN` it would equal every other unknown one. So it is compared as the
+ * number in the file, together with how the file writes the unit.
+ */
+function inUnknownUnit(value: number, writtenAs: string): string {
+  return `${roundToScale(value)} ? ${writtenAs}`.trimEnd();
 }

@@ -15,9 +15,8 @@ import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
   extractClassificationsOnDemand,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore,
   type ProjectUnits,
 } from '@ifc-lite/parser';
@@ -86,8 +85,8 @@ export function buildDataInput(
       name: set.name,
       quantities: set.quantities
         .filter((quantity) => !isGeometricDataName(quantity.name))
-        // Scaled to base SI, then rounded (`quantitySiScale`/`roundToScale`).
-        .map((quantity) => ({ name: quantity.name, value: roundToScale(quantity.value * quantitySiScale(quantity, units)) })),
+        // Scaled to base SI, then rounded (`scaledQuantityValue`).
+        .map((quantity) => ({ name: quantity.name, value: scaledQuantityValue(quantity, units) })),
     }))
     .filter((set) => set.quantities.length > 0);
 

@@ -4,8 +4,10 @@
 
 import { ROOF_ATTACHMENT } from '../edit/wall-base-solid.js';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
+import { extractProjectUnits, extractQuantitiesOnDemand, ProjectUnits, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet, QuantityType } from '@ifc-lite/data';
+import { quantityUnitScales } from '../base-quantities-units.js';
+import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import { readWallMetres } from '../wall-size-edit.js';
 
 export const WALL_QTO = 'Qto_WallBaseQuantities';
@@ -39,6 +41,10 @@ export function snapshotWallQuantities(store: IfcDataStore, view: MutablePropert
  * so a set that exists only in the file is kept true too. Without a gross
  * value, the set's Length, Height and Width give the gross prism, else the
  * wall's own `geometry` (metres, read before the resize).
+ *
+ * Where a unit cannot be read, a gross and a net value in that same unit still
+ * keep their difference. A net value in another unit than its gross one cannot
+ * be worked out then, and is taken out rather than left wrong (#14926).
  */
 export function scaleWallQuantities(
   store: IfcDataStore, view: MutablePropertyView, wallId: number, k: number, geometry?: WallGeometry, before?: QuantitySet | null,
@@ -68,12 +74,14 @@ export function scaleWallQuantities(
   };
   // Without the gross value, the set's own Length × Height (× Width) is the gross prism it stands for.
   const length = si(value('Length')), width = si(value('Width')), h = si(height);
+  // A body in a unit that cannot be read is not in metres.
+  const metres = geometry && quantityUnitScales(store).lengthKnown ? geometry : undefined;
   // The set's own dimensions first (they are what its other values were measured with), then the wall's geometry.
   const grossFromSet = {
     GrossSideArea: length !== undefined && h !== undefined ? length * h
-      : geometry ? geometry.length * geometry.height : undefined,
+      : metres ? metres.length * metres.height : undefined,
     GrossVolume: length !== undefined && width !== undefined && h !== undefined ? length * width * h
-      : geometry ? geometry.length * geometry.thickness * geometry.height : undefined,
+      : metres ? metres.length * metres.thickness * metres.height : undefined,
   };
   for (const [gross, net] of [['GrossSideArea', 'NetSideArea'], ['GrossVolume', 'NetVolume']] as const) {
     const g = value(gross), n = value(net);
@@ -82,7 +90,16 @@ export function scaleWallQuantities(
     // Openings are the same before and after, so the net value changes by exactly the gross change.
     const beforeSi = si(g) ?? grossFromSet[gross];
     const netScale = scaleOf(n);
-    set(net, beforeSi !== undefined && netScale !== undefined ? n.value + beforeSi * (k - 1) / netScale : n.value * k);
+    if (beforeSi !== undefined && netScale !== undefined) set(net, n.value + beforeSi * (k - 1) / netScale);
+    // Two values in the project's unit are in one unit, whichever it is.
+    else if (g && !hasOwnUnit(g) && !hasOwnUnit(n)) set(net, n.value + g.value * (k - 1));
+    else if (netScale === undefined || (g && scaleOf(g) === undefined)) {
+      // A view without the file's quantities cannot take one out. The callers' edit is atomic, so nothing is written then.
+      if (!view.deleteQuantity(wallId, WALL_QTO, net)) {
+        throw new Error(`${net} of wall #${wallId} cannot follow its new height, because a unit it needs cannot be read`);
+      }
+      console.warn(`[quantities] ${net} of wall #${wallId} is taken out: its height changed, and a unit it needs cannot be read`);
+    } else set(net, n.value * k);
   }
 }
 
@@ -107,8 +124,10 @@ export function wallQuantityBaseline(store: IfcDataStore, view: MutablePropertyV
   // pre-cut Height, with its own declared unit.
   const height = before?.quantities.find(q => q.name === 'Height');
   if (!height) return from;
-  const units = extractProjectUnits(store.source, store.entityIndex);
-  const baseline = height.value * quantitySiScale(height, units);
+  // In the project's unit it is a length like those of the body, whose unit cancels out even where it cannot be read.
+  const scale = hasOwnUnit(height) ? quantitySiScale(height, ProjectUnits.empty()) : getModelLengthUnitScale(store);
+  if (Number.isNaN(scale)) throw new Error(`The unit of the Height quantity of wall #${wallId} cannot be read, so its quantities cannot follow its new height`);
+  const baseline = height.value * scale;
   return Number.isFinite(baseline) && baseline > 0 ? baseline : from;
 }
 
@@ -116,3 +135,6 @@ function explicitScale(quantity: Quantity): number | undefined {
   return 'explicitUnitSiScale' in quantity && typeof quantity.explicitUnitSiScale === 'number'
     ? quantity.explicitUnitSiScale : undefined;
 }
+
+const hasOwnUnit = (quantity: Quantity): boolean =>
+  explicitScale(quantity) !== undefined || quantity.explicitUnitUnresolved === true;

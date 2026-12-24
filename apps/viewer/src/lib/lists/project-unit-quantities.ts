@@ -9,8 +9,9 @@
  * square-metre project) is stored raw, so without this step it is summed as if
  * it were 5,000,000 m2. Re-express such a quantity in the project's unit.
  *
- * A member `Unit` that does not resolve yields NaN (never an inherited guess);
- * the list engine renders a non-finite quantity as an empty cell.
+ * Where the member's `Unit` or the project's cannot be read there is no such
+ * number. The quantity then keeps the one it has, marked `explicitUnitUnresolved`,
+ * and the list engine shows it as text that no sum counts (#14926).
  *
  * The conversion lives in `createProjectUnitListDataProvider`, used where list
  * and schedule values are produced. The plain `createListDataProvider` keeps
@@ -54,6 +55,7 @@ function quantitySetsInProjectUnits(store: IfcDataStore, sets: QuantitySet[]): Q
       const { explicitUnitSiScale: _scale, explicitUnitUnresolved: _unresolved, explicitUnit: _symbol, ...own } = quantity;
       // `own` carries no explicit unit, so this is the project's scale for the quantity's type.
       const projectScale = quantitySiScale(own, units);
+      if (Number.isNaN(ownScale) || Number.isNaN(projectScale)) return { ...quantity, explicitUnitUnresolved: true };
       // Keep the precision of the numeric cell used by sums and exports.
       const value = ownScale === projectScale ? quantity.value : quantity.value * (ownScale / projectScale);
       return { ...own, value };

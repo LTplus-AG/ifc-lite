@@ -51,6 +51,7 @@ export interface MeasureValue {
   values: ReadonlyArray<string | number>;
   unit?: string;
   valueUnits: ReadonlyArray<string | undefined>;
+  /** `NaN` for a value whose unit cannot be read. */
   valueSiScales: ReadonlyArray<number | undefined>;
   /** Properties only: one display value per matched property, a list or table as its joined text. */
   displayValues?: ReadonlyArray<string>;
@@ -108,9 +109,10 @@ function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, st
       // Every candidate of a list, enumerated or table value (#5475); they
       // share the property's unit.
       const unit = p.unit ?? projectUnitSymbol(store, p.dataType);
-      // A unit with an offset (°F) has no SI factor alone: the value stays as written.
+      // A unit with an offset (°F) has no SI factor alone: the value stays as written. An own unit without a scale
+      // could not be read.
       const siScale = p.unit !== undefined
-        ? (p.unitSiOffset === undefined ? p.unitSiScale : undefined)
+        ? (p.unitSiOffset === undefined ? p.unitSiScale ?? Number.NaN : undefined)
         : projectSiScale(store, p.dataType);
       displayValues.push(stringifyValue(p.value));
       for (const value of propertyCandidates(p)) {

@@ -122,3 +122,10 @@ export const UNIT_SCALE_COMBINED_PROPERTY_EDITED_MODEL = unitScaledCombinedModel
   '4000.',
   '3000.',
 );
+
+/** The combined metre model with the same numbers, in a length unit that says no size (#14926). */
+export const UNIT_SCALE_COMBINED_UNKNOWN_MODEL = unitScaledCombinedModel(
+  "#31= IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'stick');",
+  '4.0',
+  '2.5',
+);

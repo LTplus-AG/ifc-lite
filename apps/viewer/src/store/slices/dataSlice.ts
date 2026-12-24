@@ -11,7 +11,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../types.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
-import { modelDataPatch, modelGeometry, recolouredGeometry } from './dataSlice.modelWrites.js';
+import { backupWithout, modelDataPatch, modelGeometry, recolouredGeometry, recolouredModelsPatch } from './dataSlice.modelWrites.js';
 
 /**
  * Cross-slice state that dataSlice reads/writes via the combined store.
@@ -51,10 +51,10 @@ export interface DataSlice {
    * First write per entity wins, so successive overrides never clobber the
    * ORIGINAL color with an intermediate one. Null when nothing is overridden.
    *
-   * Only `updateMeshColors(updates, { override: true })` records here. The
-   * loader's own deferred IFC style/material pass goes through the same action
-   * WITHOUT that flag, precisely so a later reset restores the model's IFC
-   * colors rather than stripping them back to the pre-style defaults.
+   * Only `overrideMeshColors` records here. The loader's own deferred IFC
+   * style/material pass goes through `updateMeshColors`, precisely so a later
+   * reset restores the model's IFC colors rather than stripping them back to
+   * the pre-style defaults.
    */
   meshColorBackup: Map<number, [number, number, number, number]> | null;
 
@@ -78,21 +78,18 @@ export interface DataSlice {
   bumpGeometryContentVersion: () => void;
   releaseGeometryMemory: () => void;
   /**
-   * Persist mesh color changes in geometryResult (used for IFC style/material
-   * updates).
-   *
-   * Pass `{ override: true }` when the colors are a *temporary* override on top
-   * of whatever the mesh already shows (the embed API's `SET_COLORS`): the
-   * displaced colors are captured in `meshColorBackup` so `resetMeshColors`
-   * can put them back. The loader's IFC style pass deliberately omits it — the
-   * colors it writes ARE the model's colors, and backing them up would make a
-   * later reset strip the model's styling.
+   * Persist the colors of a model's own IFC styles and materials in its
+   * geometryResult. They ARE the model's colors, so they are not backed up: a
+   * later reset must not strip the model's styling.
    */
-  updateMeshColors: (
-    modelId: string | null,
-    updates: Map<number, [number, number, number, number]>,
-    options?: { override?: boolean },
-  ) => void;
+  updateMeshColors: (modelId: string | null, updates: Map<number, [number, number, number, number]>) => void;
+  /**
+   * Put temporary colors on top of whatever the meshes show (the embed API's
+   * `SET_COLORS`), in every model that has one of the elements (#14917). The
+   * displaced colors are captured in `meshColorBackup`, so `resetMeshColors`
+   * can put them back.
+   */
+  overrideMeshColors: (updates: Map<number, [number, number, number, number]>) => void;
   /**
    * Pending mesh removals for the renderer. Authoring actions (split, delete)
    * push globalIds here; `useGeometryStreaming` flushes them on the next frame
@@ -186,18 +183,13 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   setGeometryResult: (modelId, geometryResult) => set((state) => {
     const patch = modelDataPatch(state, modelId, { geometryResult });
     if (!patch) return {};
-    // Replacing the geometry invalidates the colour backup: it maps global
-    // express id -> the element's ORIGINAL colour, and the incoming meshes
-    // reuse those ids for different elements. `useIfcFederation` calls this on
-    // an ACTIVE-MODEL SWITCH, so without this `resetMeshColors` restores the
-    // model you just left onto the one you just opened.
-    //
-    // Keyed on IDENTITY, not on every call: a redundant set of the same object
-    // changes nothing, and dropping the backup there would destroy a live undo
-    // for no gain -- the mistake this fix already made once, in `removeModel`.
-    const backup = 'geometryResult' in patch && geometryResult !== state.geometryResult ? { meshColorBackup: null } : {};
+    // Replacing the geometry invalidates the model's part of the colour backup: the incoming meshes
+    // can reuse its ids for different elements, and a reset would then paint the old colours on them.
+    // Keyed on IDENTITY, not on every call: a redundant set of the same object changes nothing, and
+    // dropping the backup there would destroy a live undo for no gain.
+    const meshColorBackup = backupWithout(state.meshColorBackup, modelGeometry(state, modelId), geometryResult);
 
-    return { ...patch, geometryUpdateTick: state.geometryUpdateTick + 1, ...backup };
+    return { ...patch, geometryUpdateTick: state.geometryUpdateTick + 1, meshColorBackup };
   }),
 
   setBoundedGeometryMode: (boundedGeometryMode) => set({ boundedGeometryMode }),
@@ -224,26 +216,21 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     return { ...modelDataPatch(state, state.activeModelId, { geometryResult }), geometryUpdateTick: state.geometryUpdateTick + 1 };
   }),
 
-  updateMeshColors: (modelId, updates, options) => set((state) => {
+  updateMeshColors: (modelId, updates) => set((state) => {
     const geometry = modelGeometry(state, modelId);
     if (geometry === undefined) return {}; // the model is gone, and with it what these colors are for
     // Clone the Map to prevent external mutation
     const pendingMeshColorUpdates = new Map(updates);
     // No geometry in the store yet: still queue the renderer's recoloring.
     if (!geometry) return { pendingMeshColorUpdates };
+    return { ...modelDataPatch(state, modelId, { geometryResult: recolouredGeometry(geometry, updates) }), pendingMeshColorUpdates };
+  }),
 
-    // Capture the displaced color for every entity this call overrides that
-    // isn't already backed up — first write wins, so repeated overrides don't
-    // clobber the ORIGINAL color with an intermediate one. Only for override
-    // callers: see `meshColorBackup`.
-    const meshColorBackup = options?.override ? new Map(state.meshColorBackup ?? []) : null;
-    const geometryResult = recolouredGeometry(geometry, pendingMeshColorUpdates, meshColorBackup
-      ? (id, color) => { if (!meshColorBackup.has(id)) meshColorBackup.set(id, color); } : undefined);
-    return {
-      ...modelDataPatch(state, modelId, { geometryResult }),
-      pendingMeshColorUpdates,
-      ...(meshColorBackup ? { meshColorBackup } : {}),
-    };
+  overrideMeshColors: (updates) => set((state) => {
+    // First write wins, so repeated overrides don't clobber the ORIGINAL color with an intermediate one.
+    const backup = new Map(state.meshColorBackup ?? []);
+    const patch = recolouredModelsPatch(state, updates, (id, color) => { if (!backup.has(id)) backup.set(id, color); });
+    return { ...patch, pendingMeshColorUpdates: new Map(updates), meshColorBackup: backup.size > 0 ? backup : null };
   }),
 
   setPendingColorUpdates: (updates) => set((state) => ({ pendingColorUpdates: new Map(updates), colorPresentationRevision: state.colorPresentationRevision + 1 })),
@@ -262,17 +249,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
       return {};
     }
 
-    if (!state.geometryResult) {
-      // Federation mode: no local geometryResult to restore colors on; still
-      // forward the restore to the renderer's pending queue.
-      return { pendingMeshColorUpdates: new Map(backup), meshColorBackup: null };
-    }
-
-    return {
-      ...modelDataPatch(state, state.activeModelId, { geometryResult: recolouredGeometry(state.geometryResult, backup) }),
-      pendingMeshColorUpdates: new Map(backup),
-      meshColorBackup: null,
-    };
+    return { ...recolouredModelsPatch(state, backup), pendingMeshColorUpdates: new Map(backup), meshColorBackup: null };
   }),
 
   setPendingMeshRemovals: (ids) => set((state) => {

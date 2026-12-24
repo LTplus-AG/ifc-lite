@@ -49,6 +49,40 @@ export function modelGeometry(state: ModelDataState, modelId: string | null): Ge
   return modelId === state.activeModelId ? state.geometryResult : undefined;
 }
 
+/**
+ * The patch that recolours elements in whichever models have them (#14917). A model without any of
+ * them keeps its geometry object. `onReplaced` gets each colour that is replaced.
+ */
+export function recolouredModelsPatch(
+  state: ModelDataState,
+  colors: ReadonlyMap<number, Color>,
+  onReplaced?: (expressId: number, color: Color) => void,
+): Pick<ModelDataState, 'models' | 'geometryResult'> {
+  let next = state;
+  // The active id is listed too: a store without models has its geometry in the mirror alone.
+  for (const modelId of new Set([...state.models.keys(), state.activeModelId])) {
+    const geometry = modelGeometry(next, modelId);
+    if (!geometry?.meshes.some((mesh) => colors.has(mesh.expressId))) continue;
+    next = { ...next, ...modelDataPatch(next, modelId, { geometryResult: recolouredGeometry(geometry, colors, onReplaced) }) };
+  }
+  return { models: next.models, geometryResult: next.geometryResult };
+}
+
+/**
+ * What is left of the colour backup when a model's geometry `before` is replaced by `after`: the new
+ * meshes can use the same ids for other elements, or show them in another colour. Entries of other models stay.
+ */
+export function backupWithout(
+  backup: Map<number, Color> | null,
+  before: GeometryResult | null | undefined,
+  after: GeometryResult | null,
+): Map<number, Color> | null {
+  if (!backup || before === after) return backup;
+  const kept = new Map(backup);
+  for (const geometry of [before, after]) for (const mesh of geometry?.meshes ?? []) kept.delete(mesh.expressId);
+  return kept.size > 0 ? kept : null;
+}
+
 /** `geometry` with new mesh colours. `onReplaced` gets each colour that is replaced. */
 export function recolouredGeometry(
   geometry: GeometryResult,

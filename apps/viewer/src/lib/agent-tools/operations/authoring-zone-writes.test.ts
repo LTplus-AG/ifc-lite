@@ -56,7 +56,7 @@ async function prepare(): Promise<string> {
 test('a recolour between prepare and apply does not void the reviewed zone writeback (#10669)', async () => {
   const token = await prepare();
   const before = useViewerStore.getState();
-  before.updateMeshColors('m1', new Map([[WALL_ID, [1, 0, 0, 1]]]), { override: true });
+  before.overrideMeshColors(new Map([[WALL_ID, [1, 0, 0, 1]]]));
   assert.notEqual(useViewerStore.getState().models, before.models, 'the recolour replaced the models Map');
   const applied = await execute('zones.writeback.apply', { token });
   assert.equal(applied.isError, false, applied.text);

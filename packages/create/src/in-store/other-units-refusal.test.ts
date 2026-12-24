@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
 import { describe, expect, it } from 'vitest';
 import type { SpatialAnchor } from './anchor.js';
 import { copyBatchInStore } from './copy-batch.js';
@@ -10,8 +11,10 @@ import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 import { setElementSizeInStore } from './element-size-edit.js';
 import { transformElementsInStore } from './element-transform-edit.js';
 import {
-  BUILDING, COVERING, DOOR, idIn, METRE, MILLIMETRE, mixedUnitsStore, OPENING, PROJECTION, ROOM_COVERING, STOREY, SURFACE_FEATURE, WALL,
+  BUILDING, COVERING, DECLARED_ASSEMBLY, DECLARED_PART, DOOR, idIn, METRE, MILLIMETRE, mixedUnitsFile, mixedUnitsStore, OPENING, openMixed,
+  PROJECTION, ROOM, ROOM_COVERING, STOREY, SURFACE_FEATURE, WALL, withLengthUnit,
 } from './__test__/mixed-units.oracle.js';
+import { projectUnitsInFile, sameUnit } from './project-units-in-file.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveHostAnchor } from './resolve-host.js';
 import { addStoreyInStore } from './storey/storey-add.js';
@@ -72,12 +75,43 @@ describe('geometry edits in a project with other units than the first (#14634)',
     expect(refusals(0)).not.toMatch(REFUSED);
   });
 
-  it('takes openings, features and coverings from their host', async () => {
+  it('takes openings, features and coverings from their host, and what stands nowhere from its declaration', async () => {
     const { store, view } = await mixedUnitsStore([MILLIMETRE, METRE]);
-    for (const offset of [WALL, OPENING, DOOR, STOREY, BUILDING, COVERING, SURFACE_FEATURE, PROJECTION, ROOM_COVERING]) {
+    for (const offset of [WALL, OPENING, DOOR, STOREY, BUILDING, COVERING, SURFACE_FEATURE, PROJECTION, ROOM_COVERING, DECLARED_ASSEMBLY, DECLARED_PART]) {
       expect(otherUnitsRefusal(store, view, [idIn(1, offset)]), `+${offset}`).toMatch(REFUSED);
       expect(otherUnitsRefusal(store, view, [idIn(0, offset)]), `+${offset}`).toBeNull();
     }
     expect(otherUnitsRefusal(store, view, [idIn(0, WALL), idIn(1, WALL)])).toContain(`#${idIn(1, WALL)} `);
+  });
+
+  it('refuses a covering on a wall and a room when either is in other units, whichever relationship comes first', async () => {
+    const [covering, onWall, inRoom] = [9000, 9001, 9002];
+    for (const [wallIn, roomIn] of [[0, 1], [1, 0], [0, 0]] as const) {
+      const relationships = [
+        `#${onWall}=IFCRELCOVERSBLDGELEMENTS('${'1'.padStart(22, '9')}',$,$,$,#${idIn(wallIn, WALL)},(#${covering}));`,
+        `#${inRoom}=IFCRELCOVERSSPACES('${'2'.padStart(22, '9')}',$,$,$,#${idIn(roomIn, ROOM)},(#${covering}));`,
+      ];
+      for (const inOrder of [relationships, [...relationships].reverse()]) {
+        const lines = [`#${covering}=IFCCOVERING('${'0'.padStart(22, '9')}',$,'C',$,$,#${idIn(0, 11)},$,$,$);`, ...inOrder];
+        const { store, view } = await openMixed(mixedUnitsFile([METRE, MILLIMETRE]).replace('\nENDSEC;\nEND-ISO', `\n${lines.join('\n')}\nENDSEC;\nEND-ISO`));
+        expect(store.relationships.getRelated(covering, RelationshipType.CoversBldgElements, 'inverse')).toEqual([idIn(wallIn, WALL)]);
+        expect(store.relationships.getRelated(covering, RelationshipType.CoversSpaces, 'inverse')).toEqual([idIn(roomIn, ROOM)]);
+        const refusal = otherUnitsRefusal(store, view, [covering]);
+        if (wallIn === roomIn) expect(refusal).toBeNull();
+        else expect(refusal, `wall in ${wallIn}, first ${inOrder[0]}`).toMatch(REFUSED);
+      }
+    }
+  });
+
+  it('refuses units a reader would call one but the engine draws apart', async () => {
+    const refusalAt = async (metres: string) => {
+      const { store, view } = await openMixed(withLengthUnit(mixedUnitsFile([METRE, METRE]), 1, metres));
+      const [first, second] = projectUnitsInFile(store).map(({ units }) => units.length);
+      expect(sameUnit('length', first, second), metres).toBe(true);
+      return otherUnitsRefusal(store, view, [idIn(1, WALL)]);
+    };
+    // 0.5 mm in a kilometre, and only another rounding of the same factor.
+    expect(await refusalAt('1.0000005')).toMatch(REFUSED);
+    expect(await refusalAt('1.000000001')).toBeNull();
   });
 });

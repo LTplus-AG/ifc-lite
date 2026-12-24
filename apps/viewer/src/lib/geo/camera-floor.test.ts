@@ -105,15 +105,37 @@ describe('camera floor', () => {
     assert.ok(Math.abs(above - expected) < 0.5, `${above} m from the floor, not ${expected}`);
   });
 
-  it('a scale edit keeps an ongoing glide on the same path and deadline (#14679)', () => {
-    const edited = correcting(1668), unchanged = correcting(1668);
-    const frame = { placementHeight: 200, modelCenterY: 30, viewerUpScale: 2 };
-    // Ground 1668 m and camera 10 m become viewer Y 764 and -65.
-    for (const now of [2100, 2500, 2990, 3000]) {
-      const expected = 10 + unchanged.lift(1668, 10, now);
-      const actual = 10 + 2 * edited.lift(764, -65, now, frame);
-      assert.ok(Math.abs(actual - expected) < 1e-8, `${now} ms: ${actual} vs ${expected} m`);
-    }
+  // A scale of 1.2 can round-trip 1000 to 1000.0000000000001 m.
+  // The original glide must still finish at 1000 ms, including its 5 cm clearance.
+  for (const [start, goal] of [[null, 1000], [null, 1668], [1660, 1668]] as const) {
+    it(`a scale edit keeps the glide from ${start ?? 'no floor'} to ${goal} m on time (#14679)`, () => {
+      for (const scale of [2, 1.2]) {
+        const floor = new CameraFloor(0.05);
+        floor.lift(start, 10, -20);
+        let drawn = 0;
+        for (let now = 0; now <= 1000; now += 20) {
+          const s = now < 500 ? 1 : scale;
+          const frame = { placementHeight: 200, modelCenterY: 30, viewerUpScale: s };
+          const y = (height: number) => 30 + (height - 200) / s;
+          drawn = 10 + s * floor.lift(y(goal), y(10), now, frame);
+          if (now === 500) {
+            const from = start === null ? 10 : start + 0.05;
+            assert.ok(Math.abs(drawn - (from + goal + 0.05) / 2) < 1e-8, `midpoint at scale ${s}: ${drawn} m`);
+          }
+        }
+        assert.ok(Math.abs(drawn - (goal + 0.05)) < 1e-8, `deadline at scale ${scale}: ${drawn} m`);
+      }
+    });
+  }
+
+  it('a millimetre correction still glides after a scale edit (#14679)', () => {
+    const floor = new CameraFloor();
+    floor.lift(1000, 10, 0);
+    const frame = { placementHeight: 200, modelCenterY: 30, viewerUpScale: 1.2 };
+    const drawn = (now: number) => 10 + 1.2 * floor.lift(30 + 800.001 / 1.2, 30 - 190 / 1.2, now, frame);
+    assert.ok(Math.abs(drawn(100) - 1000) < 1e-8);
+    assert.ok(Math.abs(drawn(600) - 1000.0005) < 1e-8);
+    assert.ok(Math.abs(drawn(1100) - 1000.001) < 1e-8);
   });
 
   it('a second correction during the glide continues from where the floor is at that moment', () => {

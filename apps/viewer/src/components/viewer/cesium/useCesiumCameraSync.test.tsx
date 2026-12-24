@@ -38,7 +38,8 @@ async function world(frame = { placementHeight: 0, modelCenterY: 0, viewerUpScal
   }) } as unknown as Renderer });
   const bridge = {
     ...frame,
-    syncCamera: (_cesium: unknown, _viewer: unknown, position: { y: number }) => {
+    syncCamera: (_cesium: unknown, _viewer: unknown, position: { y: number }, target: { y: number }) => {
+      assert.equal(position.y, target.y, 'the camera and target stay level');
       drawn.push(frame.placementHeight + frame.viewerUpScale * (position.y - frame.modelCenterY));
     },
   } as unknown as CesiumBridge;
@@ -94,4 +95,10 @@ it('Scale × FactorZ edits keep a raised camera at the same world height (#14679
   frame.modelCenterY = 30;
   useViewerStore.setState({ cesiumTerrainClipY: null, cesiumTerrainSource: null });
   assert.deepEqual(new Set(frames(1200)), new Set([1000]));
+});
+
+it('a negative FactorZ raises both camera and target in world space (#14679)', async () => {
+  useViewerStore.setState({ cesiumTerrainClipY: -1000, cesiumTerrainSource: ground(1000) });
+  const frames = await world({ placementHeight: 0, modelCenterY: 0, viewerUpScale: -1 });
+  assert.deepEqual(frames(20), [1000], 'moving down the inverted viewer axis raises the camera');
 });

@@ -16,6 +16,13 @@ import { divideByAxisScale, holdCameraY, type ViewerHeightFrame } from './viewer
 const GLIDE_MS = 1000;
 const WORLD: ViewerHeightFrame = { placementHeight: 0, modelCenterY: 0, viewerUpScale: 1 };
 
+// Converting the same terrain sample through a new scale can change the last
+// digits. Ignore sub-micrometre noise without delaying a real correction.
+function floorChanged(previous: number | null, next: number | null): boolean {
+  if (previous === null || next === null) return previous !== next;
+  return Math.abs(next - previous) >= 1e-6;
+}
+
 export class CameraFloor {
   // All remembered heights are in world metres, including an unfinished glide.
   // Editing Scale or FactorZ changes the length of a viewer unit (#14679).
@@ -32,7 +39,7 @@ export class CameraFloor {
     const floor = ground === undefined ? this.floor ?? null
       : ground === null ? null : holdCameraY(ground, frame, WORLD) + this.clearanceMetres;
     const goal = floor ?? camera;
-    if (this.floor !== undefined && floor !== this.floor) {
+    if (this.floor !== undefined && floorChanged(this.floor, floor)) {
       this.glide = { from: this.raisedTo ?? Math.min(camera, goal), since: now };
     }
     const t = this.glide ? Math.min(1, (now - this.glide.since) / GLIDE_MS) : 1;

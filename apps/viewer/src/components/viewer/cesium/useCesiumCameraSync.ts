@@ -76,7 +76,8 @@ export function useCesiumCameraSync({
       const { cesiumTerrainClipY, cesiumTerrainSource } = useViewerStore.getState();
       const ground = cesiumTerrainClipY === null && cesiumTerrainSource === null ? undefined : cesiumTerrainClipY;
       const lift = floor.lift(ground, camPos.y, performance.now(), cameraBridge);
-      if (lift > 0) {
+      // A negative FactorZ raises the camera by decreasing viewer Y.
+      if (Number.isFinite(lift) && lift !== 0) {
         camPos = { ...camPos, y: camPos.y + lift };
         camTarget = { ...camTarget, y: camTarget.y + lift };
       }

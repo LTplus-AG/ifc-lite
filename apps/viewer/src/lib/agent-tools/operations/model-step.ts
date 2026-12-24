@@ -12,7 +12,7 @@ import { hasRetainedSectionExport } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { modelExportFilename } from '@/lib/export/download';
 import { buildMergeInputs } from '@/components/viewer/export-merge-inputs';
-import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { mergedOmissions, roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { operation, viewerOperation } from './contract';
 import { exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
@@ -106,6 +106,6 @@ export const stepExportOperations = [
       visibleOnly: i.visible_only, hiddenEntityIdsByModel: prepared.visibility.hidden, isolatedEntityIdsByModel: prepared.visibility.isolated,
       application: 'ifc-lite', description: 'Merged export through native viewer operations', onProgress: () => current() });
     current();
-    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, placement_warnings: warnings }) };
+    return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(inputs[0].name, 'ifc', '_merged'), mimeType: 'text/plain' }), diagnostics_json: JSON.stringify({ stats: result.stats, skipped, section_warnings: prepared.warnings, placement_warnings: warnings, omitted_quantities: mergedOmissions(portableByModel) }) };
   }),
 ];

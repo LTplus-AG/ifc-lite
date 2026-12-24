@@ -10,6 +10,7 @@ import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
 import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file.js';
+import { omittedQuantitiesWarning } from '@/lib/collab/room-export-quantities.js';
 import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
 
@@ -63,8 +64,8 @@ export async function exportModelStep(input: {
   const spliced = spliceSchedule
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
     : exported;
-  const warnings = [...stats.warnings, ...omittedPlacementsWarning(options.applyMutations === false ? undefined : portable?.omittedPlacements)];
-  stats = warnings.length === stats.warnings.length ? stats : { ...stats, warnings };
+  const missing = options.applyMutations === false ? undefined : portable;
+  stats = { ...stats, warnings: [...stats.warnings, ...omittedPlacementsWarning(missing?.omittedPlacements), ...omittedQuantitiesWarning(missing?.omittedQuantities)] };
   return {
     content: spliced.content,
     stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,

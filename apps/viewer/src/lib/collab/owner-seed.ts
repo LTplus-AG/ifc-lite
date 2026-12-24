@@ -39,6 +39,7 @@ import {
   seedFailureMessage,
   writeGeometrySeedMarker,
 } from './geometry-seed-signal';
+import { restateQuantityTypes } from './room-quantity-types';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
 import { roomUnitsOf } from './room-units';
@@ -108,6 +109,7 @@ export type OwnerSeedRuntime = Pick<
   | 'hasEntity'
   | 'getGeometryRef'
   | 'prefixPathForSlot'
+  | 'getQuantityValue' | 'setQuantityValue'
 >;
 
 export interface OwnerSeedDeps {
@@ -250,6 +252,7 @@ async function seedModel(
       // Whole-file consumer: the IFCX seed re-parses the source.
       const bytes = store.source;
       if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
+      restateQuantityTypes(collab, doc, slot, store);
     } else {
       collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
     }

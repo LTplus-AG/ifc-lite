@@ -21,7 +21,7 @@ import { assertPortableMergeSupported, packagePortableIfcAsync } from '@/lib/exp
 import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export-summary';
 import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
-import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { mergedOmissions, roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { writesGeoreferencing } from '@/lib/geo/georef-changes';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
@@ -250,7 +250,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...warnings], t);
+      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...warnings, ...mergedOmissions(portableByModel)], t);
     }
 
     if (!selectedModel) {

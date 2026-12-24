@@ -16,7 +16,12 @@ import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 import { focusClashGroup } from '@/lib/clash/group-focus';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
-import { resolveClashElementOnDemand, type ResolvedFocusGeometry } from '@/lib/clash/clash-focus-resolve';
+import {
+  resolveClashElementOnDemand,
+  resolveClashPairWithStoredShapes,
+  type ResolvedFocusGeometry,
+} from '@/lib/clash/clash-focus-resolve';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -99,28 +104,37 @@ export function createClashFocus(options: {
     // The pair as shown now comes first, the copies a main-thread run keeps second.
     // Both shapes come from one source: one of them may predate a model edit.
     // A mesh whose CPU buffers were released reads as empty and does not count.
+    const syncA = a ? resolveClashElementOnDemand(clash.a) : null;
+    const syncB = b ? resolveClashElementOnDemand(clash.b) : null;
     const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null) => {
       const pair = [a && read(clash.a), b && read(clash.b)] as const;
       return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
     };
-    const [elA, elB] = pairFrom(resolveClashElementOnDemand) ?? pairFrom(keptCopy) ?? [];
-    if (elA && elB) {
+    const [elA, elB] = (syncA?.positions.length && syncA.indices.length && syncB?.positions.length && syncB.indices.length)
+      ? [syncA, syncB] as const
+      : pairFrom(keptCopy) ?? [];
+
+    const drawContactLines = (first: ResolvedFocusGeometry, second: ResolvedFocusGeometry): boolean => {
+      const current = useViewerStore.getState();
       try {
         const clusters = contactClusters(
-          { id: elA.key, positions: elA.positions, indices: elA.indices },
-          { id: elB.key, positions: elB.positions, indices: elB.indices },
-          { epsilon: Math.max(state.clashTolerance, 0.002) },
+          { id: first.key, positions: first.positions, indices: first.indices },
+          { id: second.key, positions: second.positions, indices: second.indices },
+          { epsilon: Math.max(current.clashTolerance, 0.002) },
         );
         const vertices = contactLineList(clusters);
         if (vertices.length >= 6) {
-          state.setClashContactLines({ vertices });
-          state.setClashOverlapBox(null);
-          contactDrawn = true;
+          current.setClashContactLines({ vertices });
+          current.setClashOverlapBox(null);
+          return true;
         }
       } catch (error) {
         console.warn('[clash] Contact interface unavailable; displaying native overlap bounds.', error);
       }
-    }
+      return false;
+    };
+
+    if (elA && elB) contactDrawn = drawContactLines(elA, elB);
     if (!contactDrawn) {
       state.setClashContactLines(null);
       state.setClashOverlapBox(bounds);
@@ -141,11 +155,14 @@ export function createClashFocus(options: {
       }
     });
     const mySolidRequestSeq = useViewerStore.getState().clashSolidRequestSeq;
-    state.setClashSolidComputing();
-    if (elA && elB) {
-      computeClashIntersectionSolid(elA.positions, elA.indices, elB.positions, elB.indices)
+    const isStillCurrent = () => {
+      const s = useViewerStore.getState();
+      return s.clashSolidRequestSeq === mySolidRequestSeq && s.clashSelectedId === clash.id;
+    };
+    const computeSolidFor = (first: ResolvedFocusGeometry, second: ResolvedFocusGeometry) => {
+      computeClashIntersectionSolid(first.positions, first.indices, second.positions, second.indices)
         .then((result) => {
-          if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
+          if (!isStillCurrent()) return;
           const s = useViewerStore.getState();
           if (result.isSolid) {
             // The solid sits inside the pair, so the pair must be see-through
@@ -169,11 +186,37 @@ export function createClashFocus(options: {
           }
         })
         .catch(() => {
-          if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
+          if (!isStillCurrent()) return;
           useViewerStore.getState().setClashSolidUnavailable('compute-error', 0, 0);
         });
+    };
+
+    state.setClashSolidComputing();
+    if (elA && elB) {
+      computeSolidFor(elA, elB);
     } else {
-      state.setClashSolidUnavailable('empty-operand', 0, 0);
+      const pendingPair = a && b ? resolveClashPairWithStoredShapes(clash.a, clash.b, syncA, syncB) : null;
+      if (pendingPair) {
+        pendingPair.then((resolved) => {
+          if (!isStillCurrent()) return;
+          if (!resolved) {
+            useViewerStore.getState().setClashSolidUnavailable('empty-operand', 0, 0);
+            return;
+          }
+          const [storedA, storedB] = resolved;
+          drawContactLines(storedA, storedB);
+          computeSolidFor(storedA, storedB);
+        }).catch((error: unknown) => {
+          if (!isStillCurrent()) return;
+          const s = useViewerStore.getState();
+          s.setClashSolidUnavailable('empty-operand', 0, 0);
+          if (error instanceof ModelShapesUnreadableError) {
+            s.setClashError(error.message, error instanceof ModelShapesChangedError ? 'stale' : 'unavailable');
+          }
+        });
+      } else {
+        state.setClashSolidUnavailable('empty-operand', 0, 0);
+      }
     }
     return true;
   };

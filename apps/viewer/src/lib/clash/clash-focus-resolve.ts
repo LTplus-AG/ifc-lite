@@ -3,10 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Resolve one occurrence or compact mesh without caching the entire model. */
+import type { MeshData } from '@ifc-lite/geometry';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import {
+  bindStoredModels,
+  keepsFlatMeshesStored,
+  mergeStoredFlatMeshes,
+  readStoredModels,
+  whileBound,
+} from '@/lib/geometry-backing/stored-flat-meshes';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { decodeFlatElementGeometry, type FlatPartRef } from './clash-catalog-geom';
@@ -19,6 +27,32 @@ export interface ResolvedFocusGeometry {
 }
 
 const INST_SUFFIX_RE = /:(\d+:inst:(\d+):(\d+))$/;
+
+function resolveFlatElementFromMeshes(
+  state: ViewerState,
+  ref: ClashElementRef,
+  meshes: readonly MeshData[],
+  requiredOccKey: string | undefined,
+): ResolvedFocusGeometry | null {
+  if (meshes.length === 0) return null;
+  const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
+  const dt = hasPlacement ? toRenderTranslation(displayedTranslation(state.modelPlacement, ref.model)) : null;
+  const parts: FlatPartRef[] = [];
+  for (const mesh of meshes) {
+    if (mesh.expressId !== ref.ref) continue;
+    if (requiredOccKey ? mesh.occurrenceKey !== requiredOccKey : (mesh.occurrenceKey && !ref.key.endsWith(`:${mesh.occurrenceKey}`))) continue;
+    const [x, y, z] = mesh.origin ?? [0, 0, 0];
+    parts.push({ mesh, placedOrigin: dt ? [x + dt[0], y + dt[1], z + dt[2]] : [x, y, z] });
+  }
+  if (parts.length === 0) return null;
+  if (parts.length === 1 && parts[0].mesh.compact) {
+    const cRef = parts[0].mesh.compact;
+    const dec = decodeCompactPositionsIndices(cRef, cRef.origin ?? [0, 0, 0], parts[0].placedOrigin);
+    return { key: ref.key, positions: dec.positions, indices: dec.indices };
+  }
+  const geom = decodeFlatElementGeometry(parts);
+  return { key: ref.key, positions: geom.positions, indices: geom.indices };
+}
 
 /**
  * Resolve ONLY the single focused clash operand into transient world-frame
@@ -63,21 +97,53 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
   // Local and shifted ranges can overlap, so mesh values cannot identify an ID space.
   const meshes = model.geometryResult?.meshes;
   if (!meshes || meshes.length === 0) return null;
-  const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
-  const dt = hasPlacement ? toRenderTranslation(displayedTranslation(state.modelPlacement, ref.model)) : null;
-  const parts: FlatPartRef[] = [];
-  for (const mesh of meshes) {
-    if (mesh.expressId !== ref.ref) continue;
-    if (requiredOccKey ? mesh.occurrenceKey !== requiredOccKey : (mesh.occurrenceKey && !ref.key.endsWith(`:${mesh.occurrenceKey}`))) continue;
-    const [x, y, z] = mesh.origin ?? [0, 0, 0];
-    parts.push({ mesh, placedOrigin: dt ? [x + dt[0], y + dt[1], z + dt[2]] : [x, y, z] });
-  }
-  if (parts.length === 0) return null;
-  if (parts.length === 1 && parts[0].mesh.compact) {
-    const cRef = parts[0].mesh.compact;
-    const dec = decodeCompactPositionsIndices(cRef, cRef.origin ?? [0, 0, 0], parts[0].placedOrigin);
-    return { key: ref.key, positions: dec.positions, indices: dec.indices };
-  }
-  const geom = decodeFlatElementGeometry(parts);
-  return { key: ref.key, positions: geom.positions, indices: geom.indices };
+  return resolveFlatElementFromMeshes(state, ref, meshes, requiredOccKey);
+}
+
+/**
+ * When a focused clash operand is absent from memory because its model was reopened
+ * from OPFS (#14770), read only the needed stored model(s) via the canonical PR #14831
+ * path without retaining the flat meshes in memory. Returns `null` when neither missing
+ * operand belongs to a model keeping flat meshes in stored copy.
+ */
+export function resolveClashPairWithStoredShapes(
+  refA: ClashElementRef,
+  refB: ClashElementRef,
+  syncA: ResolvedFocusGeometry | null,
+  syncB: ResolvedFocusGeometry | null,
+): Promise<[ResolvedFocusGeometry, ResolvedFocusGeometry] | null> | null {
+  const initialState = useViewerStore.getState();
+  const neededModels = new Set<string>();
+  const needsStored = (ref: ClashElementRef, sync: ResolvedFocusGeometry | null): boolean => {
+    if (sync && sync.positions.length > 0 && sync.indices.length > 0) return false;
+    if (INST_SUFFIX_RE.test(ref.key)) return false;
+    const model = initialState.models.get(ref.model);
+    return Boolean(model && keepsFlatMeshesStored(model));
+  };
+  if (needsStored(refA, syncA)) neededModels.add(refA.model);
+  if (needsStored(refB, syncB)) neededModels.add(refB.model);
+  if (neededModels.size === 0) return null;
+  const bound = bindStoredModels(neededModels);
+  if (!bound) return null;
+
+  return whileBound(bound, async () => {
+    const stored = await readStoredModels(bound);
+    const state = useViewerStore.getState();
+    const mergedByModel = new Map<string, MeshData[]>();
+    for (const [modelId, flat] of stored.flat) {
+      const resident = state.models.get(modelId)?.geometryResult?.meshes ?? [];
+      mergedByModel.set(modelId, mergeStoredFlatMeshes(state, modelId, flat, resident));
+    }
+    const resolveOperand = (ref: ClashElementRef, sync: ResolvedFocusGeometry | null): ResolvedFocusGeometry | null => {
+      if (sync && sync.positions.length > 0 && sync.indices.length > 0) return sync;
+      const merged = mergedByModel.get(ref.model);
+      if (!merged) return resolveClashElementOnDemand(ref);
+      return resolveFlatElementFromMeshes(state, ref, merged, INST_SUFFIX_RE.exec(ref.key)?.[1]);
+    };
+    const elA = resolveOperand(refA, syncA);
+    const elB = resolveOperand(refB, syncB);
+    return elA && elB && elA.positions.length > 0 && elA.indices.length > 0 && elB.positions.length > 0 && elB.indices.length > 0
+      ? [elA, elB]
+      : null;
+  });
 }

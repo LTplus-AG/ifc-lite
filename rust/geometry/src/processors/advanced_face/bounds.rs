@@ -96,11 +96,11 @@ fn resolve_bound_loop_unnoted(
 /// under D3). Dropping an unreadable HOLE rendered the face filled over its
 /// opening, and dropping an unreadable outer loop let a hole become the
 /// outer boundary; neither is the authored face.
-pub(super) fn refuse_unreadable(
+pub(super) fn refuse_unreadable<T>(
     face: &DecodedEntity,
     loop_entity: &DecodedEntity,
-    points: std::result::Result<Vec<Point3<f64>>, Refused>,
-) -> Result<Vec<Point3<f64>>> {
+    points: std::result::Result<T, Refused>,
+) -> Result<T> {
     points.map_err(|Refused| {
         note_face_refused(&face.ifc_type);
         Error::geometry(format!(

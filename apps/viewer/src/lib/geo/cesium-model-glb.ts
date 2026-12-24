@@ -31,6 +31,19 @@ export function storedModelsKey(state: Pick<ViewerState, 'models' | 'modelPlacem
     .map((model) => `${model.id}${storedShapesDisplaced(state, model) ? '~' : ''}`).join('|');
 }
 
+const hiddenModels = ({ models }: Pick<ViewerState, 'models'>) => [...models.values()].filter((model) => model.visible === false);
+
+/** The models switched off in the model tree. A change of them changes no count when their shapes are all instanced (#14811). */
+export function hiddenModelsKey(state: Pick<ViewerState, 'models'>): string {
+  return hiddenModels(state).map((model) => model.id).join('|');
+}
+
+/** Whether a visible model has instanced shapes: they are in no mesh list, and can be all there is to show (#14811). */
+export function drawsInstancedShapes(state: Pick<ViewerState, 'models'>): boolean {
+  const indices = modelIndices(state.models), off = new Set(hiddenModels(state).map((model) => indices.get(model.id)));
+  return getGlobalRenderer()?.getScene()?.getInstancedModelIndices?.().some((index) => !off.has(index)) ?? false;
+}
+
 /** Everything the world-view GLB is a function of. */
 export interface CesiumModelGLBInput {
   /** Every mesh in memory, hidden ones too: a reopened model's edited element is recognised by them (#14770). */
@@ -83,9 +96,11 @@ export interface CesiumModelGLBInput {
  *    count above holds still. `visibilityVersion` catches that one, and the
  *    class toggles' own version theirs.
  *  - A reopened model has no flat mesh to count (#14770): {@link storedModelsKey}.
+ *  - Nor has a model of instanced shapes alone (#14811): {@link hiddenModelsKey}.
  */
 export function cesiumModelGLBKey(input: CesiumModelGLBInput, globe?: CesiumGlobeBake | null): string {
   const instancedEntities = getGlobalRenderer()?.getScene()?.getInstancedEntityCount() ?? 0;
+  const state = useViewerStore.getState();
   const key = [
     input.geometryContentVersion,
     input.placementKey ?? '[]',
@@ -94,7 +109,8 @@ export function cesiumModelGLBKey(input: CesiumModelGLBInput, globe?: CesiumGlob
     input.visibilityVersion,
     input.ghostVersion,
     input.typeHidden?.version ?? 0,
-    storedModelsKey(useViewerStore.getState()),
+    storedModelsKey(state),
+    hiddenModelsKey(state),
   ].join(':');
   // An Exact GLB is baked from the georeference, so a georeference change
   // rebuilds it; an Anchor GLB keeps its key and only its matrix moves.
@@ -122,12 +138,12 @@ export function cesiumModelGLBKey(input: CesiumModelGLBInput, globe?: CesiumGlob
  *
  * `withInstancedMeshes` gets `null` (no per-model filter) because — unlike the
  * per-model exporters that share it — the world view renders the whole merged
- * federation. Its mesh list already spans every loaded model, the scene only
- * holds templates for models still present (a hidden or removed model's are
- * torn down by `removeInstancedTemplatesForModel`, #2258), and shard entity ids
- * are re-homed onto their owning model's id space at upload (#1912) — every
- * model's instanced occurrences belong in this merged view, not just the
+ * federation. Its mesh list already spans every visible model, and shard entity
+ * ids are re-homed onto their owning model's id space at upload (#1912) — every
+ * visible model's instanced occurrences belong in this merged view, not just the
  * primary's (GPU instancing stopped being primary-only on 2026-08-06, #2255).
+ * The scene keeps a hidden model's templates and only masks them (#4428), so
+ * `prepareVisibleMeshes` drops those here (#14811).
  */
 /** A native Cesium Model has one shadow policy for all its primitives. */
 export interface CesiumModelGLBPart {
@@ -209,10 +225,14 @@ export function buildCesiumModelForView(input: CesiumModelGLBInput, globe?: Cesi
 
 function prepareVisibleMeshes(input: CesiumModelGLBInput, context?: ReleasedExportContext): MeshData[] {
   const { modelId } = input;
-  const complete = withInstancedMeshes(input.geometryResult, modelId === undefined ? null : instancedModelRangeOf(modelId, useViewerStore.getState().models), context);
+  const state = useViewerStore.getState();
+  const complete = withInstancedMeshes(input.geometryResult, modelId === undefined ? null : instancedModelRangeOf(modelId, state.models), context);
+  const indices = modelIndices(state.models);
+  const off = new Set(modelId === undefined ? hiddenModels(state).map((model) => indices.get(model.id)) : []);
+  const shown = off.size ? complete.meshes.filter((mesh) => mesh.modelIndex === undefined || !off.has(mesh.modelIndex)) : complete.meshes;
   // Only now: the stored shapes have to be hidden too, and a hidden edited one must have replaced its stored one first.
   const hidden = input.typeHidden?.ids;
-  const drawn = hidden?.size ? complete.meshes.filter((mesh) => !hidden.has(mesh.expressId)) : complete.meshes;
+  const drawn = hidden?.size ? shown.filter((mesh) => !hidden.has(mesh.expressId)) : shown;
   return filterVisibleMeshes(drawn, input.hiddenIds, input.isolatedIds);
 }
 

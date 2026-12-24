@@ -11,6 +11,7 @@ import { retypedClasses } from '@/lib/visibility/structural-view';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { exportGlbFromGeometry } from './glb';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
+import { askedModel } from '@/lib/geometry-backing/asked-model';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { resolveGlbSourceBytes } from '@/components/viewer/glb-export-source';
 import { resolve as t } from '@/i18n/registry';
@@ -22,8 +23,12 @@ export function produceNativeGlb(selectedModelId: string, selectedModel: { geome
     return Promise.reject(new Error(t(UNBOUNDED_READ_ONLY_REASON)));
   }
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
+  const assertAsked = askedModel(selectedModelId);
   return withReleasedExportGeometry(
-    (context) => assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex),
+    (context) => {
+      assertAsked();
+      return assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex);
+    },
     [selectedModelId], undefined,
     // Meshed again from the file: the shapes in the browser's stored copy are not needed (#14770).
     resolveGlbSourceBytes(state, selectedModelId, { colorSource: options.colorSource, mergeLayers: state.mergeLayers }) ? { stored: 'unread' } : undefined,

@@ -21,7 +21,9 @@ import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { waitFor } from '../test/render.js';
 import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import type { ServedCacheHit } from './ingest/cacheRevalidation.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -46,6 +48,14 @@ it('#14760 clash detection gets the same shapes, and #14759 the total the same t
   const again = await reopen();
   assert.deepEqual(triangles(again), counted);
   assert.deepEqual(await clashInput(), expected);
+});
+
+it('#14860 a stored copy without a full hash is not taken for the contents of the file', async () => {
+  await firstOpening();
+  const hits: ServedCacheHit[] = [];
+  await reopen((hit) => { hits.push(hit); });
+  await waitFor(() => hits.length > 0, 'the served copy is handed on to be confirmed');
+  assert.equal(hits[0].expectedHash, undefined);
 });
 
 it('#14760 a stored copy that cannot be read refuses the run instead of reporting no clashes', async () => {

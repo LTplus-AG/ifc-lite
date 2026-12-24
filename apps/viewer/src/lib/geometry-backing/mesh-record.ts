@@ -27,6 +27,7 @@
  */
 
 import type { EntityWorldAabb, MeshData, MeshTextureRef } from '@ifc-lite/geometry';
+import { heldLift, noteHeldLift } from '@/lib/held-lift';
 
 type FieldKind = 'scalar' | 'array' | 'appearance' | 'texture' | 'bitmap' | 'unstored';
 
@@ -219,6 +220,8 @@ export interface MeshRecord {
     source: { pooled: number } | { slot: number };
     corners?: number;
   };
+  /** The storey lift `positions` hold (`held-lift.ts`), where there is one. */
+  lift?: number;
   /** Present when the live mesh carried a main-thread ImageBitmap. */
   bitmapTextureId?: number;
 }
@@ -295,7 +298,7 @@ export function encodeMeshRecord(mesh: MeshData, pool: SourcePool, bitmaps: Text
   }
   // Snapshot mutable tuples and metadata now, rather than when a queued IDB
   // transaction eventually starts after the producer has edited the mesh.
-  const record: MeshRecord = { fields: structuredClone(fields), arrays, slots };
+  const lift = heldLift(mesh), record: MeshRecord = { fields: structuredClone(fields), arrays, slots, ...(lift !== 0 && { lift }) };
   if (mesh.texture) {
     const { rgba, width, height, repeatS, repeatT } = mesh.texture;
     slots.textureRgba = slot(rgba);
@@ -359,6 +362,7 @@ export function decodeMeshRecord(record: MeshRecord, context: DecodeContext): Me
     normals: expectArray(record, slots.normals, Float32Array, 'normals'),
     indices: expectArray(record, slots.indices, Uint32Array, 'indices'),
   };
+  if (record.lift) noteHeldLift(mesh.positions, record.lift);
   if (slots.entityIds !== undefined) mesh.entityIds = expectArray(record, slots.entityIds, Uint32Array, 'entity ids');
   if (slots.uvs !== undefined) mesh.uvs = expectArray(record, slots.uvs, Float32Array, 'uvs');
   if (record.texture) {

@@ -102,6 +102,23 @@ export const noticesFr = {
   'notices.reload.cancelled': 'Actualisation annulée : impossible de relire {files}. Les modèles chargés sont conservés.',
   'notices.reload.file': '« {file} » actualisé',
   'notices.reload.models': { one: '{count} modèle actualisé', many: '{count} modèles actualisés', other: '{count} modèles actualisés' },
+  'notices.reload.unchanged': '« {file} » n’a pas changé sur le disque. Le modèle reste ouvert avec ses modifications non exportées.',
+  'notices.reload.editedMeanwhile': 'Les modèles ont changé pendant l’actualisation, rien n’a donc été remplacé. Actualisez de nouveau.',
+  'notices.reload.failed': 'Impossible de recharger {files}. Réessayez ou rouvrez les fichiers.',
+  'notices.reload.discarded': 'Les modifications non exportées de {edited} sont abandonnées.',
+  'notices.reload.onlyRetry': 'Seul « Réessayer » peut rétablir les modifications non exportées de {edited}. Rouvrir les fichiers ne les rétablit pas. Si vous fermez ce message, elles sont perdues.',
+  'notices.reload.retryFirst': 'Un modèle qui n’a pas été rechargé contient encore des modifications non exportées. Utilisez « Réessayer » dans le message, ou fermez ce message pour renoncer aux modifications. Actualisez ensuite.',
+  'notices.reload.discardConfirm': 'Abandonner et actualiser',
+  'notices.reload.retryDiscardDescription': {
+    one: 'Modifié sur le disque ou impossible à comparer : {files}. La modification non exportée ({count}) ne peut pas y être rétablie, car elle pourrait se retrouver sur un autre élément. Charger le fichier dans son état actuel la supprime définitivement. Pour la conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+    many: 'Modifié sur le disque ou impossible à comparer : {files}. Les {count} modifications non exportées ne peuvent pas y être rétablies, car elles pourraient se retrouver sur d’autres éléments. Charger le fichier dans son état actuel les supprime définitivement. Pour les conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+    other: 'Modifié sur le disque ou impossible à comparer : {files}. Les {count} modifications non exportées ne peuvent pas y être rétablies, car elles pourraient se retrouver sur d’autres éléments. Charger le fichier dans son état actuel les supprime définitivement. Pour les conserver, annulez, remettez la version précédente du fichier et choisissez de nouveau « Réessayer ».',
+  },
+  'notices.reload.discardDescription': {
+    one: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modification non exportée, car elle pourrait se retrouver sur un autre élément. Cette action est irréversible. Pour la conserver dans un fichier, annulez et exportez-la d’abord.',
+    many: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modifications non exportées, car elles pourraient se retrouver sur d’autres éléments. Cette action est irréversible. Pour les conserver dans un fichier, annulez et exportez-les d’abord.',
+    other: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modifications non exportées, car elles pourraient se retrouver sur d’autres éléments. Cette action est irréversible. Pour les conserver dans un fichier, annulez et exportez-les d’abord.',
+  },
   'notices.tags.noModel': 'Ouvrez d’abord un modèle — les étiquettes s’appliquent aux modèles chargés.',
   // BCF
   'notices.bcf.noModel': 'BCF importé. Chargez le modèle auquel ce BCF se rapporte pour voir les points de vue de ses sujets en 3D.',

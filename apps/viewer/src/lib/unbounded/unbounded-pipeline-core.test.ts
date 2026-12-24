@@ -28,35 +28,39 @@ import {
 import type { UnboundedTileMeta } from './tile-codec.js';
 
 describe('Unbounded streaming pipeline core (#13165)', () => {
-  it('SpatialTileBinner bins Z-up products into Y-up spatial tiles, isolates unresolved parents, and suppresses overflow HLOD', () => {
+  it('SpatialTileBinner bins Z-up products into Y-up spatial tiles, keeps products without a position apart, and suppresses overflow HLOD', () => {
     const binner = new SpatialTileBinner(3 * 1024 ** 3);
     assert.deepEqual(binner.getBoundsMinYup(), [-50, -50, -50]);
     assert.deepEqual(binner.getBoundsMaxYup(), [50, 50, 50]);
 
     const res = binner.assignBatch({
-      prodIds: Uint32Array.from([101, 102, 103, 104]),
-      prodRgba8: Uint32Array.from([0xff112233, 0xff112233, 0xff445566, 0xff778899]),
+      prodIds: Uint32Array.from([101, 102, 103, 104, 105]),
+      prodRgba8: Uint32Array.from([0xff112233, 0xff112233, 0xff445566, 0xff778899, 0xff778899]),
       // IFC Z-up (x, y, z) -> Y-up (x, z, -y)
       prodWorldXyz: Float32Array.from([
         1000, 2000, 3000,
         1500, 2500, 3500,
         50000, 0, 0,
-        0, 0, 0,
+        -900000, 0, 0,
+        0, 900000, 0,
       ]),
-      prodUnresolvedParent: Uint32Array.from([0, 0, 0, 999]),
+      prodUnresolvedParent: Uint32Array.from([0, 0, 0, 999, 998]),
       lengthScale: 0.001,
       effRtcX: 0,
       effRtcY: 0,
       effRtcZ: 0,
     });
-    assert.equal(binner.totalProducts, 4);
+    assert.equal(binner.totalProducts, 5);
     assert.equal(res.tileKeys[0], res.tileKeys[1], 'nearby resolved products share one spatial tile');
     assert.notEqual(res.tileKeys[0], res.tileKeys[2], 'distant resolved product starts a separate tile');
-    assert.notEqual(res.tileKeys[0], res.tileKeys[3], 'unresolved parent uses u:<parent> cell bucket');
+    assert.notEqual(res.tileKeys[0], res.tileKeys[3], 'a product without a position gets a tile without one');
+    assert.equal(res.tileKeys[3], res.tileKeys[4], 'and shares it with others, whatever their placement refers to');
+    assert.deepEqual(binner.tiles.map(tile => !!tile.unplaced), [false, false, true]);
     assert.equal(binner.tiles.length, 3);
     // Product 101 at Z-up (1, 2, 3) -> Y-up (1, 3, -2), expanded by +-1.5m.
     assert.ok(binner.getBoundsMinYup()[2]! <= -3.5);
     assert.ok(binner.getBoundsMaxYup()[0]! >= 51.5);
+    assert.deepEqual([binner.getBoundsMinYup()[0], binner.getBoundsMinYup()[2]], [-0.5, -4], 'what is known of the other two is not where they are');
 
     // Overflowing a single 128 m cell past maxProductsPerTile (2,048 on >40 GB) spawns a sibling
     // with suppressHlod=true whose bounds still expand to cover distant products inside the cell (#13206).

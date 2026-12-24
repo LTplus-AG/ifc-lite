@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import { useViewerStore } from '@/store';
 import { selectCanRefreshModels } from '@/hooks/model-presence';
 import { startBlankModel } from '@/hooks/startBlankModel';
+import { useAskBeforeReplacing } from '@/hooks/useAskBeforeReplacing';
 import type { useIfcLoader } from '@/hooks/useIfcLoader';
 import { toast } from '@/components/ui/toast';
 import { getMountedFileHost, registerMountedFileHost, type MountedFileHost } from './mounted-file-host';
@@ -26,6 +27,7 @@ function reportError(error: unknown) {
 export function useFileHostRegistration({ handleOpenClick, handleAddModelClick, handleRefresh,
   openShareDialog, preloadShareDialog, loadFile }: FileHostActions): void {
   const ownerRef = useRef<object | null>(null);
+  const askBeforeReplacing = useAskBeforeReplacing();
   // Only a real effect lifetime change retires an in-flight blank action.
   // Loader metadata and locale updates refresh callbacks on this same owner.
   useEffect(() => {
@@ -48,12 +50,12 @@ export function useFileHostRegistration({ handleOpenClick, handleAddModelClick, 
         if (state.loading || !selectCanRefreshModels(state)) return;
         try { await handleRefresh(); } catch (error) { reportError(error); }
       },
-      startBlank: () => { void startBlankModel(loadFile, () => ownerRef.current === owner && getMountedFileHost()?.owner === owner).catch(reportError); },
+      startBlank: () => { void startBlankModel(loadFile, askBeforeReplacing, () => ownerRef.current === owner && getMountedFileHost()?.owner === owner).catch(reportError); },
       openShareDialog,
       preloadShareDialog,
     };
     return registerMountedFileHost(host);
-  }, [handleOpenClick, handleAddModelClick, handleRefresh, openShareDialog, preloadShareDialog, loadFile]);
+  }, [handleOpenClick, handleAddModelClick, handleRefresh, openShareDialog, preloadShareDialog, loadFile, askBeforeReplacing]);
   useEffect(() => {
     const handler = () => { void handleOpenClick().catch(reportError); };
     window.addEventListener('ifc-lite:open-files', handler);

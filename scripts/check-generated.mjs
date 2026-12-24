@@ -209,7 +209,7 @@ if (!nodeModulesInstalled(ROOT)) {
   );
 
   // 4. Generated doc sections (docs/api/typescript.md package index,
-  // docs/guide/cli.md, docs/guide/performance.md, apps/landing/app.jsx) — no
+  // docs/guide/cli.md, docs/guide/performance.md, apps/landing/src/content/bench-rows.html) — no
   // build needed, reads package.json/source directly. Fast (well under a
   // second). This is the gate PR #2632 actually hit: a new package's row was
   // missing from the package-index region.

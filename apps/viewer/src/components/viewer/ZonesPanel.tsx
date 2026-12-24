@@ -25,11 +25,11 @@ import {
   Layers3,
   Download,
   Upload,
-  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { PanelHeader } from '@/components/ui/panel-header';
+import { useAssistantAction } from '@/components/viewer/assistant/AssistantAction';
 import { Input } from '@/components/ui/input';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useViewerStore } from '@/store';
@@ -50,6 +50,7 @@ interface ZonesPanelProps {
 }
 
 export function ZonesPanel({ onClose }: ZonesPanelProps) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const editingZone = useViewerStore((s) => s.editingZone);
@@ -131,16 +132,13 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        <Box className="h-4 w-4 text-muted-foreground" />
-        <span className="font-medium text-sm flex-1">{t('zonesPanel.header.title')}</span>
-        <AssistantAction />
-        {onClose && (
-          <IconButton label={t('zonesPanel.header.closeLabel')} className="h-6 w-6" onClick={handleClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Box />}
+        title={t('zonesPanel.header.title')}
+        actions={[assistantAction]}
+        onClose={onClose && handleClose}
+        closeLabel={t('zonesPanel.header.closeLabel')}
+      />
 
       <div className="flex items-center gap-1.5 border-b p-2">
         <Input aria-label={t('zonesPanel.header.newSetPlaceholder')}

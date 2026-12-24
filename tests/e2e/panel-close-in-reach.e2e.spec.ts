@@ -8,6 +8,7 @@
  * out of these four headers, where it was clipped. Found in the panel audit for #14517.
  */
 import { expect, test } from '@playwright/test';
+import { WORKSPACE_PANELS, type WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
 import type { ViewerState } from '../../apps/viewer/src/store';
 
 declare global { var __ifc_lite_viewer_store__: { getState(): ViewerState }; }
@@ -60,5 +61,52 @@ test('panels keep their Close button in reach in German', async ({ page }) => {
       await button.click();
       await expect(button).toHaveCount(0);
     }
+  }
+});
+
+/** Sidebar panels without a Close of their own; their rail icon closes them. A new panel is expected to have one. */
+const NO_CLOSE: readonly WorkspacePanelId[] = [
+  'properties', 'appearance', 'assistant', 'collab', 'idsStudio', 'influx', 'layers', 'semantic',
+];
+
+test.describe('narrowest sidebar', () => {
+  test.use({ viewport: { width: 900, height: 800 } });
+  for (const locale of ['en', 'de', 'fr', 'it', 'ru']) {
+    test(`every sidebar panel keeps its Close button in reach, ${locale} (#14795)`, async ({ page }) => {
+      await page.addInitScript((language) => {
+        localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
+        localStorage.setItem('ifc-lite:locale', language);
+      }, locale);
+      await page.goto('/?model=/samples/hello-wall.ifc');
+      await page.waitForFunction(() => {
+        const state = globalThis.__ifc_lite_viewer_store__?.getState();
+        return Boolean(state && state.models.size > 0 && !state.loading);
+      }, null, { timeout: 120_000 });
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
+
+      const problems: string[] = [];
+      for (const { id } of WORKSPACE_PANELS.filter((panel) => panel.region === 'side')) {
+        await page.evaluate((panel) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(panel), id);
+        const read = () => page.evaluate((panel) => {
+          if (globalThis.__ifc_lite_viewer_store__.getState().sidebarActivePanel !== panel) return 'did not open';
+          const button = document.querySelector('[data-detach-root] button:has(svg.lucide-x)');
+          if (!button) return 'has no Close';
+          const box = button.getBoundingClientRect();
+          const y = box.y + box.height / 2;
+          return [box.left + 3, box.right - 3].every((x) => button.contains(document.elementFromPoint(x, y))) ? 'ok' : 'Close is cut off';
+        }, id);
+        const wanted = NO_CLOSE.includes(id) ? 'has no Close' : 'ok';
+        // Two equal readings in a row: other header buttons can arrive after Close and push it out.
+        let state = '';
+        for (let i = 0; i < 20; i++) {
+          const before = state;
+          state = await read();
+          if (state === wanted && before === wanted) break;
+          await page.waitForTimeout(300);
+        }
+        if (state !== wanted) problems.push(`${id}: ${state}`);
+      }
+      expect(problems).toEqual([]);
+    });
   }
 });

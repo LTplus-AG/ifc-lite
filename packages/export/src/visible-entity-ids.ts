@@ -31,8 +31,8 @@ import { propagateOpeningVisibility } from './host-feature-visibility.js';
  *   These should be passed as `excludeIds` to `collectReferencedEntityIds`
  *   to prevent the closure from walking into hidden products' geometry.
  *
- * Also propagates hidden status from building elements to their openings
- * via IfcRelVoidsElement, so orphaned openings are excluded.
+ * Also propagates hidden status from building elements to their openings,
+ * projections and surface features, so none of them is left behind.
  *
  * Pass `index` (an `EffectiveEntityIndex`) to classify the model the session
  * will actually save: overlay-created entities become roots by the same type
@@ -100,7 +100,7 @@ export function getVisibleEntityIds(
   }
 
   // Propagate visibility between host elements and their hosted features
-  // (openings via IfcRelVoidsElement, projections via IfcRelProjectsElement):
+  // (openings, projections and surface features, `./host-feature-relations.ts`):
   // under isolation, a visible host carries its non-hidden features; when a
   // host is hidden, its hosted features are excluded unless another visible
   // host supports them.

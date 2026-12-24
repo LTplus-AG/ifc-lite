@@ -344,7 +344,10 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     assert.equal(first.value.bytesScanned, 8 * 1024 * 1024);
     const second = await scan.next();
     assert.equal(second.done, false);
-    assert.deepEqual(second.value.batch.tileProductIds, Uint32Array.of(22));
+    assert.deepEqual(second.value.batch.tileProductIds, new Uint32Array(), 'its placement can still come');
+    const rest = await scan.next();
+    assert.equal(rest.done, false);
+    assert.deepEqual(rest.value.batch.tileProductIds, Uint32Array.of(22));
     const done = await scan.next();
     assert.equal(done.done, true);
     assert.equal(done.value.truncatedRecordCount, 1);

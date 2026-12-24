@@ -138,6 +138,8 @@ export const EXCLUDED_PATHS = [
     // Never prepend our license to generated third-party runtime code (#7955).
     'rust/wasm-bindings/smlib/ifclite_smlib_browser.mjs',
     'apps/viewer/public/smlib/ifclite_smlib_browser.mjs',
+    // The engine the landing page runs, copied from `packages/wasm/pkg` by its build and gitignored.
+    'apps/landing/public/wasm/',
     'rust/csg-thread-bench/web/pkg-plain/',
     'rust/csg-thread-bench/web/pkg-threaded/',
     // EXPRESS-schema codegen output. `scripts/check-codegen-sync.mjs`

@@ -6224,6 +6224,7 @@
     "AnonymizeOptions: interface",
     "AnonymizeResult: interface",
     "ApplySimplifiedGeometryOptions: interface",
+    "ChangedValue: interface",
     "ConversionLossEntry: interface",
     "ConversionLossReport: interface",
     "CsvCellOptions: interface",
@@ -8991,9 +8992,11 @@
     "CONVERSION_BASED_UNIT_FACTORS: const",
     "ClassCensusEntry: interface",
     "Classification: interface",
+    "ClassificationEdition: interface",
     "ClassificationInfo: interface",
     "ClassificationReference: interface",
     "ClassificationSystemNames: interface",
+    "ClassificationUsageNode: interface",
     "ClassificationsData: interface",
     "ColumnarParser: class",
     "CompactEntityIndex: class",
@@ -10170,6 +10173,7 @@
     "assertWasmSourceSize: function",
     "attachDataStoreAccessors: function",
     "authoredKeyValue: function",
+    "buildClassificationUsageTree: function",
     "buildCompactEntityIndex: function",
     "buildDropCensus: function",
     "buildIfcxDataStore: function",
@@ -11143,7 +11147,8 @@
     "UnboundedTileLayer: class",
     "UnboundedTilePagePayload: interface",
     "UnboundedTilePayload: interface",
-    "UnboundedTileStats: interface"
+    "UnboundedTileStats: interface",
+    "tilePoolBytes: function"
   ],
   "@ifc-lite/rhino3dm": [
     "EncodedRhinoScene: interface",

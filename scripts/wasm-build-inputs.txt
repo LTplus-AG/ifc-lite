@@ -52,6 +52,8 @@ cache-only:scripts/test-diff-decode-leaks.sh
 # header on its bindings. The committed bindings are keyed as tracked outputs.
 cache-only:packages/tiles3d/scripts/build-metadata-wasm.mjs
 cache-only:scripts/lib/license-header.mjs
+# Writes the record of the sources beside the context binary, a cached file.
+cache-only:scripts/lib/wasm-build-inputs.mjs
 # The cached build's commands, run by both workflows (the build step itself
 # may carry nothing else; scripts/lib/ci-wasm-build-step.mjs checks).
 cache-only:scripts/ci-wasm-build.sh

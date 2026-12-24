@@ -103,3 +103,21 @@ fn validated_span_reuse_does_not_import_another_sources_lazy_inverse_caches() {
         "the actual source cache is reused by fresh decoders"
     );
 }
+
+/// #14634: a decoder in the units of a later project is still one of the source,
+/// while scales a caller seeds are not the source's own.
+#[test]
+fn a_decoder_in_the_units_of_a_later_project_keeps_its_source_14634() {
+    let source = SourceBundle::new(
+        b"DATA;#1=IFCPROJECT('a',$,$,$,$,$,$,$,#2);#2=IFCUNITASSIGNMENT((#3));#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\
+          #4=IFCPROJECT('b',$,$,$,$,$,$,$,#5);#5=IFCUNITASSIGNMENT((#6));#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"
+            .to_vec(),
+    );
+    let mut first = source.decoder();
+    let units = crate::ProjectUnitMap::resolve(source.bytes(), &[1, 4], &mut first).expect("the units differ");
+    let mut later = source.decoder_in_units(&units.groups()[0]);
+    assert_eq!([first.length_unit_scale(), later.length_unit_scale()], [1.0, 0.001]);
+    assert!(source.owns_decoder(&later));
+    later.seed_unit_scales(0.001, 1.0);
+    assert!(!source.owns_decoder(&later));
+}

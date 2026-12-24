@@ -95,8 +95,12 @@ pub async fn run_model_with_worker<W: AsyncRetainedExecutor>(
     options.limits.validate()?;
     let mut decoder = source.decoder().with_strict_reals();
     let mut spans = crate::prepass::PrepassSpans::default();
+    let mut projects = Vec::new();
     let mut scanner = ifc_lite_core::EntityScanner::new(source.bytes());
     while let Some((id, name, start, end)) = scanner.next_entity() {
+        if ifc_lite_core::keyword_eq(name, "IFCPROJECT") {
+            projects.push(id);
+        }
         spans.stash(name, id, start, end);
     }
     let mut resolved = crate::prepass::resolve_prepass(&spans, &mut decoder, Default::default());
@@ -111,11 +115,8 @@ pub async fn run_model_with_worker<W: AsyncRetainedExecutor>(
         texture_index: Arc::new(texture_index),
         ..Default::default()
     });
-    let mut router = GeometryRouter::with_units(source.bytes(), &mut decoder);
-    router.set_material_layer_index(Arc::new(
-        ifc_lite_geometry::MaterialLayerIndex::from_content(source.bytes(), &mut decoder),
-    ));
     let usages = LayerUsages::from_content(source.bytes(), &mut decoder);
+    let mut lanes = super::unit_lanes::UnitLanes::new(&source, &projects, decoder);
     let (jobs, type_maps) = crate::processor::entry_points::canonical_jobs_and_type_maps(&source);
     let mut restart_budget = super::restart_budget::RestartBudget::new(options.max_restarts, worker.is_some());
     if worker
@@ -146,9 +147,10 @@ pub async fn run_model_with_worker<W: AsyncRetainedExecutor>(
             })
         };
         let mut observation = ProductObservation::new(product_id);
+        let (decoder, router) = lanes.of(product_id);
         let outcome = product(
-            &mut decoder,
-            &router,
+            decoder,
+            router,
             &usages,
             &snapshot,
             &mut observation,
@@ -254,6 +256,10 @@ async fn product<W: AsyncRetainedExecutor>(
     let entity = budget
         .scope(|| decoder.decode_by_id(id))
         .map_err(RetainedExecutionError::Core)?;
+    // A type product has no placement that would refuse the unit for it (#7678).
+    if router.length_unit_refused() {
+        return Err(RetainedExecutionError::Core(ifc_lite_core::Error::parse(0, "unusable length unit".to_string())));
+    }
     let kind = budget.scope(|| -> Result<_, RetainedExecutionError> {
         type_maps.map_or(Ok(ElementJobKind::Product), |maps| {
             let mut rep_maps = Vec::new();

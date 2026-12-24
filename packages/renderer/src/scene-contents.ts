@@ -268,6 +268,8 @@ export interface SceneContents {
   removeMeshesForEntities(expressIds: Iterable<number>): number;
   /** `beforeWrite` observes a flat piece immediately before its vertex buffers change. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number;
+  /** Move only the entity's GPU-instanced occurrences. Optional so other `SceneContents` implementers keep compiling. */
+  translateInstancedEntity?(expressId: number, delta: [number, number, number]): boolean;
   rotateMeshesForEntities(
     updates: Map<number, { angle: number; pivot: [number, number, number] }>,
     beforeWrite?: (mesh: MeshData) => void,

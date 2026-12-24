@@ -1,0 +1,83 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import type { Renderer } from '@ifc-lite/renderer';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { cleanup, render } from '@/test/render';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
+import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
+import { Scene } from '../../../../../packages/renderer/src/scene.js';
+import { modelRotationBaker } from './rotation-bake.js';
+import { emptyPlacementState } from './state.js';
+import { moveElementMesh } from './move-element.js';
+
+const state = () => useViewerStore.getState();
+const inWorld = (meshes: readonly MeshData[]) => meshes.flatMap(({ positions: at, origin = [0, 0, 0] }) => [...at].map((v, i) => v + origin[i % 3]));
+/** The wall in the model, and in the scene, which is filled again from it with the next upload. */
+const inModel = () => inWorld(state().models.get('ifc')!.geometryResult!.meshes);
+const inScene = () => inWorld(scene.getMeshDataPieces(1)!);
+let scene: Scene, renderer: Renderer;
+
+/** The viewport's drain, with the queue as the last render saw it. */
+function Drain({ pending }: { pending: Map<number, [number, number, number]> }): null {
+  usePlacementMutationDrain({ rendererRef: { current: renderer }, isInitialized: true, gpuRecoveryEpoch: 0,
+    kind: 'translations', pending, clearPending: state().clearPendingMeshTranslations });
+  return null;
+}
+
+describe('a queued move of an element whose model is about to be rebuilt (#14907)', () => {
+  beforeEach(() => {
+    modelRotationBaker.clear();
+    const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 0, z: 1 } };
+    const geometryResult = { meshes: [{ expressId: 1, positions: Float32Array.of(0, 0, 0, 3, 0, 0, 3, 0, 1),
+      normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1], origin: [0, 0, 0] } as MeshData],
+    coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: false } } as unknown as GeometryResult;
+    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('ifc'), geometryResult } as FederatedModel), modelPlacement: emptyPlacementState() });
+    state().clearPendingMeshTranslations();
+    scene = new Scene();
+    scene.addMeshData(geometryResult.meshes[0]);
+    renderer = { getScene: () => scene, getGPUDevice: () => ({}), getPipeline: () => ({}), clearCaches() {}, requestRender() {},
+      setModelRotation() {}, setModelInstanceFrame() {} } as unknown as Renderer;
+    setGlobalRendererRef({ current: renderer });
+  });
+  afterEach(() => {
+    cleanup();
+    setGlobalRendererRef(null);
+    modelRotationBaker.clear();
+    state().clearPendingMeshTranslations();
+  });
+  const halfTurn = () => { state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] }); reconcileModelRotations(state()); };
+
+  it('leaves the scene ready for the recovery of a lost device, which refuses one with work waiting', () => {
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const version = state().geometryContentVersion;
+    halfTurn();
+    assert.ok(Math.abs(inModel()[0] + 10) < 1e-5, `${inModel()}`);
+    assert.equal(state().pendingMeshTranslations, null);
+    assert.ok(state().geometryContentVersion > version, 'what is drawn is uploaded again');
+    assert.equal(scene.prepareDeviceRecovery().ok, true);
+  });
+
+  it('is not added again by a drain that was rendered before', () => {
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const seen = state().pendingMeshTranslations!;
+    halfTurn();
+    const there = inScene();
+    render(<Drain pending={seen} />);
+    assert.deepEqual(inScene(), there);
+  });
+
+  it('takes the move out of the queue and leaves the storey lift in it', () => {
+    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]]));
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    halfTurn();
+    assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 3.5, 0]]]);
+    assert.equal(state().pendingElementMoves, null);
+  });
+});

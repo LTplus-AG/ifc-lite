@@ -23,6 +23,8 @@ export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | u
  * The renderer moves the drawn mesh. A re-alignment and a new heading start
  * over from stored copies of it, so the copies move too, each in its own axes;
  * otherwise the element would jump back while the saved file keeps the move.
+ * If one of them starts over before the move is drawn, `settleQueuedMoves`
+ * draws it first.
  */
 export function moveElementMesh(state: MoveState, modelId: string, globalId: number, move: Move): void {
   const model = state.models?.get(modelId), stored = model?.preAlignment;
@@ -34,5 +36,5 @@ export function moveElementMesh(state: MoveState, modelId: string, globalId: num
     const unturned = modelRotationBaker.storedCopy(mesh);
     if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, aligned);
   });
-  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move)]]));
+  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move)]]), modelId);
 }

@@ -13,6 +13,8 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useViewerStore } from '@/store';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { ReadbackRaycastFeeder, type FeedOutcome } from './readback-raycast-feeder';
+import { sceneHoldsReleasedShapes } from './scene-released';
+import { feedStoredMeasureReadback } from './stored-measure-readback';
 
 const feeders = new WeakMap<Renderer, ReadbackRaycastFeeder>();
 
@@ -52,5 +54,6 @@ export function readbackFeeder(renderer: Renderer): ReadbackRaycastFeeder {
 /** Lease and hand the geometry under (x, y) to the renderer's raycast. */
 export function feedReadbackAt(renderer: Renderer, x: number, y: number,
   visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }): Promise<FeedOutcome> {
-  return readbackFeeder(renderer).prepare(x, y, visibility);
+  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).prepare(x, y, visibility);
+  return feedStoredMeasureReadback(renderer);
 }

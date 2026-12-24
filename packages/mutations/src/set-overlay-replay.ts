@@ -111,7 +111,8 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const members = new Set(created?.map(member => from + member.name));
   const stays = new Set<string>(after.entries.map(([key]) => key));
   // The members of a creation, which `newValue` holds without a type of their own.
-  const given = (Array.isArray(mutation.newValue) ? mutation.newValue : []) as unknown as Array<{ name?: unknown } | null>;
+  const newValue: unknown = mutation.newValue;
+  const given: Array<{ name?: unknown } | null> = Array.isArray(newValue) ? newValue : [];
   let certain = ![...given, ...(created ?? [])].some(member => canShareRow(setName, String(member?.name)))
     && !canShareRow(setName, '') && before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
   const isOther = otherSetRowsOf(after);

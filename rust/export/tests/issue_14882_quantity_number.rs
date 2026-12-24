@@ -30,7 +30,7 @@ fn line<'a>(text: &'a str, id: &str) -> &'a str {
     text.lines().find(|line| line.starts_with(id)).unwrap_or_default()
 }
 
-fn check(text: &str, warnings: &[String], schema: &str) {
+fn check(text: &str, warnings: &[String], schema: &str, prefix: &str) {
     assert!(!text.contains("IFCQUANTITYNUMBER"), "{text}");
     for gone in ["#21=", "#22=", "#31=", "#32="] {
         assert_eq!(line(text, gone), "", "{schema}");
@@ -39,9 +39,9 @@ fn check(text: &str, warnings: &[String], schema: &str) {
     assert_ne!(line(text, "#13="), "", "{schema}");
     assert!(line(text, "#33=").contains(",'Type',$,$,$,"), "{text}");
     for expected in [
-        format!("Quantity 'Ratio' in 'Qto_Mixed' of #8 (0OSuGGYUFyIf0LtE29OSuH) and 1 more: 0.5 was left out, because {schema} has no IfcQuantityNumber."),
-        format!("Quantity 'Only' in 'Qto_Only' of #8 (0OSuGGYUFyIf0LtE29OSuH): 3 was left out, because {schema} has no IfcQuantityNumber."),
-        format!("Quantity 'Nested' in 'Qto_Type' of #33 (0OSuGGYUFyIf0LtE29OSuI): 7 was left out, because {schema} has no IfcQuantityNumber."),
+        format!("{prefix}Quantity 'Ratio' in 'Qto_Mixed' of #8 (0OSuGGYUFyIf0LtE29OSuH) and 1 more: 0.5 was left out, because {schema} has no IfcQuantityNumber."),
+        format!("{prefix}Quantity 'Only' in 'Qto_Only' of #8 (0OSuGGYUFyIf0LtE29OSuH): 3 was left out, because {schema} has no IfcQuantityNumber."),
+        format!("{prefix}Quantity 'Nested' in 'Qto_Type' of #33 (0OSuGGYUFyIf0LtE29OSuI): 7 was left out, because {schema} has no IfcQuantityNumber."),
     ] {
         assert!(warnings.contains(&expected), "missing {expected}\nin {warnings:#?}");
     }
@@ -53,11 +53,11 @@ fn converting_an_ifc4x3_file_leaves_the_quantity_out_and_names_it_14882() {
     for schema in ["IFC2X3", "IFC4"] {
         let options = StepOptions { schema: Some(schema.into()), ..Default::default() };
         let (text, _, warnings) = export_step_with_diagnostics(source.as_bytes(), &options).unwrap();
-        check(&text, &warnings, schema);
+        check(&text, &warnings, schema, "");
 
         let models = [MergedModel { content: source.as_bytes(), id: "m".into(), included: None }];
         let (text, stats) = export_merged_models(&models, &MergedOptions { schema: Some(schema.into()), ..Default::default() });
-        check(&text, &stats.warnings, schema);
+        check(&text, &stats.warnings, schema, "Model \"m\": ");
     }
 }
 
@@ -66,7 +66,7 @@ fn comments_before_the_name_value_set_and_element_do_not_hide_them_15053() {
     let records = RECORDS.replace("NUMBER('", "NUMBER(/*n*/'").replace("0.5", "/*v*/0.5").replace("$,'Qto_", "$,/*s*/'Qto_").replace("IFCWALL('", "IFCWALL(/*g*/'");
     let options = StepOptions { schema: Some("IFC4".into()), ..Default::default() };
     let (text, _, warnings) = export_step_with_diagnostics(file("IFC4X3", &records).as_bytes(), &options).unwrap();
-    check(&text, &warnings, "IFC4");
+    check(&text, &warnings, "IFC4", "");
 }
 
 fn number_log() -> MutationLog {
@@ -116,7 +116,7 @@ fn a_merge_decides_by_its_own_schema_14882() {
 
     let (text, stats) = merge("IFC4");
     assert!(!text.contains("IFCQUANTITYNUMBER"), "{text}");
-    assert!(stats.warnings.iter().any(|warning| warning.starts_with("Quantity 'Ratio' in 'Qto_New'")), "{:#?}", stats.warnings);
+    assert!(stats.warnings.iter().any(|warning| warning.starts_with("Model \"m\": Quantity 'Ratio' in 'Qto_New'")), "{:#?}", stats.warnings);
     let (text, _) = merge("IFC4X3");
     assert!(text.contains("IFCQUANTITYNUMBER('Ratio',$,$,0.5,$)"), "{text}");
 }

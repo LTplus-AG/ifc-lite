@@ -202,7 +202,15 @@ function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySc
 }
 
 /** Run after conversion so every reference is in the final id space and slot. */
-function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): string[] {
+function pruneUpgrade(
+  lines: string[],
+  seeds: ReadonlySet<number>,
+  to: IfcSchemaVersion,
+  onOmitted?: (id: number) => void,
+  issue = to === 'IFC4' ? 10970 : 10971,
+  quantityLabels?: ReadonlyMap<number, string>,
+  quantityWarnings?: string[],
+): string[] {
   if (seeds.size === 0) return [];
   // IFC5-labelled STEP uses IFC4X3 mappings. Only the assignment pass has
   // concrete omitted IDs for this target; there is no IFC5 EXPRESS registry.
@@ -215,8 +223,16 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
   for (const [index, rec] of records.entries()) {
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
-      const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      warnings.push(quantities.get(rec.id) ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`);
+      const quantityWarning = quantities.get(rec.id);
+      if (quantityWarning !== undefined) {
+        const label = quantityLabels?.get(rec.id);
+        const message = label !== undefined ? `${label}: ${quantityWarning}` : quantityWarning;
+        if (quantityWarnings) quantityWarnings.push(message);
+        else warnings.push(message);
+      } else {
+        const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
+        warnings.push(`#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`);
+      }
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -229,14 +245,20 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
 export class MergedUpgradePruning {
   private readonly varying = new Set<number>();
   private readonly seeds = new Set<number>();
+  private readonly seedLabels = new Map<number, string>();
   private omitted = new Set<number>();
 
   constructor(private readonly target: IfcSchemaVersion) {}
 
   noteOmitted(id: number): void { this.seeds.add(id); }
 
-  note(line: string, from: IfcSchemaVersion): void {
+  note(line: string, from: IfcSchemaVersion, label?: string): void {
+    const before = this.seeds.size;
     noteUpgradeSeed(line, this.seeds, from, this.target, this.varying);
+    if (label !== undefined && this.seeds.size > before) {
+      const id = outputRecordId(line);
+      if (this.seeds.has(id)) this.seedLabels.set(id, label);
+    }
   }
 
   /**
@@ -263,9 +285,16 @@ export class MergedUpgradePruning {
     }
   }
 
-  finish(lines: string[], claims?: InverseClaims, guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void }): string[] {
+  finish(
+    lines: string[],
+    claims?: InverseClaims,
+    guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void },
+    quantityWarnings?: string[],
+  ): string[] {
     const pruned = new Set<number>();
-    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id));
+    const warnings = this.target === 'IFC5'
+      ? []
+      : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id), undefined, this.seedLabels, quantityWarnings);
     if (pruned.size > 0) {
       claims?.releaseOmitted(pruned);
       guids?.releaseOmitted?.(pruned);

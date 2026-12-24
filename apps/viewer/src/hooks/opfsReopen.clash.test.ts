@@ -19,6 +19,8 @@ import type { Scene } from '../../../../packages/renderer/src/scene.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { createClashDetection } from '../lib/clash/clash-native-detection.js';
+import { createNativeClashRuntime } from '../lib/clash/clash-native-runtime.js';
+import { runRequestOf } from '../lib/clash/run-request.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
@@ -82,27 +84,82 @@ it('#14752 so has one whose instanced shapes are read back, as the scene release
   });
 });
 
-it('#14752 a run started in between finds the clashes of the first opening, and is not out of date', async () => {
-  const session = { runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation() {} };
+const clashRuns = () => {
   const walls = [{ combinator: 'AND' as const, rules: [Rule.ifcType(['IfcWall'])] }];
   useViewerStore.setState({ clashPresets: [{ id: 'walls', name: 'Walls', enabled: true, a: '*', b: '*', filterA: walls, filterB: walls }] as never });
-  const { runAll, runDuplicates, runMatrix } = createClashDetection(session);
+  const runtime = createNativeClashRuntime({ runEpochRef: { current: 0 }, runAbortRef: { current: null } });
+  const { runAll, runMatrix, runDuplicates } = runtime;
+  return { runtime, runs: { runAll, runMatrix, runDuplicates } };
+};
+
+it('#14752 a run started in between shows as running, finds the clashes of the first opening, and is not out of date', async () => {
+  const { runs } = clashRuns();
   const found = () => {
     const state = useViewerStore.getState(), { clashResult, clashError } = state;
     assert.equal(clashError, null);
     assert.equal(isAnalysisStale(analysisStampOf(clashResult), state), false);
     return clashResult?.clashes.map(({ a, b }) => [a.ref, b.ref].sort()).sort();
   };
-  for (const [name, run] of Object.entries({ runAll, runMatrix, runDuplicates })) {
-    await firstOpening();
+  for (const [name, run] of Object.entries(runs)) {
+    await firstOpening([[3, 0], [5, 0]], [wall(4, 0, [1, 0, 0, 1])]); // 1 and 4 stand in the same place, and so do the instanced 3 and 5
     await run();
     const expected = found();
-    if (run !== runDuplicates) assert.ok(expected?.length, name);
+    if (name === 'runDuplicates') assert.deepEqual(expected, [[1, 4], [3, 5]]); else assert.ok(expected?.length, name);
     useViewerStore.setState({ clashResult: null });
     let early: Promise<void> | undefined;
-    await reopen({ inGap() { early = run(); } });
+    await reopen({ inGap() {
+      early = run();
+      const { clashRunning, bumpGeometryContentVersion } = useViewerStore.getState();
+      assert.equal(clashRunning, true, name);
+      bumpGeometryContentVersion(); // as turning or realigning the model does: the run reads what is there afterwards
+    } });
     await early;
     assert.deepEqual(found(), expected, name);
+    assert.equal(useViewerStore.getState().clashRunning, false, name);
+  }
+});
+
+/** The results that are published while `work` runs. */
+async function published(work: () => Promise<void>): Promise<(string | undefined)[]> {
+  const kinds: (string | undefined)[] = [];
+  const stop = useViewerStore.subscribe((now, before) => { if (now.clashResult && now.clashResult !== before.clashResult) kinds.push(runRequestOf(now.clashResult)?.kind); });
+  try { await work(); } finally { stop(); }
+  return kinds;
+}
+const REQUESTS = { runAll: 'all', runMatrix: 'matrix', runDuplicates: 'duplicates' } as const;
+
+it('#14752 a run started in between that is cancelled, cleared or torn down before the data is there publishes nothing', async () => {
+  const { runtime, runs } = clashRuns();
+  const ends = { cancelled: runtime.cancelRun, cleared: runtime.clearAll,
+    'torn down': () => useViewerStore.setState(({ analysisRunGeneration }) => ({ analysisRunGeneration: analysisRunGeneration + 1 })) }; // as a session reset does
+  for (const [name, run] of Object.entries(runs)) for (const [how, end] of Object.entries(ends)) {
+    await firstOpening();
+    let early: Promise<void> | undefined;
+    const kinds = await published(async () => {
+      await reopen({ async inGap() {
+        early = run();
+        end();
+        await Promise.resolve();
+        assert.equal(useViewerStore.getState().clashRunning, false, `${name} ${how}: at once`);
+      } });
+      await early;
+    });
+    const { clashResult, clashError, clashRunning } = useViewerStore.getState();
+    assert.deepEqual([kinds, clashResult, clashError, clashRunning], [[], null, null, false], `${name} ${how}`);
+  }
+});
+
+it('#14752 of two runs started in between only the later one publishes, whichever they are', async () => {
+  const { runs } = clashRuns();
+  const names = Object.keys(REQUESTS) as (keyof typeof REQUESTS)[];
+  for (const first of names) for (const second of names) {
+    await firstOpening();
+    let both: Promise<unknown> | undefined;
+    const kinds = await published(async () => {
+      await reopen({ inGap() { both = Promise.all([runs[first](), runs[second]()]); } });
+      await both;
+    });
+    assert.deepEqual([kinds, useViewerStore.getState().clashRunning], [[REQUESTS[second]], false], `${first}, then ${second}`);
   }
 });
 

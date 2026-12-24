@@ -149,21 +149,21 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     prepared?: ReturnType<typeof beginAbortableRun>,
     presets: ClashRunHostContext['presets'] = [],
   ): Promise<void> => {
-    const unread = storedSceneRead();
-    if (unread) await unread; // before the stamp: a result over the data that is being read is not out of date (#14752)
     const {
       runEpoch: myEpoch,
       controller: abortController,
       guard,
     } = prepared ?? beginAbortableRun(runEpochRef, runAbortRef);
     const owns = (): boolean => stillWanted(myEpoch) && guard.isCurrent();
-    const stamp = captureAnalysisStamp(true);
     const state = useViewerStore.getState();
     discardSolidPresentation();
     state.setClashRunning(true);
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: '', done: 0, total: 0 });
     try {
+      const unread = storedSceneRead();
+      if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
+      const stamp = captureAnalysisStamp(true);
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
@@ -251,11 +251,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const runPresets = async (presets: ClashPreset[], request: ClashRunRequest): Promise<void> => {
     // The definitions this run uses, frozen now: the host's run document must describe these, not later edits.
     const presetSnapshot = structuredClone(presets);
-    const unread = storedSceneRead();
-    if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
     const state = useViewerStore.getState();
-    const models = evaluatorModelsFromState(state);
-    const tagInputs = captureModelTagInputs(presets, state.modelTagAssignments);
     const rules = rulesFromPresets(
       presets,
       state.clashMode,
@@ -266,10 +262,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     const myEpoch = prepared.runEpoch;
     state.setClashError(null);
     state.setClashRunning(true);
-    let resolved: ClashRule[];
+    let resolved: ClashRule[], tagInputs: ClashModelTagInputs | null;
     try {
-      resolved = await withResolvedClashSetFilters(rules, presets, models, state.toGlobalId, {
-        definedModelTagIds: definedModelTagIdsOf(state),
+      const unread = storedSceneRead();
+      if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
+      if (!stillWanted(myEpoch)) return;
+      const now = useViewerStore.getState();
+      tagInputs = captureModelTagInputs(presets, now.modelTagAssignments);
+      resolved = await withResolvedClashSetFilters(rules, presets, evaluatorModelsFromState(now), now.toGlobalId, {
+        definedModelTagIds: definedModelTagIdsOf(now),
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
@@ -314,17 +315,17 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     return runPresets([preset], { kind: 'preset', presetId, name: preset.name });
   };
   const runDuplicates = async (): Promise<void> => {
-    const unread = storedSceneRead();
-    if (unread) await unread;
     const { runEpoch: myEpoch, controller: abortController, guard } = beginAbortableRun(runEpochRef, runAbortRef);
     const owns = (): boolean => stillWanted(myEpoch) && guard.isCurrent();
-    const stamp = captureAnalysisStamp(true);
     const state = useViewerStore.getState();
     discardSolidPresentation();
     state.setClashRunning(true);
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: 'duplicates', done: 0, total: 0 });
     try {
+      const unread = storedSceneRead();
+      if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
+      const stamp = captureAnalysisStamp(true);
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;

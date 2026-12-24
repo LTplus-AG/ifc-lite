@@ -9,7 +9,7 @@
  * out of `step-property-sets.ts` (#3184).
  */
 
-import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parser';
+import { serializeValue, ref, getAttributeNamesForSchema, quantityUnitNeed } from '@ifc-lite/parser';
 import { PropertyValueType, type Property, type PropertySet, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
@@ -23,7 +23,7 @@ import { declaredNominalValueType, serializeNominalValue } from './declared-prop
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
 import { changedCount, quantityValueToken, wholeCountMeasure } from './quantity-count-value.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { findUnitId, isLengthMeasure, quantityMeasure, type UnitUse } from './step-unit-reference.js';
+import { unitsInFile, type UnitUse } from './step-unit-reference.js';
 import {
   type PropertySetContext,
   resolveOwnerHistoryRef,
@@ -78,7 +78,7 @@ function enumeratedValueTokens(
   if (!source || typeof prop.value !== 'string' || !canReference(source.ref)) return null;
   // An explicitly supplied unit must stay on the single-value path unless the source enumeration carries that same unit.
   if (prop.unit) {
-    const requestedUnit = findUnitId(ctx, prop.unit, effective, prop.unitSiScale);
+    const requestedUnit = unitsInFile(ctx, effective).assignedLength(prop.unit, { measure: undefined, siScale: prop.unitSiScale });
     if (requestedUnit === null || source.unitRef !== requestedUnit || !canReference(requestedUnit)) return null;
   }
   // An explicit named valueType or declared dataType must match every emitted member's wrapper; non-string types fall through.
@@ -292,7 +292,7 @@ export function generatePropertySetEntities(
 /** `ctx.units` while an export runs; a caller without one gets the project's length units only. */
 function unitReference(ctx: PropertySetContext, name: string, effective: EffectiveEntityIndex, use: UnitUse): number | null {
   if (ctx.units) return ctx.units.reference(name, use);
-  return isLengthMeasure(use.measure) ? findUnitId(ctx, name, effective, use.siScale) : null;
+  return unitsInFile(ctx, effective).assignedLength(name, use);
 }
 
 /** The unit `name` for a quantity of `ifcType`, never one of another dimension. */
@@ -300,9 +300,7 @@ export function quantityUnitReference(
   ctx: PropertySetContext, name: string, ifcType: string, effective: EffectiveEntityIndex, use: Omit<UnitUse, 'measure' | 'countOnly' | 'namedOnly'>,
 ): number | null {
   if (!ctx.units && ifcType !== 'IFCQUANTITYLENGTH') return null;
-  return unitReference(ctx, name, effective, {
-    ...use, measure: quantityMeasure(ifcType, ctx.targetSchema ?? ctx.dataStore.schemaVersion), countOnly: ifcType === 'IFCQUANTITYCOUNT', namedOnly: true,
-  });
+  return unitReference(ctx, name, effective, { ...use, ...quantityUnitNeed(ifcType, ctx.targetSchema ?? ctx.dataStore.schemaVersion) });
 }
 
 /** Canonical scalar quantity serialization shared by ordinary and type-owned writers. */

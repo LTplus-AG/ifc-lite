@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Property-set reads and writes for MutablePropertyView. */
-import { attached, type DetachedSets } from './detached-sets.js';
+import { attached, isReadOnly, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
 import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, withFileUnit } from './property-history-before.js';
@@ -68,9 +68,9 @@ export function readPropertiesForEntity(
     (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), memberId(prop), pset.name, hiddenForSet(pset.name)));
 
   for (const pset of basePsets) {
-    // A deletion by name is one of the ordinary sets: a predefined one stays (#14924).
+    // A deletion by name is one of the ordinary sets: a read-only one stays (#14924, #14963).
     const deleted = ctx.deletedPsets.has(`${entityId}:${pset.name}`);
-    if (deleted && !pset.predefined) continue;
+    if (deleted && !isReadOnly('property', pset)) continue;
     if (!deleted) seenPsets.add(pset.name);
 
     const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
@@ -129,7 +129,7 @@ function unwrittenMember(ctx: PropertyOverlayContext, entityId: number, psetName
   const authored = mutation ? undefined : ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
   if (authored) return { ...authored, authored: true };
   const deleted = ctx.deletedPsets.has(`${entityId}:${psetName}`);
-  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName && (!deleted || pset.predefined));
+  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName && (!deleted || isReadOnly('property', pset)));
   if (!baseSets.some(pset => pset.properties.some(p => p.name === propName))) return undefined;
   return deleted ? editableMember(baseSets, propName) : survivingBaseMember(baseSets, propName, mutation, setHiddenIds(ctx, entityId, psetName, ignoreClaimProp));
 }

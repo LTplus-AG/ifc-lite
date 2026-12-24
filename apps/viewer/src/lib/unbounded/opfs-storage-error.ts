@@ -53,6 +53,11 @@ export class OpfsSilenceError extends OpfsRequestError {
 /** The worker that has the files of an open model is gone, and with it the way to read them (#14653). */
 export function workerLost(message: string): OpfsRequestError { return new OpfsRequestError(message, 'worker', 'NotReadableError'); }
 
+/** The script of the storage worker, or one that it imports, is missing. That says nothing about the browser's storage (#14928). */
+export class MissingWorkerScriptError extends Error {
+  override readonly name = 'MissingWorkerScriptError';
+}
+
 function requestError(error: unknown): OpfsRequestError | undefined {
   // The scan driver adds a failed rollback to the error that caused it.
   const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;

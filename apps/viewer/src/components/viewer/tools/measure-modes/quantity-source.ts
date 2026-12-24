@@ -7,7 +7,7 @@ import { extractQuantitiesOnDemand, extractTypeQuantitiesOnDemand, ProjectUnits,
 import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveQuantitySets } from '../../properties/effectiveSets';
-import { QUANTITY_TYPE_UNIT } from '@/lib/units/display';
+import { knownProjectUnit, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { resolveFromUnit, convertValue } from '@/lib/units/convert';
 
 /**
@@ -22,7 +22,7 @@ export function siConverterFor(units: ProjectUnits) {
   return (value: number, quantityType: number): number => {
     const entry = QUANTITY_TYPE_UNIT[quantityType];
     if (!entry) return value;
-    const fileUnit = units.unitForType(entry.unitType, entry.defaultSymbol);
+    const fileUnit = knownProjectUnit(units, entry);
     if (!fileUnit) return Number.NaN;
     return convertValue(value, resolveFromUnit(entry.unitType, fileUnit), { scale: 1 });
   };
@@ -41,8 +41,10 @@ export function siConverterFor(units: ProjectUnits) {
  * common file that declares no `MASSDENSITYUNIT` converts by 1.
  */
 export function densitySiConverterFor(units: ProjectUnits) {
-  const fileUnit = units.unitForMeasure('IFCMASSDENSITYMEASURE')
-    ?? { symbol: 'kg/m³', siScale: 1.0 };
+  const declared = units.unitForMeasure('IFCMASSDENSITYMEASURE');
+  // A density in a unit that cannot be read is no number of kilograms (#14926).
+  if (!declared && !units.isOmitted('MASSDENSITYUNIT')) return () => Number.NaN;
+  const fileUnit = declared ?? { symbol: 'kg/m³', siScale: 1.0 };
   const from = resolveFromUnit('MASSDENSITYUNIT', fileUnit);
   return (value: number): number => convertValue(value, from, { scale: 1 });
 }

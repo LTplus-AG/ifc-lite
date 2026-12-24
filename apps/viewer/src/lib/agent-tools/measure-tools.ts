@@ -46,7 +46,7 @@ export const measureTools: Record<'units' | 'geometry_bbox' | 'geometry_volume' 
       const unit = m.store.source.length > 0
         ? formatQuantityUnit(QuantityType.Volume, extractProjectUnits(m.store.source, m.store.entityIndex))
         : 'm³';
-      return { text: vol == null ? 'No Volume quantity present.' : `Volume = ${vol.toFixed(3)} ${unit}.`, structured: { volume: vol, unit } };
+      return { text: vol == null ? 'No Volume quantity present.' : `Volume = ${vol.toFixed(3)} ${unit ?? '(in a unit that is not known)'}.`, structured: { volume: vol, unit } };
     },
   },
 
@@ -60,7 +60,7 @@ export const measureTools: Record<'units' | 'geometry_bbox' | 'geometry_volume' 
       const unit = m.store.source.length > 0
         ? formatQuantityUnit(QuantityType.Area, extractProjectUnits(m.store.source, m.store.entityIndex))
         : 'm²';
-      return { text: area == null ? 'No Area quantity present.' : `Area = ${area.toFixed(3)} ${unit}.`, structured: { area, unit } };
+      return { text: area == null ? 'No Area quantity present.' : `Area = ${area.toFixed(3)} ${unit ?? '(in a unit that is not known)'}.`, structured: { area, unit } };
     },
   },
 };

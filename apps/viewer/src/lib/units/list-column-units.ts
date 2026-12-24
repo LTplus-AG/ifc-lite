@@ -18,7 +18,7 @@ import type { CellValue, ColumnDefinition } from '@ifc-lite/lists';
 import { measureUnit, type ProjectUnits } from '@ifc-lite/parser';
 import { alternativesForUnitType } from './alternatives.js';
 import { convertValue, resolveFromUnit, type LinearUnit } from './convert.js';
-import { QUANTITY_TYPE_UNIT } from './display.js';
+import { knownProjectUnit, QUANTITY_TYPE_UNIT } from './display.js';
 
 /** The unit-KIND a column resolves to: the unit-type token used to look up
  *  declared units / overrides, plus the SI default symbol to fall back to
@@ -80,7 +80,8 @@ function sourceUnitFor(pu: ProjectUnits, kind: ColumnUnitKind): (LinearUnit & { 
     return { scale: lin.scale, offset: lin.offset, symbol: declared.symbol };
   }
   const power = AREA_VOLUME_POWER[kind.unitType];
-  if (power === undefined) return undefined;
+  // An area unit that is declared but cannot be read is not the square of the length unit (#14926).
+  if (power === undefined || !pu.isOmitted(kind.unitType)) return undefined;
   // Derive only from a DECLARED length unit: `unitForMeasure` falls back to
   // the SI metre, which would label a unit-less file's areas `m²` (#4833).
   if (!pu.resolvedForUnitType('LENGTHUNIT')) return undefined;
@@ -157,7 +158,7 @@ export function resolveListColumnUnits(
       const pu = modelUnits.get(modelId);
       if (!pu) return rawValue;
       // A number in a unit nobody knows is not in this column's: it is shown as doubtful, and no sum counts it.
-      if (!sourceUnitFor(pu, kind) && !pu.unitForType(kind.unitType, kind.defaultSymbol)) return `${rawValue} ?`;
+      if (!sourceUnitFor(pu, kind) && !knownProjectUnit(pu, kind)) return `${rawValue} ?`;
       const from = sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
       // Identity short-circuit: when the row's declared unit already equals the
       // target (single model, no override — the common case), skip the round
@@ -182,7 +183,7 @@ function resolveTarget(
   // Where no model knows the unit, neither does the column, whatever unit is chosen for display: the numbers stay as
   // they are, without a symbol. Layer thickness is in metres in every model.
   const units = [...modelUnits.values()];
-  if (!alwaysMetres && units.length > 0 && units.every((pu) => !pu.unitForType(kind.unitType, kind.defaultSymbol))) return undefined;
+  if (!alwaysMetres && units.length > 0 && units.every((pu) => !knownProjectUnit(pu, kind))) return undefined;
   const overrideId = overrides[kind.unitType];
   if (overrideId) {
     const option = alternativesForUnitType(kind.unitType).find((o) => o.id === overrideId);
@@ -205,7 +206,10 @@ function resolveTarget(
   return { scale: def.scale, offset: def.offset, symbol: kind.defaultSymbol };
 }
 
-/** Whether a number of `rows` was left without a unit in `converted`, and so out of every sum. */
-export function leavesOutNumbers(rows: readonly { values: CellValue[] }[], converted: readonly { values: CellValue[] }[]): boolean {
-  return rows.some((row, r) => row.values.some((value, i) => typeof value === 'number' && typeof converted[r]?.values[i] === 'string'));
+/** Whether a number of `rows` is without a known unit in `converted`, and so out of every sum. The list engine already
+ *  gives a quantity as text when its own unit has no place in the column. */
+export function leavesOutNumbers(rows: readonly { values: CellValue[] }[], converted: readonly { values: CellValue[] }[],
+  columns: readonly ColumnDefinition[]): boolean {
+  return rows.some((row, r) => row.values.some((value, i) => typeof converted[r]?.values[i] === 'string'
+    && (typeof value === 'number' || columns[i]?.quantityType !== undefined)));
 }

@@ -22,7 +22,7 @@
 
 import { type Quantity, QuantityType } from '@ifc-lite/data';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
-import { measureUnit, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
+import { measureUnit, projectUnitSiScale, quantitySiScale, type ProjectUnits, type ResolvedUnit } from '@ifc-lite/parser';
 import { alternativesForUnitType } from './alternatives.js';
 import { convertValue, resolveFromUnit } from './convert.js';
 
@@ -51,6 +51,12 @@ export const QUANTITY_TYPE_UNIT: Record<number, { unitType: string; defaultSymbo
   [QuantityType.Number]: null,
 };
 
+/** The project's unit of one kind, or its SI default; `null` when it cannot be read, or when the file leaves out an
+ *  area or volume unit next to a length unit that cannot be read (#14926). */
+export function knownProjectUnit(projectUnits: ProjectUnits, { unitType, defaultSymbol }: { unitType: string; defaultSymbol: string }): ResolvedUnit | null {
+  return Number.isNaN(projectUnitSiScale(projectUnits, unitType)) ? null : projectUnits.unitForType(unitType, defaultSymbol);
+}
+
 /**
  * Resolve the display unit symbol for a quantity's `QuantityType`. Returns
  * `null` for Count (and any unrecognized type); otherwise prefers the file's
@@ -60,7 +66,7 @@ export const QUANTITY_TYPE_UNIT: Record<number, { unitType: string; defaultSymbo
 export function formatQuantityUnit(quantityType: number, projectUnits: ProjectUnits): string | null {
   const entry = QUANTITY_TYPE_UNIT[quantityType];
   if (!entry) return null;
-  return projectUnits.unitForType(entry.unitType, entry.defaultSymbol)?.symbol ?? null;
+  return knownProjectUnit(projectUnits, entry)?.symbol ?? null;
 }
 
 /** Result of resolving a value's display: the unit symbol to render (the
@@ -143,7 +149,7 @@ export function resolveQuantityDisplay(
     if (option) {
       const fileUnit = explicit && quantity
         ? { symbol: quantity.explicitUnit!, siScale: quantitySiScale(quantity, projectUnits) }
-        : projectUnits.unitForType(entry.unitType, entry.defaultSymbol);
+        : knownProjectUnit(projectUnits, entry);
       if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(entry.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };

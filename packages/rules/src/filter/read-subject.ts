@@ -80,7 +80,7 @@ export interface SubjectValue {
   /**
    * Property and quantity subjects only, aligned with `values`: the factor
    * that turns each value into SI base units, from the same unit as
-   * `valueUnits`; `undefined` for a value with no unit (#5225).
+   * `valueUnits`; `undefined` for a value with no unit (#5225), `NaN` for one whose unit cannot be read (#14926).
    */
   valueSiScales?: ReadonlyArray<number | undefined>;
   /**

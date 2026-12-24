@@ -7,6 +7,7 @@ import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
 import { placementFor } from '@/lib/model-placement/state';
 import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
+import { settleQueuedMoves } from '@/lib/model-placement/settle-moves';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
@@ -61,6 +62,7 @@ export function syncModelRotationsToRenderer(
     if (index === undefined) continue;
     const rotation = placementFor(state.modelPlacement, modelId).rotation;
     if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
+    settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
     const pivot = toRenderTranslation(rotation.pivot);
     renderer.setModelRotation(index, rotation.angle, pivot);
   }
@@ -95,7 +97,7 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   for (const [modelId, model] of state.models) {
     targets.set(modelId, { geometry: (model as FederatedModel).geometryResult, rotation: placementFor(state.modelPlacement, modelId).rotation });
   }
-  const moved = modelRotationBaker.reconcile(targets);
+  const moved = modelRotationBaker.reconcile(targets, settleQueuedMoves);
   // Instanced occurrences never pass through `modelRotationBaker` — they have
   // no vertices to bake — so the renderer's own transforms are pushed
   // separately, every pass, BEFORE the content-version bump. The placement
@@ -134,6 +136,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
   suspended += 1;
   try {
     const state = useViewerStore.getState();
+    for (const modelId of state.models.keys()) settleQueuedMoves(modelId);
     const unbaked = modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
     // Flat vertices are un-baked above for the whole re-align; clear the
     // renderer's instanced-occurrence rotation too, or an instanced model

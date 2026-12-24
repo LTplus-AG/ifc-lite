@@ -26,7 +26,7 @@ import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { linkConversionToCrs, refuseCrsBesideAnotherTarget, targetCrsOf, UNPLANNED_REFUSAL } from './step-georef-target.js';
+import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf, UNPLANNED_REFUSAL } from './step-georef-target.js';
 import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
 
 /**
@@ -116,10 +116,10 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
-  // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else (no conversion, or one without a live target) the file's first.
+  // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
-  if (gm.projectedCRS) refuseCrsBesideAnotherTarget(pass, targetCrsId, existingCrsIds);
+  if (gm.projectedCRS) refuseUnreachableCrsEdit(pass, existingMcIds.length > 0, targetCrsId, existingCrsIds);
 
   // Modify existing IfcProjectedCRS
   if (gm.projectedCRS && editedCrsId !== undefined) {
@@ -151,6 +151,7 @@ export function applyGeoreferencingMutations(
       changed = true;
     }
     if (changed) {
+      if (existingMcIds.length && targetCrsId !== entityId) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], entityId);
       pass.modifiedEntities.add(entityId);
       // Queued as attribute edits, which only the source-iteration pass
       // writes — so under `deltaOnly` this nominates and settle decides.

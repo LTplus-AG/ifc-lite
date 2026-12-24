@@ -85,6 +85,25 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
     expect(georef?.mapConversion).toMatchObject({ ...position, targetCRS: georef?.projectedCRS?.id });
   });
 
+  // #14602: the reader takes the file's first CRS for such a conversion, which hides that the file links none.
+  const dangling = (target: string, more = '') => WITH_UNRELATED.replace('#72=IFCMAPCONVERSION(#20,#70,', `${more}#72=IFCMAPCONVERSION(#20,${target},`);
+  for (const target of ['$', '#999']) {
+    it(`links a conversion whose TargetCRS is ${target} to the only CRS, which the edit changes`, async () => {
+      const text = await exported({ projectedCRS: { name: 'EPSG:2056' } }, undefined, {}, dangling(target));
+      expect(text).toMatch(/#69=IFCPROJECTEDCRS\('EPSG:2056',/);
+      expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#69,8\.54,47\.37,/);
+    });
+  }
+
+  it('refuses a CRS edit when the conversion has no live target and the file has several CRS', async () => {
+    const source = dangling('$', "#71=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#2);\n");
+    const error = await exported({ projectedCRS: { verticalDatum: 'EPSG:5728' } }, undefined, {}, source).then(() => null, (e: unknown) => e);
+    expect(isGeorefRefusal(error)).toBe(true);
+    expect((error as Error).message).toContain('has several IfcProjectedCRS');
+    // Which CRS it is does not matter for a position edit.
+    expect(await exported({ mapConversion: { eastings: 8.55 } }, undefined, {}, source)).toMatch(/#72=IFCMAPCONVERSION\(#20,\$,8\.55,/);
+  });
+
   it('a merged export leaves the edit out and says why', async () => {
     const store = await parse(SOURCE);
     const result = await new MergedExporter([{ id: 'a', name: 'a.ifc', dataStore: store, georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: position } }])

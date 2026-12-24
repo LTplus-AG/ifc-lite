@@ -23,7 +23,8 @@ export async function checkStorageAndMakeRoom(
     console.debug('[opfs-storage] stored folders not looked at:', error);
     return false;
   });
-  if (!canHelp) return first;
+  // Another tab may have made room since.
+  if (!canHelp) return checkUnboundedStorageSupport(fileBytes, env);
   if (!full) {
     // Everything but the space has to be in order, or other files would lose their data for a load that fails anyway.
     const rest = await checkUnboundedStorageSupport(fileBytes, { ...env, estimateStorage: async () => ({ quota: Number.MAX_SAFE_INTEGER, usage: 0 }) });

@@ -1,0 +1,22 @@
+#!/bin/bash
+SRC="packages/export/src packages/create/src packages/cli/src packages/sdk/src apps/viewer/src rust/export/src"
+L=$(mktemp -d); has() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$1"; }
+pick() { sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$1" | grep -aE '^ *(Tests|Test Files) +[0-9]|^. (tests|pass|fail|skipped) [0-9]|^test result' | tr -s ' ' | tr '\n' ' ' | cut -c1-300; }
+green() { local n=$1 d=$2; shift 2; (cd "$d" && "$@") > "$L/$n" 2>&1; local c=$?; echo "RESULT $n exit=$c $(pick "$L/$n")"; [ $c = 0 ] || sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$L/$n" | grep -aE -A8 '^ *(FAIL|×|✖) |AssertionError|error TS|^error' | head -60; }
+red() { local n=$1 d=$2; shift 2; if git diff --quiet HEAD -- $SRC; then echo "RESULT without-$n: NOTHING WAS CHANGED"; return; fi
+  (cd "$d" && "$@") > "$L/r-$n" 2>&1; local c=$?; echo "RESULT without-$n exit=$c (must not be 0) $(pick "$L/r-$n")"; git checkout -q HEAD -- $SRC; }
+B=db3bea1b14160e0d53e9be9a7a6675aab11807be; has $B; E=packages/export; Q=$E/src/quantity-count-value.ts
+for p in export sdk cli; do green types-$p packages/$p pnpm run typecheck; green tests-$p packages/$p pnpm run test; done
+green tests-viewer apps/viewer env TEST_PATTERN=export-adapter pnpm run test
+sed -i "s/return getWholeTypedSlots('IFCQUANTITYCOUNT', schema).has(COUNT_VALUE_SLOT);/return false;/" $Q; red ts-14817 $E pnpm exec vitest run src/quantity-count-value.test.ts
+sed -i '/countSchema: targetSchema,/d' $E/src/merged-bake.ts; red ts-14817-merge $E pnpm exec vitest run src/quantity-count-value.test.ts
+sed -i "s/return (target === 'IFC2X3' || target === 'IFC4') \&\& type.*/return false;/" $E/src/quantity-number-omission.ts; red ts-14882 $E pnpm exec vitest run src/quantity-number-omission.test.ts
+git checkout -q $B -- packages/cli/src/commands/export.ts packages/cli/src/output.ts; red cli-14882 packages/cli pnpm exec vitest run src/commands/export-step-warnings.test.ts
+git checkout -q $B -- packages/sdk/src/headless/backend.ts packages/sdk/src/namespaces/export.ts; red sdk-14882 packages/sdk pnpm exec vitest run src/headless/export-warnings.test.ts
+git checkout -q $B -- apps/viewer/src/sdk/adapters/export-adapter-step.ts; red viewer-14882 apps/viewer env TEST_PATTERN=export-adapter-step.warnings pnpm run test
+export IFC_LITE_REQUIRE_FIXTURES=1; T="cargo test -p ifc-lite-export --no-fail-fast"
+green rust-both . $T --test issue_14817_whole_counts --test issue_14882_quantity_number --test step_log_parity
+sed -i 's/^    schema == "IFC4X3"$/    schema == "NONE"/' rust/export/src/step_log/counts.rs; red rust-14817 . $T --test issue_14817_whole_counts
+sed -i 's/canon(merge_target.unwrap_or(&target))/canon(\&target)/' rust/export/src/step_log/write.rs; red rust-14817-merge . $T --test issue_14817_whole_counts
+sed -i 's/matches!(target, "IFC2X3" | "IFC4") \&\&/matches!(target, "NONE") \&\&/' rust/export/src/schema_quantity_number.rs; red rust-14882 . $T --test issue_14882_quantity_number
+echo "RESULT left over: $(git status --short -- $SRC | wc -l) changed files"

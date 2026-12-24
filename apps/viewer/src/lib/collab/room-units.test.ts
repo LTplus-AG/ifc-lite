@@ -119,6 +119,16 @@ describe('the units of a shared file', () => {
     assert.equal(resolveQuantityDisplay(80, QuantityType.Weight, currentProjectUnitContext(store!, null).value!, {}).unit, null);
   });
 
+  it('reads a file without any unit in metres, as its owner does, and not as one with a unit that cannot be read', async () => {
+    const none = await parse(ifc('', '3.').replace('$,#2);', '$,$);').replace('#2=IFCUNITASSIGNMENT((#3));', ''));
+    const shared = await room(seed('a', none));
+    assert.deepEqual(extractProjectUnits(none.source, none.entityIndex).unitForType('LENGTHUNIT', 'm'), { symbol: 'm', siScale: 1 });
+    assert.equal(shown((await join(shared))[0]!), '3 m');
+    const unreadable = await room(seed('a', await parse(ifc("#3=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'ELL',$);", '3.'))));
+    assert.deepEqual(collab.getModelSlot(unreadable.doc, 'm0')?.units, {});
+    assert.equal(shown((await join(unreadable))[0]!), '3 null');
+  });
+
   it('states none when the projects of one file differ, and theirs when they agree', async () => {
     const second = (prefix: string) => `#21=IFCPROJECT('0000000000000000000021',$,'Q',$,$,$,$,$,#22);
 #22=IFCUNITASSIGNMENT((#23));

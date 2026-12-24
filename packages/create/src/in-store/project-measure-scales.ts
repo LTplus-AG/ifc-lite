@@ -18,7 +18,7 @@ export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales 
   // A shared model that names some units left the others out because its file does not declare them: SI, as in the file.
   // One that names none may be in any unit, and a number written as SI could be wrong for everybody else in the room.
   if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
-    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it. Ask its owner to share the file again.");
+    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
   }
   const units = stated ?? (store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null);
   const scale = (type: string): number => {

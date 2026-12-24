@@ -188,26 +188,30 @@ export function useModelRefresh(
     if (targets.length === 1) {
       const [read] = ok, reloadedId = crypto.randomUUID();
       let replaced = false;
-      // Await so the success toast only fires once the reload has completed. Opening it resets the session, edits included.
-      await loadFile(read.fresh, { kind: 'primary', modelId: reloadedId }, {
-        sourceHandle: read.model.sourceHandle,
-        beforePrimaryReset: () => {
-          if (isNativeWorkflowBusy()) throw new Error(t('flowAssistant.preflightRunningWorkflow'));
-          // Retry on the error card comes through here again, when the old model can be open and edited again.
-          if (replaced ? unsavedChanges().size > 0 : !untouched()) throw new Error(t('notices.reload.editedMeanwhile'));
-        },
-        onPrimaryReset: () => { replaced = true; },
-      });
-      if (isLoaded(reloadedId)) {
-        carryOver(read.model.id, reloadedId);
-        toast.success(t('notices.reload.file', { file: read.fresh.name }));
-        return;
-      }
-      // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
-      // message says why, or a file that was opened meanwhile (#14904).
-      const { models, loading } = useViewerStore.getState();
-      if (!loading && [...models.keys()].every((id) => id === reloadedId)) reportFailed([read]);
-      return;
+      // The error card can retry after this refresh has returned. Every attempt
+      // must run the same reset guard and restore the metadata on success (#14679).
+      const reload = async (retry: boolean): Promise<void> => {
+        await loadFile(read.fresh, { kind: 'primary', modelId: reloadedId }, {
+          sourceHandle: read.model.sourceHandle,
+          retryOperation: () => { if (!refuseWhileWorkflowBusy(t)) void reload(true); },
+          beforePrimaryReset: () => {
+            if (isNativeWorkflowBusy()) throw new Error(t('flowAssistant.preflightRunningWorkflow'));
+            // Retry on the error card comes through here again, when the old model can be open and edited again.
+            if (replaced ? unsavedChanges().size > 0 : !untouched()) throw new Error(t('notices.reload.editedMeanwhile'));
+          },
+          onPrimaryReset: () => { replaced = true; },
+        });
+        if (isLoaded(reloadedId)) {
+          carryOver(read.model.id, reloadedId);
+          if (!retry) toast.success(t('notices.reload.file', { file: read.fresh.name }));
+          return;
+        }
+        // Retry reports its own error. A refusal or a different file taking over
+        // also needs no extra message about the original refresh (#14904).
+        const { models, loading } = useViewerStore.getState();
+        if (!retry && !loading && [...models.keys()].every((id) => id === reloadedId)) reportFailed([read]);
+      };
+      return reload(false);
     }
 
     const { activeModelId } = useViewerStore.getState();

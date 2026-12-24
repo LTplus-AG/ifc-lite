@@ -67,6 +67,11 @@ describe('GlobalIds of a repeated record number (#14744)', () => {
     expect(resolveToId(guid(1), parse(wall(20, 1), wall(21, 1), wall(20, 2)))).toBe(21);
     expect(resolveToId(guid(1), parse(wall(20, 1), wall(20, 1)))).toBe(20);
   });
+
+  it('finds the record that still has a GlobalId the replaced one repeated', () => {
+    const parsed = parse(wall(20, 1), wall(21, 1), wall(21, 2));
+    expect([guid(1), guid(2)].map(g => resolveToId(g, parsed))).toEqual([20, 21]);
+  });
 });
 
 describe('parseStep', () => {

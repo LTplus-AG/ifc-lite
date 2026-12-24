@@ -243,7 +243,8 @@ export class UnboundedDataStore implements IfcDataStore {
   /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. */
   async fetchStepRecord(expressId: number): Promise<(DecodedStepRecord & { byteOffset: number }) | null> {
     const uid = expressId >>> 0;
-    const spans = this.blocks.findSpansForId(uid);
+    // Of two records with one number the first in the file counts, as for the mesher and for a batch.
+    const spans = this.blocks.findSpansForId(uid).sort((a, b) => a.start - b.start);
     for (const sp of spans) {
       if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) continue;
       const buf = await this.file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer();

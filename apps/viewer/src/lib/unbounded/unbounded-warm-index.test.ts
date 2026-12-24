@@ -78,6 +78,18 @@ describe('streaming cache boundary (#13165)', () => {
     assert.equal(decodeWarmIndex({ ...warm, spatialTreeBuf: new ArrayBuffer(0) }, 'key'), null);
   });
 
+  it('takes an index whose blocks were joined back from the disk (#14661)', () => {
+    const warm = warmRecord(), index = new EntityBlockIndex(64, 4);
+    // Ids that go down, and far lower ones behind them.
+    const ids = Uint32Array.of(9005, 9004, 9003, 3, 2, 1);
+    index.appendBatch(ids, ids, ids.map((_, i) => 10 * i), new Uint32Array(6), new Uint32Array(6).fill(10));
+    const blocks = decodeWarmIndex({ ...warm, blocksBuf: serializeBlocksToBuffer(index.finalize()) }, 'key')?.result.blocks;
+    assert.ok(blocks);
+    // Four blocks were full. The last two came after that.
+    assert.deepEqual([...blocks.minIds], [1, 2, 3, 9003]);
+    assert.deepEqual(EntityBlockIndex.fromSerialized(blocks).findSpansForId(9004), [{ start: 0, byteLength: 30 }]);
+  });
+
   it('requests a rebuild for a changed stripe exactly once, while cancellation leaves the cache alone', async () => {
     const controller = new AbortController();
     let invalidations = 0;

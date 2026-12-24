@@ -10,7 +10,12 @@
  * interval search even when a file contains out-of-order runs (~9.6 MiB at 100 GB).
  * Zero `Uint32Array` file-offset truncation — all offsets use exact IEEE-754 f64
  * integers (safe up to 2^53 = 9 PB).
+ *
+ * An index with a limit joins neighbouring blocks when it is full (`entity-block-merge.ts`). The ids inside such a
+ * block do not ascend.
  */
+
+import { mergeNeighbours, MERGE_STEPS } from './entity-block-merge.js';
 
 export interface EntityBlockSpan {
   start: number;
@@ -44,8 +49,11 @@ export class EntityBlockIndex {
   private prefixMaxIds: Uint32Array = new Uint32Array(0);
   private disjoint = true;
   private lookupTree?: { groupCount: number; maxIds: Uint32Array };
+  private mergeStep = 0;
+  private merges = 0;
 
-  constructor(initialCap = 4096) {
+  /** With `maxBlocks`, blocks have to be appended in the order of the file. */
+  constructor(initialCap = 4096, private readonly maxBlocks = Infinity) {
     this.cap = Math.max(64, initialCap);
     this.minIds = new Uint32Array(this.cap);
     this.maxIds = new Uint32Array(this.cap);
@@ -79,6 +87,8 @@ export class EntityBlockIndex {
   }
 
   get blockCount(): number { return this.len; }
+  /** How often blocks were joined. Each time, all that were there before are replaced. */
+  get mergeCount(): number { return this.merges; }
   get isDisjoint(): boolean { return this.disjoint; }
   /** Highest express id in a finalized index; 0 when it holds no block. */
   get maxId(): number { return this.prefixMaxIds[this.len - 1] ?? 0; }
@@ -91,19 +101,35 @@ export class EntityBlockIndex {
     byteLens: Uint32Array,
   ): void {
     const n = Math.min(minIds.length, maxIds.length, startLo.length, startHi.length, byteLens.length);
-    if (n === 0) return;
-    this.lookupTree = undefined;
-    if (this.len + n > this.cap) {
-      let next = Math.max(64, this.cap * 2);
-      while (next < this.len + n) next *= 2;
-      this.grow(next);
+    for (let from = 0, to = 0; from < n; from = to) {
+      if (this.len >= this.maxBlocks) this.makeRoom();
+      to = Math.min(n, from + this.maxBlocks - this.len);
+      const end = this.len + to - from;
+      this.lookupTree = undefined;
+      if (end > this.cap) {
+        let next = Math.max(64, this.cap * 2);
+        while (next < end) next *= 2;
+        this.grow(next);
+      }
+      this.minIds.set(minIds.subarray(from, to), this.len);
+      this.maxIds.set(maxIds.subarray(from, to), this.len);
+      this.startLo.set(startLo.subarray(from, to), this.len);
+      this.startHi.set(startHi.subarray(from, to), this.len);
+      this.byteLens.set(byteLens.subarray(from, to), this.len);
+      this.len = end;
     }
-    this.minIds.set(minIds.subarray(0, n), this.len);
-    this.maxIds.set(maxIds.subarray(0, n), this.len);
-    this.startLo.set(startLo.subarray(0, n), this.len);
-    this.startHi.set(startHi.subarray(0, n), this.len);
-    this.byteLens.set(byteLens.subarray(0, n), this.len);
-    this.len += n;
+  }
+
+  /** Join blocks until a quarter of the limit is free again, so that this happens rarely. */
+  private makeRoom(): void {
+    this.merges++;
+    const { minIds, maxIds, startLo, startHi, byteLens } = this;
+    for (; this.mergeStep < MERGE_STEPS.length; this.mergeStep++) {
+      const { bytes, gap } = MERGE_STEPS[this.mergeStep]!;
+      this.len = mergeNeighbours({ minIds, maxIds, startLo, startHi, byteLens }, this.len, bytes, gap);
+      if (this.len <= this.maxBlocks * 0.75) return;
+    }
+    throw new RangeError('IFC block index budget exceeded');
   }
 
   private grow(nextCap: number): void {

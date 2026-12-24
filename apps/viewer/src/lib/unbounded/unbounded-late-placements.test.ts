@@ -46,7 +46,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
   }
 
   /** `batches` holds the products of each batch, `at` the middle of the tile of a product, IFC axes, `lost` those without a position. */
-  async function scan(file: Pick<File, 'size' | 'slice'>) {
+  async function scan(file: Pick<File, 'size' | 'slice'>, maxBlocks?: number) {
     const { scanFile } = await load();
     const { SpatialTileBinner } = await import('./unbounded-tile-binning.js');
     const original = SpatialTileBinner.prototype.assignBatch;
@@ -55,7 +55,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
       return original.call(this, args);
     });
     const batches: number[][] = [], tileOf = new Map<number, number>();
-    const steps = scanFile(file, frame);
+    const steps = scanFile(file, frame, maxBlocks);
     let step = await steps.next();
     for (; !step.done; step = await steps.next()) {
       const { tileKeys, tileProductIds } = step.value.batch;
@@ -243,15 +243,22 @@ describe('placements the scanner cannot follow', { skip }, () => {
     // So many points that the scanner drops those from before.
     const many = Array.from({ length: 80_000 }, (_, i) => `#${2_000_000 + i}=IFCCARTESIANPOINT((1.,2.,3.));\n`).join('');
     const axes = Array.from({ length: 20_000 }, (_, i) => `#${3_000_000 + i}=IFCAXIS2PLACEMENT3D(#1,$,$);\n`).join('');
-    const files: Record<string, (a: string, b: string) => File> = {
-      'read again for one window': (a, b) => fileOf(blocks(a, b), many, axis + wall(10, 200)),
-      'read at the end': (a, b) => fileOf(wall(10, 200), axis, blocks(a, b)),
-      'read at the end, far from each other': (a, b) => fileOf(wall(10, 200), axis, blocks(a, ''), blocks('', b)),
+    // Again with an index that is full, so that blocks are joined whose ids go down (#14661).
+    const jumps = Array.from({ length: 900 }, (_, i) => `#${900_000 - i}=IFCLABEL($);\n`).join('');
+    async function check(windows: string[], limit?: number) {
+      const found = await scan(fileOf(...windows.map(text => (limit ? jumps : '') + text)), limit);
+      if (limit) assert.ok(found.result.blocks.count <= limit, `${found.result.blocks.count} blocks`);
+      return found;
+    }
+    const files: Record<string, (a: string, b: string) => string[]> = {
+      'read again for one window': (a, b) => [blocks(a, b), many, axis + wall(10, 200)],
+      'read at the end': (a, b) => [wall(10, 200), axis, blocks(a, b)],
+      'read at the end, far from each other': (a, b) => [wall(10, 200), axis, blocks(a, ''), blocks('', b)],
     };
-    for (const [name, file] of Object.entries(files)) {
-      it(`takes the first in the file, ${name}`, async () => {
-        for (const b of [last, other]) assert.deepEqual((await scan(file(first, b))).at(10), [500, 600, 7]);
-        assert.deepEqual([...(await scan(file(other, last))).lost], [10], 'the first is no point');
+    for (const [name, windows] of Object.entries(files)) for (const limit of [undefined, 600]) {
+      it(`takes the first in the file, ${name}${limit ? ', in joined blocks' : ''}`, async () => {
+        for (const b of [last, other]) assert.deepEqual((await check(windows(first, b), limit)).at(10), [500, 600, 7]);
+        assert.deepEqual([...(await check(windows(other, last), limit)).lost], [10], 'the first is no point');
       });
     }
 
@@ -268,13 +275,13 @@ describe('placements the scanner cannot follow', { skip }, () => {
       ],
       'in a block that is read for another record of the axis': (a, b) => [wall(10, 200), low(a), '#150=IFCLABEL(\'d\');\n' + axis + b + '#152=IFCLABEL(\'e\');\n'],
     };
-    for (const [name, windows] of Object.entries(spread)) {
-      it(`takes the first in the file, ${name}`, async () => {
+    for (const [name, windows] of Object.entries(spread)) for (const limit of [undefined, 600]) {
+      it(`takes the first in the file, ${name}${limit ? ', in joined blocks' : ''}`, async () => {
         for (const b of [last, other]) {
-          const { at, lost } = await scan(fileOf(...windows(first, b)));
+          const { at, lost } = await check(windows(first, b), limit);
           assert.deepEqual([at(10), [...lost]], [[500, 600, 7], []]);
         }
-        assert.ok((await scan(fileOf(...windows(other, last)))).lost.has(10), 'the first is no point');
+        assert.ok((await check(windows(other, last), limit)).lost.has(10), 'the first is no point');
       });
     }
 
@@ -282,6 +289,16 @@ describe('placements the scanner cannot follow', { skip }, () => {
       const long = `#150=IFCLABEL('a');\n#209=IFCLABEL('${'x'.repeat(2 * 1024 * 1024)}');\n#151=IFCLABEL('b');\n`;
       assert.deepEqual([...(await scan(fileOf(wall(10, 200) + long, axis + last))).lost], [10]);
     });
+  });
+
+  it('finds placements in joined blocks whose ids go down (#14661)', async () => {
+    const placed = new Map([100, 200, 300].flatMap(id => placement(id, `${id}.,0.,5.`).trim().split('\n').map((line, i) => [id + i, line] as const)));
+    const down = (first: number, n: number) => Array.from({ length: n }, (_, i) => (placed.get(first - i) ?? `#${first - i}=IFCLABEL($);`) + '\n').join('');
+    const file = fileOf(wall(10, 100) + wall(11, 200) + wall(12, 300), down(1000, 980) + down(900_000, 900));
+    const { at, lost, result } = await scan(file, 600);
+    assert.ok(result.blocks.count <= 600, `${result.blocks.count} blocks`);
+    assert.deepEqual([...lost], []);
+    assert.deepEqual([10, 11, 12].map(at), [[100, 0, 5], [200, 0, 5], [300, 0, 5]]);
   });
 
   it('hands out the products that stay without a position in the order of the file', async () => {
@@ -454,11 +471,13 @@ describe('placements the scanner cannot follow', { skip }, () => {
           () => '#4294967297=IFCX();', () => `#${Math.max(1, id)}=IFCX('twice');`, () => 'ENDSEC;DATA;', () => `/*'*/`,
         ][next(8)]!();
       }
-      // The scanner closes a block where the ids go down.
+      // The scanner closes a block where the ids go down. One that was joined from several goes on.
+      const joined = round % 2 === 1;
+      if (joined) text += text.replaceAll('IFCLABEL', 'IFCTWICE') + `#${1 + next(id + 2)}=IFCX('down');`;
       let last = 0, cut = text.length;
       scanStepRecordsBytes(new TextEncoder().encode(text), {
         initialInData: true,
-        onSpan(recordId, start) { if (recordId >= 2 ** 32) return false; if (recordId < last) cut = start; last = recordId; return cut < text.length; },
+        onSpan(recordId, start) { if (recordId >= 2 ** 32) return false; if (recordId < last && !joined) cut = start; last = recordId; return cut < text.length; },
       });
       text = text.slice(0, cut);
       const bytes = new TextEncoder().encode(text), wanted = new Map<number, string>();
@@ -466,7 +485,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
         initialInData: true,
         onSpan(recordId, start, stop) { if (!wanted.has(recordId)) wanted.set(recordId, text.slice(start, stop)); return false; },
       });
-      const records = new BlockRecords(bytes);
+      const records = new BlockRecords(bytes, !joined);
       for (let k = 0; k < 3 * (id + 2); k++) {
         const asked = next(id + 3), record = records.get(asked);
         assert.equal(record && new TextDecoder().decode(record), wanted.get(asked), `#${asked} of ${JSON.stringify(text)}`);

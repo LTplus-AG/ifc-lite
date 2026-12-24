@@ -54,6 +54,11 @@ export interface UnboundedSpatialHierarchyFacade extends SpatialHierarchy {
   truncated?: boolean;
 }
 
+/** Express ids of the file's projects, in the tree's order (by id, not by place in the file). */
+export function projectIdsOf({ nodes }: UnboundedSpatialTreeData): number[] {
+  return nodes.filter((node) => node.kind === SPATIAL_PROJECT).map((node) => node.expressId);
+}
+
 const KIND_TO_IFC_TYPE: Record<number, IfcTypeEnum> = {
   [SPATIAL_PROJECT]: IfcTypeEnum.IfcProject,
   [SPATIAL_SITE]: IfcTypeEnum.IfcSite,

@@ -9,6 +9,7 @@ import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
+import { assertNoShapeHidden } from './clash-previewed-shapes';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 import { assertUnchanged, ClashRunInterruptedError } from './one-storey-height';
@@ -70,6 +71,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
         maxExpressId: model.maxExpressId ?? 0,
       }, context).meshes, flatMeshes.length, current.pendingMeshTranslations, context);
       assertModelShapesComplete(state, model, meshes, flatMeshes.length);
+      assertNoShapeHidden(state, model);
       if (meshes.length === 0) continue;
       // `useIfcLoader` shifts every `mesh.expressId` into the GLOBAL id space by
       // this model's `idOffset` while `ifcDataStore` stays LOCAL, so the adapter

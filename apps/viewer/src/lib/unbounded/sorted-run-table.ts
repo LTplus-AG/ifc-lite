@@ -368,4 +368,17 @@ export class SortedU32PairTable {
     }
     return null;
   }
+
+  /** The first key of each of these values, as `[key, value, ...]`. One scan for all, so many take no longer than one. */
+  findFirstKeysForValues(values: Uint32Array): Uint32Array {
+    const left = new Set(values), found: number[] = [];
+    for (let pg = 0; pg < this.fences.length && left.size; pg++) {
+      const count = this.readPage(pg);
+      for (let i = 0; i < count; i++) {
+        const value = this.pageScratch[i * 2 + 1]! >>> 0;
+        if (left.delete(value)) found.push(this.pageScratch[i * 2]! >>> 0, value);
+      }
+    }
+    return Uint32Array.from(found);
+  }
 }

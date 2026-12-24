@@ -1,0 +1,73 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Cutting the building pad from the panel, and what it says when that did not work. */
+
+import { useState } from 'react';
+import { useTranslation } from '@/i18n';
+import { cutAnchorFootprintFromTerrain, type PadCutResult } from '@/lib/site-context/cut-terrain-footprint';
+import { useViewerStore } from '@/store';
+
+export interface CutFailure {
+  /** The plan the cut was made under. */
+  planKey: string;
+  /** More than one terrain was there to cut, so the message names the ones left out. */
+  several: boolean;
+  refused: PadCutResult['refused'];
+  /** What went wrong before any terrain was reached. */
+  error?: string;
+}
+
+/** `loading`: the surroundings are being loaded again. That or another plan ends the last message. */
+export function usePadCut(modelId: string, planKey: string, loading: boolean) {
+  const [cutting, setCutting] = useState(false);
+  const [cutFailure, setCutFailure] = useState<CutFailure | null>(null);
+  if (cutFailure && (loading || cutFailure.planKey !== planKey)) setCutFailure(null);
+
+  const cutBuildingPad = async () => {
+    setCutting(true);
+    setCutFailure(null);
+    try {
+      const { cut, refused, skipped } = await cutAnchorFootprintFromTerrain(modelId);
+      if (refused.length || !(cut.length + skipped.length)) {
+        setCutFailure({ planKey, several: cut.length + refused.length + skipped.length > 1, refused });
+      }
+    } catch (failure) {
+      setCutFailure({ planKey, several: false, refused: [], error: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      setCutting(false);
+    }
+  };
+  return { cutting, cutBuildingPad, cutFailure };
+}
+
+export function PadCutFailure({ failure: { several, refused, error } }: { failure: CutFailure }) {
+  const { t } = useTranslation();
+  const models = useViewerStore(s => s.models);
+  const left = refused.filter(({ modelId }) => models.has(modelId));
+  if (refused.length > 0 && left.length === 0) return null;
+
+  /** The name of a model as the model list shows it, numbered in that order when others share it. */
+  const nameOf = (id: string) => {
+    const name = models.get(id)?.name ?? id;
+    const sameName = [...models.values()].filter(model => model.name === name).map(model => model.id);
+    return sameName.length > 1 ? `${name} (${sameName.indexOf(id) + 1})` : name;
+  };
+  const reasons = error === undefined ? left.map(({ modelId, reason }) => (several ? `${nameOf(modelId)}: ${reason}` : reason)) : [error];
+  return (
+    <div className="text-2xs">
+      <p role="alert" className="text-xs text-error break-words">
+        {several && left.length > 0
+          ? t('siteContext.worldwide.cutPadIncomplete', { terrains: left.map(({ modelId }) => nameOf(modelId)).join(', ') })
+          : t('siteContext.worldwide.cutPadFailed')}
+      </p>
+      {reasons.length > 0 && (
+        <details className="text-muted-foreground break-words">
+          <summary>{t('siteContext.card.issues')}</summary>
+          {reasons.map((reason, index) => <p key={index}>{reason}</p>)}
+        </details>
+      )}
+    </div>
+  );
+}

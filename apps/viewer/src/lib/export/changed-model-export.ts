@@ -17,7 +17,7 @@
  */
 
 import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc-lite/export';
-import { getLocale, localeCount } from '@/i18n';
+import { getLocale, localeCount, type TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
@@ -120,6 +120,17 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
+/**
+ * Toast suffix for integers beyond 2^53 whose session value was already
+ * rounded, so the file does not have the exact integer (#14585). One written
+ * with every digit is not a loss, so it is not counted.
+ */
+export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
+  const lost = rounded.filter((r) => r.valueLost).length;
+  if (lost === 0) return '';
+  return ` — ${translate('notices.export.roundedIntegers', { count: lost })}`;
+}
+
 /** How many elements or quantities a note names; it always gives the full number. */
 const NAMED_ELEMENTS = 5;
 
@@ -129,18 +140,30 @@ function namesOf(elements: readonly Ifc5ElementRef[]): string {
   return more > 0 ? `${named} ${translate('exportDialog.warningsMore', localeCount(getLocale(), more))}` : named;
 }
 
+/** Why a quantity could not be written, in the order the notes are shown. */
+const QUANTITY_REASONS = [
+  ['unknown-unit', 'notices.export.quantityReason.unknownUnit'],
+  ['name-taken', 'notices.export.quantityReason.nameTaken'],
+  ['grouped', 'notices.export.quantityReason.grouped'],
+  ['unreadable', 'notices.export.quantityReason.unreadable'],
+  ['not-writable', 'notices.export.quantityReason.notWritable'],
+] as const satisfies readonly (readonly [Ifc5LeftOutQuantity['reason'], TranslationKey])[];
+
 /**
- * The quantities an IFCX file lacks, one sentence each (#14955): those without an official IFC5 name, which the
- * "known properties" option leaves out, and those that could not be written at all.
+ * The quantities an IFCX file lacks, one sentence for each reason (#14955, #15039): those without an official IFC5
+ * name, which the "known properties" option leaves out, and those that could not be written at all.
  */
 export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[] {
-  const unnamed = leftOut.filter(({ reason }) => reason === 'no-official-name');
-  const others = leftOut.filter(({ reason }) => reason !== 'no-official-name');
-  return ([['notices.export.quantitiesUnnamed', unnamed], ['notices.export.quantitiesLeftOut', others]] as const).flatMap(([key, rows]) => {
+  const note = (key: 'notices.export.quantitiesUnnamed' | 'notices.export.quantitiesLeftOut', reason: Ifc5LeftOutQuantity['reason'], more: Record<string, string>): string[] => {
+    const rows = leftOut.filter((quantity) => quantity.reason === reason);
     if (!rows.length) return [];
     const names = [...new Set(rows.map(({ quantityName }) => quantityName))];
-    return [translate(key, { count: rows.length, names: names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : ''), option: translate('exportDialog.onlyKnownPropertiesLabel') })];
-  });
+    return [translate(key, { count: rows.length, names: names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : ''), ...more })];
+  };
+  return [
+    ...note('notices.export.quantitiesUnnamed', 'no-official-name', { option: translate('exportDialog.onlyKnownPropertiesLabel') }),
+    ...QUANTITY_REASONS.flatMap(([reason, key]) => note('notices.export.quantitiesLeftOut', reason, { reason: translate(key) })),
+  ];
 }
 
 /**

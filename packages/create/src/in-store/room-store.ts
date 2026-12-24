@@ -109,71 +109,132 @@ function dropCollinear(ring: readonly Pt[]): Pt[] {
 const outlineOf = (face: LayoutFace, link: RoomLink) => dropCollinear(roomOutline(face, link.boundary));
 const ringKey = (ring: readonly Pt[]) => ring.map(p => `${p[0].toFixed(4)},${p[1].toFixed(4)}`).join(';');
 const areasOf = (face: LayoutFace) => ({ grossArea: polyArea(face.centre), netArea: polyArea(face.inner), grossPerimeter: polygonPerimeter(face.centre), netPerimeter: polygonPerimeter(face.inner) });
-function chainOf(store: IfcDataStore, editor: StoreEditor, id: number): RoomChain {
-  const target = roomChainInStore(store, editor, id);
-  if (!target.ok) throw new Error(`Room layout refuses unsupported ${target.reason} for #${id}`);
-  return target.chain;
-}
 function faceHolding<F extends LayoutFace>(faces: readonly F[], p: Pt): F | null {
   let hit: F | null = null;
   for (const face of faces) if (pointInPoly(p[0], p[1], face.centre) && (!hit || polyArea(face.centre) < polyArea(hit.centre))) hit = face;
   return hit;
 }
 
-/** Native layout edit keeps the larger split/merged room identity and its metadata. */
+/** A room the edit touched, and the layout faces its area lies in now. */
+interface TouchedRoom { link: RoomLink; faces: LayoutFace[] }
+interface RoomPlan extends TouchedRoom { chain: RoomChain; storeyId: number; cut: LayoutFace[] }
+
+/**
+ * Every room the edit touched, those whose own face survives first. Its faces
+ * are its own one (or, when that is gone, the one now holding its interior),
+ * then each new face cut from it in layout order. A room no face holds any
+ * more is left out, and so stays as it is.
+ */
+function touchedRooms(before: readonly RoomCandidate[], after: readonly LayoutFace[]): TouchedRoom[] {
+  const pre = new Set(before.map(c => c.face)), post = new Map(after.map(f => [f.face, f]));
+  const cuts = new Map<number, LayoutFace[]>();
+  for (const face of after) {
+    if (pre.has(face.face)) continue;
+    const parent = faceHolding(before, interiorPoint(face.inner.length >= 3 ? face.inner : face.centre));
+    if (!parent) continue;
+    const siblings = cuts.get(parent.face);
+    if (siblings) siblings.push(face); else cuts.set(parent.face, [face]);
+  }
+  const removed = before.filter(c => !post.has(c.face)).map(room => ({ room, home: faceHolding(after, room.interior) }));
+  const grown = new Set(removed.map(({ home }) => home?.face));
+  const surviving = before.flatMap(room => { const home = post.get(room.face); return home ? [{ room, home }] : []; });
+  return [...surviving, ...removed].flatMap(({ room, home }) => {
+    if (!room.room) return [];
+    const faces = [...new Set([...(home ? [home] : []), ...(cuts.get(room.face) ?? [])])];
+    const untouched = faces.length === 1 && faces[0].face === room.face && !grown.has(room.face) && ringKey(room.centre) === ringKey(faces[0].centre);
+    return faces.length === 0 || untouched ? [] : [{ link: room.room, faces }];
+  });
+}
+
+/**
+ * Which room keeps which face. Larger rooms choose first, and each keeps its
+ * largest face still free, so a split keeps the largest piece and a merge the
+ * larger room. The faces nobody kept become new rooms (`cut`), each from the
+ * largest room it lies in. A room left without a face was merged away.
+ */
+function planRooms(store: IfcDataStore, editor: StoreEditor, touched: readonly TouchedRoom[]): { keepers: Map<number, RoomPlan>; merged: RoomPlan[] } {
+  const plans = touched.map((room): RoomPlan => {
+    const target = roomChainInStore(store, editor, room.link.expressId);
+    if (!target.ok) throw new Error(`Room layout refuses unsupported ${target.reason} for #${room.link.expressId}`);
+    return { ...room, chain: target.chain, storeyId: target.storeyId, cut: [] };
+  }).sort((x, y) => polyArea(y.chain.footprint) - polyArea(x.chain.footprint));
+  const keepers = new Map<number, RoomPlan>(), merged: RoomPlan[] = [];
+  for (const plan of plans) {
+    const area = (face: LayoutFace) => polyArea(outlineOf(face, plan.link));
+    let kept: LayoutFace | null = null;
+    for (const face of plan.faces) {
+      if (!keepers.has(face.face) && (!kept || !keepsFirstPiece(area(kept), area(face)))) kept = face;
+    }
+    if (kept) keepers.set(kept.face, plan); else merged.push(plan);
+  }
+  const assigned = new Set(keepers.keys());
+  for (const plan of plans) for (const face of plan.faces) {
+    if (assigned.has(face.face)) continue;
+    assigned.add(face.face);
+    plan.cut.push(face);
+  }
+  return { keepers, merged };
+}
+
+/** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
+function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
+  const { link, chain, cut } = plan, view = draft.getMutationView();
+  const attrs = readAttributes(store, view, draft, link.expressId);
+  if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
+  const classification = attrs[9];
+  if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
+  const schema = store.schemaVersion;
+  const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
+  if (classification == null && !registry.entities.IfcSpace.allAttributes![9].optional) throw new Error('Room layout requires source classification');
+  const anchor = { ...resolveSpatialAnchor(store, plan.storeyId, view), guidRandom: options.guidRandom };
+  const added = cut.map(face => {
+    const id = addSpaceToStore(draft, anchor, {
+      Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(face, link), Height: chain.thickness,
+      ...(typeof attrs[2] === 'string' ? { Name: attrs[2] } : {}),
+      ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
+      ...(typeof attrs[4] === 'string' ? { ObjectType: attrs[4] } : {}),
+      // Read the ids in use again for each piece: they include the piece before it.
+      GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
+    }).spaceId;
+    if (classification == null) draft.setPositionalAttribute(id, 9, null);
+    return id;
+  });
+  rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));
+  return added;
+}
+
+/** Give the rooms cut from `plan` its metadata, except the areas, which are their own. */
+function carryRoomMetadata(store: IfcDataStore, draft: StoreEditor, { link, chain, cut }: RoomPlan, added: readonly number[], options: AuthoringGuidOptions): void {
+  cloneElementMetadata(store, draft.getMutationView(), draft, link.expressId, [...added], options.guidRandom);
+  added.forEach((id, i) => setRoomAreasInStore(draft, id, areasOf(cut[i]), chain.thickness, getModelLengthUnitScale(store)));
+}
+
+/** Native layout edit keeps the larger split/merged room identity and its metadata; every other piece of a split room becomes a room (#14642). */
 export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, before: readonly RoomCandidate[], after: readonly LayoutFace[], globalIdScopes: readonly GlobalIdScope[] = [], editedStoreyId?: number, options: AuthoringGuidOptions = {}): LayoutSync {
   return editor.runAtomic(draft => {
     const out: LayoutSync = { created: [], deleted: [], remesh: [] }, view = draft.getMutationView();
     const seen = new Set(view.getMutations().map(mutation => mutation.id));
-    const pre = new Map(before.map(c => [c.face, c])), post = new Map(after.map(f => [f.face, f]));
-    const removed = before.filter(c => !post.has(c.face)), handled = new Set<number>();
+    const { keepers, merged } = planRooms(store, draft, touchedRooms(before, after));
+    const splits: { plan: RoomPlan; added: number[] }[] = [];
     for (const face of after) {
-      if (pre.has(face.face)) continue;
-      const parent = faceHolding(before, interiorPoint(face.inner.length >= 3 ? face.inner : face.centre));
-      const kept = parent ? post.get(parent.face) : undefined;
-      if (!parent?.room || !kept || handled.has(kept.face)) continue;
-      const { room: link } = parent, chain = chainOf(store, draft, link.expressId);
-      const keepFirst = keepsFirstPiece(polyArea(outlineOf(kept, link)), polyArea(outlineOf(face, link)));
-      const [keptFace, cutFace] = keepFirst ? [kept, face] : [face, kept];
-      const attrs = readAttributes(store, view, draft, link.expressId);
-      if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
-      const classification = attrs[9];
-      if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
-      const schema = store.schemaVersion;
-      const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
-      if (classification == null && !registry.entities.IfcSpace.allAttributes![9].optional) throw new Error('Room layout requires source classification');
-      const target = roomChainInStore(store, draft, link.expressId);
-      if (!target.ok) throw new Error('Room layout requires a storey');
-      const added = addSpaceToStore(draft, { ...resolveSpatialAnchor(store, target.storeyId, view), guidRandom: options.guidRandom }, {
-        Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(cutFace, link), Height: chain.thickness,
-        ...(typeof attrs[2] === 'string' ? { Name: attrs[2] } : {}),
-        ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
-        ...(typeof attrs[4] === 'string' ? { ObjectType: attrs[4] } : {}),
-        GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
-      }).spaceId;
-      if (classification == null) draft.setPositionalAttribute(added, 9, null);
-      rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(keptFace, link), areasOf(keptFace));
-      cloneElementMetadata(store, view, draft, link.expressId, [added], options.guidRandom);
-      setRoomAreasInStore(draft, added, areasOf(cutFace), chain.thickness, getModelLengthUnitScale(store));
-      handled.add(kept.face).add(face.face);
-      out.created.push(added); out.remesh.push(link.expressId, added);
+      const plan = keepers.get(face.face);
+      if (!plan?.cut.length) continue;
+      const added = splitRoomInStore(store, draft, plan, face, globalIdScopes, options);
+      splits.push({ plan, added });
+      out.created.push(...added); out.remesh.push(plan.link.expressId, ...added);
     }
     for (const face of after) {
-      if (handled.has(face.face)) continue;
-      const own = pre.get(face.face), absorbed = removed.filter(r => pointInPoly(r.interior[0], r.interior[1], face.centre));
-      const sources = [...(own ? [own] : []), ...absorbed];
-      const links = [...new Map(sources.flatMap(c => c.room ? [[c.room.expressId, c.room] as const] : [])).values()];
-      if (links.length === 0 || (absorbed.length === 0 && own && ringKey(own.centre) === ringKey(face.centre))) continue;
-      const chains = links.map(link => ({ link, chain: chainOf(store, draft, link.expressId) }));
-      chains.sort((x, y) => polyArea(y.chain.footprint) - polyArea(x.chain.footprint));
-      const [{ link, chain }, ...merged] = chains;
-      rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(face, link), areasOf(face));
-      out.remesh.push(link.expressId);
-      for (const entry of merged) {
-        if (!draft.removeEntity(entry.link.expressId)) throw new Error('Room layout could not remove merged room');
-        out.deleted.push(entry.link.expressId);
-      }
+      const plan = keepers.get(face.face);
+      if (!plan || plan.cut.length) continue;
+      rewriteRoomOutlineInStore(store, draft, plan.link.expressId, plan.chain, outlineOf(face, plan.link), areasOf(face));
+      out.remesh.push(plan.link.expressId);
     }
+    for (const { link } of merged) {
+      if (!draft.removeEntity(link.expressId)) throw new Error('Room layout could not remove merged room');
+      out.deleted.push(link.expressId);
+    }
+    // After the merges: a new room must not join a parent this edit removes, or it leaves the file without one (#14636).
+    for (const { plan, added } of splits) carryRoomMetadata(store, draft, plan, added, options);
     // Native callers pass the storey after a changed layout operation.
     if (editedStoreyId !== undefined && !view.getMutations().some(mutation => !seen.has(mutation.id))) {
       recordSessionMutation(view, editedStoreyId, 'room-layout');

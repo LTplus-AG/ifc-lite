@@ -107,7 +107,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // Publish only when slots change; subscribers compare Map references.
   let publishedSlots = '';
   const publishRoomModels = (listed: ModelSlotRef[]): void => {
-    const signature = listed.map((s) => `${s.slotId}=${s.pathPrefix}`).join(',');
+    const signature = listed.map((s) => `${s.slotId}=${s.pathPrefix}:${s.paths ?? ''}`).join(',');
     if (signature === publishedSlots) return;
     publishedSlots = signature;
     const next = new Map<string, ModelSlotRef>();

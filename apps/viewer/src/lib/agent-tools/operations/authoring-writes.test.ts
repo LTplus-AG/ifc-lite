@@ -240,8 +240,9 @@ describe('authoring operations write the named target (#10793)', () => {
   it('#14889 exports the heading of a model that is not drawn yet with the frame its point is measured from', async () => {
     const s = useViewerStore.getState(), zero = { x: 0, y: 0, z: 0 }, box = { min: zero, max: zero }, sample = s.models.get(SAMPLE_MODEL)!, other = fixtureModel(OTHER);
     const coordinateInfo = { originShift: zero, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: true, wasmRtcOffset: { x: 100, y: 200, z: 300 } };
-    useViewerStore.setState({
-      models: new Map([[SAMPLE_MODEL, { ...sample, geometryResult: null }], [OTHER, { ...other, geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo } }]]),
+    // As the store holds it: the top-level geometry is the active model's, and every model has the time it was loaded at.
+    useViewerStore.setState({ geometryResult: null,
+      models: new Map([[SAMPLE_MODEL, { ...sample, loadedAt: 1, geometryResult: null }], [OTHER, { ...other, loadedAt: 2, geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo } }]]),
       modelPlacement: { ...s.modelPlacement, placements: new Map([[SAMPLE_MODEL, { translation: [0, 0, 0] as const, rotation: { angle: 1, pivot: [1, 2, 0] as const }, locked: false }]]) } });
     const result = await invoke('placement.manifest.export');
     assert.equal(result.isError, false, result.text);

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Pure camera-driven SSE + view-direction demand tile selector and hint-tile
+ * Pure camera-driven SSE + picture demand tile selector and hint-tile
  * resolver for unbounded streaming sessions.
  */
 
@@ -13,16 +13,41 @@ export const DEFAULT_MAX_CONCURRENT_DEMAND = 2;
 export const DEFAULT_MAX_RESIDENT_TILES = 96;
 export const DEFAULT_MIN_DEMAND_SSE = 12;
 const BEHIND_CAMERA_PENALTY = 0.25;
+/** What a tile counts that is well outside the picture. Never 0: it is kept, or loaded, while there is room. */
+const OUTSIDE_PICTURE_WEIGHT = 0.1;
+/**
+ * The weight falls to that over this many picture heights beyond the edge, about 6 degrees. So a tile at the edge does
+ * not drop at once when the camera turns a little, and what a turn shows first comes first. A wider margin costs
+ * memory that the picture itself needs.
+ */
+const PICTURE_MARGIN = 0.12;
+/** A loaded tile counts this much more, so that two that matter about the same do not take turns while the camera moves slowly. */
+const LOADED_BONUS = 1.3;
+
+/** What the picture shows around the view direction. */
+export interface DemandLens {
+  readonly up: readonly [number, number, number];
+  readonly fovY: number;
+  /** Width by height. */
+  readonly aspect: number;
+  /** Half the height of the picture in metres, in an orthographic view only. */
+  readonly orthoHalfHeight?: number;
+}
 
 export interface DemandSelectionInput {
   tiles: readonly UnboundedTileMeta[];
   eye: readonly [number, number, number];
   /** Optional forward view vector in Y-up world space (normalized internally) to prioritize in-view tiles. */
   forward?: readonly [number, number, number] | null;
+  /** With this, tiles outside the picture count less, not only those behind the camera. Needs `forward`. */
+  lens?: DemandLens;
   vpH: number;
   residentTiles: number;
   inFlightCount: number;
+  /** Tiles to leave out. */
   hasTile: (tileId: number) => boolean;
+  /** Tiles that take part and are on the GPU already. They count a little more, with a `lens` only. */
+  isLoaded?: (tileId: number) => boolean;
   isInFlight: (tileId: number) => boolean;
   maxConcurrent?: number;
   maxResidentTiles?: number;
@@ -31,6 +56,36 @@ export interface DemandSelectionInput {
 
 function isFiniteVec3(v: readonly [number, number, number]): boolean {
   return Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+}
+
+/**
+ * How much a sphere counts by where it is: 1 if any of it is in the picture, less the farther it is outside.
+ * `undefined` when lens and direction give no picture.
+ */
+export function pictureWeight(forward: readonly [number, number, number], lens: DemandLens | undefined) {
+  if (!lens || !isFiniteVec3(lens.up) || !(lens.aspect > 0) || !Number.isFinite(lens.aspect)) return undefined;
+  const [fx, fy, fz] = forward, [ux, uy, uz] = lens.up;
+  let rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
+  const length = Math.hypot(rx, ry, rz);
+  // Looking along `up`: no horizontal direction to measure from.
+  if (length < 1e-6) return undefined;
+  rx /= length; ry /= length; rz /= length;
+  // Right by forward: the upward direction in the picture.
+  const vx = ry * fz - rz * fy, vy = rz * fx - rx * fz, vz = rx * fy - ry * fx;
+  const half = lens.orthoHalfHeight, ortho = half !== undefined;
+  const tanY = ortho ? 0 : Math.tan(lens.fovY / 2), tanX = tanY * lens.aspect;
+  if (ortho ? !(half > 0 && Number.isFinite(half)) : !(lens.fovY > 0 && lens.fovY < Math.PI)) return undefined;
+  const slantY = Math.hypot(1, tanY), slantX = Math.hypot(1, tanX);
+  return (dx: number, dy: number, dz: number, dist: number, radius: number): number => {
+    const ahead = dx * fx + dy * fy + dz * fz;
+    const across = Math.abs(dx * rx + dy * ry + dz * rz), along = Math.abs(dx * vx + dy * vy + dz * vz);
+    const beyond = ortho
+      ? Math.max(along - half, across - half * lens.aspect) - radius
+      : Math.max(-ahead, (along - ahead * tanY) / slantY, (across - ahead * tanX) / slantX) - radius;
+    if (!(beyond > 0)) return 1;
+    const heights = beyond / (2 * (ortho ? half : tanY * dist));
+    return Math.max(OUTSIDE_PICTURE_WEIGHT, 1 - (1 - OUTSIDE_PICTURE_WEIGHT) * heights / PICTURE_MARGIN);
+  };
 }
 
 /**
@@ -70,6 +125,7 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
     }
   }
 
+  const weight = hasFwd ? pictureWeight([fx, fy, fz], input.lens) : undefined;
   const candidates: Array<{ tile: UnboundedTileMeta; score: number }> = [];
   for (let i = 0; i < input.tiles.length; i++) {
     const t = input.tiles[i]!;
@@ -88,7 +144,10 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
 
     // Deprioritize tiles clearly behind the camera unless the camera is close
     // enough to the tile sphere that orbiting could immediately expose it.
-    if (hasFwd && dist > radius * 2) {
+    if (weight) {
+      score *= weight(dx, dy, dz, dist, radius);
+      if (input.isLoaded?.(t.tileId)) score *= LOADED_BONUS;
+    } else if (hasFwd && dist > radius * 2) {
       const cosAngle = (dx * fx + dy * fy + dz * fz) / dist;
       if (cosAngle < -0.15) score *= BEHIND_CAMERA_PENALTY;
     }

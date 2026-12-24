@@ -74,7 +74,7 @@ impl SceneNodes {
     /// ([`scene_root`](super::nodes::scene_root)). No parts means an empty scene.
     pub(super) fn finish(
         self,
-        nodes: &mut Vec<Node>,
+        nodes: &mut Vec<Node<'_>>,
         translation: Option<[f64; 3]>,
         rotation: Option<[f32; 4]>,
     ) -> Vec<u32> {
@@ -115,7 +115,7 @@ fn usable_global_id(global_id: Option<&str>) -> Option<&str> {
 mod tests {
     use super::*;
 
-    fn names(nodes: &[Node], scene: &[u32]) -> Vec<Option<String>> {
+    fn names(nodes: &[Node<'_>], scene: &[u32]) -> Vec<Option<String>> {
         scene.iter().map(|&i| nodes[i as usize].name.clone()).collect()
     }
 

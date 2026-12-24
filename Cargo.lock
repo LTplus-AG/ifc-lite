@@ -1895,6 +1895,7 @@ dependencies = [
  "num-bigint 0.4.6",
  "parquet",
  "png",
+ "rayon",
  "rustc-hash",
  "serde",
  "serde_json",

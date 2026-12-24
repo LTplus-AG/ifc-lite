@@ -99,16 +99,13 @@ pub(super) struct TextureInfo {
     pub index: u32,
 }
 
-/// The texture arrays of the glTF document, flattened into it. All `None`
+/// The texture arrays of the glTF document, top-level members of it. All `None`
 /// unless a textured mesh was exported, so untextured output is unchanged.
-#[derive(Serialize, Default)]
+#[derive(Default)]
 pub(super) struct GltfTextures {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    images: Option<Vec<Image>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    samplers: Option<Vec<Sampler>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    textures: Option<Vec<Texture>>,
+    pub(super) images: Option<Vec<Image>>,
+    pub(super) samplers: Option<Vec<Sampler>>,
+    pub(super) textures: Option<Vec<Texture>>,
 }
 
 /// A textured material's dedup key: (glTF texture index, colour key).

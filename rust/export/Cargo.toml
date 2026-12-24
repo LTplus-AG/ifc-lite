@@ -17,6 +17,7 @@ i_overlay = { workspace = true, optional = true }
 geometry-predicates.workspace = true
 ifc-lite-processing = { workspace = true }
 rustc-hash.workspace = true
+rayon.workspace = true
 # Bulk little-endian reinterpret of f32/u32 slices to bytes (glTF vertex encoding)
 # (the XXH3-128 mesh-dedup key lives in `ifc_lite_core::hash::ContentHash`).
 bytemuck = "1.25"

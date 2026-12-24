@@ -67,10 +67,10 @@ pub(super) fn geometry_ok(positions: &[f32], normals: &[f32], indices: &[u32]) -
 pub(super) type InstancedGltfGroup<'a> = (&'a InstanceTemplate, Vec<usize>, [f64; 16]);
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_gltf(
-    views: &[MeshView],
+pub(super) fn build_gltf<'a>(
+    views: &[MeshView<'a>],
     include_metadata: bool,
-    model_id: Option<&str>,
+    model_id: Option<&'a str>,
     lit: bool,
     emissive: bool,
     space: MeshCoordinateSpace,
@@ -78,7 +78,7 @@ pub(super) fn build_gltf(
     site_zup: Option<&[f64]>,
     quantize: bool,
     ch: &mut Chunker,
-) -> (Gltf, GltfStats) {
+) -> (Gltf<'a>, GltfStats) {
     let (lighting, frame) = ((lit, emissive), (space, rtc_zup, site_zup));
     build_gltf_with(
         views,
@@ -176,25 +176,25 @@ fn collate_gltf_views(
 
 /// [`build_gltf`] with prepared textures (#7955 J5).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_gltf_with(
-    views: &[MeshView],
+pub(super) fn build_gltf_with<'a>(
+    views: &[MeshView<'a>],
     include_metadata: bool,
-    model_id: Option<&str>,
+    model_id: Option<&'a str>,
     (lit, emissive): (bool, bool),
     (space, rtc_zup, site_zup): (MeshCoordinateSpace, [f64; 3], Option<&[f64]>),
     quantize: bool,
     ch: &mut Chunker,
     mut textures: TextureTable,
     name_by_global_id: bool,
-) -> (Gltf, GltfStats) {
-    let visible: Vec<&MeshView> = views.iter().filter(|v| view_ok(v)).collect();
+) -> (Gltf<'a>, GltfStats) {
+    let visible: Vec<&MeshView<'a>> = views.iter().filter(|v| view_ok(v)).collect();
     let scene_center = gltf_scene_center(&visible);
 
     let mut materials: Vec<Material> = Vec::new();
     let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
     let mut accessors: Vec<Accessor> = Vec::new();
     let mut meshes: Vec<Mesh> = Vec::new();
-    let mut nodes: Vec<Node> = Vec::new();
+    let mut nodes: Vec<Node<'a>> = Vec::new();
     let mut scene_parts = SceneNodes::new(name_by_global_id);
     let mut stats = GltfStats::default();
 

@@ -1,31 +1,28 @@
 // SPDX-License-Identifier: MPL-2.0
 //! glTF 2.0 JSON schema subset and shared document assembly.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::options::GltfStats;
 use super::texture::{GltfTextures, TextureInfo};
 
-#[derive(Serialize)]
-pub(super) struct Gltf {
+/// The document's top-level members; [`super::json_text::document`] writes them.
+pub(super) struct Gltf<'a> {
     pub(super) asset: Asset,
     pub(super) scene: u32,
     pub(super) scenes: Vec<Scene>,
-    pub(super) nodes: Vec<Node>,
+    pub(super) nodes: Vec<Node<'a>>,
     pub(super) meshes: Vec<Mesh>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) materials: Option<Vec<Material>>,
     pub(super) accessors: Vec<Accessor>,
-    #[serde(rename = "bufferViews")]
     pub(super) buffer_views: Vec<BufferView>,
     pub(super) buffers: Vec<Buffer>,
-    #[serde(rename = "extensionsUsed", skip_serializing_if = "Option::is_none")]
     pub(super) extensions_used: Option<Vec<&'static str>>,
-    #[serde(rename = "extensionsRequired", skip_serializing_if = "Option::is_none")]
     pub(super) extensions_required: Option<Vec<&'static str>>,
     /// Opt-in texture arrays (#7955 J5); empty, and so absent, by default.
-    #[serde(flatten)]
     pub(super) textures: GltfTextures,
 }
 
@@ -43,7 +40,7 @@ pub(super) struct Scene {
 }
 
 #[derive(Serialize)]
-pub(super) struct Node {
+pub(super) struct Node<'a> {
     // The element's `GlobalId` on an element node (#9011); absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) name: Option<String>,
@@ -64,7 +61,21 @@ pub(super) struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) matrix: Option<[f32; 16]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) extras: Option<Value>,
+    pub(super) extras: Option<NodeExtras<'a>>,
+}
+
+/// The ids of a node. Members in byte order of their names.
+#[derive(Serialize)]
+pub(super) struct NodeExtras<'a> {
+    // EXPRESS PascalCase for the IFC attribute (AGENTS.md).
+    #[serde(rename = "GlobalId", skip_serializing_if = "Option::is_none")]
+    pub(super) global_id: Option<Cow<'a, str>>,
+    #[serde(rename = "expressId")]
+    pub(super) express_id: u32,
+    #[serde(rename = "ifcType")]
+    pub(super) ifc_type: Cow<'a, str>,
+    #[serde(rename = "modelId", skip_serializing_if = "Option::is_none")]
+    pub(super) model_id: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -153,7 +164,7 @@ pub(super) struct Accessor {
 /// `min`/`max` (f32 positions baked against the scene centre) and the node
 /// `translation`/`rotation`/`scale`/`matrix` (an occurrence's f32 matrix).
 /// Every assembler checks its document with this one predicate (#14048).
-pub(super) fn non_finite_part(gltf: &Gltf) -> Option<&'static str> {
+pub(super) fn non_finite_part(gltf: &Gltf<'_>) -> Option<&'static str> {
     let bounds_ok = gltf
         .accessors
         .iter()
@@ -200,20 +211,20 @@ pub(super) struct Buffer {
 /// and bounded single-GLB paths so extension declarations and asset metadata stay
 /// byte-identical.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn assemble_gltf_document(
+pub(super) fn assemble_gltf_document<'a>(
     include_metadata: bool,
     (lit, emissive): (bool, bool),
     quantize: bool,
     stats: &GltfStats,
     scene_nodes: Vec<u32>,
-    nodes: Vec<Node>,
+    nodes: Vec<Node<'a>>,
     meshes: Vec<Mesh>,
     materials: Vec<Material>,
     accessors: Vec<Accessor>,
     buffer_views: Vec<BufferView>,
     buffers: Vec<Buffer>,
     textures: GltfTextures,
-) -> Gltf {
+) -> Gltf<'a> {
     let asset_extras = include_metadata.then(|| {
         json!({
             "meshCount": stats.meshes,

@@ -9,6 +9,7 @@ use super::bounded_plan::{GroupingPlan, Pass1Data, RepBucket};
 use super::bounded_write::{BoundedGlbPlan, StreamedMeshMeta, StreamedWrite};
 use super::chunker::indices_fit_u16;
 use super::element_nodes::SceneNodes;
+use super::json_text::document;
 use super::material::{make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
 use super::matrix::occurrence_node_matrix_composed;
 use super::nodes::scene_root;
@@ -93,7 +94,8 @@ pub(super) fn assemble_bounded_plan(
     // A singleton baked past the f32 range, or an occurrence matrix that
     // overflows it, would serialize as `null`; the caller refuses it.
     let non_finite = non_finite_part(&gltf);
-    let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
+    let json = document(&gltf);
+    drop(gltf); // it borrows the ids of `pass1.metas`
 
     // Projected container size in u64 (see `glb_container_size`): this crate also
     // compiles to wasm32 (32-bit `usize`), so an oversize model must NOT truncate
@@ -294,12 +296,12 @@ fn plan_mesh_writes(
     per_meta
 }
 
-fn emit_scene_nodes(
-    pass1: &Pass1Data,
+fn emit_scene_nodes<'a>(
+    pass1: &'a Pass1Data,
     per_meta: &[Emitted],
-    opts: &GltfOptions,
-) -> (Vec<Node>, Vec<u32>) {
-    let mut nodes: Vec<Node> = Vec::new();
+    opts: &'a GltfOptions,
+) -> (Vec<Node<'a>>, Vec<u32>) {
+    let mut nodes: Vec<Node<'a>> = Vec::new();
     let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
     for (meta, emitted) in pass1.metas.iter().zip(per_meta) {
         let extras = node_extras(

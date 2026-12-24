@@ -121,7 +121,7 @@ fn compute_streamed_scene_center(
 struct StreamedAccumulator<'a> {
     accessors: Vec<Accessor>,
     meshes: Vec<Mesh>,
-    nodes: Vec<Node>,
+    nodes: Vec<Node<'a>>,
     materials: Vec<Material>,
     material_map: FxHashMap<MaterialKey, u32>,
     scene_parts: SceneNodes,
@@ -151,7 +151,7 @@ impl<'a> StreamedAccumulator<'a> {
 
     fn emit_mesh(
         &mut self,
-        opts: &GltfOptions,
+        opts: &'a GltfOptions,
         m: &MeshData,
         finish: Option<SpecularMaterial>,
         y: &crate::frame::YUpScratch,
@@ -226,8 +226,9 @@ impl<'a> StreamedAccumulator<'a> {
             extras: node_extras(
                 opts.include_metadata,
                 m.express_id,
-                &m.ifc_type,
-                m.global_id.as_deref(),
+                // Owned: the batch is gone before the document is written.
+                m.ifc_type.clone(),
+                m.global_id.clone(),
                 opts.model_id.as_deref(),
             ),
         });
@@ -313,7 +314,7 @@ fn export_gltf_streaming_impl(
     // Buffers already handed to `sink` stay there; the error says not to use them.
     acc.ch.refuse_oversize()?;
     super::refuse_non_finite(&gltf)?;
-    Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
+    Ok(super::json_text::document(&gltf))
 }
 
 /// The request each streamed pass of the bounded assemblers makes: batches are

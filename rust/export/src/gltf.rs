@@ -58,6 +58,7 @@ mod emit_mesh;
 use chunker::Chunker;
 use emit_mesh::pack_glb;
 mod from_meshes;
+mod json_text;
 mod matrix;
 mod finish;
 use finish::CollectFinishes;
@@ -263,7 +264,7 @@ fn non_finite_error(part: &'static str) -> ExportError {
 }
 
 /// [`non_finite_error`] if `gltf` carries a non-finite number.
-fn refuse_non_finite(gltf: &schema::Gltf) -> Result<(), ExportError> {
+fn refuse_non_finite(gltf: &schema::Gltf<'_>) -> Result<(), ExportError> {
     schema::non_finite_part(gltf).map_or(Ok(()), |part| Err(non_finite_error(part)))
 }
 
@@ -290,7 +291,7 @@ fn try_export_glb_from_result(
         refuse_empty(&stats)?;
         ch.refuse_oversize()?;
         refuse_non_finite(&gltf)?;
-        let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
+        let json = json_text::document(&gltf);
         Ok((pack_glb(&json, &ch.runs())?, stats))
     })
 }

@@ -39,14 +39,14 @@ use super::texture::TextureTable;
 /// occurrences left flat: a whole group, or those dropped from an instanced one),
 /// sharing only safe untextured geometry.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_flat_gltf(
+pub(super) fn emit_flat_gltf<'a>(
     flat: &[usize],
-    visible: &[&MeshView<'_>],
+    visible: &[&MeshView<'a>],
     scene_center: [f64; 3],
     quantize: bool,
     (lit, emissive): (bool, bool),
     include_metadata: bool,
-    model_id: Option<&str>,
+    model_id: Option<&'a str>,
     ch: &mut Chunker<'_>,
     accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>,
@@ -54,7 +54,7 @@ pub(super) fn emit_flat_gltf(
     material_map: &mut FxHashMap<MaterialKey, u32>,
     textures: &mut TextureTable,
     stats: &mut GltfStats,
-    nodes: &mut Vec<Node>,
+    nodes: &mut Vec<Node<'a>>,
     scene_parts: &mut SceneNodes,
 ) {
     let flat_keys: Vec<FlatKey> = flat
@@ -163,22 +163,22 @@ pub(super) fn emit_flat_gltf(
 
 /// Emit one mesh per exact geometry and material bucket, then place its occurrences.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_instanced_gltf(
+pub(super) fn emit_instanced_gltf<'a>(
     instanced: Vec<InstancedGltfGroup<'_>>,
-    visible: &[&MeshView<'_>],
+    visible: &[&MeshView<'a>],
     scene_center: [f64; 3],
     (space, rtc_zup, site_zup): (MeshCoordinateSpace, [f64; 3], Option<&[f64]>),
     quantize: bool,
     (lit, emissive): (bool, bool),
     include_metadata: bool,
-    model_id: Option<&str>,
+    model_id: Option<&'a str>,
     ch: &mut Chunker<'_>,
     accessors: &mut Vec<Accessor>,
     meshes: &mut Vec<Mesh>,
     materials: &mut Vec<Material>,
     material_map: &mut FxHashMap<MaterialKey, u32>,
     stats: &mut GltfStats,
-    nodes: &mut Vec<Node>,
+    nodes: &mut Vec<Node<'a>>,
     scene_parts: &mut SceneNodes,
 ) {
     for (template, keep, m_ref_inv) in instanced {

@@ -299,6 +299,6 @@ pub(crate) fn export_glb_from_meshes_in_frame(
             detail: format!("`origins` put the {part} outside the f32 range of glTF"),
         });
     }
-    let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
+    let json = super::json_text::document(&gltf);
     Ok((pack_glb(&json, &ch.runs())?, stats))
 }

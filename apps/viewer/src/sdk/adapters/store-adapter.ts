@@ -181,7 +181,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       // is in the export and nowhere else: a flow or script "adds" columns the
       // user never sees.
       if (joins) joins.complete(store, normalizedModelId, dataStore, storeyExpressId, ref.expressId, element);
-      else store.getState().recordAuthoredElement?.(normalizedModelId, storeyExpressId, ref.expressId, element, { historyRecorded: true });
+      else store.getState().recordAuthoredElement?.(normalizedModelId, storeyExpressId, ref.expressId, element);
       if ('notices' in ref && ref.notices?.length) toast.info(ref.notices.join('\n'));
       return ref;
     };

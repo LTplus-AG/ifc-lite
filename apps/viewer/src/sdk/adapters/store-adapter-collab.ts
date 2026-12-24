@@ -14,6 +14,8 @@ import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from 
 import { getMutationViewForModel } from './mutation-view.js';
 import type { StoreApi } from './types.js';
 
+// Bounds for what an edit pulls in from the file. Records of the session are not counted: they are all to be
+// published, and one step can add thousands (#14743). Each of their values keeps its own bound.
 const MAX_SOURCE_REFERENCE_ENTITIES = 10_000;
 const MAX_SOURCE_REFERENCE_WORK = 10_000;
 
@@ -103,6 +105,7 @@ export function ensureSourceRoomEntities(
 ): boolean {
   const pending = Array.from(roots);
   const visited = new Set<number>();
+  let sourceCount = 0;
   const candidates = new Map<number, string>();
   const claimedPaths = new Set<string>();
   const entries: MaterializedEntry[] = [];
@@ -112,11 +115,11 @@ export function ensureSourceRoomEntities(
     const expressId = pending.pop();
     if (expressId === undefined || visited.has(expressId)) continue;
     visited.add(expressId);
-    if (visited.size > MAX_SOURCE_REFERENCE_ENTITIES) {
+    const overlay = editor.getNewEntity(expressId);
+    if (!overlay && ++sourceCount > MAX_SOURCE_REFERENCE_ENTITIES) {
       throw new Error(`bim.store: source reference graph exceeds ${MAX_SOURCE_REFERENCE_ENTITIES} entities`);
     }
     if (pathForEntity(dataStore, expressId) || dataStore.entities.getGlobalId(expressId)) continue;
-    const overlay = editor.getNewEntity(expressId);
     const entity = overlay ?? dataStore.getEntity?.(expressId);
     if (!entity) continue;
     const names = attributeNamesForStore(dataStore, entity.type);
@@ -139,14 +142,14 @@ export function ensureSourceRoomEntities(
     });
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
     values.forEach((value, index) => {
-      pending.push(...referencedExpressIds(value, referenceSlots[index] ?? false, new Set(), budget));
+      pending.push(...referencedExpressIds(value, referenceSlots[index] ?? false, new Set(), overlay ? undefined : budget));
     });
   }
   const resolvePath = (expressId: number) => candidates.get(expressId) ?? pathForEntity(dataStore, expressId);
   // Encode every value before publishing any shell. A budget failure cannot
   // leave a partially materialized room graph behind.
   const encoded = entries.map((entry) => initialRoomAttributes(
-    dataStore, entry.type, entry.names, entry.values, resolvePath, budget,
+    dataStore, entry.type, entry.names, entry.values, resolvePath, entry.sourceExpressId === undefined ? undefined : budget,
   ));
   const publish = (): boolean => {
     const registered: number[] = [];

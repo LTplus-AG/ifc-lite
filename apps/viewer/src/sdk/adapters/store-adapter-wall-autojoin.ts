@@ -34,9 +34,7 @@ export function trackImplicitWallJoins(editor: StoreEditor, index: WallAutojoinI
     prepareHistory: (capture: () => void) => { captureBeforeRewrite = capture; },
     index: joinIndex,
     complete(store: StoreApi, modelId: string, dataStore: IfcDataStore, storeyId: number, newId: number, element: AuthoredElement): void {
-      const book = (id: number, authored: AuthoredElement) => store.getState().recordAuthoredElement?.(
-        modelId, storeyId, id, authored, { historyRecorded: true },
-      );
+      const book = (id: number, authored: AuthoredElement) => store.getState().recordAuthoredElement?.(modelId, storeyId, id, authored);
       if (!rewrites) {
         book(newId, element);
         return;

@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/mutations": minor
+"@ifc-lite/mutations": major
 "@ifc-lite/viewer": patch
 ---
 
@@ -9,4 +9,6 @@ One case remains in the viewer: a quantity in a type's own set still loses its u
 
 History records have the new optional fields `oldUnitFromFile`, `unitFromFile`, `oldUnitSiScale` and `unitSiScale`, and the new `MutablePropertyView.setQuantityInFileUnit` writes a value in the unit of the file.
 
-Replaying such a record now throws before it writes, if the file or the target cannot take the recorded unit at its size. Before, the value was written in another unit without a word. Records from earlier versions replay as before.
+**Breaking change.** `replayQuantityMutation` now throws before writing a quantity if the target cannot preserve the unit recorded with a new edit. Records from 5.4.0 and earlier lack the new unit metadata and replay as before.
+
+Pass the view directly or forward its `setQuantityInFileUnit` method through your wrapper. Handle a refusal by reporting the affected quantity and leaving the edit unapplied.

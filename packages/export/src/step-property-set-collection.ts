@@ -317,7 +317,7 @@ export function collectPropertyAndQuantitySetMutations(
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
   detachments.settle(pass, ctx, { relations, relDefinesByEntity: groups.relDefinesByEntity });
-  if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
+  retainDetachedReferences(pass, ctx, groups.detachedSets.length > 0);
   retainReusedSourceMembers(pass);
   retainQuantityMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.

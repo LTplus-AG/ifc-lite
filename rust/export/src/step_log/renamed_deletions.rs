@@ -215,10 +215,16 @@ pub(crate) fn collect_detached(
 
 /// `retainDetachedReferences`: a detached set may still be named outside
 /// ownership, e.g. by `IfcRelDefinesByTemplate`; it stays then, with its members.
+/// Sets withheld by name only are looked for in the relations, as every edited
+/// export has some.
 pub(crate) fn retain_detached_references(pass: &mut Pass<'_, '_>) {
-    if pass.overlay.detached.is_empty() || pass.skip.is_empty() {
+    if pass.skip.is_empty() {
         return;
     }
+    let selective = !pass.overlay.detached.is_empty();
+    let is_seed = |id: u32| {
+        selective || pass.type_of(id).is_some_and(|ty| ty.starts_with("IFCREL") && ty != "IFCRELDEFINESBYPROPERTIES")
+    };
     let mut pending: Vec<u32> = pass
         .src
         .order
@@ -227,6 +233,7 @@ pub(crate) fn retain_detached_references(pass: &mut Pass<'_, '_>) {
         .chain(pass.overlay.new_entities.iter().map(|e| e.express_id))
         // The source HasPropertySets still lists the removed ids.
         .filter(|id| !pass.skip.contains(id) && !pass.is_omitted(*id) && !pass.type_owned_ids.contains_key(id))
+        .filter(|id| is_seed(*id))
         .collect();
     while let Some(id) = pending.pop() {
         let Ok(Some(line)) = current_line(pass, id) else { continue };

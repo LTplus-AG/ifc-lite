@@ -8,6 +8,7 @@ import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { browserStorageProbeEnv, checkUnboundedStorageSupport, requestPersistentStorage } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { storageRefused } from './storage-refusal.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driver.js';
@@ -24,8 +25,7 @@ import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unboun
 
 export { UnboundedPreAdmissionError };
 
-/** One local IFC file. The loader owns the session, including while the
- * background pass is still producing the searchable spatial index. */
+/** One local IFC file. The loader owns the session, also while the background pass still builds the spatial index. */
 export class UnboundedSessionCoordinator {
   private readonly abort = new AbortController();
   private readonly signal = this.abort.signal;
@@ -105,7 +105,7 @@ export class UnboundedSessionCoordinator {
       const support = await checkUnboundedStorageSupport(file.size,
         browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
       signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
+      if (!support.supported) throw await storageRefused(support, opfs, file, signal);
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
       await this.ensureLiveRenderer(true);

@@ -81,6 +81,7 @@ export const pack33It = {
   "unboundedStreaming.error.storageTooSmall": "Lo streaming di questo modello IFC di grandi dimensioni richiede {needed} di spazio nel browser, ma questo sito può usarne solo {available}. Libera spazio su disco o usa una finestra normale invece di una privata, poi riprova. Il modello non è stato aperto.",
   "unboundedStreaming.error.storageLost": "Il browser non riesce più a leggere i file di lavoro di questo modello IFC di grandi dimensioni, quindi il modello non può essere mostrato per intero. Può succedere quando il disco è quasi pieno o quando vengono cancellati i dati del sito. Carica di nuovo il file.",
   "unboundedStreaming.error.storageFull": "Lo spazio di archiviazione del browser è pieno, quindi non è stato possibile preparare questo modello IFC di grandi dimensioni. Libera spazio su disco, poi carica di nuovo il file.",
+  "unboundedStreaming.error.alreadyOpen": "Questo file IFC di grandi dimensioni è già aperto in questo browser, in questa scheda o in un’altra. Chiudilo prima lì, poi carica di nuovo il file.",
   "unboundedStreaming.frame.indexing": "Lo zoom sugli elementi funzionerà quando l'intero file sarà indicizzato",
   "unboundedStreaming.frame.locating": "Ricerca della selezione nel file…",
   "unboundedStreaming.frame.noGeometry": "La selezione non ha una geometria propria su cui eseguire lo zoom",

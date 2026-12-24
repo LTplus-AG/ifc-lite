@@ -13,7 +13,7 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
-import { isLostStorageError } from './opfs-storage-error.js';
+import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
@@ -161,7 +161,7 @@ export class OpfsStorageController {
     } catch (err) {
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
     try {
       const tf = parsed.tableFences;
@@ -180,7 +180,7 @@ export class OpfsStorageController {
       this.abandon(s.handles, err);
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
 
     const transfers: Transferable[] = [blocksBuf, tilesMetaBuf];
@@ -205,6 +205,8 @@ export class OpfsStorageController {
     const dir = await this.host.getKeyDir(msg.key, true);
     // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
     await dir.removeEntry('manifest.json');
+    // Next: it fails while another tab still indexes this file, before anything that tab has saved is gone.
+    this.session = await this.openTables(msg.key, dir, true);
     await Promise.all([
       dir.removeEntry('blocks.bin'),
       dir.removeEntry('tiles_meta.bin'),
@@ -212,7 +214,6 @@ export class OpfsStorageController {
       dir.removeEntry('protos.bin'),
       dir.removeEntry('spatial_tree.bin'),
     ]);
-    this.session = await this.openTables(msg.key, dir, true);
     return est;
   }
 

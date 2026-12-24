@@ -42,6 +42,7 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod close_open;
 mod weld;
 #[cfg(test)]
 use weld::WELD_SCALE;
@@ -226,7 +227,6 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     visited.clear();
     visited.resize(ntri, false);
     closed_tris.clear(); closed_spans.clear();
-    let mut any_flip = false;
     // The verdict, folded across components as they are discovered. `all_*`
     // start TRUE because they are conjunctions over the components; a mesh with
     // zero components never reaches here (`ntri < 2` bailed above), and a
@@ -310,20 +310,36 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         closed_tris.extend_from_slice(comp);
     }
 
-    // Face every closed component outward; a nested cavity faces inward (#7755).
-    nesting::face_closed_components(closed_spans, closed_tris, flip, &corners);
-
-    for t in 0..ntri {
-        if flip[t] {
-            mesh.indices.swap(3 * t + 1, 3 * t + 2);
-            any_flip = true;
-        }
+    if !verdict.all_closed && exact_weld {
+        close_open::try_repair_open(mesh, vertex_count < mesh.indices.len(), &mut scratch, &mut verdict);
     }
-    verdict.flipped = any_flip;
+
+    // Face every closed component outward; a nested cavity faces inward (#7755).
+    verdict.flipped = face_and_swap(mesh, vertex_count < mesh.indices.len(), &mut scratch);
     verdict.withdraw_topology_unless(exact_weld);
     // Field borrows have ended (NLL); hand the now-warm scratch back to this worker.
     ORIENT_SCRATCH.with(|c| *c.borrow_mut() = Some(scratch));
     verdict
+}
+
+#[inline]
+fn face_and_swap(mesh: &mut Mesh, indexed: bool, scratch: &mut OrientScratch) -> bool {
+    let (corner, vpos) = (&scratch.corner, &scratch.vpos);
+    let corners = |t: usize, flipped: bool| {
+        let b = t * 3;
+        let id = |s: usize| if indexed { corner[mesh.indices[b + s] as usize] } else { corner[b + s] } as usize;
+        let (i0, i1, i2) = if flipped { (id(0), id(2), id(1)) } else { (id(0), id(1), id(2)) };
+        [vpos[i0], vpos[i1], vpos[i2]]
+    };
+    nesting::face_closed_components(&scratch.closed_spans, &scratch.closed_tris, &mut scratch.flip, &corners);
+    let mut any_flip = false;
+    for (t, &f) in scratch.flip.iter().enumerate() {
+        if f {
+            mesh.indices.swap(3 * t + 1, 3 * t + 2);
+            any_flip = true;
+        }
+    }
+    any_flip
 }
 
 #[cfg(test)]

@@ -10,7 +10,10 @@ import { FolderOpfs } from '@/test/folder-opfs.js';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types.js';
 import { heldLocks } from '@/lib/storage/in-use-lock.js';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { storedModelLock } from '@/services/stored-model-lock.js';
+import { finalizeStreamedModel, type StreamedFinalizeContext } from './streamedModelFinalize.js';
+import type { GeometryStreamOutcome } from './geometryStreamLoop.js';
 import { holdStoredModel } from './storedModelUse.js';
 
 const KEY = 'ifc-1001-ab1-v1-m0';
@@ -68,4 +71,32 @@ it('#14851 while another tab clears the copy, a load does not read it', async t 
 it('#14851 without Web Locks a load goes on, as nothing is ever cleared', async () => {
   Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
   assert.equal(await holdStoredModel(KEY, 'house'), true);
+});
+
+for (const kind of ['primary', 'federated'] as const) it(`#14851 a ${kind} load without the lock stores no copy, as another tab could clear it under the open model`, async () => {
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const mesh = { expressId: 1, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array(3), color: [1, 1, 1, 1] };
+  const written: string[] = [];
+  const finalize = async (held: boolean) => {
+    written.length = 0;
+    const wrote = (store: string) => async () => { written.push(store); return store === 'opfs' ? 'written' : null; };
+    await finalizeStreamedModel({
+      file: new File(['x'], 'house.ifc'), modelId: 'house', target: { kind }, trace: NOOP_LOAD_TRACE, isStale: () => false, isCurrent: () => true,
+      describeSession: () => '', session: () => 1, dataStorePromise: Promise.resolve({ entityCount: 1, entityIndex: { byId: new Map() } }),
+      scanOutcome: { droppedRecords: () => false }, facts: {}, live: { shardGeneration: 0 }, cachePlan: { tier: 'mesh-only', shouldCache: true },
+      copyHeld: Promise.resolve(held), cacheKeyFor: () => KEY, saveToCache: wrote('cache'), sourceBuffer: () => new ArrayBuffer(1),
+      placementIdentity: async () => undefined, opfsWriteEligible: true, opfsCapturedScene: () => ({}), coldCaptureMod: { writeOpfsCapturedScene: wrote('opfs') },
+      coldSceneCapture: null, noteCacheTier() {}, finalize: async () => {}, compactSourceAfterLoad() {}, updateModel() {},
+      showLoadError: (message: string) => assert.fail(message), activity: {},
+    } as unknown as StreamedFinalizeContext, { state: {
+      allMeshes: [mesh], allInstancedShards: [], allGpuParametricBlobs: [], allInstancedGeometryHashes: new Map(), allInstancedGeometryAabbs: new Map(),
+      allInstancedGeometryVolumes: new Map(), cumulativeColorUpdates: new Map(), compactRecords: { produced: () => false }, hasTexturedMeshes: false,
+      finalCoordinateInfo: { originShift: box.min, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: false }, totalInstancedShardCount: 0,
+    } } as unknown as GeometryStreamOutcome);
+    for (let turn = 0; turn < 40 && !written.length; turn++) await new Promise(resolve => setTimeout(resolve, 50)); // the federated write is not awaited
+  };
+  await finalize(true);
+  assert.deepEqual(written, [kind === 'primary' ? 'opfs' : 'cache']);
+  await finalize(false);
+  assert.deepEqual(written, []);
 });

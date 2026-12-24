@@ -52,6 +52,7 @@ import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
 import type { OnRejected } from './step-attribute-serializers.js';
+import { recordsNamedBy, warnAboutRecords } from './record-warnings.js';
 import { noteRoundedRecord, noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
@@ -199,7 +200,7 @@ export function writeOverlayCreatedEntities(
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
+        (attr, reason) => warnAboutRecords(pass, [entity.expressId], `entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
         rounded,
       );
     }
@@ -221,7 +222,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, upperType));
+        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(upperType)) {
@@ -232,7 +233,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, upperType));
+        warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {
@@ -241,7 +242,7 @@ export function writeOverlayCreatedEntities(
       line = narrowTypeOwnedPsetLine(line, isOmittedFromOutput);
     }
     if (pass.filterRetypedAssignment && upperType === 'IFCRELDEFINESBYTYPE') {
-      line = pass.filterRetypedAssignment(line, entity.expressId, pass.warnings);
+      line = pass.filterRetypedAssignment(line, entity.expressId, pass);
       if (line === null) {
         pass.omittedTypeAssignments.add(entity.expressId);
         continue;

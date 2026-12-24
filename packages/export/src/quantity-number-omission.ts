@@ -59,14 +59,18 @@ function isTypeObject(type: string): boolean {
 /**
  * The warning for each `IfcQuantityNumber` in `omitted`, by its id: the
  * quantity, its value, and the set and element (or type) it stood in.
- * `records` is the converted file before anything is removed from it.
+ * `records` is the converted file before anything is removed from it. `owners`
+ * has the elements and types of each such quantity, of a complex quantity
+ * around it and of its set; a cost item owns its quantities itself.
  */
 export function omittedQuantityWarnings(
   records: readonly (WrittenRecord | undefined)[], omitted: ReadonlySet<number>, target: IfcSchemaVersion,
-): Map<number, string> {
+): { warnings: Map<number, string>; owners: ReadonlyMap<number, readonly number[]> } {
   const warnings = new Map<number, string>();
+  /** Set → the elements and types that have it. */
+  const owners = new Map<number, number[]>();
   const quantities = records.filter((rec): rec is WrittenRecord => rec?.type === QUANTITY_NUMBER && omitted.has(rec.id));
-  if (quantities.length === 0) return warnings;
+  if (quantities.length === 0) return { warnings, owners };
 
   // A quantity, or a complex quantity around it → the record that lists it.
   const holders = new Map<number, WrittenRecord>();
@@ -92,8 +96,6 @@ export function omittedQuantityWarnings(
     if (rec && (rec.type === 'IFCELEMENTQUANTITY' || rec.type === 'IFCCOSTITEM') && hold(rec)) sets.add(rec.id);
   }
 
-  /** Set → the elements and types that have it. */
-  const owners = new Map<number, number[]>();
   const own = (definitions: string | undefined, objects: readonly number[]) => forEachExpressRef(definitions ?? '', (id) => {
     if (sets.has(id)) owners.set(id, [...owners.get(id) ?? [], ...objects]);
     return false;
@@ -110,13 +112,17 @@ export function omittedQuantityWarnings(
   const globalIds = new Map<number, string | null>();
   for (const rec of records) if (rec && named.has(rec.id)) globalIds.set(rec.id, text(args(rec)[0]));
 
-  const place = (quantity: WrittenRecord): string => {
-    let holder = holders.get(quantity.id);
+  const outermost = (id: number): WrittenRecord | undefined => {
+    let holder = holders.get(id);
     const seen = new Set<number>();
     while (holder?.type === 'IFCPHYSICALCOMPLEXQUANTITY' && holders.has(holder.id) && !seen.has(holder.id)) {
       seen.add(holder.id);
       holder = holders.get(holder.id);
     }
+    return holder;
+  };
+  const place = (quantity: WrittenRecord): string => {
+    const holder = outermost(quantity.id);
     if (!holder) return ` (#${quantity.id})`;
     const name = text(args(holder)[holder.type === 'IFCPHYSICALCOMPLEXQUANTITY' ? 0 : 2]);
     const [first, ...others] = owners.get(holder.id) ?? [];
@@ -131,5 +137,9 @@ export function omittedQuantityWarnings(
     warnings.set(quantity.id,
       `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
   }
-  return warnings;
+  for (const id of inside) {
+    const holder = outermost(id);
+    if (holder) owners.set(id, owners.get(holder.id) ?? [holder.id]);
+  }
+  return { warnings, owners };
 }

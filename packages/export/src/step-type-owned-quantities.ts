@@ -16,6 +16,7 @@ import { generateQuantityAtom, quantityUnitReference } from './step-property-set
 import { editsInSets, type EditInSet } from './step-unit-reference.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
+import { warnAboutRecords } from './record-warnings.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
 export interface TypeQuantitySource {
@@ -27,6 +28,14 @@ export interface TypeQuantitySource {
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
   /** The session's edit of a member of this set, not of another one of its name. */
   readonly edit?: (name: string) => ReturnType<EditInSet>;
+}
+
+/** The current line of a set or quantity of type `entityId`. An edit it refuses is a warning about both: the export may write a copy instead. */
+function typeSetLine(pass: ExportPass, ctx: PropertySetContext, entityId: number, id: number): string {
+  const refused: string[] = [];
+  const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), refused);
+  warnAboutRecords(pass, [id, entityId], ...refused);
+  return line;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -48,8 +57,7 @@ export function projectTypeQuantityEdits(
     const currentQuantitySet = !pass.effective.isDeleted(psetId) && pass.effective.typeOf(psetId) === 'IFCELEMENTQUANTITY';
     // @raw-entity-enumeration-ok original source type detects a related quantity set retyped/deleted in the effective view, so the unsupported edit cannot bypass refusal
     if (!currentQuantitySet && ctx.dataStore.entityIndex.byId.get(psetId)?.type !== 'IFCELEMENTQUANTITY') continue;
-    const native = decodeNativeSetLine(nativeSetLine(ctx, psetId, pass.sourceSchema,
-      pass.modifiedAttributes.get(psetId), pass.warnings), psetId);
+    const native = decodeNativeSetLine(typeSetLine(pass, ctx, entityId, psetId), psetId);
     const name = native.attributes[2];
     if (typeof name !== 'string' || !qsetNames.has(name)) continue;
     const activeEdit = mutationView.getQuantityMutation === undefined
@@ -101,7 +109,7 @@ export function collectTypeQuantitySources(
   const replacements = new Map<number, number | null>();
   for (const id of ids) {
     if (pass.effective.typeOf(id) !== 'IFCELEMENTQUANTITY') continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = entity.attributes[2];
     if (typeof name !== 'string' || !affectedNames.has(name)) continue;
@@ -178,7 +186,7 @@ export function generateTypeQuantityCopy(
   const remaining = new Map(qset.quantities.map(quantity => [quantity.name, quantity]));
   for (const id of source.members) {
     if (!pass.willBeEmitted(id) || pass.withheldRefIds.has(id)) continue;
-    const line = nativeSetLine(ctx, id, pass.sourceSchema, pass.modifiedAttributes.get(id), pass.warnings);
+    const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = typeof entity.attributes[0] === 'string' ? entity.attributes[0] : null;
     const first = name !== null && !usedNames.has(name);

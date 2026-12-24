@@ -98,13 +98,17 @@ impl<'a> WalkState<'a> {
         product.emitted_segments += disk.segments.len();
         // Sources keep raw file units, so capture one before materialising.
         let source = self.definitions.as_ref().map(|view| {
-            let key = view.key(source_context(&node), item_id);
+            let key = view.key(source_context(&node), item_id, self.unit_scale);
             // A key committed by an earlier product is never published again.
-            if !self.known_sources.contains(&key) {
-                product
-                    .pending_sources
-                    .entry(key.clone())
-                    .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
+            match self.known_sources.get(&key) {
+                None => {
+                    product
+                        .pending_sources
+                        .entry(key.clone())
+                        .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
+                }
+                Some(&group) if group != self.routers.group() => product.ambiguous_solid = Some(item_id),
+                Some(_) => {}
             }
             key
         });
@@ -178,13 +182,17 @@ impl<'a> WalkState<'a> {
             .extrusions
             .as_ref()
             .expect("extrusion collection requested");
-        let key = view.key(source_context(&node), item_id);
+        let key = view.key(source_context(&node), item_id, self.unit_scale);
         // A key committed by an earlier product is never published again.
-        if !self.known_extrusions.contains(&key) {
-            product
-                .pending_extrusion_sources
-                .entry(key.clone())
-                .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
+        match self.known_extrusions.get(&key) {
+            None => {
+                product
+                    .pending_extrusion_sources
+                    .entry(key.clone())
+                    .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
+            }
+            Some(&group) if group != self.routers.group() => product.ambiguous_solid = Some(item_id),
+            Some(_) => {}
         }
         let world_from_source = source_matrix(&node.transform, self.unit_scale);
         let status = match world_from_source {
@@ -234,7 +242,7 @@ impl<'a> WalkState<'a> {
         }
         match resolve_mapped_item(
             &node.item,
-            &self.router,
+            self.routers.current(),
             &mut self.decoder,
             self.mapped_sources,
         ) {

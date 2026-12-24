@@ -32,6 +32,7 @@ mod csv;
 /// `tests/csv_cell_parity.rs`.
 pub mod csv_cell;
 mod dfjson;
+mod element_units;
 mod error;
 mod file_schema;
 mod frame;

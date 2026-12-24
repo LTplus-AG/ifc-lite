@@ -286,7 +286,7 @@ fn build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map() {
                     &mut decoder,
                     &mut nodes_map,
                     &mut visited,
-                    1.0,
+                    LengthScales { first: 1.0, projects: None },
                 );
                 assert_eq!(nodes_map.len(), 2);
                 assert_eq!((nodes_map[&2].parent_id, nodes_map[&2].level), (0, 0));
@@ -420,7 +420,7 @@ fn build_spatial_nodes_recursive_dedups_repeated_children_and_preserves_first_or
         &mut decoder,
         &mut nodes_map,
         &mut visited,
-        1.0,
+        LengthScales { first: 1.0, projects: None },
     );
     // A second call on the already-visited root must be a no-op.
     build_spatial_nodes_recursive(
@@ -434,7 +434,7 @@ fn build_spatial_nodes_recursive_dedups_repeated_children_and_preserves_first_or
         &mut decoder,
         &mut nodes_map,
         &mut visited,
-        1.0,
+        LengthScales { first: 1.0, projects: None },
     );
     assert_eq!(nodes_map.len(), 3);
     assert_eq!((nodes_map[&1].parent_id, nodes_map[&1].level), (0, 0));
@@ -489,7 +489,7 @@ fn depth_cap_chain_completes_on_256kib_stack_and_trims_at_depth_100() {
                     &mut decoder,
                     &mut nodes_map,
                     &mut visited,
-                    1.0,
+                    LengthScales { first: 1.0, projects: None },
                 );
 
                 let last_kept_id = u32::from(spatial_tree::MAX_SPATIAL_TREE_DEPTH) + 1;

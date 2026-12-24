@@ -143,10 +143,10 @@ pub(super) fn resolve<'c>(
         lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
     } = cancellation::prepare(content, req, &mut scanned);
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
-        let length_unit_scale = unit_scales.geometry_length_scale();
         sink.on_bootstrap(&quick.finish(
             content, &scanned.entity_index,
-            length_unit_scale,
+            &unit_scales,
+            scanned.project_units.as_ref(),
             &schema_version,
             scanned.total_entities,
         ));
@@ -188,7 +188,7 @@ pub(super) fn resolve<'c>(
     if req.features.model_structure && !req.is_cancelled() {
         let s = &mut scanned;
         let materials = &s.spans.rel_associates_material;
-        let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &unit_scales);
+        let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &unit_scales, s.project_units.as_ref());
         sink.on_model_structure(structure);
     }
     let preprocess_time = mark(Mark::PreprocessEnd, preprocess_start.elapsed());

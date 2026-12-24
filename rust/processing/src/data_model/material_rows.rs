@@ -7,10 +7,11 @@
 //! native pass's `Features::model_structure`.
 
 use super::jobs::{SplitDecoder, CACHE_JOBS};
-use super::material_units::MaterialUnitContext;
+use super::material_units::MaterialUnits;
 use super::material_usages::UsageTerminals;
 use super::materials::{resolve_material, ResolvedLayer};
 use super::types::{EntityJob, MaterialAssociation};
+use crate::project_units::LengthScales;
 use ifc_lite_core::EntityDecoder;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -74,7 +75,7 @@ impl Budget {
 fn association_rows(
     decoder: &mut EntityDecoder,
     usages: &UsageTerminals,
-    units: &MaterialUnitContext,
+    units: &MaterialUnits,
     budget: &Budget,
     (rel_id, start, end): (u32, usize, usize),
 ) -> Result<Vec<MaterialAssociation>, String> {
@@ -97,7 +98,7 @@ fn association_rows(
             let bytes = layers.iter().map(row_bytes).sum();
             (layers, bytes)
         });
-        if units.has_mixed_type_scales(element_id)
+        if units.is_mixed_type(element_id)
             && layers.iter().any(|layer| layer.thickness.is_some())
         {
             continue;
@@ -138,7 +139,7 @@ pub(super) fn extract_materials(
     rel_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
-    units: &MaterialUnitContext,
+    units: &MaterialUnits,
 ) -> Result<Vec<MaterialAssociation>, String> {
     tracing::debug!(count = rel_jobs.len(), "Extracting materials");
 
@@ -159,19 +160,17 @@ pub(super) fn extract_materials(
 
 /// [`extract_materials`] for the native pass (`Features::model_structure`):
 /// the `IfcRelAssociatesMaterial` spans its scan already stashed, resolved on
-/// `decoder` (which must hold the index of the same `content_len`-byte file),
-/// with every element at one `length_unit_scale`. The rows are the data
-/// model's; only a federated file whose projects declare different length
-/// units can differ, since the data model resolves a scale per project.
+/// `decoder` (which must hold the index of the same `content`). The rows are
+/// the data model's.
 pub(crate) fn extract_materials_from_spans(
     spans: &[(u32, usize, usize)],
-    content_len: usize,
+    content: &[u8],
     decoder: &mut EntityDecoder,
-    length_unit_scale: f64,
+    lengths: LengthScales,
 ) -> Result<Vec<MaterialAssociation>, String> {
-    let units = MaterialUnitContext::uniform(length_unit_scale);
+    let units = MaterialUnits::new(content, lengths, decoder);
     let usages = UsageTerminals::default();
-    let budget = Budget::new(content_len);
+    let budget = Budget::new(content.len());
     let mut rows = Vec::new();
     for (i, &span) in spans.iter().enumerate() {
         // Bounded as `SplitDecoder` bounds a split: the cache holds the

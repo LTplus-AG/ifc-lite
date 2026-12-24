@@ -13,8 +13,9 @@ use super::entity_index::ProcessingIndex;
 use super::quick_metadata::{
     build_quick_spatial_tree_node, is_quick_spatial_type_ci, rel_links, spatial_node_entry,
 };
+use crate::prepass::UnitScales;
 use crate::types::response::QuickMetadataBootstrap;
-use ifc_lite_core::{keyword_eq, parser::StepRecord};
+use ifc_lite_core::{keyword_eq, parser::StepRecord, ProjectUnitMap};
 use std::collections::{HashMap, HashSet};
 
 /// Keep only the relevant (id, start) pairs, in file order. An id can be
@@ -50,7 +51,8 @@ impl QuickCollector {
         self,
         content: &[u8],
         index: &ProcessingIndex,
-        length_unit_scale: f64,
+        units: &UnitScales,
+        projects: Option<&ProjectUnitMap>,
         schema_version: &str,
         entity_count: usize,
     ) -> QuickMetadataBootstrap {
@@ -72,7 +74,11 @@ impl QuickCollector {
         let quick_containment_links = self.containment.into_iter().filter_map(links);
         let quick_referenced_links = self.references.into_iter().filter_map(links);
         // A refused unit has no metre scale; its elevation stays in file units.
-        spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));
+        // Each storey is written in its own project's (#14634).
+        for (&id, node) in &mut spatial_nodes {
+            let own = projects.and_then(|projects| projects.scales_for(id)).unwrap_or(units);
+            node.finish_elevation(own.geometry_length_scale());
+        }
         // `(parent, element)` rows already written: an element named twice
         // under one structure, by one link or by containment and reference
         // together, is one row and counts once in `element_count` (#14048).

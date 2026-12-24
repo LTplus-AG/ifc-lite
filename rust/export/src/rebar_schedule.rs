@@ -13,6 +13,7 @@ use ifc_lite_processing::{
 };
 use serde::Serialize;
 
+use crate::element_units::ElementUnits;
 use crate::rebar_attributes::{attribute, FIELDS};
 use crate::schema_detect::attribute_schema;
 use crate::rebar_preflight::{assess_sweep, RebarPreflightLimits, RebarPreflightReport, RebarSchedulePreflightError};
@@ -108,6 +109,8 @@ pub struct RebarScheduleRow {
 pub struct RebarSchedule {
     pub units: &'static str,
     pub coordinate_space: &'static str,
+    /// Metres per length unit of the file's first project. Authored measures are
+    /// converted with the units of each bar's own project.
     pub length_unit_scale: f64,
     pub bar_entity_count: usize,
     pub represented_sweep_count: usize,

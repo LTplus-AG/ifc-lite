@@ -339,6 +339,8 @@ diagnoseGeometry(content: Uint8Array): any;                           // CSG / o
 
 Grid endpoints must be `IfcCartesianPoint` records with two or three finite numeric coordinates; two-dimensional points use zero elevation. A malformed endpoint omits that axis. Grid and alignment overlays omit an item whose authored placement cannot be resolved. A genuinely absent placement keeps the identity transform. Omitted items are not reported; the result simply has fewer entries.
 
+In a file whose projects have different units, each grid, alignment and symbol is read in the units of the project it belongs to. One that belongs to several projects is read in the units of the first link in the file, and one whose project has an unusable length unit is left out. A console warning counts both for grids and alignments; for an element with a symbol it comes when the element is meshed.
+
 Grid, alignment, and symbolic parsing can instead reuse the exact effective
 mesh-producer RTC frame (after any federation override):
 

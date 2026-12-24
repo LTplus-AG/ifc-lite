@@ -26,6 +26,8 @@ pub(crate) mod mapped_item;
 pub(crate) mod processing;
 mod processor;
 mod product_admission;
+mod project_routers;
+pub use project_routers::ProjectRouters;
 mod rtc_offset;
 pub(crate) mod structural;
 pub(crate) mod textured;

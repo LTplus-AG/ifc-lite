@@ -67,7 +67,11 @@ function plainModel(id: string): FederatedModel {
 const state = () => useViewerStore.getState();
 const shown = () => state().scheduleData?.tasks.map((task) => task.name);
 const changed = () => collectChangedModels(state()).models.map((model) => [model.id, model.changeCount]);
-const rename = (name: string) => act(() => state().updateTask(TASK, { name }));
+/** Rename the task and let the panel show it. */
+const rename = async (name: string) => {
+  act(() => state().updateTask(TASK, { name }));
+  await settle();
+};
 const activate = async (id: string) => {
   act(() => useViewerStore.setState({ activeModelId: id, ifcDataStore: state().models.get(id)?.ifcDataStore ?? null }));
   await settle();
@@ -123,7 +127,7 @@ async function openBoth(second?: FederatedModel) {
 describe('an edited schedule when another open model becomes active (#14946)', () => {
   it('stays on screen with a reason, and can be undone after switching back', async () => {
     const { toHouse, toBridge, note } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     assert.doesNotMatch(note(), /appears once/, 'its own model is active');
 
     await toBridge();
@@ -140,7 +144,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('goes into the export of its own model, also while the other one is active', async () => {
     const { toBridge } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await toBridge();
     assert.match(await exported('house'), /'Pour, edited'/);
     assert.doesNotMatch(await exported('bridge'), /Pour/);
@@ -148,7 +152,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('stays when the active model has no data to read a schedule from', async () => {
     await openBoth({ ...plainModel('scan'), ifcDataStore: null });
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await activate('scan');
     assert.deepEqual(shown(), ['Pour, edited']);
   });
@@ -157,7 +161,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
     it(`is gone after Discard, and in no later export, with ${active} active`, async () => {
       const { toBridge, note } = await openBoth();
       assert.equal(button('Discard schedule changes'), undefined, 'nothing to discard yet');
-      rename('Pour, edited');
+      await rename('Pour, edited');
       if (active === 'bridge') await toBridge();
 
       await discard('Discard');
@@ -174,8 +178,8 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('is gone as a whole after Discard when it also holds an added task', async () => {
     await openBoth();
-    rename('Pour, edited');
-    act(() => { state().addTask({ name: 'Curing, edited' }); });
+    await rename('Pour, edited');
+    act(() => { state().addTask({ nameDefault: 'Curing, edited' }); });
     await settle();
     assert.deepEqual(shown(), ['Pour, edited', 'Curing, edited']);
 
@@ -187,7 +191,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('is unchanged when the question is cancelled', async () => {
     const { toHouse, toBridge } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await toBridge();
     await discard('Cancel');
     assert.deepEqual(shown(), ['Pour, edited']);
@@ -199,7 +203,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('goes with its model: closing it shows the schedule of the other one', async () => {
     const { toBridge, note } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await toBridge();
     act(() => state().removeModel('house'));
     await settle();
@@ -209,7 +213,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('goes with its model, also when the other one has no schedule', async () => {
     await openBoth(plainModel('plain'));
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await activate('plain');
     assert.deepEqual(shown(), ['Pour, edited']);
     act(() => state().removeModel('house'));
@@ -219,7 +223,7 @@ describe('an edited schedule when another open model becomes active (#14946)', (
 
   it('is not replaced unasked by a schedule generated for the other model', async () => {
     const { toBridge } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await toBridge();
     const generate = async (answer: 'Discard' | 'Cancel') => {
       await press('Generate schedule', document.querySelector('[role="dialog"]') ?? undefined);
@@ -247,7 +251,7 @@ describe('an answer about a schedule that has changed since (#14946)', () => {
   /** The edited schedule of the house while the bridge is active, and Generate pressed for the bridge. */
   const askToGenerate = async () => {
     const { toBridge } = await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await toBridge();
     await press('Generate construction schedule');
     await press('Generate schedule', document.querySelector('[role="dialog"]') ?? undefined);
@@ -260,16 +264,16 @@ describe('an answer about a schedule that has changed since (#14946)', () => {
 
   it('discards nothing', async () => {
     await openBoth();
-    rename('Pour, edited');
+    await rename('Pour, edited');
     await press('Discard schedule changes');
-    rename('Pour, edited again');
+    await rename('Pour, edited again');
     await press('Discard', question());
     staysEdited();
   });
 
   it('generates nothing', async () => {
     await askToGenerate();
-    rename('Pour, edited again');
+    await rename('Pour, edited again');
     await press('Discard', question());
     staysEdited();
   });

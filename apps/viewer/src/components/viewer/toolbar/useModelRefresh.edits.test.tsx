@@ -223,7 +223,7 @@ END-ISO-10303-21;`;
     assert.equal(state().scheduleUndoStack.length, 1);
     act(() => state().setActiveModel('a.ifcx'));
     await settle();
-    assert.deepEqual(tasks(), ['Excavate'], 'the panel follows the active model again');
+    assert.deepEqual(tasks(), ['Cast'], 'and stays while its model is open (#14946)');
   });
 
   it('goes when the message is closed, and the panel shows the schedule of the other model', async () => {
@@ -489,8 +489,15 @@ describe('When a model does not load again (#14860)', () => {
     save('b.ifcx', `${SAMPLE} `);
     await clickRetry();
     assert.ok(button(DISCARD), 'the person is asked');
-    act(() => { state().resetViewerState(); state().clearAllModels(); });
-    editProperty('b.ifcx'); // work of the new session, under the same id
+    act(() => {
+      state().resetViewerState();
+      state().clearAllModels();
+      // Work of the new session under the same id. Registered as a whole: the store takes no edit for a model that is not open.
+      const view = new MutablePropertyView(null, 'b.ifcx');
+      view.setProperty(1, 'Pset_Refresh', 'FireRating', 'EI30');
+      state().registerMutationView('b.ifcx', view);
+    });
+    assert.deepEqual(edited(), ['b.ifcx']);
     act(() => button(DISCARD)!.click());
     await waitFor(() => !isFederationRebuilding(), 'Retry is done');
     assert.deepEqual(edited(), ['b.ifcx'], 'the work of the new session stays');

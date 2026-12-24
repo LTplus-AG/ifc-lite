@@ -16,6 +16,26 @@ type ZoneBoundsState = Pick<
 >;
 type ZoneBoundsScene = ReturnType<Renderer['getScene']>;
 
+function foldFlatPiecesBox(
+  pieces: readonly { positions: Float32Array; origin?: [number, number, number] }[],
+): { min: [number, number, number]; max: [number, number, number] } | null {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const piece of pieces) {
+    const ox = piece.origin?.[0] ?? 0;
+    const oy = piece.origin?.[1] ?? 0;
+    const oz = piece.origin?.[2] ?? 0;
+    const pos = piece.positions;
+    for (let i = 0; i + 2 < pos.length; i += 3) {
+      const x = pos[i] + ox, y = pos[i + 1] + oy, z = pos[i + 2] + oz;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+      if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z;
+    }
+  }
+  return Number.isFinite(minX) ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
+}
+
 /**
  * Gather world-space AABBs across the live Scene and any OPFS-stored flat
  * elements. When `maxElements` is set, stops as soon as the distinct element
@@ -53,8 +73,15 @@ export function gatherZoneElementBounds(
   };
   for (const globalId of scene.getAllMeshDataExpressIds()) {
     const bbox = scene.getEntityBoundingBox(globalId);
-    if (!bbox) continue;
-    if (!add(globalId, [bbox.min.x, bbox.min.y, bbox.min.z], [bbox.max.x, bbox.max.y, bbox.max.z])) return null;
+    if (bbox && !add(globalId, [bbox.min.x, bbox.min.y, bbox.min.z], [bbox.max.x, bbox.max.y, bbox.max.z])) return null;
+    // Mixed flat+instanced entities can have their cached scene AABB seeded by
+    // instanced upload before flat pieces are folded; union resident flat pieces
+    // so first opening matches OPFS reopen.
+    if (scene.getInstancedEntityBounds?.(globalId)) {
+      const flatPieces = scene.getMeshDataPieces?.(globalId);
+      const flatBox = flatPieces ? foldFlatPiecesBox(flatPieces) : null;
+      if (flatBox && !add(globalId, flatBox.min, flatBox.max)) return null;
+    }
   }
   for (const model of state.models.values()) {
     const [dx, dy, dz] = toRenderTranslation(displayedTranslation(state.modelPlacement, model.id));
@@ -67,5 +94,5 @@ export function gatherZoneElementBounds(
       )) return null;
     }
   }
-  return Array.from(byId.values());
+  return Array.from(byId.values()).sort((a, b) => a.globalId - b.globalId);
 }

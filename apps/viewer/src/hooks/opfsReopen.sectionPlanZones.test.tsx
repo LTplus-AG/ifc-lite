@@ -23,6 +23,7 @@ import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -228,7 +229,7 @@ function translateModelX(dx: number): void {
   });
 }
 
-/** Extract sorted vertex-position signatures of every primitive in a GLB so geometry equality is checked directly. */
+/** Extract sorted quantized vertex coordinates from every primitive in a GLB so geometry equality is checked directly. */
 function glbPrimitivePositions(glb: Uint8Array): string[] {
   const view = new DataView(glb.buffer, glb.byteOffset);
   const jsonLength = view.getUint32(12, true);
@@ -245,20 +246,16 @@ function glbPrimitivePositions(glb: Uint8Array): string[] {
     }
     return out;
   };
-  const boxes: string[] = [];
+  const verts: string[] = [];
   for (const mesh of gltf.meshes ?? []) {
     for (const primitive of mesh.primitives ?? []) {
       const coords = floats(primitive.attributes.POSITION);
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (let i = 0; i + 2 < coords.length; i += 3) {
-        minX = Math.min(minX, coords[i]); maxX = Math.max(maxX, coords[i]);
-        minY = Math.min(minY, coords[i + 1]); maxY = Math.max(maxY, coords[i + 1]);
-        minZ = Math.min(minZ, coords[i + 2]); maxZ = Math.max(maxZ, coords[i + 2]);
+        verts.push(`${coords[i]},${coords[i + 1]},${coords[i + 2]}`);
       }
-      boxes.push(`${coords.length}:${minX}..${maxX},${minY}..${maxY},${minZ}..${maxZ}`);
     }
   }
-  return boxes.sort();
+  return verts.sort();
 }
 
 describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zones', () => {
@@ -545,14 +542,14 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     };
 
     await firstOpening();
-    const firstBoxes = await exportAll();
+    const firstVerts = await exportAll();
     // Wall 5 owns both flat box [20..21] and instanced box [-0.5..0.5], both inside ALL_ZONE.
-    assert.ok(firstBoxes.some((b) => b.includes('-500..500')), 'instanced part of shared Wall 5 is exported');
-    assert.ok(firstBoxes.some((b) => b.includes('20000..21000')), 'flat part of shared Wall 5 is exported');
+    assert.ok(firstVerts.some((v) => v.startsWith('-500,')), 'instanced part of shared Wall 5 is exported');
+    assert.ok(firstVerts.some((v) => v.startsWith('20000,')), 'flat part of shared Wall 5 is exported');
 
     await reopen();
-    const reopenedBoxes = await exportAll();
-    assert.deepEqual(reopenedBoxes, firstBoxes, 'reopened whole-element GLB preserves both flat and instanced parts of Wall 5');
+    const reopenedVerts = await exportAll();
+    assert.deepEqual(reopenedVerts, firstVerts, 'reopened whole-element GLB preserves both flat and instanced parts of Wall 5');
   });
 
   it('recomputes cached zone shares for CSV and write-back after translating a reopened model', async () => {
@@ -563,7 +560,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
 
     let csvBefore = '';
     await exportZoneTable(ZONE_SET, 'mesh', 'csv', (bytes) => { csvBefore = new TextDecoder().decode(bytes); });
-    assert.match(csvBefore, /Wall 2.*0\.5000/);
+    assert.match(csvBefore, /Wall 2,Takt,Zone A,Zone A,true,0\.5,0\.5,1,mesh/);
 
     // Translate Wall 2 from [0.5..1.5] (50/50) to [0.75..1.75] (25% in Zone A, 75% in Zone B).
     translateModelX(0.25);
@@ -572,8 +569,8 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     let csvAfter = '';
     await exportZoneTable(ZONE_SET, 'mesh', 'csv', (bytes) => { csvAfter = new TextDecoder().decode(bytes); });
     assert.notEqual(csvAfter, csvBefore);
-    assert.match(csvAfter, /0\.2500/);
-    assert.match(csvAfter, /0\.7500/);
+    assert.match(csvAfter, /Wall 2,Takt,Zone A,Zone B,true,0\.25,0\.25,1,mesh/);
+    assert.match(csvAfter, /Wall 2,Takt,Zone B,Zone B,true,0\.75,0\.75,1,mesh/);
   });
 
   it('refuses apportionment and UI write-back when the zone set moves or is deleted mid-readback', async () => {
@@ -623,8 +620,8 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
         return meshes;
       },
     });
-    const rendered = render(<ZoneWriteBackControl zoneSet={ZONE_SET} />);
-    const buttons = [...rendered.container.querySelectorAll('button')];
+    const rendered = render(<TooltipProvider><ZoneWriteBackControl zoneSet={ZONE_SET} /></TooltipProvider>);
+    const buttons = [...rendered.querySelectorAll('button')];
     const writeBtn = buttons.find((b) => /write/i.test(b.textContent ?? ''));
     assert.ok(writeBtn, 'write-back button rendered');
     assert.equal(writeBtn.disabled, false, 'write-back button is enabled in edit mode');

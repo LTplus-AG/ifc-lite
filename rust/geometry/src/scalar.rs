@@ -54,8 +54,6 @@ pub(crate) trait GeomScalar:
     fn value(self) -> f64;
     fn sqrt(self) -> Self;
     fn abs(self) -> Self;
-    fn min(self, other: Self) -> Self;
-    fn max(self, other: Self) -> Self;
     #[inline]
     fn is_finite(self) -> bool {
         self.value().is_finite()
@@ -78,14 +76,6 @@ impl GeomScalar for f64 {
     #[inline]
     fn abs(self) -> Self {
         f64::abs(self)
-    }
-    #[inline]
-    fn min(self, other: Self) -> Self {
-        f64::min(self, other)
-    }
-    #[inline]
-    fn max(self, other: Self) -> Self {
-        f64::max(self, other)
     }
 }
 

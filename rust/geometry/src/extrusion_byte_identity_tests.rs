@@ -19,10 +19,11 @@ use crate::profile::Profile2D;
 mod reference {
     //! Verbatim pre-refactor implementations. Do not "clean up".
     //!
-    //! One deliberate amendment: #5410 fixed hole side walls, which were wound
-    //! as if each hole were an outer boundary (into the solid). The reference
-    //! `create_side_walls` takes the same `is_hole` flag as production; every
-    //! outer-loop byte is still the pre-refactor code.
+    //! Two deliberate amendments. #5410 fixed hole side walls, which were wound
+    //! as if each hole were an outer boundary (into the solid): the reference
+    //! `create_side_walls` takes the same `is_hole` flag as production. And
+    //! profiles longer than 10000 times their width get their caps, which both
+    //! sides used to leave out. Every other byte is still the pre-refactor code.
     #![allow(clippy::needless_range_loop)]
 
     use crate::error::{Error, Result};
@@ -41,32 +42,18 @@ mod reference {
             ));
         }
 
-        let should_skip_caps = profile_has_extreme_aspect_ratio(&profile.outer);
+        let triangulation = triangulate(profile)?;
 
-        let triangulation = if should_skip_caps {
-            None
-        } else {
-            Some(triangulate(profile)?)
-        };
-
-        let cap_vertex_count = triangulation
-            .as_ref()
-            .map(|t| t.points.len() * 2)
-            .unwrap_or(0);
+        let cap_vertex_count = triangulation.points.len() * 2;
         let side_vertex_count = profile.outer.len() * 2;
         let total_vertices = cap_vertex_count + side_vertex_count;
 
-        let cap_index_count = triangulation
-            .as_ref()
-            .map(|t| t.indices.len() * 2)
-            .unwrap_or(0);
+        let cap_index_count = triangulation.indices.len() * 2;
         let mut mesh =
             Mesh::with_capacity(total_vertices, cap_index_count + profile.outer.len() * 6);
 
-        if let Some(ref tri) = triangulation {
-            create_cap_mesh(tri, 0.0, Vector3::new(0.0, 0.0, -1.0), &mut mesh);
-            create_cap_mesh(tri, depth, Vector3::new(0.0, 0.0, 1.0), &mut mesh);
-        }
+        create_cap_mesh(&triangulation, 0.0, Vector3::new(0.0, 0.0, -1.0), &mut mesh);
+        create_cap_mesh(&triangulation, depth, Vector3::new(0.0, 0.0, 1.0), &mut mesh);
 
         create_side_walls(&profile.outer, depth, false, &mut mesh);
 
@@ -123,35 +110,6 @@ mod reference {
         }
 
         Ok(Triangulation { points, indices })
-    }
-
-    fn profile_has_extreme_aspect_ratio(outer: &[Point2<f64>]) -> bool {
-        if outer.len() < 3 {
-            return false;
-        }
-
-        let mut min_x = f64::MAX;
-        let mut max_x = f64::MIN;
-        let mut min_y = f64::MAX;
-        let mut max_y = f64::MIN;
-
-        for p in outer {
-            min_x = min_x.min(p.x);
-            max_x = max_x.max(p.x);
-            min_y = min_y.min(p.y);
-            max_y = max_y.max(p.y);
-        }
-
-        let width = max_x - min_x;
-        let height = max_y - min_y;
-
-        if width < 0.001 || height < 0.001 {
-            return false;
-        }
-
-        let aspect_ratio = (width / height).max(height / width);
-
-        aspect_ratio > 10000.0
     }
 
     fn create_cap_mesh(
@@ -452,8 +410,8 @@ fn random_profile(rng: &mut Rng, kind: usize) -> Profile2D {
             ]);
             p
         }
-        // Extreme aspect ratio -> cap-skipping branch.
-        6 => crate::profile::create_rectangle(rng.range(1e-5, 1e-4), rng.range(5.0, 20.0)),
+        // Extreme aspect ratio, from 1:2500 to 1:200000.
+        6 => crate::profile::create_rectangle(rng.range(1e-4, 2e-3), rng.range(5.0, 20.0)),
         // Duplicate consecutive vertices -> safe_earcut sanitisation + degenerate
         // side-wall edges.
         _ => {

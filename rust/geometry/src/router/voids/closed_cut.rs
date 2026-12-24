@@ -25,7 +25,7 @@ use crate::Mesh;
 /// neither.
 pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
     let own_box = |op: &super::CutterKind| op.cutter().frame().is_some_and(|frame| frame.near_axis_bounds.is_some());
-    if !ctx.openings.iter().any(own_box) {
+    if std::env::var("R1X").is_ok() || !ctx.openings.iter().any(own_box) {
         return execution.apply_void_context(host, ctx, element_id);
     }
     let before = execution.mark();

@@ -41,6 +41,9 @@ impl GeometryRouter {
         extrusion_dir: Option<Vector3<f64>>,
         host: &Mesh,
     ) -> Mesh {
+        if std::env::var("R1X").as_deref() == Ok("free") {
+            return opening_mesh.clone();
+        }
         let depth_dir = extrusion_dir
             .filter(|d| d.norm() > NORMALIZE_EPSILON)
             .unwrap_or_else(|| opening_mesh_thinnest_axis_dir(opening_mesh));

@@ -715,6 +715,11 @@ A value that cannot be written as a whole number (from 1e21, or text that is no
 number) is left out: the property is written without a value. A type that allows
 a fraction, such as `IfcCountMeasure` in an IFC4 file, keeps it.
 
+Counts depend on the schema of the exported file. IFC4X3 allows whole numbers
+only, so an `IfcQuantityCount` or `IfcCountMeasure` is written as `3` there and a
+fraction is rounded and listed. IFC2X3 and IFC4 write `3.` and keep a fraction. A
+count quantity from 1e21 cannot be written in IFC4X3 and is an error.
+
 The same holds for a value set directly on a record (`setAttribute`,
 `setPositionalAttribute`, `createEntity`), if the attribute holds whole numbers
 only, such as `CreationDate` of `IfcOwnerHistory`, or if the value is given with
@@ -737,6 +742,20 @@ of a property, or the record itself for a value set directly on one. `recordId`,
 it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
 see them. A merged export puts the name of the model in front of each line, and
 lists only values that are in the merged file.
+
+#### Quantities the target schema does not have
+
+`IfcQuantityNumber` exists from IFC4X3 on. An export to IFC2X3 or IFC4 leaves such
+a quantity out, also when it converts an IFC4X3 file, and removes a quantity set
+that has nothing else in it. Each one has a line in `result.stats.warnings` with
+its set, name and value:
+
+```text
+Quantity 'Ratio' in 'Qto_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 0.5 was left out, because IFC4 has no IfcQuantityNumber.
+```
+
+Export to IFC4X3 to keep it. A file saved in its own schema keeps such a record if
+it was already in there.
 
 #### Save with source bytes preserved
 

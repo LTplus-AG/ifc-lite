@@ -52,13 +52,13 @@ export function rotateImplicitRefEntity(
  */
 export function presentEntityRotation(
   get: Get, modelId: string, expressId: number, deltaYaw: number,
-  mutation: Mutation | null, continuing?: { batch: string; remeshed?: boolean },
+  mutation: Mutation | null, continuing?: { batch: string; rooms?: readonly number[] },
 ): void {
-  if (mutation && !continuing?.remeshed && !remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, continuing?.batch)) {
+  // Mirror to peers before asking the mesher so `snapshotFilePlacements` sees this turn already in the file (#14913).
+  publishMove(get(), modelId, mutation, expressId, [0, 0, 0], deltaYaw);
+  if (mutation && !remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, continuing?.batch)) {
     const batch = continuing?.batch ?? newMutationBatchId();
     if (!continuing) get().tagMutationBatch([mutation.id], batch);
-    remeshAfterCommit(get, modelId, batch, withHostedFillings(get(), modelId, [expressId]), 'hostsChanged');
+    remeshAfterCommit(get, modelId, batch, [...withHostedFillings(get(), modelId, [expressId]), ...(continuing?.rooms ?? [])], 'turned');
   }
-  // Mirror to peers as the entity's placement (`usd::xformop` refDirection).
-  publishMove(get(), modelId, mutation, expressId, [0, 0, 0], deltaYaw);
 }

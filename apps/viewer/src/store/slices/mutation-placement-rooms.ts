@@ -9,7 +9,6 @@ import { prepareGeneratedRoomUpdate } from '../../../../../packages/create/src/i
 import { readAttributes } from '../../../../../packages/create/src/in-store/edit/placement-core.js';
 import { GENERATED_SPACE_OBJECTTYPE } from '../../../../../packages/create/src/in-store/generate-spaces.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-edit';
-import { withHostedFillings } from '@/lib/commands/modeling/copy-elements';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingCommit, type ModellingStore } from './mutation-modelling-records';
@@ -33,8 +32,8 @@ export function notifySkippedRoomRotation(store: ModellingStore, modelId: string
 function withGeneratedRooms<T>(
   store: ModellingStore, modelId: string, expressId: number,
   edit: (editor: StoreEditor, data: IfcDataStore) => T,
-  continuingBatch?: string, products?: () => number[],
-): { result: T; mutation: Mutation | null; batch: string; remeshed: boolean } | null {
+  continuingBatch?: string, remeshRooms = true,
+): { result: T; mutation: Mutation | null; batch: string; rooms: number[] } | null {
   const target = generatedRoomTarget(store, modelId, expressId);
   if (!target) return null;
   const storeyId = effectiveStoreyId(target.dataStore, target.view, expressId);
@@ -48,9 +47,8 @@ function withGeneratedRooms<T>(
     const mutation = view.getMutations(cursor).at(-1) ?? null;
     return { result, mutation, rooms: mutation ? update() : [] };
   }), batch);
-  if (committed.rooms.length) remeshAfterCommit(store.getState, modelId, batch,
-    products ? [...products(), ...committed.rooms] : committed.rooms, products ? 'hostsChanged' : 'shape');
-  return { result: committed.result, mutation: committed.mutation, batch, remeshed: products !== undefined && committed.rooms.length > 0 };
+  if (remeshRooms && committed.rooms.length) remeshAfterCommit(store.getState, modelId, batch, committed.rooms, 'shape');
+  return { result: committed.result, mutation: committed.mutation, batch, rooms: committed.rooms };
 }
 
 /** Room regeneration for a wall that bounds generated rooms, prepared inside the caller's draft before its edit. */
@@ -77,6 +75,5 @@ export function rotateWithGeneratedRooms(store: ModellingStore, modelId: string,
   // An unresolved STEP placement still belongs to the existing collab path.
   if (!target || !resolveRotationState(target.dataStore, target.view, target.editor, expressId)) return null;
   return withGeneratedRooms(store, modelId, expressId,
-    (editor, data) => rotateProductYaw(data, editor.getMutationView(), editor, expressId, angle), undefined,
-    () => withHostedFillings(store.getState(), modelId, [expressId]));
+    (editor, data) => rotateProductYaw(data, editor.getMutationView(), editor, expressId, angle), undefined, false);
 }

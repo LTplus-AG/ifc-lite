@@ -200,7 +200,9 @@ function isCurrent(get: Get, modelId: string, store: IfcDataStore, stamps: Map<s
 
 /** Requests still in flight per loaded model, by what they ask for and the edit state they asked it of. */
 const inFlight = new WeakMap<object, Map<string, Promise<RemeshOutcome>>>();
-type MeshRequestCause = RemeshCause | 'gpu-fallback';
+/** What an edit did. A turn moves what a changed host moves, but nothing else draws it: a refusal always says so (#14913). */
+export type EditCause = RemeshCause | 'turned';
+type MeshRequestCause = EditCause | 'gpu-fallback';
 
 /**
  * Re-mesh `expressIds` (model-local) of `modelId` after an edit, and send each
@@ -246,17 +248,17 @@ async function remesh(
 async function remeshHeld(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
-  const start = performance.now();
+  const start = performance.now(), turned = cause === 'turned';
   const waitScene = awaitStoredSceneForRemesh(modelId);
   if (waitScene && await waitScene === 'stale') return { status: 'stale' };
   const state = get(), model = state.models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return { status: 'stale' };
-  if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource');
+  if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource', turned);
   const frame = loadRtcFrame(model), madeIn = sourceCoordinateInfo(model);
-  if (!frame) return refuse(modelId, 'noFrame');
+  if (!frame) return refuse(modelId, 'noFrame', turned);
   let liveState = state, liveModel = model;
   const hydrateJob = hydrateStoredForRemesh(
-    get, modelId, store, storedNoticed, (message) => notice(modelId, 'remesh.failed', { message }),
+    get, modelId, store, turned ? new Set() : storedNoticed, (message) => notice(modelId, 'remesh.failed', { message }, turned),
   );
   if (hydrateJob) {
     const hydrated = await hydrateJob;
@@ -266,7 +268,7 @@ async function remeshHeld(
   }
   const view = liveState.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
-  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : cause);
+  const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : turned ? 'hostsChanged' : cause);
   if (fallbackIds) {
     // There was no edit. Only replace the products diverted from CPU meshing at load time.
     for (const id of targets) if (!fallbackIds.has(id)) targets.delete(id);
@@ -278,7 +280,7 @@ async function remeshHeld(
     // A colour-merged mesh can't be swapped on its own. An edit of it is
     // refused whole; a new element still gets its mesh, and only the merged
     // context it would have re-cut (a host) keeps its old one (#6232).
-    if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged');
+    if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged', turned);
     notice(modelId, 'remesh.refused.colourMerged');
     for (const id of merged) targets.delete(id);
   }
@@ -288,7 +290,7 @@ async function remeshHeld(
 
   try {
     const dropMeshedMoves = movesInFile(get, modelId), bakedPlacements = snapshotFilePlacements(store, targets), sub = serializeEntitySubgraph(store, view, { targets });
-    if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable');
+    if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable', turned);
     const revision = view?.getMutationRevision(), sent = contentStamp(sub.bytes); // the bytes go to the worker
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
@@ -324,7 +326,7 @@ async function remeshHeld(
       if (moved()) return await remesh(get, modelId, expressIds, cause);
       if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
     } while (!sameAlignment(get().models.get(modelId), current));
-    if (!framed.ok) return refuse(modelId, 'alignment');
+    if (!framed.ok) return refuse(modelId, 'alignment', turned);
     // A move asks for no re-mesh, so it does not supersede this one. The new
     // meshes stand where the file had the elements before it: mesh them again (#14913).
     const now = get().mutationViews.get(modelId) ?? null;
@@ -362,7 +364,7 @@ async function remeshHeld(
     }
     const message = error instanceof Error ? error.message : String(error);
     console.error('[remesh] failed:', error);
-    notice(modelId, 'remesh.failed', { message });
+    notice(modelId, 'remesh.failed', { message }, turned);
     return { status: 'failed', message };
   }
 }

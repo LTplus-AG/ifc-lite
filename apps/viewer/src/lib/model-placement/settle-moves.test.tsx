@@ -32,6 +32,12 @@ function Drain({ pending }: { pending: Map<number, [number, number, number]> }):
     kind: 'translations', pending, clearPending: state().clearPendingMeshTranslations });
   return null;
 }
+/** The same for turns. */
+function TurnDrain({ pending }: { pending: NonNullable<ReturnType<typeof state>['pendingMeshRotations']> }): null {
+  usePlacementMutationDrain({ rendererRef: { current: renderer }, isInitialized: true, gpuRecoveryEpoch: 0,
+    kind: 'rotations', pending, clearPending: state().clearPendingMeshRotations });
+  return null;
+}
 
 describe('a queued move of an element whose model is about to be rebuilt (#14907)', () => {
   beforeEach(() => {
@@ -53,6 +59,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     setGlobalRendererRef(null);
     modelRotationBaker.clear();
     state().clearPendingMeshTranslations();
+    state().clearPendingMeshRotations();
   });
   const halfTurn = () => { state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] }); reconcileModelRotations(state()); };
 
@@ -137,6 +144,29 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
     meshed(new Set([1]));
     assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]]);
+  });
+
+  it('a turn that is in the new mesh is not added again by a drain that was rendered before (#14913)', () => {
+    const turn = (id: number, angle = 1) => state().setPendingMeshRotations(new Map([[id, { angle, pivot: [0, 0, 0] }]]));
+    turn(1); turn(2);
+    const meshed = movesInFile(state, 'ifc'), seen = state().pendingMeshRotations!, there = inScene();
+    meshed(new Set([1]));
+    assert.deepEqual([...state().pendingMeshRotations!.keys()], [2], 'only that of the element that was meshed');
+    render(<TurnDrain pending={seen} />);
+    assert.deepEqual(inScene(), there);
+    assert.deepEqual([...state().pendingMeshRotations!.keys()], [2], 'the next render brings the other');
+  });
+
+  it('a turn stays when it was made after the file was read for the new mesh, and goes although a storey was lifted since (#14913)', () => {
+    const turn = (angle: number) => state().setPendingMeshRotations(new Map([[1, { angle, pivot: [0, 0, 0] }]]));
+    const first = movesInFile(state, 'ifc');
+    turn(1);
+    const second = movesInFile(state, 'ifc');
+    first(new Set([1]));
+    assert.equal(state().pendingMeshRotations?.get(1)?.angle, 1);
+    state().setPendingMeshTranslations(new Map([[1, [0, 3.5, 0]]])); // moves the point of the waiting turn
+    second(new Set([1]));
+    assert.equal(state().pendingMeshRotations, null);
   });
 
   it('stays when it was made after the file was read for the new mesh', () => {

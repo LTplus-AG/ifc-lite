@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** What the person is told when edited elements cannot be meshed again: once per model and reason, until a re-mesh of that model lands. */
+/** What the person is told when edited elements cannot be meshed again: once per model and reason, until a re-mesh of that model lands.
+ * A turn is only seen once it is meshed, so it says so each time (`always`, #14913). */
 
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
@@ -12,9 +13,9 @@ export type RemeshRefusal = 'noSource' | 'noFrame' | 'colourMerged' | 'unreadabl
 
 const noticed = new Set<string>();
 
-export function notice(modelId: string, key: TranslationKey, params?: Record<string, string>): void {
+export function notice(modelId: string, key: TranslationKey, params?: Record<string, string>, always = false): void {
   const id = `${modelId}:${key}`;
-  if (noticed.has(id)) return;
+  if (noticed.has(id) && !always) return;
   noticed.add(id);
   toast.error(resolve(key, params));
 }
@@ -27,8 +28,8 @@ const REFUSAL_NOTICES: Record<RemeshRefusal, TranslationKey> = {
   alignment: 'remesh.refused.alignment',
 };
 
-export function refuse(modelId: string, reason: RemeshRefusal): { status: 'refused'; reason: RemeshRefusal } {
-  notice(modelId, REFUSAL_NOTICES[reason]);
+export function refuse(modelId: string, reason: RemeshRefusal, always = false): { status: 'refused'; reason: RemeshRefusal } {
+  notice(modelId, REFUSAL_NOTICES[reason], undefined, always);
   return { status: 'refused', reason };
 }
 

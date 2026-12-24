@@ -12,7 +12,6 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import * as collab from '@ifc-lite/collab';
-import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import { liveCollabAttempt, CollabAttempt, collabAttemptApis } from '@/lib/collab/session-attempt';
@@ -602,15 +601,22 @@ for (const drainedWhileInFlight of [true, false]) it(`a peer move arriving durin
   peer.move([1, 0, 0]); peer.send();
   state().clearPendingMeshTranslations();
 
-  let resolveWorker!: (meshes: MeshData[]) => void;
+  let resolveFirst!: () => void;
   let workerStarted!: () => void;
+  let calls = 0;
   const started = new Promise<void>((resolve) => { workerStarted = resolve; });
   setRemeshClientFactory(async (): Promise<RemeshClientLike> => ({
     alive: true,
-    remesh: () => new Promise((resolve) => {
-      workerStarted();
-      resolveWorker = (meshes) => resolve({ meshes, csgFailures: 0, ms: { prepass: 1, produce: 1 } });
-    }),
+    remesh: async (request) => {
+      const { point: [px] } = placedIn(new TextDecoder().decode(new Uint8Array(request.buffer)));
+      if (calls++ === 0) {
+        workerStarted();
+        await new Promise<void>((resolve) => { resolveFirst = resolve; });
+      }
+      const dx = px - 2;
+      const moved = base.map((value, i) => i % 3 === 0 ? value + dx : value);
+      return { meshes: [{ ...baseMesh, expressId: WALL, positions: Float32Array.from(moved) }], csgFailures: 0, ms: { prepass: 1, produce: 1 } };
+    },
     styleWire: async () => ({
       styleIds: new Uint32Array(), styleColors: new Uint8Array(),
       materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array(),
@@ -627,19 +633,18 @@ for (const drainedWhileInFlight of [true, false]) it(`a peer move arriving durin
   peer.move([2, 0, 0]); peer.send();
   if (drainedWhileInFlight) state().clearPendingMeshTranslations();
 
-  // Worker finishes with the mesh at +1 m X (matching what serializeEntitySubgraph read).
-  const atPlusOne = base.map((value, i) => i % 3 === 0 ? value + 1 : value);
-  resolveWorker([{ ...baseMesh, expressId: WALL, positions: Float32Array.from(atPlusOne) }]);
+  // First worker run finishes at +1 m X; #14913 detects the file changed meanwhile and re-meshes at +3 m X.
+  resolveFirst();
   const outcome = await remeshPromise;
   assert.equal(outcome.status, 'applied');
+  assert.equal(calls, 2, 're-meshed again with the mid-flight peer move in the file (#14913)');
   await waitUntil(() => room().getMap('geometry').size !== uploads, 'the remeshed shape is in the room');
 
-  // Peers must see the shape at +3 m X (base + 3), placementPoint still at share-time [2, 0, -1],
-  // and the owner's new (+1 m) mesh must have exactly +2 m queued to reach +3 m.
+  // Peers and the owner's picture must both stand at +3 m X (base + 3), with placementPoint still at share-time [2, 0, -1].
   const expectedAtPlusThree = base.map((value, i) => i % 3 === 0 ? value + 3 : value);
   near(await seenByNewcomer(), expectedAtPlusThree, 1e-5);
   near(collab.getPlacementPoint(room(), pathOf())!, [2, 0, -1], 1e-5);
-  near(shown(), [2, 0, 0], 1e-5);
+  near(own(), expectedAtPlusThree, 1e-5);
 });
 
 for (const scale of [1, 1000] as const) it(`joiner IFCX export applies queued move and turn once before and after renderer drain with unchanged control, ${scale === 1 ? 'metres' : 'millimetres'} (#14949)`, async () => {
@@ -773,9 +778,9 @@ function mesher(pause?: Promise<void>): { asked: () => number } {
 }
 afterEach(() => setRemeshClientFactory(null));
 /** The wall's corners here, with what is still to be drawn. */
-const own = () => {
+const own = (turned = true) => {
   const [mesh] = model().geometryResult!.meshes, by = state().pendingMeshTranslations?.get(mesh.expressId) ?? [0, 0, 0];
-  assert.equal(state().pendingMeshRotations, null, 'the new mesh has the turn');
+  if (turned) assert.equal(state().pendingMeshRotations, null, 'the new mesh has the turn');
   return [...mesh.positions].map((value, i) => value + (mesh.origin?.[i % 3] ?? 0) + by[i % 3]);
 };
 const wallAt = ([x, y, z]: Vec3, yaw: number) => {
@@ -817,4 +822,99 @@ it('a move by someone else that arrives while a turned wall is meshed counts onc
   });
   near((await saved()).point, [3, 1, 0.5]);
   near(own(), wallAt([3, 1, 0.5], Math.PI / 2), 1e-5);
+});
+
+/** Hold back, or fail, what the next upload to the room's store writes. The answer lets it go on. */
+async function slowUpload(fails = false): Promise<{ asked: () => boolean; finish(): Promise<void> }> {
+  const store = await liveCollabAttempt()!.blobStore(), put = store.put;
+  let asked = false, done = false, go!: () => void;
+  const gate = new Promise<void>((resolve) => { go = resolve; });
+  store.put = async (...args) => {
+    asked = true;
+    store.put = put; // the later ones are not held
+    await gate;
+    try {
+      if (fails) { store.put = async () => { throw new Error('refused'); }; throw new Error('refused'); }
+      return await put.apply(store, args);
+    } finally { done = true; }
+  };
+  return { asked: () => asked, finish: async () => {
+    go();
+    await waitUntil(() => done, 'the held upload is over');
+    await new Promise((resolve) => setTimeout(resolve, fails ? 1_000 : 20)); // it is tried again before it is given up
+    store.put = put;
+  } };
+}
+
+for (const fails of [false, true]) it(`an upload of a shape that ends after a newer one ${fails ? 'and fails says nothing' : 'does not bring the old shape back'} (#14913)`, async () => {
+  mesher();
+  await share();
+  useViewerStore.setState({ collabGeometryNotice: null });
+  const shapeOf = () => collab.getGeometryRef(room(), pathOf())!.geomIds, [mesh] = model().geometryResult!.meshes;
+  const longer = { ...mesh, positions: mesh.positions.map((value, i) => i % 3 === 0 ? value * 2 : value) };
+  const slow = await slowUpload(fails);
+  state().mirrorEntityGeometry(WALL_MODEL, WALL, [longer]);
+  await waitUntil(slow.asked, 'the first shape is on its way');
+  const point = collab.getPlacementPoint(room(), pathOf()), before = shapeOf();
+  await meshLands(() => assert.ok(state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2).ok));
+  const newest = shapeOf(), records = room().getMap('geometry').size;
+  assert.notDeepEqual(newest, before, 'setup: the newer shape is in the room');
+  await slow.finish();
+  assert.deepEqual(shapeOf(), newest);
+  assert.equal(room().getMap('geometry').size, records, 'nothing of the old one is published');
+  assert.deepEqual(collab.getPlacementPoint(room(), pathOf()), point);
+  assert.equal(state().collabGeometryNotice, null);
+  near(await seenByNewcomer(), wallAt([2, 1, 0], Math.PI / 2), 1e-5);
+});
+
+it('the first shape of a new element that ends after a newer one is not added to it (#14913)', async () => {
+  await share();
+  const { ifcDataStore } = model(), [mesh] = model().geometryResult!.meshes, slow = await slowUpload();
+  state().mirrorEntityCreate(WALL_MODEL, 500, 'IfcWall', OTHER, mesh);
+  await waitUntil(slow.asked, 'the first shape is on its way');
+  const path = pathForEntity(ifcDataStore!, 500)!, shape = () => collab.getGeometryRef(room(), path)?.geomIds ?? [];
+  state().mirrorEntityGeometry(WALL_MODEL, 500, [{ ...mesh, positions: mesh.positions.map((value) => value * 2) }]);
+  await waitUntil(() => shape().length === 1, 'the newer shape is in the room');
+  const newest = shape();
+  await slow.finish();
+  assert.deepEqual(shape(), newest);
+});
+
+it('a turn by someone else that waits to be drawn when an own turn is meshed counts once (#14913)', async () => {
+  mesher();
+  await share();
+  const peer = other();
+  peer.move([1, 0, 0], 0.3); peer.send();
+  assert.equal(state().pendingMeshRotations!.size, 1, 'setup: it waits');
+  await meshLands(() => assert.ok(state().rotateEntity(WALL_MODEL, WALL, 0.5).ok));
+  near(own(), wallAt([3, 1, 0], 0.8), 1e-5);
+});
+
+it('a turn by someone else that arrives while an own turn is meshed counts once (#14913)', async () => {
+  let go!: () => void;
+  const worker = mesher(new Promise<void>((done) => { go = done; }));
+  await share();
+  const peer = other();
+  await meshLands(() => {
+    assert.ok(state().rotateEntity(WALL_MODEL, WALL, 0.5).ok);
+    void waitUntil(() => worker.asked() === 1, 'the wall is being meshed').then(() => { peer.take(); peer.move([0, 0, 0], 0.3); peer.send(); go(); });
+  });
+  near((await saved()).direction!, [Math.cos(0.8), Math.sin(0.8), 0]);
+  near(own(), wallAt([2, 1, 0], 0.8), 1e-5);
+});
+
+for (const when of ['before', 'while']) it(`a move and a turn that the file cannot take, made ${when} the element is meshed, stay in the picture once (#14913)`, async () => {
+  let go!: () => void;
+  const worker = mesher(new Promise<void>((done) => { go = done; }));
+  await share(1, (step) => twoWalls(step).replace('$,#91,#80', '$,#51,#80'));
+  const peer = other(), send = () => { peer.move([1, 0, 0], 0.3); peer.send(); };
+  if (when === 'before') send();
+  const meshed = requestRemesh(useViewerStore.getState, WALL_MODEL, [WALL], 'shape');
+  await waitUntil(() => worker.asked() === 1, 'the wall is being meshed');
+  if (when === 'while') send();
+  go();
+  assert.equal((await meshed).status, 'applied');
+  near(own(false), wallAt([3, 1, 0], 0), 1e-5);
+  const [turn] = [...state().pendingMeshRotations!.values()];
+  near([turn.angle], [0.3]); near(turn.pivot, [3, 0, -1]);
 });

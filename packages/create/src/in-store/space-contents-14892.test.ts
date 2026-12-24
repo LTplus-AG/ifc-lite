@@ -185,4 +185,44 @@ describe.each(['session', 'file'] as const)('#14892 with a model from the %s', o
     expect(wholesOf(text, rooms.inner)).toEqual([STOREY]);
     expect(missingRefs(text)).toEqual([]);
   });
+
+  /** The same model with the place of `room` held by an IfcRelNests. */
+  const nest = async (parents: Partial<Record<Room, Room | 'group'>>, room: Room) => {
+    const { s: first, ...model } = await start('session', parents);
+    const relation = first.view.getNewEntities().find(({ type, attributes }) => type === 'IfcRelAggregates' && Array.isArray(attributes[5]) && attributes[5].includes(`#${model.rooms[room]}`))!;
+    const whole = first.view.getPositionalMutationsForEntity(relation.expressId)?.get(4) ?? relation.attributes[4];
+    first.editor.removeEntity(relation.expressId);
+    first.editor.addEntity('IfcRelNests', ['0000000000000000000J00', null, null, null, whole, [`#${model.rooms[room]}`]]);
+    return { s: origin === 'session' ? first : await open(first.save()), ...model };
+  };
+  const allWholes = (text: string, id: number) => [...wholesOf(text, id), ...wholesOf(text, id, 'IFCRELNESTS')];
+
+  it.each(['merging', 'deleting'] as const)('%s a room moves a room nested in it', async how => {
+    const { s, rooms } = await nest({ inner: 'outer' }, 'inner');
+    expect(allWholes(s.save(), rooms.inner)).toEqual([rooms.outer]);
+    if (how === 'merging') merge(s, rooms); else removeProductRecorded(s.store, s.editor, rooms.outer);
+    const text = s.save();
+    expect(allWholes(text, rooms.inner)).toEqual([STOREY]);
+    expect(missingRefs(text)).toEqual([]);
+  });
+
+  it('what is in a deleted room moves to the space the room was nested in', async () => {
+    const { s, rooms, group, chair } = await nest({ inner: 'outer', outer: 'group' }, 'outer');
+    removeProductRecorded(s.store, s.editor, rooms.outer);
+    const text = s.save();
+    expect(allWholes(text, rooms.inner)).toEqual([group]);
+    expect(containersOf(text, chair)).toEqual([group]);
+  });
+
+  it('an element in the room that is nested in something else keeps only that place', async () => {
+    const { s: first, rooms, chair } = await start('session', {});
+    const assembly = first.editor.addEntity('IfcElementAssembly', ['0000000000000000000G01', null, 'Set', null, null, null, null, null, null, null]).expressId;
+    first.editor.addEntity('IfcRelContainedInSpatialStructure', ['0000000000000000000G02', null, null, null, [`#${assembly}`], `#${STOREY}`]);
+    first.editor.addEntity('IfcRelNests', ['0000000000000000000G03', null, null, null, `#${assembly}`, [`#${chair}`]]);
+    const s = origin === 'session' ? first : await open(first.save());
+    removeProductRecorded(s.store, s.editor, rooms.outer);
+    const text = s.save();
+    expect(allWholes(text, chair)).toEqual([assembly]);
+    expect(containersOf(text, chair)).toEqual([]);
+  });
 });

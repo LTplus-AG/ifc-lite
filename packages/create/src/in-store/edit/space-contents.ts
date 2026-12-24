@@ -13,9 +13,12 @@ import { asRef, refList } from '../style-entity-reader.js';
 /** The slots of the relations that give an object its place: the place, and what it holds. */
 const HOLDING = {
   IFCRELAGGREGATES: { place: 4, held: 5 },
+  // Nesting counts as aggregation, as in the parsed tree.
+  IFCRELNESTS: { place: 4, held: 5 },
   IFCRELCONTAINEDINSPATIALSTRUCTURE: { place: 5, held: 4 },
 } as const;
 type Holding = keyof typeof HOLDING;
+const CONTAINMENT: Holding = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
 interface Relation { expressId: number; holding: Holding; place: number; held: number[] }
 type View = ReturnType<StoreEditor['getMutationView']>;
 
@@ -36,7 +39,11 @@ type View = ReturnType<StoreEditor['getMutationView']>;
 export function rehomeSpaceContents(dataStore: IfcDataStore, editor: StoreEditor, removed: ReadonlyMap<number, number | null>): void {
   if (removed.size === 0) return;
   const view = editor.getMutationView(), stays = (id: number) => !removed.has(id) && !view.isDeleted(id);
-  const relations: Relation[] = [...iterateEffectiveEntities(dataStore, view, Object.keys(HOLDING))].flatMap(({ expressId, type }) => {
+  // In the order of the file, then as created: of several places, the first one declared can matter.
+  const offsetOf = (id: number) => view.hasNewEntity(id) ? Infinity : dataStore.entityIndex.byId.get(id)?.byteOffset ?? Infinity;
+  const records = Array.from(iterateEffectiveEntities(dataStore, view, Object.keys(HOLDING)), record => ({ ...record, at: offsetOf(record.expressId) }))
+    .sort((a, b) => a.at === b.at ? 0 : a.at - b.at);
+  const relations: Relation[] = records.flatMap(({ expressId, type }) => {
     const holding = type.toUpperCase() as Holding, attrs = readAttributes(dataStore, view, editor, expressId);
     const place = asRef(attrs?.[HOLDING[holding].place]);
     return attrs && place !== null && !view.isDeleted(place) ? [{ expressId, holding, place, held: refList(attrs[HOLDING[holding].held]) }] : [];
@@ -47,13 +54,16 @@ export function rehomeSpaceContents(dataStore: IfcDataStore, editor: StoreEditor
   const placed = new Set(relations.filter(({ place }) => stays(place)).flatMap(({ held }) => held));
   const spaces = new Set([...iterateEffectiveEntities(dataStore, view, ['IFCSPACE', 'IFCSPATIALZONE'])].map(({ expressId }) => expressId));
   const relationAt = new Map<number, Relation>();
-  for (const relation of relations) if (stays(relation.place) && !relationAt.has(relation.place)) relationAt.set(relation.place, relation);
+  for (const relation of relations) {
+    const found = relationAt.get(relation.place);
+    if (stays(relation.place) && (!found || (relation.holding === 'IFCRELAGGREGATES' && found.holding !== 'IFCRELAGGREGATES'))) relationAt.set(relation.place, relation);
+  }
   const wholeOf = remainingWholes(dataStore, view, relations, removed);
 
   // Every place is found before the first relation moves, so one move cannot change the answer for the next.
   const homes = leaving.map(({ holding, place }) => {
     const whole = wholeOf(place);
-    return { whole, home: (holding === 'IFCRELAGGREGATES' ? null : removed.get(place)) ?? whole };
+    return { whole, home: (holding === CONTAINMENT ? removed.get(place) : null) ?? whole };
   });
   const joined = new Map<Relation, number[]>();
   const point = ({ expressId, holding, held }: Relation, place: number, moved: number[]) => {
@@ -64,9 +74,9 @@ export function rehomeSpaceContents(dataStore: IfcDataStore, editor: StoreEditor
     const { whole, home } = homes[i], moving = relation.held.filter(id => stays(id) && !placed.has(id));
     if (home === undefined || moving.length === 0) return;
     for (const id of moving) placed.add(id);
-    const parts = whole !== undefined && whole !== home ? moving.filter(id => spaces.has(id)) : [];
+    const apart = whole !== undefined && whole !== home, parts = apart ? moving.filter(id => spaces.has(id)) : [];
     // A place never holds itself: the space that takes over can be one the removed space held.
-    const rest = moving.filter(id => !parts.includes(id) && id !== home);
+    const rest = moving.filter(id => !(apart && spaces.has(id)) && id !== home);
     const host = parts.length > 0 && rest.length > 0 ? relationAt.get(whole!) : undefined;
     if (host) joined.set(host, [...(joined.get(host) ?? []), ...parts]);
     if (parts.length > 0 && !host) point(relation, whole!, [...rest, ...parts]);
@@ -87,7 +97,7 @@ function remainingWholes(dataStore: IfcDataStore, view: View, relations: readonl
   const wholes = new Map<number, number[]>(), containers = new Map<number, number>(), parts = new Map<number, number[]>();
   const add = (to: Map<number, number[]>, key: number, id: number) => { const ids = to.get(key); if (ids) ids.push(id); else to.set(key, [id]); };
   for (const { holding, place, held } of relations) for (const id of held) {
-    if (holding === 'IFCRELAGGREGATES') { add(wholes, id, place); add(parts, place, id); }
+    if (holding !== CONTAINMENT) { add(wholes, id, place); add(parts, place, id); }
     else if (!containers.has(id)) containers.set(id, place);
   }
   const belowOf = (id: number) => {

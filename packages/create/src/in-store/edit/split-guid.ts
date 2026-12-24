@@ -19,8 +19,9 @@
  *   re-done after an undo, reproduces it.
  */
 
-import { serializeValue, stepString } from '@ifc-lite/data';
+import { stepString } from '@ifc-lite/data';
 import { uuidToIfcGuid, uuidV5 } from '@ifc-lite/encoding';
+import { serializeStepValue } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 
@@ -64,10 +65,10 @@ function textOf(value: unknown): string | undefined {
 
 /**
  * Keep an attribute a new piece took from its source as text. A plain string
- * such as `#12` would be written as a reference.
+ * such as `#12` would be written as a reference; the writer decides which are.
  */
 export function keepAsText(editor: StoreEditor, expressId: number, index: number, text: unknown): void {
-  if (typeof text !== 'string' || serializeValue(text) === serializeValue(stepString(text))) return;
+  if (typeof text !== 'string' || serializeStepValue(text) === serializeStepValue(stepString(text))) return;
   editor.setPositionalAttribute(expressId, index, stepString(text));
 }
 

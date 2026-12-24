@@ -67,9 +67,9 @@ describe.each(Object.keys(splits))('a room split by the %s', how => {
     expect(savedRoom(s, splits[how](s, room))[0]).toBe(`'${SECOND}'`);
   });
 
-  it('keeps a name that reads like a reference as text', async () => {
+  it.each(['#42', '$', '*', '.A.'])('keeps %s as text', async text => {
     const { s, room } = await start();
-    s.editor.setPositionalAttribute(room, SLOTS.Name, stepString('#42'));
-    expect(savedRoom(s, splits[how](s, room))[1]).toBe("'#42'");
+    for (const slot of ['Name', 'ObjectType'] as const) edits['as literal text'](s, room, slot, text);
+    expect(savedRoom(s, splits[how](s, room)).slice(1)).toEqual([`'${text}'`, how === 'room layout' ? `'${text}'` : '$']);
   });
 });

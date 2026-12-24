@@ -397,7 +397,7 @@ describe('Ifc5Exporter', () => {
       const result = exporter.export({ includeGeometry: false, includeProperties: false, onlyTreeEntities: false });
       const file = JSON.parse(result.content);
 
-      const node = file.data[0];
+      const node = file.data[1];
       expect(node.attributes['bsi::ifc::prop::Name']).toBe('MyWall');
       expect(node.attributes['bsi::ifc::prop::Description']).toBe('A wall');
     });
@@ -412,7 +412,7 @@ describe('Ifc5Exporter', () => {
       const result = exporter.export({ includeGeometry: false, includeProperties: false, onlyTreeEntities: false });
       const file = JSON.parse(result.content);
 
-      const cls = file.data[0].attributes['bsi::ifc::class'];
+      const cls = file.data[1].attributes['bsi::ifc::class'];
       expect(cls).toEqual({
         code: 'IfcWall',
         uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/IfcWall',
@@ -439,7 +439,7 @@ describe('Ifc5Exporter', () => {
       ]);
       const exporter = new Ifc5Exporter(dataStore);
       const file = JSON.parse(exporter.export({ includeGeometry: false, includeProperties: false, onlyTreeEntities: false }).content);
-      expect(file.data[0].attributes['bsi::ifc::class'].uri).toMatch(refUriPattern);
+      expect(file.data[1].attributes['bsi::ifc::class'].uri).toMatch(refUriPattern);
     });
   });
 
@@ -452,7 +452,7 @@ describe('Ifc5Exporter', () => {
       const exporter = new Ifc5Exporter(dataStore, { meshes } as any);
       const file = JSON.parse(exporter.export({ onlyTreeEntities: false }).content);
 
-      const mesh = file.data[0].attributes['usd::usdgeom::mesh'];
+      const mesh = file.data[1].attributes['usd::usdgeom::mesh'];
       // Must have the required keys
       expect(mesh).toHaveProperty('points');
       expect(mesh).toHaveProperty('faceVertexIndices');
@@ -476,7 +476,7 @@ describe('Ifc5Exporter', () => {
       const exporter = new Ifc5Exporter(dataStore, { meshes } as any);
       const file = JSON.parse(exporter.export({ onlyTreeEntities: false }).content);
 
-      const mesh = file.data[0].attributes['usd::usdgeom::mesh'];
+      const mesh = file.data[1].attributes['usd::usdgeom::mesh'];
       expect(Array.isArray(mesh.points)).toBe(true);
       for (const pt of mesh.points) {
         expect(Array.isArray(pt)).toBe(true);
@@ -493,7 +493,7 @@ describe('Ifc5Exporter', () => {
       const exporter = new Ifc5Exporter(dataStore, { meshes } as any);
       const file = JSON.parse(exporter.export({ onlyTreeEntities: false }).content);
 
-      const mesh = file.data[0].attributes['usd::usdgeom::mesh'];
+      const mesh = file.data[1].attributes['usd::usdgeom::mesh'];
       expect(Array.isArray(mesh.faceVertexIndices)).toBe(true);
       for (const idx of mesh.faceVertexIndices) {
         expect(Number.isInteger(idx)).toBe(true);
@@ -835,8 +835,7 @@ END-ISO-10303-21;`;
       const file = JSON.parse(result.content);
 
       const names = file.data.map((n: any) => n.attributes?.['bsi::ifc::prop::Name']);
-      expect(names).toContain('Wall1');
-      expect(file.data.length).toBe(1);
+      expect(names).toEqual([undefined, 'Wall1']); // the document root and the wall
     });
 
     it('regression: hiddenEntityIds/isolatedEntityIds visibility filtering is unaffected by the deletion gate', () => {
@@ -1455,14 +1454,10 @@ END-ISO-10303-21;`;
       expectNoDanglingChildren(file);
     });
 
-    // The spatial-tree filter has the same shape of hole, in one narrow spot:
-    // `buildTreeEntitySet` adds the *values* of the containment maps but not
-    // their keys, so a container that only ever appears as a map KEY (no
-    // route to it through `spatialHierarchy.project`) is filtered out while
-    // the elements it contains are kept. That is the tree filter's own
-    // "hidden parent, visible child", and it is why the tree filter is part
-    // of the same `isOmitted` predicate rather than being left outside it.
-    it('a container outside the tree set does not strand the contained elements it parents', () => {
+    // A container that only ever appears as a map KEY, with no route to it
+    // through `spatialHierarchy.project`, is still an element of the model: it
+    // is written at the top and keeps what it contains (#14869).
+    it('a container without a route from the project is written with the elements it contains', () => {
       const strings = new StringTable();
       const entityBuilder = new EntityTableBuilder(2, strings);
       entityBuilder.add(10, 'IFCBUILDINGSTOREY', 'storey-guid', 'Storey1', '', '');
@@ -1478,8 +1473,7 @@ END-ISO-10303-21;`;
         quantities: new QuantityTableBuilder(strings).build(),
         relationships: new RelationshipGraphBuilder().build(),
         spatialHierarchy: {
-          // No project tree at all: the storey exists only as a containment
-          // key, so `buildTreeEntitySet` never adds it.
+          // No project tree at all: the storey exists only as a containment key.
           project: null,
           bySite: null,
           byBuilding: null,
@@ -1491,8 +1485,8 @@ END-ISO-10303-21;`;
       const exporter = new Ifc5Exporter(dataStore, null);
       const file = JSON.parse(exporter.export({}).content);
 
-      const names = file.data.map((n: IfcxNodeLike) => n.attributes?.['bsi::ifc::prop::Name']);
-      expect(names).not.toContain('Storey1');
+      const storeyNode = file.data.find((n: IfcxNodeLike) => n.attributes?.['bsi::ifc::prop::Name'] === 'Storey1');
+      expect(storeyNode?.children).toEqual({ Wall1: 'wall-1-guid' });
 
       const wallNode = file.data.find(
         (n: IfcxNodeLike) => n.attributes?.['bsi::ifc::prop::Name'] === 'Wall1',

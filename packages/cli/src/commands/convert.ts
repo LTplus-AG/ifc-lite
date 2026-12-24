@@ -20,6 +20,7 @@ import {
   StepExporter,
   analyzeConversionLoss,
   exportIfcxToStep,
+  type Ifc5LeftOutElement,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
 
@@ -137,7 +138,9 @@ export async function convertCommand(args: string[]): Promise<void> {
     } catch (err) {
       fatal(`Cannot convert ${filePath} to IFC5: ${err instanceof Error ? err.message : String(err)}`);
     }
+    const { leftOutElements } = result.stats;
     const warnings = [
+      ...(leftOutElements.length ? [openingsWarning(leftOutElements)] : []),
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
     ];
@@ -196,6 +199,17 @@ export async function convertCommand(args: string[]): Promise<void> {
     warnings,
     jsonOutput,
   );
+}
+
+/** How many left out elements a warning names; it always gives the full number. */
+const NAMED_ELEMENTS = 10;
+
+/** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */
+function openingsWarning(openings: readonly Ifc5LeftOutElement[]): string {
+  const named = openings.slice(0, NAMED_ELEMENTS).map(({ entityId, name }) => (name ? `"${name}" (#${entityId})` : `#${entityId}`)).join(', ');
+  const more = openings.length > NAMED_ELEMENTS ? ` and ${openings.length - NAMED_ELEMENTS} more` : '';
+  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as elements, because the shapes they cut already have the holes`
+    + ` (preserved in STEP provenance): ${named}${more}.`;
 }
 
 function emitResult(

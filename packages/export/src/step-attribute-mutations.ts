@@ -287,7 +287,7 @@ function applyAttributeMutations(
   const sourceSchema = stepSourceSchema(schemaVersion);
   for (const [attrName, value] of attributeMutations) {
     const index = attrIndex(entityType, attrName, sourceSchema);
-    if (index < 0) onRejected?.(attrName, noSuchAttribute(entityType, schemaVersion));
+    if (index < 0) onRejected?.(attrName, noSuchAttribute(value, entityType, schemaVersion));
     if (index < 0 || index >= args.length) continue;
     // The source path shares every `$`-slot hole with the overlay-created
     // path, because a source record has plenty of `$` slots of its own. Both
@@ -297,7 +297,7 @@ function applyAttributeMutations(
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, notANumber(value), value);
+      onRejected?.(attrName, notANumber(value));
       continue;
     }
     args[index] = serialized;

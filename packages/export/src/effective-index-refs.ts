@@ -6,7 +6,7 @@
  * Authored and source-backed reference resolution helpers for {@link EffectiveEntityIndex}.
  */
 
-import { getAttributeNamesForSchema } from '@ifc-lite/parser';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 
@@ -108,7 +108,7 @@ export function sourceBackedRefGroups(
   const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
   if (attributeMutations.length > 0 && record) {
     const effectiveType = retypes.get(id)?.newType ?? record.type;
-    const names = getAttributeNamesForSchema(effectiveType, schema);
+    const names = schemaAttributeNames(effectiveType, schema);
     for (const { name, value } of attributeMutations) {
       const index = names.indexOf(name);
       if (index >= 0) effective[index] = groupFromAttributeValue(value);
@@ -132,7 +132,7 @@ function authoredAttribute(
   created: readonly IfcAttributeValue[] | undefined,
   schema: string | undefined,
 ): { value: IfcAttributeValue | string | undefined } | undefined {
-  const slot = getAttributeNamesForSchema(type, schema).indexOf(attrName);
+  const slot = schemaAttributeNames(type, schema).indexOf(attrName);
   if (slot < 0) return { value: undefined };
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.has(slot)) return { value: positional.get(slot) };

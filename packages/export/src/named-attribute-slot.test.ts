@@ -14,7 +14,7 @@ import { IfcParser, getSchemaRegistryForVersion, type IfcAttributeValue } from '
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { StepExporter } from './step-exporter.js';
-import { effectiveCreatedRecord } from './effective-source-record.js';
+import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { getSelectMembers } from './select-qualification.js';
 import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
@@ -134,9 +134,20 @@ describe('attributes set by name in an exported IFC2X3 file (#14967)', () => {
     expect(file).not.toContain("'text'");
     expect(file).toContain("IFCTASK('1000000000000000000001',$,'New',$,$,'T2',$,$,.F.,4)");
     expect(warnings).toEqual([
-      expect.stringMatching(/^entity #20: attribute LongDescription not written - IfcTask has no such attribute in IFC2X3$/),
-      expect.stringMatching(/^entity #\d+: attribute LongDescription not written - IfcTask has no such attribute in IFC2X3$/),
+      expect.stringMatching(/^entity #20: attribute LongDescription not written - "text" has no place, because IfcTask has no such attribute in IFC2X3$/),
+      expect.stringMatching(/^entity #\d+: attribute LongDescription not written - "text" has no place, because IfcTask has no such attribute in IFC2X3$/),
     ]);
+  });
+
+  it('says so to a reader of the record as well, for a source record and a created one', async () => {
+    const { view } = await openIfc2x3();
+    const created = view.createEntity('IfcTask', task).expressId;
+    for (const id of [20, created]) view.setAttribute(id, 'LongDescription', 'text');
+    const notWritten = ['LongDescription = "text" has no place, because IfcTask has no such attribute in IFC2X3'];
+
+    expect(effectiveSourceRecord(view, 20, `#20=${RECORDS[20]};`, 'IFCTASK', 'IFC2X3'))
+      .toEqual({ text: `#20=${RECORDS[20]};`, notWritten, unreadable: false });
+    expect(effectiveCreatedRecord(view, created, 'IFC2X3')?.notWritten).toEqual(notWritten);
   });
 
   it('reads a created record as the file states it', async () => {

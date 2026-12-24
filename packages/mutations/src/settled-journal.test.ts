@@ -9,7 +9,7 @@ import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 import { replayPropertyMutation } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
-import type { IfcAttributeValue, Mutation, NewEntity } from './types.js';
+import type { IfcAttributeValue, Mutation, NewEntity, SetOverlaySnapshot } from './types.js';
 
 const PSET = 'Pset_A', QSET = 'Qto_A', WALL = 1, OTHER = 2;
 const { Label, Integer, Real } = PropertyValueType;
@@ -419,6 +419,54 @@ describe('exported journal after undo and redo (#14640)', () => {
     host.undo();
     const fresh = replay(host.view), { expressId } = fresh.createEntity('IfcSlab', ['y']);
     expect(fresh.isDeleted(expressId)).toBe(false);
+  });
+});
+
+describe('a set that is put back as it was between two edits of its members (#15116)', () => {
+  const STATES: Record<string, [Edit, Edit, (view: MutablePropertyView) => Mutation]> = {
+    property: [
+      v => v.setProperty(WALL, PSET, 'Note', 'new', Label),
+      v => { v.setProperty(WALL, PSET, 'Gap', 1, Real, 'METRE'); v.deleteProperty(WALL, PSET, 'Count'); v.setProperty(WALL, PSET, 'Note', 'newer', Label); },
+      v => v.deletePropertySet(WALL, PSET)],
+    quantity: [
+      v => v.setQuantity(WALL, QSET, 'Long', 2, Length),
+      v => { v.setQuantity(WALL, QSET, 'Wide', 4, Area); v.setQuantity(WALL, QSET, 'Long', 3, Length); },
+      v => v.deleteQuantitySet(WALL, QSET)],
+  };
+
+  it.each(Object.entries(STATES))('lists the edits in effect after each jump: %s', (_kind, [first, second, removeSet]) => {
+    const view = open(), states: { set: SetOverlaySnapshot; shows: unknown }[] = [];
+    // The snapshot of a deletion that is undone at once: no record in effect stores it.
+    const keep = () => {
+      const { before } = removeSet(view).setOverlay!;
+      view.restoreSetOverlay(before);
+      states.push({ set: before, shows: shown(view) });
+    };
+    keep(); first(view); keep(); second(view); keep();
+    for (const state of [0, 2, 1, 0, 1, 2, 0]) {
+      view.restoreSetOverlay(states[state].set);
+      expect(shown(view), `session at ${state}`).toEqual(states[state].shows);
+      for (const way of ['exported', 'records'] as const) expect(shown(replay(view, way)), `${way} at ${state}`).toEqual(states[state].shows);
+    }
+    expect(journal(view)).toEqual([]);
+  });
+
+  it('keeps the creation of a set and leaves out the later edit of a member', () => {
+    const view = open(), { id, setOverlay } = view.createPropertySet(WALL, 'Pset_New', [{ name: 'A', value: 'a' }, { name: 'B', value: 'b' }]);
+    view.setProperty(WALL, 'Pset_New', 'A', 'changed', Label);
+    const other = view.setProperty(WALL, PSET, 'Note', 'new', Label);
+    view.restoreSetOverlay(setOverlay!.after);
+    expect(journal(view).map(row => row.id)).toEqual([id, other.id]);
+    expect(shown(replay(view))).toEqual(shown(view));
+  });
+
+  it('keeps an edit of a member that the snapshot has as well', () => {
+    const view = open(), kept = view.setProperty(WALL, PSET, 'Keep', 'mine', Label);
+    const { before } = view.deletePropertySet(WALL, PSET).setOverlay!;
+    view.restoreSetOverlay(before);
+    view.setProperty(WALL, PSET, 'Note', 'new', Label);
+    view.restoreSetOverlay(before);
+    expect(journal(view).map(row => row.id)).toEqual([kept.id]);
   });
 });
 

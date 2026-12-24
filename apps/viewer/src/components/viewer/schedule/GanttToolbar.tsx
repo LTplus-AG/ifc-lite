@@ -50,6 +50,8 @@ interface GanttToolbarProps {
   canGenerate?: boolean;
   /** Why generating is off, when it is not for a missing hierarchy. */
   generateBlockedReason?: TranslationKey;
+  /** Why importing is off; without it the import is on. */
+  importBlockedReason?: TranslationKey;
 }
 
 const SPEED_OPTIONS: Array<{ value: number; quantity: number; labelKey: TranslationKey }> = [
@@ -74,7 +76,7 @@ const SCALE_OPTIONS: Array<{ value: GanttTimeScale; labelKey: TranslationKey }> 
 const ALL_SCHEDULES_SENTINEL = '__all__';
 const localizedCount = (locale: string, count: number) => ({ count, formattedCount: formatLocaleNumber(locale, count) });
 
-export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, generateBlockedReason }: GanttToolbarProps) {
+export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, generateBlockedReason, importBlockedReason }: GanttToolbarProps) {
   const { t, locale } = useTranslation();
   const scheduleData = useViewerStore(s => s.scheduleData);
   const scheduleRange = useViewerStore(s => s.scheduleRange);
@@ -285,9 +287,10 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
       {onOpenImport && (
         <IconButton
           label={t('schedule.toolbar.importScheduleFromFile')}
-          tooltip={t('schedule.toolbar.importScheduleTooltip')}
+          tooltip={t(importBlockedReason ?? 'schedule.toolbar.importScheduleTooltip')}
           size="icon-sm"
           onClick={onOpenImport}
+          disabled={!!importBlockedReason}
         >
           <Upload className="h-4 w-4" />
         </IconButton>

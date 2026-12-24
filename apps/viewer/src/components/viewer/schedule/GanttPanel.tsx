@@ -18,7 +18,7 @@ import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
 import { getMutationViewForModel } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
-import { isUnboundedStreamingStore, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
+import { hasUnboundedStreamingModel, isUnboundedStreamingStore, UNBOUNDED_SCHEDULE_IMPORT_REASON, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { Button } from '@/components/ui/button';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
@@ -48,6 +48,8 @@ export function GanttPanel() {
     [ifcDataStore, activeModelId, models],
   );
   const streamed = isUnboundedStreamingStore(activeStore);
+  // IFC export is refused while any streamed model is open, so an import could not be saved (#14809).
+  const importBlocked = hasUnboundedStreamingModel(models);
 
   const {
     scheduleData,
@@ -275,6 +277,7 @@ export function GanttPanel() {
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
         generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
+        importBlockedReason={importBlocked ? UNBOUNDED_SCHEDULE_IMPORT_REASON : undefined}
       />
 
       {scheduleData && (
@@ -320,7 +323,7 @@ export function GanttPanel() {
           hasWorkPlans={hasWorkPlans}
           selectedScheduleEmpty={selectedScheduleEmpty}
           onGenerate={() => setGenerateOpen(true)}
-          onImport={() => importFileInputRef.current?.click()}
+          onImport={importBlocked ? undefined : () => importFileInputRef.current?.click()}
         />
       ) : (
         <div className="flex-1 min-h-0 flex">

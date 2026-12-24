@@ -767,6 +767,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.aria',
       'unboundedStreaming.chip.ariaWithSize',
       'unboundedStreaming.schedule.reason',
+      'unboundedStreaming.schedule.importReason',
       'unboundedStreaming.schedule.title',
       'unboundedStreaming.schedule.message',
     ] as const;

@@ -29,7 +29,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 mod spine;
 mod retained;
 mod state;
+mod straight_points;
 mod walk;
+pub(super) use straight_points::fold_straight_points;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step

@@ -21,6 +21,7 @@ import {
 } from '@ifc-lite/data';
 import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
+import { isStorageLost } from './opfs-storage-error.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import { fetchStepRecords, MAX_BLOCK_READ_BYTES, type UnboundedFileReader } from './step-record-fetch.js';
@@ -63,6 +64,8 @@ export class UnboundedDataStore implements IfcDataStore {
   lengthUnitScale = 1.0;
   /** Finds where elements are (#14750). Null while no tile layer is bound. */
   productBounds: ProductBoundsSource | null = null;
+  /** Told when a lookup finds the stored index gone, so that the session can end with its message (#14797). */
+  onStorageLost: ((error: Error) => void) | null = null;
 
   private readonly file: UnboundedFileReader;
   blocks: EntityBlockIndex;
@@ -279,12 +282,22 @@ export class UnboundedDataStore implements IfcDataStore {
     return decodeEntitySummary(rec, this.schemaVersion);
   }
 
+  /** The caller gets the error as well: it has no answer. */
+  private async lookup<T>(request: Promise<T>): Promise<T> {
+    try {
+      return await request;
+    } catch (error) {
+      if (error instanceof Error && isStorageLost(error)) this.onStorageLost?.(error);
+      throw error;
+    }
+  }
+
   async findByGlobalIdAsync(guid: string): Promise<number | null> {
     if (!guid || guid.length !== 22) return null;
     await this.whenIndexReady();
     if (!this.indexReady) return null;
     const { hi, lo } = fnv1a64Ascii(guid);
-    const candidates = await this.opfs.lookupGuid(hi, lo);
+    const candidates = await this.lookup(this.opfs.lookupGuid(hi, lo));
     for (const id of candidates) {
       const ent = await this.getEntityAsync(id);
       if (ent && ent.globalId === guid) return ent.expressId;
@@ -330,7 +343,7 @@ export class UnboundedDataStore implements IfcDataStore {
     const entity = decodeEntitySummary(rec, this.schemaVersion);
 
     const { psetIds, typeIds } = this.indexReady
-      ? await this.opfs.lookupEntityRels(uid)
+      ? await this.lookup(this.opfs.lookupEntityRels(uid))
       : { psetIds: [], typeIds: [] };
     // Directly selected IfcTypeObject entities own HasPropertySets on attribute[5] rather than IfcRelDefinesByProperties (#13194).
     const directTypePsetIds = extractDirectTypePropertySetIds(rec, this.schemaVersion);

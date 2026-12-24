@@ -164,7 +164,7 @@ export function bindTileLayerIndex(args: {
   opfs: OpfsStorageClient;
   signal: AbortSignal;
   onWarning: (error: Error) => void;
-  /** Tiles can no longer be read. The session has to end, or parts of the model stay missing without a word. */
+  /** Tiles, or the index behind a lookup, can no longer be read. The session has to end, or parts of the model stay missing without a word. */
   onStorageLost: (error: Error) => void;
   onFirstPlace?: SessionCallbacks['onFirstPlace'];
   onPartsMissing?: SessionCallbacks['onPartsMissing'];
@@ -180,6 +180,8 @@ export function bindTileLayerIndex(args: {
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
   bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
+  // Whichever request finds the storage gone first ends the model.
+  store.onStorageLost = onStorageLost;
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

@@ -223,7 +223,7 @@ describe('stored folders of streamed files (#14767)', () => {
     await settled();
     assert.deepEqual(opfs.keys(), [NEW], 'the other tab has finished removing it');
     assert.deepEqual(await client.readCachedTile(1), tile(5), 'the open model has lost nothing');
-    assert.deepEqual((await client.lookupGuid(1, 1)), []);
+    assert.deepEqual((await client.lookupGuid(1, 1)), [1001]);
     client.dispose();
     remover.dispose();
     t.mock.timers.reset();

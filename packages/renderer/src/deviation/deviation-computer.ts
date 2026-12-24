@@ -27,13 +27,30 @@ import type { PointCloudNode } from '../pointcloud/point-cloud-node.js';
 import { readDeviationAssetStats, readDeviationDistances, type DeviationAssetStats } from './deviation-readback.js';
 import type { DeviationDistances } from './deviation-statistics.js';
 
+function hashWords(arr: Float32Array | Uint32Array | Uint16Array): string {
+    let h = 0x811c9dc5;
+    if (arr instanceof Float32Array) {
+        const words = new Uint32Array(arr.buffer, arr.byteOffset, arr.length);
+        for (let i = 0; i < words.length; i++) {
+            h ^= words[i];
+            h = Math.imul(h, 0x01000193);
+        }
+    } else {
+        for (let i = 0; i < arr.length; i++) {
+            h ^= arr[i];
+            h = Math.imul(h, 0x01000193);
+        }
+    }
+    return (h >>> 0).toString(16);
+}
+
 /**
  * Build a deterministic fingerprint of the BVH input mesh set so
  * `Renderer.computeDeviations` can skip the rebuild when the source
- * geometry hasn't changed. Folds in expressId / modelIndex / position
- * + index lengths per mesh so two distinct mesh sets that happen to
- * share the same aggregate position-length total can't collide on the
- * same fingerprint and reuse a stale BVH.
+ * geometry hasn't changed. Hashes every vertex coordinate and index
+ * alongside expressId / modelIndex / origin so remeshing a wall in place
+ * (even keeping vertex 0, origin, IDs and buffer lengths identical)
+ * always invalidates the cached BVH.
  */
 function computeBvhFingerprint(meshes: ReadonlyArray<MeshData>): string {
     const parts: string[] = [String(meshes.length)];
@@ -42,7 +59,9 @@ function computeBvhFingerprint(meshes: ReadonlyArray<MeshData>): string {
         const mi = m.modelIndex ?? -1;
         const posLen = m.positions?.length ?? 0;
         const idxLen = m.indices?.length ?? 0;
-        parts.push(`${id}:${mi}:${posLen}:${idxLen}:${m.origin?.join(',') ?? ''}:${m.positions[0]},${m.positions[1]},${m.positions[2]}`);
+        const posHash = m.positions ? hashWords(m.positions) : '0';
+        const idxHash = m.indices ? hashWords(m.indices) : '0';
+        parts.push(`${id}:${mi}:${posLen}:${idxLen}:${m.origin?.join(',') ?? ''}:${posHash}:${idxHash}`);
     }
     return parts.join('|');
 }

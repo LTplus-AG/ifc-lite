@@ -174,6 +174,40 @@ describe('an IfcCountMeasure in IFC4X3 (#14817)', () => {
     await expect(exported('IFC4X3', edit)).rejects.toThrow(/STEP INTEGER.*below 1e21/);
   });
 
+  describe.each(['alone', 'in a merge'] as const)('set directly on a record and written %s in another IFC version (#15053)', (how) => {
+    const written = async (from: Schema, to: Schema, value: number) => {
+      const { store, view } = await model(from);
+      view.setExpressIdWatermark(33);
+      view.setPositionalAttribute(20, 2, typed(value));
+      view.setPositionalAttribute(30, 3, value);
+      view.createEntity('IfcQuantityCount', ['N1', null, null, value, null]);
+      const edited = view.createEntity('IfcQuantityCount', ['N2', null, null, 1, null]).expressId;
+      view.setAttribute(edited, 'CountValue', String(value));
+      const { content, stats } = how === 'alone'
+        ? new StepExporter(store, view).export({ schema: to })
+        : await new MergedExporter([{ id: 'a', name: 'First', dataStore: store, mutationView: view }]).exportAsync({ schema: to });
+      const text = new TextDecoder().decode(content);
+      return {
+        counts: [...text.matchAll(/IFCQUANTITYCOUNT\('\w+',\$,\$,([^,)]*)/g)].map((match) => match[1]),
+        property: /IFCCOUNTMEASURE\([^)]*\)/.exec(text)?.[0],
+        rounded: (stats.warnings ?? []).filter((warning) => /whole numbers? only/.test(warning)),
+      };
+    };
+
+    it.each(OLDER)('keeps its fraction from IFC4X3 to %s', async (to) => {
+      expect(await written('IFC4X3', to, 2.5)).toEqual({ counts: ['2.5', '2.5', '2.5'], property: 'IFCCOUNTMEASURE(2.5)', rounded: [] });
+      expect(await written('IFC4X3', to, 1e21)).toEqual({ counts: ['1.E+21', '1.E+21', '1.E+21'], property: 'IFCCOUNTMEASURE(1.E+21)', rounded: [] });
+    });
+
+    it.each(OLDER)('is whole and named from %s to IFC4X3', async (from) => {
+      const { counts: values, property, rounded } = await written(from, 'IFC4X3', 2.5);
+      expect(values).toEqual(['3', '3', '3']);
+      expect(property).toBe('IFCCOUNTMEASURE(3)');
+      expect(rounded).toHaveLength(4);
+      await expect(written(from, 'IFC4X3', 1e21)).rejects.toThrow(/below 1e21/);
+    });
+  });
+
   it('refuses a count from 1e21 in a created record', () => {
     expect(() => serializeAttributeSlot('IfcQuantityCount', 3, 1e21, 'IFC4X3')).toThrow(/below 1e21/);
     expect(serializeAttributeSlot('IfcQuantityCount', 3, 1e21, 'IFC4')).toBe('1.E+21');

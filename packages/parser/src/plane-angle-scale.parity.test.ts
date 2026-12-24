@@ -17,6 +17,8 @@ import { extractProjectUnits } from './project-units.js';
 interface AngleVector {
   name: string;
   radians: number;
+  /** An SI prefix of the unit that is not an `IfcSIPrefix` member. */
+  unknownPrefix?: string;
   units: string[];
 }
 
@@ -26,7 +28,7 @@ const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
 
 describe('plane-angle unit shared vectors', () => {
   it('carries the whole fixture', () => {
-    expect(doc.cases).toHaveLength(7);
+    expect(doc.cases).toHaveLength(14);
   });
 
   for (const vector of doc.cases) {
@@ -42,6 +44,11 @@ describe('plane-angle unit shared vectors', () => {
         const ref = store.entityIndex.byId.get(id);
         return ref ? extractor.extractEntity(ref) ?? undefined : undefined;
       });
+      if (vector.unknownPrefix !== undefined) {
+        // A map conversion is written with this one, so it refuses rather than guess.
+        expect(degrees).toBeUndefined();
+        return;
+      }
       expect(((degrees ?? NaN) * Math.PI) / 180 / vector.radians).toBeCloseTo(1, 12);
     });
   }

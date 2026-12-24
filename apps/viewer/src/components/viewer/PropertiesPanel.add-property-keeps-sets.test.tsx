@@ -121,7 +121,7 @@ describe('Add property keeps every existing property set and property (#5672)', 
       const container = render(<PropertiesPanel />);
       await advance(0);
       // The loader's `onFullDataStore` -> `setIfcDataStore(full)`.
-      useViewerStore.getState().setIfcDataStore(full);
+      useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, full);
       await advance(0);
       assert.deepEqual(panelRows(container), ['72:Custom_A:A1', '72:Custom_A:A2', '72:Custom_B:B1', ...TYPE_ROWS]);
 
@@ -155,7 +155,7 @@ describe('Add property keeps every existing property set and property (#5672)', 
     seedModel(partial, WALL);
     const container = render(<PropertiesPanel />);
     await advance(0);
-    useViewerStore.getState().setIfcDataStore(full);
+    useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, full);
     await advance(0);
 
     const a1 = await openInlineEditor(container, '72:Custom_A:A1');
@@ -197,7 +197,7 @@ describe('Add property keeps every existing property set and property (#5672)', 
     assert.ok(getOrCreateMutationView(useViewerStore, MODEL_ID));
     const container = render(<PropertiesPanel />);
     await advance(0);
-    useViewerStore.getState().setIfcDataStore(full);
+    useViewerStore.getState().setIfcDataStore(useViewerStore.getState().activeModelId, full);
     await advance(0);
     assert.deepEqual(panelRows(container), ['90:Custom_T:T1', '90:Custom_T:T2']);
 

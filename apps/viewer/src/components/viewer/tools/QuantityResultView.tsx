@@ -31,6 +31,9 @@ export function QuantityResultView({ quantities, children, evidence }: {
     ...(summary.rescaled ? [t('measure.quantities.rescaledVolume', { count: summary.rescaled })] : []),
     ...(summary.meshArea.withoutMesh ? [t('measure.quantities.noMeshToMeasure', { count: summary.meshArea.withoutMesh })] : []),
     ...(summary.meshAreaIncomplete ? [t('measure.quantities.meshAreaIncomplete', { count: summary.meshAreaIncomplete })] : []),
+    ...summary.meshAreaRescaledReasons,
+    ...summary.meshAreaUnreadableReasons,
+    ...(summary.meshAreaLoading ? [t('sheetsPdf.pdfView.releasedLoading')] : []),
     ...(summary.declared.some(row => row.contributing < summary.elements) ? [t('measure.quantities.authoredIncomplete')] : []),
     ...(summary.weights.withheld['no-density'] ? [t('measure.quantities.noDensity', { count: summary.weights.withheld['no-density'] })] : []),
     ...(summary.weights.withheld['density-ambiguous'] ? [t('measure.quantities.densityAmbiguous', { count: summary.weights.withheld['density-ambiguous'] })] : []),
@@ -39,7 +42,7 @@ export function QuantityResultView({ quantities, children, evidence }: {
   return <ResultView source={source}
     header={<ResultSource source={source} models={sourceModels}
       population={t('measure.quantities.selectedPopulation', { count: refs.length })} />}
-    coverage={summary && <ResultCoverage status={incomplete.length ? 'partial' : 'complete'}
+    coverage={summary && <ResultCoverage status={summary.meshAreaLoading ? 'running' : incomplete.length ? 'partial' : 'complete'}
       counts={t('measure.quantities.coverageCounts', { authored: summary.declared.length,
         volumes: summary.geometry.proved, areas: summary.meshArea.withMesh })} incomplete={incomplete} />}
     rows={summary ? children : <ResultState kind="no-population" title={t('measure.quantities.selectPrompt')} />}

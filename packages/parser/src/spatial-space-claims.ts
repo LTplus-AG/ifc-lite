@@ -9,8 +9,8 @@ import { RelationshipType, isSpaceLikeSpatialType } from '@ifc-lite/data';
 export interface SpaceClaim { storeyId: number; childNodes: SpatialNode[] }
 
 /**
- * A space nested in a space a storey aggregates is on that storey, at any depth
- * (#14643), and so is an element contained in any of them, with its aggregated
+ * A space nested in a space a storey aggregates is on that storey (#14643),
+ * and so is an element contained in any of them, with its aggregated
  * parts. The edited path
  * (`effectiveStoreyResolver`) already walks through the space; the parsed
  * model must answer the same. It runs once every storey has been visited so

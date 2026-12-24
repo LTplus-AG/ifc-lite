@@ -13,7 +13,7 @@
  *   backing, in bounded batches through `replayReleasedGeometry`, each placed
  *   at the current Exploded lift as an arriving mesh would be;
  * - instanced: every model's backed shards (ids already in the federated id
- *   space), lifted the same way, uploaded with `Scene.addInstancedShard` under
+ *   space), at the lift the scene held, uploaded with `Scene.addInstancedShard` under
  *   the model's current index.
  *
  * Fail closed: a model whose instancing is lost (its occurrences may have moved
@@ -25,6 +25,7 @@
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { MeshData } from '@ifc-lite/geometry';
 import { replayReleasedGeometry, type ReleasedSceneRebuild } from '@ifc-lite/renderer/core';
+import { sceneLevelY } from '@/lib/level-arrival';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -41,7 +42,7 @@ function viewerSource(state: ReturnType<typeof getViewerState>): unknown[] {
   // Lengths too: a list grown in place keeps its identity but not its membership.
   const drawn = currentSceneGeometry();
   // The Exploded lift too: it is captured once and applied to every replayed and restaged piece.
-  return [releasedReplayEpoch(), state.geometryContentVersion, state.appliedEntityLevelOffsets, drawn, drawn?.length,
+  return [releasedReplayEpoch(), state.geometryContentVersion, state.appliedEntityLevelOffsets, state.levelOffsetsBeforePending, drawn, drawn?.length,
     ...[...state.models].flatMap(([id, model]) => [id, model.geometryResult, model.geometryResult?.meshes, model.geometryResult?.meshes.length, model.idOffset])];
 }
 
@@ -78,6 +79,9 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
   // Captured once for every replayed and restaged piece; the offset Maps may be mutated in place, so the
   // fence compares the recomputed lift entry by entry, never their identity.
   const level = captureLevelLift(state), lift = level.lift;
+  // A repeated shape can still be moved: a lift that is waiting to reach the scene is added once the device is
+  // back, so it is drawn where the scene had it (#14939). A released ordinary mesh cannot, and gets the new lift now.
+  const held = sceneLevelY(state);
   const statuses = new Map(tap.status().map((row) => [row.modelId, row]));
   for (const [modelId, model] of state.models) {
     const flatEvidence = model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore)?.flatEvidence;
@@ -116,7 +120,7 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     if (!source?.backing?.isCurrent || !source.backing.isComplete || !tap.holdsDrawnShards(modelId)) return false;
     attested.set(modelId, tap.drawnShardRevision(modelId));
     // The reader puts moved instances where the scene had them, lift included; only the others still need it.
-    const { instanceMoves } = source.backing, unmoved = new Map([...lift].filter(([id]) => !instanceMoves.has(id)));
+    const { instanceMoves } = source.backing, unmoved = new Map([...held].filter(([id]) => !instanceMoves.has(id)));
     const uploaded = new Set<number>();
     try {
       for await (const shard of source.backing.reader.instancedShards()) {

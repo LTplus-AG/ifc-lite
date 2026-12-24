@@ -175,6 +175,16 @@ it('#14895 a storey switch while the graphics device is lost lifts a repeated sh
   assert.deepEqual((await exported(loaded))[INSTANCED], expected, 'and read back');
 });
 
+it('#14939 a storey switch while the graphics device is lost lifts a repeated shape that never moved once', async (t) => {
+  const loaded = await load(t), [x, y, z] = (await exported(loaded))[INSTANCED];
+  await loaded.release();
+  noteSceneGeometry([]);
+  const scene = await loaded.loseDevice(() => queueExploded(7, loaded));
+  assert.equal(useViewerStore.getState().pendingMeshTranslations, null, 'setup: the move has arrived');
+  assert.deepEqual(at(scene.getInstancedMeshDataPieces(INSTANCED)![0]), [x, y + 7, z], 'drawn');
+  assert.deepEqual((await exported(loaded))[INSTANCED], [x, y + 7, z], 'and read back');
+});
+
 it('#14895 a repeated shape moved after the release is read back where it is now', async (t) => {
   const loaded = await load(t), before = await exported(loaded);
   await loaded.release();

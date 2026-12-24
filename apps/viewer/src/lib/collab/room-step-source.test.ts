@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as collab from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { loadRoomStepSource, parseRoomStepSource } from './room-step-source.js';
 import { zipSync } from 'fflate';

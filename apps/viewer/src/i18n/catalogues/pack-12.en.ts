@@ -104,6 +104,7 @@ export const pack12En = {
   'shellChrome.activityBar.resetLayoutMenuItem': 'Reset layout',
   'shellChrome.activityBar.floatCurrentPanel': 'Float current panel',
   'shellChrome.activityBar.popOutToAnotherScreen': 'Pop out to another screen',
+  'shellChrome.activityBar.popOutBlocked': 'The browser blocked the new window. Allow pop-ups for this site and try again.',
   // CustomizeSidebar.tsx
   'shellChrome.customizeSidebar.ariaLabel': 'Customize sidebar panels',
   'shellChrome.customizeSidebar.resetTitle': 'Reset layout: sidebar order and panels, floating panels, panes',

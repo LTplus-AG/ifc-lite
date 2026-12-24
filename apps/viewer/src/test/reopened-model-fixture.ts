@@ -1,0 +1,255 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A model opened a first time and then again from the browser's stored copy (#14760, #14770).
+ * `firstOpening` lays the copy out as the writer does; `reopen` drives the real reopen
+ * (`tryOpfsFastReopen`) into a real renderer Scene. The model holds ordinary and GPU-instanced
+ * shapes: on a reopen only the instanced ones are in memory, so a tool that skips the stored copy
+ * still finds something and looks as if it worked.
+ */
+
+import assert from 'node:assert/strict';
+import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { decodeInstancedShard, encodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
+import { Scene } from '../../../../packages/renderer/src/scene.js';
+import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
+import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
+import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCacheKey.js';
+import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
+import { setGlobalRendererRef } from '../hooks/useBCF.js';
+import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
+import { emptyPlacementState } from '../lib/model-placement/state.js';
+import { seedSharedMeshedIds } from '../lib/object-count.js';
+import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
+import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
+import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
+import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cache/opfs-io.worker.js';
+import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { resolveLoadTessellationTier } from '../store/constants.js';
+import { useViewerStore } from '../store/index.js';
+import { configureMutationView } from '../utils/configureMutationView.js';
+import { fixtureModel, fixtureModels } from './store-fixture.js';
+
+Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
+
+const device = {
+  limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
+  createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+  createBindGroup: () => ({}),
+  createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
+  queue: { writeBuffer() {}, submit() {} },
+} as unknown as GPUDevice;
+const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+
+export const MODEL = 'house';
+const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 9, y: 2, z: 2 } };
+const coordinateInfo = { originShift: BOUNDS.min, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
+const BOX_INDICES = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]);
+const boxPositions = (x: number) => new Float32Array([x, 0, 0, x + 1, 0, 0, x + 1, 1, 0, x, 1, 0, x, 0, 1, x + 1, 0, 1, x + 1, 1, 1, x, 1, 1]);
+const boxNormals = () => new Float32Array(24).fill(Math.SQRT1_2);
+
+export const wall = (expressId: number, x: number, color: MeshData['color']): MeshData =>
+  ({ expressId, ifcType: 'IfcWall', modelIndex: 0, color, positions: boxPositions(x), normals: boxNormals(), indices: BOX_INDICES.slice(),
+    geometryAabb: { min: [x, 0, 0], max: [x + 1, 1, 1] }, geometryVolume: expressId / 2 }); // each element its own volume, so a swapped one shows
+/** A room and an opening, which the viewport hides at first. */
+export const roomAndOpening = (): MeshData[] => [{ ...wall(6, 40, [0, 0, 1, 0.3]), ifcType: 'IfcSpace' }, { ...wall(7, 60, [1, 0.5, 0.5, 1]), ifcType: 'IfcOpeningElement' }];
+/** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. Wall 5 has both kinds: its mesh stands alone. */
+const flatWalls = () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])];
+/** Occurrences as [wall, x, opacity]. Wall 5's is the part of it that touches another wall (1). */
+export const OCCURRENCES: [number, number, number?][] = [[3, 0], [4, 6], [5, -0.5]];
+const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard(
+  [{ positions: boxPositions(0), normals: boxNormals(), indices: BOX_INDICES, origin: [0, 0, 0] }],
+  occurrences.map(([entityId, x, alpha = 1]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, alpha] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
+);
+
+/** The stand-in disk the reopen's I/O worker reads. */
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+class DiskWorker {
+  onmessage?: (event: { data: OpfsWorkerResponse }) => void;
+  onerror?: (event: { message: string }) => void;
+  terminate() {}
+  postMessage(request: OpfsWorkerRequest) {
+    const { id } = request;
+    const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'readFiles') {
+      for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+      send({ kind: 'done', id, ok: true });
+    } else if (request.kind === 'reclaimGeneration') {
+      send({ kind: 'done', id, ok: true });
+    } else if (!['init', 'touchEntry', 'deleteEntry'].includes(request.kind)) {
+      queueMicrotask(() => this.onerror?.({ message: 'no such worker here' })); // the source fingerprint's, the clash engine's
+    } else {
+      send({ kind: 'manifest', id, ok: true, manifest: { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: disk.entries } });
+    }
+  }
+}
+
+function show(scene: Scene): void {
+  setGlobalRendererRef({ current: {
+    isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
+    setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
+    getGPUDevice: () => device, getPipeline: () => pipeline, getScene: () => scene,
+    getCamera: () => new Proxy({}, { get: () => () => {} }), prepareDirectSnapshotPicking: async () => true,
+  } as unknown as Renderer });
+}
+const newScene = () => { const scene = new Scene(undefined, () => true); scene.setQuantizedBatches(true); return scene; };
+
+function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
+  useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 7, geometryResult }));
+}
+
+let file: File;
+/** Open the model the first time and store its copy, as the writer lays it out. */
+export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
+  const text = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('house.ifc','',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
+#6=IFCSPACE('0666666666666666666666',$,'Room',$,$,$,$,$,$,$,$);
+#7=IFCOPENINGELEMENT('0777777777777777777777',$,'Opening',$,$,$,$,$,.OPENING.);
+/*${' '.repeat(4096)}*/
+ENDSEC;
+END-ISO-10303-21;`;
+  file = new File([text], 'house.ifc');
+  const buffer = await file.arrayBuffer();
+  const store = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
+  const meshes = [...flatWalls(), ...more];
+  const shards = occurrences.length ? [shard(occurrences)] : [];
+  const scene = newScene();
+  let snapshot: SceneSnapshot | undefined;
+  scene.captureNextFinalize(captured => { snapshot = captured; });
+  scene.clearFlatGeometry();
+  scene.queueMeshes(meshes);
+  scene.flushPending(device, pipeline, 1000);
+  for (const part of shards) scene.addInstancedShard(device, decodeInstancedShard(part), 0);
+  await scene.finalizeStreamingAsync(device, pipeline);
+  assert.ok(snapshot, 'the finished scene was captured');
+  show(scene);
+  publish(store, { meshes, coordinateInfo, totalVertices: 24, totalTriangles: 36 });
+
+  const { geometryMode, mergeLayers } = useViewerStore.getState();
+  const tessellationTier = resolveLoadTessellationTier(file.size / 1024 ** 2, geometryMode);
+  const skipSmallCuts = geometryMode === 'fast';
+  const { hex } = await computeSourceFingerprintFromBlob(file);
+  const key = buildGeometryCacheKey(file.size, hex, mergeLayers, undefined, skipSmallCuts, tessellationTier);
+  const policyKey = sceneSnapshotKey(scene.sceneSnapshotPolicy());
+  const stored = await encodeSceneSnapshot({ ...snapshot,
+    hostData: { fitBounds: BOUNDS, sceneBounds: BOUNDS, orbitAnchorBounds: null, typeIndex: TypeHiddenIndex.metadataOf(meshes) } }).arrayBuffer();
+  disk.files = new Map([
+    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), shards)],
+    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 24, totalTriangles: 36, meshCount: meshes.length, maxExpressId: 7, coordinateInfo },
+      { meshedExpressIds: new Uint32Array(new Set([...meshes.map(m => m.expressId), ...occurrences.map(([id]) => id)])), analysis: { meshes, instanced: {} } })],
+    ['source.bin', encodeOpfsSource(store.source.toTransferable())],
+    ['cpu.bin', await encodeOpfsCpuGeometry(meshes, coordinateInfo)],
+  ]);
+  for (const old of Object.keys(disk.entries)) delete disk.entries[old];
+  disk.entries[key] = {
+    key, optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact: false }), dirName: `e_${key}`,
+    fileName: file.name, fileSize: file.size, lastModified: file.lastModified, headHash: computeHeadHash(buffer.slice(0, 4096)),
+    sampledFingerprint: hex, sceneSnapshotKey: policyKey, totalBytes: stored.byteLength, createdAt: 1, lastAccessedAt: 1,
+  };
+  return scene;
+}
+
+/** Open the same file again: served from the stored copy, into an empty scene. */
+export async function reopen(): Promise<Scene> {
+  const scene = newScene();
+  show(scene);
+  federationRegistry.clear();
+  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
+  let geometry: GeometryResult | null = null;
+  const outcome = await tryOpfsFastReopen({
+    file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
+    wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
+    preflightReplacement: () => true, beginLoad() { useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null })); }, setProgress() {},
+    setGeometryResult: g => { geometry = g; }, updateModel() {},
+    finalizeModel: async (store, result, _schema, finish) => {
+      assert.ok(store && result && finish?.publishWith && finish.publishIf?.());
+      finish.publishWith(() => publish(store, result));
+    },
+    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
+  });
+  assert.equal(outcome, 'served', 'the stored copy was used');
+  assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
+  return scene;
+}
+
+const undo: Array<() => void> = [];
+/** Stand-ins for the browser parts a reopen needs. Call from `before`, and {@link restoreBrowser} from `after`. */
+export function installBrowser(): void {
+  const replace = (target: object, key: PropertyKey, value: unknown) => {
+    const old = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, value });
+    undo.push(() => { if (old) Object.defineProperty(target, key, old); else Reflect.deleteProperty(target, key); });
+  };
+  replace(globalThis, 'Worker', DiskWorker);
+  replace(navigator, 'gpu', {});
+  replace(navigator, 'storage', { getDirectory() {} });
+  replace(navigator, 'locks', { request: async (_name: string, options: unknown, callback?: () => unknown) => (callback ?? (options as () => unknown))() });
+  undo.push(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
+}
+export function restoreBrowser(): void {
+  endGeometryRestore(MODEL);
+  setGlobalRendererRef(null);
+  for (const restore of undo.reverse()) restore();
+}
+
+/** Another reopened model beside {@link MODEL}: nothing in memory, `meshes` (local ids) in its stored copy; null: a copy that cannot be read. */
+export function addStoredModel(id: string, meshes: MeshData[] | null, visible = true): void {
+  const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+  assert.ok(store);
+  federationRegistry.registerModel(MODEL, 7);
+  const ifcDataStore = { ...store }, idOffset = federationRegistry.registerModel(id, 7);
+  const geometryResult: GeometryResult = { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 };
+  seedSharedMeshedIds(geometryResult, new Set((meshes ?? [wall(1, 0, [1, 0, 0, 1])]).map((mesh) => mesh.expressId + idOffset)));
+  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }], coordinateInfo,
+    readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
+  const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
+  useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
+}
+
+/** Give the model a view of edits, as the panels and a shared session do before the first one. */
+export function editable(): MutablePropertyView {
+  const view = new MutablePropertyView(null, MODEL), store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+  assert.ok(store);
+  configureMutationView(view, store);
+  useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
+  return view;
+}
+type Edits = Record<string, (view: MutablePropertyView) => void>;
+/** Edits that change nothing a file draws, as they arrive from other people in a shared session. */
+export const SHAPELESS_EDITS: Edits = {
+  'a property': (view) => { view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); },
+  'a property that is deleted': (view) => { view.setProperty(2, 'Pset_WallCommon', 'IsExternal', true); assert.ok(view.deleteProperty(2, 'Pset_WallCommon', 'IsExternal')); },
+  'a property that is undone': (view) => { view.setProperty(1, 'Pset_WallCommon', 'Status', 'NEW'); view.deleteProperty(1, 'Pset_WallCommon', 'Status', true); },
+  'a new property set': (view) => { view.createPropertySet(2, 'Pset_Own', [{ name: 'Room', value: '1.01' }]); },
+  'a property set that is deleted': (view) => { view.deletePropertySet(2, 'Pset_Own'); },
+  'a quantity': (view) => { view.setQuantity(1, 'Qto_WallBaseQuantities', 'Length', 3); },
+  'a name': (view) => { view.setPositionalAttribute(1, 2, 'Renamed'); view.setAttribute(2, 'Name', 'Renamed'); },
+};
+/** Edits that can change a shape and are known before anything else of the model changes. */
+export const SHAPE_EDITS: Edits = {
+  'a deletion': (view) => { assert.ok(view.deleteEntity(1)); },
+  'a deletion after which all edits are discarded': (view) => { assert.ok(view.deleteEntity(1)); view.clear(); },
+  'a property and a deletion': (view) => { view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); assert.ok(view.deleteEntity(1)); },
+  'a deletion that is undone': (view) => { assert.ok(view.deleteEntity(1) && view.restoreFromTombstone(1)); },
+  'a new element': (view) => { view.createEntity('IfcWall', []); },
+  'another type': (view) => { view.setEntityType(1, 'IfcColumn'); },
+  'another representation': (view) => { view.setPositionalAttribute(1, 6, null); },
+  'a point that moves': (view) => { view.setPositionalAttribute(900, 0, [1, 2, 3]); }, // not an element: it has no name in this place
+  'the third value of a record without a GlobalId': (view) => { view.setPositionalAttribute(900, 2, 5); },
+};

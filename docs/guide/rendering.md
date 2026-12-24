@@ -329,6 +329,20 @@ camera.zoom(delta);             // Zoom in/out
 // camera.zoom(delta, false, x, y, w, h, false, renderer.raycastScene(x, y)?.intersection.point);
 ```
 
+To apply a view that takes time to compute, check first that nobody has moved
+the camera in the meantime:
+
+```typescript
+const before = camera.getMoveCount();
+const { min, max } = await computeBounds();  // your own slow work
+if (camera.getMoveCount() === before) {
+  await camera.frameBounds(min, max);
+}
+```
+
+An animation or inertia that is already running moves the view without raising
+the count; only new moves raise it.
+
 ## Section Planes
 
 Interactive model slicing with semantic axis names.

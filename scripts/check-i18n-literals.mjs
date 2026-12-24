@@ -53,7 +53,14 @@ const SCAN_ROOT_REL = 'apps/viewer/src/components';
 const NOTICE_ROOT_REL = 'apps/viewer/src';
 /** Where a refusal's reason ends up inside a translated message (#14708). Elsewhere a
  *  reason is often a code for the caller or text for an agent, not for the user. */
-const REFUSAL_RE = /^apps\/viewer\/src\/(lib\/terrain-imagery\/|hooks\/ingest\/terrainImagery)/;
+const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
+  'lib/terrain-imagery/', 'hooks/ingest/terrainImagery',
+  // Element editing (#14777)
+  'store/slices/mutation', 'lib/commands/modeling/', 'lib/scan-to-bim/create-elements', 'lib/storeys/', 'lib/model-placement/opfs-edit-admission',
+  'components/viewer/model/storeys/', 'components/viewer/model-inspector/', 'components/viewer/properties/(raw-step-format|useInheritedTypeQuantities)',
+].join('|')})`);
+/** Code whose thrown errors the interface shows as they are. */
+const THROWN_RE = /^apps\/viewer\/src\/components\/viewer\/model-inspector\//;
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;
 
@@ -153,7 +160,7 @@ for (const path of noticePaths) {
   const rel = relative(args.root, path).split('\\').join('/');
   if (NOTICE_SKIP_RE.test(rel)) continue;
   const source = readFileSync(path, 'utf8');
-  const refusals = REFUSAL_RE.test(rel);
+  const refusals = THROWN_RE.test(rel) ? 'thrown' : REFUSAL_RE.test(rel);
   if (!refusals && !mayHoldNotice(source)) continue;
   const notices = findNoticeLiterals(source, { fileName: path, refusals });
   if (notices.length === 0) continue;

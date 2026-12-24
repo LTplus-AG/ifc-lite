@@ -85,7 +85,7 @@ export const pack41De = {
     other: 'Die Lage von {countDisplay} Öffnungen in dieser Wand ist nicht bestimmbar, daher wird die Wand nicht gestutzt',
   },
   'trimExtend.refused.join': 'Die Wand kann nicht mit der Begrenzung verbunden werden: {reason}',
-  'trimExtend.failed': 'Die Wandgröße konnte nicht geändert werden: {reason}',
+  'trimExtend.failed': 'Die Wandgrösse konnte nicht geändert werden: {reason}',
   'trimExtend.done.trim': '{name} gestutzt',
   'trimExtend.done.extend': '{name} verlängert',
   'trimExtend.done.joined': 'mit der Begrenzungswand verbunden',

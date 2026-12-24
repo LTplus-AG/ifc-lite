@@ -13,6 +13,7 @@ import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { createMutationSlice } from '@/store/slices/mutationSlice.js';
 import type { ViewerState } from '@/store/index.js';
 import { fixtureModel } from '@/test/store-fixture.js';
+import { activeChangesJsonMutations } from '@/components/viewer/export-changes-json.js';
 import { applyAppearanceEntities, replayAppearanceEntities } from './apply-plan.js';
 import { prepareAppearanceHistory, registerAppearanceHistory } from './history.js';
 
@@ -79,6 +80,24 @@ describe('appearance command history #4243', () => {
     assert.equal(view.getPositionalMutationsForEntity(2)?.get(1), 0.5);
     store.getState().clearAllMutations();
     assert.equal(disposed, 1);
+  });
+
+  it('leaves every record of an undone command out of the changes-only exports #14717', async () => {
+    const { store, view, apply, modelId } = await fixture();
+    const edit = apply();
+    assert.ok(edit.mutations.length > 1, 'only the last record is on the undo stack');
+    registerAppearanceHistory(store, modelId, {
+      mutations: edit.mutations, replay: direction => replayAppearanceEntities(view, edit, direction), dispose: () => {},
+    });
+    const all = edit.mutations.map(mutation => mutation.id).sort();
+    const exported = () => activeChangesJsonMutations(modelId, view.getMutations(), store).map(mutation => mutation.id).sort();
+    assert.deepEqual(exported(), all);
+    store.getState().undo(modelId);
+    assert.deepEqual(exported(), []);
+    store.getState().redo(modelId);
+    assert.deepEqual(exported(), all);
+    store.getState().markCostRelationshipMutation(modelId);
+    assert.deepEqual(exported(), all);
   });
 
   it('keeps IFC and both stacks unchanged when replay fails, allowing retry', async () => {

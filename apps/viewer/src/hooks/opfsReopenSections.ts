@@ -76,6 +76,7 @@ export function seedOpfsSymbolicFlat({ dataStore, geometry, symbolicFlat, symbol
 export function backOpfsAnalysis(dataStore: IfcDataStore, { analysis, geometry }: OpfsSections, entry: OpfsManifestEntry): void {
   setOpfsAnalysisBacking(dataStore, {
     flatEvidence: analysis.flat,
+    coordinateInfo: geometry.coordinateInfo,
     async readMeshes() {
       const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
         console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);

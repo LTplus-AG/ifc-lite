@@ -203,7 +203,7 @@ export function writeOverlayCreatedEntities(
     }
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
-    let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine);
+    let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);
     if (line === null) continue;
     // Same gap as the source-iteration pass, for an overlay-authored
     // relationship instead of a parsed one (#2398).

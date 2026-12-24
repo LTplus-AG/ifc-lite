@@ -21,7 +21,7 @@ import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { hasAppearanceHistoryEntry, replayAppearanceHistory } from '@/lib/appearance/history.js';
 import { applyRedoToView, applyUndoToView } from './mutation-history-apply.js';
-import { inverseMutationTargets, pruneInverseMutationTargets, revertedMutationIds } from './mutation-inverse-registry.js';
+import { inverseMutationTargets, markReverted, pruneInverseMutationTargets } from './mutation-inverse-registry.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
@@ -100,7 +100,10 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
     if (moved.length === 0) return;
     const run = moved.splice(0);
     set((s) => moveTop(s, direction, modelId, run));
-    if (direction === 'undo') for (const mutation of run) revertedMutationIds(api).add(mutation.id);
+    markReverted(api, modelId, run, direction === 'undo');
+    // Undoing a Revert puts the reverted edit back into effect.
+    const targets = inverseMutationTargets(api);
+    markReverted(api, modelId, run.flatMap((mutation) => targets.get(mutation.id) ?? []), direction === 'redo');
   };
 
   let batchId: string | undefined;

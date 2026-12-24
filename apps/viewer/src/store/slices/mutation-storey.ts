@@ -14,6 +14,7 @@
  * refused op never reaches the undo stack.
  */
 
+import type { Refused } from '@/lib/refusal';
 import {
   addStoreyInStore, applyStoreyDelete, applyStoreyLevelEdit, planStoreyDelete, planStoreyLevelEdit,
   readStoreyInventory, renameStoreyInStore, StoreyEditRefusedError,
@@ -36,7 +37,7 @@ export type StoreyOp =
 
 export type StoreyOpOutcome =
   | { readonly ok: true; readonly batchId: string | null; readonly storeyId: number | null; readonly remeshed: readonly number[] }
-  | { readonly ok: false; readonly reason: string; readonly refusals: readonly StoreyRefusal[] };
+  | (Refused & { readonly refusals: readonly StoreyRefusal[] });
 
 /** The plan-time refusals of an op, or an empty list. Reads only. */
 export function storeyOpRefusals(state: ViewerState, modelId: string, op: StoreyOp): readonly StoreyRefusal[] {
@@ -81,7 +82,7 @@ export function commitStoreyOp(store: TransactionStore, modelId: string, op: Sto
   };
   const get = store.getState;
   const outcome = runTransaction(store, command, null, { get, modelId, storeyId: get().session?.storeyId ?? null, workplane: null });
-  if (!outcome.ok) return late ? refused(late) : { ok: false, reason: outcome.reason, refusals: [] };
+  if (!outcome.ok) return late ? refused(late) : { ...outcome, refusals: [] };
   for (const id of removed) {
     completeEntityRemoval(get, store.setState, modelId, id, get().removedNewEntities.get(`${modelId}:${id}`));
   }

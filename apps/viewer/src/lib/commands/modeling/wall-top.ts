@@ -16,6 +16,7 @@
  * above (`beamTopAttachment`).
  */
 
+import { editRefusalError } from '@/lib/edit-refusals';
 import { PropertyValueType } from '@ifc-lite/data';
 import { NEXT_STOREY_ABOVE, RELATIVE_BINDING, STOREY_ATTACHMENT_PSET, TOP_BINDING } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
@@ -89,5 +90,5 @@ export function beamTopAttachment(s: State, modelId: string, storeyId: number | 
 export function recordWallTop(s: Pick<ViewerState, 'setProperty'>, modelId: string, elementId: number, attachTo: string): void {
   const written = s.setProperty(modelId, elementId, STOREY_ATTACHMENT_PSET, 'TopConstraint', attachTo, PropertyValueType.Label)
     && s.setProperty(modelId, elementId, STOREY_ATTACHMENT_PSET, TOP_BINDING, RELATIVE_BINDING, PropertyValueType.Label);
-  if (!written) throw new Error(`Couldn't record the top of #${elementId}`);
+  if (!written) throw editRefusalError('editRefusal.topNotRecorded', { id: String(elementId) });
 }

@@ -3,11 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { isStorageLost } from './opfs-storage-error.js';
+import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -145,6 +147,209 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(third.client)).hit, true);
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+
+  for (const dropped of ['normal', 'private'] as const) {
+    it(`says that the storage is lost, and does not hang, when the browser drops it while a file is indexed in a ${dropped} window (#14704)`, async () => {
+      const opfs = new MemoryOpfs();
+      const { client } = tab(opfs);
+      opfs.onOpen = name => { if (name === 'blocks.bin') opfs.dropped = dropped; };
+      const result = await Promise.race([indexStreamed(client, 3).catch((error: unknown) => error), settled().then(() => 'no answer')]);
+      assert.ok(isStorageLost(result), String(result));
+      client.dispose();
+    });
+  }
+
+  for (const dropped of ['normal', 'private'] as const) {
+    for (const request of ['checkWarm', 'beginCold'] as const) {
+      it(`answers ${request} with an error when the browser drops the files while they are opened in a ${dropped} window (#14704)`, async () => {
+        const opfs = new MemoryOpfs();
+        const first = tab(opfs);
+        await indexStreamed(first.client, 3);
+        first.client.dispose();
+        // In the middle of the files, and for a saved index also with the last one.
+        for (const file of request === 'checkWarm' ? ['styles.sst', 'manifest.json'] : ['styles.sst']) {
+          opfs.dropped = undefined;
+          opfs.onOpen = name => { if (name === file) opfs.dropped = dropped; };
+          const { client } = tab(opfs);
+          const answer = (request === 'checkWarm' ? reopen(client) : client.beginCold(STREAMED.key)).then(() => 'no error', (error: unknown) => error);
+          const result = await Promise.race([answer, settled().then(() => 'no answer')]);
+          assert.ok(isStorageLost(result), `${file}: ${String(result)}`);
+          client.dispose();
+        }
+      });
+    }
+  }
+
+  describe('when the browser never answers (#14704)', () => {
+    beforeEach(() => { mock.timers.enable({ apis: ['setInterval', 'Date'] }); });
+    afterEach(() => { mock.timers.reset(); });
+    /** What became of `request` after so many seconds, and when it got there. */
+    async function outcome(request: Promise<unknown>, seconds: number) {
+      let result: { after: number; error?: unknown } | undefined, after = 0;
+      request.then(() => { result = { after }; }, (error: unknown) => { result = { after, error }; });
+      for (await settled(); !result && after < seconds; await settled()) { after += 5; mock.timers.tick(5000); }
+      return result;
+    }
+
+    for (const [step, changes] of [['open', 1], ['written', 2]] as const) {
+      it(`reports the loss when the files go while blocks.bin is ${step}`, async () => {
+        const opfs = new MemoryOpfs(), { storage, client } = tab(opfs);
+        // It is emptied, then written. Both still succeed, and then the file does not close.
+        let seen = 0;
+        opfs.onChange = name => { if (name === 'blocks.bin' && ++seen === changes) opfs.dropped = 'normal'; };
+        const result = await outcome(indexStreamed(client, 3), 100);
+        assert.ok(isStorageLost(result?.error), String(result?.error));
+        assert.ok(storage.terminated);
+        assert.equal(result?.after, 35, 'closing a file has 30 seconds, and never less');
+        await assert.rejects(client.readCachedTile(1), isStorageLost);
+      });
+    }
+
+    it('reports the loss when a saved index cannot be read to its end', async () => {
+      const opfs = new MemoryOpfs(), first = tab(opfs);
+      await indexStreamed(first.client, 3);
+      first.client.dispose();
+      opfs.onRead = name => (name === 'tiles_meta.bin' ? new Promise(() => {}) : undefined);
+      const result = await outcome(reopen(tab(opfs).client), 1000);
+      assert.ok(isStorageLost(result?.error), String(result?.error));
+    });
+
+    it('reports the loss when the worker is gone, whatever waits for it', async () => {
+      const { storage, client } = tab(new MemoryOpfs());
+      await indexStreamed(client, 3);
+      storage.stuck = true;
+      const results = await Promise.all([client.writeCachedTile(1, tile(1), true), client.readTileProducts(2)].map(request => outcome(request, 1000)));
+      for (const result of results) assert.ok(isStorageLost(result?.error));
+    });
+
+    it('takes silence for nothing while no request waits, also after one that could not be sent', async () => {
+      const { storage, client } = tab(new MemoryOpfs());
+      await indexStreamed(client, 3);
+      mock.timers.tick(3_600_000);
+      assert.equal((await client.readTileProducts(1)).length, 1);
+      const sent = mock.method(storage, 'postMessage', () => { throw new DOMException('could not be cloned', 'DataCloneError'); });
+      await assert.rejects(client.readTileProducts(2), { name: 'DataCloneError' });
+      sent.mock.restore();
+      mock.timers.tick(3_600_000);
+      assert.equal((await client.readTileProducts(2)).length, 1);
+      assert.equal(storage.terminated, false);
+    });
+
+    // Any one step can be slow, and says nothing until it ends.
+    for (const restore of [false, true]) {
+      it(`waits for a worker whose steps are slow, ${restore ? 'restoring' : 'writing'} an index`, async () => {
+        const opfs = new MemoryOpfs(), first = tab(opfs);
+        if (restore) await indexStreamed(first.client, 3);
+        first.client.dispose();
+        const { storage, client } = tab(opfs), waiting: Array<() => void> = [];
+        const slow = () => new Promise<void>(resolve => { waiting.push(resolve); });
+        opfs.onOpen = slow;
+        opfs.onRead = slow;
+        let ended = false, steps = 0;
+        const work = (restore ? reopen(client) : indexStreamed(client, 3)).finally(() => { ended = true; });
+        work.catch(() => {});
+        for (await settled(); !ended; await settled()) {
+          assert.ok(waiting.length, 'a step is open');
+          for (let seconds = 0; seconds < 540; seconds += 5) mock.timers.tick(5000);
+          steps++;
+          waiting.shift()!();
+        }
+        await work;
+        assert.equal(storage.terminated, false);
+        assert.ok(steps > 10, `${steps} steps of nine minutes`);
+      });
+    }
+
+    // Every step of the first test, which has no files to show for itself yet, may take nearly its 30 seconds.
+    for (const stuck of ['', 'getDirectory', 'createSyncAccessHandle']) {
+      it(stuck ? `gives up the first test of the storage when ${stuck} never ends` : 'waits for a first test of the storage whose steps are all slow', async () => {
+        const opfs = new MemoryOpfs(), host = opfs.host.bind(opfs), steps: string[] = [];
+        const slow = (step: string) => { steps.push(step); for (let seconds = 0; seconds < 25; seconds += 5) mock.timers.tick(5000); };
+        const answer = async (step: string, value: unknown) => { slow(step); return step === stuck ? new Promise(() => {}) : value; };
+        const file = Object.fromEntries(['truncate', 'write', 'flush', 'close'].map(step => [step, () => { slow(step); return 1; }]));
+        const root = {
+          getFileHandle: () => answer('getFileHandle', { createSyncAccessHandle: () => answer('createSyncAccessHandle', file) }),
+          removeEntry: () => answer('removeEntry', undefined),
+        };
+        opfs.host = (owner, alive) => ({ ...host(owner, alive), probeSyncAccessHandle: createBrowserOpfsHost(alive).probeSyncAccessHandle });
+        const { client } = tab(opfs), before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+        Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: () => answer('getDirectory', root) } });
+        try {
+          const result = await outcome(client.probeSyncAccessHandle(), 100);
+          if (stuck) assert.deepEqual([(result?.error as Error)?.name, result?.after], ['TimeoutError', 10], 'after 25 of its 30 seconds, and never less');
+          else {
+            assert.deepEqual(result, { after: 0 }, `ended during ${steps.at(-1)}`);
+            assert.deepEqual(steps, ['getDirectory', 'getFileHandle', 'createSyncAccessHandle', 'truncate', 'write', 'flush', 'close', 'removeEntry']);
+          }
+        } finally {
+          if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+        }
+      });
+    }
+
+    it('reports each step once a second at most, and the short limit for closing at once', () => {
+      const limits: number[] = [];
+      const alive = signsOfLife(limitMs => { limits.push(limitMs); }, () => Date.now());
+      const done = () => {}, h = reportSteps({ getSize: () => 0, read: () => 0, write: () => 0, truncate: done, flush: done, close: done }, alive);
+      for (let i = 0; i < 300; i++) { h.write(new Uint8Array(1), { at: 0 }); mock.timers.tick(10); }
+      assert.deepEqual(limits, [600_000, 600_000, 600_000]);
+      h.flush();
+      h.close();
+      assert.deepEqual(limits.slice(3), [600_000, 30_000, 600_000]);
+    });
+  });
+
+  describe('the browser itself (#14704)', () => {
+    const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    afterEach(() => { if (storage) Object.defineProperty(navigator, 'storage', storage); else Reflect.deleteProperty(navigator, 'storage'); });
+    const serve = (getDirectory: () => Promise<FileSystemDirectoryHandle>) => Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory } });
+
+    it('tests its files in two tabs at once and leaves none behind', async () => {
+      const opfs = new MemoryOpfs();
+      serve(async () => opfs.folder({}));
+      const tests = [createBrowserOpfsHost(), createBrowserOpfsHost()].map(host => host.probeSyncAccessHandle());
+      assert.deepEqual(await Promise.all(tests), [{ supported: true }, { supported: true }]);
+      assert.deepEqual([...opfs.files.keys()], []);
+    });
+
+    it('lacks direct file access only when the browser says so', async () => {
+      const opfs = new MemoryOpfs(), probe = () => createBrowserOpfsHost().probeSyncAccessHandle();
+      serve(async () => opfs.folder({}));
+      opfs.onOpen = () => { throw new DOMException('busy', 'UnknownError'); };
+      await assert.rejects(probe(), { name: 'UnknownError' });
+      serve(async () => { throw new DOMException('not in this window', 'SecurityError'); });
+      assert.deepEqual(await probe(), { supported: false, reason: 'not in this window' });
+      serve(async () => ({ getFileHandle: async () => ({}), removeEntry: async () => {} }) as unknown as FileSystemDirectoryHandle);
+      assert.equal((await probe()).supported, false);
+    });
+
+    it('reports each folder on the way to an index', async () => {
+      const opfs = new MemoryOpfs();
+      let signs = 0;
+      serve(async () => opfs.folder({}));
+      await createBrowserOpfsHost(() => { signs++; }).getKeyDir('key', true);
+      assert.equal(signs, 3);
+    });
+  });
+
+  it('reports the loss when a stored table is shorter than it was written (#14704)', async () => {
+    const opfs = new MemoryOpfs(), { client } = tab(opfs);
+    await indexStreamed(client, 3);
+    for (const name of ['tile_products.sst', 'guid.sst']) opfs.files.set(name, new Uint8Array(4));
+    await assert.rejects(client.readTileProducts(2), isStorageLost);
+  });
+
+  it('closes the files of an index that failed for want of space (#14704)', async () => {
+    const opfs = new MemoryOpfs();
+    const { client } = tab(opfs);
+    opfs.onOpen = name => { if (name === 'blocks.bin') throw new DOMException('full', 'QuotaExceededError'); };
+    const error = await indexStreamed(client, 3).catch((reason: unknown) => reason);
+    assert.equal((error as Error).name, 'QuotaExceededError');
+    assert.equal(isStorageLost(error), false);
+    opfs.onOpen = undefined;
+    // Only files that are closed can be opened again.
+    await indexStreamed(tab(opfs).client, 3);
   });
 
   it('answers a request it cannot read with an error, and only that one', async () => {

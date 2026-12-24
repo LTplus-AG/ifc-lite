@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { useViewerStore } from '@/store';
 import { hasPendingScheduleEdits } from '@/store/slices/pending-outside-view';
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
@@ -18,19 +19,29 @@ export function unsavedChanges(): Map<string, number> {
   return counts;
 }
 
-/** A generated or edited schedule that belongs to no open model, so {@link unsavedChanges} does not have it. */
+/** Unsaved changes of models that did not load again (#14860). Only Retry brings them back, and anything that replaces the open models drops them. */
+export function changesAwaitingRetry(): number {
+  const state = useViewerStore.getState();
+  const counted = unsavedChanges();
+  return modelsAwaitingRefreshRetry().filter((id) => !counted.has(id)).reduce((sum, id) => sum
+    + (state.mutationViews.get(id)?.getModifiedEntityCount() ?? 0) + (state.georefMutations.has(id) ? 1 : 0)
+    + (state.scheduleData !== null && hasPendingScheduleEdits(state, id) ? countGeneratedTasks(state.scheduleData) || 1 : 0), 0);
+}
+
+/** A generated or edited schedule that belongs to no open model, so {@link unsavedChanges} does not have it, and that does not wait for Retry. */
 function hasUnownedSchedule(): boolean {
   const state = useViewerStore.getState();
   return state.scheduleData !== null && (state.scheduleIsEdited || countGeneratedTasks(state.scheduleData) > 0)
     && collectChangedModels(state).scheduleTargetModelId === null
-    && (state.scheduleSourceModelId === null || !state.models.has(state.scheduleSourceModelId));
+    && (state.scheduleSourceModelId === null || !state.models.has(state.scheduleSourceModelId))
+    && !modelsAwaitingRefreshRetry().some((id) => id === state.scheduleSourceModelId);
 }
 
-/** What the user can lose with the open models, and the state it was counted in. */
+/** What the user can lose when the open models are replaced, and the state it was counted in. */
 export function unexportedEdits() {
   const state = useViewerStore.getState();
   return {
-    count: [...unsavedChanges().values()].reduce((sum, count) => sum + count, hasUnownedSchedule() ? 1 : 0),
+    count: [...unsavedChanges().values()].reduce((sum, count) => sum + count, changesAwaitingRetry() + (hasUnownedSchedule() ? 1 : 0)),
     version: [state.mutationVersion, state.georefMutations, state.scheduleData, state.scheduleIsEdited, state.scheduleSourceModelId] as const,
   };
 }

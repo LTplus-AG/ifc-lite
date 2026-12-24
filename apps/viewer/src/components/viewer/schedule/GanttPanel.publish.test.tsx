@@ -15,6 +15,7 @@ import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';
 import { cleanup, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { startWorkflowRun } from '@/lib/flow/run-session';
 import { GanttPanel } from './GanttPanel.js';
 
 const original = useViewerStore.getState();
@@ -100,6 +101,28 @@ describe('GanttPanel schedule publishing', () => {
     assert.equal(useViewerStore.getState().scheduleSourceModelId, 'b');
     assert.equal(useViewerStore.getState().selectedTaskGlobalIds.size, 0, 'the other model starts fresh');
   });
+
+  for (const kind of ['refresh', 'realign'] as const) {
+    it(`leaves unsaved schedule edits alone while the models are loaded again (${kind})`, async () => {
+      const a = await scheduledModel('a', 'Excavate'), b = await scheduledModel('b', 'Pour');
+      openMidPlayback(b, a);
+      act(() => { useViewerStore.getState().updateTask('0GUID00000000000000021', { name: 'Cast' }); });
+      const show = async (...models: FederatedModel[]) => {
+        act(() => useViewerStore.setState(models.length > 0
+          ? { ...fixtureModels(...models), ifcDataStore: models[0].ifcDataStore } : { models: new Map(), activeModelId: null, ifcDataStore: null }));
+        await settle();
+      };
+      const lease = startWorkflowRun(kind);
+      try {
+        await show();
+        assert.deepEqual(taskNames(), ['Cast'], 'no model is open');
+        await show(a);
+        assert.deepEqual(taskNames(), ['Cast'], 'only the other model is open');
+      } finally { lease.release(); }
+      await show(a, b);
+      assert.deepEqual(taskNames(), ['Excavate'], 'and as before when nothing is loaded again');
+    });
+  }
 
   it('publishes the schedule of another opened file, and clears it for a file without one', async () => {
     openMidPlayback(await scheduledModel('a', 'Pour'));

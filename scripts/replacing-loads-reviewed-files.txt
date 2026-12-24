@@ -11,7 +11,7 @@
 1 apps/viewer/src/hooks/startBlankModel.ts  # inside askBeforeReplacing
 1 apps/viewer/src/components/sources/RegistrySource.tsx  # asks itself whenever a model is open, and stops when something was edited since
 1 apps/viewer/src/components/viewer/layers/useLoadMergedRef.ts  # asks itself, with the same count and the same check for later edits
-2 apps/viewer/src/components/viewer/toolbar/useFileCommands.tsx  # Refresh: reads the open models again from disk, does not ask yet (#14860)
+2 apps/viewer/src/components/viewer/toolbar/useModelRefresh.ts  # Refresh: keeps the edits of unchanged files, and asks itself before it drops those of changed ones
 1 apps/viewer/src/components/viewer/ProductEditor.tsx  # puts the layers back after a failed installation, only while no model is open
 1 apps/viewer/src/lib/product/install.ts  # refuses while the scene has unsaved edits
 2 apps/viewer/src/components/viewer/toolbar/useAgentModelLoader.ts  # carries out the model tools below, with their guard

@@ -6,9 +6,11 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { endRefreshSession, offerRefreshRetry } from '@/lib/refresh-retry';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { collectChangedModels, totalChangeCount } from './model-changes.js';
-import { editedSince, unexportedEdits, unsavedChanges } from './unexported-edits.js';
+import { changesAwaitingRetry, editedSince, unexportedEdits, unsavedChanges } from './unexported-edits.js';
 
 const initial = useViewerStore.getState();
 const model = (id: string, schemaVersion: string) => ({ id, name: id, loadedAt: 1, visible: true, collapsed: false, schemaVersion, ifcDataStore: { schemaVersion } }) as unknown as FederatedModel;
@@ -66,6 +68,40 @@ describe('What a replaced model takes with it (#14927)', () => {
     useViewerStore.setState({ mutationViews: new Map([['a', new MutablePropertyView(null, 'a')]]) });
     schedule(42, 'a', false);
     assert.equal(unexportedEdits().count, 0);
+  });
+
+  describe('and the edits of a model that waits for Retry', () => {
+    const offer = () => offerRefreshRetry('could not load', 'Retry', ['b'], () => {}, () => {});
+    afterEach(() => { endRefreshSession(); for (const { id } of getToasts()) dismiss(id); });
+
+    it('counts them while Retry is offered', () => {
+      open(model('a', 'IFC4'));
+      const view = new MutablePropertyView(null, 'b');
+      view.setProperty(1, 'Pset_Test', 'Rating', 'A', PropertyValueType.String);
+      useViewerStore.setState({ mutationViews: new Map([['b', view]]), georefMutations: new Map([['b', { mapConversion: { eastings: 5 } }]]) });
+      assert.equal(unexportedEdits().count, 0);
+      offer();
+      assert.equal(changesAwaitingRetry(), 2);
+      assert.equal(unexportedEdits().count, 2);
+      assert.equal(exportable(), 0, 'they cannot be exported now');
+      endRefreshSession();
+      assert.equal(unexportedEdits().count, 0);
+    });
+
+    it('counts its schedule once', () => {
+      open(model('a', 'IFC4'));
+      schedule(42, 'b', true);
+      offer();
+      assert.equal(changesAwaitingRetry(), 1);
+      assert.equal(unexportedEdits().count, 1);
+    });
+
+    it('does not count them twice when the model has a row again', () => {
+      open(model('b', 'IFC4'));
+      useViewerStore.setState({ georefMutations: new Map([['b', { mapConversion: { eastings: 5 } }]]) });
+      offer();
+      assert.equal(unexportedEdits().count, 1);
+    });
   });
 
   it('does not count an edit that was undone', () => {

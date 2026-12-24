@@ -25,9 +25,8 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useViewerStore, toGlobalIdFromModels } from '@/store';
-import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
-import { collectProductLocalIdsForTasks } from './schedule-selection';
+import { useViewerStore } from '@/store';
+import { resolveTaskProductTargets } from './schedule-selection';
 
 interface OwnedHighlight {
   /** Global IDs we wrote as viewport selection. */
@@ -79,21 +78,14 @@ export function useGanttSelection3DHighlight(): void {
     }
 
     // ── Compute global IDs for every descendant product ───────────────
-    const localIds = collectProductLocalIdsForTasks(scheduleData, selectedTaskGlobalIds);
-    if (localIds.size === 0) {
+    // In the model the schedule belongs to, which need not be the active one,
+    // or even open while it waits for Retry after a refresh (#14860).
+    const globalIds = new Set(resolveTaskProductTargets(store, scheduleData, selectedTaskGlobalIds).map(({ globalId }) => globalId));
+    if (globalIds.size === 0) {
       // Selected tasks own no products — treat as "nothing to highlight"
       // and restore rather than stranding the user with a stale highlight.
       restorePrior();
       return;
-    }
-
-    const models = store.models;
-    const activeModelId = store.activeModelId;
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
-
-    const globalIds = new Set<number>();
-    for (const local of localIds) {
-      globalIds.add(toGlobalIdFromModels(models, sourceModelId, local));
     }
 
     // ── First write: capture the user's prior selection so we can restore ──

@@ -107,8 +107,8 @@ export const pack34En = {
   'layersPanel.merge.toastLoadedRef': "Loaded ref '{ref}' ({count} layers).",
   'layersPanel.merge.discardEditsTitle': 'Discard unexported changes?',
   'layersPanel.merge.discardEditsDescription': {
-    one: "The open models have {count} change that has not been exported. Loading '{ref}' closes them and discards it.",
-    other: "The open models have {count} changes that have not been exported. Loading '{ref}' closes them and discards them.",
+    one: "{count} change has not been exported. Loading '{ref}' closes the open models and discards it.",
+    other: "{count} changes have not been exported. Loading '{ref}' closes the open models and discards them.",
   },
   'layersPanel.merge.discardEditsConfirm': 'Load and discard changes',
   'layersPanel.merge.editedWhileLoading': "The open models were edited while '{ref}' was loading, so they stay open. Export the changes, or load the ref again.",

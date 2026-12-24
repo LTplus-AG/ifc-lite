@@ -32,7 +32,7 @@ export interface PropertyOverlayContext {
   pushHistory: (mutation: Mutation) => void;
 }
 
-function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
+export function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
   if (mutation.renamedFrom) return { ...mutation.renamedFrom.property, name };
   const sameUnit = mutation.unit === undefined || mutation.unit === base?.unit;
   return {

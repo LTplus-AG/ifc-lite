@@ -161,11 +161,13 @@ export function prepareViewer(): void {
   if (prepared) return;
   prepared = true;
   initializeUserContent();
+
   // WASM engine-binary recovery — the sibling of the chunk recovery below for the
   // `ifc-lite_bg.wasm` binary, which wasm-bindgen fetches inside a worker and so
   // is invisible to Vite's `vite:preloadError`. When a deploy rotates the hashed
   // wasm under an open tab the lazy fetch 404s (served as text/plain) and the
-  // engine throws an `application/wasm` MIME error (#1363); reload once, debounced,
+  // engine throws an `application/wasm` MIME error (#1363); reload at most once, and only onto a
+  // newer version with nothing open (#14702, lib/missing-file.ts),
   // to pull the current deployment's assets.
   installWasmVersionSkewRecovery();
 
@@ -173,7 +175,7 @@ export function prepareViewer(): void {
   // index.html. The boot watchdog handles the ENTRY failing to load; this handles
   // a LAZY chunk (exporters / ids / bcf / sandbox …) 404ing after a newer deploy
   // ships fresh hashes mid-session. Vite dispatches `vite:preloadError` for that;
-  // reload once (sessionStorage-bounded) to pull the matching new chunks. See
+  // reload at most once (sessionStorage-bounded) to pull the matching new chunks. See
   // chunk-version-skew.ts for why the reload must NOT suppress Vite's re-throw.
   installChunkVersionSkewRecovery();
 }

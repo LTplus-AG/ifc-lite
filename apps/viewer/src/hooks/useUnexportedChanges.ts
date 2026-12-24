@@ -8,11 +8,13 @@
  * with unexported edits is left.
  */
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { subscribeToasts } from '@/components/ui/toast-store';
 import { useViewerStore } from '@/store';
 import { useModelRoster } from './useModelRoster';
 import { collectChangedModels, type ChangedModelsResult } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 
 /**
  * `collectChangedModels` over the live store, recomputed when anything that
@@ -40,15 +42,23 @@ export function useChangedModels(): ChangedModelsResult {
 }
 
 /**
+ * Whether leaving the page or replacing the models loses changes (#14927). More than the Export button counts:
+ * also work no export can write, and edits that wait for Retry after a refresh.
+ */
+export function useHasUnexportedChanges(): boolean {
+  const changed = useChangedModels();
+  const waiting = useSyncExternalStore(subscribeToasts, modelsAwaitingRefreshRetry);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- one of these is new whenever the state this reads has changed
+  return useMemo(() => unexportedEdits().count > 0, [changed, waiting]);
+}
+
+/**
  * Ask the browser to confirm leaving the page while there are unexported
  * changes (#5604). The listener is only registered while the count is above
  * zero, so an unedited session keeps a clean unload (and its bfcache entry).
  */
 export function useUnexportedChangesGuard(): void {
-  const changed = useChangedModels();
-  // Leaving also loses the work no export can write (#14927), so this counts more than the Export button.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `changed` is new whenever the state this reads has changed
-  const hasUnexportedChanges = useMemo(() => unexportedEdits().count > 0, [changed]);
+  const hasUnexportedChanges = useHasUnexportedChanges();
   useEffect(() => {
     if (!hasUnexportedChanges) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {

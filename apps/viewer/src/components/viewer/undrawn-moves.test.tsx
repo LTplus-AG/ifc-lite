@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { failedFederatedProcessedModel } from '@/hooks/ingest/processedModel';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { FLAT, INSTANCED, at, cleanUp, load, move, triangle } from '@/test/moved-shapes-fixture';
@@ -37,12 +38,15 @@ it('after a release, the parts of a repeated element that are in memory move and
 
 for (const known of [false, true]) {
   it(`an element made in a hidden model moves and turns next to a model that could not be opened${known ? ', as an edit of its model' : ''}`, async (t) => {
-    const { model } = await load(t), made = triangle(150); // above the ids of the hidden model, which end at 109
+    const { model } = await load(t), view = new MutablePropertyView(null, 'hidden');
+    view.setExpressIdWatermark(49);
+    assert.equal(view.createEntity('IfcWall', []).expressId, 50, 'setup');
+    const made = triangle(150); // above the ids of the hidden model, which end at 109
     const hidden = { ...model, id: 'hidden', idOffset: 100, visible: false, geometryResult: { ...model.geometryResult!, meshes: [made] } };
     const failed = failedFederatedProcessedModel({ id: 'failed', name: 'failed', processedModel: { bytes: 1 } as never, message: '' });
     assert.deepEqual([failed.idOffset, failed.maxExpressId], [0, 0], 'setup: it has no ids');
-    if (known) useViewerStore.setState({ mutationViews: new Map([['hidden', { getNewEntity: (id: number) => (id === 50 ? {} : null) }]]) } as never);
     await addTo(model, [], [failed, hidden]);
+    if (known) useViewerStore.setState({ mutationViews: new Map([['hidden', view]]) });
     assert.deepEqual(useViewerStore.getState().resolveGlobalIdFromModels(150), known ? { modelId: 'hidden', expressId: 50 } : null, 'setup');
     await move([[150, [0, 7, 0]]]);
     assert.deepEqual(at(made), [0, 7, 0]);

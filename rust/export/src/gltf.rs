@@ -42,9 +42,16 @@ use ifc_lite_processing::TessellationQuality;
 #[cfg(test)]
 use serde_json::Value;
 
-// Split-out submodules (kept child modules so they can reach this module's private
-// assembler internals via `super`; split into helpers without changing behaviour, so
-// output is unchanged).
+// Child modules, so they reach this module's private assembler internals via `super`.
+// The one writer (see `scene`); the routes move to it one by one.
+#[cfg_attr(not(test), expect(dead_code))]
+mod container;
+#[cfg_attr(not(test), expect(dead_code))]
+mod pack;
+#[cfg_attr(not(test), expect(dead_code))]
+mod place;
+#[cfg_attr(not(test), expect(dead_code))]
+mod scene;
 mod bounded_emit;
 mod bounded_plan;
 mod bounded_write;
@@ -58,6 +65,7 @@ mod emit_mesh;
 use chunker::Chunker;
 use emit_mesh::pack_glb;
 mod from_meshes;
+mod index16;
 mod json_text;
 mod matrix;
 mod finish;
@@ -176,7 +184,6 @@ fn export_glb_in_memory(
     let result = process(content, &req.features(features), &mut finishes);
     try_export_glb_from_result(result, opts, &finishes.0)
 }
-
 
 /// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over
 /// them. Shared by the GLB (`try_export_glb_from_result`) and multi-buffer

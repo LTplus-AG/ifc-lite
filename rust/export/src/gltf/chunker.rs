@@ -13,7 +13,7 @@ use super::schema::{Buffer, BufferView};
 /// The largest buffer glTF can describe: `buffer.byteLength` and every
 /// offset into it are 32-bit.
 #[cfg(not(test))]
-fn buffer_limit() -> u64 {
+pub(super) fn buffer_limit() -> u64 {
     u32::MAX as u64
 }
 
@@ -21,7 +21,7 @@ fn buffer_limit() -> u64 {
 // over-4-GiB refusal runs end to end on a model of a few bytes. The cell lives
 // in the tests, which then still build against a chunker without the seam.
 #[cfg(test)]
-fn buffer_limit() -> u64 {
+pub(super) fn buffer_limit() -> u64 {
     super::tests::BUFFER_LIMIT.with(std::cell::Cell::get)
 }
 

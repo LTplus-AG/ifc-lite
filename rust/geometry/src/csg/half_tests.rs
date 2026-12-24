@@ -179,3 +179,16 @@ fn issue_14768_a_stray_face_at_an_edge_does_not_split_a_strip() {
         }
     }
 }
+
+#[test]
+fn issue_14768_bodies_that_share_a_face_and_overlap_stay_closed() {
+    let [mut narrow, mut wide] = [[1000., 1000. + STEP, 1004.], [1000., 1000. + STEP, 1000.2]].map(|x| bar(&x));
+    narrow.positions.chunks_exact_mut(3).for_each(|p| p[1] *= 0.2);
+    wide.positions.chunks_exact_mut(3).for_each(|p| p[1] *= 2.);
+    for host in [together(&narrow, &wide), together(&wide, &narrow)] {
+        let [front, behind] = halves(&host, 1000. + 0.5 * f64::from(STEP));
+        assert_eq!(front.triangle_count(), host.triangle_count());
+        assert_eq!(unmatched([&front]), 0);
+        assert!(behind.is_empty());
+    }
+}

@@ -97,16 +97,20 @@ function settledModels(): Array<[string, FederatedModel]> {
   );
 }
 
+/** The settled models {@link convergeFederationRtcFrame} would move: until then they stand in a frame of their own. */
+export function modelsToConverge(): FederatedModel[] {
+  const settled = settledModels().map(([, model]) => model);
+  const anchor = chooseSharedRtcOffset(settled);
+  if (!anchor) return [];
+  return settled.filter((model) => rtcConvergeAction(model.geometryResult!, anchor, () => hasInstancedShards(model.id)) === 'move');
+}
+
 /**
  * The settled models {@link convergeFederationRtcFrame} would move and whose flat meshes are still in their stored
  * copy. Moving one as it is would shift nothing but its frame record, so its shapes come into memory first (#14787).
  */
 export function storedModelsToConverge(): FederatedModel[] {
-  const settled = settledModels().map(([, model]) => model);
-  const anchor = chooseSharedRtcOffset(settled);
-  if (!anchor) return [];
-  return settled.filter((model) => keepsFlatMeshesStored(model)
-    && rtcConvergeAction(model.geometryResult!, anchor, () => hasInstancedShards(model.id)) === 'move');
+  return modelsToConverge().filter(keepsFlatMeshesStored);
 }
 
 /**

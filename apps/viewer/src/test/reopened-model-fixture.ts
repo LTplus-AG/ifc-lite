@@ -100,8 +100,8 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
-export async function firstOpening(occurrences = OCCURRENCES): Promise<Scene> {
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. `data` is added to its STEP data. */
+export async function firstOpening(occurrences = OCCURRENCES, data = ''): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -110,6 +110,7 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 ${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
+${data}
 /*${' '.repeat(4096)}*/
 ENDSEC;
 END-ISO-10303-21;`;

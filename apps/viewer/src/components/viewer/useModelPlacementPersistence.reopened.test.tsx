@@ -378,3 +378,12 @@ it('#14787 what another model has saved for the frame that comes is restored, no
   assert.deepEqual(placementFor(state().modelPlacement, 'other').translation, [7, 0, 0]);
   assert.deepEqual(place(), MOVED);
 });
+
+it('#14787 a heading is saved for the frame that comes with its pivot in that frame, before its model is moved onto it', async () => {
+  await open(firstOpening);
+  identify();
+  await act(async () => { await state().setModelRotation([MODEL], QUARTER); });
+  assert.deepEqual(savedPlacement()?.rotation.pivot, [4, 0, 0]);
+  changeFrame();
+  assert.deepEqual(savedPlacement()?.rotation.pivot, [4 - 2_600_000, -1_200_000, 0]);
+});

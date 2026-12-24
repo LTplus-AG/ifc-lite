@@ -10,6 +10,7 @@
  * map-absolute guard); that is the only deliberate change to the maths.
  */
 
+import { bringToLevel } from '@/lib/held-lift';
 import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
@@ -256,6 +257,9 @@ function applyAlignmentTransformAndUpdateBounds(
 
 export type FederationAlignmentStatus = 'same-crs' | 'reprojected' | 'identity' | 'failed';
 
+/** Without the Exploded lift, which a vertical scale factor would stretch; the next upload puts it back (#14935). */
+const LOADED_HEIGHT: ReadonlyMap<number, number> = new Map();
+
 /**
  * Route alignment to the right strategy based on whether the source and
  * reference share a projected CRS. Returns a status describing how the model
@@ -282,6 +286,7 @@ export async function alignGeometryToReference(
     const transform = buildSpatialAlignmentTransform(source, reference, unknownVertical);
     if (!transform) return 'failed';
     if (isIdentitySpatialTransform(transform)) return 'identity';
+    bringToLevel(target.meshes, LOADED_HEIGHT);
     const applied = applyAlignmentTransformAndUpdateBounds(
       target,
       transform,
@@ -291,6 +296,7 @@ export async function alignGeometryToReference(
     if (applied) commitFrame();
     return applied ? 'same-crs' : 'failed';
   }
+  bringToLevel(target.meshes, LOADED_HEIGHT);
   const ok = await alignGeometryAcrossCrs(target, source, reference, options.allowEmptyGeometry === true, unknownVertical);
   if (ok) commitFrame();
   return ok ? 'reprojected' : 'failed';

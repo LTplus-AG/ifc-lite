@@ -20,6 +20,7 @@ import assert from 'node:assert';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, EntityWorldAabb, GeometryResult, MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import { alignGeometryToReference, type ModelSpatialPlacement } from './federationAlign.js';
+import { bringToLevel, heldLift } from '@/lib/held-lift';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 
 function mapConversion(over: Partial<MapConversion>): MapConversion {
@@ -194,6 +195,18 @@ describe('alignGeometryToReference — the world AABB rides with the vertices (#
     assert.ok(mesh.normals);
     assert.ok(Math.abs(mesh.normals[0] - 0.8944272) < 1e-6);
     assert.ok(Math.abs(mesh.normals[1] - 0.4472136) < 1e-6);
+  });
+
+  it('aligns a model lifted in Exploded as if it stood at its loaded height (#14935)', async () => {
+    const align = async (mesh: MeshData) => {
+      await alignGeometryToReference(geometry([mesh]), georef({ factorZ: 4 }), georef({ factorZ: 1 }));
+      return Array.from(mesh.positions);
+    };
+    const lifted = boxMesh(12, [1, 2, 3], [2, 3, 4]);
+    bringToLevel([lifted], new Map([[12, 5]]));
+    assert.equal(lifted.positions[1], 7, 'setup: lifted by 5');
+    assert.deepEqual(await align(lifted), await align(boxMesh(12, [1, 2, 3], [2, 3, 4])));
+    assert.equal(heldLift(lifted), 0);
   });
 
   it('re-measures a meshed entity from its aligned vertices, not from its old box', async () => {

@@ -240,3 +240,99 @@ for (const way of ['removed', 'cleared', 'all cleared'] as const) {
     assert.deepEqual(exported(again), [101]);
   });
 }
+
+/** File: 2600000 / 1200000 without a rotation. `values` are what each edit writes, and what the file or the edit before it stated. */
+const GEOREF = { hasGeoreference: true, source: 'mapConversion',
+  projectedCRS: { id: 1, name: 'EPSG:2056' },
+  mapConversion: { id: 2, sourceCRS: 3, targetCRS: 1, eastings: 2600000, northings: 1200000, orthogonalHeight: 400 } };
+const move = (value: number, oldValue: number) => state().setGeorefField('A', 'mapConversion', 'eastings', value, oldValue);
+const turn = () => state().setGeorefFields('A', 'mapConversion', [
+  { field: 'xAxisAbscissa', value: 0, oldValue: undefined }, { field: 'xAxisOrdinate', value: 1, oldValue: undefined }]);
+const EASTINGS = 'georef.mapConversion.eastings', ABSCISSA = 'georef.mapConversion.xAxisAbscissa', ORDINATE = 'georef.mapConversion.xAxisOrdinate';
+/** The last value the JSON delta gives each georeference field. */
+const georefValues = (view: MutablePropertyView) => Object.fromEntries(activeChangesJsonMutations('A', view.getMutations(), useViewerStore)
+  .filter(mutation => mutation.attributeName?.startsWith('georef.')).map(mutation => [mutation.attributeName, mutation.newValue]));
+const GEOREF_CASES: [string, () => void, Record<string, number | string>][] = [
+  ['an edit', () => move(500, 2600000), { [EASTINGS]: 500 }],
+  ['an undone edit', () => { move(500, 2600000); undo(); }, {}],
+  ['an edit undone and redone', () => { move(500, 2600000); undo(); redo(); }, { [EASTINGS]: 500 }],
+  ['the first of two edits, after the second was undone', () => { move(500, 2600000); move(600, 500); undo(); }, { [EASTINGS]: 500 }],
+  ['an undone rotation of a file that states none', () => { turn(); undo(); }, {}],
+  ['a rotation', turn, { [ABSCISSA]: 0, [ORDINATE]: 1 }],
+  ['a reverted older edit', () => {
+    move(500, 2600000); edit(101);
+    const operation = changeOperations(state().undoStacks, state().mutationBatchTags, inverseMutationTargets(useViewerStore))
+      .find(({ mutations }) => mutations.some(mutation => mutation.attributeName === EASTINGS));
+    assert.deepEqual(revertChangeOperation(useViewerStore, operation!), { ok: true, mode: 'inverse' });
+  }, {}],
+  ['a new projected CRS', () => state().setGeorefField('A', 'projectedCRS', 'name', 'EPSG:21781', 'EPSG:2056'), { 'georef.projectedCRS.name': 'EPSG:21781' }],
+];
+const openGeoref = (georeferencing: unknown = GEOREF) => {
+  const view = new MutablePropertyView(null, 'A');
+  openA(view);
+  Object.assign(state().models.get('A')!.ifcDataStore!, { georeferencing: structuredClone(georeferencing) });
+  return view;
+};
+for (const [name, act, values] of GEOREF_CASES) {
+  test(`#14814 the JSON delta holds the georeference before and after the history is cleared: ${name}`, () => {
+    const view = openGeoref();
+    act();
+    assert.deepEqual(georefValues(view), values);
+    state().markCostRelationshipMutation('A');
+    assert.equal(state().canUndo('A') || state().canRedo('A'), false);
+    assert.deepEqual(georefValues(view), values);
+  });
+}
+
+test('#14814 a georeference edit after the history was cleared leaves one record of each field', () => {
+  const view = openGeoref();
+  move(500, 2600000);
+  state().setGeorefField('A', 'mapConversion', 'northings', 700, 1200000);
+  state().markCostRelationshipMutation('A');
+  move(600, 500);
+  const records = () => activeChangesJsonMutations('A', view.getMutations(), useViewerStore)
+    .map(({ type, modelId, entityId, attributeName, oldValue, newValue }) => ({ type, modelId, entityId, attributeName, oldValue, newValue }));
+  const record = (attributeName: string, oldValue: number, newValue: number) =>
+    ({ type: 'UPDATE_ATTRIBUTE', modelId: 'A', entityId: 0, attributeName, oldValue, newValue });
+  const northings = record('georef.mapConversion.northings', 1200000, 700);
+  assert.deepEqual(records(), [record(EASTINGS, 500, 600), northings]);
+  undo();
+  assert.deepEqual(records(), [record(EASTINGS, 2600000, 500), northings], 'the edit from before the history was cleared is in effect again');
+});
+
+test('#14814 a position given to a file without one stays in the JSON delta with its completed coordinates', () => {
+  const view = openGeoref(null);
+  state().setGeorefField('A', 'mapConversion', 'eastings', 500, undefined);
+  const values = { [EASTINGS]: 500, 'georef.mapConversion.northings': 0, 'georef.mapConversion.orthogonalHeight': 0 };
+  assert.deepEqual(georefValues(view), values);
+  state().markCostRelationshipMutation('A');
+  assert.deepEqual(georefValues(view), values);
+});
+
+for (const [axis, field, value] of [
+  [{ xAxisAbscissa: -1 }, 'xAxisOrdinate', 0], [{ xAxisOrdinate: 1 }, 'xAxisAbscissa', 1], [{ xAxisAbscissa: 1 }, 'xAxisOrdinate', 0],
+] as const) {
+  test(`#14814 ${field} ${value} for a file with only ${JSON.stringify(axis)} is in the JSON delta until it is undone`, () => {
+    const view = openGeoref({ ...GEOREF, mapConversion: { ...GEOREF.mapConversion, ...axis } });
+    const give = () => state().setGeorefField('A', 'mapConversion', field, value, undefined);
+    give(); undo();
+    state().markCostRelationshipMutation('A');
+    assert.deepEqual(georefValues(view), {});
+    give();
+    state().markCostRelationshipMutation('A');
+    assert.deepEqual(georefValues(view), { [`georef.mapConversion.${field}`]: value });
+  });
+}
+
+test('#14814 a georeference edit of a model without a row in the model list stays in the JSON delta', () => {
+  openAlone();
+  const view = bound('__legacy__');
+  useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
+  Object.assign(state().ifcDataStore!, { georeferencing: structuredClone(GEOREF) });
+  state().setGeorefField('__legacy__', 'mapConversion', 'eastings', 500, 2600000);
+  const eastings = () => activeChangesJsonMutations('__legacy__', view.getMutations(), useViewerStore)
+    .filter(({ attributeName }) => attributeName === EASTINGS).map(({ newValue }) => newValue);
+  assert.deepEqual(eastings(), [500]);
+  state().markCostRelationshipMutation('__legacy__');
+  assert.deepEqual(eastings(), [500]);
+});

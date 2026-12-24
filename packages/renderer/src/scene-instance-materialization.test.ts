@@ -73,6 +73,26 @@ describe('materializeShardOccurrences', () => {
     assert.throws(() => materializeShardOccurrences(shard(), 0, 'k', undefined, Number.NaN), RangeError, 'NaN is no budget');
   });
 
+  it('turns the normal of a sloped face as the face itself turns, also when the scale differs per axis or mirrors (#14909)', () => {
+    // A 45 degree slope around x: corners (0,0,0), (1,0,0), (0,1,1), outside (0,-1,1).
+    const slope = (transform: number[]): DecodedInstancedShard => ({ carriesItemIds: false,
+      templates: [{ positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 1]), normals: Float32Array.from([0, -1, 1, 0, -1, 1, 0, -1, 1].map((v) => v / Math.SQRT2 || 0)),
+        indices: Uint32Array.from([0, 1, 2]), origin: [0, 0, 0] }],
+      instances: [{ templateIndex: 0, entityId: 11, color: [1, 1, 1, 1], transform: Float32Array.from(transform) }] });
+    const cases: Array<[string, number[], number]> = [
+      ['height scaled by 3', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1], 1],
+      ['mirrored in x', [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], -1],
+    ];
+    for (const [name, transform, winding] of cases) {
+      const [piece] = materializeShardOccurrences(slope(transform), 0, 'k');
+      const p = piece.positions, edge = (i: number) => [p[i * 3] - p[0], p[i * 3 + 1] - p[1], p[i * 3 + 2] - p[2]];
+      const u = edge(1), v = edge(2);
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map((c) => c * winding);
+      const length = Math.hypot(...face);
+      for (let k = 0; k < 9; k++) assert.ok(Math.abs(piece.normals[k] - face[k % 3] / length) < 1e-6, `${name}: normal ${[...piece.normals.slice(0, 3)]}, face ${face.map((c) => c / length)}`);
+    }
+  });
+
   it('limits work to the wanted entities', () => {
     assert.deepEqual(materializeShardOccurrences(shard(), 0, 'k', (id) => id === 12).map((m) => m.expressId), [12]);
   });

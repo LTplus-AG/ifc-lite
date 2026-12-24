@@ -28,6 +28,7 @@ export const FAIL_FAST_JOBS: readonly string[] = [
   'Viewer tests (shard *)',
   'Viewer E2E smoke (*/12)',
   'Rust tests',
+  'Rust tests (integration files)',
   'Rust tests (retained *)',
   'Rust tests (*)',
   'Rust crate semver',

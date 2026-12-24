@@ -117,6 +117,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // and the viewer suite at eight shards instead of four.
     'Provenance tests',
     'Rust tests',
+    'Rust tests (integration files)',
     // #7955: the opt-in retained legs, split out so `Rust tests` fits its cap.
     'Rust tests (retained browser)',
     'Rust tests (retained cli)',
@@ -171,7 +172,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 77);
+  assert.equal(names.length, 78);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

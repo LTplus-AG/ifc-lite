@@ -78,6 +78,7 @@ export const FAST_SKIPPED_JOBS = [
   'viewer-e2e',
   'node-tests',
   'provenance-tests',
+  'rust-tests-files',
   'rust-retained',
   'scripts-tests',
   'docs-site',

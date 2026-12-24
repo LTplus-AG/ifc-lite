@@ -44,6 +44,7 @@ import {
 } from './clash-interval-bounds';
 import { CatalogColumnBuilder } from './clash-catalog-columns';
 import { isNonClashableTag } from './clash-non-clashable';
+import { assertNoShapeHidden, hiddenInstances } from './clash-previewed-shapes';
 import { yieldSlice, type ClashCatalog, type FlatPartRef, type PrototypeEntry } from './clash-catalog-geom';
 import { assertShapesHeld, ClashShapesReleasedError, modelsToReadBack, needsReadback } from './clash-released-shapes';
 export { yieldSlice };
@@ -70,13 +71,14 @@ export async function buildClashCatalog(
 ): Promise<ClashCatalog> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const begun = useViewerStore.getState();
+  const hidden = hiddenInstances(); // once for all models, before the first wait: a preview that starts later takes no shape out of the run (#14813)
   const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   const readBack = modelsToReadBack(modelIds); // fixed before the read: a model released while the others are read is not among them
   if (readBack.size > 0) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack), modelIds, undefined, { stored: 'skip' });
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack, hidden), modelIds, undefined, { stored: 'skip' });
   }
-  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun, readBack);
+  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun, readBack, hidden);
 }
 
 type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
@@ -98,6 +100,7 @@ async function buildClashCatalogInner(
   storedModels: StoredModels,
   begun: ViewerState,
   read: ReadonlySet<string>,
+  hidden: ReadonlySet<number>,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
   assertUnchanged(begun, state);
@@ -189,8 +192,7 @@ async function buildClashCatalogInner(
       ? withPendingInstanceMoves(withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes, flatMeshes.length, pending, releasedContext)
       : flatMeshes;
     assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
-    // Fixed with the check above: an appearance preview that starts while this run yields must not take shapes out of it (#14770).
-    const suppressed = new Set(snap && [...snap.entityMap.keys()].filter((id) => snap.isSuppressed(id)));
+    assertNoShapeHidden(state, model, snap ? hidden : undefined); // without `snap`, the shapes above come from the scene as it is now
 
     const survivingKeysByLocalRef = new Map<number, string[]>();
     const recordSurviving = (localRef: number, key: string) => {
@@ -269,7 +271,7 @@ async function buildClashCatalogInner(
       let instStep = 0;
       for (const [globalExpressId, occurrences] of snap.entityMap) {
         if ((instStep++ & 255) === 0) await maybeYield();
-        if (suppressed.has(globalExpressId)) continue;
+        if (hidden.has(globalExpressId)) continue;
         const local = localIdInParseRange(range, globalExpressId)
           ?? state.resolveGlobalIdInModel(modelId, globalExpressId)?.expressId
           ?? null;

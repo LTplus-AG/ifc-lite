@@ -1,0 +1,2 @@
+(cd packages/export && pnpm exec vitest run)
+(cd packages/export && pnpm exec vitest run src/section-export-safety.test.ts --reporter=verbose)

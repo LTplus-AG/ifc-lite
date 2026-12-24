@@ -1,0 +1,5 @@
+pnpm viewer:operations:update
+git diff -- apps/viewer/src/lib/agent-tools/operations/generated/contracts.ts | tee "$HOME/job/contracts.patch" | sed "s/^/[#patch] /"
+pnpm --filter @ifc-lite/viewer typecheck
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+cd apps/viewer; tsx_files=$(ls -d src/components/ui/icon-button.test.tsx src/lib/assistant/adapters/schedule.test.tsx src/hooks/ids/idsBcfExport.test.ts src/hooks/opfsReopen.*.test.ts* src/lib/compare/*.test.ts src/components/viewer/compare/*.test.ts* src/components/viewer/ComparePanel.pair.test.tsx src/components/viewer/ExportChangesButton.test.tsx src/lib/agent-tools/viewer-operations.test.ts src/lib/unbounded/*.test.ts* src/components/viewer/analysis/*.test.tsx $(cd src/lib/export && find . -name "*.test.ts*" | sed s,^./,src/lib/export/,) src/components/viewer/anonymized-export/*.test.tsx); echo "files: $(echo $tsx_files | wc -w)"; node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-concurrency=2 $tsx_files

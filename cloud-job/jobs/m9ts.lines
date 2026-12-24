@@ -1,0 +1,6 @@
+(cd packages/parser && node ../../scripts/typecheck-tests.mjs)
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+pnpm --filter @ifc-lite/viewer typecheck
+pnpm --filter @ifc-lite/parser test
+pnpm docs:check-samples
+TEST_PATTERN="HierarchyPanel.classifications|classificationTreeBuilder|classification-usage-tree" pnpm --filter @ifc-lite/viewer test

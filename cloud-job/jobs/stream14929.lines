@@ -1,0 +1,2 @@
+TEST_PATTERN="unbounded|stream|Stream" pnpm --filter @ifc-lite/viewer test
+pnpm --filter @ifc-lite/renderer test

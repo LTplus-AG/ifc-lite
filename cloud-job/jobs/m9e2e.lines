@@ -1,0 +1,4 @@
+pnpm exec playwright install --with-deps chrome chromium 2>&1 | tail -5
+pnpm --filter @ifc-lite/viewer run build
+E2E_GPU_STRICT=0 pnpm test:e2e:ci tests/e2e/saved-clash-reports-6947.e2e.spec.ts --reporter=list
+node scripts/ci-e2e-shards.mjs --shard 10/12 > "$HOME/job/e2e-files.txt" && cat "$HOME/job/e2e-files.txt" && E2E_GPU_STRICT=0 pnpm test:e2e:ci $(cat "$HOME/job/e2e-files.txt") --reporter=list

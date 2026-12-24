@@ -1,0 +1,2 @@
+pnpm --filter @ifc-lite/export test
+pnpm --filter @ifc-lite/cli test

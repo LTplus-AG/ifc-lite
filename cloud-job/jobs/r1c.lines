@@ -1,0 +1,5 @@
+cargo clippy -p ifc-lite-geometry --all-targets -- -D warnings
+cargo test -p ifc-lite-geometry --no-fail-fast
+cargo test -p ifc-lite-processing --no-fail-fast
+cargo test -p ifc-lite-geometry --lib open_host_tests -- --nocapture
+cargo test -p ifc-lite-processing --test void_cut_lower_edge_step -- --nocapture

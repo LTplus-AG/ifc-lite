@@ -1,0 +1,1 @@
+pnpm --filter @ifc-lite/export exec vitest run multi-set-relation-resave

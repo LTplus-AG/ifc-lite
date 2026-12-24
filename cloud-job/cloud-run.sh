@@ -24,6 +24,7 @@ finish() {
   if [ "$MODE" = rust ]; then
     { echo "FAILED TESTS by module"; sed -E 's/^ +//' "$W/cmd.txt" | grep -E '^(FAIL|SIGABRT|SIGKILL|SIGSEGV|TIMEOUT) +\[' | sed -E 's/^[A-Z]+ +\[[^]]*\] +(\([^)]*\) +)?//' | sort -u \
       | awk '{n=$NF; b=$(NF-1); k=split(n,q,"::"); m=b; for(i=1;i<k;i++) m=m"::"q[i]; if(!(m in g)){o[++c]=m}; g[m]=g[m]" "q[k]} END{for(i=1;i<=c;i++) print o[i]":"g[o[i]]}'; cat "$W/fail.txt"; } > "$W/fail2.txt"; mv "$W/fail2.txt" "$W/fail.txt"; fi
+  [ -s "$W/lines-fail.txt" ] && cp "$W/lines-fail.txt" "$W/fail.txt"
   if [ "$MODE" = cmd ]; then { grep -aE '^(RC |MUT [^:]*: |STOPPED|RESULT )' "$W/cmd.txt" | cut -c1-200; cat "$W/fail.txt"; } > "$W/fail2.txt"; mv "$W/fail2.txt" "$W/fail.txt"; fi
   for i in 1 2 3; do tail -c +$(((i-1)*1700+1)) "$W/fail.txt" | head -c 1700 > "$W/detail-$i.txt"; done
   touch "$W/done"
@@ -34,6 +35,22 @@ step() { # name, command: stops the job when it fails
   local n=$1 t=$SECONDS; shift; echo "$(date +%T) $n" >> "$W/progress"
   "$@" > "$W/$n.log" 2>&1; local rc=$?; note "SETUP $n rc=$rc $((SECONDS-t)) s"
   [ $rc = 0 ] || { tail -30 "$W/$n.log" >> "$R"; return $rc; }
+}
+# lines / cargo: every line of jobs/<name>.lines is one command, run even if an earlier one failed.
+lines() {
+  local i=0 rc t c
+  : > "$W/lines-fail.txt"
+  while IFS= read -r c <&3; do
+    [ -n "$c" ] || continue; i=$((i+1)); t=$SECONDS; echo "$(date +%T) cmd $i" >> "$W/progress"
+    bash -c "$c" < /dev/null > "$W/l$i.log" 2>&1; rc=$?; plain "$W/l$i.log" > "$W/l$i.txt"
+    { echo "=== cmd $i: $c"; cat "$W/l$i.txt"; } >> "$W/command.log"
+    note "RESULT cmd$i exit=$rc $((SECONDS-t))s $(grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|skipped) [0-9]+$|^ *Summary |^test result' "$W/l$i.txt" | awk '{$1=$1};1' | tail -6 | tr '\n' ';') :: ${c:0:110}"
+    if [ $rc != 0 ]; then { echo "--- cmd $i exit $rc: $c"
+      grep -aE -A14 '^error|Failed Tests|^ *not ok |^ *(FAIL|×|✖|SIGABRT|SIGSEGV|TIMEOUT) |AssertionError|error TS|panicked at|^RED |^\[#' "$W/l$i.txt" | cut -c1-260 | head -150
+      echo "- tail"; tail -12 "$W/l$i.txt" | cut -c1-260; } >> "$W/lines-fail.txt"
+    else grep -aE '^\[#' "$W/l$i.txt" | cut -c1-200 | head -40 >> "$W/lines-fail.txt"; fi
+  done 3< "$HERE/jobs/$NAME.lines"
+  note "tracked changes: $(git status --short | wc -l)"
 }
 note "JOB $NAME $* on $(uname -sm), $(nproc) cores"
 git cat-file -e "$SHA^{commit}" 2>/dev/null || git fetch -q origin "$SHA" || { note "STOP: commit not found"; exit 1; }
@@ -52,6 +69,11 @@ if [ $MODE = checks ] || [ -n "${MERGE:-}" ]; then
 fi
 step tools npm install --prefix "$W/tools" node@22.23.2 pnpm@10.8.1 || exit 1
 export PATH="$W/tools/node_modules/.bin:$PATH"; hash -r; note "node $(node -v), pnpm $(pnpm -v)"
+if [ $MODE = cargo ]; then
+  step fixtures node scripts/fixtures/fetch-fixtures.mjs
+  export CARGO_TERM_COLOR=never IFC_LITE_REQUIRE_FIXTURES=1 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
+  lines; exit 0
+fi
 if [ $MODE = rust ]; then
   step fixtures node scripts/fixtures/fetch-fixtures.mjs; step fixtures-check node scripts/fixtures/fetch-fixtures.mjs --check
   step toolchain bash -c 'cargo --version && cargo clippy --version' || exit 1
@@ -87,7 +109,9 @@ C=packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm; D=packages/tiles3
 if [ -s "$C" ]; then mkdir -p "$D"; cp "$C" "$D/"; else note "NOTE: no context engine"; fi
 step fixtures pnpm fixtures; step fixtures-check pnpm fixtures:check
 echo "$(date +%T) tests" >> "$W/progress"; T1=$SECONDS
-if [ $MODE = shards ]; then
+if [ $MODE = lines ]; then
+  lines
+elif [ $MODE = shards ]; then
   K=$4; N=$5; P=${6:-.}; cd apps/viewer; pids=()
   for h in 0 1; do
     TEST_PATTERN=$P TEST_SHARDS=$((N*2)) TEST_SHARD=$((K*2+h)) VIEWER_TEST_CONCURRENCY=2 \

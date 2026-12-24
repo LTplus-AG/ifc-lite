@@ -1,0 +1,4 @@
+pnpm --filter @ifc-lite/export exec vitest run star-name-14669 step-subset attribute-slot-types step-georeferencing
+pnpm --filter @ifc-lite/sdk exec vitest run session-readback overlay-fold georef
+pnpm --filter @ifc-lite/mcp test
+TEST_PATTERN="GanttPanel|useScheduleFileImport|unbounded-readonly|i18n" pnpm --filter @ifc-lite/viewer test

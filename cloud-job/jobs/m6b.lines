@@ -1,0 +1,7 @@
+(cd packages/export && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/sdk && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/mcp && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/cli && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/create && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+pnpm --filter @ifc-lite/viewer typecheck

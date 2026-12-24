@@ -1,0 +1,2 @@
+pnpm --filter @ifc-lite/renderer test
+(cd packages/renderer && node ../../scripts/typecheck-tests.mjs)

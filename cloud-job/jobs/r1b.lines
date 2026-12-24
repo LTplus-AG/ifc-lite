@@ -1,0 +1,6 @@
+cargo test -p ifc-lite-geometry --test split_wall_recess_tilted 14853 -- --nocapture
+cargo test -p ifc-lite-geometry --test issue_14855_slightly_turned_recess -- --nocapture
+cargo test -p ifc-lite-geometry --test issue_14570_far_recess -- --nocapture
+cargo test -p ifc-lite-geometry --test historical_properties three_body_split_wall_recess -- --nocapture
+cargo test -p ifc-lite-geometry --lib open_host_tests -- --nocapture
+cargo test -p ifc-lite-processing --test void_cut_lower_edge_step -- --nocapture

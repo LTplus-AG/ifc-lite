@@ -1,0 +1,5 @@
+pnpm --filter @ifc-lite/mutations test
+pnpm --filter @ifc-lite/create test
+pnpm --filter @ifc-lite/export test
+pnpm --filter @ifc-lite/sdk test
+pnpm --filter @ifc-lite/mcp test

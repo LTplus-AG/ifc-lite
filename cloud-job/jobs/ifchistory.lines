@@ -1,0 +1,1 @@
+node --test tools/ifc-history/*.test.mjs

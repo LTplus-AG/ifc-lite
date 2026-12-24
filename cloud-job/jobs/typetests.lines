@@ -1,0 +1,1 @@
+node scripts/typecheck-tests.mjs --all

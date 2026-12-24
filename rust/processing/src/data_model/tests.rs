@@ -3071,6 +3071,28 @@ fn issue_14643_a_space_held_by_rel_nests_is_on_the_storey_above_it() {
 }
 
 #[test]
+fn issue_14643_a_space_of_the_building_is_on_the_storey_that_contains_it() {
+    // Room #6, with room #13, is part of building #3 instead of storey #4.
+    let model = |contained: &str| {
+        SPACE_CONTAINED_IFC
+            .replace("$,$,$,#4,(#6));", "$,$,$,#3,(#6));")
+            .replace("#30=", &format!("{contained}\n#30="))
+    };
+    let storeys = |contained: &str| {
+        let dm = extract_data_model_checked(&model(contained));
+        [6, 7, 13, 14].map(|id| storey_of(&dm, id))
+    };
+    let in_storey = |id: u32, storey: u32| {
+        format!("#{id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con000000000000000000{id}',$,$,$,(#6),#{storey});")
+    };
+    assert_eq!(storeys(""), [None; 4]);
+    assert_eq!(storeys(&in_storey(40, 5)), [Some(5); 4]);
+    // Contained in two storeys: the first declared.
+    let both = format!("{}\n{}", in_storey(40, 5), in_storey(41, 4));
+    assert_eq!(storeys(&both), [Some(5); 4]);
+}
+
+#[test]
 fn issue_14643_nesting_other_than_a_space_stays_out_of_the_tree() {
     // Storey #4 nests wall #15, which nothing else holds.
     let model = SPACE_CONTAINED_IFC.replace(

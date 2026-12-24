@@ -77,14 +77,14 @@ export function effectiveStoreyResolver(
       : aggregators[0] ?? parentsOf(id, RelationshipType.ContainsElements)[0];
   };
   /** The first node from `id` up the tree that `found` accepts, remembered for every node passed. */
-  const climber = (found: (id: number) => boolean) => {
+  const climber = (found: (id: number) => boolean, up: (id: number) => number | undefined = treeParent) => {
     const known = new Map<number, number | undefined>();
     return (start: number): number | undefined => {
       const climbed = new Set<number>();
       let id: number | undefined = start;
       while (id !== undefined && !known.has(id) && !climbed.has(id) && !found(id)) {
         climbed.add(id);
-        id = treeParent(id);
+        id = up(id);
       }
       const answer = id === undefined || climbed.has(id) ? undefined : known.has(id) ? known.get(id) : id;
       for (const passed of climbed) known.set(passed, answer);
@@ -95,9 +95,14 @@ export function effectiveStoreyResolver(
   const isProjectType = (id: number) => normalizeIfcTypeName(context.typeName(id)) === 'IfcProject';
   const rootId = spatial.project.expressId;
   const projectOf = climber(isProjectType(rootId) ? (id) => id === rootId : isProjectType);
-  const nearestStorey = climber(isStorey);
   /** Only a storey the project holds counts, as in the parsed model (#4310). */
   const inProject = (storeyId: number) => projectOf(storeyId) !== undefined;
+  /** A space that is part of the building, say, is on the first storey that contains it, as in `storeyContaining`. */
+  const nearestStorey = climber(isStorey, (id) => {
+    const parent = treeParent(id);
+    if (parent === undefined || !isSpace(id) || isSpace(parent) || isStorey(parent)) return parent;
+    return parentsOf(id, RelationshipType.ContainsElements).find((container) => isStorey(container) && inProject(container)) ?? parent;
+  });
   const storeyOfSpace = (spaceId: number): number | undefined => {
     const storeyId = nearestStorey(spaceId);
     return storeyId !== undefined && inProject(storeyId) ? storeyId : undefined;

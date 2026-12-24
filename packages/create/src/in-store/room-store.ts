@@ -4,7 +4,6 @@
 
 /** Canonical atomic Room graph writes over the native DCEL's candidates (#6232 D5). */
 import { editOwnershipRefusal } from '@ifc-lite/export';
-import { QuantityType } from '@ifc-lite/data';
 import { getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { recordSessionMutation, type StoreEditor } from '@ifc-lite/mutations';
 import { addSpaceToStore } from './space.js';
@@ -17,6 +16,7 @@ import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
 import { readAttributes } from './edit/placement-core.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
+import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
@@ -66,17 +66,8 @@ export function createRoomsInStore(store: IfcDataStore, editor: StoreEditor, sto
   });
 }
 
-function setRoomAreasInStore(editor: StoreEditor, id: number, areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }, height: number, lengthUnitScale = 1): void {
-  const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities';
-  view.setQuantity(id, qto, 'GrossFloorArea', areas.grossArea, QuantityType.Area);
-  view.setQuantity(id, qto, 'NetFloorArea', areas.netArea, QuantityType.Area);
-  view.setQuantity(id, qto, 'GrossVolume', areas.grossArea * height, QuantityType.Volume);
-  if (areas.grossPerimeter !== undefined) view.setQuantity(id, qto, 'GrossPerimeter', areas.grossPerimeter / lengthUnitScale, QuantityType.Length);
-  if (areas.netPerimeter !== undefined) view.setQuantity(id, qto, 'NetPerimeter', areas.netPerimeter / lengthUnitScale, QuantityType.Length);
-}
-
 /** Preserve root identity, placement, metadata and links while replacing only its profile. */
-export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }): void {
+export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: SpaceAreas): void {
   const ownership = editOwnershipRefusal(store, editor.getMutationView(), [chain.extrudedSolidId], new Set([id]));
   if (ownership) throw new Error(ownership);
   const origin = chain.placementOrigin;
@@ -84,7 +75,7 @@ export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEdit
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 1, `#${emitted.solidPosition}`);
   editor.setPositionalAttribute(chain.extrudedSolidId, 2, `#${emitted.direction}`);
-  setRoomAreasInStore(editor, id, areas, chain.thickness, getModelLengthUnitScale(store));
+  setSpaceAreasInStore(store, editor, id, areas, chain.thickness);
 }
 
 export function updateRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, boundary: RoomBoundary, roomsOn: (storeyId: number) => readonly RoomCandidate[]): RoomUpdate {
@@ -207,7 +198,7 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
 /** Give the rooms cut from `plan` its metadata, except the areas, which are their own. */
 function carryRoomMetadata(store: IfcDataStore, draft: StoreEditor, { link, chain, cut }: RoomPlan, added: readonly number[], options: AuthoringGuidOptions): void {
   cloneElementMetadata(store, draft.getMutationView(), draft, link.expressId, [...added], options.guidRandom);
-  added.forEach((id, i) => setRoomAreasInStore(draft, id, areasOf(cut[i]), chain.thickness, getModelLengthUnitScale(store)));
+  added.forEach((id, i) => setSpaceAreasInStore(store, draft, id, areasOf(cut[i]), chain.thickness, true));
 }
 
 /** Native layout edit keeps the larger split/merged room identity and its metadata; every other piece of a split room becomes a room (#14642). */

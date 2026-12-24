@@ -35,9 +35,7 @@ type PlacementActions = Pick<MutationSlice,
 function placementRefusal(get: MutationGet, modelId: string, expressId: number): Refusal | null {
   const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
   const dataStore = get().models.get(modelId)?.ifcDataStore;
-  if (denial || !dataStore) return denial;
-  const reason = otherUnitsRefusal(dataStore, get().mutationViews.get(modelId), [expressId]);
-  return reason === null ? null : { reason };
+  return denial ?? (dataStore ? otherUnitsRefusal(dataStore, get().mutationViews.get(modelId), [expressId]) : null);
 }
 
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({

@@ -80,7 +80,7 @@ export function writeElementProfile(target: ModelEditTarget, expressId: number, 
   write: (updates: Array<{ entityId: number; index: number; value: number | string }>) => void,
 ): ElementProfileOutcome {
   const units = otherUnitsRefusal(target.dataStore, target.view, [expressId]);
-  if (units) return { ok: false, reason: units };
+  if (units) return refused(units);
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);
   if (!chain) return refused(editRefusal('editRefusal.profileNotEditable'));

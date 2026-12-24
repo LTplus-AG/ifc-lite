@@ -39,8 +39,8 @@ function owningProjects(store: IfcDataStore, id: number): number[] {
   return [...reached].filter((owner) => projects.has(owner));
 }
 
-/** Why the geometry of one of `ids` (elements or storeys) cannot be edited, or null. Null at once for a file in one set of units. */
-export function otherUnitsRefusal(store: IfcDataStore, view: MutablePropertyView | null | undefined, ids: Iterable<number>): string | null {
+/** The first of `ids` (elements or storeys) whose geometry cannot be edited, or null. Null at once for a file in one set of units. */
+export function idInOtherUnits(store: IfcDataStore, view: MutablePropertyView | null | undefined, ids: Iterable<number>): number | null {
   const others = projectsInOtherUnits(store);
   if (others.size === 0) return null;
   for (const id of ids) {
@@ -48,11 +48,16 @@ export function otherUnitsRefusal(store: IfcDataStore, view: MutablePropertyView
     const projects = owningProjects(store, id);
     const storey = effectiveStoreyId(store, view, id);
     if (storey !== undefined) projects.push(...owningProjects(store, storey));
-    if (projects.some((project) => others.has(project))) {
-      return `#${id} belongs to a project in other units than the file's first project, so its geometry cannot be edited`;
-    }
+    if (projects.some((project) => others.has(project))) return id;
   }
   return null;
+}
+
+/** Why the geometry of one of `ids` cannot be edited, or null. */
+export function otherUnitsRefusal(store: IfcDataStore, view: MutablePropertyView | null | undefined, ids: Iterable<number>): string | null {
+  const id = idInOtherUnits(store, view, ids);
+  return id === null ? null
+    : `#${id} belongs to a project in other units than the file's first project, so its geometry cannot be edited`;
 }
 
 /** Throws {@link otherUnitsRefusal}. */

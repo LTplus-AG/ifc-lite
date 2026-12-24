@@ -43,6 +43,7 @@ export const editRefusalsRu = {
   'editRefusal.scan.provenance': '{id} — не удалось записать сведения о происхождении',
   'editRefusal.scan.noGlobalId': '{id} — у созданного элемента нет GlobalId',
   'editRefusal.element': '{id} — {reason}',
+  'editRefusal.otherUnits': '#{id} относится к проекту с другими единицами измерения, чем первый проект файла, поэтому его геометрию нельзя редактировать',
   'editRefusal.nothingWritten': 'Ничего не записано',
   'editRefusal.noValuesChanged': 'Значения не изменились',
 } as const;

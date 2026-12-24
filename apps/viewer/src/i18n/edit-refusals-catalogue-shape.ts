@@ -47,6 +47,7 @@ const shape = {
   'scan.provenance': ['id'],
   'scan.noGlobalId': ['id'],
   'element': ['id', 'reason'],
+  'otherUnits': ['id'],
   'nothingWritten': [],
   'noValuesChanged': [],
 } as const satisfies Record<Key, readonly string[]>;

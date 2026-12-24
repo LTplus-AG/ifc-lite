@@ -1,1 +1,1 @@
-bash "$HERE/jobs/a4-14903.sh"
+env HERE="$HERE" TIP="$SHA" bash "$HERE/jobs/a4-14903.sh"

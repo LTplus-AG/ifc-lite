@@ -145,6 +145,11 @@ export {
 } from './ifc-schema/index.js';
 export { getAttributeXsdTypes } from './ifc-schema/attribute-xsd-types.js';
 export { expandTypeNamesToDescendants } from './ifc-schema/descendants.js';
+export {
+  getNonEntityTypeNamesUpper,
+  schemaEntityAttributeNames,
+  resolveSchemaEntityAttributeNames,
+} from './ifc-schema/entity-attribute-names.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser
 // categorizer, geometry routers) can walk the inheritance chain across

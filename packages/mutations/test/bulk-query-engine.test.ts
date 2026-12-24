@@ -729,4 +729,55 @@ describe('BulkQueryEngine: created entities follow the model schema (#14984)', (
     expect(engine.select({ namePattern: '^Layer-2$' })).toEqual([1]);
     expect(typeLookups).toBe(0);
   });
+
+  it('#15086: retyping a parsed IfcWall to known 0-attribute IfcVertex drops Name matches across IFC2X3/IFC4/IFC4X3, while unknown and non-entity types keep fallback', () => {
+    const nonEntityTypes = [
+      'IfcBinary',
+      'IfcArcIndex',
+      'IfcLineIndex',
+      'IfcComplexNumber',
+      'IfcCompoundPlaneAngleMeasure',
+      'IfcPropertySetDefinitionSet',
+    ];
+
+    for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+      const entities = makeEntities(1);
+      entities.getTypeName = () => 'IfcWall';
+      const view = new MutablePropertyView(null, 'model-1');
+      view.setOnDemandExtractor(() => []);
+      const engine = new BulkQueryEngine(
+        entities,
+        view,
+        null,
+        { get: () => 'OriginalWall' },
+        undefined,
+        schema,
+      );
+
+      view.setAttribute(1, 'Name', 'RenamedWall');
+      expect(engine.select({ namePattern: '^RenamedWall$' }), schema).toEqual([1]);
+
+      view.setEntityType(1, 'IfcVertex');
+      expect(engine.select({ namePattern: '^RenamedWall$' }), schema).toEqual([]);
+      expect(engine.select({ namePattern: '^OriginalWall$' }), schema).toEqual([]);
+
+      view.removeTypeMutation(1);
+      expect(engine.select({ namePattern: '^RenamedWall$' }), schema).toEqual([1]);
+
+      view.setEntityType(1, 'IfcUnknownVendorClass');
+      expect(engine.select({ namePattern: '^RenamedWall$' }), schema).toEqual([1]);
+
+      for (const definedType of nonEntityTypes) {
+        view.setEntityType(1, definedType);
+        expect(engine.select({ namePattern: '^RenamedWall$' }), `${schema}:${definedType}`).toEqual([1]);
+        const res = engine.execute({
+          select: { namePattern: '^RenamedWall$' },
+          action: { type: 'SET_ATTRIBUTE', attribute: 'Name', value: 'Next' },
+        });
+        expect(res.errors, `${schema}:${definedType}`).toEqual([
+          `Entity 1: ${definedType} is not a class in the bundled IFC schemas, so Name cannot be checked`,
+        ]);
+      }
+    }
+  });
 });

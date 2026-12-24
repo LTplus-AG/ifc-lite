@@ -131,7 +131,7 @@ interface PresetCache extends MaterialEditState {
 
 const caches = new WeakMap<object, PresetCache>();
 
-function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
+function cacheFor({ dataStore, view }: Pick<ViewerEntityStore, 'dataStore' | 'view'>): PresetCache {
   const revision = view?.getMutationRevision() ?? -1;
   let cache = caches.get(dataStore);
   if (cache?.view === view && cache.revision === revision) return cache;
@@ -217,6 +217,11 @@ export function createPhotorealPresetLookup(
     cache.byId.set(key, preset);
     return preset;
   };
+}
+
+/** Stays the same over every edit that cannot change a material preset of `dataStore`'s elements. */
+export function photorealPresetKey(dataStore: IfcDataStore, view: MutablePropertyView | null): number {
+  return objectIdentity(cacheFor({ dataStore, view }));
 }
 
 /**

@@ -23,7 +23,7 @@ import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
 import {
   assertClashPairCurrent,
   captureClashPairGuard,
-  needsStoredFocusRead,
+  needsStoredOperand,
   resolveClashElementOnDemand,
   resolveClashPairWithStoredShapes,
   type ResolvedFocusGeometry,
@@ -130,15 +130,26 @@ export function createClashFocus(options: {
       const pair = [a && read(clash.a), b && read(clash.b)] as const;
       return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
     };
-    const storedMissing = Boolean(a && b && needsStoredFocusRead(state, clash.a, clash.b, syncA, syncB));
+    const needsStoredA = Boolean(a && needsStoredOperand(state, clash.a, syncA));
+    const needsStoredB = Boolean(b && needsStoredOperand(state, clash.b, syncB));
+    const storedMissing = Boolean(a && b && (needsStoredA || needsStoredB));
+    const isDeletedStored = (ref: ClashElementRef, needsStored: boolean): boolean => {
+      if (!needsStored) return false;
+      const localId = state.resolveGlobalIdInModel(ref.model, ref.ref)?.expressId ?? ref.ref;
+      return Boolean(state.getMutationView(ref.model)?.isDeleted(localId));
+    };
     const canUseCache = (): boolean => {
-      if (storedMissing && (hasLiveA || hasLiveB)) return false;
       if (!clashElementCachePlacementIsCurrent(state)) return false;
-      const modelA = state.models.get(clash.a.model);
-      const modelB = state.models.get(clash.b.model);
+      const modelA = needsStoredA ? state.models.get(clash.a.model) : undefined;
+      const modelB = needsStoredB ? state.models.get(clash.b.model) : undefined;
       if ((modelA && storedShapesDisplaced(state, modelA)) || (modelB && storedShapesDisplaced(state, modelB))) return false;
       if (hasLiveA && !geometryMatches(syncA, keptCopy(clash.a))) return false;
       if (hasLiveB && !geometryMatches(syncB, keptCopy(clash.b))) return false;
+      if (storedMissing && (hasLiveA || hasLiveB)) {
+        // Live operand matches the cached copy: keep the historical cache pair only
+        // when the stored partner was deleted (OPFS readback would filter it out).
+        return isDeletedStored(clash.a, needsStoredA) || isDeletedStored(clash.b, needsStoredB);
+      }
       return true;
     };
     const [elA, elB] = (hasLiveA && hasLiveB)
@@ -185,7 +196,12 @@ export function createClashFocus(options: {
         cb.frameSelection?.();
       }
     });
-    const guard = captureClashPairGuard(clash.a, clash.b);
+    const storedCoordModels = new Set<string>();
+    if (!(elA && elB)) {
+      if (needsStoredA) storedCoordModels.add(clash.a.model);
+      if (needsStoredB) storedCoordModels.add(clash.b.model);
+    }
+    const guard = captureClashPairGuard(clash.a, clash.b, storedCoordModels);
     const mySolidRequestSeq = useViewerStore.getState().clashSolidRequestSeq;
     const isStillCurrent = () => {
       const s = useViewerStore.getState();

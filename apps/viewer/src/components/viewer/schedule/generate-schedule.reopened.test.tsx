@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import { registerLocale, setLocale } from '@/i18n';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { acquireScheduleRuntime } from '@/lib/schedule/runtime';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -133,14 +134,22 @@ it('#14770 turned geometry-only reopened model surfaces the localized displaceme
     assert.doesNotMatch(description, /spatial hierarchy/i, 'does not fall back to the missing-hierarchy tooltip');
     assert.match(root.textContent ?? '', /house/i, 'empty state also explains why Generate is blocked');
 
+    // Switching locale while the model remains turned updates the localized reason.
+    registerLocale('de-test', { 'modelLoad.shapesDisplaced': 'Verdreht: {model}' });
+    act(() => { setLocale('de-test'); });
+    const localizedDesc = describedById ? document.getElementById(describedById)?.textContent ?? '' : '';
+    assert.equal(localizedDesc, 'Verdreht: house', 'disabled Generate button updates its reason when locale switches');
+    assert.match(root.textContent ?? '', /Verdreht: house/, 'empty state updates its reason when locale switches');
+
     // Opening the dialog directly (e.g. via command palette) also shows the displacement reason.
     act(() => { useViewerStore.getState().setGenerateScheduleDialogOpen(true); });
     const dialogText = document.body.textContent ?? '';
-    assert.match(dialogText, /house/i, 'dialog shows localized displacement reason when turned');
+    assert.match(dialogText, /Verdreht: house/, 'dialog shows localized displacement reason when turned');
 
     turn(0);
     assert.equal(generateBtn()!.disabled, false, 'Generate button re-enabled when returned to heading 0');
   } finally {
+    setLocale('en');
     cleanup();
     stop();
   }

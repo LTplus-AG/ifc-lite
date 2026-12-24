@@ -27,6 +27,7 @@ import { waitFor } from '@/test/render.js';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { clashElementCache, clashElementIdentity } from './element-cache';
+import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { createClashFocus } from './clash-native-focus';
 
 before(installBrowser);
@@ -401,4 +402,146 @@ it('#14770 rapid focus clicks coalesce in-flight reads per model generation and 
     'm3 publishes contact lines after its read resolves',
   );
   assert.equal(useViewerStore.getState().clashSelectedId, 'clash-m3');
+
+  // Queued model m2 remeshed while waiting behind m1 WITHOUT changing focus: skipped without reading disk.
+  const m1Block = deferred<MeshData[]>();
+  let m2RemeshReads = 0;
+  setOpfsAnalysisBacking(baseStore, { ...backing, readMeshes: () => m1Block.promise });
+  setOpfsAnalysisBacking(m2Model.ifcDataStore!, {
+    ...getOpfsAnalysisBacking(m2Model.ifcDataStore!)!,
+    readMeshes: async () => { m2RemeshReads++; return [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1])]; },
+  });
+  assert.equal(focus.focusClash(flatClash), true);
+  assert.equal(focus.focusClash(clashFor('clash-m2-remesh', 'm2', m2Model.idOffset ?? 0)), true);
+  // Remesh m2 while it waits in the read queue, keeping clash-m2-remesh selected.
+  useViewerStore.setState(({ models }) => {
+    const next = new Map(models);
+    const cur = next.get('m2')!;
+    next.set('m2', { ...cur, geometryResult: { ...cur.geometryResult!, meshes: [wall(1 + (cur.idOffset ?? 0), 9, [1, 0, 0, 1])] } });
+    return { models: next };
+  });
+  m1Block.resolve([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+  await waitFor(
+    () => useViewerStore.getState().clashSolidStatus === 'unavailable' && useViewerStore.getState().clashErrorKind === 'stale',
+    'queued model remeshed while waiting rejects without reading disk',
+  );
+  assert.equal(m2RemeshReads, 0, 'obsolete queued model must not be read from disk');
+});
+
+it('#14770 deleting stored A with an unchanged live B keeps the cached pair, while editing B rejects it', async () => {
+  await firstOpening();
+  await reopen();
+  const baseModel = useViewerStore.getState().models.get(MODEL)!;
+  const oldWall1 = wall(1, 0, [1, 0, 0, 1]);
+  const liveWall3 = resolveClashElementOnDemand(mixedClash.b);
+  assert.ok(liveWall3, 'setup: live instanced wall 3 resolves on demand');
+  clashElementCache.current = new Map([
+    [clashElementIdentity(mixedClash.a), {
+      ...mixedClash.a,
+      positions: oldWall1.positions.slice(),
+      indices: oldWall1.indices.slice(),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }],
+    [clashElementIdentity(mixedClash.b), {
+      ...mixedClash.b,
+      positions: liveWall3.positions.slice(),
+      indices: liveWall3.indices.slice(),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }],
+  ]);
+
+  // Delete stored wall 1 while live instanced wall 3 is unchanged -> cached pair still draws.
+  const view = editable();
+  assert.ok(view.deleteEntity(1));
+  useViewerStore.setState((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+  const focus = makeFocus({ computeSolid: async () => FAKE_SOLID });
+  assert.equal(focus.focusClash(mixedClash), true);
+  assert.ok((useViewerStore.getState().clashContactLines?.vertices.length ?? 0) >= 6, 'deleted stored A + unchanged live B uses cached pair');
+
+  // Now pair deleted stored wall 1 with an EDITED resident partner B -> stale cache is rejected.
+  federationRegistry.registerModel(MODEL, 7);
+  const residentOffset = federationRegistry.registerModel('resident-edit', 7);
+  const residentRef = 2 + residentOffset;
+  const oldB = wall(residentRef, 0.5, [0, 0, 1, 1]);
+  const editedB = wall(residentRef, 0.75, [0, 0, 1, 1]);
+  useViewerStore.setState(({ models }) => ({
+    models: new Map(models).set('resident-edit', {
+      ...fixtureModel('resident-edit', { idOffset: residentOffset }),
+      ifcDataStore: { ...baseModel.ifcDataStore! },
+      maxExpressId: 7,
+      geometryResult: { ...baseModel.geometryResult!, meshes: [editedB] },
+    }),
+  }));
+  const editedPairClash: Clash = {
+    id: 'clash-deleted-a-edited-b',
+    rule: 'all',
+    status: 'hard',
+    severity: 'major',
+    a: { model: MODEL, ref: 1, key: `${MODEL}:1`, tag: 'IfcWall' },
+    b: { model: 'resident-edit', ref: residentRef, key: `resident-edit:${residentRef}`, tag: 'IfcWall' },
+    point: [0.75, 0.5, 0.5],
+    bounds: { min: [0.5, 0, 0], max: [1, 1, 1] },
+    distance: -0.5,
+  };
+  clashElementCache.current = new Map([
+    [clashElementIdentity(editedPairClash.a), {
+      ...editedPairClash.a,
+      positions: oldWall1.positions.slice(),
+      indices: oldWall1.indices.slice(),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }],
+    [clashElementIdentity(editedPairClash.b), {
+      ...editedPairClash.b,
+      positions: oldB.positions.slice(),
+      indices: oldB.indices.slice(),
+      bounds: { min: [0.5, 0, 0], max: [1.5, 1, 1] },
+    }],
+  ]);
+  assert.equal(focus.focusClash(editedPairClash), true);
+  await waitFor(() => useViewerStore.getState().clashSolidStatus === 'unavailable', 'edited B rejects stale cached pair when stored A is deleted');
+  assert.equal(useViewerStore.getState().clashContactLines, null, 'stale cache copies must not draw when live B was edited');
+});
+
+it('#14770 two live GPU occurrences in a turned reopened model still draw contact lines and solid', async () => {
+  await firstOpening([[3, 0], [4, 0.5]]);
+  await reopen();
+  // Turn the reopened model (which still has unrelated stored flat walls 1, 2, 5).
+  useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([
+      [MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }],
+    ])),
+  });
+  const instancedClash: Clash = {
+    id: 'clash-inst-3-4',
+    rule: 'all',
+    status: 'hard',
+    severity: 'major',
+    a: { model: MODEL, ref: 3, key: `${MODEL}:3:inst:0:0`, tag: 'IfcWall' },
+    b: { model: MODEL, ref: 4, key: `${MODEL}:4:inst:0:88`, tag: 'IfcWall' },
+    point: [0.75, 0.5, 0.5],
+    bounds: { min: [0.5, 0, 0], max: [1, 1, 1] },
+    distance: -0.5,
+  };
+  const focus = makeFocus({ computeSolid: async () => FAKE_SOLID });
+  assert.equal(focus.focusClash(instancedClash), true);
+  assert.ok((useViewerStore.getState().clashContactLines?.vertices.length ?? 0) >= 6, 'live GPU occurrences draw contact lines when turned');
+  await waitFor(() => useViewerStore.getState().clashSolidStatus === 'solid', 'solid settles without false stored-shape displacement refusal');
+  assert.equal(useViewerStore.getState().clashError, null);
+  assert.ok(useViewerStore.getState().clashSolidMesh);
+
+  // Turning AGAIN while a deferred solid is in flight still triggers the frame-change guard.
+  const pendingSolid = deferred<ClashIntersectionSolidResult>();
+  const guardedFocus = makeFocus({ computeSolid: () => pendingSolid.promise });
+  assert.equal(guardedFocus.focusClash(instancedClash), true);
+  useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([
+      [MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI, pivot: [0, 0, 0] }, locked: false }],
+    ])),
+  });
+  pendingSolid.resolve(FAKE_SOLID);
+  await waitFor(
+    () => useViewerStore.getState().clashSolidStatus === 'unavailable' && useViewerStore.getState().clashErrorKind === 'stale',
+    'frame change during deferred solid still drops stale solid for live GPU occurrences',
+  );
+  assert.equal(useViewerStore.getState().clashSolidMesh, null);
 });

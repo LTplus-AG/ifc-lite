@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
+import { useTranslation } from '@/i18n';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
@@ -95,6 +96,7 @@ export function scheduleGeometryContextForModel(
  * never re-rendering or rebuilding stored height rows on unrelated property edits.
  */
 function useScheduleGeometryInvalidation(sourceModelId: string | null) {
+  const { locale } = useTranslation();
   const mutationView = useViewerStore((s) => (sourceModelId ? s.mutationViews.get(sourceModelId) ?? null : null));
   const shapeRevision = useViewerStore((s) => {
     if (!sourceModelId) return 0;
@@ -103,7 +105,7 @@ function useScheduleGeometryInvalidation(sourceModelId: string | null) {
   });
   const geometryContentVersion = useViewerStore((s) => (sourceModelId ? s.geometryContentVersion : 0));
   const heading = useViewerStore((s) => (sourceModelId ? placementFor(s.modelPlacement, sourceModelId).rotation.angle : 0));
-  return { mutationView, shapeRevision, geometryContentVersion, heading };
+  return { mutationView, shapeRevision, geometryContentVersion, heading, locale };
 }
 
 /** O(1) availability of height-slice geometry for the active schedule source model. */
@@ -113,13 +115,13 @@ export function useScheduleGeometryAvailability(
   enabled = true,
 ): ScheduleGeometryAvailability {
   const sourceModelId = enabled ? resolveScheduleSourceModelId(models, activeModelId) : null;
-  const { mutationView, shapeRevision, geometryContentVersion, heading } = useScheduleGeometryInvalidation(sourceModelId);
+  const { mutationView, shapeRevision, geometryContentVersion, heading, locale } = useScheduleGeometryInvalidation(sourceModelId);
   return useMemo(() => {
     if (!sourceModelId) return NO_SCHEDULE_GEOMETRY;
     return scheduleGeometryAvailabilityForModel(useViewerStore.getState(), models.get(sourceModelId));
-    // Recompute only when geometry, shape edits, or model heading change.
+    // Recompute only when geometry, shape edits, model heading, or UI locale change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, sourceModelId, mutationView, shapeRevision, geometryContentVersion, heading]);
+  }, [models, sourceModelId, mutationView, shapeRevision, geometryContentVersion, heading, locale]);
 }
 
 /** Mesh inputs for the geometry-slice schedule strategy, scoped to one model. */
@@ -129,11 +131,11 @@ export function useScheduleGeometryContext(
   enabled = true,
 ): GenerateModelContext | null {
   const sourceModelId = enabled ? resolveScheduleSourceModelId(models, activeModelId) : null;
-  const { mutationView, shapeRevision, geometryContentVersion, heading } = useScheduleGeometryInvalidation(sourceModelId);
+  const { mutationView, shapeRevision, geometryContentVersion, heading, locale } = useScheduleGeometryInvalidation(sourceModelId);
   return useMemo(() => {
     if (!sourceModelId) return null;
     return scheduleGeometryContextForModel(useViewerStore.getState(), models.get(sourceModelId));
-    // Recompute only when geometry, shape edits, or model heading change.
+    // Recompute only when geometry, shape edits, model heading, or UI locale change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, sourceModelId, mutationView, shapeRevision, geometryContentVersion, heading]);
+  }, [models, sourceModelId, mutationView, shapeRevision, geometryContentVersion, heading, locale]);
 }

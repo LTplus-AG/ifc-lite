@@ -62,7 +62,7 @@ import { isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { convertStepLineFlattening } from './schema-style-flatten.js';
+import { convertStepLineFlattening } from './schema-style-flatten.js'; import { noteRoundedRecord } from './rounded-records.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
@@ -92,7 +92,7 @@ export interface SourceIterationContext {
     attributeMutations: Map<string, string> | undefined,
     sourceSchema: IfcSchemaVersion,
     overlayActive: boolean,
-    onRejected?: (attrName: string, value: string) => void,
+    onRejected?: (attrName: string, reason: string) => void,
   ) => SourceLineMutations;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  the overlay-created-entities block. */
@@ -358,7 +358,7 @@ export function writeSourceEntityLines(
       // This pass is full-export-only, so there is nothing to gate.
       nominateDeliveredInPlaceEdits(pass.modifications, expressId, mutated, pass.inPlaceNominees);
 
-      write(nextEntityText);
+      write(nextEntityText); noteRoundedRecord(pass, expressId, mutated.type, mutated.rounded);
       // Its elements that left only some of its sets, right beside it (#14583).
       if (pass.relationSplits.has(expressId)) {
         splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);

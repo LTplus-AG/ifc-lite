@@ -15,11 +15,14 @@ import type { EffectiveEntityIndex } from './effective-index.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
-import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
+import { escapeStepString, quantityTypeToIfcType } from './step-serialization.js';
 import type { SourceMembers } from './step-pset-copy-on-write.js';
-import { renamedMemberLine } from './step-renamed-members.js';
+import { renamedMemberLine, type MemberCopy } from './step-renamed-members.js';
+import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
 import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
+import { changedCount, quantityValueToken, wholeCountMeasure } from './quantity-count-value.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import {
   type PropertySetContext,
   findUnitId,
@@ -145,8 +148,11 @@ export function generatePropertySetEntities(
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
-): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
+  target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
+  const memberCopies: MemberCopy[] = [];
   let count = 0;
   const generatedTypeOwnedPsetIds = new Map<string, number>();
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
@@ -190,7 +196,9 @@ export function generatePropertySetEntities(
           propertyIds.push(source.id);
         } else {
           const id = ctx.allocateExpressId();
-          lines.push(renamedMemberLine(ctx, source.id, id, prop.name));
+          const copy = renamedMemberLine(ctx, source.id, id, prop.name);
+          lines.push(copy.line);
+          memberCopies.push(copy);
           propertyIds.push(id);
           count++;
         }
@@ -221,7 +229,9 @@ export function generatePropertySetEntities(
       const explicitDataType = sourceEnum?.declaredDataType !== undefined
         ? (sourceEnum.declaredDataType ?? undefined)
         : ctx.mutationView?.getPropertyMutation?.(entityId, pset.name, prop.name)?.dataType?.trim() || undefined;
-      const valueStr = serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType);
+      const valueStr = wholeCountMeasure(serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType), target);
+      const changed = changedIntegerProperty(ctx.dataStore, entityId, propId, pset.name, prop, valueStr);
+      if (changed !== null) changedValues.push(changed);
       // A unit the edit did not name stays the source member's own `Unit`
       // reference: `findUnitId` resolves length units only, so a mass, angle or
       // derived unit would be re-emitted as `$` (the property would then read in
@@ -275,13 +285,13 @@ export function generatePropertySetEntities(
     }
   }
 
-  return { lines, count, generatedTypeOwnedPsetIds };
+  return { lines, count, generatedTypeOwnedPsetIds, changedValues, memberCopies };
 }
 
 /** Canonical scalar quantity serialization shared by ordinary and type-owned writers. */
 export function generateQuantityAtom(
   ctx: PropertySetContext, q: Quantity, effective: EffectiveEntityIndex,
-  requireExplicitUnitReference = false,
+  requireExplicitUnitReference = false, target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
 ): { id: number; line: string } {
   const ifcType = quantityTypeToIfcType(q.type);
   // Type-owned writer admission must not silently reinterpret explicit intent (#7355).
@@ -294,7 +304,7 @@ export function generateQuantityAtom(
   const id = ctx.allocateExpressId();
   const unit = unitId !== null ? serializeValue(ref(unitId)) : '$';
   const formula = getAttributeNamesForSchema(ifcType, ctx.dataStore.schemaVersion).includes('Formula') ? ',$' : '';
-  const line = `#${id}=${ifcType}('${escapeStepString(q.name)}',$,${unit},${toStepReal(q.value)}${formula});`;
+  const line = `#${id}=${ifcType}('${escapeStepString(q.name)}',$,${unit},${quantityValueToken(q, target)}${formula});`;
   return { id, line };
 }
 
@@ -311,8 +321,10 @@ export function generateQuantitySetEntities(
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
-): { lines: string[]; count: number; generatedSetIds: number[] } {
+  target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+): { lines: string[]; count: number; generatedSetIds: number[]; changedValues: ChangedValue[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
   const generatedSetIds: number[] = [];
   let count = 0;
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
@@ -324,7 +336,9 @@ export function generateQuantitySetEntities(
     const quantityIds: number[] = [];
 
     for (const q of qset.quantities) {
-      const atom = generateQuantityAtom(ctx, q, effective, typeOwned);
+      const atom = generateQuantityAtom(ctx, q, effective, typeOwned, target);
+      const changed = changedCount(ctx.dataStore, entityId, atom.id, qset.name, q, target);
+      if (changed !== null) changedValues.push(changed);
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
 
@@ -354,5 +368,5 @@ export function generateQuantitySetEntities(
     lines.push(relLine);
   }
 
-  return { lines, count, generatedSetIds };
+  return { lines, count, generatedSetIds, changedValues };
 }

@@ -112,6 +112,7 @@ mod schema_retyped;
 mod schema_userdefined;
 mod schema_userdefined_label;
 mod schema_style_flatten;
+mod schema_quantity_number;
 mod schema_unrepresented;
 mod schema_typed_properties;
 mod schema_unrooted_upgrade;

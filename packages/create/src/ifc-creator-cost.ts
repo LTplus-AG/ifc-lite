@@ -42,7 +42,7 @@
 import { esc, optStr, optEnum, refList } from './ifc-creator-math.js';
 import {
   COST_ITEM_TYPES, COST_SCHEDULE_TYPES, QUANTITY_KINDS,
-  assertOneOf, isIntegerMeasure, validateArithmeticOperator, validateTypedValue,
+  assertOneOf, assertStepIntegerRange, isIntegerMeasure, validateArithmeticOperator, validateTypedValue,
   type CostSchema,
 } from './cost-authoring-rules.js';
 import type {
@@ -219,8 +219,11 @@ export function emitPhysicalQuantity(
   if (!Number.isFinite(params.Value)) {
     throw new Error(`${context} value must be a finite number`);
   }
-  if (params.Kind === 'IfcQuantityCount' && schema === 'IFC4X3' && !Number.isInteger(params.Value)) {
-    throw new Error(`${context} value must be a finite integer in IFC4X3 (IfcCountMeasure is INTEGER)`);
+  if (params.Kind === 'IfcQuantityCount' && schema === 'IFC4X3') {
+    if (!Number.isInteger(params.Value)) {
+      throw new Error(`${context} value must be a finite integer in IFC4X3 (IfcCountMeasure is INTEGER)`);
+    }
+    assertStepIntegerRange(params.Value, context);
   }
   if (params.Kind !== 'IfcQuantityNumber' && params.Value < 0) {
     throw new Error(`${context} value must be non-negative, got ${params.Value}`);

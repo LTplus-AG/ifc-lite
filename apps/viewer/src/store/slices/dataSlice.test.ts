@@ -338,7 +338,7 @@ describe('DataSlice', () => {
     it('keeps colors restored by resetMeshColors when a later batch is appended to the active model', () => {
       seedTwoModels();
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(1)] as any);
-      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
+      state.overrideMeshColors(new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]));
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [createMockMesh(2)] as any);
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 0, 1, 1], 'override survived the first append');
 
@@ -766,8 +766,39 @@ describe('DataSlice', () => {
       });
     }
 
+    const PAINT: [number, number, number, number] = [0, 0, 1, 1], OWN = [1, 0, 0, 1];
+    const colours = () => ['active', 'loading'].map((id) => state.models.get(id)?.geometryResult?.meshes[0].color);
+
+    it('#14917: an override paints every model that has one of the elements, and the reset restores them all', () => {
+      state.overrideMeshColors(new Map([[1, PAINT], [2, PAINT]]));
+      assert.deepStrictEqual(colours(), [PAINT, PAINT]);
+      state.resetMeshColors();
+      assert.deepStrictEqual(colours(), [OWN, OWN]);
+      assert.strictEqual(state.geometryResult, state.models.get('active')?.geometryResult);
+      assert.deepStrictEqual([...state.pendingMeshColorUpdates!], [[1, OWN], [2, OWN]]);
+      assert.strictEqual(state.meshColorBackup, null);
+    });
+
+    it('#14917: an override keeps the geometry object of a model without any of the elements', () => {
+      const { geometryResult } = state;
+      state.overrideMeshColors(new Map([[2, PAINT]]));
+      assert.strictEqual(state.geometryResult, geometryResult);
+      assert.deepStrictEqual(colours(), [OWN, PAINT]);
+    });
+
+    for (const replaced of ['active', 'loading']) {
+      it(`#14917: new geometry of the ${replaced} model drops its part of the colour backup alone`, () => {
+        state.overrideMeshColors(new Map([[1, PAINT], [2, PAINT]]));
+        const other = replaced === 'active' ? 2 : 1;
+        state.setGeometryResult(replaced, geometry(9));
+        assert.deepStrictEqual([...state.meshColorBackup!], [[other, OWN]]);
+        state.resetMeshColors();
+        assert.deepStrictEqual(colours(), [OWN, OWN]);
+      });
+    }
+
     it('keeps the colour backup of the active model', () => {
-      state.updateMeshColors('active', new Map([[1, [0, 0, 1, 1]]]), { override: true });
+      state.overrideMeshColors(new Map([[1, [0, 0, 1, 1]]]));
       state.setGeometryResult('loading', geometry(9));
       state.resetMeshColors();
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [1, 0, 0, 1]);
@@ -819,7 +850,7 @@ describe('DataSlice', () => {
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
 
       const updates = new Map<number, [number, number, number, number]>([[1, [0, 1, 0, 1]]]);
-      state.updateMeshColors(state.activeModelId, updates, { override: true }); // SET_COLORS: green
+      state.overrideMeshColors(updates); // SET_COLORS: green
       assert.deepStrictEqual(state.geometryResult?.meshes[0].color, [0, 1, 0, 1]);
 
       state.resetMeshColors();
@@ -833,8 +864,8 @@ describe('DataSlice', () => {
       const mesh = createMockMesh(1, [1, 0, 0, 1]); // original: red
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
 
-      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
-      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]), { override: true });
+      state.overrideMeshColors(new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]));
+      state.overrideMeshColors(new Map([[1, [0, 0, 1, 1] as [number, number, number, number]]]));
 
       state.resetMeshColors();
 
@@ -843,7 +874,7 @@ describe('DataSlice', () => {
 
     it('leaves the loader\'s IFC style colors alone — they are the model, not an override', () => {
       // The deferred style/material pass in useIfcLoader goes through
-      // updateMeshColors WITHOUT `override`. If it were backed up, a host's
+      // updateMeshColors, not overrideMeshColors. If it were backed up, a host's
       // RESET_COLORS would strip the model's own IFC colors back to the
       // pre-style default.
       const mesh = createMockMesh(1, [0.5, 0.5, 0.5, 1]); // pre-style default
@@ -862,7 +893,7 @@ describe('DataSlice', () => {
       state.appendGeometryBatch(ACTIVE_MODEL_ID, [mesh] as any);
       // Load-time style pass, then a host override on top of it.
       state.updateMeshColors(state.activeModelId, new Map([[1, [0.8, 0.6, 0.4, 1] as [number, number, number, number]]]));
-      state.updateMeshColors(state.activeModelId, new Map([[1, [1, 0, 0, 1] as [number, number, number, number]]]), { override: true });
+      state.overrideMeshColors(new Map([[1, [1, 0, 0, 1] as [number, number, number, number]]]));
 
       state.resetMeshColors();
 
@@ -875,7 +906,7 @@ describe('DataSlice', () => {
 
       // Another subsystem's claim on the overlay channel.
       state.setPendingColorUpdates(new Map([[1, [1, 1, 0, 1] as [number, number, number, number]]]));
-      state.updateMeshColors(state.activeModelId, new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]), { override: true });
+      state.overrideMeshColors(new Map([[1, [0, 1, 0, 1] as [number, number, number, number]]]));
 
       state.resetMeshColors();
 

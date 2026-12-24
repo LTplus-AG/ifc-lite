@@ -47,7 +47,7 @@ import {
   buildIfc5VisibleSet,
   getIfc5ChildrenForEntity,
 } from './ifc5-entity-maps.js';
-import { convertIfc5MeshesToUsd } from './ifc5-mesh-geometry.js';
+import { writeIfc5Geometry } from './ifc5-mesh-pieces.js';
 export { exportIfcxToStep } from './ifcx-to-step.js';
 export type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-types.js';
 
@@ -227,27 +227,7 @@ export class Ifc5Exporter {
       const children = options.changesOnly ? {} : getIfc5ChildrenForEntity(maps, expressId);
       if (Object.keys(children).length > 0) node.children = children;
 
-      // Geometry as USD mesh
-      if (options.includeGeometry !== false) {
-        const meshes = meshByEntity.get(expressId);
-        if (meshes && meshes.length > 0) {
-          if (meshes.some((mesh) => mesh.texture || mesh.textureRef)) {
-            nodes.push(...appearance.fragments(node, meshes, (mesh) => convertIfc5MeshesToUsd([mesh], this.geometryResult?.coordinateInfo)));
-            meshCount += meshes.length;
-          } else {
-            const usdMesh = convertIfc5MeshesToUsd(meshes, this.geometryResult?.coordinateInfo);
-            attributes['usd::usdgeom::mesh'] = usdMesh;
-
-            // Color/presentation
-            const [r, g, b, a] = meshes[0].color;
-            attributes['bsi::ifc::presentation::diffuseColor'] = [r, g, b];
-            if (a < 1.0) {
-              attributes['bsi::ifc::presentation::opacity'] = a;
-            }
-            meshCount++;
-          }
-        }
-      }
+      meshCount += writeIfc5Geometry(nodes, node, attributes, meshByEntity.get(expressId), appearance, this.geometryResult?.coordinateInfo);
 
       if (Object.keys(attributes).length > 0) node.attributes = attributes;
 

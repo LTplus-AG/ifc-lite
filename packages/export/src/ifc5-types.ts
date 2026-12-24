@@ -67,6 +67,7 @@ export interface Ifc5ExportResult {
   stats: {
     nodeCount: number;
     propertyCount: number;
+    /** Mesh nodes written: one per element in one colour, else one per colour, or per piece when textured (#14901). */
     meshCount: number;
     fileSize: number;
     /** Psets the exporter could not represent (see {@link recordIfEmptyPset}, #5201); check this is 0 before treating the export as complete. `unrepresentedPropertySets` names each one. */

@@ -5,13 +5,14 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, type IfcxNode, type IfcxPixels, type IfcxEncodedImage } from '@ifc-lite/ifcx';
 
+interface UsdTriangles { points: number[][]; faceVertexIndices: number[] }
+
 /** Packs canonical mesh fragments without evaluating styles or changing UV mappings. */
 export class Ifc5AppearanceWriter {
   readonly images: IfcxNode[] = [];
   private readonly imagePaths = new Map<string, string>();
   private readonly sourcePaths = new WeakMap<object, Map<string, string>>();
   private imageBytes = 0;
-  private nextFragment = 0;
 
   constructor(private readonly occupiedPaths: Set<string>, private readonly originals?: ReadonlyMap<string, IfcxEncodedImage>) {}
 
@@ -65,34 +66,38 @@ export class Ifc5AppearanceWriter {
     return path;
   }
 
-  fragments(
-    owner: IfcxNode,
-    meshes: MeshData[],
-    convert: (mesh: MeshData) => { points: number[][]; faceVertexIndices: number[] },
-  ): IfcxNode[] {
+  /**
+   * A child mesh node of `owner` with its own colour. Its path follows from the owner's, so other elements
+   * do not change it (#14901), and has no slash, which layered composition would take for a child reference.
+   */
+  part(owner: IfcxNode, index: number, color: MeshData['color'], mesh: UsdTriangles): IfcxNode & { attributes: Record<string, unknown> } {
     const children = owner.children ??= {};
+    const path = this.uniquePath(`ifclite-mesh-${owner.path.replaceAll('/', '-')}-${index + 1}`);
+    let name = `Appearance ${index + 1}`;
+    while (Object.hasOwn(children, name)) name += '_';
+    children[name] = path;
+    const [r, g, b, a] = color;
+    return { path, attributes: {
+      'usd::usdgeom::mesh': mesh,
+      'bsi::ifc::presentation::diffuseColor': [r, g, b],
+      'bsi::ifc::presentation::opacity': a,
+    } };
+  }
+
+  fragments(owner: IfcxNode, meshes: MeshData[], convert: (mesh: MeshData) => UsdTriangles): IfcxNode[] {
     return meshes.map((mesh, index) => {
-      const path = this.uniquePath(`ifclite-mesh-${this.nextFragment++}`);
-      let name = `Appearance ${index + 1}`;
-      while (Object.hasOwn(children, name)) name += '_';
-      children[name] = path;
-      const [r, g, b, a] = mesh.color;
-      const attributes: Record<string, unknown> = {
-        'usd::usdgeom::mesh': convert(mesh),
-        'bsi::ifc::presentation::diffuseColor': [r, g, b],
-        'bsi::ifc::presentation::opacity': a,
-      };
+      const part = this.part(owner, index, mesh.color, convert(mesh));
       const sampler = mesh.texture ?? mesh.textureRef;
       if (sampler) {
         if (typeof sampler.repeatS !== 'boolean' || typeof sampler.repeatT !== 'boolean') throw new Error('IFCX texture sampler wraps must be boolean.');
         if (!mesh.uvs || mesh.uvs.length !== mesh.positions.length / 3 * 2
           || !mesh.uvs.every(Number.isFinite)) throw new Error('Cannot export IFCX texture without a finite UV pair per vertex.');
-        attributes[IFCX_APPEARANCE] = {
+        part.attributes[IFCX_APPEARANCE] = {
           image: { ref: this.image(mesh) }, uvs: Array.from(mesh.uvs),
           repeatS: sampler.repeatS, repeatT: sampler.repeatT,
         };
       }
-      return { path, attributes };
+      return part;
     });
   }
 }

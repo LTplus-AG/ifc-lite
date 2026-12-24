@@ -32,7 +32,8 @@ function open(ids = false): MutablePropertyView {
 
 /** Undo and redo as a host writes them: the inverse edit, not recorded, and no word to the journal. */
 class Host {
-  constructor(readonly view = open()) {}
+  /** `named`: it names the record that it undoes or redoes. */
+  constructor(readonly view = open(), private readonly named = false) {}
   private readonly undoStack: Mutation[][] = [];
   private readonly redoStack: Mutation[][] = [];
   private readonly removed = new Map<number, NewEntity>();
@@ -68,6 +69,9 @@ class Host {
     this.undoStack.push(edit);
   }
   private apply(row: Mutation, direction: 'undo' | 'redo'): void {
+    if (this.named) this.view.replayRecord(row, direction, () => this.write(row, direction)); else this.write(row, direction);
+  }
+  private write(row: Mutation, direction: 'undo' | 'redo'): void {
     const { view } = this, { entityId: id, psetName = '', propName = '', attributeName = '' } = row;
     const undo = direction === 'undo', value = undo ? row.oldValue : row.newValue;
     if (row.setOverlay) return view.restoreSetOverlay(undo ? row.setOverlay.before : row.setOverlay.after);
@@ -429,9 +433,9 @@ describe('random edits, undos and redos (#14640)', () => {
   function randomEdit(random: () => number, view: MutablePropertyView): Edit {
     const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
     const id = pick([WALL, WALL, OTHER, ...view.getNewEntities().map(entity => entity.expressId)]);
-    const pset = pick([PSET, 'Pset_New']), name = pick(['Note', 'Gap', 'A']), value = pick(['good', 'x', 'y', null]);
-    const [amount, valueType, unit, dataType] = pick<readonly [string | number | null, PropertyValueType, string?, string?]>([
-      [value, Label], [value, Label], [value, PropertyValueType.Text, undefined, 'IFCTEXT'], [5, Integer], [5, Real], [5, Real, 'METRE', 'IFCLENGTHMEASURE'], [20, Real, 'MILLIMETRE']]);
+    const pset = pick([PSET, 'Pset_New']), name = pick(['Note', 'Gap', 'A', 'Remark']), value = pick(['good', 'x', 'y', null]);
+    const [amount, valueType, unit, dataType] = pick<readonly [string | number | null, PropertyValueType, (string | null)?, string?]>([
+      [value, Label], [value, Label], [value, PropertyValueType.Text, undefined, 'IFCTEXT'], [5, Integer], [5, Real], [5, Real, null], [5, Real, 'METRE', 'IFCLENGTHMEASURE'], [20, Real, 'MILLIMETRE']]);
     const qset = pick([QSET, 'Qto_New']), quantity = pick(['Long', 'Wide', 'A']), size = pick([1, 2, 3]), type = pick([Length, Area]);
     const attribute = pick(['Name', 'Tag']);
     return pick<Edit>([
@@ -439,10 +443,9 @@ describe('random edits, undos and redos (#14640)', () => {
       v => v.setProperty(id, pset, name, amount, valueType, unit, false, dataType),
       v => v.deleteProperty(id, pset, name),
       // Replacing an added set keeps rows of the old one, which the undo of a later edit then shows.
-      v => { if (!v.getPropertyMutationsForSet(id, pset).length) v.createPropertySet(id, pset, [{ name, value: amount, type: valueType, unit, dataType }, { name: 'B', value: 'b', type: Label }]); },
+      v => { if (!v.getPropertyMutationsForSet(id, pset).length) v.createPropertySet(id, pset, [{ name, value: amount, type: valueType, unit: unit ?? undefined, dataType }, { name: 'B', value: 'b', type: Label }]); },
       v => v.deletePropertySet(id, pset),
-      // A deleted quantity written again cannot be undone: its record names no earlier value.
-      v => { if (v.getQuantityMutation(id, qset, quantity)?.operation !== 'DELETE') v.setQuantity(id, qset, quantity, size, type); },
+      v => v.setQuantity(id, qset, quantity, size, type),
       v => v.deleteQuantity(id, qset, quantity),
       v => { if (!['Long', 'Wide', 'A'].some(name => v.getQuantityMutation(id, qset, name))) v.createQuantitySet(id, qset, [{ name: quantity, value: size, quantityType: type }]); },
       v => v.deleteQuantitySet(id, qset),
@@ -461,7 +464,7 @@ describe('random edits, undos and redos (#14640)', () => {
   }
 
   it.each(Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, run) => run + Number(process.env.JOURNAL_SEED ?? 0)))('replays the session, seed %i', seed => {
-    const random = generator(seed), host = new Host(open(seed % 2 === 1)), steps: string[] = [];
+    const random = generator(seed), host = new Host(open(seed % 2 === 1), seed % 4 > 1), steps: string[] = [];
     for (let step = 0; step < 40; step++) {
       const kind = random();
       if (kind < 0.5) host.edit(randomEdit(random, host.view));

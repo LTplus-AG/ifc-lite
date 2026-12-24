@@ -6,7 +6,7 @@
 import { attached, isReadOnly, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, withFileUnit } from './property-history-before.js';
+import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, unitKept, withFileUnit } from './property-history-before.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
@@ -185,7 +185,7 @@ export function writePropertyOverlay(
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
   const key = guardRenameKey(ctx, entityId, psetName, propName, 'edit');
   const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
-  const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior), unit = givenUnit ?? undefined;
+  const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior), unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);
   const setMasked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
@@ -194,6 +194,7 @@ export function writePropertyOverlay(
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {
+    dataType ??= prior.dataType; // kept and named like the unit
     const original = givenUnit === null ? withFileUnit(prior.renamedFrom, basePsets) : prior.renamedFrom;
     const property = overlayProperty(original.property.name, { operation: 'SET', value, valueType, unit, dataType }, original.property);
     renamedFrom = { ...original, property, edited: true, unitChanged: original.unitChanged || unit !== undefined };

@@ -278,3 +278,118 @@ it('replays and restores the records of an earlier version as before', () => {
   expect(shown(restored)).toEqual(shown(view));
   expect(restored.getMutations()).toEqual(records);
 });
+
+describe('a record that is undone or redone out of order', () => {
+  const unit = (view: MutablePropertyView) => view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit;
+  /** A renamed length with `1 METRE`, then 5 without a unit, which keeps the metre. */
+  const metres = (view: MutablePropertyView) => {
+    view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    return [view.setProperty(WALL, PSET, 'Moved', 1, Real, 'METRE'), view.setProperty(WALL, PSET, 'Moved', 5, Real)];
+  };
+  const whole = (view: MutablePropertyView, row: Mutation, direction: 'undo' | 'redo') =>
+    view.replayRecord(row, direction, () => view.restoreSetOverlay(row.setOverlay![direction === 'undo' ? 'before' : 'after']));
+
+  it('does not bring back the undone removal of a unit', () => {
+    const view = open();
+    metres(view);
+    const removal = view.setProperty(WALL, PSET, 'Moved', 5, Real, null);
+    property(view, removal, 'undo');
+    property(view, view.setProperty(WALL, PSET, 'Moved', 6, Real), 'undo');
+    expect([view.getPropertyValue(WALL, PSET, 'Moved'), unit(view)]).toEqual([5, 'METRE']);
+    expect(view.getMutations().find(row => row.id === removal.id)?.undone).toBe(true);
+    expectReplay(view);
+  });
+
+  it('keeps the unit that an edit took over from an undone one', () => {
+    const view = open(), [first, second] = metres(view);
+    property(view, first, 'undo');
+    expectReplay(view, 'after the undo of the first');
+    property(view, second, 'redo');
+    expect([view.getPropertyValue(WALL, PSET, 'Moved'), unit(view)]).toEqual([5, 'METRE']);
+    expectReplay(view, 'after the redo of the second');
+  });
+
+  it('keeps the measure type that an edit took over from an undone one', () => {
+    const view = open();
+    view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    const first = view.setProperty(WALL, PSET, 'Moved', 1, Real, undefined, false, 'IFCREAL'), second = view.setProperty(WALL, PSET, 'Moved', 5, Real);
+    property(view, first, 'undo');
+    property(view, second, 'redo');
+    expect(view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, dataType: 'IFCREAL', unit: 'MILLIMETRE' });
+    expectReplay(view);
+  });
+
+  it('brings back every edit that the undo of a set deletion shows again', () => {
+    const view = open();
+    view.setProperty(WALL, PSET, 'Note', 'first', Label);
+    const a = view.setProperty(WALL, PSET, 'Note', 'a', Label);
+    view.setProperty(WALL, PSET, 'Range', 'b', Label);
+    const before = shown(view), deletion = view.deletePropertySet(WALL, PSET);
+    property(view, a, 'undo');
+    whole(view, deletion, 'undo');
+    expect(shown(view)).toEqual(before);
+    expectReplay(view);
+  });
+
+  it('brings back every edit that the undo of a quantity set deletion shows again', () => {
+    const view = open();
+    view.setQuantity(WALL, 'Q', 'N0', 2, Length);
+    const a = view.setQuantity(WALL, 'Q', 'N0', 3, Length);
+    view.setQuantity(WALL, 'Q', 'N1', 4, Length);
+    const before = shown(view), deletion = view.deleteQuantitySet(WALL, 'Q');
+    replayQuantityMutation(view, a, 'undo', true);
+    whole(view, deletion, 'undo');
+    expect(shown(view)).toEqual(before);
+    expectReplay(view);
+  });
+});
+
+describe('an undo that writes nothing, fails, or is nested', () => {
+  const undone = (view: MutablePropertyView) => view.getMutations().map(row => row.undone);
+
+  it.each(['named', 'by value'])('deletes a quantity of the file again that was deleted and then set: %s', how => {
+    const view = open();
+    view.deleteQuantity(WALL, 'Q', 'N0');
+    const deleted = shown(view), edit = view.setQuantity(WALL, 'Q', 'N0', 3, Length), set = shown(view);
+    if (how === 'named') replayQuantityMutation(view, edit, 'undo', true); else view.deleteQuantity(WALL, 'Q', 'N0', true);
+    expect(shown(view)).toEqual(deleted);
+    expect(undone(view)).toEqual([undefined, true]);
+    expectReplay(view, 'after the undo');
+    replayQuantityMutation(view, edit, 'redo', true);
+    expect(shown(view)).toEqual(set);
+    expect(undone(view)).toEqual([undefined, undefined]);
+    expectReplay(view, 'after the redo');
+  });
+
+  it('marks nothing when nothing was written', () => {
+    const view = open(), edit = view.setProperty(WALL, PSET, 'Note', 'a', Label);
+    view.replayRecord(edit, 'undo', () => {});
+    expect(undone(view)).toEqual([undefined]);
+    // An early history does not say what an edit without an old value replaced: that undo is refused.
+    const quantity = view.setQuantity(WALL, 'Q', 'N0', 3, Length), { oldUnit: _, oldQuantityType: _type, ...early } = quantity;
+    view.replayRecord(quantity, 'undo', () => replayQuantityMutation(view, { ...early, oldValue: null }, 'undo', true));
+    expect(undone(view)).toEqual([undefined, undefined]);
+    expectReplay(view);
+  });
+
+  it('refuses a second record inside another one, and goes on after a failed write', () => {
+    const view = open(), a = view.setProperty(WALL, PSET, 'Note', 'a', Label), b = view.setProperty(WALL, PSET, 'Range', 'b', Label), before = shown(view);
+    expect(() => view.replayRecord(a, 'undo', () => property(view, b, 'undo'))).toThrow(/one record at a time/);
+    expect(shown(view)).toEqual(before);
+    expect(undone(view)).toEqual([undefined, undefined]);
+    expect(() => view.replayRecord(a, 'undo', () => { throw new Error('host'); })).toThrow('host');
+    expect(undone(view)).toEqual([undefined, undefined]);
+    view.replayRecord(a, 'undo', () => property(view, a, 'undo'));
+    expect(undone(view)).toEqual([true, undefined]);
+    expectReplay(view);
+  });
+
+  it('refuses a snapshot whose journal names a wrong kind of quantity type', () => {
+    const view = open(), options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+    view.setQuantity(WALL, 'Q', 'N0', 3, Length);
+    const text = snapshotOverlay(view, options);
+    expect(text).toContain('"oldQuantityType":0');
+    restoreOverlay(open(), text, options);
+    expect(() => restoreOverlay(open(), text.replace('"oldQuantityType":0', '"oldQuantityType":"length"'), options)).toThrow(TypeError);
+  });
+});

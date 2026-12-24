@@ -96,7 +96,7 @@ function journal(value: unknown): void {
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
-    optionalFlag(row.unitRemoved); optionalEnum(row.oldValueType); optionalText(row.oldDataType);
+    optionalFlag(row.unitRemoved); optionalEnum(row.oldValueType); optionalEnum(row.oldQuantityType); optionalText(row.oldDataType);
     if (row.oldUnit !== null) optionalText(row.oldUnit);
     if (row.rows !== undefined) for (const side of [record(row.rows).before, record(row.rows).after]) if (side !== null) historyRow(side);
     // Undo and redo restore these sides (#13912).

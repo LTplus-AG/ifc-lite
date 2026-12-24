@@ -8,7 +8,7 @@ import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type 
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
-import { completesRecord, journalToExport, markRestored, replayRecorded, writeUnrecorded, type JournalScope } from './settled-journal.js';
+import { completesRecord, journalToExport, markRestored, replayRecorded, type Replaying, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
 import { restorePropertyRow } from './property-replay.js';
@@ -164,14 +164,14 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
   renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void { renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext()); }
-  private replaying = false; // A replay restores recorded sets, which undoes nothing.
-  /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640). */
-  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T {
-    return this.replaying ? write() : replayRecorded(() => this.overlayContext(), record, direction, write, on => { this.replaying = on; });
-  }
+  private readonly replaying: Replaying = { id: null, revision: () => this.getMutationRevision() };
+  /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640).
+   * Naming another record inside `write` throws. When `write` writes nothing or throws, nothing is marked; what it
+   * wrote before it threw stays, so a host that can fail halfway runs this inside `runAtomic`. */
+  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T { return replayRecorded(() => this.overlayContext(), record, direction, write, this.replaying); }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
   private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, forgets = false): T {
-    return unrecorded && !this.replaying ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, forgets) : edit();
+    return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, forgets) : edit();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     this.write(!completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
@@ -333,7 +333,7 @@ export class MutablePropertyView extends MutableOverlayState {
   clear(): void { clearAllOverlayState(this.overlayContext()); }
   applyMutations(mutations: Mutation[]): void {
     this.runAtomic(draft => { // A rejected rename leaves no earlier record applied.
-      draft.replaying = true;
+      draft.replaying.id = ''; // It restores recorded sets, which undoes nothing.
       for (const mutation of mutations) draft.markOverlayChanged(mutation.entityId);
       applyMutationsBatch(draft, mutations,
         entityId => draft.newEntities.has(entityId),

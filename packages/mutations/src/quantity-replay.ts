@@ -10,6 +10,7 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
 };
 
@@ -21,7 +22,10 @@ export function replayQuantityMutation(
   skipHistory = false,
 ): void {
   const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
-  if (!mutation.psetName || !mutation.propName || value === undefined || (direction === 'undo' && value === null)) return;
+  if (!mutation.psetName || !mutation.propName || value === undefined) return;
+  // Only a deleted quantity has no old value. An early history, which names no old unit, may just not know it.
+  const wasDeleted = direction === 'undo' && value === null;
+  if (wasDeleted && (mutation.oldUnit === undefined || !target.deleteQuantity)) return;
   const needsCurrent = direction === 'undo'
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;
@@ -35,7 +39,10 @@ export function replayQuantityMutation(
     ? mutation.oldUnit === null ? null : mutation.oldUnit ?? current?.unit
     : mutation.unitRemoved ? null : mutation.quantityType === undefined ? mutation.unit ?? current?.unit : mutation.unit;
   const { entityId, psetName, propName } = mutation;
-  const write = () => { target.setQuantity(entityId, psetName, propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory); };
+  const write = () => {
+    if (wasDeleted) target.deleteQuantity?.(entityId, psetName, propName, skipHistory);
+    else target.setQuantity(entityId, psetName, propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory);
+  };
   if (skipHistory && target.replayRecord) target.replayRecord(mutation, direction, write);
   else write();
 }

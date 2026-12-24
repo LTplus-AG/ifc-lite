@@ -148,7 +148,7 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   const rows = record.rows;
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
-    before: type.startsWith('CREATE') ? ABSENT
+    before: type.startsWith('CREATE') || (kind === 'quantity' && oldValue === null) ? ABSENT // only a deleted quantity has no old value
       : deleted ? set(oldValue ?? null, record.valueType, record.oldUnit === null ? undefined : record.unit, record.dataType)
       : record.oldValueType !== undefined ? set(oldValue ?? null, record.oldValueType, record.oldUnit ?? undefined, record.oldDataType)
         : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnit ?? undefined),
@@ -195,27 +195,45 @@ function setMark(history: Mutation[], { undone: _, ...row }: Mutation, undone: b
   replaceHistoryRow(history, undone ? { ...row, undone: true } : row);
 }
 
-/** Run the writes that undo or redo `record`, and mark it. `quiet` stops the comparison of those writes, also when they fail. */
+/** Mark the undone edits that show again, given the edits that an undo may have brought back: for every
+ * member the newest that fits, unless a later edit of it is still in effect. */
+function markShownAgain(overlay: Overlay, edits: Mutation[], single: boolean): void {
+  const settled = new Set<string>();
+  for (const row of edits.reverse()) {
+    const writes = writesOf(overlay, row).filter(({ slot }) => !settled.has(slot.key));
+    if (row.undone) {
+      if (!writes.length || !writes.every(({ slot, after }) => sameState(after, slot.row(), true))) continue;
+      setMark(overlay.mutationHistory, row, false);
+    }
+    if (single || row.setOverlay) return; // a whole-set edit wrote every member
+    for (const { slot } of writes) settled.add(slot.key);
+  }
+}
+
+/** The record whose undo or redo is being written: its writes are not compared with the journal. */
+export interface Replaying { id: string | null; readonly revision: () => number }
+
+/** Run the writes that undo or redo `record`, and mark it if they wrote anything. */
 export function replayRecorded<T>(
-  context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, quiet: (on: boolean) => void,
+  context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
 ): T {
+  if (replaying.id === record.id) return write();
+  if (replaying.id !== null) throw new Error('replayRecord undoes or redoes one record at a time: it cannot name a second one inside `write`.');
   const scope = scopeOf(record), undo = direction === 'undo';
   const known = () => scope ? recordsOf(context(), record.entityId, scope) : [];
   if (!known().some(row => row.id === record.id)) return write();
+  const revision = replaying.revision();
   let result: T;
-  quiet(true);
-  try { result = write(); } finally { quiet(false); }
+  replaying.id = record.id;
+  try { result = write(); } finally { replaying.id = null; }
+  if (replaying.revision() === revision) return result; // refused, or nothing to do
   const overlay = context(), rows = known(), at = rows.findIndex(row => row.id === record.id);
   if (at < 0) return result;
   setMark(overlay.mutationHistory, rows[at], undo);
   // Out of order, the write also replaced what later edits of the same value had written.
   const covered = (row: Mutation) => record.setOverlay !== undefined || (!row.setOverlay && row.propName === record.propName);
   for (const later of rows.slice(at + 1)) if (!later.undone && covered(later)) setMark(overlay.mutationHistory, later, true);
-  // And an undone edit before it shows again when that is what the undo brought back.
-  const previous = undo ? rows.slice(0, at).reverse().find(covered) : undefined;
-  if (previous?.undone && writesOf(overlay, previous).every(({ slot, after }) => sameState(after, slot.row(), true))) {
-    setMark(overlay.mutationHistory, previous, false);
-  }
+  if (undo) markShownAgain(overlay, rows.slice(0, at).filter(covered), !record.setOverlay);
   return result;
 }
 

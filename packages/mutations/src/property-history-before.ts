@@ -43,6 +43,12 @@ export function withFileUnit(origin: Origin, baseSets: readonly PropertySet[]): 
   return { ...origin, unitChanged: false, property: { ...origin.property, unit, unitSiScale, unitSiOffset } };
 }
 
+/** An edit without a unit keeps the one that an earlier edit gave a renamed property. The record names it,
+ * so that it does not depend on that edit (#14640). */
+export function unitKept(prior: PropertyMutation | undefined): string | undefined {
+  return prior?.renamedFrom?.unitChanged ? prior.renamedFrom.property.unit : undefined;
+}
+
 /** Both rows of an edit where a property was renamed: its value alone cannot bring back the source (#14640). */
 export function rowsOfEdit(before: PropertyMutation | undefined, after: PropertyMutation | undefined): Pick<Mutation, 'rows'> {
   if (!before?.renamedFrom && !before?.renameDestination && !before?.renameRemoval && !before?.deleteAll) return {};

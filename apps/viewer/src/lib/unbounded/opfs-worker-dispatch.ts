@@ -55,7 +55,7 @@ export function createSerializedOpfsDispatcher(
         post({ id, ok: true, ...rest }, transfers);
         // Not awaited: a load never waits for its date.
         if (rest.hit) controller.host.markUsed(msg.key).catch((error: unknown) => console.debug('[opfs-storage] last use not saved:', error));
-      } else if (msg.kind === 'beginCold') { scanning = msg; post({ id, ok: true, ...(await controller.beginCold(msg)) }); }
+      } else if (msg.kind === 'beginCold') { scanning = msg; await controller.beginCold(msg); post({ id, ok: true }); }
       else if (msg.kind === 'appendScan') { controller.appendScan(msg); post({ id, ok: true }); }
       else if (msg.kind === 'finalizeCold') {
         post({ id, ...(await controller.finalizeCold(msg)) });

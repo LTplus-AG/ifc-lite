@@ -1434,6 +1434,80 @@ for (const [when, failing, failure, code, says] of [
   });
 }
 
+it('ends the model when a search finds its files gone while no 3D view is mounted (#14797)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('no-view.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
+    let release!: () => void;
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
+      release: new Promise(resolve => { release = resolve; }), fails: kind => (kind === 'lookupGuid' ? NOT_FOUND : undefined) });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const codes: string[] = [];
+    const model = () => useViewerStore.getState().models.get('no-view');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'no-view', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('no-view'), publish: () => {}, settle: () => {}, onError: (_message, code) => { codes.push(code); },
+      });
+      setGlobalRendererRef(null);
+      assert.equal(layer(), null, 'the view is gone before the index is there');
+      release();
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+      await assert.rejects(store.findByGlobalIdAsync('0000000000000000000001'), { name: 'NotFoundError' });
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual([codes, model()?.loadState], [['unbounded_storage_lost'], 'error']);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+it('leaves a new model alone when lookups of the one it replaced fail late (#14797)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('replaced.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const late: (() => void)[] = [];
+    const Served = globalThis.Worker as unknown as new () => { postMessage(msg: { id?: number; kind?: string }): void; onmessage?: (event: MessageEvent) => void };
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      override postMessage(msg: { id?: number; kind?: string }) {
+        if (msg.kind !== 'lookupGuid' && msg.kind !== 'lookupEntityRels') super.postMessage(msg);
+        else late.push(() => this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: false, ...NOT_FOUND } })));
+      }
+    } });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const errors: string[] = [];
+    const model = () => useViewerStore.getState().models.get('same-id');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'same-id', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('same-id'), publish: () => {}, settle: () => {}, onError: message => { errors.push(message); },
+      });
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+      const lookups = Promise.allSettled([store.findByGlobalIdAsync('0000000000000000000001'), store.getPropertiesAsync(1)]);
+      await waitFor(() => late.length === 2, 'both lookups wait');
+      addStreamingModel('same-id');
+      assert.equal(layer(), null, 'the replaced model has left the view');
+      for (const answer of late) answer();
+      assert.deepEqual((await lookups).map(result => result.status), ['rejected', 'rejected']);
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual([errors, model()?.loadState], [[], 'streaming-geometry']);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
 it('ends an open model with one message and a Retry when its storage worker is lost, also while nothing waits for it (#14653)', async () => {
   withWebGPU();
   await withFakeGpuGlobals(async (device) => {
@@ -1559,6 +1633,33 @@ for (const missing of ['OPFS worker', 'IFC scanner worker']) it(`never loads a f
       useViewerStore.getState().clearAllModels();
     }
   });
+});
+
+it('never loads a file whole when the missing script is known before the browser fails to say how much room there is (#14928)', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
+  t.after(__resetStaleDeploymentForTests);
+  withWebGPU();
+  setGlobalRendererRef({ current: readyRenderer });
+  let asked = 0;
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => { asked++; return new Promise(() => {}); } } });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onerror?: (event: Event) => void;
+    constructor() { queueMicrotask(() => this.onerror?.(new Event('error'))); }
+    postMessage() {}
+    terminate() {}
+  } });
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const run = harness(undefined, true);
+    const ended = assert.rejects(run.load, { message: translate('viewerShell.missingFile.message') });
+    for (let i = 0; !asked && i < 1000; i++) await setImmediate();
+    assert.ok(asked);
+    mock.timers.tick(30_000);
+    await ended;
+    assert.deepEqual([run.errors, getToasts(), run.begun()], [[], [], 0]);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 for (const [why, prepare, says] of [

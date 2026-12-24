@@ -170,8 +170,6 @@ export function bindTileLayerIndex(args: {
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
   });
   bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost);
-  // Whichever request finds the storage gone first ends the model.
-  store.onStorageLost = onStorageLost;
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

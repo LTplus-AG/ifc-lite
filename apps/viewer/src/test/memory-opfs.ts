@@ -125,7 +125,6 @@ export class MemoryOpfs {
       markUsed: async () => {},
       getKeyDir: async () => dir,
       probeSyncAccessHandle: async () => ({ supported: true }),
-      estimateQuota: async () => ({ quotaBytes: 0, usageBytes: 0 }),
     };
   }
 }

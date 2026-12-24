@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import type { Property, PropertyValue } from '@ifc-lite/data';
 import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
-import { readFileRecord } from '../step-record-attrs.js';
+import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import { carryDetachedSets } from '../deleted-definitions.js';
 
 /** #7251: virtual and edited source sets have effective values that raw
@@ -15,11 +14,12 @@ const writesByEditor = new WeakMap<StoreEditor, number>();
 const MAX_EFFECTIVE_METADATA_WRITES = 10000;
 
 /** Atomic split/copy batches share one draft editor; the budget therefore covers
- * the complete operation, including assembly parts and repeated source copies. */
-export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore): void {
+ * the complete operation, including assembly parts and repeated source copies.
+ * `sourceChanges` is the source's change list where the caller has it (#14881). */
+export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore, sourceChanges?: readonly EffectiveChange[]): void {
   if (!view.hasChanges(source)) return;
   // Older structural implementations may ignore the new optional entity ID.
-  const changes = view.getEffectiveChanges(source).filter(row => row.entityId === source);
+  const changes = (sourceChanges ?? view.getEffectiveChanges(source)).filter(row => row.entityId === source);
   const propertyNames = new Set(changes.filter(row => row.kind === 'pset-added' || row.kind === 'property').map(row => row.setName));
   const quantityNames = new Set(changes.filter(row => row.kind === 'qset-added' || row.kind === 'quantity').map(row => row.setName));
   // Whole-set additions group their members in the change list. A prior copy
@@ -44,7 +44,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     deletedProperties.add(propertyKey(source, change.setName, change.name));
   }
   const properties = namedMembers(view.getForEntity(source).filter(set => propertyNames.has(set.name)), set => set.properties)
-    .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedValue(store, view, source, set.name, property) })) }));
+    .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedPropertyValue(store, view, source, set.name, property) })) }));
   const quantities = namedMembers(view.getQuantitiesForEntity(source).filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
@@ -73,7 +73,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
-    carryDetachedSets(store, view, target, changes);
+    carryDetachedSets(store, editor, target, changes);
     for (const { kind, setName, setGlobalId } of changes) {
       if (setName === undefined || setGlobalId !== undefined) continue;
       if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
@@ -92,27 +92,6 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
       existingQuantities.add(set.name);
     }
   }
-}
-
-/** The overlay reads an INTEGER as a double, which rounds it beyond 2^53. The copy
- * writes the value again, so one this session left alone takes its digits from the
- * file's record, as the text the writer puts back unchanged. Only an unedited member
- * still names that record; a renamed one names it through its origin. */
-function unroundedValue(store: IfcDataStore, view: MutablePropertyView, source: number, setName: string, property: Property): PropertyValue {
-  if (typeof property.value !== 'number' || Math.abs(property.value) <= Number.MAX_SAFE_INTEGER) return property.value;
-  const origin = view.getPropertyMutation(source, setName, property.name)?.renamedFrom;
-  const id = origin && !origin.edited ? origin.sourceId : (property as Property & { expressId?: number }).expressId;
-  if (id === undefined) return property.value;
-  let nominal: unknown;
-  try {
-    nominal = readFileRecord(store, view, id)?.attributes[2];
-  } catch {
-    // swallow-ok: a record this reader refuses keeps the value the overlay read, as before
-    return property.value;
-  }
-  const exact = nominal !== null && typeof nominal === 'object' && 'typed' in nominal
-    ? (nominal as { typed: { value: unknown } }).typed.value : undefined;
-  return typeof exact === 'string' && Number(exact) === property.value ? exact : property.value;
 }
 
 /** Named mutations claim the first owning instance of each member. Keep that

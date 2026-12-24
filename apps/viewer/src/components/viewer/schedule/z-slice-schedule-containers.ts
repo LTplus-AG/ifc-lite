@@ -26,8 +26,10 @@ export function collectZSliceContainers(
   modelContext: GenerateModelContext,
   options: GenerateScheduleOptions,
 ): GroupEntry[] {
+  if (modelContext.geometryUnavailableReason) return [];
   const meshes = modelContext.meshes;
-  if (meshes.length === 0) return [];
+  const storedElements = modelContext.storedElements ?? [];
+  if (meshes.length === 0 && storedElements.length === 0) return [];
 
   const bandMetres = Math.max(0.1, options.heightTolerance);
   const idOffset = modelContext.idOffset || 0;
@@ -42,30 +44,55 @@ export function collectZSliceContainers(
   // negated into WebGL Z). Reading the Y component (index 1) gives us
   // the real "up" — reading Z here would bin by depth, not elevation,
   // which looks like random noise at schedule time.
+  interface ElementRange {
+    localId: number;
+    minY: number;
+    maxY: number;
+    ifcType: string;
+  }
+  const byElement = new Map<number, ElementRange>();
+  const addRange = (localId: number, minY: number, maxY: number, ifcType: string | undefined) => {
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return;
+    const existing = byElement.get(localId);
+    if (!existing) {
+      byElement.set(localId, { localId, minY, maxY, ifcType: ifcType || 'IfcElement' });
+      return;
+    }
+    if (minY < existing.minY) existing.minY = minY;
+    if (maxY > existing.maxY) existing.maxY = maxY;
+    if (existing.ifcType === 'IfcElement' && ifcType) existing.ifcType = ifcType;
+  };
+  for (const mesh of meshes) {
+    if (!mesh.positions || mesh.positions.length < 3) continue;
+    const oy = mesh.origin?.[1] ?? 0;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    // Vertical (Y in WebGL space) is every 3rd float starting at index 1.
+    for (let i = 1; i < mesh.positions.length; i += 3) {
+      const v = mesh.positions[i] + oy;
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+    }
+    addRange(mesh.expressId - idOffset, minY, maxY, mesh.ifcType);
+  }
+  for (const el of storedElements) {
+    addRange(el.localId, el.minY, el.maxY, el.ifcType);
+  }
+  if (byElement.size === 0) return [];
+
   interface MeshMeta {
     localId: number;
     centroidY: number;
     ifcType: string;
   }
   const meta: MeshMeta[] = [];
-  for (const mesh of meshes) {
-    if (!mesh.positions || mesh.positions.length < 3) continue;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    // Vertical (Y in WebGL space) is every 3rd float starting at index 1.
-    for (let i = 1; i < mesh.positions.length; i += 3) {
-      const v = mesh.positions[i];
-      if (v < minY) minY = v;
-      if (v > maxY) maxY = v;
-    }
-    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) continue;
+  for (const el of byElement.values()) {
     meta.push({
-      localId: mesh.expressId - idOffset,
-      centroidY: (minY + maxY) * 0.5,
-      ifcType: mesh.ifcType ?? 'IfcElement',
+      localId: el.localId,
+      centroidY: (el.minY + el.maxY) * 0.5,
+      ifcType: el.ifcType,
     });
   }
-  if (meta.length === 0) return [];
 
   // Bin by vertical coordinate. Bin indices are integers so two elements
   // at identical height always land in the same bin regardless of
@@ -120,7 +147,7 @@ export function collectZSliceContainers(
     const bucket = groups.get(key)!;
     if (options.skipEmptyGroups && bucket.metas.length === 0) continue;
 
-    const localIds = bucket.metas.map(m => m.localId);
+    const localIds = bucket.metas.map(m => m.localId).sort((a, b) => a - b);
     const productGlobalIds = localIds.map(id => store.entities?.getGlobalId?.(id) ?? '');
 
     const zFrom = bucket.bin * bandMetres;

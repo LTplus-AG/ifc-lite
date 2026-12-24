@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import { conflictingVerticalDeclarations, ifcUnknownVerticalPolicy, ifcSharedVerticalDatumApplied, ifcVerticalAssumptionHint, type IfcVerticalAssumptionApplied } from './ifcGeorefAssumptions.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -94,19 +95,25 @@ function reportFederationAlignmentOutcome(
   unknownVertical: UnknownVerticalPolicy,
   heightHint = '',
 ): void {
-  const sourceCrs = source.spatialReference.horizontal?.id ?? 'unknown CRS';
-  const targetCrs = reference.spatialReference.horizontal?.id ?? 'unknown CRS';
+  const sourceCrs = source.spatialReference.horizontal?.id ?? translate('notices.federation.unknownCrs');
+  const targetCrs = reference.spatialReference.horizontal?.id ?? translate('notices.federation.unknownCrs');
   if (status === 'reprojected') {
-    toast.info(`Reprojected "${fileName}" from ${sourceCrs} to ${targetCrs} for federation alignment.`);
+    toast.info(translate('notices.federation.reprojected', { file: fileName, source: sourceCrs, target: targetCrs }));
   } else if (status === 'failed') {
     // Equal CRSs or a height refusal mean nothing was reprojected: the placement itself was refused.
-    const placement = sourceCrs === targetCrs ? `placement on ${sourceCrs}` : `placement from ${sourceCrs} to ${targetCrs}`;
+    const across = { source: sourceCrs, target: targetCrs };
+    const sameCrs = sourceCrs === targetCrs;
     const missingVertical = !source.spatialReference.vertical || !reference.spatialReference.vertical;
     const reason = conflictingVerticalDeclarations(source.spatialReference, reference.spatialReference)
-      ? `${placement} was refused because the declared height systems differ`
-      : sourceCrs === targetCrs || (missingVertical && unknownVertical !== 'assume-compatible')
-        ? `${placement} could not be resolved` : `${sourceCrs} → ${targetCrs} reprojection failed`;
-    toast.error(`Could not align "${fileName}" with the federation anchor — ${reason}. The model is shown in its own local frame and may appear at the wrong real-world position.${heightHint}`);
+      ? sameCrs
+        ? translate('notices.federation.reason.heights', { crs: sourceCrs })
+        : translate('notices.federation.reason.heightsAcross', across)
+      : sameCrs
+        ? translate('notices.federation.reason.unresolved', { crs: sourceCrs })
+        : missingVertical && unknownVertical !== 'assume-compatible'
+          ? translate('notices.federation.reason.unresolvedAcross', across)
+          : translate('notices.federation.reason.reprojection', across);
+    toast.error(translate('notices.federation.notAligned', { file: fileName, reason }) + heightHint);
   }
 }
 

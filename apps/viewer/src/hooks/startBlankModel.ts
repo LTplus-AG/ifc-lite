@@ -7,6 +7,7 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { selectHasModelsLoaded } from './model-presence';
 import { getWebGPUStatus } from './useWebGPU';
+import type { useAskBeforeReplacing } from './useAskBeforeReplacing';
 import type { useIfcLoader } from './useIfcLoader';
 import type { TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
@@ -21,6 +22,7 @@ export function blankModelUnavailable(s: ViewerState = useViewerStore.getState()
 }
 
 export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>['loadFile'],
+  askBeforeReplacing: ReturnType<typeof useAskBeforeReplacing>,
   isCurrent: () => boolean = () => true): Promise<void> {
   if (!isCurrent()) throw new Error(resolve('commandPalette.availability.host'));
   const reason = blankModelUnavailable();
@@ -33,8 +35,14 @@ export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>[
   if (!isCurrent() || blankModelUnavailable()) return;
   const file = createBlankIfcFile();
   const modelId = crypto.randomUUID();
+  let loading: Promise<void> | undefined;
+  // A viewer without models can still hold an edited schedule (#14927).
+  const replaced = await askBeforeReplacing([file], async (guard) => {
+    if (isCurrent() && !blankModelUnavailable()) await (loading = loadFile(file, { kind: 'primary', modelId }, guard));
+  });
+  if (!replaced) return;
   // loadFile resets the workspace: enter only after this exact target completes.
-  await loadFile(file, { kind: 'primary', modelId });
+  await loading;
   const state = useViewerStore.getState();
   if (!isCurrent() || state.loading || !state.canCollabEdit()
     || state.activeModelId !== modelId || state.models.get(modelId)?.loadState !== 'complete') return;

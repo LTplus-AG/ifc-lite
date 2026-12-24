@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
+import { RefusalError } from '@/lib/refusal';
 import { withHostedFillings, copyElements } from '../copy-elements.js';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { copyGhosts, sourceMeshes } from '../copy-ghost.js';
@@ -51,7 +52,7 @@ export const ELEMENT_OFFSET: ModelingCommand<OffsetGesture> = {
     const remesh = new Set(result.meshed);
     for (const id of result.copies) {
       const joined = joinPlacedWallIn(tx.api, g.selection.modelId, g.storey, id, []);
-      if (!joined.ok) throw new Error(joined.reason);
+      if (!joined.ok) throw new RefusalError(joined);
       for (const partner of joined.joined) remesh.add(partner);
     }
     return { modelId: g.selection.modelId, created: [...result.copies], deleted: [], remesh: [...remesh], remeshCause: 'hostsChanged', select: [...result.copies] };

@@ -1,5 +1,31 @@
 # @ifc-lite/mutations
 
+## 5.4.0
+
+### Minor Changes
+
+- [#14810](https://github.com/LTplus-AG/ifc-lite/pull/14810) [`72406e2`](https://github.com/LTplus-AG/ifc-lite/commit/72406e20ced15ef280a66a0f99b562ca656c6237) Thanks [@louistrue](https://github.com/louistrue)! - New: `overlayRestoreCount(view)` tells how often `restoreOverlay` has replaced the edits of a view. Restored edits keep their mutation ids, so an app that notes something per id, for example that an edit was undone, can drop those notes when the count changes. The restore can't do that itself, because the app keeps the notes.
+
+- [#14831](https://github.com/LTplus-AG/ifc-lite/pull/14831) [`050c929`](https://github.com/LTplus-AG/ifc-lite/commit/050c929e7366487f6e65f4e73194ffe37eab2b8f) Thanks [@louistrue](https://github.com/louistrue)! - `MutablePropertyView.getShapeRevision()` counts the edits that can change what a model draws. It is `getMutationRevision()` without the edits that cannot: properties, quantities, Name and Description, and local session history. An export can compare it to see whether its shapes are still current.
+
+### Patch Changes
+
+- [#14686](https://github.com/LTplus-AG/ifc-lite/pull/14686) [`1f31fe9`](https://github.com/LTplus-AG/ifc-lite/commit/1f31fe977fe2b3ed5e3cff4c19de0148e4de2dff) Thanks [@louistrue](https://github.com/louistrue)! - Replaying an exported journal with `importMutations` now restores what a whole-set edit (`createPropertySet`, `deletePropertySet`, `createQuantitySet`) recorded in `setOverlay`, so a copied element gets its adjusted values and its deleted members stay deleted. An edited set copied beside a predefined set of the same name no longer makes the whole import fail, nor does a recorded detach that names a predefined set. An element that was deleted and restored is no longer deleted by the replay. Journals from earlier versions still import. A copy keeps a predefined set that a replayed detach names, since such a detach never applies.
+  
+  Replaying, undoing or redoing a whole-set edit of a quantity set no longer changes the edits of a set whose name starts with the same text and a colon, such as `Q:Extra` beside `Q`. Where both can mean the same row, as with `Extra:A` of `Q` and `A` of `Q:Extra`, and in sessions saved by earlier versions, undo and redo work as before. One exception: a value that was written for one of the two sets and then removed under the name of the other can stay removed.
+  
+  Where a set, or a member that the record names, has a colon in its name, another set could mean the same row. Unless the record marks the row as another set's, a replay then writes only the plain values of the record, as before, for property and quantity sets: a copied element with such a set does not get its adjusted values or deletions back.
+  
+  An edit that was imported and exported again still replays only what the first session changed: `setOverlay.recorded` keeps its first recorded state. A record whose stored state cannot be used, for example because of a malformed row, is replayed from its own properties or quantities. Undoing the deletion of a whole set still leaves that deletion in the exported journal, as before.
+
+- [#14761](https://github.com/LTplus-AG/ifc-lite/pull/14761) [`c7e8937`](https://github.com/LTplus-AG/ifc-lite/commit/c7e8937f3d954f5d0f9db2a9b6603bf7fb7e9eb0) Thanks [@louistrue](https://github.com/louistrue)! - A restored record now returns to its exact old position, also when the added records are not in id order and one of its old neighbours is still deleted. This also holds after a saved overlay state is opened again, and after two views are merged. Saved states get an optional `creationPositions` list, written only when a position differs from the express id. Older saved states still open, and older versions ignore the list and drop it when they save the state.
+  
+  Adding a record that the view does not know with `restoreNewEntity` can now use up one more express id, so the next created record skips a number. This happens when the view cannot tell from the id alone that the record belongs last. That includes adding back records after undoing the compound edit that created them, also in their original order: each of them uses up one id. Putting a record back after a `clear()` inside the same compound edit uses up one id too. Undoing or redoing a single creation or deletion uses up none.
+  
+  `clear()` inside a compound edit no longer hands out the ids of the records it removed. Undoing the edit brings those records back, and before this change two records could get the same id. A record created after such a `clear()` therefore gets a higher id than before. A `clear()` outside a compound edit still starts at the lowest free id.
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de)]:
+  - @ifc-lite/data@7.4.2
+
 ## 5.3.0
 
 ### Minor Changes

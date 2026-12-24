@@ -16,6 +16,7 @@
  * that has settled, in either completion order.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import {
   convergeGeometryOntoRtcAnchor,
   isOnRtcAnchor,
@@ -145,8 +146,7 @@ export function convergeFederationRtcFrame(): void {
   if (refused.length > 0) {
     const names = settled.filter(([, model]) => refused.includes(model.geometryResult!)).map(([, model]) => model.name);
     const key = `${names.join(', ')}|${anchor.x},${anchor.y},${anchor.z}`;
-    const message = `${names.join(', ')} use GPU-instanced geometry and cannot be moved into the federation's shared coordinate frame, so they render apart from the other models. `
-      + 'Load the georeferenced model first to place the whole federation in one frame.';
+    const message = translate('notices.federation.instancedApart', { models: names.join(', ') });
     console.warn(`[ifc-lite] Federation RTC re-base refused (#4897): ${message}`);
     if (key !== lastRefusalKey) toast.info(message);
     lastRefusalKey = key;

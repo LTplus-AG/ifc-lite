@@ -15,6 +15,7 @@
  * palette entry stays a one-liner in the capped `CommandPalette`.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { captureModelTagsRequest, EVENT_EDIT_MODEL_TAGS, type ModelTagsRequest } from '@/lib/model-tags/command-target';
 import { toast } from '@/components/ui/toast';
@@ -32,7 +33,7 @@ export function ModelTagsCommand({ request }: ModelTagsCommandProps = {}) {
 
   const openEditor = useCallback(({ target }: ModelTagsRequest) => {
     if (!target) {
-      toast.error('Open a model first — tags are put on loaded models.');
+      toast.error(translate('notices.tags.noModel'));
       return;
     }
     setTarget(target);

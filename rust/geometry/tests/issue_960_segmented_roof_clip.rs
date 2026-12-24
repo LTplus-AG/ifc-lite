@@ -104,7 +104,11 @@ fn segmented_roof_walls_render_without_slivers_or_drops() {
              (depth limit). Expected a clipped wall up to z={want_zmax} mm.",
         );
 
-        let (mn, mx) = mesh.bounds();
+        // The place in the model is origin + position: in millimetres at scale
+        // 1.0 the walls are far enough out to carry their own origin.
+        let (mut mn, mut mx) = mesh.bounds();
+        mn.z += mesh.origin[2] as f32;
+        mx.z += mesh.origin[2] as f32;
         // #3440/#3871: an accept gate could reject the roof clip's kernel
         // result on one of these five walls, and `try_union_polygonal_chain`
         // would then treat the gate's un-cut fallback as a valid answer
@@ -293,37 +297,26 @@ fn segmented_roof_walls_boundary_area_vector_is_negligible() {
     // catching anything a human would call a hole.
     let max_hole_fraction = 1e-6_f64;
 
-    // MEASURED, not assumed: with BOTH accept gates (a CI-only combination
-    // no shipping build enables, see their Cargo.toml doc comments), the
-    // manifold gate rejects wall #2152's unioned-cutter subtract
-    // (`NonManifoldRejected { over_used: 4 }`) and #3919 defers to the
-    // sequential per-cutter path. On that host the topology gate then rejects
-    // the three opening cuts, so each takes the `#635` AABB-fallback branch
-    // (`[issue-635] AABB fallback used`, printed below), and that fallback's
-    // own result carries a genuine, not hairline, 63 mm² opening on this
-    // ~39 m² wall (`|A|` ~= 126.8, fraction ~= 1.63e-6): small enough that the
-    // 25 mm Z-bounds pin above cannot see it, but a real hole per this finer
-    // measure.
+    // The bound holds for every wall with either accept gate, with both and with none. With
+    // BOTH gates on (a CI-only combination no shipping build enables) wall #2152 had a pinned
+    // exception until #14474, for a 63 mm² hole, fraction 1.63e-6. Now it reads 7.2e-9, #4374
+    // 2.9e-17 and the other three exactly 0.
     //
-    // It is an artifact of this test's units, not of the gates' production
-    // output: the walls are processed at router scale 1.0 although the file
-    // is in millimetres, so the void path's metre-calibrated tolerances read
-    // millimetre coordinates. The same both-gates run at the file's real
-    // scale (0.001, metres) reads 1.64e-7 on #2152, below the default build's
-    // 3.24e-7 at that scale (#7982).
+    // What moved is this test's frame, not how these walls come out in production. The file is
+    // in millimetres and the router runs at scale 1.0, so the 1 km from which #14474 gives a
+    // mesh its own origin is 1 m here, and all five walls have one. At the file's real scale
+    // (0.001) none has, and #14474 changes nothing on them. #2152 with both gates on, with the
+    // number of `[issue-635] AABB fallback used` lines (printed below for this test's scale):
+    //   scale 1.0, before: 38.97 m², 6.57 m³, 2 fallback lines
+    //   scale 1.0, now:    37.69 m², 6.90 m³, 3 fallback lines
+    //   scale 0.001, both: 37.69 m², 6.90 m³, 3 fallback lines
+    // So at scale 1.0 0.34 m³ more stays filled, the size of one window, although the hole
+    // value is smaller.
     //
-    // Until #7982 this exception sat on `csg_topology_gate` ALONE, where the
-    // topology gate rejected the unioned-cutter subtract itself: it audited
-    // the boolean path's millimetre operands on the metre 0.1 mm grid, i.e.
-    // at 0.1 µm. Its grid now follows the processor's length unit, so that
-    // false rejection is gone and topology-alone reads ~2.9e-8; the hole now
-    // reproduces only when the manifold gate forces the sequential host.
-    // Moving it again means the gates, the fallback, or this wall's geometry
-    // moved and needs re-measuring, not re-pinning.
-    #[cfg(all(feature = "csg_topology_gate", feature = "csg_manifold_gate"))]
-    let gated_exception = |id: u32| if id == 2152 { Some(2e-6_f64) } else { None };
-    #[cfg(not(all(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
-    let gated_exception = |_id: u32| None::<f64>;
+    // Closed does not mean fully cut: without gates the wall has 41.05 m² and 5.95 m³, so with
+    // both gates 0.95 m³ of its openings stays filled, at the real scale before #14474 too.
+    // The topology gate alone also gives 3 fallback lines and 37.69 m² here. This test does
+    // not check any of that.
 
     for (id, gid) in cases {
         let mut decoder = EntityDecoder::with_index(&content, entity_index.clone());
@@ -345,19 +338,12 @@ fn segmented_roof_walls_boundary_area_vector_is_negligible() {
             mesh.indices.len() / 3,
         );
 
-        let bound = gated_exception(id).unwrap_or(max_hole_fraction);
         assert!(
-            fraction < bound,
+            fraction < max_hole_fraction,
             "#{id} ({gid}): boundary-area-vector fraction {fraction:e} exceeds \
-             {bound:e} — this reads as a GENUINE hole (missing \
+             {max_hole_fraction:e} — this reads as a GENUINE hole (missing \
              material), not a forgiven hairline T-junction. |A|={a_mag} mm^2 \
              over 2*area={twice_area} mm^2.",
-        );
-        assert!(
-            gated_exception(id).is_none() || fraction >= max_hole_fraction,
-            "#{id} ({gid}) no longer needs its pinned gated exception \
-             ({fraction:e} is back under {max_hole_fraction:e}); remove the \
-             `gated_exception` entry rather than leaving it unexercised.",
         );
     }
 }
@@ -507,12 +493,9 @@ fn boundary_area_vector_false_negative_on_cancelling_holes() {
 /// this shape would actually redden the test above, not just the synthetic
 /// cube case.
 ///
-/// Wall #4374, not #2152: #2152 carries the pinned, measured
-/// `csg_topology_gate`-alone exception in the production test above (its own
-/// doc comment there has the numbers), so asserting "starts under the gate"
-/// on #2152 would itself be gate-dependent. #4374 measures exactly 0 under
-/// every gate combination (see the `AUDIT3980-boundary-area` output above),
-/// so this probe is unconditional.
+/// Wall #4374, not #2152: #4374 measures 0 or float noise (2.9e-17) under every gate
+/// combination (see the `AUDIT3980-boundary-area` output above), so the dropped triangle
+/// is all this probe sees. #2152 goes to a fallback when the topology gate is on.
 #[test]
 fn dropping_one_triangle_from_the_real_wall_mesh_reddens_the_gate() {
     let Some(content) = read_fixture() else {

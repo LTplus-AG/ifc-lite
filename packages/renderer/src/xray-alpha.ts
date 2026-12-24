@@ -9,7 +9,7 @@
  * `RenderOptions.transparencyOverrides` is a `Map<expressId, alpha>` and
  * `ghostExceptIds` is a `Set<expressId>` — both name entities. Flat geometry,
  * though, is drawn as merged colour batches with ONE uniform alpha per draw,
- * and the vertices carry no entity lane the shader could branch on. Fading one
+ * and an opacity decides the pipeline, not just the shading. Fading one
  * entity therefore used to fade every batchmate that happened to share its
  * colour (#4129): the caller's X-Ray set held one id and the screen showed a
  * group, so everything keyed on that set (picking, counts, exports) disagreed
@@ -19,14 +19,16 @@
  * cached partial sub-batches built for hide/isolate and for colour-override
  * promotion. A batch whose entities resolve to more than one alpha is
  * partitioned into one sub-batch per distinct alpha, each drawn with its own
- * uniform. No vertex format, shader, or pipeline change.
+ * uniform.
  *
- * The partition is only ever an OPTIMIZATION target, never a correctness
- * requirement: when a batch cannot be partitioned (its CPU geometry was
- * released or evicted, or it is colour-merged — see `Scene.canPartitionBatch`)
- * the caller falls back to drawing it whole at {@link XRayAlpha.forBatch}, the
- * minimum alpha across its non-selected ids. That is the pre-#4129 behaviour,
- * so degrading is a fade that is too wide, never geometry that goes missing.
+ * A batch that cannot be partitioned (a model reopened from its stored copy or
+ * with its CPU geometry released, a colour-merged piece: see
+ * `Scene.canPartitionBatch`) is drawn whole once per group instead, and the GPU
+ * keeps the group's entities (`entity-layers.ts`, #14772). Only past
+ * {@link MAX_ALPHA_GROUPS_PER_BATCH}, or while the GPU table for that is not
+ * ready, is a mixed batch drawn once at {@link XRayAlpha.forBatch}, the minimum
+ * alpha across its non-selected ids: a fade that is too wide, never geometry
+ * that goes missing.
  */
 
 import type { RenderOptions } from './types.js';
@@ -143,8 +145,7 @@ export class XRayAlpha {
   /**
    * Alpha for a batch drawn WHOLE: the minimum override alpha across its
    * non-selected ids, or `fallback` when no id in it carries one. Correct on
-   * its own for a homogeneous (sub-)batch, and the documented fallback for a
-   * mixed batch that cannot be partitioned.
+   * its own for a homogeneous (sub-)batch, and the last resort for a mixed one.
    */
   forBatch(batch: AlphaBatchLike, fallback: number): number {
     if (!this.active) return fallback;

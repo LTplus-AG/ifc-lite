@@ -885,13 +885,13 @@ fn buckets_contained_elements_by_the_correct_spatial_container_kind() {
     // of the other three (the swapped/wrong-bucket mutation this pins).
     assert_eq!(sh.element_to_site, vec![(10, 2)], "site bucket");
     assert_eq!(sh.element_to_building, vec![(11, 3)], "building bucket");
-    // #11468: the chair in the space the storey aggregates is on that storey too.
-    assert_eq!(sh.element_to_storey, vec![(12, 4), (13, 4)], "storey bucket");
+    // #11468, #14643: the space the storey aggregates and the chair in it are on that storey too.
+    assert_eq!(sh.element_to_storey, vec![(12, 4), (5, 4), (13, 4)], "storey bucket");
     assert_eq!(sh.element_to_space, vec![(13, 5)], "space bucket");
 
     assert_eq!(sh.element_to_site.len(), 1);
     assert_eq!(sh.element_to_building.len(), 1);
-    assert_eq!(sh.element_to_storey.len(), 2);
+    assert_eq!(sh.element_to_storey.len(), 3);
     assert_eq!(sh.element_to_space.len(), 1);
 }
 
@@ -3018,10 +3018,110 @@ fn space_contained_elements_map_to_the_storey_aggregating_the_space() {
     assert_eq!(storey_of(&dm, 9), Some(4), "direct containment unchanged");
     // The space lookup is unchanged and rows are not duplicated.
     assert!(dm.spatial_hierarchy.element_to_space.contains(&(7, 6)));
-    for id in [7, 8, 9, 14] {
+    for id in [6, 7, 8, 9, 13, 14] {
         let n = dm.spatial_hierarchy.element_to_storey.iter().filter(|(e, _)| *e == id).count();
         assert_eq!(n, 1, "one storey row for #{id}");
     }
+}
+
+#[test]
+fn issue_14643_spaces_nested_in_spaces_map_to_the_storey_above_them() {
+    // Zone #15 is in room #13, which is in room #6 on storey #4. Nothing is contained in it.
+    let nested = SPACE_CONTAINED_IFC.replace(
+        "#30=",
+        "#15=IFCSPATIALZONE('Zone0000000000000000001',$,'Zone',$,$,$,$,$,$);\n\
+         #23=IFCRELAGGREGATES('Agg00000000000000000013',$,$,$,#13,(#15));\n#30=",
+    );
+    let dm = extract_data_model_checked(&nested);
+    for id in [6, 13, 15] {
+        assert_eq!(storey_of(&dm, id), Some(4), "space #{id}");
+    }
+    // Without any contained element the spaces still have a storey.
+    let empty: String = nested
+        .lines()
+        .filter(|line| !line.contains("IFCRELCONTAINEDINSPATIALSTRUCTURE"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let dm = extract_data_model_checked(&empty);
+    let mut rows = dm.spatial_hierarchy.element_to_storey.clone();
+    rows.sort_unstable();
+    assert_eq!(rows, vec![(6, 4), (13, 4), (15, 4)]);
+}
+
+#[test]
+fn issue_14643_a_space_held_by_rel_nests_is_on_the_storey_above_it() {
+    // Room #13, with chair #14, is nested in room #6 on storey #4 through IfcRelNests only.
+    let nested = SPACE_CONTAINED_IFC.replace("#21=IFCRELAGGREGATES", "#21=IFCRELNESTS");
+    assert_ne!(nested, SPACE_CONTAINED_IFC);
+    let dm = extract_data_model_checked(&nested);
+    for id in [6, 13, 14] {
+        assert_eq!(storey_of(&dm, id), Some(4), "#{id}");
+    }
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let room = nodes
+        .iter()
+        .find(|n| n.entity_id == 13)
+        .expect("room #13 is a node");
+    assert_eq!(
+        (room.parent_id, room.level),
+        (6, 5),
+        "it is in the tree under room #6"
+    );
+    // The relationship itself is still reported as the file has it.
+    assert!(dm.relationships.iter().any(|r| {
+        r.rel_type.eq_ignore_ascii_case("IFCRELNESTS") && (r.relating_id, r.related_id) == (6, 13)
+    }));
+}
+
+#[test]
+fn issue_14643_a_space_of_the_building_is_on_the_storey_that_contains_it() {
+    // Room #6, with room #13, is part of building #3 instead of storey #4.
+    let model = |contained: &str| {
+        SPACE_CONTAINED_IFC
+            .replace("$,$,$,#4,(#6));", "$,$,$,#3,(#6));")
+            .replace("#30=", &format!("{contained}\n#30="))
+    };
+    let storeys = |contained: &str| {
+        let dm = extract_data_model_checked(&model(contained));
+        [6, 7, 13, 14].map(|id| storey_of(&dm, id))
+    };
+    let in_storey = |id: u32, storey: u32| {
+        format!("#{id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con000000000000000000{id}',$,$,$,(#6),#{storey});")
+    };
+    assert_eq!(storeys(""), [None; 4]);
+    assert_eq!(storeys(&in_storey(40, 5)), [Some(5); 4]);
+    // Contained in two storeys: the first declared.
+    let both = format!("{}\n{}", in_storey(40, 5), in_storey(41, 4));
+    assert_eq!(storeys(&both), [Some(5); 4]);
+}
+
+#[test]
+fn issue_14643_nesting_other_than_a_space_stays_out_of_the_tree() {
+    // Storey #4 nests wall #15, which nothing else holds.
+    let model = SPACE_CONTAINED_IFC.replace(
+        "#30=",
+        "#15=IFCWALL('Wall0000000000000000002',$,'Loose',$,$,$,$,$,$);\n\
+         #23=IFCRELNESTS('Nst00000000000000000001',$,$,$,#4,(#15));\n#30=",
+    );
+    let dm = extract_data_model_checked(&model);
+    assert_eq!(storey_of(&dm, 15), None);
+    assert!(dm.spatial_hierarchy.nodes.iter().all(|n| n.entity_id != 15));
+}
+
+// Malformed: room #14 is aggregated by room #6 on storey #5 first and by room
+// #13 on storey #4 second. A space has one parent, the first declared, so its
+// storey is the one the tree shows it under.
+#[test]
+fn issue_14643_a_space_in_rooms_on_two_storeys_follows_its_one_tree_parent() {
+    let model = SPACE_CONTAINED_TWO_STOREYS_IFC.replace(
+        "#30=",
+        "#14=IFCSPACE('Spac0000000000000000003',$,'Inner',$,$,$,$,$,$,$,$);\n\
+         #23=IFCRELAGGREGATES('Agg00000000000000000013',$,$,$,#6,(#14));\n\
+         #24=IFCRELAGGREGATES('Agg00000000000000000014',$,$,$,#13,(#14));\n#30=",
+    );
+    let dm = extract_data_model_checked(&model);
+    assert_eq!(storey_of(&dm, 14), Some(5));
+    assert_eq!(storey_of(&dm, 7), Some(4), "an element in both rooms keeps the lowest storey id");
 }
 
 const SPACE_CONTAINED_DIRECT_WINS_IFC: &str = r#"ISO-10303-21;

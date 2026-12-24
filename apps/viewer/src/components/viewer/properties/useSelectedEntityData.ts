@@ -21,6 +21,7 @@ import { useCurrentProjectUnits } from './useCurrentProjectUnits';
 import { structuralCardSubject } from './selectedStructuralMember';
 import { effectiveDocuments } from './effectiveDocuments';
 import { attributesFromOverlayEntity, mergeAttributeMutations } from './overlayAttributes';
+import { readPostalAddress } from './postalAddress';
 import { relationshipsForSelection } from './merge-relationship-data';
 import { relationshipPopulationUnavailable } from './effective-relationship-availability';
 import { effectiveSelectedClass } from './effectiveSelectedClass';
@@ -153,6 +154,13 @@ export function useSelectedEntityData({
     // Recompute when attribute mutations bump mutationVersion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityNode, overlayEntity, selectedEntity, mutationViews, mutationVersion]);
+
+  const postalAddress = useMemo(
+    () => readPostalAddress((model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null, selectedEntity?.expressId, mutationViews.get(normModelId(selectedEntity?.modelId) ?? '')),
+    // Recompute when edits or async hydration bump mutationVersion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedEntity, model, ifcDataStore, mutationViews, mutationVersion],
+  );
 
   const lookupExpressId = useMemo(() => {
     const expressId = selectedEntity?.expressId;
@@ -321,7 +329,7 @@ export function useSelectedEntityData({
 
   return {
     entityNode, assemblyParent, overlayEntity, overlayAttr, isTypeEntity, selectedMaterialId,
-    occurrenceQuantities, quantities, inheritedTypeQuantities, attributes, classifications,
+    occurrenceQuantities, quantities, inheritedTypeQuantities, attributes, postalAddress, classifications,
     materialInfos, materialProperties, documentData, documents, entityRelationships,
     scheduleData, singleSelectedTaskGlobalId, scheduleIsGenerated, selectedEntityGlobalId,
     hasScheduleForSelection, structuralData, hasStructuralForSelection, quantityUnitContext,

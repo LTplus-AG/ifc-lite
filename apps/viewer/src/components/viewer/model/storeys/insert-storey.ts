@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { refusal, refused, type Refused } from '@/lib/refusal';
 import { addStoreyInStore, applyStoreyLevelEdit, planStoreyLevelEdit, planAttachmentBindings, readStoreyInventory } from '@ifc-lite/create';
-import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { runTransaction } from '@/lib/commands/modeling/transaction';
@@ -55,8 +55,8 @@ export function reviewStoreyInsertion(modelId: string, referenceId: number, fall
 
 export type StoreyInsertion = NonNullable<ReturnType<typeof reviewStoreyInsertion>>;
 
-export function commitStoreyInsertion(modelId: string, reviewed: StoreyInsertion): { ok: true; storeyId: number | null; batchId: string | null } | { ok: false; reason: string } {
-  if (reviewed.entry !== useViewerStore.getState().session?.entry || reviewed.version !== useViewerStore.getState().mutationVersion) return { ok: false as const, reason: resolve('storeyManager.refusal.stale') };
+export function commitStoreyInsertion(modelId: string, reviewed: StoreyInsertion): { ok: true; storeyId: number | null; batchId: string | null } | Refused {
+  if (reviewed.entry !== useViewerStore.getState().session?.entry || reviewed.version !== useViewerStore.getState().mutationVersion) return refused(refusal('storeyManager.refusal.stale'));
   let storeyId: number | null = null;
   const command: ModelingCommand = {
     id: 'storey.insert', labelKey: 'storeyManager.undoLabel', hud: {}, snap: 'modeling', init: () => null, pointerMove: g => g, pointerDown: g => g,

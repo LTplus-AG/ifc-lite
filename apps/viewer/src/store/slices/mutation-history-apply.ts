@@ -10,12 +10,14 @@
  * and commits the stacks in one store update per batch (#5861).
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
+import { forgetReverted } from './mutation-inverse-registry.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
 
@@ -53,6 +55,7 @@ export function clearViewAndTypeOverrides(get: Get, modelId: string): void {
   const view = get().mutationViews.get(modelId);
   if (!view) return;
   view.clear();
+  forgetReverted(view);
   // Only this model's own table: a whole-table reset must never reach another
   // loaded model's table through `syncTypeOverride`'s legacy fallback.
   authoredDataStore(get(), modelId)?.entities?.clearTypeOverrides?.();
@@ -72,7 +75,7 @@ function reportUnreplayable(
   entityId: number,
 ): void {
   console.warn(`${direction}: ${type} on #${entityId} carries no set snapshot; the view was left unchanged`);
-  toast.error(`Could not ${direction} this change: it was recorded without the data needed to reverse it.`);
+  toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). */

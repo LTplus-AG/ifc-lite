@@ -12,6 +12,8 @@
 
 import { useViewerStore } from '@/store';
 import type { CommandHudProps, Vec3 } from '@/lib/commands/modeling/types';
+import { useTranslation } from '@/i18n';
+import { shownRefusal } from '@/lib/refusal';
 import type { TrimExtendGesture } from '@/lib/commands/modeling/commands/trim-extend';
 import { boundarySegment } from '@/lib/commands/modeling/commands/trim-extend-model';
 import type { Vec2 } from '@/lib/snap/types';
@@ -21,6 +23,7 @@ type Screen = { x: number; y: number };
 const toWorld = (p: Vec3) => ({ x: p[0], y: p[1], z: p[2] });
 
 export function TrimExtendScene({ gesture, ctx }: CommandHudProps<TrimExtendGesture>) {
+  const { t } = useTranslation();
   const projectToScreen = useViewerStore((s) => s.cameraCallbacks.projectToScreen);
   const plane = ctx.workplane;
   void useProjectorTick(plane !== null);
@@ -76,7 +79,7 @@ export function TrimExtendScene({ gesture, ctx }: CommandHudProps<TrimExtendGest
       </svg>
       {labelAt && preview && !preview.ok && (
         <WorldLabel worldPoint={toWorld(labelAt)} offset={{ dx: 8, dy: -14 }} className="border-status-danger">
-          {preview.reason}
+          {shownRefusal(preview.refusal, t)}
         </WorldLabel>
       )}
     </>

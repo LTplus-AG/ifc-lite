@@ -14,6 +14,8 @@ import type { CesiumModelPrimitive } from './cesium-model-renderable';
 import { createCesiumModelOwner, type CesiumModelOwner } from './cesium-model-owner';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 import { yieldForPaint } from '@ifc-lite/data';
+import { toast } from '@/components/ui/toast';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 
 export type CesiumModelGlbCache = { key: string; parts: CesiumModelGLBPart[] } | null;
 type ModelOwnership = 'standalone' | 'collection' | 'released';
@@ -52,12 +54,14 @@ export interface LoadCesiumModelParams {
   isSuperseded: () => boolean;
   /** `baked`: the GLB carries an Exact placement, so its matrix is not the bridge's anchor frame. */
   onInstalled(model: CesiumModelPrimitive, key: string, baked: boolean): void;
+  /** The model on the globe was taken off, because what should replace it cannot be read. */
+  onRemoved?(): void;
 }
 
 /** Build and install one model while making its current owner explicit (#4807). */
 export async function loadCesiumModel({
   Cesium, viewer, lifetime, bridge, coordinateInfo, glbInput, glbCacheRef, modelRef, loadedKey,
-  isSuperseded, onInstalled,
+  isSuperseded, onInstalled, onRemoved,
 }: LoadCesiumModelParams): Promise<void> {
   let model: CesiumModelOwner | null = null;
   let ownership: ModelOwnership = 'released';
@@ -140,9 +144,19 @@ export async function loadCesiumModel({
     // publication. The collection owns (and has already released) the model.
     if (!published) ownership = 'released';
   } catch (error) {
-    console.warn('[CesiumOverlay] Failed to load IFC model into Cesium:', error);
     // A collection owns every primitive handed to swap; it alone may release
     // that primitive. This avoids a pending replacement's double-destroy.
     if (model && ownership === 'standalone') model.destroy?.();
+    const refused = error instanceof ModelShapesUnreadableError;
+    // Shapes that changed during the read are not lost: the change itself starts the next build.
+    if (refused && (isSuperseded() || error instanceof ModelShapesChangedError)) return;
+    console.warn('[CesiumOverlay] Failed to load IFC model into Cesium:', error);
+    if (!refused) return;
+    // The model on the globe is from before the change that asked for this build, so it is wrong now (#14770).
+    if (modelRef.current) viewer.scene.primitives.remove(modelRef.current);
+    modelRef.current = null;
+    onRemoved?.();
+    viewer.scene.requestRender();
+    toast.error(error.message, 'world-view-shapes');
   }
 }

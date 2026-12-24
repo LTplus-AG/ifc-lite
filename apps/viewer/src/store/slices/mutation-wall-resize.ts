@@ -25,14 +25,16 @@
  * re-meshed geometry after the resize and after its undo / redo.
  */
 
-import { mutationDenial } from '../mutation-permission.js';
+import { refusalFrom, refused, RefusalError, type Refused } from '@/lib/refusal';
+import { mutationRefusal } from '../mutation-permission.js';
 import type { ViewerState } from '../index.js';
 import { rememberRemesh } from '@/lib/remesh/remesh-registry.js';
 import { requestRemesh } from '@/lib/remesh/remesh-service.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
 import { recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
-import { resizeWallInStore, type WallEditContext, type WallResizeOptions, type WallResizeOutcome } from '../../../../../packages/create/src/in-store/wall-size-edit.js';
-export { readWallMetres, type WallEditContext, type WallResizeOptions, type WallResizeOutcome, type WallMetres } from '../../../../../packages/create/src/in-store/wall-size-edit.js';
+import { resizeWallInStore, type WallEditContext, type WallResizeOptions, type WallResizeOutcome as CoreWallResizeOutcome } from '../../../../../packages/create/src/in-store/wall-size-edit.js';
+export { readWallMetres, type WallEditContext, type WallResizeOptions, type WallMetres } from '../../../../../packages/create/src/in-store/wall-size-edit.js';
+export type WallResizeOutcome = Extract<CoreWallResizeOutcome, { ok: true }> | Refused;
 
 type Get = () => ViewerState;
 type Vec3 = [number, number, number];
@@ -41,13 +43,13 @@ export function resizeWallMetres(
   store: ModellingStore, ctx: WallEditContext, modelId: string, expressId: number,
   newStart: Vec3, newEnd: Vec3, batchId?: string, options: WallResizeOptions = {},
 ): WallResizeOutcome {
-  const denial = mutationDenial(store.getState(), modelId);
-  if (denial) return { ok: false, reason: denial };
+  const denial = mutationRefusal(store.getState(), modelId);
+  if (denial) return refused(denial);
   const batch = batchId ?? newMutationBatchId();
   try {
     const outcome = recordModellingEdit(store, modelId, (_methods, draft) => {
       const result = resizeWallInStore({ dataStore: ctx.dataStore, view: draft.getMutationView(), editor: draft }, expressId, newStart, newEnd, options);
-      if (!result.ok) throw new Error(result.reason);
+      if (!result.ok) throw new RefusalError(result);
       return result;
     }, batch);
     rememberRemesh(store.getState, batch, modelId, outcome.walls, 'hostsChanged');
@@ -55,7 +57,7 @@ export function resizeWallMetres(
     if (batchId === undefined && cut.length > 0) void requestRemesh(store.getState, modelId, cut, 'hostsChanged');
     return outcome;
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }
 

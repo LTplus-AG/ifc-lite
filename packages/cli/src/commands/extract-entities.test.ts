@@ -301,7 +301,7 @@ it('resolves spaced comma lists, exact comma names, and mixed host placement (#1
     ].join('\n'));
     await writeFile(src, splitPlacement.replace("'L01'", "'L01, Annex'"));
     await extractEntitiesCommand([src, '--storey', 'L01, Annex', '--out', out]);
-    expect(await readFile(out, 'latin1')).toMatch(/#76=[\s\S]*#77=[\s\S]*#90=/);
+    expect(await readFile(out, 'latin1')).toMatch(/#90=[\s\S]*#76=[\s\S]*#77=/);
     await extractEntitiesCommand([src, '--storey', 'L02', '--out', out]);
     const away = await readFile(out, 'latin1');
     expect(away).toContain('#45= IFCBUILDINGSTOREY');

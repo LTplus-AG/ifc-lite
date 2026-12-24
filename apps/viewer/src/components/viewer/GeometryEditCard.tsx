@@ -30,6 +30,7 @@
  * surface on `!isNativeLazySelection`.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useCallback, useMemo, useState } from 'react';
 import { Copy, Move as MoveIcon, RotateCw, Slice as KnifeIcon, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -127,7 +128,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
     }
     const result = setEntityPosition(modelId, entityId, parsed);
     if (!result.ok) {
-      toast.error(t('geometryExport.editCard.moveFailedError', { reason: result.reason }));
+      toast.error(t('geometryExport.editCard.moveFailedError', { reason: shownRefusal(result, t) }));
       return;
     }
     toast.success(t('geometryExport.editCard.movedSuccess', { coordinates: parsed.map(formatMetres).join(', ') }));
@@ -139,7 +140,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
       delta[axis] = sign * step;
       const result = translateEntity(modelId, entityId, delta);
       if (!result.ok) {
-        toast.error(t('geometryExport.editCard.moveFailedError', { reason: result.reason }));
+        toast.error(t('geometryExport.editCard.moveFailedError', { reason: shownRefusal(result, t) }));
         return;
       }
     },
@@ -159,7 +160,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
     (deltaDeg: number) => {
       const result = rotateEntity(modelId, entityId, (deltaDeg * Math.PI) / 180);
       if (!result.ok) {
-        toast.error(t('geometryExport.editCard.rotateFailedError', { reason: result.reason }));
+        toast.error(t('geometryExport.editCard.rotateFailedError', { reason: shownRefusal(result, t) }));
       }
     },
     [modelId, entityId, rotateEntity, t],
@@ -184,7 +185,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
   const onDuplicate = useCallback(() => {
     const result = duplicateEntity(modelId, entityId);
     if ('error' in result) {
-      toast.error(t('geometryExport.editCard.duplicateFailedError', { reason: result.error }));
+      toast.error(t('geometryExport.editCard.duplicateFailedError', { reason: shownRefusal(result, t) }));
       return;
     }
     toast.success(t('geometryExport.editCard.duplicatedSuccess', { expressId: result.expressId }));

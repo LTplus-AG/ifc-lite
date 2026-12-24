@@ -186,7 +186,9 @@ export function roomStepExportSource(
     return out;
   };
   const view = snapshotView(roomStore, portable, modelId);
-  const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(mutation => ({
+  const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(({ setExpressId: _roomRecord, ...mutation }) => ({
+    // A detachment also pins the room's own set record. In the source file that
+    // id is another record, so the set's GlobalId alone selects it (#14641).
     ...mutation,
     modelId,
     entityId: sourceIdByRoomId.get(mutation.entityId)!,

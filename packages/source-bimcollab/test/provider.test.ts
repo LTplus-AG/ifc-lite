@@ -295,11 +295,13 @@ describe('BIMcollab source provider (fake transport only)', () => {
     const unrelated = setup();
     unrelated.fetchFn.mockResolvedValueOnce(json('Not found', 404));
     await expect(unrelated.provider.download(unrelated.ctx, ref)).rejects.toThrow(BimcollabHttpError);
-    expect(unrelated.fetchFn.mock.calls).toHaveLength(1);
+    // The second call only settles the region of a space not asked about before.
+    expect(unrelated.fetchFn.mock.calls.map(call => String(call[0]))).toEqual([
+      `/api/bimcollab/docs/${guid}/documents/d/download`, `/api/bimcollab/docs/${guid}/project-structure`]);
   });
   it.each([401, 403])('maps status %i without reflecting tokens or upstream bodies', async status => {
     const { provider, ctx, fetchFn } = setup();
-    fetchFn.mockResolvedValueOnce(json('secret-token', status));
+    fetchFn.mockImplementation(async () => json('secret-token', status));
     const error = await provider.listProjects(ctx).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(BimcollabHttpError);
     expect(String(error)).toContain(status === 401 ? 'sign in again' : 'no document access in this space');
@@ -335,6 +337,174 @@ describe('BIMcollab source provider (fake transport only)', () => {
     expect(spaceLabelFromServerUrl('https://demo.bimcollab.com/bcf')).toBe('demo');
     for (const url of ['https://bimcollab.com/bcf', 'https://demo.bimcollab.com.evil/bcf', 'http://demo.bimcollab.com', 'invalid']) {
       expect(spaceLabelFromServerUrl(url)).toBe('');
+    }
+  });
+});
+
+type Reply = (region: 'eu' | 'uk', path: string) => Response | Promise<Response>;
+const relayRoute = new RegExp(`^/api/bimcollab/docs/(uk/)?${guid}/(.+)$`);
+const directRoute = new RegExp(`^https://api\\.(eu|uk)\\.bimcollab\\.com/spaces/${guid}/documents/v1/(.+)$`);
+
+describe.each([
+  { name: 'relay', connect: (fetchFn: typeof fetch) => new RelayBimcollabTransport('/api/bimcollab', fetchFn),
+    locate: (url: string) => { const match = relayRoute.exec(url); return match && [match[1] ? 'uk' : 'eu', match[2]]; } },
+  { name: 'direct', connect: (fetchFn: typeof fetch) => new DirectBimcollabTransport(fetchFn),
+    locate: (url: string) => { const match = directRoute.exec(url); return match && [match[1], match[2]]; } },
+])('BIMcollab region of a space ($name transport)', ({ connect, locate }) => {
+  function space(reply: Reply) {
+    const { ctx } = setup();
+    const calls: string[] = [];
+    const fetchFn = (async (input, init) => {
+      const route = locate(String(input));
+      if (!route) throw new Error(`Not one of the two Documents hosts: ${String(input)}`);
+      const [region, path] = route as ['eu' | 'uk', string];
+      calls.push(`${region} ${path}`);
+      const aborted = new Promise<never>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+      return Promise.race([reply(region, path), aborted]);
+    }) as typeof fetch;
+    return { ctx, calls, provider: new BimcollabProvider({ session, transport: connect(fetchFn) }) };
+  }
+  const missing = () => json('Not found', 404);
+  const serve = (path: string) => json(path === 'project-structure' ? structure : [document]);
+
+  it('stays on EU when EU has the space, also after a later 404', async () => {
+    let gone = false;
+    const { provider, ctx, calls } = space((_region, path) => gone ? missing() : serve(path));
+    expect((await provider.listProjects(ctx)).items).toHaveLength(2);
+    gone = true;
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ status: 404 });
+    await expect(provider.listRevisions(ctx, ref)).rejects.toMatchObject({ status: 404 });
+    expect(calls).toEqual(['eu project-structure', 'eu project-structure', 'eu documents/d/document-versions']);
+  });
+  it('asks UK once after a 404 from EU and keeps using UK', async () => {
+    const { provider, ctx, calls } = space((region, path) => region === 'uk' ? serve(path) : missing());
+    expect((await provider.listProjects(ctx)).items).toHaveLength(2);
+    await provider.listProjects(ctx);
+    expect((await provider.listFiles(ctx, 'p', 'root')).items).toHaveLength(1);
+    expect(calls).toEqual(['eu project-structure', 'uk project-structure', 'uk project-structure',
+      'uk projects/p/documents?limit=100&offset=0']);
+  });
+  it('reports a 404 when neither region has the space', async () => {
+    const { provider, ctx, calls } = space(missing);
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ name: 'BimcollabHttpError', status: 404 });
+    expect(calls).toEqual(['eu project-structure', 'uk project-structure']);
+  });
+  it.each([401, 500, 502, 503])('never asks UK after a %i from EU', async status => {
+    const { provider, ctx, calls } = space(() => json('no', status));
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ status });
+    await expect(provider.listFiles(ctx, 'p', 'root')).rejects.toMatchObject({ status });
+    expect(calls).toEqual(['eu project-structure', 'eu projects/p/documents?limit=100&offset=0']);
+  });
+  it('never asks UK after a network failure', async () => {
+    const { provider, ctx, calls } = space(() => { throw new TypeError('fetch failed'); });
+    await expect(provider.listProjects(ctx)).rejects.toThrow('fetch failed');
+    expect(calls).toEqual(['eu project-structure']);
+  });
+  it("passes on UK's refusal, and does not remember a region that never answered", async () => {
+    let status = 403;
+    const { provider, ctx, calls } = space((region, path) => region === 'eu' ? missing() : status === 200 ? serve(path) : json('no', status));
+    await expect(provider.listProjects(ctx)).rejects.toMatchObject({ status: 403 });
+    status = 200;
+    expect((await provider.listProjects(ctx)).items).toHaveLength(2);
+    expect(calls).toEqual(['eu project-structure', 'uk project-structure', 'eu project-structure', 'uk project-structure']);
+  });
+  it('does not take a missing document for a missing space when a document is asked for first', async () => {
+    const deleted = space((_region, path) => path === 'project-structure' ? serve(path) : missing());
+    await expect(deleted.provider.listRevisions(deleted.ctx, ref)).rejects.toMatchObject({ status: 404 });
+    expect(deleted.calls).toEqual(['eu documents/d/document-versions', 'eu project-structure']);
+
+    const uk = space((region, path) => region === 'eu' ? missing() : path === 'project-structure' ? serve(path) : json([version]));
+    expect((await uk.provider.listRevisions(uk.ctx, ref)).items).toHaveLength(1);
+    expect(uk.calls).toEqual(['eu documents/d/document-versions', 'eu project-structure', 'uk project-structure',
+      'uk documents/d/document-versions']);
+  });
+  it('asks UK after a 403 from EU and switches when UK has the space', async () => {
+    const { provider, ctx, calls } = space((region, path) => region === 'uk' ? serve(path) : json('', 403));
+    expect((await provider.listProjects(ctx)).items).toHaveLength(2);
+    expect((await provider.listFiles(ctx, 'p', 'root')).items).toHaveLength(1);
+    expect(calls).toEqual(['eu project-structure', 'uk project-structure', 'uk projects/p/documents?limit=100&offset=0']);
+
+    const documentFirst = space((region, path) => region === 'uk' ? serve(path) : json('', 403));
+    expect((await documentFirst.provider.listFiles(documentFirst.ctx, 'p', 'root')).items).toHaveLength(1);
+    expect(documentFirst.calls.at(-1)).toBe('uk projects/p/documents?limit=100&offset=0');
+  });
+  it.each([401, 403, 404, 500, 0])('shows an EU user without access the EU 403 and asks UK only once (UK answers %i)', async ukStatus => {
+    const { provider, ctx, calls } = space((region) => {
+      if (region === 'eu') return json('', 403);
+      if (ukStatus === 0) throw new TypeError('fetch failed');
+      return json('', ukStatus);
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(provider.listProjects(ctx)).rejects.toMatchObject({ status: 403, reauthenticationRequired: false,
+        message: 'BIMcollab: no document access in this space.' });
+      await expect(provider.listFiles(ctx, 'p', 'root')).rejects.toMatchObject({ status: 403 });
+    }
+    expect(calls.filter(call => call.startsWith('uk'))).toEqual(['uk project-structure']);
+  });
+  it('does not ask UK when EU refuses one document of a space it serves', async () => {
+    const { provider, ctx, calls } = space((_region, path) => path === 'project-structure' ? serve(path) : json('', 403));
+    await expect(provider.listRevisions(ctx, ref)).rejects.toMatchObject({ status: 403 });
+    await expect(provider.listRevisions(ctx, ref)).rejects.toMatchObject({ status: 403 });
+    expect(calls).toEqual(['eu documents/d/document-versions', 'eu project-structure', 'eu documents/d/document-versions']);
+  });
+  it.each([401, 500])('shows the 404 of a document, not the %i of the space check after it', async status => {
+    const { provider, ctx, calls } = space((_region, path) => path === 'project-structure' ? json('', status) : missing());
+    await expect(provider.listRevisions(ctx, ref)).rejects.toMatchObject({ status: 404 });
+    expect(calls).toEqual(['eu documents/d/document-versions', 'eu project-structure']);
+  });
+  it.each([403, 404])('asks UK once for parallel first requests (EU answers %i)', async status => {
+    const found = space((region, path) => region === 'uk' ? serve(path) : json('', status));
+    const pages = await Promise.all([1, 2, 3].map(() => found.provider.listProjects(found.ctx)));
+    expect(pages.map(page => page.items.length)).toEqual([2, 2, 2]);
+    expect(found.calls.filter(call => call.startsWith('uk'))).toEqual(['uk project-structure']);
+
+    const nowhere = space(() => json('', status));
+    const results = await Promise.allSettled([1, 2, 3].map(() => nowhere.provider.listProjects(nowhere.ctx)));
+    expect(results.map(result => result.status === 'rejected' && result.reason.status)).toEqual([status, status, status]);
+    expect(nowhere.calls.filter(call => call.startsWith('uk'))).toEqual(['uk project-structure']);
+  });
+  it('lets one caller abort without cancelling the shared UK question', async () => {
+    let answer = () => {};
+    const waiting = new Promise<void>(resolve => { answer = resolve; });
+    const { provider, ctx, calls } = space(async (region, path) => {
+      if (region === 'eu') return missing();
+      await waiting;
+      return serve(path);
+    });
+    const first = new AbortController();
+    const aborted = provider.listProjects(ctx, { signal: first.signal });
+    const other = provider.listProjects(ctx);
+    await vi.waitFor(() => expect(calls).toContain('uk project-structure'));
+    first.abort(new Error('closed the dialog'));
+    await expect(aborted).rejects.toThrow('closed the dialog');
+    answer();
+    expect((await other).items).toHaveLength(2);
+    expect(calls.filter(call => call.startsWith('uk'))).toEqual(['uk project-structure']);
+  });
+  it('reports an abort during the space check as an abort, not as the 404 before it', async () => {
+    const controller = new AbortController();
+    const { provider, ctx } = space((_region, path) => {
+      if (path !== 'project-structure') return missing();
+      controller.abort(new Error('closed the dialog'));
+      return new Promise<Response>(() => {});
+    });
+    await expect(provider.listRevisions(ctx, ref, { signal: controller.signal })).rejects.toThrow('closed the dialog');
+  });
+});
+
+describe('DirectBimcollabTransport origin', () => {
+  it('pins either Documents host and refuses any other', async () => {
+    const { ctx } = setup();
+    const urls: string[] = [];
+    const fetchFn = (async (input) => { urls.push(String(input)); return json('Not found', 404); }) as typeof fetch;
+    for (const origin of ['https://api.eu.bimcollab.com', 'https://api.uk.bimcollab.com/']) {
+      const provider = new BimcollabProvider({ session, transport: new DirectBimcollabTransport(fetchFn, origin) });
+      await expect(provider.listProjects(ctx)).rejects.toMatchObject({ status: 404 });
+    }
+    expect(urls).toEqual(['eu', 'uk'].map(region => `https://api.${region}.bimcollab.com/spaces/${guid}/documents/v1/project-structure`));
+    for (const origin of ['http://api.eu.bimcollab.com', 'https://api.us.bimcollab.com', 'https://demo.bimcollab.com', 'https://api.uk.bimcollab.com:8443',
+      'https://api.uk.bimcollab.com.evil.test', 'https://evil.test/api.uk.bimcollab.com', '']) {
+      expect(() => new DirectBimcollabTransport(fetchFn, origin), origin).toThrow();
     }
   });
 });

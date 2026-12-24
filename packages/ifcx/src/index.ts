@@ -18,6 +18,7 @@ export type {
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
+import { parseIfcxJson } from './integer-json.js';
 
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';
@@ -32,6 +33,7 @@ export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
 export * from './types.js';
+export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
@@ -70,6 +72,7 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
+export { ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type RoundedInteger } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
 export { extractProperties, isQuantityProperty } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';
@@ -142,7 +145,7 @@ export async function parseIfcx(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX file: JSON parse error - ${e}`);
   }
@@ -259,7 +262,7 @@ export async function parseFederatedIfcx(
     let file: IfcxFile;
 
     try {
-      file = JSON.parse(text);
+      file = parseIfcxJson(text) as IfcxFile;
     } catch (e) {
       throw new Error(`Invalid IFCX file "${name}": JSON parse error - ${e}`);
     }
@@ -320,7 +323,7 @@ export async function addIfcxOverlay(
   let file: IfcxFile;
 
   try {
-    file = JSON.parse(text);
+    file = parseIfcxJson(text) as IfcxFile;
   } catch (e) {
     throw new Error(`Invalid IFCX overlay "${overlayName}": JSON parse error - ${e}`);
   }

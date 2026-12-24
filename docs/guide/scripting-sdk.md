@@ -386,6 +386,24 @@ The same distinction holds in a sandboxed script (`bim.export.ifc()` with no
 arguments) and behind the CLI's `--format ifc`, which refuses a zero-match
 `--type`/`--where`/`--storey`/`--limit` rather than exporting everything.
 
+### Warnings of an IFC export
+
+An export can leave out or change a value that the target schema cannot hold. In the
+headless SDK, pass `onWarnings` to receive those messages:
+
+```ts
+bim.export.ifc(undefined, {
+  schema: 'IFC4',
+  onWarnings: (warnings) => console.log(warnings.join('\n')),
+});
+```
+
+Without it, the headless SDK prints each message with `console.warn`.
+
+`onWarnings` does not exist in a script that runs in the viewer. There the export
+shows a notice and prints each message to the browser console. `ifc-lite export`
+prints them to stderr.
+
 ### Textured IFC exports in the web viewer
 
 The viewer's `bim.export.ifc(refs, options)` returns IFCZIP `Uint8Array` bytes

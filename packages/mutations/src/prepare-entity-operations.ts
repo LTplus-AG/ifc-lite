@@ -6,9 +6,16 @@ import type { MutablePropertyView } from './mutable-property-view.js';
 import type { MutationStoreShape, Mutation } from './types.js';
 import { CooperativeControl } from './cooperative-control.js';
 import { cloneCooperatively } from './cooperative-clone.js';
+import { withPositions } from './sparse-overlay.js';
 import { cooperativeOverlay, type OverlaySnapshot } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import type { EntityOperation, EntityOperationEffect, EntityPreparationOptions, PreparedEntityOperations } from './cooperative-operation-types.js';
+
+/** The clone holds plain maps, so give the edited records their positions back (#14449). */
+async function cloneOverlayCooperatively(state: OverlaySnapshot, control: CooperativeControl): Promise<OverlaySnapshot> {
+  const copy = await cloneCooperatively(state, control);
+  return { ...copy, overriddenEntities: withPositions(copy.overriddenEntities, state.overriddenEntities) };
+}
 
 /** Package-private composition; the public owner is StoreEditor. */
 export async function prepareEntityOperations(
@@ -53,9 +60,9 @@ export async function prepareEntityOperations(
   try {
     if (!Array.isArray(operations) || !operations.length) throw new TypeError('Entity preparation requires a nonempty operation list.');
     input = await cloneCooperatively(operations, control);
-    original = await cloneCooperatively(live!.capture(), control);
+    original = await cloneOverlayCooperatively(live!.capture(), control);
     // All draft inputs are now private. No asynchronous callback receives them.
-    const draft = live!.draft(await cloneCooperatively(original, control));
+    const draft = live!.draft(await cloneOverlayCooperatively(original, control));
     const editor = createEditor(draft);
     // Keep synchronous input/source capture above; execution is only needed
     // once this asynchronous action owns its checkpoints.
@@ -70,8 +77,8 @@ export async function prepareEntityOperations(
       effects.push(executeEntityOperation(editor, draft, operation));
       if (control.step(64)) await control.pause();
     }
-    prepared = await cloneCooperatively(cooperativeOverlay(draft).capture(), control);
-    publication = await cloneCooperatively(prepared, control);
+    prepared = await cloneOverlayCooperatively(cooperativeOverlay(draft).capture(), control);
+    publication = await cloneOverlayCooperatively(prepared, control);
     const changes: Mutation[] = [];
     for (const mutation of prepared.mutationHistory) {
       if (!oldHistory.has(mutation.id)) changes.push(mutation);

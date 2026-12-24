@@ -10,6 +10,8 @@
  * refuses when newer edits touched the same values.
  */
 
+import { editRefusal } from '@/lib/edit-refusals';
+import { type Refusal, type RefusalMessage } from '@/lib/refusal';
 import type { StoreApi } from 'zustand';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '@/store';
@@ -63,7 +65,10 @@ export interface ModelChangeReceipt {
 
 export type CommitOutcome =
   | { ok: true; receipt: ModelChangeReceipt }
-  | { ok: false; reason: 'stale' | 'nothing-approved' | 'refused'; detail?: string };
+  | { ok: false; reason: 'stale' | 'nothing-approved' | 'refused'; detail?: string; message?: RefusalMessage };
+
+/** A commit that wrote nothing: English for the assistant, the message for the review. */
+export const commitRefused = ({ reason, message }: Refusal): CommitOutcome => ({ ok: false, reason: 'refused', detail: reason, message });
 
 export function changeField(change: ModelChange): string {
   switch (change.op) {
@@ -135,7 +140,7 @@ export function commitModelChanges(
     if (!outcome.ok || !outcome.batchId) {
       // Keep a multi-model batch all-or-nothing: revert models already committed.
       for (const done of [...batches].reverse()) undoBatch(store, done.batchId);
-      return { ok: false, reason: 'refused', detail: outcome.ok ? 'No values changed' : outcome.reason };
+      return commitRefused(outcome.ok ? editRefusal('editRefusal.noValuesChanged') : outcome);
     }
     batches.push({ modelId, batchId: outcome.batchId });
   }

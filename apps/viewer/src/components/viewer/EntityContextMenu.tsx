@@ -6,6 +6,7 @@
  * Context menu for entity interactions
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { Fragment, useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
 import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -246,16 +247,16 @@ export function EntityContextMenu() {
       }
       const result = duplicateEntity(contextEntityRef.modelId, contextEntityRef.expressId, direction);
       if ('error' in result) {
-        toast.error(`Couldn't duplicate: ${result.error}`);
+        toast.error(t('notices.edit.duplicateFailed', { reason: shownRefusal(result, t) }));
       } else {
         // Move selection onto the new entity so the property panel refreshes
         // and the user can keep iterating (Cmd+D again duplicates the duplicate, like a stamp tool).
         setSelectedEntityId(result.globalId);
-        toast.success(`Duplicated as #${result.expressId} (${direction}) — undo to remove`);
+        toast.success(t('notices.edit.duplicated', { id: result.expressId, direction }));
       }
       closeContextMenu();
     },
-    [contextEntityRef, canEdit, duplicateEntity, setSelectedEntityId, closeContextMenu],
+    [contextEntityRef, canEdit, duplicateEntity, setSelectedEntityId, closeContextMenu, t],
   );
 
   const handleDeleteEntity = useCallback(() => {
@@ -271,12 +272,14 @@ export function EntityContextMenu() {
       hideEntity(contextMenu.entityId);
       // Drop the selection so the right panel doesn't cling to a tombstoned id.
       setSelectedEntityId(null);
-      toast.success(`${entityType || 'Entity'} #${contextEntityRef.expressId} deleted — undo to restore`);
+      toast.success(t('geometryExport.editCard.deletedSuccess', {
+        entityLabel: `${entityType || t('notices.edit.unnamedEntity')} #${contextEntityRef.expressId}`,
+      }));
     } else {
-      toast.error('Delete failed — entity not found in store overlay');
+      toast.error(t('notices.edit.deleteFailed'));
     }
     closeContextMenu();
-  }, [contextEntityRef, canEdit, entityType, contextMenu.entityId, removeEntity, hideEntity, setSelectedEntityId, closeContextMenu]);
+  }, [contextEntityRef, canEdit, entityType, contextMenu.entityId, removeEntity, hideEntity, setSelectedEntityId, closeContextMenu, t]);
 
   const contextItem = (id: SurfaceCommandId, action: () => void, options: {
     disabled?: boolean; title?: string; tone?: 'default' | 'destructive';

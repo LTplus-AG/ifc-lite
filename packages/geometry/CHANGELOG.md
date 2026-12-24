@@ -1,5 +1,14 @@
 # @ifc-lite/geometry
 
+## 12.0.1
+
+### Patch Changes
+
+- [#14616](https://github.com/LTplus-AG/ifc-lite/pull/14616) [`b851dac`](https://github.com/LTplus-AG/ifc-lite/commit/b851dac810a39147b296e44e4494057799ebd0b1) Thanks [@louistrue](https://github.com/louistrue)! - The instanced geometry reader now refuses a shard whose templates together read more data than the shard holds.
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de), [`0d25913`](https://github.com/LTplus-AG/ifc-lite/commit/0d25913e29930a8403dae6febfbb195e8c14d41d), [`3323af9`](https://github.com/LTplus-AG/ifc-lite/commit/3323af9283564b8355b33d81c4c63366fc873886), [`0dcf3fb`](https://github.com/LTplus-AG/ifc-lite/commit/0dcf3fb5310375f1f0309543cab599305fe72667)]:
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/wasm@19.0.1
+
 ## 12.0.0
 
 ### Major Changes

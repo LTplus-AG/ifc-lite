@@ -17,6 +17,7 @@ import { roomStepExportSource } from './room-step-export.js';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { appearanceAssets, modelAppearanceAssets } from '@/lib/appearance/model-assets.js';
 import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 
 function withTaggedQuantityRoot(source: Uint8Array): Uint8Array {
   const text = new TextDecoder().decode(source);
@@ -159,6 +160,48 @@ describe('portable room STEP source (#4604)', () => {
     });
     const outputText = typeof output.content === 'string' ? output.content : new TextDecoder().decode(output.content);
     assert.doesNotMatch(outputText, /IFCPROPERTYSET\([^\n]*'IfcLite_PdfVectorConversion'/);
+    guest.reconstructor.teardown();
+  });
+
+  it('a detached set of the room is found by its GlobalId, not by the room record id (#14641)', async () => {
+    const control = new Uint8Array(await readFile(new URL(
+      '../../../../../tests/fixtures/appearance/pdf-fidelity-report/control-text-accepted.ifc',
+      import.meta.url,
+    )));
+    const bytes = withTaggedQuantityRoot(control);
+    const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
+    const doc = collab.createCollabDoc();
+    const blobs = new collab.MemoryBlobStore();
+    const slot = collab.modelSlotRef('m0');
+    await ownerShare(doc, blobs, [{
+      modelId: 'pdf', name: 'annotation.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'annotation.ifc', portableStepSource: bytes,
+    }], new Map([['pdf', slot]]));
+    const guest = joiner(doc, blobs, 'detached-portable-set');
+    await guest.reconstructor.reconstruct();
+    const model = guest.store.state().models.values().next().value;
+    assert.ok(model?.ifcDataStore);
+    const roomId = roomSymbolicSource(model.ifcDataStore)?.ownerIds.get(79);
+    assert.ok(roomId !== undefined);
+
+    // In the source file #133 is 'prototype', another set of the same element.
+    const recordInRoom = 133;
+    const saved = async (name: string, globalId: string): Promise<string[]> => {
+      const roomView = new MutablePropertyView(null, model.id);
+      roomView.setOnDemandExtractor(id => id === roomId ? [{ name, globalId, expressId: recordInRoom, properties: [] }] : []);
+      roomView.deletePropertySet(roomId, name, { globalId });
+      assert.equal(roomView.getMutations()[0]?.setExpressId, recordInRoom, 'the room pins its own record');
+      const portable = roomStepExportSource(model.ifcDataStore!, roomView, model.id);
+      assert.ok(portable);
+      const output = await new StepExporter(portable.dataStore, portable.mutationView).exportAsync({
+        schema: 'IFC4', applyMutations: true, includeGeometry: true,
+      });
+      const text = typeof output.content === 'string' ? output.content : new TextDecoder().decode(output.content);
+      return ['Material', '__proto__', 'prototype'].filter(set => new RegExp(`IFCPROPERTYSET\\([^\\n]*'${set}'`).test(text));
+    };
+    assert.deepEqual(await saved('Material', '1eeeeeeeeeeeeeeeeeeeee'), ['__proto__', 'prototype'], 'the set with this GlobalId goes');
+    assert.deepEqual(await saved('prototype', '1zzzzzzzzzzzzzzzzzzzzz'), ['Material', '__proto__', 'prototype'],
+      'a GlobalId the file does not have detaches nothing');
     guest.reconstructor.teardown();
   });
 

@@ -15,6 +15,7 @@
  * disk" when it is only staged for the next export.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useState } from 'react';
 import { Save } from 'lucide-react';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -34,15 +35,15 @@ function refusalText(refusal: Exclude<SaveMarkupRefusal, MutationDenialReason> |
   switch (refusal) {
     case 'no-active-model':
     case 'no-model':
-      return 'No model is loaded to save markup into.';
+      return translate('notices.markup.noModel');
     case 'no-anchor':
-      return 'This model has no storey to anchor markup against.';
+      return translate('notices.markup.noStorey');
     case 'no-root-context':
-      return 'This model has no 3D representation context to attach markup to.';
+      return translate('notices.markup.noContext');
     case 'nothing-to-save':
-      return 'No markup to save — draw a measurement, area, note, cloud or dimension first.';
+      return translate('notices.markup.nothing');
     case 'invalid-markup':
-      return 'One of your markup items has an invalid (missing or infinite) measurement and cannot be saved — check the console for which one, delete it, and try again.';
+      return translate('notices.markup.invalid');
   }
 }
 
@@ -91,12 +92,12 @@ function useSaveDrawingMarkupHandler() {
         + outcome.dimensionsSaved;
       toast.success(
         saved > 0
-          ? `Added ${saved} markup annotation${saved === 1 ? '' : 's'} to the model — use Export modified IFC… to save it to a file.`
-          : 'Cleared previously saved markup from the model — use Export modified IFC… to save it to a file.',
+          ? t('notices.markup.saved', { count: saved })
+          : t('notices.markup.cleared'),
       );
     } catch (error) {
       console.error('[SaveMarkupToModelButton] save failed:', error);
-      toast.error(`Could not save markup into the model: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      toast.error(t('notices.markup.failed', { reason: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     } finally {
       setIsSaving(false);
     }

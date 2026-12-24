@@ -5,10 +5,10 @@
 // Store teardown must not import the planner or style switcher. Both use
 // the viewer store, which is still being constructed when modelSlice loads.
 type Cleanup = (modelId?: string) => void;
-const cleanups = new Map<'plans' | 'drapes', Cleanup>();
+const cleanups = new Map<'plans' | 'drapes' | 'uncut-terrain', Cleanup>();
 
 /** Each module owns its cache. Replacing a module also replaces its callback. */
-export function registerSiteContextCleanup(key: 'plans' | 'drapes', cleanup: Cleanup): void {
+export function registerSiteContextCleanup(key: 'plans' | 'drapes' | 'uncut-terrain', cleanup: Cleanup): void {
   cleanups.set(key, cleanup);
 }
 

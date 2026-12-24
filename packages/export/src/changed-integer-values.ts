@@ -1,0 +1,93 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The values a STEP export changes because the place they go to holds whole
+ * numbers only (#14819). They are rounded (`Math.round`: halves go towards
+ * positive infinity) or, for a property no whole number can be written for,
+ * left out; the export goes through and lists each one. This file has the
+ * comparison and the properties of regenerated sets; an edited attribute of a
+ * record is `rounded-records.ts`.
+ */
+
+import { PropertyValueType, type Property } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
+
+/** One value the export did not write as given. */
+export interface ChangedValue {
+  /** The element or type that has the property; for a directly edited or created record, the record. */
+  entityId: number;
+  /** The record the value is in: the property, or the edited record itself. */
+  recordId: number;
+  /** The attribute of that record, such as `NominalValue`. */
+  attribute: string;
+  /** The whole number written, or `null` if the value was left out. */
+  written: string | null;
+  message: string;
+}
+
+/**
+ * The number decimal text states, spelled one way: sign, digits without outer
+ * zeros, exponent. `null` for any other text. Read from the text, as a double
+ * cannot tell `1.00000000000000001` from 1.
+ */
+function decimalKey(text: string): string | null {
+  const match = /^([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text.trim());
+  if (!match) return null;
+  const [, sign, whole, fraction, exponent = '0'] = match;
+  const digits = whole + fraction;
+  if (digits === '') return null;
+  let start = 0;
+  while (digits[start] === '0') start++;
+  if (start === digits.length) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return `${sign === '-' ? '-' : ''}${digits.slice(start, end)}e${Number(exponent) - fraction.length + digits.length - end}`;
+}
+
+/** Whether the whole number `digits` is the value that was given. */
+export function isGivenValue(value: unknown, digits: string): boolean {
+  if (typeof value === 'number') return Number(digits) === value;
+  if (typeof value !== 'string' || value.trim() === '') return false;
+  const given = decimalKey(value);
+  if (given !== null) return given === decimalKey(digits);
+  // Text such as `0x10` is a number to JavaScript only.
+  return /^\s*0(?:x[\da-f]+|o[0-7]+|b[01]+)\s*$/i.test(value) && BigInt(value) === BigInt(digits);
+}
+
+/** The line for a value written as another whole number, or (`digits` null) left out. */
+export function changedValueMessage(where: string, value: unknown, digits: string | null, holder: 'property' | 'attribute' | 'quantity'): string {
+  const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
+  return digits === null
+    ? `${where}: ${given} cannot be written as a whole number, so the ${holder} was written without a value.`
+    : `${where}: ${given} was written as ${digits}, because this ${holder} holds whole numbers only.`;
+}
+
+/**
+ * The change of one written property, or `null` when the file holds the value
+ * as given. `token` is the `NominalValue` the export wrote for it, so a type
+ * that allows a fraction (`IFCCOUNTMEASURE(2.5)`) is never listed.
+ */
+export function changedIntegerProperty(
+  store: IfcDataStore,
+  entityId: number,
+  recordId: number,
+  setName: string,
+  property: Pick<Property, 'name' | 'type' | 'value'>,
+  token: string,
+): ChangedValue | null {
+  const value: unknown = property.value;
+  // An IfcCountMeasure in IFC4X3 is whole too, whatever kind of number the property is (#14817).
+  const count = token.startsWith('IFCCOUNTMEASURE(') || (token === '$' && property.type === PropertyValueType.Real && Number.isFinite(value));
+  if ((property.type !== PropertyValueType.Integer && !count) || value === null || value === undefined) return null;
+  const digits = /^\w+\(([+-]?\d+)\)$/.exec(token)?.[1];
+  if (token !== '$' && (digits === undefined || isGivenValue(value, digits))) return null;
+
+  const globalId = store.entities.getGlobalId(entityId);
+  const where = `Property '${property.name}' in '${setName}' of #${entityId}${globalId ? ` (${globalId})` : ''}`;
+  return {
+    entityId, recordId, attribute: 'NominalValue', written: digits ?? null,
+    message: changedValueMessage(where, value, digits ?? null, 'property'),
+  };
+}

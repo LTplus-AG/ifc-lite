@@ -20,11 +20,12 @@
  * at serialization time — no caller change, no `{ real }` marker required.
  */
 
-import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
-import { getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
+import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, getAttributeXsdTypes } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { serializeStepValue } from './step-serialization.js';
+import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
+import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
 
 /**
@@ -54,12 +55,17 @@ export function serializeAttributeSlot(
   index: number,
   value: IfcAttributeValue,
   version: IfcSchemaVersion,
+  note?: NoteWhole,
+  countSchema?: IfcSchemaVersion,
 ): string {
-  if (isTypedMarker(value)) return serializeStepValue(value);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value);
+  const form = { note, registry: typeRegistry(version, countSchema) };
+  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   try {
-    return serializeStepValue(value, getRealTypedSlots(entityType, version).has(index));
+    return serializeSlotValue(value, {
+      ...form, real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version, countSchema).has(index),
+    });
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
     throw new Error(`${entityType} attribute ${index}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
@@ -72,7 +78,7 @@ export function serializeAttributeSlot(
  * REAL-vs-INTEGER of a geometry slot is version-invariant, so any unmapped tag
  * falls back to IFC4 — a slot missing from that version simply won't be forced.
  */
-function toDataSchemaVersion(v: IfcSchemaVersion): DataSchemaVersion {
+function toDataSchemaVersion(v: IfcSchemaVersion): 'IFC2X3' | 'IFC4' | 'IFC4X3' {
   switch (v) {
     case 'IFC2X3':
       return 'IFC2X3';
@@ -92,10 +98,11 @@ const realSlotCache = new Map<string, Set<number>>();
 
 /**
  * The set of zero-based positional attribute indices on `entityType` whose
- * declared type is unambiguously REAL-backed (`xs:double`, and NOT also
- * `xs:integer`). An index that also admits an integer — a genuine
- * `SELECT(IfcInteger, IfcReal)` — stays out of the set: it is truly ambiguous,
- * and the explicit `{ real }` marker is the caller's way to disambiguate it.
+ * declared type is unambiguously REAL-backed: `xs:double`, and NOT also
+ * `xs:integer` unless the schema declares a REAL type there. An index that
+ * admits an integer — a genuine `SELECT(IfcInteger, IfcReal)` — stays out of
+ * the set: it is truly ambiguous, and the explicit `{ real }` marker is the
+ * caller's way to disambiguate it.
  *
  * Returns an empty set for entities the registry does not know (vendor
  * extensions, unmapped schema), preserving the historical default there.
@@ -107,20 +114,94 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   const cached = realSlotCache.get(key);
   if (cached) return cached;
 
-  // Resolve positional names across the bundled schema union (2X3 + 4 + 4X3),
-  // not just the parser's IFC4-pinned registry — otherwise IFC4X3-only leaves
-  // (IfcAlignmentHorizontalSegment and the civil/alignment geometry this fix
-  // targets) return no names, and their REAL slots (StartDirection,
-  // SegmentLength, …) would still emit bare INTEGER literals.
-  const names = getAttributeNamesAcrossSchemas(entityType);
+  // The names in the order of the file's own schema: IFC2X3 has another
+  // attribute in some places (#14967). A class that schema does not have
+  // resolves across the bundled schemas.
+  const names = getAttributeNamesForSchema(entityType, dataVersion);
+  const registry = getSchemaRegistryForVersion(dataVersion);
+  const { entities } = registry;
+  const declared = entities[IFC_ENTITY_NAMES[upperType] ?? entityType]?.allAttributes;
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
     const xsd = getAttributeXsdTypes(dataVersion, upperType, names[i]);
-    if (xsd && xsd.includes('xs:double') && !xsd.includes('xs:integer')) {
+    if (!xsd?.includes('xs:double')) continue;
+    const own = declared?.[i];
+    // The XSD table also lists `xs:integer` for some lengths, such as the Width of an L profile (#14996).
+    if (!xsd.includes('xs:integer') || (own && resolveExpressBase(own.type, registry) === 'REAL')) {
+      // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it. A list
+      // of such records stays refused, as one edit by name cannot give a list.
+      if (own && !own.isList && !own.isSet && !own.isArray && Object.hasOwn(entities, own.type)) continue;
       slots.add(i);
     }
   }
   realSlotCache.set(key, slots);
+  return slots;
+}
+
+/**
+ * The schema registry of `version` when it differs from IFC4 (`IFC2X3` and
+ * `IFC4X3`), or when `countSchema` is `IFC4X3`. Used for `{ typed }` values
+ * (`IFC4X3` made `IfcCountMeasure` an INTEGER, #15053) and SELECT
+ * auto-qualification (`IFC2X3` boundary-condition slots are plain REAL
+ * measures, not SELECTs, #14981). Undefined falls back to IFC4.
+ */
+export function typeRegistry(version: IfcSchemaVersion, countSchema = version): SchemaRegistry | undefined {
+  return version === 'IFC2X3' || version === 'IFC4X3' || countSchema === 'IFC4X3'
+    ? registryWithCounts(version, countSchema)
+    : undefined;
+}
+
+const countRegistries = new Map<string, SchemaRegistry>();
+
+/**
+ * The registry of `version`, with `IfcCountMeasure` as `countSchema` declares
+ * it. A converted file has its attributes in the order of the source, but the
+ * finished file decides whether a count is whole (#15053).
+ */
+function registryWithCounts(version: IfcSchemaVersion, countSchema: IfcSchemaVersion): SchemaRegistry {
+  const [schema, counts] = [toDataSchemaVersion(version), toDataSchemaVersion(countSchema)];
+  const registry = getSchemaRegistryForVersion(schema);
+  if (schema === counts) return registry;
+  const key = `${schema}|${counts}`;
+  let combined = countRegistries.get(key);
+  if (!combined) {
+    const { IfcCountMeasure } = getSchemaRegistryForVersion(counts).types;
+    countRegistries.set(key, combined = { ...registry, types: { ...registry.types, IfcCountMeasure } });
+  }
+  return combined;
+}
+
+/** Whether `type` is INTEGER in `registry`, or a list of them: `IfcPositiveInteger[]`, `LIST [3:4] OF INTEGER`. */
+function wholeForm(type: string, isList: boolean, registry: SchemaRegistry): 'scalar' | 'list' | null {
+  const member = type.replace(/(\[\])+$/, '');
+  if (member.toUpperCase() === 'INTEGER' || resolveExpressBase(member, registry) === 'INTEGER') {
+    return isList || member !== type ? 'list' : 'scalar';
+  }
+  const aggregate = /^(?:LIST|ARRAY|SET|BAG)\b.* OF (\w+)$/.exec(registry.types[member] ?? '');
+  return aggregate && wholeForm(aggregate[1], true, registry);
+}
+
+const wholeSlotCache = new Map<string, ReadonlyMap<number, 'scalar' | 'list'>>();
+
+/**
+ * The slots of `entityType` that `version` declares as INTEGER
+ * (`IfcOwnerHistory.CreationDate`, IFC4X3's `IfcQuantityCount.CountValue`) or as
+ * a list of them, nested or not (`IfcSite.RefLatitude`, `CoordIndex`): a
+ * fraction there is rounded (#14819). Read from the schema of the file, as the
+ * XSD types also allow a dateTime or a REAL for some. A count follows `countSchema`.
+ */
+export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion, countSchema = version): ReadonlyMap<number, 'scalar' | 'list'> {
+  const key = `${version}|${countSchema}|${entityType.toUpperCase()}`;
+  const cached = wholeSlotCache.get(key);
+  if (cached) return cached;
+  const registry = registryWithCounts(version, countSchema);
+  const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
+  const slots = new Map<number, 'scalar' | 'list'>();
+  (entity?.allAttributes ?? entity?.attributes ?? []).forEach(({ type, isArray, isList, isSet }, i) => {
+    const form = wholeForm(type, isArray || isList || isSet, registry);
+    if (form) slots.set(i, form);
+  });
+  wholeSlotCache.set(key, slots);
   return slots;
 }
 
@@ -134,6 +215,8 @@ export function serializeEntityArgs(
   entityType: string,
   values: readonly IfcAttributeValue[],
   version: IfcSchemaVersion,
+  rounded?: RoundedSlots,
+  countSchema?: IfcSchemaVersion,
 ): string {
-  return values.map((value, i) => serializeAttributeSlot(entityType, i, value, version)).join(',');
+  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note, countSchema))).join(',');
 }

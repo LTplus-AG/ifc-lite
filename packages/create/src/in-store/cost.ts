@@ -27,7 +27,7 @@ import {
 } from './cost-reference-validation.js';
 import {
   COST_ITEM_TYPES, COST_SCHEDULE_TYPES, QUANTITY_KINDS,
-  assertCostSchema, assertOneOf, requireRef, validateArithmeticOperator, validateRefList, validateTypedValue,
+  assertCostSchema, assertOneOf, assertStepIntegerRange, requireRef, validateArithmeticOperator, validateRefList, validateTypedValue,
   type CostSchema, type CostTypedValueInput,
 } from '../cost-authoring-rules.js';
 import type {
@@ -193,6 +193,7 @@ export function addCostQuantityToStore(editor: StoreEditor, anchor: CostAnchor, 
   if (isInteger && !Number.isInteger(params.Value)) {
     throw new Error(`addCostQuantity: ${params.Kind} value must be a finite integer in IFC4X3`);
   }
+  if (isInteger) assertStepIntegerRange(params.Value, `addCostQuantity: ${params.Kind} '${params.Name}'`);
   return editor.addEntity(params.Kind, [
     params.Name,
     params.Description ?? null,

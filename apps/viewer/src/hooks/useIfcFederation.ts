@@ -10,6 +10,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
@@ -18,12 +19,13 @@ import { remeshAlignedGpuParametricModels } from '../components/viewer/gpu-param
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
-import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { IfcQuery } from '@ifc-lite/query';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { realignFederationModels } from './ingest/federationRealign.js';
 import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
+import { liftStoreToScene } from '../components/viewer/lift-arrivals.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { streamedFailureShown } from './ingest/loadFailureReport.js';
 import { toast } from '../components/ui/toast.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
@@ -135,13 +137,8 @@ export function useIfcFederation(
       // upsertModel/finalizeModel, so a top-level-only "legacy" model can no
       // longer exist. See PR description for the audit.)
       setLoading(true);
-      setError(null);
+      if (!streamedFailureShown()) setError(null); // this add will be refused (#14726)
       setProgress({ phase: 'Loading file', percent: 0 });
-
-      // Shared RTC origin: earliest existing model with a real anchor, or
-      // `undefined` if none has one yet; the convergence after the load makes
-      // THAT case order-independent too (#4897).
-      const sharedRtcOffset = chooseSharedRtcOffset(useViewerStore.getState().models.values() as Iterable<FederatedModel>);
 
       // THE canonical load path. loadFile acquires bytes, detects format
       // (IFC / IFCX / GLB / point cloud), produces geometry through the single
@@ -149,7 +146,7 @@ export function useIfcFederation(
       // target is federated — finalizeModel aligns to the anchor, offsets ids,
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
-      const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt, sharedRtcOffset } as const;
+      const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
       const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);
@@ -187,7 +184,8 @@ export function useIfcFederation(
       // The caller learns why THIS add failed even when a newer add owns the shared error state.
       options?.onError?.(message);
       if (isCurrent) {
-        reportFederationError(message, 'federated_add_failed',
+        // Surroundings say so in their own panel; the card would say the open model failed (#14702).
+        if (!options?.siteContextArrival) reportFederationError(message, 'federated_add_failed',
           options?.retryOperation === undefined ? () => { void addSource(source, options); } : options.retryOperation);
         setLoading(false);
       }
@@ -220,12 +218,12 @@ export function useIfcFederation(
   const realignFederation = useCallback(async (): Promise<void> => {
     const realignSession = ++realignSessionRef.current;
     const state = useViewerStore.getState();
-    if (state.models.size === 0) { toast.info('No models loaded — nothing to re-align.'); return; }
+    if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
 
     const referenceSelection = findReferenceSpatialModel();
     if (!referenceSelection) {
       realignFederatedPointClouds(null);
-      toast.error('Cannot re-align: no model with valid georeferencing.');
+      toast.error(translate('notices.federation.noGeoreference'));
       return;
     }
     // Snapshot edits: an awaited cross-CRS pass must never mix old and new frames.
@@ -254,7 +252,7 @@ export function useIfcFederation(
       ),
       updateModel: state.updateModel,
       isCurrent: () => realignSession === realignSessionRef.current,
-    }));
+    })).finally(liftStoreToScene);
     if (stale || realignSession !== realignSessionRef.current) return; // Stale rollback must not publish frame/index/scan work.
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.
@@ -287,15 +285,17 @@ export function useIfcFederation(
 
     if (!frameCommitted) return; // Surviving geometry still needed the invalidation above.
     const messageParts: string[] = [];
-    if (counts.aligned > 0) messageParts.push(`${counts.aligned} aligned`);
-    if (counts.reprojected > 0) messageParts.push(`${counts.reprojected} reprojected`);
-    if (counts.skipped > 0) messageParts.push(`${counts.skipped} skipped`);
-    if (counts.failed > 0) messageParts.push(`${counts.failed} failed`);
-    const summary = messageParts.length > 0 ? messageParts.join(', ') : 'no changes needed';
+    if (counts.aligned > 0) messageParts.push(translate('notices.federation.count.aligned', { number: counts.aligned }));
+    if (counts.reprojected > 0) messageParts.push(translate('notices.federation.count.reprojected', { number: counts.reprojected }));
+    if (counts.skipped > 0) messageParts.push(translate('notices.federation.count.skipped', { number: counts.skipped }));
+    if (counts.failed > 0) messageParts.push(translate('notices.federation.count.failed', { number: counts.failed }));
+    const summary = messageParts.length > 0 ? messageParts.join(', ') : translate('notices.federation.count.none');
+    const crs = anchorGeoref.spatialReference.horizontal?.id ?? translate('notices.federation.unknownCrs');
+    const message = translate('notices.federation.realigned', { crs, summary });
     if (counts.failed > 0) {
-      toast.error(`Federation re-aligned against "${anchorGeoref.spatialReference.horizontal?.id ?? 'unknown CRS'}": ${summary}.`);
+      toast.error(message);
     } else {
-      toast.success(`Federation re-aligned against "${anchorGeoref.spatialReference.horizontal?.id ?? 'unknown CRS'}": ${summary}.`);
+      toast.success(message);
     }
   }, []);
 

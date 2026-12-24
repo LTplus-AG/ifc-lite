@@ -13,13 +13,15 @@
  */
 
 /**
- * A single `IfcGridAxis` tag + axis curve (compact endpoint-pair shape).
+ * A single `IfcGridAxis` tag + the ends of its curve (compact endpoint-pair
+ * shape). The course of a curved or bent axis is the polyline with the same
+ * `express_id`.
  */
 export interface SymbolicGridAxis {
   express_id: number;
   grid_express_id: number;
   tag: string;
-  /** Endpoint pair `[x0, y0, x1, y1]` in metres (plan view). */
+  /** First and last point of the curve, `[x0, y0, x1, y1]` in metres (plan view). */
   endpoints: [number, number, number, number];
   /**
    * World-Y elevation in metres, or `null` when unresolved. See the

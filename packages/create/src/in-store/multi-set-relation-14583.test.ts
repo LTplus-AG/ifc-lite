@@ -18,6 +18,7 @@ import { configureAuthoredQuantityReader } from './configure-authored-quantities
 import { copyBatchInStore } from './copy-batch.js';
 import { mirrorElementsInStore } from './element-mirror.js';
 import { splitElementInStore } from './element-split.js';
+import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { refId } from './host-geometry-frame.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
@@ -53,10 +54,10 @@ beforeAll(async () => {
     add('IfcElementQuantity', ['0000000000000000000A03', null, 'Qto_C', null, null, [add('IfcQuantityCount', ['Pieces', null, null, 1])]]),
   ];
   const relation = add('IfcRelDefinesByProperties', ['0000000000000000000B00', null, null, null, [`#${wall}`, `#${neighbour}`], sets]);
-  files.bare = s.save();
+  files.typed = s.save();
   const list = `(${sets.join(',')})`;
-  expect(files.bare).toContain(`),${list});`);
-  files.typed = files.bare.replace(new RegExp(`^(${relation}=.*),\\(${sets.join(',')}\\)\\);$`, 'm'), `$1,IFCPROPERTYSETDEFINITIONSET(${list}));`);
+  expect(files.typed).toMatch(new RegExp(`^${relation}=`, 'm'));
+  files.bare = files.typed.replace(`),IFCPROPERTYSETDEFINITIONSET(${list}));`, `),${list});`);
   expect(files.typed).not.toBe(files.bare);
 }, 120_000);
 
@@ -146,6 +147,19 @@ describe.each(['typed', 'bare'] as const)('#14583 one relation naming several se
     expect(data(s.save())).toBe(before);
   });
 
+  it.each(['a deleted set', 'a detached set', 'an edited quantity'])('%s: carrying the sets over again adds nothing (#14648)', async name => {
+    const s = await open(files[spelling]), { edit, expected } = EDITS[name];
+    edit(s.view, wall);
+    const added = OPERATIONS.copy(s), created = () => s.view.getNewEntities().map(entity => entity.expressId);
+    const before = created(), saved = await expectSaved(s, [[wall, expected], [added, expected], [neighbour, BASE]]);
+    for (const editor of [new StoreEditor(s.store, s.view), new StoreEditor(s.store, s.view)]) {
+      expect(cloneElementMetadata(s.store, s.view, editor, wall, [added]).relationshipsTouched).toBe(0);
+    }
+    expect(created()).toEqual(before);
+    const again = await expectSaved(s, [[wall, expected], [added, expected], [neighbour, BASE]]);
+    expect(again.match(/IFCRELDEFINESBYPROPERTIES/g)).toEqual(saved.match(/IFCRELDEFINESBYPROPERTIES/g));
+  });
+
   it('a deleted copy leaves the source and the neighbour whole', async () => {
     const s = await open(files[spelling]);
     const added = OPERATIONS.copy(s);
@@ -169,9 +183,9 @@ it.each(['typed', 'bare'] as const)('#14583 a roof plane that goes takes every s
   const own = ['Pset_R1', 'Pset_R2'].map((name, i) => `#${editor.addEntity('IfcPropertySet', [`0000000000000000000C0${i}`, null, name, null, []]).expressId}`);
   editor.addEntity('IfcRelDefinesByProperties', ['0000000000000000000C09', null, null, null, [`#${last}`], own]);
   const list = `(${own.join(',')})`, text = authored.save();
-  expect(text).toContain(`(#${last}),${list});`);
+  expect(text).toContain(`(#${last}),IFCPROPERTYSETDEFINITIONSET(${list}));`);
 
-  const s = await open(spelling === 'bare' ? text : text.replace(`,${list});`, `,IFCPROPERTYSETDEFINITIONSET(${list}));`));
+  const s = await open(spelling === 'typed' ? text : text.replace(`,IFCPROPERTYSETDEFINITIONSET(${list}));`, `,${list});`));
   editFootprintRoofInStore(s.store, new StoreEditor(s.store, s.view), roofId, { EdgeSlopes: [slope, 0, slope, 0] });
   expect(planes(s)).not.toContain(last);
   expect(s.save()).not.toContain("'Pset_R");

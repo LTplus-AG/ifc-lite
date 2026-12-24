@@ -13,6 +13,7 @@ import { groupPropertySetsByInstance } from './group-property-sets.js';
 import {
   getPropertyValue,
   comparePropertyValues,
+  writeIntegerColumns,
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
@@ -132,7 +133,7 @@ export class PropertyTableBuilder {
           valueReal[i] = row.value as number;
           break;
         case PropertyValueType.Integer:
-          valueInt[i] = row.value as number;
+          writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
           break;
         case PropertyValueType.Boolean:
         case PropertyValueType.Logical:
@@ -275,7 +276,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
       for (const idx of rowIndices) {
         if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
         const propValue = getPropertyValue(table, idx, strings);
-        if (comparePropertyValues(propValue, operator, value)) {
+        if (comparePropertyValues(propValue, operator, value, table.propType[idx])) {
           results.push(entityId[idx]);
         }
       }

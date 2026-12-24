@@ -21,7 +21,10 @@ fn point(c: &[f32; 3]) -> Point3<f64> {
 }
 
 /// Weld the mesh's vertices on a grid of `weld_eps`, as (position, on the cut
-/// plane, per mesh vertex id). The first vertex in a cell stands for it,
+/// plane, per mesh vertex id). A vertex within a quarter cell of a weld also
+/// joins it across a cell boundary. The weld then has that second cell as a
+/// whole, but never a third along the same axis, so its vertices lie at most
+/// two cells apart there. The first vertex in a cell stands for it,
 /// unless it is off the plane ([`lies_on_plane`]) and a later one in the cell
 /// is on it: then that one does, so neither the cap nor the welded section
 /// is built at a corner that only lies near the plane. Likewise a vertex
@@ -42,16 +45,49 @@ pub(super) fn weld_clipped_section(
     use std::collections::HashMap;
     let vcount = mesh.positions.len() / 3;
     let quant = |c: f32| -> i64 { (c as f64 / weld_eps).round() as i64 };
-    let mut weld: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut weld: HashMap<[i64; 3], u32> = HashMap::new();
     let mut pos: Vec<Point3<f64>> = Vec::new();
     let mut on_plane: Vec<bool> = Vec::new();
     let mut exact: Vec<bool> = Vec::new();
+    // Per weld, the lowest and the highest cell it has along each axis.
+    let mut cells: Vec<[[i64; 3]; 2]> = Vec::new();
     let mut welded: Vec<u32> = Vec::with_capacity(vcount);
+    // The other side of a cell boundary that `c` is within a quarter cell of,
+    // or 0. Two copies of a section vertex differ by an f32 step, and a cell
+    // boundary between them would leave the section unchained and uncapped.
+    let across = |c: f32| -> i64 {
+        let cells = c as f64 / weld_eps;
+        let off = cells - cells.round();
+        if off.abs() > 0.25 { off.signum() as i64 } else { 0 }
+    };
     for c in mesh.positions.as_chunks::<3>().0 {
-        let key = (quant(c[0]), quant(c[1]), quant(c[2]));
+        let key = c.map(quant);
         let p = point(c);
-        let id = match weld.get(&key) {
-            Some(&id) => {
+        let found = weld.get(&key).copied().or_else(|| {
+            let side = c.map(across);
+            (1..8).find_map(|m| {
+                let shift: [i64; 3] = std::array::from_fn(|k| if m & (1 << k) != 0 { side[k] } else { 0 });
+                if shift == [0; 3] {
+                    return None;
+                }
+                let id = *weld.get(&std::array::from_fn(|k| key[k] + shift[k]))?;
+                // Without this limit a weld could go on from cell to cell, since
+                // a later vertex in its second cell may come to stand for it.
+                let [low, high] = cells.get(id as usize)?;
+                let fits = (0..3).all(|k| high[k].max(key[k]) - low[k].min(key[k]) <= 1);
+                (fits && (pos.get(id as usize)? - p).amax() <= 0.25 * weld_eps).then_some(id)
+            })
+        });
+        let id = match found {
+            Some(id) => {
+                // A vertex that joined across a boundary takes its own cell along.
+                // Else a corner that opens that cell later also gets the next copy
+                // of this vertex, and one point has two ids.
+                weld.entry(key).or_insert(id);
+                if let Some([low, high]) = cells.get_mut(id as usize) {
+                    *low = std::array::from_fn(|k| low[k].min(key[k]));
+                    *high = std::array::from_fn(|k| high[k].max(key[k]));
+                }
                 let cell = (exact.get_mut(id as usize), on_plane.get_mut(id as usize), pos.get_mut(id as usize));
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {
@@ -74,6 +110,7 @@ pub(super) fn weld_clipped_section(
                 let on = lies_on_plane(p, plane_point, n);
                 on_plane.push(on || (p - plane_point).dot(&n).abs() <= clip_eps);
                 exact.push(on);
+                cells.push([key; 2]);
                 pos.push(p);
                 weld.insert(key, id);
                 id
@@ -107,12 +144,12 @@ pub(super) fn weld_section(
 /// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells).
 ///
 /// `clip_eps` is the reach, measured from the plane, not the distance moved:
-/// a vertex within it can move by up to one weld cell along each axis. Beyond
-/// it a vertex that only shares a cell with the section, such as a corner of a
-/// thin part just above the plane, stays where it is. The reach has to be the
-/// one [`weld_clipped_section`] admits with: two vertices the clip kept just
-/// behind the plane, in one cell, otherwise leave a slit of no width beside
-/// the cap (#14118).
+/// a vertex within it can move by up to two weld cells along each axis, as far
+/// as one weld reaches. Beyond it a vertex that only shares a cell with the
+/// section, such as a corner of a thin part just above the plane, stays where
+/// it is. The reach has to be the one [`weld_clipped_section`] admits with: two
+/// vertices the clip kept just behind the plane, in one cell, otherwise leave a
+/// slit of no width beside the cap (#14118).
 pub(super) fn snap_to_section(
     mesh: &mut Mesh,
     plane_point: Point3<f64>,

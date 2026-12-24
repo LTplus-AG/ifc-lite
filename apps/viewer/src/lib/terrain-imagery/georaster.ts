@@ -14,6 +14,7 @@
  * `RasterPixelIsArea` and its centre under `RasterPixelIsPoint`.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { extractWktSpatialMetadata } from '@ifc-lite/pointcloud';
 
 /**
@@ -31,6 +32,9 @@ export interface RasterAffine {
   e: number;
   f: number;
 }
+
+/** {@link GeoRasterPlacement.crsSource} when nothing beside the image states a CRS. */
+export const NO_CRS_SOURCE = 'none';
 
 export type RasterPlacementKind = 'world file' | 'GeoTIFF' | 'tiles';
 
@@ -64,13 +68,13 @@ function invertible(affine: RasterAffine): boolean {
 export function parseWorldFile(text: string): Parsed<RasterAffine> {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
   if (lines.length < 6) {
-    return { ok: false, reason: `The world file has ${lines.length} value line(s); a world file has exactly six.` };
+    return { ok: false, reason: translate('terrainImagery.failure.worldFileLines', { count: lines.length }) };
   }
   const values = lines.slice(0, 6).map(Number);
-  if (!finite(values)) return { ok: false, reason: 'The world file holds a value that is not a number.' };
+  if (!finite(values)) return { ok: false, reason: translate('terrainImagery.failure.worldFileNotNumeric') };
   const [a, d, b, e, cx, cy] = values;
   const affine: RasterAffine = { a, b, d, e, c: cx - (a + b) / 2, f: cy - (d + e) / 2 };
-  if (!invertible(affine)) return { ok: false, reason: 'The world file maps the image onto a line or a point.' };
+  if (!invertible(affine)) return { ok: false, reason: translate('terrainImagery.failure.worldFileDegenerate') };
   return { ok: true, value: affine };
 }
 
@@ -86,7 +90,7 @@ export interface GeoTiffPlacementTags {
 /** GeoTIFF geotransform at corner coordinates, honouring the raster type. */
 export function geoTiffAffine(tags: GeoTiffPlacementTags): Parsed<RasterAffine> {
   if (tags.rasterType !== undefined && tags.rasterType !== 1 && tags.rasterType !== 2) {
-    return { ok: false, reason: `The GeoTIFF declares raster type ${tags.rasterType}, which is neither PixelIsArea nor PixelIsPoint.` };
+    return { ok: false, reason: translate('terrainImagery.failure.rasterType', { type: tags.rasterType }) };
   }
   // Under PixelIsPoint, raster (0, 0) is the centre of the upper-left pixel:
   // the corner coordinate of raster (i, j) is (i + ½, j + ½).
@@ -94,27 +98,27 @@ export function geoTiffAffine(tags: GeoTiffPlacementTags): Parsed<RasterAffine> 
   const transformation = tags.ModelTransformation;
   if (transformation && transformation.length >= 16) {
     const [m0, m1, , m3, m4, m5, , m7] = transformation;
-    if (!finite([m0, m1, m3, m4, m5, m7])) return { ok: false, reason: 'The GeoTIFF ModelTransformation holds a non-finite value.' };
+    if (!finite([m0, m1, m3, m4, m5, m7])) return { ok: false, reason: translate('terrainImagery.failure.transformNotFinite') };
     const affine: RasterAffine = {
       a: m0, b: m1, d: m4, e: m5,
       c: m3 - (m0 + m1) * shift, f: m7 - (m4 + m5) * shift,
     };
-    return invertible(affine) ? { ok: true, value: affine } : { ok: false, reason: 'The GeoTIFF ModelTransformation is degenerate.' };
+    return invertible(affine) ? { ok: true, value: affine } : { ok: false, reason: translate('terrainImagery.failure.transformDegenerate') };
   }
   const tie = tags.ModelTiepoint;
   const scale = tags.ModelPixelScale;
   if (!tie || tie.length < 6 || !scale || scale.length < 2) {
-    return { ok: false, reason: 'The GeoTIFF carries no geotransform (neither ModelTransformation nor a tie point with a pixel scale).' };
+    return { ok: false, reason: translate('terrainImagery.failure.noGeotransform') };
   }
   if (tie.length > 6) {
     // Several tie points without a transformation describe a warp through
     // ground control points; an affine taken from the first would be a guess.
-    return { ok: false, reason: `The GeoTIFF is placed by ${tie.length / 6} ground control points, not a geotransform.` };
+    return { ok: false, reason: translate('terrainImagery.failure.controlPoints', { points: tie.length / 6 }) };
   }
   const [i, j, , x, y] = tie;
   const [sx, sy] = scale;
   if (!finite([i, j, x, y, sx, sy]) || sx <= 0 || sy <= 0) {
-    return { ok: false, reason: 'The GeoTIFF tie point or pixel scale is not a finite, positive geotransform.' };
+    return { ok: false, reason: translate('terrainImagery.failure.tiePointInvalid') };
   }
   // Rows run down the image while northing runs up: the y scale enters negated.
   return { ok: true, value: { a: sx, b: 0, d: 0, e: -sy, c: x - (i + shift) * sx, f: y + (j + shift) * sy } };

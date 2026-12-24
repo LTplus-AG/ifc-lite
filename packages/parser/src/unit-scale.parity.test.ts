@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { extractLengthUnitScale, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
+import { extractLengthUnitScale, resolveLengthUnit, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 import type { EntityIndex, EntityRef } from './types.js';
 
 // The Rust extractor (rust/core/src/units.rs) and this TS extractor are pinned
@@ -21,6 +21,10 @@ interface Vector {
   ifc: string;
   /** Multiplier that converts file length units to metres. */
   lengthUnitScale: number;
+  /** Set when a conversion factor is unusable: the unit is then unknown and read as metres. */
+  unusableFactor?: number;
+  /** An SI prefix that is not an `IfcSIPrefix` member: the unit is read without it, and reported. */
+  unknownPrefix?: string;
 }
 
 /** Build source bytes + EntityIndex over a complete IFC STEP file string. */
@@ -69,7 +73,22 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
   for (const c of cases) {
     it(`matches the Rust extractor: ${c.name}`, () => {
       const { source, entityIndex } = indexIfc(c.ifc);
-      expect(extractLengthUnitScale(source, entityIndex)).toBeCloseTo(c.lengthUnitScale, 12);
+      const reports: string[] = [];
+      const unit = resolveLengthUnit(source, entityIndex, undefined, (message) => reports.push(message));
+      expect(unit.scale).toBeCloseTo(c.lengthUnitScale, 12);
+      if (c.unusableFactor !== undefined) {
+        expect([unit.source, unit.reason]).toEqual(['default', 'ConversionFactor is not a positive finite number']);
+      }
+      if (c.unknownPrefix !== undefined) {
+        expect(unit.source).toBe('default');
+        // The unit of a conversion factor is read without the prefix; only the unit itself falls back to metres.
+        const assumed = c.ifc.includes('IFCCONVERSIONBASEDUNIT') ? 'reading the unit without a prefix' : 'defaulting to meters';
+        expect(reports).toEqual([
+          `units: Unrecognized SI prefix "${c.unknownPrefix}", ${assumed} (unconfirmed — see issue #2104)`,
+        ]);
+      } else {
+        expect(reports.join()).not.toContain('Unrecognized SI prefix');
+      }
     });
   }
 });

@@ -10,20 +10,24 @@
  */
 
 import assert from 'node:assert/strict';
-import { it } from 'node:test';
+import { afterEach, it } from 'node:test';
 import { decodeInstancedShard } from '@ifc-lite/geometry';
-import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { createLoadTracer, NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { discardInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { adoptedSceneOutlivesEmptyGeometry } from '@/components/viewer/sceneSnapshotOwnership';
 import { BufferWriter } from '@ifc-lite/cache';
 import { writeInstancedShards } from '../../../../packages/cache/src/sections/instanced-shards.js';
 import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { sceneSnapshotKey } from '@/components/viewer/sceneSnapshotOwnership';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { loseInstancedPart } from '@/test/instanced-shard-fixture';
 import { setGlobalRendererRef } from './useBCF';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { TypeHiddenIndex } from '@/components/viewer/type-hidden-index';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '@/components/viewer/snapshot-type-index';
-import { abandonAdoptedSceneSnapshot, adoptCachedSceneSnapshot, commitOpfsSceneSnapshot, publishAdoptedSceneMeshes, type AdoptedSceneSnapshot } from './sceneSnapshotLoad';
+import { abandonAdoptedSceneSnapshot, attestAdoptedShards, adoptCachedSceneSnapshot, commitOpfsSceneSnapshot, publishAdoptedSceneMeshes, type AdoptedSceneSnapshot } from './sceneSnapshotLoad';
+
+afterEach(() => { for (const toast of getToasts()) dismiss(toast.id); });
 
 it('#10888 a discard during a deferred adoption: its shards are never stamped with the newer supply; nothing is registered', async () => {
   const modelId = 'snap-supply';
@@ -80,6 +84,29 @@ it('#10888 a FULL clear during the adopted chunk decode keeps the hit live: its 
   abandonAdoptedSceneSnapshot(adopted);
 });
 
+it('#14581 a part lost during the adopted chunk decode keeps the hit: its meshes publish', async () => {
+  const modelId = 'snap-lost-part';
+  const supply = instancedShardSupplyToken(modelId);
+  const adopted = { adoption: {}, shards: [], supply, fit: null, typeToken: {}, firstVisible: Promise.resolve() } as unknown as AdoptedSceneSnapshot;
+  const open = { chunks: [0], readChunk: async () => { loseInstancedPart(modelId); return [{ expressId: 1 }]; }, coordinateInfo: undefined } as never;
+  let appended = 0;
+  const published = await publishAdoptedSceneMeshes(adopted, open, modelId, {} as never, undefined, undefined, NOOP_LOAD_TRACE, (_id, meshes) => { appended += meshes.length; });
+  assert.notEqual(published, null);
+  assert.equal(appended, 1);
+  abandonAdoptedSceneSnapshot(adopted);
+});
+
+it('#14581 tells the user when a stored scene is shown without a part whose upload failed, but not after the model was removed', () => {
+  const store = { getState: () => ({ models: new Map([['snap-told', {}]]) }), subscribe: () => () => {} };
+  const token = instancedShardSupplyToken('snap-told');
+  attestAdoptedShards('snap-told', { shards: [shardBytes(77)], shardsUploaded: false }, token, store);
+  assert.deepEqual(getToasts().map((toast) => toast.message), ['Part of “snap-told” could not be read and is missing from the 3D view. Try opening the file again.']);
+  for (const toast of getToasts()) dismiss(toast.id);
+  discardInstancedShards('snap-told');
+  attestAdoptedShards('snap-told', { shards: [shardBytes(77)], shardsUploaded: false }, token, store);
+  assert.equal(getToasts().length, 0);
+});
+
 /** IFNS v1: one template triangle, one occurrence of `entityId`. */
 function shardBytes(entityId: number): ArrayBuffer {
   const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0], normals = [0, 0, 1, 0, 0, 1, 0, 0, 1], indices = [0, 1, 2];
@@ -98,9 +125,10 @@ function shardBytes(entityId: number): ArrayBuffer {
   return buffer;
 }
 
-for (const discard of [false, true]) {
-  it(`#10888 a deferred adoption ${discard ? 'whose model is discarded while it reads uploads NO shard (isStale absent)' : 'with its supply intact uploads its shards'}`, async () => {
-    const modelId = `snap-direct-${discard}`;
+for (const during of ['nothing', 'discard', 'lost part'] as const) {
+  const discard = during === 'discard';
+  it(`${during === 'lost part' ? '#14581' : '#10888'} a deferred adoption with ${during} while it reads uploads ${discard ? 'NO shard (isStale absent)' : 'its shards'}`, async () => {
+    const modelId = `snap-direct-${during}`;
     const writer = new BufferWriter();
     writeInstancedShards(writer, [shardBytes(77)]);
     const entry = new Blob([writer.build()]);
@@ -123,6 +151,7 @@ for (const discard of [false, true]) {
     const adopting = adoptCachedSceneSnapshot(cacheResult as never, modelId, undefined, NOOP_LOAD_TRACE).finally(stopViewport);
     await new Promise((done) => setTimeout(done, 0)); // the adoption is reading its snapshot
     if (discard) discardInstancedShards(modelId); // the model is removed while it reads
+    if (during === 'lost part') loseInstancedPart(modelId);
     resume();
     const adopted = await adopting;
     if (discard) {
@@ -198,3 +227,61 @@ for (const failUpload of [false, true]) {
     assert.deepEqual(scene.getInstancedModelIndices(), []);
   });
 }
+
+for (const failUpload of [false, true]) {
+  it(`traces the OPFS shard upload and the direct commit as their own spans${failUpload ? ', with no commit span after a failed upload' : ''}`, t => {
+    const { scene, device, pipeline } = appearanceInstanceScene([]);
+    const snapshot: SceneSnapshot = {
+      policy: scene.sceneSnapshotPolicy(), pieceCount: 1, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+      batches: [{
+        key: 'flat', color: [1, 1, 1, 1], modelIndex: 0, vertexBytes: 84, expressIds: Uint32Array.of(7),
+        ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3), vertexData: new Uint8Array(84),
+        indices: Uint32Array.of(0, 1, 2),
+      }],
+    };
+    const decodedShards = [decodeInstancedShard(shardBytes(52))];
+    if (failUpload) {
+      decodedShards.push(decodeInstancedShard(shardBytes(53)));
+      const addShard = scene.addInstancedShard.bind(scene);
+      t.mock.method(scene, 'addInstancedShard', (...args: Parameters<typeof addShard>) => {
+        if (args[1].instances[0]?.entityId === 53) throw new Error('Fixture lost the GPU during the second shard upload');
+        return addShard(...args);
+      });
+    }
+    let commits = 0;
+    const commit = scene.commitDirectSnapshot.bind(scene);
+    t.mock.method(scene, 'commitDirectSnapshot', (adoption: object, modelIndex?: number) => { commits++; return commit(adoption, modelIndex); });
+    let tick = 0;
+    const trace = createLoadTracer({ enabled: true, sink: null, counters: null, now: () => ++tick }).startLoad('opfs-spans');
+    const renderer = { getScene: () => scene, clearCaches() {}, requestRender() {} };
+
+    const result = commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards }, 'opfs-spans-' + Number(failUpload), trace);
+
+    assert.equal(result, null, 'this fixture has no GPU picking pipelines, so the commit still refuses and rolls back');
+    assert.equal(scene.hasDirectSnapshot(), false);
+    assert.deepEqual(scene.getBatchedMeshes(), []);
+    assert.equal(commits, failUpload ? 0 : 1, 'the spans do not change whether the commit runs');
+    const spans = trace.snapshot()!.spans.filter(s => s.name.startsWith('scene.'));
+    assert.deepEqual(spans.map(s => s.name), failUpload
+      ? ['scene.snapshotAdopt', 'scene.shardUpload']
+      : ['scene.snapshotAdopt', 'scene.shardUpload', 'scene.commitDirect']);
+    assert.ok(spans.every(s => s.end !== null), 'every span closed, including an upload that reported a failed shard');
+    for (let i = 1; i < spans.length; i++) assert.ok(spans[i]!.start >= spans[i - 1]!.end!, `${spans[i]!.name} follows ${spans[i - 1]!.name}`);
+    assert.equal(spans[1]!.attrs?.shards, decodedShards.length);
+  });
+}
+
+it('#12980 announces the opaque occurrences still to upload, so the scene can engage its instance pool before the first shard', () => {
+  const { scene, device, pipeline } = appearanceInstanceScene([]);
+  const snapshot: SceneSnapshot = { policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [] };
+  const decodedShards = [61, 62, 63].map((id) => decodeInstancedShard(shardBytes(id)));
+  decodedShards[1]!.instances[0]!.color[3] = 0.5; // transparent: drawn flat, never pooled
+  const upcoming: unknown[] = [];
+  const adopted = Object.assign(Object.create(scene) as typeof scene, {
+    adoptSceneSnapshot: () => ({}), abandonSceneSnapshot() {}, commitDirectSnapshot: () => true, removeInstancedTemplatesForModel() {},
+    addInstancedShard: (...args: unknown[]) => { upcoming.push(args[3]); },
+  });
+  const renderer = { getScene: () => adopted, clearCaches() {}, requestRender() {} };
+  assert.ok(commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards }, 'opfs-upcoming', NOOP_LOAD_TRACE));
+  assert.deepEqual(upcoming, [1, 1, 0]);
+});

@@ -77,7 +77,7 @@ export function useClashPanelActions({
         if (created) toast.success(t('clashTools.bcfTopic.created'), { label: t('clashTools.bcfTopic.open'), onClick: () => setBcfPanelVisible(true) });
       } catch (error) {
         console.error('[clash] BCF topic creation failed', error);
-        if (isCurrent()) toast.error(error instanceof Error ? error.message : 'Could not create a BCF topic for this clash.');
+        if (isCurrent()) toast.error(error instanceof Error ? error.message : t('notices.bcf.clashTopicFailed'));
       }
     });
   }, [result, selectedId, runTopic, total, focusMode, focusClash, focusClashes, t, setBcfPanelVisible]);

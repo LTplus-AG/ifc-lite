@@ -1,5 +1,22 @@
 # @ifc-lite/export
 
+## 10.0.1
+
+### Patch Changes
+
+- [#14693](https://github.com/LTplus-AG/ifc-lite/pull/14693) [`a8a673c`](https://github.com/LTplus-AG/ifc-lite/commit/a8a673cb53dd0650ff84532d005e98ad7e90729b) Thanks [@louistrue](https://github.com/louistrue)! - A copied, mirrored or split element or room that shares several property sets through one `IfcRelDefinesByProperties` now saves them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))` in IFC4 and IFC4X3. Before, STEP export wrote the bare list `(#a,#b)`, which the schema does not allow and strict readers reject. This holds for every such relation created or edited in a session, whichever form the opened file used.
+  
+  STEP export to IFC2X3, which has no such list, now writes one relation per set. Before, converting an IFC4 file dropped the sets of a typed list and left a bare one in place.
+  
+  A rewritten relation that repeats a set now names it once, and one that comes down to a single set names it as a plain reference.
+  
+  Saving an opened file again and `serializeSubset` now keep its `IfcRelDefinesByProperties` in the order the file has them. Both sorted them by number before, so a relation that an earlier save split could change places with a later one, and the next edit by name would reach the wrong one of two sets with the same name.
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de), [`b851dac`](https://github.com/LTplus-AG/ifc-lite/commit/b851dac810a39147b296e44e4494057799ebd0b1), [`1f31fe9`](https://github.com/LTplus-AG/ifc-lite/commit/1f31fe977fe2b3ed5e3cff4c19de0148e4de2dff), [`72406e2`](https://github.com/LTplus-AG/ifc-lite/commit/72406e20ced15ef280a66a0f99b562ca656c6237), [`c7e8937`](https://github.com/LTplus-AG/ifc-lite/commit/c7e8937f3d954f5d0f9db2a9b6603bf7fb7e9eb0), [`9d42934`](https://github.com/LTplus-AG/ifc-lite/commit/9d42934790783609e063fc4eb2f67469bcf31950), [`050c929`](https://github.com/LTplus-AG/ifc-lite/commit/050c929e7366487f6e65f4e73194ffe37eab2b8f)]:
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/geometry@12.0.1
+  - @ifc-lite/mutations@5.4.0
+  - @ifc-lite/parser@11.7.0
+
 ## 10.0.0
 
 ### Major Changes

@@ -230,6 +230,18 @@ impl Mesh {
         })
     }
 
+    /// Whether [`clean_degenerate`](Self::clean_degenerate) would leave a triangle:
+    /// a mesh of slivers has triangles, but no surface.
+    pub(crate) fn has_surface(&self) -> bool {
+        let count = self.positions.len() / 3;
+        self.indices.chunks_exact(3).any(|t| {
+            t.iter().all(|&i| (i as usize) < count) && {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| tjunction::pos_of(self, i));
+                !tjunction::height(a, b, c).is_none_or(|h| h < crate::kernel::mesh_bridge::SNAP_GRID)
+            }
+        })
+    }
+
     /// [`clean_degenerate`](Self::clean_degenerate) for source geometry and
     /// untextured void-cut output: drops the same slivers, then splits the triangle
     /// across each dropped sliver's long edge at the sliver's apex whenever a

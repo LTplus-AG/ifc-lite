@@ -23,6 +23,7 @@
  */
 
 import type { ViewerState } from '@/store';
+import { RefusalError } from '@/lib/refusal';
 import type { AuthoringTransaction, CommitResult, Vec3 } from '@/lib/commands/modeling/types';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { planElementTransform, type TransformPlan } from './plan.js';
@@ -75,7 +76,7 @@ function storeyLocal(s: ViewerState, modelId: string, storeyId: number, cache: M
   let toLocal = cache.get(storeyId);
   if (!toLocal) {
     const plane = buildStoreyWorkplane(s, modelId, storeyId, 0);
-    if (!isWorkplane(plane)) throw new Error(plane.refused);
+    if (!isWorkplane(plane)) throw new RefusalError(plane.refused);
     toLocal = (p) => { const l = plane.renderToLocal(p); return [l[0], l[1]]; };
     cache.set(storeyId, toLocal);
   }

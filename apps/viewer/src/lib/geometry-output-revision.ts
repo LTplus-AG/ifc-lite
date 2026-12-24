@@ -28,5 +28,7 @@
 // with them changed meshes that revision-6 entries still hold. The tile store for very
 // large files checks this revision in its manifest.
 // 8: the changes listed in #14534: openings, cuts, extrusions, curved faces and mesh cleanup.
-// A change to the meshes that lands after it needs the next number.
-export const GEOMETRY_OUTPUT_REVISION = 8;
+// 9: the geometry changes that landed after #14534.
+// 10: the geometry changes that landed after #14729, such as #14476 (the union of boxes a narrow gap apart).
+// A change to the meshes that lands after the newest number here needs the next one.
+export const GEOMETRY_OUTPUT_REVISION = 10;

@@ -7,7 +7,7 @@ import { activateStorey } from '@/lib/storeys/storey-session';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
-import { mutationDenial } from '@/store/mutation-permission';
+import { mutationDenialLabel } from '@/store/mutation-permission';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 
@@ -29,8 +29,8 @@ export function showCopiedStoreys(modelId: string): void {
 
 export function undoCopiedStoreys(modelId: string, step: string | null, staleKey: 'storeyManager.undoStale' | 'storeyManager.copy.undoStale' = 'storeyManager.copy.undoStale'): void {
   const state = useViewerStore.getState();
-  const denied = mutationDenial(state, modelId);
-  if (denied) { toast.error(resolve('storeyManager.readOnly', { reason: denied })); return; }
+  const denied = mutationDenialLabel(state, modelId);
+  if (denied) { toast.error(resolve('storeyManager.readOnly', { reason: resolve(denied) })); return; }
   const latest = state.undoStacks.get(modelId)?.at(-1);
   const latestStep = latest ? state.mutationBatchTags.get(latest.id) ?? latest.id : null;
   if (step && latestStep === step) state.undo(modelId);

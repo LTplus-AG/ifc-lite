@@ -74,6 +74,7 @@ export const pack12De = {
   "comparePanel.changeDetail.headlineGeometryChanged": "Geometrie geändert",
   "comparePanel.changeDetail.movedLine": "{distance} m (Δx {dx}, Δy {dy}, Δz {dz})",
   "comparePanel.changeDetail.sizeLine": "Größe (Δx {dx}, Δy {dy}, Δz {dz}) m",
+  "comparePanel.changeDetail.unmeasured": "Das Bauteil wurde geändert, aber Position und Größe lassen sich derzeit nicht vergleichen. Ob es verschoben wurde oder eine neue Form hat, wird deshalb nicht angezeigt.",
   "comparePanel.changeDetail.unchangedShapeHash": "Der Form-Hash unterscheidet sich, aber Position und Größe des Bauteils sind unverändert.",
   "comparePanel.blacklist.ignoreLabel": "Ignorieren",
   "comparePanel.blacklist.pickerTitle": "IFC-Klasse ignorieren — nicht als Änderungen gezählt",

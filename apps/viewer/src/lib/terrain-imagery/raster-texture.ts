@@ -17,6 +17,7 @@
  * ground sample distance the viewer reports is the displayed one.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { LoadedGeoRaster } from './read-raster.js';
 
 /** WebGPU's guaranteed `maxTextureDimension2D`; the border takes two texels. */
@@ -56,7 +57,7 @@ async function decodeTiff(raster: LoadedGeoRaster, width: number, height: number
   const tiff = await fromArrayBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
   const image = await tiff.getImage(0);
   if (image.getBitsPerSample(0) !== 8) {
-    throw new Error(`${raster.name} has ${image.getBitsPerSample(0)}-bit samples; the drape reads 8-bit imagery. Convert it to 8-bit RGB first.`);
+    throw new Error(translate('terrainImagery.failure.sampleDepth', { image: raster.name, bits: image.getBitsPerSample(0) }));
   }
   const rgb = await image.readRGB({ interleave: true, enableAlpha: true, width, height });
   const channels = rgb.length / (width * height);
@@ -76,7 +77,7 @@ export function borderedTexture(
 ): DrapeTexture {
   const canvas = new OffscreenCanvas(width + 2, height + 2);
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('This browser cannot compose the drape texture (no 2D canvas).');
+  if (!context) throw new Error(translate('terrainImagery.failure.noTextureCanvas'));
   const [r, g, b] = border.map((channel) => Math.round(Math.min(1, Math.max(0, channel)) * 255));
   context.fillStyle = `rgb(${r}, ${g}, ${b})`;
   context.fillRect(0, 0, width + 2, height + 2);

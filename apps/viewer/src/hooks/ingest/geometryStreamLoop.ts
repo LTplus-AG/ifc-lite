@@ -14,15 +14,13 @@ import { getGeometryStreamWatchdogMs as getGeometryStreamWatchdogMsImpl, type St
 import type { ViewerState } from '@/store';
 import type { StallPhaseHandle, TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { posthog } from '../../lib/analytics.js';
 import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
 import { notifyResourceRetry, resolveResourceRetryTier } from '../../lib/resource-retry.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
 import { handOffToRetry, type createModelLoadActivity } from '../modelLoadCanceller.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
 import { nextFrameOrTimeout } from '../../utils/frameWait.js';
@@ -99,6 +97,8 @@ export interface GeometryStreamRun extends GeometryStreamStateContext {
   /** The scope's abort, for the load's canceller. */
   onStreamOpened(abort: () => void): void;
   triggerOocParserFallback(): void;
+  /** Set for a primary: tells the adds waiting for it which offset it is meshed against. */
+  announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   /** Starts the streamed finalize once the data model is ready (parses in parallel). */
   finalizeStreamed(outcome: GeometryStreamOutcome): Promise<void>;
 }
@@ -176,9 +176,10 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         break;
       }
       case 'rtcOffset': {
-        // CoordinateInfo now carries the exact producer frame. Keep the
-        // event as the early streaming announcement; do not reconstruct
-        // a second, true-only authority here.
+        // CoordinateInfo carries the exact producer frame; do not reconstruct
+        // a second, true-only authority here. The event only comes earlier,
+        // for the models being added meanwhile.
+        run.announceFrame?.(event.hasRtc ? event.rtcOffset : undefined);
         break;
       }
       case 'unitRefused':
@@ -373,8 +374,7 @@ export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureCont
   stream.state.keepDrawnInstances();
   // Terminal, like the outer catch: a model left 'streaming-geometry' reads as still loading (and resumable).
   updateModel(modelId, { loadState: 'error', loadError: geometryError });
-  if (surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload
-  else showLoadError(geometryError, kind, kernelFailure?.retry);
+  if (!await announceOrShowFailure(err, file, isStale, () => showLoadError(geometryError, kind, kernelFailure?.retry))) return;
   activity.error = geometryError;
   // Flat properties: posthog-js spreads this object onto the event, so a
   // wrapper key would bury `error_kind` in an unfilterable nested blob.

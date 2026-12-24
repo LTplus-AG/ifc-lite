@@ -203,8 +203,8 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
           {t('anonymizedExport.dialog.previewCaption', { count: set.includedIds.size })}
         </div>
       )}
-      contentClassName="left-2 right-2 top-8 bottom-8 translate-x-0 translate-y-0 w-auto max-w-none h-auto p-0 gap-0 border-0 bg-transparent shadow-none grid grid-cols-[minmax(420px,40%)_1fr] gap-x-4 pointer-events-none data-[state=open]:zoom-in-100 data-[state=closed]:zoom-out-100 data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0"
-      optionsClassName="grid gap-4 px-5 py-2 flex-1 min-h-0 overflow-y-auto"
+      contentClassName="left-2 right-2 top-8 bottom-8 translate-x-0 translate-y-0 w-auto max-w-none h-auto p-0 gap-0 border-0 bg-transparent shadow-none grid grid-cols-1 grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(420px,40%)_1fr] gap-x-4 pointer-events-none data-[state=open]:zoom-in-100 data-[state=closed]:zoom-out-100 data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0"
+      optionsClassName="grid auto-rows-max grid-cols-1 gap-4 px-5 py-2"
       icon={<EyeOff className="h-5 w-5" />}
       title={t('anonymizedExport.dialog.title')}
       description={t('anonymizedExport.dialog.description')}
@@ -267,7 +267,8 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
                     </Badge>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                {/* Below `md` the panel covers the model, so there is no preview to switch. */}
+                <div className="flex items-center gap-2 max-md:hidden">
                   <Label className="text-xs text-muted-foreground">
                     {t('anonymizedExport.dialog.previewIn3dLabel')}
                   </Label>

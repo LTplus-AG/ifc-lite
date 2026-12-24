@@ -252,7 +252,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
     });
     void exportList(format, model).catch((error) => {
       console.error('[Lists] export failed:', error);
-      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : 'Unknown error' }));
+      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     });
   }, [result.incompleteMaterials, listName, columns, sortedRows, grouping, sortCol, sortDir, numericCols, columnWidths, modelUnits, unitDisplayOverrides, t]);
   // Every rendered line's member rows, in the virtualizer's index space: a

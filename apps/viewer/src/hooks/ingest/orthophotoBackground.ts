@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import proj4 from 'proj4';
 import { lookupEpsgByCode, yieldForPaint } from '@ifc-lite/data';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
@@ -20,16 +21,16 @@ import { toast } from '@/components/ui/toast';
  * the model itself has moved. The key is produced by placement persistence. */
 export function backgroundReference(frameKey: string): ModelSpatialReference {
   const value = placementFrameFields(frameKey)?.spatialReference;
-  if (!value || typeof value !== 'object') throw new Error('Load an IFC model with IfcMapConversion and an EPSG IfcProjectedCRS before its orthophoto.');
+  if (!value || typeof value !== 'object') throw new Error(translate('terrainImagery.background.needsModel'));
   const fields = value as Record<string, unknown>;
   if (typeof fields.horizontal !== 'string' || !/^EPSG:\d+$/.test(fields.horizontal)
     || !fields.localToProjected || typeof fields.localToProjected !== 'object') {
-    throw new Error('The model must declare an EPSG coordinate system and a map conversion.');
+    throw new Error(translate('terrainImagery.background.needsConversion'));
   }
   const operation = fields.localToProjected as Record<string, unknown>;
   const number = (key: string) => {
     const n = operation[key];
-    if (typeof n !== 'number' || !Number.isFinite(n)) throw new Error(`Invalid model map conversion: ${key}.`);
+    if (typeof n !== 'number' || !Number.isFinite(n)) throw new Error(translate('terrainImagery.background.conversionInvalid', { field: key }));
     return n;
   };
   const reference: ModelSpatialReference = {
@@ -48,14 +49,14 @@ export function backgroundReference(frameKey: string): ModelSpatialReference {
 export async function orthophotoProjection(sourceCrs: string, targetCrs: string): Promise<BackgroundProjection> {
   if (sourceCrs.toUpperCase() === targetCrs.toUpperCase()) {
     const entry = await lookupEpsgByCode(sourceCrs.split(':')[1]);
-    if (!entry?.proj4 || entry.kind !== 'Projected') throw new Error('The image/model CRS has no supported projected definition.');
+    if (!entry?.proj4 || entry.kind !== 'Projected') throw new Error(translate('terrainImagery.background.notProjected'));
     const parsed = new proj4.Proj(entry.proj4);
     const unit = 'to_meter' in parsed && typeof parsed.to_meter === 'number' ? parsed.to_meter : 1;
-    if (!(unit > 0) || !Number.isFinite(unit)) throw new Error('The raster CRS has invalid units.');
+    if (!(unit > 0) || !Number.isFinite(unit)) throw new Error(translate('terrainImagery.background.unitsInvalid'));
     return { forward: p => [p[0] * unit, p[1] * unit], inverse: p => [p[0] / unit, p[1] / unit] };
   }
   const [source, target] = await Promise.all([resolveProjectionOperation(sourceCrs), resolveProjectionOperation(targetCrs)]);
-  if (source.kind !== 'exact' || target.kind !== 'exact') throw new Error('An exact coordinate transformation is unavailable for this image/model pair. Load the required datum grid or reproject the image first.');
+  if (source.kind !== 'exact' || target.kind !== 'exact') throw new Error(translate('terrainImagery.background.notExact'));
   // Raster tags use native CRS units; the model spatial contract uses metres.
   const converter = proj4(source.definition, projectedDefinitionInMetres(target.definition));
   return { forward: p => converter.forward([p[0], p[1]]) as [number, number],
@@ -65,21 +66,20 @@ export async function orthophotoProjection(sourceCrs: string, targetCrs: string)
 /** All model bounds must be complete and compared in IFC-world metres,
  * not their possibly different shifted render frames. */
 export function orthophotoElevation(state: Pick<ViewerState, 'models' | 'geometryResult' | 'geometryStreamingActive'>): number {
-  const retry = 'Wait for all models to finish loading, then open the orthophoto again.';
-  if (state.geometryStreamingActive) throw new Error(retry);
+  if (state.geometryStreamingActive) throw new Error(translate('terrainImagery.background.waitForModels'));
   let minimum = Infinity;
   const include = (geometry: ViewerState['geometryResult']) => {
-    if (!geometry) throw new Error(`Model geometry bounds are unavailable. ${retry}`);
+    if (!geometry) throw new Error(translate('terrainImagery.background.noBounds'));
     const info = geometry.coordinateInfo;
     const { min, max } = info.shiftedBounds;
     const height = min.y + totalYupOffset(info).y;
     if (!Number.isFinite(height) || !Number.isFinite(max.y) || min.y > max.y) {
-      throw new Error('Model geometry bounds are invalid. Reload the model before opening its orthophoto.');
+      throw new Error(translate('terrainImagery.background.boundsInvalid'));
     }
     minimum = Math.min(minimum, height);
   };
   for (const model of state.models.values()) {
-    if (model.loadState && model.loadState !== 'complete') throw new Error(retry);
+    if (model.loadState && model.loadState !== 'complete') throw new Error(translate('terrainImagery.background.waitForModels'));
     include(model.geometryResult);
   }
   if (state.models.size === 0) include(state.geometryResult);
@@ -92,7 +92,7 @@ export async function addOrthophotoBackground(raster: LoadedGeoRaster): Promise<
   const frameKey = placementFrameKey(initial);
   const reference = backgroundReference(frameKey);
   const crs = raster.placement.crs;
-  if (!crs) throw new Error('The orthophoto has no EPSG coordinate system; supply its .prj or .aux.xml.');
+  if (!crs) throw new Error(translate('terrainImagery.background.noCrs'));
   const converter = await orthophotoProjection(crs, reference.horizontal!.id);
   const elevation = orthophotoElevation(initial);
   const plan = planOrthophotoBackground(raster.placement, reference, {
@@ -101,7 +101,7 @@ export async function addOrthophotoBackground(raster: LoadedGeoRaster): Promise<
   }, elevation);
   const current = () => {
     const live = useViewerStore.getState();
-    if (live.models !== initial.models || placementFrameKey(live) !== frameKey || orthophotoElevation(live) !== elevation) throw new Error('The models changed while the orthophoto was loading. Open the image again.');
+    if (live.models !== initial.models || placementFrameKey(live) !== frameKey || orthophotoElevation(live) !== elevation) throw new Error(translate('terrainImagery.background.modelsChanged'));
   };
   current();
   const texture = await decodeDrapeTexture(raster, [0, 0, 0]);
@@ -110,7 +110,7 @@ export async function addOrthophotoBackground(raster: LoadedGeoRaster): Promise<
     current();
     const canvas = new OffscreenCanvas(texture.imageWidth, texture.imageHeight);
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('This browser cannot prepare orthophoto imagery.');
+    if (!context) throw new Error(translate('terrainImagery.background.noCanvas'));
     context.drawImage(texture.bitmap, 1, 1, texture.imageWidth, texture.imageHeight, 0, 0, texture.imageWidth, texture.imageHeight);
     const pixels = context.getImageData(0, 0, texture.imageWidth, texture.imageHeight).data;
     const output = new Uint8ClampedArray(plan.width * plan.height * 4);
@@ -135,6 +135,6 @@ export async function addOrthophotoBackground(raster: LoadedGeoRaster): Promise<
     state.selectAppearanceReference(id);
     state.requestAppearanceReference({});
     state.openPanelInHome('appearance', 'programmatic');
-    toast.success(`${raster.name}: orthophoto background placed in ${reference.horizontal!.id}. Adjust visibility and opacity in Registered drawings.`);
+    toast.success(translate('terrainImagery.background.placed', { image: raster.name, crs: reference.horizontal!.id }));
   } finally { appearanceAssets.releaseOwner(owner); }
 }

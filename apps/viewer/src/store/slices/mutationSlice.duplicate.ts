@@ -7,6 +7,8 @@
  * bounds, mirrored at once from the source meshes and then re-meshed.
  */
 
+import { copyLiftedPositions } from '@/lib/held-lift';
+import { failedEdit, refusalFrom } from '@/lib/refusal';
 import type { MeshData } from '@ifc-lite/geometry';
 import { unionEntityBounds } from '@/utils/viewportUtils';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -17,7 +19,7 @@ import { copyElements, copySources, withHostedFillings } from '@/lib/commands/mo
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { applyDuplicatePreAlignmentBaseline } from './mutation-duplicate-prealign.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 import {
@@ -49,7 +51,7 @@ function cloneMeshesWithOffset(
     // Keep the buffer verbatim-local (f32-precise) and fold the duplicate's
     // viewerOffset into the per-element origin instead, so the copy lands at
     // original-world + offset without re-quantizing vertices at world scale.
-    const positions = new Float32Array(m.positions);
+    const positions = copyLiftedPositions(m.positions);
     const origin: [number, number, number] = [
       (m.origin?.[0] ?? 0) + viewerOffset.x,
       (m.origin?.[1] ?? 0) + viewerOffset.y,
@@ -77,18 +79,18 @@ type DuplicateActions = Pick<MutationSlice, 'duplicateEntity'>;
 export const createDuplicateActions = (set: MutationSet, get: MutationGet, api: MutationApi): DuplicateActions => ({
   duplicateEntity: (modelId, sourceExpressId, direction = DUPLICATE_DEFAULT_DIRECTION, options) => {
     // Gate before the local commit, as addElementViaBuilder does for creates.
-    const denial = mutationDenial(get(), modelId);
-    if (denial) return { error: denial };
+    const denial = mutationRefusal(get(), modelId);
+    if (denial) return failedEdit(denial);
     const state = get();
     const model = state.models.get(modelId);
     const dataStore = model?.ifcDataStore;
-    if (!dataStore) return { error: `No model loaded for id "${modelId}"` };
+    if (!dataStore) return failedEdit(modelUnavailable(modelId));
 
     const view = writeView(get, modelId);
-    if (!view) return { error: 'Model has no editable mutation view yet' };
+    if (!view) return failedEdit(modelUnavailable(modelId));
 
     const sources = copySources(state, modelId, [sourceExpressId]);
-    if ('refusal' in sources) return { error: sources.refusal };
+    if ('refusal' in sources) return failedEdit(sources.refusal);
 
     // Source's bounding box drives the offset magnitude; meshes are keyed by globalId, so they must
     // come from the EDITED model, not the active model's top-level mirror (#4929).
@@ -119,7 +121,7 @@ export const createDuplicateActions = (set: MutationSet, get: MutationGet, api: 
     try {
       copied = copyElements(api, modelId, [sourceExpressId], [{ offset: ifcDelta }], { batchId, duplicate: options ?? {} });
     } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Failed to duplicate' };
+      return failedEdit(refusalFrom(err));
     }
     const newId = copied.copies[0];
     const newGlobalId = toGlobalIdFromModels(state.models, modelId, newId);

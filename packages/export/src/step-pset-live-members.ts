@@ -22,7 +22,8 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit } from './step-native-set-record.js';
+import { overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
 import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */

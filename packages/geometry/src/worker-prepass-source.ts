@@ -18,10 +18,9 @@ export interface ShardColumns {
   classes: Uint8Array;
   handoff: number;
   oversizedIdStarts?: Uint32Array;
-  malformedStart?: number;
   /**
-   * Start bytes of every record this scan dropped as malformed, from wasm builds that report them; the out-of-core
-   * window guard reads it. `malformedStart` is the single start the stitch attributes to a shard.
+   * Start bytes of every record this scan dropped as malformed, from wasm builds that report them. The window guard
+   * reads it, and the stitch says from it whether the file has a damaged record.
    */
   malformedStarts?: Uint32Array;
   typeIndices?: Uint16Array;

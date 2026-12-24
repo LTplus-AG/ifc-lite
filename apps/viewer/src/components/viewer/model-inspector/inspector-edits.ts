@@ -16,6 +16,9 @@
  * `recordModellingEdit`, so there is no inspector-only mutation path.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { editRefusalError } from '@/lib/edit-refusals';
+import { quotedRefusalError, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { runTransaction } from '@/lib/commands/modeling/transaction';
@@ -44,7 +47,7 @@ const MIN_WALL_LENGTH = 0.01;
  * `tx.store` and returns the express ids whose mesh it changed. False (with
  * a toast) when the edit was refused or threw; nothing is left behind then.
  */
-export function runInspectorEdit(modelId: string, edit: (tx: AuthoringTransaction) => readonly number[], onError?: (reason: string) => void, remeshCause?: RemeshCause): boolean {
+export function runInspectorEdit(modelId: string, edit: (tx: AuthoringTransaction) => readonly number[], onError?: (refused: Refusal) => void, remeshCause?: RemeshCause): boolean {
   const command: ModelingCommand = {
     id: 'inspector.edit',
     labelKey: 'modelInspector.edit',
@@ -57,14 +60,14 @@ export function runInspectorEdit(modelId: string, edit: (tx: AuthoringTransactio
   };
   const get = useViewerStore.getState;
   const outcome = runTransaction(useViewerStore, command, null, { get, modelId, storeyId: get().session?.storeyId ?? null, workplane: null });
-  if (!outcome.ok) { toast.error(outcome.reason); onError?.(outcome.reason); }
+  if (!outcome.ok) { toast.error(shownRefusal(outcome)); onError?.(outcome); }
   return outcome.ok;
 }
 
 /** IfcRoot.Name. */
 export function renameElement(modelId: string, expressId: number, name: string, previous: string): boolean {
   return runInspectorEdit(modelId, (tx) => {
-    if (!tx.store.setAttribute(tx.modelId, expressId, 'Name', name, previous)) throw new Error(`Couldn't rename #${expressId}`);
+    if (!tx.store.setAttribute(tx.modelId, expressId, 'Name', name, previous)) throw editRefusalError('editRefusal.rename', { id: String(expressId) });
     return [];
   });
 }
@@ -74,7 +77,7 @@ export function setElementType(modelId: string, elementId: number, typeId: numbe
   let follow: LayerFollow | null = null;
   const ok = runInspectorEdit(modelId, (tx) => {
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
-    if (!dataStore) throw new Error(`No model loaded for id "${tx.modelId}"`);
+    if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     return recordModellingEdit(useViewerStore, tx.modelId, (methods, draft) => {
       if (typeId === null) detachFromType(draft, dataStore, [elementId]);
       // A layered type sizes the element it types; what that re-shapes is re-meshed with it.
@@ -100,7 +103,7 @@ export function createElementType(modelId: string, kind: AuthoredElementKind, na
   let typeId: number | null = null;
   const ok = runInspectorEdit(modelId, (tx) => {
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
-    if (!dataStore) throw new Error(`No model loaded for id "${tx.modelId}"`);
+    if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     return recordModellingEdit(useViewerStore, tx.modelId, (methods, draft) => {
       const created = methods.addElementType(tx.modelId, { Type: AUTHORED_KINDS[kind].type, Name: name }).expressId;
       typeId = created;
@@ -127,7 +130,7 @@ export function setElementDimensions(modelId: string, expressId: number, patch: 
   return runInspectorEdit(modelId, (tx) => {
     if (patch.kind === 'wall' && patch.height !== undefined) fixWallTop(tx, tx.modelId, expressId);
     const outcome = commitElementSize(useViewerStore, tx.modelId, expressId, patch);
-    if (!outcome.ok) throw new Error(outcome.reason);
+    if (!outcome.ok) throw new RefusalError(outcome);
     return outcome.remesh;
   });
 }
@@ -142,13 +145,13 @@ export function setWallLength(modelId: string, expressId: number, length: number
   return runInspectorEdit(modelId, (tx) => {
     const wall = tx.store.readWallEndpoints(tx.modelId, expressId);
     const model = modelEditTarget(tx.store, tx.modelId);
-    if (!wall || !model) throw new Error(`Couldn't read wall #${expressId}`);
+    if (!wall || !model) throw editRefusalError('editRefusal.wallUnreadable', { id: String(expressId) });
     const run = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
-    if (!(run > 0) || !(length >= MIN_WALL_LENGTH)) throw new Error(`A wall is at least ${MIN_WALL_LENGTH} m long`);
+    if (!(run > 0) || !(length >= MIN_WALL_LENGTH)) throw editRefusalError('editRefusal.wallMinLength', { length: String(MIN_WALL_LENGTH) });
     const k = length / run;
     const end: [number, number, number] = [wall.start[0] + (wall.end[0] - wall.start[0]) * k, wall.start[1] + (wall.end[1] - wall.start[1]) * k, wall.end[2]];
     const result = resizeWallMetres(tx.api, model, tx.modelId, expressId, [wall.start[0], wall.start[1], wall.start[2]], end, tx.batchId, { moveJoinedEnds: true });
-    if (!result.ok) throw new Error(`Couldn't resize the wall: ${result.reason}`);
+    if (!result.ok) throw quotedRefusalError('trimExtend.failed', result);
     return result.walls;
   }, undefined, 'hostsChanged');
 }
@@ -166,7 +169,7 @@ export function setWallDimensions(modelId: string, expressId: number, section: W
 export function setElementProfileSection(modelId: string, expressId: number, section: ProfileSection): boolean {
   return runInspectorEdit(modelId, (tx) => {
     const outcome = setElementProfile(() => tx.store, tx.modelId, expressId, section);
-    if (!outcome.ok) throw new Error(outcome.reason);
+    if (!outcome.ok) throw new RefusalError(outcome);
     return outcome.remesh;
   });
 }
@@ -179,7 +182,7 @@ export function setElementProfileSection(modelId: string, expressId: number, sec
 export function moveHostedElement(modelId: string, expressId: number, position: HostedFillPosition): boolean {
   return runInspectorEdit(modelId, (tx) => {
     const moved = moveHostedFillIn(useViewerStore, tx.modelId, expressId, position);
-    if (!moved.ok) throw new Error(moved.reason);
+    if (!moved.ok) throw new RefusalError(moved);
     return moved.remesh;
   });
 }
@@ -189,7 +192,7 @@ export function moveHostedElement(modelId: string, expressId: number, position: 
 export function setHostedElementDimensions(modelId: string, expressId: number, size: Partial<HostedElementSize>): boolean {
   return runInspectorEdit(modelId, tx => {
     const edited = editHostedFillIn(useViewerStore, tx.modelId, expressId, size);
-    if (!edited.ok) throw new Error(edited.reason);
+    if (!edited.ok) throw new RefusalError(edited);
     return edited.remesh;
   });
 }
@@ -198,7 +201,7 @@ export function setHostedElementDimensions(modelId: string, expressId: number, s
 export function setStairDimensions(modelId: string, expressId: number, patch: StairDimensionEdit): boolean {
   return runInspectorEdit(modelId, tx => {
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
-    if (!dataStore) throw new Error(`No model loaded for id "${tx.modelId}"`);
+    if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     const edited = recordModellingEdit(useViewerStore, tx.modelId, (_methods, draft) =>
       editStairDimensionsInStore(dataStore, draft, expressId, patch), tx.batchId);
     return [edited.stairId, edited.flightId];
@@ -216,7 +219,7 @@ export function applyMaterialLayers(modelId: string, spec: ApplyLayersSpec, onFo
   let follow: LayerFollow | null = null;
   const ok = runInspectorEdit(modelId, tx => {
     const dataStore = tx.store.models.get(tx.modelId)?.ifcDataStore;
-    if (!dataStore) throw new Error(`No model loaded for id "${tx.modelId}"`);
+    if (!dataStore) throw new RefusalError(modelUnavailable(tx.modelId));
     return recordModellingEdit(useViewerStore, tx.modelId, (methods, draft) => {
       const result = writeMaterialLayersInDraft({ modelId: tx.modelId, dataStore, view: draft.getMutationView(), editor: draft }, draft, methods, spec);
       layerSetId = result.layerSetId;

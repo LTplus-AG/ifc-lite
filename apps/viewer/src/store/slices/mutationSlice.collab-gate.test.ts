@@ -219,9 +219,9 @@ describe('mutationSlice — mirrors are handed the EDITED model, not the active 
   /**
    * `readCollabPlacement` is the placement half of the same rule, and the one
    * that was ungated when this PR was first pushed. `readEntityPosition` is the
-   * GizmoOverlay's "is this entity movable?" gate and `readEntityRotation` the
-   * rotate card's, so handing either the ACTIVE model would put the move gizmo
-   * on a PRIVATE model's entities — and dragging it runs the write.
+   * edit card's "is this entity movable?" gate and `readEntityRotation` the
+   * rotate card's, so handing either the ACTIVE model would offer the move on
+   * a PRIVATE model's entities — and using it runs the write.
    *
    * Both reach the collab fallback here because the model has no registered
    * `ifcDataStore`, which is the real "no STEP chain" branch: with no store
@@ -363,7 +363,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
 
     assert.deepStrictEqual(
       s.duplicateEntity('m1', 1),
-      { error: ROLE_REASON },
+      { error: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
       'duplicateEntity creates an entity, like the gated addWall/addColumn',
     );
 
@@ -375,7 +375,7 @@ describe('mutationSlice -- every writer is role-gated, not just the sampled ones
     for (const [name, res] of splits) {
       assert.deepStrictEqual(
         res,
-        { ok: false, reason: ROLE_REASON },
+        { ok: false, reason: ROLE_REASON, message: { labelKey: 'mutationPermission.roleRequired' } },
         `${name} must be gated like its resizeWall sibling, and say so`,
       );
     }

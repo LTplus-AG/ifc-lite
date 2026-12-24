@@ -6,6 +6,12 @@ import type { Vec3 } from './types.js';
 import type { CameraInternalState } from './camera-state.js';
 import { usableOrthoSize } from './camera-guards.js';
 
+/** Whether a pose is animated over `duration` ms. One that is not is applied at once: with a duration of NaN or
+ * infinity an animation would never end, nor would the promise that waits for it. */
+export function isAnimatedOver(duration: number): boolean {
+  return duration > 0 && Number.isFinite(duration);
+}
+
 /** Apply a capture-specific camera pose without entering the shared tween state. */
 export function applyImmediateCameraPose(
   state: CameraInternalState,

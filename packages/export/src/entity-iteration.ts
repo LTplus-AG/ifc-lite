@@ -41,14 +41,17 @@ export interface CompleteEntityIndex {
   get(id: number): ExportEntityRef | undefined;
   has(id: number): boolean;
   readonly size: number;
+  /** The primary and the deferred index of a combined view, each in ascending id order. */
+  readonly parts?: readonly [CompleteEntityIndex, CompleteEntityIndex];
   [Symbol.iterator](): IterableIterator<[number, ExportEntityRef]>;
 }
 
 /**
  * Returns a view over the COMPLETE set of source entities — the primary
- * `entityIndex.byId` plus any `deferredEntityIndex`. The two indexes are
- * disjoint by construction (deferred atoms are removed from `byId`), so the
- * merged view never yields a duplicate id.
+ * `entityIndex.byId` plus any `deferredEntityIndex`. A record is in one of the
+ * two (deferred atoms are removed from `byId`), so the merged view yields an id
+ * twice only when the file does. `get` then answers with the primary one, wherever
+ * it stands in the file, while a save writes the last one ({@link replacedRecords}).
  *
  * Fast path: when there is no deferred index the primary index is returned
  * directly (no wrapper allocation, identical iteration order and cost).
@@ -62,6 +65,7 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
   }
 
   return {
+    parts: [byId, deferred],
     get: (id: number) => byId.get(id) ?? deferred.get(id),
     has: (id: number) => byId.has(id) || deferred.has(id),
     get size() {
@@ -78,7 +82,8 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
  * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
  * iterates by ascending express id, which differs when a model's DATA section
  * is not in ascending id order; the merged writers emit, and mint re-stamped
- * GlobalIds, in source order (#12719). An index already in order is returned
+ * GlobalIds, in source order (#12719), and `StepExporter` writes in it through
+ * {@link writtenSourceRecords} (#14624). An index already in order is returned
  * as is. One already sorted for a single drop in offsets (the primary index,
  * then deferred atoms) is merged as two runs without a copy.
  */
@@ -119,6 +124,61 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
       for (const k of order) yield [ids[k], { type: types[k], byteOffset: offsets[k], byteLength: lengths[k] }];
     },
   };
+}
+
+/** `index` in ascending id order: its two parts, each in that order, walked side by side. */
+function* byNumber(index: CompleteEntityIndex): Generator<[number, ExportEntityRef]> {
+  if (!index.parts) return yield* index;
+  const primary = index.parts[0][Symbol.iterator](), deferred = index.parts[1][Symbol.iterator]();
+  let a = primary.next(), b = deferred.next();
+  while (!a.done || !b.done) {
+    if (b.done || (!a.done && a.value[0] <= b.value[0])) { yield a.value; a = primary.next(); }
+    else { yield b.value; b = deferred.next(); }
+  }
+}
+
+/**
+ * The byte offsets of the records whose express id a later record of the file has
+ * too: the LAST one counts, as in core's index (#7682, EXPORT-STEP-11; the Rust
+ * twin is `step_index::RecordIndex`). `onReplaced` gets the id once per such record.
+ */
+export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): ReadonlySet<number> {
+  const replaced = new Set<number>();
+  let heldId = -1, heldOffset = -1;
+  for (const [id, { byteOffset }] of byNumber(index)) {
+    if (id === heldId && byteOffset !== heldOffset) {
+      replaced.add(Math.min(heldOffset, byteOffset));
+      onReplaced?.(id);
+      heldOffset = Math.max(heldOffset, byteOffset);
+    } else {
+      heldId = id;
+      heldOffset = byteOffset;
+    }
+  }
+  return replaced;
+}
+
+/**
+ * The records of a source `index` that `StepExporter` writes, in source order
+ * ({@link inSourceOrder}): the order readers list an element's property sets in,
+ * so a save must not change it (#14624). Pass the source index, not one with the
+ * session's own records in it: those have no place in the file, and would make an
+ * ordered index look unordered and be sorted.
+ *
+ * A repeated express id keeps its last record ({@link replacedRecords}), and each
+ * record dropped is reported in `warnings`, in the words of the Rust writer.
+ */
+export function* writtenSourceRecords(
+  index: CompleteEntityIndex,
+  isDeleted: (id: number) => boolean,
+  warnings: string[],
+): Generator<[number, ExportEntityRef]> {
+  const replaced = replacedRecords(index, (id) => {
+    if (!isDeleted(id)) warnings.push(`Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`);
+  });
+  for (const entry of inSourceOrder(index)) {
+    if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
+  }
 }
 
 /** Largest EXPRESS id across a (complete) entity index. */

@@ -7,14 +7,33 @@ use super::stack::VisualLayer;
 use crate::csg::{ClippingProcessor, Plane};
 use crate::mesh::{SubMesh, SubMeshCollection};
 use crate::Mesh;
+use nalgebra::Point3;
+
+/// Whether a triangle of `mesh` has `corners` or more of its corners on one of
+/// `planes`, within the tolerance the slabs are cut with. With all three, it is a
+/// face on that interface.
+pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -> bool {
+    let clipper = ClippingProcessor::new();
+    planes.iter().any(|plane| {
+        let eps = clipper.clip_eps(mesh, plane);
+        let on_plane = |&index: &u32| {
+            let at = index as usize * 3;
+            mesh.positions.get(at..at + 3).is_some_and(|p| {
+                let point = Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+                plane.signed_distance(&point).abs() <= eps
+            })
+        };
+        mesh.indices.chunks_exact(3).any(|triangle| triangle.iter().filter(|index| on_plane(index)).count() >= corners)
+    })
+}
 
 /// Cut `mesh` into one slab per layer using the pre-computed interface
 /// planes. Returns a [`SubMeshCollection`] where each entry's
 /// `geometry_id` is the corresponding layer's `material_id` (0 if the
 /// layer was an air gap / had no associated material).
 ///
-/// Empty slabs (plane missed the mesh, or clipper returned nothing) are
-/// dropped — callers should treat an empty result as "fall back to
+/// Slabs without a surface (plane missed the mesh, or clipper returned nothing
+/// but slivers) are dropped — callers should treat an empty result as "fall back to
 /// unsliced mesh".
 pub(super) fn slice_mesh_into_layers(
     mesh: &Mesh,
@@ -48,7 +67,12 @@ pub(super) fn slice_mesh_into_layers(
     //    a twice-clipped middle band diverge from its neighbour at the second
     //    interface, leaving open T-junction edges.
     //
-    // `clip_mesh` keeps the half-space the plane normal points INTO and builds a
+    //  - A face that lies on an interface, such as the back of a recess as deep as
+    //    a layer, goes to the one layer it bounds. In both, two materials would
+    //    lie on each other there and the area would count twice. The winding says
+    //    which one, so the caller hands in a host with such a face wound outward.
+    //
+    // `clip_half` keeps the half-space the plane normal points INTO and builds a
     // fresh `Mesh` (origin [0,0,0]); the input mesh + planes are in the element's
     // local frame (#1114), so the origin is restored on each band below.
     let mut remainder = mesh.clone();
@@ -65,8 +89,8 @@ pub(super) fn slice_mesh_into_layers(
                 let flipped = Plane::new(plane.point, -plane.normal);
                 // band = remainder below the interface; remainder = above it.
                 match (
-                    clipper.clip_mesh(&remainder, &flipped),
-                    clipper.clip_mesh(&remainder, plane),
+                    clipper.clip_half(&remainder, &flipped),
+                    clipper.clip_half(&remainder, plane),
                 ) {
                     (Ok(band), Ok(rest)) => {
                         remainder = rest;
@@ -83,7 +107,9 @@ pub(super) fn slice_mesh_into_layers(
 
         slab.origin = mesh.origin;
 
-        if !slab.is_empty() {
+        // Slivers of the host that lie on an interface can end up on either side
+        // of it. A slab of nothing else is no layer.
+        if slab.has_surface() {
             out.sub_meshes.push(SubMesh::new(layer.material_id, slab));
         }
     }

@@ -1,5 +1,19 @@
 # @ifc-lite/wasm
 
+## 19.0.1
+
+### Patch Changes
+
+- [#14474](https://github.com/LTplus-AG/ifc-lite/pull/14474) [`0d25913`](https://github.com/LTplus-AG/ifc-lite/commit/0d25913e29930a8403dae6febfbb195e8c14d41d) Thanks [@louistrue](https://github.com/louistrue)! - A thin wall or sheet far from the rest of the model is cut correctly on the server. A 20 mm wall with a window, 50 km from another wall, came back with 0.118 m³ instead of 0.220 m³, and a 5 mm one was wrong from about 10 km on.
+  
+  **If you read meshes from the server, check that you add `origin`.** A mesh whose bounding-box centre lies 1 km or more from the origin of the model's frame, on any axis, now carries its place in `origin`, with positions relative to it. Until now a server on default settings sent nearly all of them with absolute positions and a zero `origin`. Read every vertex as `origin + position`, added in f64: `origin` in JSON (left out when it is zero), `origin_x`, `origin_y` and `origin_z` in the Parquet mesh table. A reader that ignores it draws these meshes near the origin. Nothing changes for meshes nearer than 1 km, for the shared-shape and optimized layouts (`origin + R * position`, as before), or for the axes and units (Y-up metres). `@ifc-lite/server-client` hands `origin` on in `MeshData.origin`; it does not add it to `positions`.
+  
+  In the browser build, round, turned and other openings that are cut as a mesh are now also kept in a frame of their own from 1 km out. Their corners were rounded to the f32 grid there, 1 mm at 12 km, before the cut. Mesh `origin` values work as before.
+
+- [#14473](https://github.com/LTplus-AG/ifc-lite/pull/14473) [`3323af9`](https://github.com/LTplus-AG/ifc-lite/commit/3323af9283564b8355b33d81c4c63366fc873886) Thanks [@louistrue](https://github.com/louistrue)! - Close the sloped top of walls that two roof planes cut. When the two copies of a ridge corner fell on two sides of a weld cell, the second cut got no cap, so one slope of the wall was missing and its volume was wrong.
+
+- [#14519](https://github.com/LTplus-AG/ifc-lite/pull/14519) [`0dcf3fb`](https://github.com/LTplus-AG/ifc-lite/commit/0dcf3fb5310375f1f0309543cab599305fe72667) Thanks [@louistrue](https://github.com/louistrue)! - In a wall with material layers, the back of a recess that is exactly as deep as a layer now has the material behind it. Both neighbouring layers used to draw that face, so the back could show the wrong material and its area counted twice.
+
 ## 19.0.0
 
 ### Major Changes

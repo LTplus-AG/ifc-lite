@@ -1,5 +1,21 @@
 # @ifc-lite/parser
 
+## 11.7.0
+
+### Minor Changes
+
+- [#14873](https://github.com/LTplus-AG/ifc-lite/pull/14873) [`9d42934`](https://github.com/LTplus-AG/ifc-lite/commit/9d42934790783609e063fc4eb2f67469bcf31950) Thanks [@louistrue](https://github.com/louistrue)! - The IFC export of an edited schedule now keeps a dependency lag that is given as a ratio of the predecessor's duration, and it keeps whether a lag runs in working time or in elapsed time. Before, a ratio was dropped and elapsed time was written as working time. The name and the data origin of an `IfcLagTime` are still lost.
+  
+  When a lag has no value the reader can use, for example the plain number of an IFC2X3 file, the dependency is written without it, and a short message in the viewer gives the number of such dependencies. The message appears when the schedule is written, before the export has finished. A value that is not a valid duration, such as `two days`, is still written as a duration with the same text and is not counted.
+  
+  In `@ifc-lite/parser`, `ScheduleSequenceInfo` has the new fields `timeLagRatio`, `timeLagDurationType` and `timeLagUnsupported`, and the statistics of `serializeScheduleToStep` have `lagsNotWritten`.
+
+### Patch Changes
+
+- Updated dependencies [[`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de), [`0d25913`](https://github.com/LTplus-AG/ifc-lite/commit/0d25913e29930a8403dae6febfbb195e8c14d41d), [`3323af9`](https://github.com/LTplus-AG/ifc-lite/commit/3323af9283564b8355b33d81c4c63366fc873886), [`0dcf3fb`](https://github.com/LTplus-AG/ifc-lite/commit/0dcf3fb5310375f1f0309543cab599305fe72667)]:
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/wasm@19.0.1
+
 ## 11.6.0
 
 ### Minor Changes

@@ -9,7 +9,8 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 export function uploadTerrainReplacement(renderer: Renderer, modelIndex: number, next: GeometryResult,
   previous: GeometryResult, baseline: GeometryResult): { ok: true } | { ok: false; displayed: GeometryResult; queued: boolean; message: string } {
   const scene = renderer.getScene();
-  const ids = previous.meshes.map(mesh => mesh.expressId);
+  // A cut can bring back a piece that was not shown, so both lists count.
+  const ids = [...new Set([...previous.meshes, ...next.meshes].map(mesh => mesh.expressId))];
   const upload = (geometry: GeometryResult): string | null => {
     try {
       const result = renderer.addMeshes(geometry.meshes.filter(mesh => mesh.indices.length).map(mesh => ({ ...mesh, modelIndex })), false);

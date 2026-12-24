@@ -1,0 +1,33 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Ask the model.</title>
+<lead>
+  <p>Find elements by type, property, quantity or place. Chain it in TypeScript, or write SQL.</p>
+</lead>
+<what>
+  <p>This building has {{terrace.walls}} walls. {{terrace.walls.rei90}} are rated REI 90. Three lines of code find them.</p>
+  <p>The same questions work from the command line, over MCP and in the viewer.</p>
+</what>
+<how>
+  <x-code lang="ts" title="Fluent, or SQL in the browser with DuckDB">
+import { IfcParser } from '@ifc-lite/parser';
+import { IfcQuery } from '@ifc-lite/query';
+
+const store = await new IfcParser()
+  .parseColumnar(buffer);
+const ifc = new IfcQuery(store);
+const rated = ifc.ofType('IfcWall')
+  .whereProperty('Pset_WallCommon', 'FireRating',
+    '=', 'REI 90').execute();
+// needs npm i @duckdb/duckdb-wasm
+const doors = await ifc.sql(
+  'SELECT name FROM doors ORDER BY name');
+  </x-code>
+</how>
+<proof>
+  <x-code lang="sh" title="terrace.ifc, real output">
+ifc-lite ask terrace.ifc "how many doors?"
+# {{terrace.doors}} doors
+  </x-code>
+  <p><strong>Where SQL stops.</strong> For STEP files the property and quantity tables are empty. Use the fluent query for those.</p>
+  <p class="more"><a href="/docs/guide/querying/">Querying</a> <a href="/docs/guide/selector-syntax/">Selectors</a> <a href="/docs/guide/lists/">Lists</a></p>
+</proof>

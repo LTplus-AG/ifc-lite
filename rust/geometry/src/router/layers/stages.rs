@@ -163,23 +163,40 @@ pub(crate) struct ReadyLayerSlice {
 }
 
 impl ReadyLayerSlice {
-    pub(crate) fn execute(self) -> LayerSliceResult {
-        LayerSliceResult {
-            collection: slice::slice_mesh_into_layers(&self.host, &self.layers, &self.planes),
+    pub(crate) fn execute(mut self) -> LayerSliceResult {
+        // Which layer a face on an interface bounds is read from its winding. A
+        // closed face set that doesn't say it is closed keeps the authored one
+        // until the per-element pass, which can't orient the open slabs any more.
+        if slice::touches_interface(&self.host, &self.planes, 3) {
+            crate::orient_mesh_outward(&mut self.host);
         }
+        let collection = slice::slice_mesh_into_layers(&self.host, &self.layers, &self.planes);
+        // The other layers may only touch the host: then one slab is all of it.
+        let sliced = match collection.sub_meshes.len() {
+            0 => false,
+            1 => slice::touches_interface(&self.host, &self.planes, 1),
+            _ => true,
+        };
+        LayerSliceResult { collection, sliced }
     }
 }
 
 /// Unpublished result; the diagnostic is recorded only by `publish`.
 pub(crate) struct LayerSliceResult {
     collection: SubMeshCollection,
+    sliced: bool,
 }
 
 impl LayerSliceResult {
+    /// Whether the slabs stand for the host; if not, it keeps its single solid.
+    pub(crate) fn sliced(&self) -> bool {
+        self.sliced
+    }
+
     pub(crate) fn publish(self, router: &GeometryRouter, element_id: u32) -> SubMeshCollection {
         router.push_layer_slice_diag(
             element_id,
-            if self.collection.sub_meshes.len() >= 2 {
+            if self.sliced {
                 "ok:sliced"
             } else {
                 "skip:cut-produced-<2"

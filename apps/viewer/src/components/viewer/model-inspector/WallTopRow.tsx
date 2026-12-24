@@ -8,6 +8,8 @@
  * makes the wall reach the storey above; both changes are one undo step.
  */
 
+import { editRefusal, editRefusalError } from '@/lib/edit-refusals';
+import { RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { PropertyValueType } from '@ifc-lite/data';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { effectiveStoreyId } from '@/lib/effective-storey';
@@ -60,7 +62,7 @@ export function setWallHeightFixed(modelId: string, wallId: number, height: numb
 }
 
 /** Attach the wall to the storey above it (reaching it), or make it fixed-height. */
-export function setWallTop(modelId: string, wallId: number, top: WallTop, onError?: (reason: string) => void): boolean {
+export function setWallTop(modelId: string, wallId: number, top: WallTop, onError?: (refused: Refusal) => void): boolean {
   return runInspectorEdit(modelId, (tx) => {
     const s = tx.store;
     if (top === 'fixed') {
@@ -73,26 +75,26 @@ export function setWallTop(modelId: string, wallId: number, top: WallTop, onErro
     const index = storeys.findIndex((storey) => storey.expressId === storeyId);
     const above = index >= 0 ? storeys[index + 1] : undefined;
     const wall = s.readWallEndpoints(modelId, wallId);
-    if (index < 0 || !wall) throw new Error(`Wall #${wallId} is not on a storey`);
+    if (index < 0 || !wall) throw editRefusalError('editRefusal.wallNoStorey', { id: String(wallId) });
     let remesh: readonly number[] = [];
     let attachTo = NEXT_STOREY_ABOVE;
     if (above) {
       const guid = s.mutationViews.get(modelId)?.getNewEntity(above.expressId)?.attributes[0] ?? store?.entities.getGlobalId(above.expressId);
-      if (typeof guid !== 'string' || !guid) throw new Error(`The storey above has no GlobalId`);
+      if (typeof guid !== 'string' || !guid) throw editRefusalError('editRefusal.storeyNoGlobalId');
       attachTo = guid;
       const height = above.elevation - storeys[index].elevation - wall.start[2];
       // As the Wall tool (`resolveWallTop`): a wall that would be a sliver stays fixed-height.
-      if (height < MIN_ATTACHED_HEIGHT) throw new Error(`Wall #${wallId} would reach the storey above at under ${MIN_ATTACHED_HEIGHT} m: it stays fixed-height`);
+      if (height < MIN_ATTACHED_HEIGHT) throw editRefusalError('editRefusal.wallBelowStorey', { id: String(wallId), height: String(MIN_ATTACHED_HEIGHT) });
       if (Math.abs(height - wall.height) > 1e-6) {
         const outcome = commitElementSize(useViewerStore, modelId, wallId, { kind: 'wall', height });
-        if (!outcome.ok) throw new Error(outcome.reason);
+        if (!outcome.ok) throw new RefusalError(outcome);
         remesh = outcome.remesh;
       }
     }
     if (!s.setProperty(modelId, wallId, STOREY_ATTACHMENT_PSET, 'TopConstraint', attachTo, PropertyValueType.Label)) {
-      throw new Error(`Couldn't record the top of wall #${wallId}`);
+      throw editRefusalError('editRefusal.topNotRecorded', { id: String(wallId) });
     }
-    if (!s.setProperty(modelId, wallId, STOREY_ATTACHMENT_PSET, 'TopBinding', 'Relative', PropertyValueType.Label)) throw new Error(`Couldn't record the top binding of wall #${wallId}`);
+    if (!s.setProperty(modelId, wallId, STOREY_ATTACHMENT_PSET, 'TopBinding', 'Relative', PropertyValueType.Label)) throw editRefusalError('editRefusal.topNotRecorded', { id: String(wallId) });
     return remesh;
   }, onError);
 }
@@ -107,7 +109,7 @@ export function WallTopRow({ modelId, wallId }: { modelId: string; wallId: numbe
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision re-reads the translated target text after a language switch.
     [modelId, wallId, mutationVersion, revision],
   );
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Refusal | null>(null);
   const owner = `${modelId}:${wallId}`;
   const picking = useWallTopPick(s => s.owner === owner);
   const offsets = wallOffsets(modelId, wallId);
@@ -124,19 +126,19 @@ export function WallTopRow({ modelId, wallId }: { modelId: string; wallId: numbe
     };
   }, [owner]);
   const pick = () => {
-    setError('');
+    setError(null);
     useViewerStore.getState().endCommand('cancel');
     useViewerStore.getState().setActiveTool('select');
     useWallTopPick.setState({ owner, accept: globalId => {
       if (globalId === null) return;
       const ref = resolveEntityRef(globalId);
-      if (ref.modelId !== modelId) { setError('Pick a slab or roof in the same model'); return; }
+      if (ref.modelId !== modelId) { setError(editRefusal('editRefusal.pickSameModel')); return; }
       const target = modelEditTarget(useViewerStore.getState(), modelId);
       const type = target?.editor.getEntityType(ref.expressId)?.toUpperCase();
       if (!type || !/^(IFCROOF|IFCSLAB|IFCSLABSTANDARDCASE|IFCSLABELEMENTEDCASE)$/.test(type)) {
-        setError('Pick a slab or roof'); return;
+        setError(editRefusal('editRefusal.pickSlabOrRoof')); return;
       }
-      if (attachWallTop(modelId, wallId, type === 'IFCROOF' ? { kind: 'roof', roofId: ref.expressId } : { kind: 'slab', slabId: ref.expressId }, setError)) { setError(''); cancelWallTopPick(); }
+      if (attachWallTop(modelId, wallId, type === 'IFCROOF' ? { kind: 'roof', roofId: ref.expressId } : { kind: 'slab', slabId: ref.expressId }, setError)) { setError(null); cancelWallTopPick(); }
     } });
   };
   return (<>
@@ -147,7 +149,7 @@ export function WallTopRow({ modelId, wallId }: { modelId: string; wallId: numbe
           size="sm"
           label={t('modelingCommand.wall.top')}
           value={picking ? 'element' : top}
-          onValueChange={(next: WallTop | 'element') => { if (next === 'element') pick(); else { cancelWallTopPick(); setError(''); setWallTop(modelId, wallId, next, setError); } }}
+          onValueChange={(next: WallTop | 'element') => { if (next === 'element') pick(); else { cancelWallTopPick(); setError(null); setWallTop(modelId, wallId, next, setError); } }}
           options={[
             { value: 'storeyAbove', label: t('modelingCommand.wall.topStoreyAbove') },
             { value: 'element', label: t('modelingCommand.wall.topElement') },
@@ -161,13 +163,13 @@ export function WallTopRow({ modelId, wallId }: { modelId: string; wallId: numbe
     {picking && <output>{t('modelingCommand.wall.pickTop')}</output>}
     <InspectorRow label={t('modelingCommand.wall.topOffset')} htmlFor="wall-top-offset">
       <CommitField id="wall-top-offset" ariaLabel={t('modelingCommand.wall.topOffset')} value={offsets?.top?.toFixed(3) ?? ''} readOnly={offsets?.top == null}
-        onCommit={text => { setError(''); return setWallOffset(modelId, wallId, 'top', text.trim() ? Number(text) : NaN, setError); }} />
+        onCommit={text => { setError(null); return setWallOffset(modelId, wallId, 'top', text.trim() ? Number(text) : NaN, setError); }} />
     </InspectorRow>
     <InspectorRow label={t('modelingCommand.wall.baseOffset')} htmlFor="wall-base-offset">
       <CommitField id="wall-base-offset" ariaLabel={t('modelingCommand.wall.baseOffset')} value={offsets?.base.toFixed(3) ?? ''}
-        onCommit={text => { setError(''); return setWallOffset(modelId, wallId, 'base', text.trim() ? Number(text) : NaN, setError); }} />
+        onCommit={text => { setError(null); return setWallOffset(modelId, wallId, 'base', text.trim() ? Number(text) : NaN, setError); }} />
     </InspectorRow>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{shownRefusal(error, t)}</p>}
     </>
   );
 }

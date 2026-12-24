@@ -198,7 +198,7 @@ fn a_repeated_express_id_keeps_the_record_core_reads_and_is_reported_7682() {
 
     let log = MutationLog::from_json(r#"{"mutations":[{"type":"UPDATE_ATTRIBUTE","entityId":1,"attributeName":"Description","newValue":"edited"}]}"#).unwrap();
     let (out, stats) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).unwrap();
-    assert_eq!(ids(&out), vec![1, 2]);
+    assert_eq!(ids(&out), vec![2, 1], "in file order, like the plain writer (#14624)");
     assert!(out.contains("#1=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',$,'Second','edited',$,$,$,$,$);"), "{out}");
     assert!(!out.contains("'First'"), "{out}");
     assert_eq!(stats.step.duplicate_records_dropped, 1);

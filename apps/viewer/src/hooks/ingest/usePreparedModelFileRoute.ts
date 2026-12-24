@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback } from 'react';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
 import { resolveGltfModelFiles } from '@/services/gltf-bundle';
@@ -50,7 +51,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     // together with its orthophoto is loaded before the image is draped on it.
     const rasters = resolveGeoRasterBundles(files);
     if (rasters.orphans.length) {
-      toast.error(`${rasters.orphans.map((file) => file.name).join(', ')}: no image of the same name was selected beside it.`);
+      toast.error(translate('notices.load.rasterOrphans', { files: rasters.orphans.map((file) => file.name).join(', ') }));
     }
     const models = await resolveGltfModelFiles(rasters.rest);
     const resolved = [...models, ...rasters.bundles];

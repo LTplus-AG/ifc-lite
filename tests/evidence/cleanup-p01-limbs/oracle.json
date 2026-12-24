@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Treating opposite-sign sums as overflow lets the last carry wrap the maximum signed integer instead of refusing it (#13373).",
+  "key": "rust/geometry/src/kernel/fixed_int/arithmetic.rs",
+  "mutation": "tests/evidence/cleanup-p01-limbs/signed-overflow.oracle.patch",
+  "test": "rust/geometry/src/kernel/fixed_int/tests.rs"
+}

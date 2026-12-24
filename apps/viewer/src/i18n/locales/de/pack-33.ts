@@ -95,7 +95,7 @@ export const pack33De = {
     "one": "{countDisplay} ausgewählter Raum blieb unverändert: Er ist keine Grundrissextrusion auf einem Geschoss oder wird nicht von Wänden umschlossen",
     "other": "{countDisplay} ausgewählte Räume blieben unverändert: Sie sind keine Grundrissextrusionen auf einem Geschoss oder werden nicht von Wänden umschlossen"
   },
-  "roomTool.wasmFailed": "Die Raum-Engine wurde nicht geladen, daher können keine Räume abgeleitet werden: Seite neu laden und erneut versuchen",
+  "roomTool.wasmFailed": "Die Raum-Engine wurde nicht geladen, daher können im Moment keine Räume abgeleitet werden. Bitte später erneut versuchen",
   "roomTool.palette": "Räume erzeugen",
   "roomTool.loading": "Wände werden gelesen… gleich erneut versuchen",
   "roomTool.noWalls": "Keine Wände dieses Geschosses umschließen einen Raum: Wände zeichnen oder zu „Zeichnen“ wechseln",

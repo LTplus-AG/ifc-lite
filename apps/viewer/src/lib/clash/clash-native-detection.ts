@@ -1,12 +1,14 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
-import { clashElementCache } from '@/lib/clash/element-cache';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
+import { carryDetectedLift } from '@/lib/clash/level-shift';
+import { atOneStoreyHeight, ClashRunInterruptedError } from '@/lib/clash/one-storey-height';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import type { ClashPreset } from '@/store/slices/clashSlice';
 import type { PrecomputedClashProjection } from '@/store/slices/clash-result-projection';
 import {
@@ -18,7 +20,7 @@ import {
   type ClashResult,
   type ClashRule,
 } from '@ifc-lite/clash';
-import { gatherClashElements } from '@/lib/clash/gather-elements';
+import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { ClashSetFilterRefusal, withResolvedClashSetFilters } from '@/lib/clash/set-filter-resolve';
 import { rememberFederationIdentity, type ClashFederationIdentity } from '@/lib/clash/federation-identity';
 import { federationIsCurrent } from '@/lib/federation/federation-identity';
@@ -27,6 +29,7 @@ import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
 import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_CLASH_REFUSAL_MESSAGE } from '@/store/unboundedStreaming';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
@@ -67,10 +70,14 @@ interface RunRefs {
   publish?: (write: () => boolean) => boolean;
 }
 export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPresentation, publish }: RunRefs) {
+  /** Filters, groups and sorts a worker's findings. It yields, so it belongs into the read that `atOneStoreyHeight` watches. */
+  const prepareReport = async (result: ClashResult, opts: { skipClusters?: boolean; signal: AbortSignal }): Promise<PrecomputedClashProjection> => {
+    const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
+    const cur = useViewerStore.getState();
+    return prepareClashPublishAsync(result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy, opts);
+  };
   const stillWanted = (epoch: number) => runEpochRef.current === epoch;
   const elementsByIdentity = clashElementCache;
-  const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
-  const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
   /**
    * Every runner here, and so every re-run, refuses a shape-only model as the panel's disabled run buttons do.
@@ -87,6 +94,16 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
     return true;
   };
+  /** Not all shapes could be read (#14760): say so, never a result over the rest. The message names the model, so no telemetry. */
+  const refuseUnreadable = (err: ModelShapesUnreadableError): void => {
+    console.error('[clash] a model could not be read completely', err.cause ?? err);
+    useViewerStore.getState().setClashError(err.message, 'unavailable');
+  };
+  /** The run ended without a result, and nobody cancelled it. Once every model is closed there is nothing to say. */
+  const reportInterrupted = (err: ClashRunInterruptedError): void => {
+    const { models, setClashError } = useViewerStore.getState();
+    if (models.size > 0) setClashError(err.message, 'unavailable');
+  };
   const publishClashResult = (
     federationIdentity: ClashFederationIdentity,
     res: ClashResult,
@@ -98,10 +115,13 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   ): boolean => {
     if (!owns()) return false;
     const state = useViewerStore.getState();
-    if (!federationIsCurrent(federationIdentity, state.models) || !jobPlacementIsCurrent(federationIdentity, state))
+    if (!federationIsCurrent(federationIdentity, state.models) || !jobPlacementIsCurrent(federationIdentity, state)) {
+      reportInterrupted(new ClashRunInterruptedError('modelsChanged'));
       return false;
+    }
     const write = () => {
       rememberFederationIdentity(res, federationIdentity);
+      carryDetectedLift(federationIdentity, res);
       rememberRunRequest(res, request);
       state.setClashResult(stampAnalysisReport(res, stamp), precomputed);
       state.bumpClashRunSeq();
@@ -127,6 +147,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
     presets: ClashRunHostContext['presets'] = [],
+    /** The state the rules were made from, by default the one the run starts reading: a run on other models could miss clashes. */
+    rulesFrom?: ViewerState,
   ): Promise<void> => {
     const {
       runEpoch: myEpoch,
@@ -134,13 +156,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       guard,
     } = prepared ?? beginAbortableRun(runEpochRef, runAbortRef);
     const owns = (): boolean => stillWanted(myEpoch) && guard.isCurrent();
-    const stamp = captureAnalysisStamp(true);
     const state = useViewerStore.getState();
     discardSolidPresentation();
     state.setClashRunning(true);
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: '', done: 0, total: 0 });
     try {
+      const unread = storedSceneRead(abortController.signal);
+      if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
+      const stamp = captureAnalysisStamp(true), since = rulesFrom ?? useViewerStore.getState();
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
@@ -149,20 +173,16 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         try {
           const { runClashWithWorkers } = await import('@/lib/clash/clash-worker-runner');
           if (!owns()) return;
-          const workerOut = await runClashWithWorkers({
-            rulesOrBuild, tolerance: state.clashTolerance, signal: abortController.signal,
-            onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
-          });
+          const { workerOut, precomputed } = await atOneStoreyHeight(abortController.signal, async (signal) => {
+            const workerOut = await runClashWithWorkers({
+              rulesOrBuild, tolerance: state.clashTolerance, signal,
+              onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
+            });
+            return { workerOut, precomputed: workerOut ? await prepareReport(workerOut.result, { signal }) : undefined };
+          }, undefined, since);
           if (!owns()) return;
           if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
           guard.track(workerOut.federationIdentity);
-          const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
-          const cur = useViewerStore.getState();
-          const precomputed = await prepareClashPublishAsync(
-            workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
-            { signal: abortController.signal },
-          );
-          if (!owns()) return;
           const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
           if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed)) return;
           elementsByIdentity.current = new Map();
@@ -176,26 +196,31 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
 
-      const { elements, exclusions, federationIdentity } = await gatherElements();
-      if (!owns()) return;
-      guard.track(federationIdentity);
-      if (elements.length === 0) {
+      const out = await atOneStoreyHeight(abortController.signal, async (signal) => {
+        const gathered = await gatherReleasedElements(signal);
+        if (!owns()) return null;
+        const { elements, exclusions } = gathered;
+        if (elements.length === 0) return 'empty';
+        const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
+        const res = await createClashEngine({ backend: 'ts' }).run(elements, rules, {
+          exclusions,
+          tolerance: state.clashTolerance,
+          signal,
+          onProgress: (p) => {
+            if (owns()) useViewerStore.getState().setClashProgress(p);
+          },
+        });
+        return { ...gathered, rules, res };
+      }, undefined, since);
+      if (!out || !owns()) return;
+      if (out === 'empty') {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
-      // Built before the element cache is replaced, so a refused build leaves the shown result's elements focusable.
-      const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
-      elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
-      const engine = createClashEngine({ backend: 'ts' });
-      const res = await engine.run(elements, rules, {
-        exclusions,
-        tolerance: state.clashTolerance,
-        signal: abortController.signal,
-        onProgress: (p) => {
-          if (owns()) useViewerStore.getState().setClashProgress(p);
-        },
-      });
+      const { elements, exclusions, federationIdentity, rules, res } = out;
+      guard.track(federationIdentity);
       if (!publishClashResult(federationIdentity, res, owns, stamp, request, { exclusions, tagInputs, presets, rules, elementTypes: elements })) return;
+      keepClashElements(res, elements);
       rememberModelTagInputs(res, tagInputs);
       state.setClashSelectedId(null);
       posthog.capture('clash_detection_run', {
@@ -207,6 +232,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
+      if (err instanceof ClashRunInterruptedError) return reportInterrupted(err);
       if (err instanceof HostClashRuleRefusal) {
         state.setClashError(err.message, err.kind);
         return;
@@ -226,8 +253,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     // The definitions this run uses, frozen now: the host's run document must describe these, not later edits.
     const presetSnapshot = structuredClone(presets);
     const state = useViewerStore.getState();
-    const models = evaluatorModelsFromState(state);
-    const tagInputs = captureModelTagInputs(presets, state.modelTagAssignments);
     const rules = rulesFromPresets(
       presets,
       state.clashMode,
@@ -238,20 +263,25 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     const myEpoch = prepared.runEpoch;
     state.setClashError(null);
     state.setClashRunning(true);
-    let resolved: ClashRule[];
+    let resolved: ClashRule[], tagInputs: ClashModelTagInputs | null, now: ViewerState;
     try {
-      resolved = await withResolvedClashSetFilters(rules, presets, models, state.toGlobalId, {
-        definedModelTagIds: definedModelTagIdsOf(state),
+      const unread = storedSceneRead(prepared.controller.signal);
+      if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
+      if (!stillWanted(myEpoch)) return;
+      now = useViewerStore.getState();
+      tagInputs = captureModelTagInputs(presets, now.modelTagAssignments);
+      resolved = await withResolvedClashSetFilters(rules, presets, evaluatorModelsFromState(now), now.toGlobalId, {
+        definedModelTagIds: definedModelTagIdsOf(now),
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
-      state.setClashError(err instanceof Error ? err.message : String(err), err instanceof ClashSetFilterRefusal ? 'refused' : 'internal');
+      state.setClashError(err instanceof Error ? err.message : String(err), err instanceof ClashSetFilterRefusal ? 'refused' : err instanceof ModelShapesUnreadableError ? 'unavailable' : 'internal');
       releaseAbortableRun(prepared.controller, runAbortRef);
       state.setClashRunning(false);
       return;
     }
     if (!stillWanted(myEpoch)) return;
-    return run(resolved, tagInputs, request, prepared, presetSnapshot);
+    return run(resolved, tagInputs, request, prepared, presetSnapshot, now);
   };
   const runMatrix = (): Promise<void> => {
     const enabled = useViewerStore.getState().clashPresets.filter((p) => p.enabled);
@@ -288,13 +318,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const runDuplicates = async (): Promise<void> => {
     const { runEpoch: myEpoch, controller: abortController, guard } = beginAbortableRun(runEpochRef, runAbortRef);
     const owns = (): boolean => stillWanted(myEpoch) && guard.isCurrent();
-    const stamp = captureAnalysisStamp(true);
     const state = useViewerStore.getState();
     discardSolidPresentation();
     state.setClashRunning(true);
     state.setClashError(null);
     state.setClashProgress({ phase: 'broad', rule: 'duplicates', done: 0, total: 0 });
     try {
+      const unread = storedSceneRead(abortController.signal);
+      if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
+      const stamp = captureAnalysisStamp(true);
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
@@ -302,22 +334,17 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         try {
           const { runDuplicatesWithWorkers } = await import('@/lib/clash/clash-duplicates-worker');
           if (!owns()) return;
-          const workerOut = await runDuplicatesWithWorkers({
-            positionTolerance: state.clashDuplicateTolerance, signal: abortController.signal,
-            onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
+          const { workerOut, precomputed } = await atOneStoreyHeight(abortController.signal, async (signal) => {
+            const workerOut = await runDuplicatesWithWorkers({
+              positionTolerance: state.clashDuplicateTolerance, signal,
+              onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
+            });
+            return { workerOut, precomputed: typeof workerOut === 'string' ? undefined : await prepareReport(workerOut.result, { skipClusters: true, signal }) };
           });
           if (!owns()) return;
           if (workerOut === 'empty') return state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
           if (workerOut === 'incomplete') return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           guard.track(workerOut.federationIdentity);
-          const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
-          const cur = useViewerStore.getState();
-          const precomputed = await prepareClashPublishAsync(
-            workerOut.result, cur.clashExclusions, cur.clashClusterEpsilon, cur.clashSortBy,
-            { skipClusters: true, signal: abortController.signal },
-          );
-          if (!owns()) return;
-          if (workerOut.geometryRevision !== releasedGeometryMetadataVersion()) return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           const hostInputs = buildWorkerHostInputs(workerOut, null, []);
           if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
           elementsByIdentity.current = new Map();
@@ -331,7 +358,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           console.warn('[clash] duplicate worker unavailable; falling back to main-thread scan', err);
         }
       }
-      const { elements, exclusions, federationIdentity } = await gatherElements();
+      // The scan itself does not wait, so gathering is all that can be disturbed.
+      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, gatherReleasedElements);
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -342,6 +370,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         positionTolerance: state.clashDuplicateTolerance,
       });
       if (!publishClashResult(federationIdentity, res, owns, stamp, { kind: 'duplicates' }, { exclusions, tagInputs: null, presets: [], rules: [], elementTypes: elements })) return;
+      keepClashElements(res, elements);
       const sets = groupDuplicateSets(res);
       state.setClashGroups(sets);
       state.setClashSelectedId(null);
@@ -352,6 +381,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
+      if (err instanceof ClashRunInterruptedError) return reportInterrupted(err);
       console.error('[clash] duplicate scan failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_duplicates', ...errorCaptureProps(err) });

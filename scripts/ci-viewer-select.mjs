@@ -59,6 +59,7 @@ import { isBatchBranch } from './ci-pr-lane.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { parseManifest, pathHash } from './viewer-test-shards.mjs';
 import { median } from './lib/viewer-test-durations.mjs';
+import { ALWAYS_RUN, runsAlwaysList } from './lib/viewer-select-always.mjs';
 import { runSelectedTests } from './lib/viewer-select-run.mjs';
 import {
   affectedTests, buildGraph, createResolver, extensionless, isCodeFile, isViewerTest, packageNode,
@@ -203,17 +204,18 @@ export function classifyChanges(changes, graph, packages) {
  * Order the affected tests nearest first (a changed test, then direct
  * importers, ...), ties by the shard path hash and then path, and take them
  * greedily while they fit the budget. Deterministic for a given diff and tree.
+ * The `always` tests come first and run whatever the budget; they count towards it.
  *
  * @param {Map<string, number>} affected  repo-relative test path -> distance
  * @param {Record<string, number>} seconds  `knownSeconds` of `test-durations.json` (paths relative to apps/viewer)
  */
-export function sampleWithinBudget(affected, seconds, budget = BUDGET_SECONDS) {
+export function sampleWithinBudget(affected, seconds, budget = BUDGET_SECONDS, always = []) {
   const fallback = median(Object.values(seconds)) || 5;
   const cost = (p) => seconds[local(p)] ?? fallback;
-  const order = [...affected].sort(([pa, da], [pb, db]) => da - db || pathHash(local(pa)) - pathHash(local(pb)) || (pa < pb ? -1 : pa > pb ? 1 : 0));
-  const ran = [];
+  const order = [...affected].filter(([p]) => !always.includes(p)).sort(([pa, da], [pb, db]) => da - db || pathHash(local(pa)) - pathHash(local(pb)) || (pa < pb ? -1 : pa > pb ? 1 : 0));
+  const ran = [...always];
   const leftOut = [];
-  let used = 0;
+  let used = ran.reduce((sum, p) => sum + cost(p), 0);
   for (const [p] of order) {
     if (used + cost(p) <= budget) {
       ran.push(p);
@@ -272,7 +274,7 @@ function loadRepo(root) {
 }
 
 /** The whole computation over a repo checkout, separated from the CLI for tests. */
-export function computeSelection({ root, changes, budget = BUDGET_SECONDS }) {
+export function computeSelection({ root, changes, budget = BUDGET_SECONDS, always = ALWAYS_RUN }) {
   const repo = loadRepo(root);
   const resolve = createResolver(repo);
   const tests = [...repo.files].filter(isViewerTest).sort();
@@ -284,13 +286,17 @@ export function computeSelection({ root, changes, budget = BUDGET_SECONDS }) {
   });
   const { rows, seeds } = classifyChanges(changes, graph, repo.packages);
   const affected = affectedTests(graph, seeds);
-  const sample = sampleWithinBudget(affected, repo.durations, budget);
+  const gone = always.filter((p) => !tests.includes(p));
+  if (gone.length > 0) throw new Error(`ALWAYS_RUN names no viewer test: ${gone.join(', ')}; update the list`);
+  const alwaysRan = runsAlwaysList(rows, affected.size) ? always : [];
+  const sample = sampleWithinBudget(affected, repo.durations, budget, alwaysRan);
   return {
     budgetSeconds: budget,
     graph: { tests: tests.length, nodes: graph.nodes.size },
     changes: rows,
     selected: [...affected.keys()].sort(),
     distance: Object.fromEntries([...affected].sort(([a], [b]) => (a < b ? -1 : 1))),
+    always: alwaysRan,
     ...sample,
   };
 }
@@ -309,6 +315,7 @@ export function summaryLines(decision, sel) {
     `- changed files: ${sel.changes.length} (${mapped} in the viewer import graph, ${count('deleted')} deletions nothing imports, ${count('unmapped') + count('unreached')} NOT covered: ${count('unmapped')} unmapped, ${count('unreached')} reached by no static import)`,
     `- viewer test files the changes reach: ${sel.selected.length} of ${sel.graph.tests}`,
     `- ${decision.runTests ? 'run' : 'would run'}: ${sel.ran.length} (about ${sel.estimatedSeconds} s of the ${sel.budgetSeconds} s budget)`,
+    `- quick repo-wide checks that always run: ${sel.always.map((p) => `\`${local(p)}\``).join(', ') || 'none (no changed file can affect them)'}`,
     `- left out by the budget: ${sel.leftOut.length}`,
   );
   // `unreached` belongs here too: "no static import reaches it" is not "no

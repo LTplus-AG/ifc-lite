@@ -99,6 +99,15 @@ you pick: orbit or pan to it, then click it. You stand there at eye height,
 facing the way you looked at it. A click on a wall stands you on the floor in
 front of it. A click on empty space cancels the pick.
 
+**Walk** keeps you on the side of the walls you are on. Started outside the
+building at or below roof height, it puts you on the ground at that spot, or on
+the nearest edge of the terrain. Without terrain in the model you stand level
+with the model's lowest point. Started indoors, it puts you on the floor below.
+Started from higher up, it takes you into the building where the view points.
+Zooming or choosing a preset view while you walk follows the same rule, except
+that once you are outdoors, zooming up above the roof does not take you inside
+unless the camera ends up over the building.
+
 | Key | Walking | Floating (G, collision off) |
 |-----|---------|-----------------------------|
 | W A S D, arrows | Move | Move |

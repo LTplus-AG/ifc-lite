@@ -30,6 +30,8 @@ export class ReferenceSlotIndex {
       index.keys.delete(id);
     }
   }
+  /** Drop the projections of one class, whose records changed their order. */
+  forget(type: string): void { for (const [key, index] of this.projections) if (index.type === type) this.projections.delete(key); }
   clear(): void { for (const p of this.projections.values()) { p.keys.clear(); p.values.clear(); } }
   ids(type: string, slot: number, target: number | null, rows: () => Iterable<NewEntity>): Iterable<number> {
     type = type.toUpperCase();

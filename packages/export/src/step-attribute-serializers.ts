@@ -67,6 +67,7 @@ export function serializeNamedAttribute(
   realSlots: ReadonlySet<number>,
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
+  countSchema?: IfcSchemaVersion,
 ): string | null {
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
@@ -89,7 +90,7 @@ export function serializeNamedAttribute(
     // rather than inferred from absence.
     return null;
   }
-  if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())) {
+  if (getWholeTypedSlots(entityType, schemaVersion, countSchema).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())) {
     const digits = stepIntegerDigits(value.trim());
     // From 1e21 on only a REAL could be written, which is not valid here (#14817).
     if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
@@ -115,11 +116,12 @@ export function serializePositionalOverride(
   realSlots: ReadonlySet<number>,
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
+  countSchema?: IfcSchemaVersion,
 ): string {
-  const form = { note, registry: typeRegistry(schemaVersion) };
+  const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
   if (isTypedMarker(value)) return serializeSlotValue(value, form);
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
-  const whole = getWholeTypedSlots(entityType, schemaVersion).has(index);
+  const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
   return serializeSlotValue(value, { ...form, real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole });
 }

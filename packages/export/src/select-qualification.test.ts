@@ -16,7 +16,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { getSelectDefinedLeaves, getSelectMembers, serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializePositionalOverride } from './step-attribute-serializers.js';
 
 describe('serializeQualifiedSelectSlot — unambiguous members', () => {
   it('qualifies a bare boolean as IfcBoolean, not IfcLogical', () => {
@@ -133,5 +135,22 @@ describe('serializeQualifiedSelectSlot with a schema registry (#14981)', () => {
     expect(serializeQualifiedSelectSlot('IFCRIGIDOPERATION', 2, 'note', { registry: ifc4x3 })).toBe(
       "IFCDESCRIPTIVEMEASURE('note')",
     );
+  });
+
+  it('keeps the IFC2X3 registry while following a different countSchema (#14981, #15053)', () => {
+    const boundaryReal = getRealTypedSlots('IfcBoundaryNodeCondition', 'IFC2X3');
+    const propReal = getRealTypedSlots('IfcPropertySingleValue', 'IFC2X3');
+    const count = { typed: { type: 'IfcCountMeasure', value: 2.5 } };
+
+    // IFC2X3 -> IFC4X3: IFC2X3 boundary stiffness stays a bare REAL, while countSchema rounds IfcCountMeasure.
+    expect(serializeAttributeSlot('IfcBoundaryNodeCondition', 1, 2000, 'IFC2X3', undefined, 'IFC4X3')).toBe('2000.');
+    expect(serializePositionalOverride('IfcBoundaryNodeCondition', 1, 2000, '$', boundaryReal, 'IFC2X3', undefined, 'IFC4X3')).toBe('2000.');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, count, 'IFC2X3', undefined, 'IFC4X3')).toBe('IFCCOUNTMEASURE(3)');
+    expect(serializePositionalOverride('IfcPropertySingleValue', 2, count, '$', propReal, 'IFC2X3', undefined, 'IFC4X3')).toBe('IFCCOUNTMEASURE(3)');
+
+    // IFC2X3 -> IFC4: IFC2X3 boundary stiffness still uses IFC2X3 (not IFC4's SELECT), and countSchema keeps fractions.
+    expect(serializeAttributeSlot('IfcBoundaryNodeCondition', 1, 2000, 'IFC2X3', undefined, 'IFC4')).toBe('2000.');
+    expect(serializePositionalOverride('IfcBoundaryNodeCondition', 1, 2000, '$', boundaryReal, 'IFC2X3', undefined, 'IFC4')).toBe('2000.');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, count, 'IFC2X3', undefined, 'IFC4')).toBe('IFCCOUNTMEASURE(2.5)');
   });
 });

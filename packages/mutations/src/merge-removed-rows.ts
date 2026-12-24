@@ -21,18 +21,22 @@ export function anchorRemovedRows(journal: readonly Mutation[], preferred: Side,
     const record = owners.get(rows.pop()!.id);
     if (!record || anchored.has(record) || owners.get(rows[rows.length - 1]?.id) === record || !record.inverse.history.length) continue;
     const late = second.has(record), own = ids[late ? 1 : 0];
-    // At the same time, the rows of the second view come first, as in the merged journal.
     const blocks = new Map(journalBlocks(rows.filter(row => !own.has(row.id)), (late ? preferred : other).records)
-      .map(block => [block.rows[0].id, block.timestamp + (late ? 1 : 0)]));
-    anchored.set(record, { ...record, inverse: { ...record.inverse, history: putBack(rows, record.inverse.history, own, owners, blocks) } });
+      .map(block => [block.rows[0].id, block.timestamp]));
+    anchored.set(record, { ...record, inverse: { ...record.inverse, history: putBack(rows, record.inverse.history, own, owners, blocks, late) } });
   }
   return [...preferred.records, ...other.records].map(record => anchored.get(record) ?? record);
 }
 
 /** Do what undo does with `rows`, from the last removed row to the first, and return where each one went. */
 function putBack(rows: Mutation[], history: CompoundInverse['history'], own: ReadonlySet<string>,
-  owners: ReadonlyMap<string, CompoundRecord>, blocks: ReadonlyMap<string, number>): CompoundInverse['history'] {
+  owners: ReadonlyMap<string, CompoundRecord>, blocks: ReadonlyMap<string, number>, second: boolean): CompoundInverse['history'] {
   const result = [...history], present = new Set(rows.map(row => row.id));
+  // At exactly the same time, the rows of the second view come first, as in the merged journal.
+  const newer = (id: string, timestamp: number) => {
+    const time = blocks.get(id);
+    return time !== undefined && (time > timestamp || (second && time === timestamp));
+  };
   let last = 0;
   for (let i = history.length - 1; i >= 0; i--) {
     const { mutation, beforeId, update } = history[i], { id, timestamp } = mutation;
@@ -47,7 +51,7 @@ function putBack(rows: Mutation[], history: CompoundInverse['history'], own: Rea
     // Undo needs the rows of a compound edit next to each other.
     if (!sameEdit(rows[limit])) {
       if (sameEdit(rows[from - 1])) last = from;
-      else for (let at = from; at < limit; at++) if ((blocks.get(rows[at].id) ?? -Infinity) > timestamp) { last = at; break; }
+      else for (let at = from; at < limit; at++) if (newer(rows[at].id, timestamp)) { last = at; break; }
     }
     result[i] = { ...history[i], beforeId: rows[last]?.id ?? null };
     rows.splice(last, 0, mutation);

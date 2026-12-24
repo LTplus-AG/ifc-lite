@@ -132,6 +132,21 @@ describe('undo after a merge puts earlier rows back by time', () => {
     expect(names(a, 5, 1, 6)).toEqual(['old', undefined, undefined]);
   });
 
+  it.each([[1000.25, 1000.75, 'ab'], [1000.75, 1000.25, 'ba'], [1000.5, 1000.5, 'ba']])('less than a millisecond apart: %d and %d', (first, second, order) => {
+    const [a, b] = pair();
+    step = 0;
+    now = first;
+    a.setAttribute(1, 'Name', 'a');
+    now = second;
+    b.setAttribute(5, 'Name', 'b');
+    const expected = order === 'ab' ? [...rows(a), ...rows(b)] : [...rows(b), ...rows(a)];
+    now = 1002;
+    startOver(b, 8);
+    merge(a, b);
+    undo(a);
+    expect(rows(a)).toEqual(expected);
+  });
+
   it('also where both views started over', () => {
     const [a, b] = pair();
     b.setAttribute(5, 'Name', 'b');

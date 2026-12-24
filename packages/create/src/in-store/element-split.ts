@@ -8,8 +8,8 @@ import type { OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
-import { readAttributes } from './edit/placement-core.js';
-import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
+import { readPlacementAttributes } from './edit/placement-core.js';
+import { deriveSplitGlobalId, globalIdTakenIn, keepAsText, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { splitWallDraft, splitLinearDraft } from './element-split-axis.js';
@@ -68,7 +68,7 @@ export function splitElementsInStore(
     if (target.kind !== cut.kind) throw new Error('Split unavailable: kind');
     const storeyId = effectiveStoreyId(store, view, expressId);
     if (storeyId === undefined) throw new Error('Split unavailable: storey');
-    const attrs = readAttributes(store, view, draft, expressId);
+    const attrs = readPlacementAttributes(store, view, draft, expressId);
     const env: SplitEnvironment = {
       dataStore: store, view, editor: draft, storeyExpressId: storeyId, lengthUnitScale: scale,
       newGlobalId: deriveSplitGlobalId(typeof attrs?.[0] === 'string' ? attrs[0] : String(expressId),
@@ -76,7 +76,9 @@ export function splitElementsInStore(
       name: typeof attrs?.[2] === 'string' ? attrs[2] : undefined,
       guidRandom: options.guidRandom,
     };
-    return splitDraft(env, expressId, target, cut);
+    const result = splitDraft(env, expressId, target, cut);
+    keepAsText(draft, result.addedId, 2, env.name);
+    return result;
   }));
 }
 

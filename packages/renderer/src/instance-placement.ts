@@ -67,6 +67,20 @@ export class InstancePlacements {
     return entry.unframed ?? { base: entry.base, anchors: entry.anchorBase ?? translations(entry.base) };
   }
 
+  /** Where occurrence `i` stands in its source records. Reads that one alone, for a move of many elements asks for each. */
+  sourceAnchor(data: ArrayBuffer, i: number, canonicalAnchors?: Float64Array): [number, number, number] {
+    const entry = this.instances.get(data);
+    if (!entry) {
+      const live = canonicalAnchors && canonicalAnchors.length / 3 <= data.byteLength / INSTANCE_STRIDE_BYTES ? canonicalAnchors.subarray(i * 3, i * 3 + 3) : undefined;
+      const [x, y, z] = readInstanceSource(data.slice(i * INSTANCE_STRIDE_BYTES, (i + 1) * INSTANCE_STRIDE_BYTES), live).anchors;
+      return [x, y, z];
+    }
+    this.foldEdits(entry, data, INSTANCE_STRIDE_BYTES, canonicalAnchors, i, i + 1);
+    const anchors = entry.unframed?.anchors ?? entry.anchorBase, from = anchors ? i * 3 : i * 12 + 9;
+    const [x, y, z] = (anchors ?? entry.base).subarray(from, from + 3);
+    return [x, y, z];
+  }
+
   /** What `delta`, metres as drawn, moves occurrence `i` by in its source records: the heading and the frame taken off. */
   sourceMove(data: ArrayBuffer, i: number, delta: Offset): [number, number, number] {
     const { yaw = null, frame = null, unframed } = this.instances.get(data) ?? {}, [dx, dy, dz] = delta;
@@ -81,7 +95,7 @@ export class InstancePlacements {
    * Move what an entity edit wrote since the last placement into the baseline, and the source behind a frame. The f64
    * anchors go along: after a snap or gizmo move the next placement must keep their residual, not the decoded anchor.
    */
-  private foldEdits(entry: PlacedBuffer, data: ArrayBuffer, stride: number, canonicalAnchors: Float64Array | undefined): void {
+  private foldEdits(entry: PlacedBuffer, data: ArrayBuffer, stride: number, canonicalAnchors: Float64Array | undefined, from = 0, to = entry.written.length / 12): void {
     const view = new DataView(data), { base, written, unframed, frame } = entry;
     const cos = entry.yaw ? Math.cos(entry.yaw.angle) : 1, sin = entry.yaw ? Math.sin(entry.yaw.angle) : 0;
     const fold = (dx: number, dy: number, dz: number, into: Float64Array, source: Float64Array | undefined, at: number) => {
@@ -94,7 +108,7 @@ export class InstancePlacements {
     };
     const { anchorBase, writtenAnchors } = entry;
     // Runs over every occurrence at each heading step, and nearly always none was edited.
-    for (let i = 0; i < written.length / 12; i++) {
+    for (let i = from; i < to; i++) {
       const t = i * 12 + 9, byte = i * stride + 48;
       const x = view.getFloat32(byte, true), y = view.getFloat32(byte + 4, true), z = view.getFloat32(byte + 8, true);
       if (x !== written[t] || y !== written[t + 1] || z !== written[t + 2]) {

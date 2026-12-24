@@ -8,8 +8,11 @@ type Queues = Pick<DataSlice, 'pendingMeshTranslations' | 'pendingElementMoves'>
 /** With nothing left to draw, the scene holds the lifts that are recorded. */
 type Dropped = Queues & Partial<Pick<DataSlice, 'levelOffsetsBeforePending'>>;
 type Delta = [number, number, number];
-/** The edit a queued translation shows: which model it is in, and the move in that model's own axes. */
-export interface ElementEdit { modelId: string; move: readonly [number, number, number] }
+/**
+ * The edit a queued translation shows: which model it is in, and the move in that model's own axes. `wait` keeps the
+ * mark of a queued move that is only queued along other axes.
+ */
+export interface ElementEdit { modelId: string; move: readonly [number, number, number]; wait?: object }
 
 /**
  * Accumulate deltas across calls: a single drag frame may bump translateEntity
@@ -24,7 +27,7 @@ export function queueTranslationsPatch(state: Queues, updates: ReadonlyMap<numbe
   const moves = new Map(state.pendingElementMoves ?? []);
   for (const [id, delta] of updates) {
     const queued = moves.get(id);
-    moves.set(id, { modelId: edit.modelId, delta: sum(queued?.delta, delta), inModel: sum(queued?.inModel, edit.move) });
+    moves.set(id, { modelId: edit.modelId, delta: sum(queued?.delta, delta), inModel: sum(queued?.inModel, edit.move), wait: queued?.wait ?? edit.wait ?? {} });
   }
   return { pendingMeshTranslations: merged, pendingElementMoves: moves };
 }

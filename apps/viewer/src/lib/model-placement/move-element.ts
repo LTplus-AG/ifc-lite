@@ -19,8 +19,7 @@ export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | u
 
 let holding = false;
 /** Moves made since `holdElementMoves`, in the order they were made. */
-type ElementMove = NonNullable<ViewerState['pendingElementMoves']> extends Map<number, infer Queued> ? Queued : never;
-interface HeldMove { modelId: string; globalId: number; move: Move; /** Its place in the queue once it was released. */ queued?: ElementMove }
+interface HeldMove { modelId: string; globalId: number; move: Move; /** The mark of the queue it was released to. */ wait?: object }
 let held: HeldMove[] = [];
 
 /**
@@ -39,18 +38,25 @@ export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): v
 
 /**
  * Ask when the file is read to mesh elements again. The answer forgets their moves that were waiting then: the new meshes
- * have them, and they would count twice. A move made since is not in the meshes, so it stays.
+ * have them, and they would count twice. A move made since is not in the meshes, so it stays, also when it joined one of those.
  */
-export function movesInFile(state: () => Pick<ViewerState, 'pendingElementMoves' | 'dropPendingElementMoves'>, modelId: string): (meshed: ReadonlySet<number>) => void {
-  const heldThen = new Set(held), queuedThen = new Set(state().pendingElementMoves?.values());
+export function movesInFile(state: () => MoveState & Pick<ViewerState, 'dropPendingElementMoves'>, modelId: string): (meshed: ReadonlySet<number>) => void {
+  const heldThen = new Set(held), queuedThen = state().pendingElementMoves;
   return (meshed) => {
     held = held.filter((entry) => !heldThen.has(entry) || entry.modelId !== modelId || !meshed.has(entry.globalId));
-    for (const { queued } of heldThen) if (queued) queuedThen.add(queued); // released since, and still to be drawn
-    const now = state(), queued = [...meshed].filter((id) => {
-      const move = now.pendingElementMoves?.get(id);
-      return move?.modelId === modelId && queuedThen.has(move);
-    });
-    if (queued.length > 0) now.dropPendingElementMoves(queued);
+    const now = state(), drawn: number[] = [], rest: { id: number; move: Move; at: Move | null }[] = [];
+    for (const id of meshed) {
+      const queued = now.pendingElementMoves?.get(id), before = queuedThen?.get(id);
+      if (queued?.modelId !== modelId) continue;
+      const inFile = before?.wait === queued.wait ? [before.inModel] : [];
+      for (const { globalId, wait, move } of heldThen) if (globalId === id && wait === queued.wait) inFile.push([...move]); // released since
+      if (inFile.length === 0) continue;
+      const [x, y, z] = inFile.reduce(([a, b, c], [dx, dy, dz]) => [a - dx, b - dy, c - dz], queued.inModel);
+      drawn.push(id);
+      if (Math.hypot(x, y, z) > 1e-9) rest.push({ id, move: [x, y, z], at: standsAt(now, modelId, id) });
+    }
+    if (drawn.length > 0) now.dropPendingElementMoves(drawn);
+    for (const { id, move, at } of rest) now.setPendingMeshTranslations(new Map([[id, displayedMove(now, modelId, move, at)]]), { modelId, move });
   };
 }
 
@@ -62,7 +68,7 @@ export function releaseElementMoves(state: () => MoveState): void {
   holding = false;
   for (const entry of moves) {
     moveElementMesh(state(), entry.modelId, entry.globalId, entry.move);
-    entry.queued = state().pendingElementMoves?.get(entry.globalId);
+    entry.wait = state().pendingElementMoves?.get(entry.globalId)?.wait;
   }
 }
 

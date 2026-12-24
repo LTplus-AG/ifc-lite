@@ -108,6 +108,22 @@ describe('the frame of a model\'s instanced occurrences (#14862)', () => {
     assert.deepEqual(drawn(s, 42), drawn(scene(), 42), 'its neighbour did not move');
   });
 
+  it('reads where one element stands without reading its neighbours', () => {
+    const { templates, instances: [first] } = shard(), count = 500, s = scene({ carriesItemIds: false, templates,
+      instances: Array.from({ length: count }, (_, i) => ({ ...first, entityId: 100 + i, transform: first.transform.map((v, at) => at === 3 ? v + i : v) as Float32Array })) });
+    const first7 = s.getInstancedEntitySource(107)!;
+    s.setModelInstanceFrame(MODEL, { map: (x, y, z) => [z + 1000, y, -x] });
+    s.translateInstancedEntity(107, [0, 0, -5]); // 5 m along the source's +x
+    s.translateInstancedEntity(108, [0, 0, -2]);
+    const read = DataView.prototype.getFloat32;
+    let reads = 0;
+    DataView.prototype.getFloat32 = function (...args) { reads++; return read.apply(this, args); };
+    try { near([s.getInstancedEntitySource(107)!], [[first7[0] + 5, first7[1], first7[2]]], 1e-4, 'its own move is in it'); }
+    finally { DataView.prototype.getFloat32 = read; }
+    assert.ok(reads <= 12, `${reads} numbers read for one of ${count}`);
+    near([s.getInstancedEntitySource(108)!], [[first7[0] + 1 + 2, first7[1], first7[2]]], 1e-4, 'the neighbour keeps its move');
+  });
+
   it('survives a lost graphics device', () => {
     const s = scene(), frame = affine();
     s.setModelInstanceFrame(MODEL, frame);

@@ -114,9 +114,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
 
   getInstancedEntitySource(expressId: number): [number, number, number] | null {
     const occ = this.instancedEntityMap.get(expressId)?.[0], cpu = occ && this.instancedTemplateCpu[occ.templateIndex];
-    if (!occ || !cpu) return null;
-    const { anchors } = this.modelTranslations.instanceSource(cpu.instanceData, cpu.canonicalAnchors), i = occ.byteOffset / INSTANCE_STRIDE_BYTES * 3;
-    return [anchors[i], anchors[i + 1], anchors[i + 2]];
+    return cpu ? this.modelTranslations.instanceSourceAnchor(cpu.instanceData, occ.byteOffset / INSTANCE_STRIDE_BYTES, cpu.canonicalAnchors) : null;
   }
 
   instancedSourceMove(expressId: number, delta: readonly [number, number, number]): [number, number, number] | null {

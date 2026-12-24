@@ -17,7 +17,7 @@ import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { modelRotationBaker } from './rotation-bake.js';
 import { emptyPlacementState } from './state.js';
 import { holdElementMoves, moveElementMesh, movesInFile, releaseElementMoves } from './move-element.js';
-import { settleQueuedMoves } from './settle-moves.js';
+import { settleQueuedMoves, turnQueuedMoves } from './settle-moves.js';
 
 const state = () => useViewerStore.getState();
 const inWorld = (meshes: readonly MeshData[]) => meshes.flatMap(({ positions: at, origin = [0, 0, 0] }) => [...at].map((v, i) => v + origin[i % 3]));
@@ -99,6 +99,44 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.equal(state().pendingElementMoves!.size, 1, 'setup: it waits to be drawn');
     meshed(new Set([1]));
     assert.equal(state().pendingMeshTranslations, null);
+  });
+
+  it('counts once when another move joined it after the file was read for the new mesh', () => {
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const meshed = movesInFile(state, 'ifc');
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    meshed(new Set([1]));
+    assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]], 'only the later one is not in the mesh');
+    assert.deepEqual(state().pendingElementMoves!.get(1)!.inModel, [0, 0, 5]);
+  });
+
+  it('counts once when both waited for the end of a re-alignment, and only one was in the file', () => {
+    holdElementMoves();
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const meshed = movesInFile(state, 'ifc');
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    releaseElementMoves(state);
+    meshed(new Set([1]));
+    assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]]);
+  });
+
+  it('is forgotten when the element was meshed again with it, also if its model was turned in between', () => {
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const meshed = movesInFile(state, 'ifc');
+    state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] });
+    turnQueuedMoves('ifc');
+    assert.ok(state().pendingMeshTranslations!.get(1)![0] < -9, 'setup: it waits along the new axes');
+    meshed(new Set([1]));
+    assert.equal(state().pendingMeshTranslations, null);
+  });
+
+  it('is not mistaken for one that was drawn since the file was read', () => {
+    moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
+    const meshed = movesInFile(state, 'ifc');
+    state().clearPendingMeshTranslations(); // drawn
+    moveElementMesh(state(), 'ifc', 1, [0, 0, 5]);
+    meshed(new Set([1]));
+    assert.deepEqual([...state().pendingMeshTranslations!], [[1, [0, 0, 5]]]);
   });
 
   it('stays when it was made after the file was read for the new mesh', () => {

@@ -266,7 +266,9 @@ export class ModelTranslations {
 
   /** What a move as drawn is in the source records of occurrence `i`. */
   instanceSourceMove(data: ArrayBuffer, i: number, delta: Offset): [number, number, number] { return this.instances.sourceMove(data, i, delta); }
-  /** The occurrences as the model's own file places them, entity edits included. */
+  /** Where the model's own file places occurrence `i`, entity edits included. */
+  instanceSourceAnchor(data: ArrayBuffer, i: number, canonicalAnchors?: Float64Array): [number, number, number] { return this.instances.sourceAnchor(data, i, canonicalAnchors); }
+  /** The same for all occurrences. */
   instanceSource(data: ArrayBuffer, canonicalAnchors?: Float64Array): InstanceSource { return this.instances.source(data, canonicalAnchors); }
 
   clear(): void {

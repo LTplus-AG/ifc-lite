@@ -143,7 +143,7 @@ export interface DataSlice {
    * these moves already, so they must reach the drawn meshes before it rebuilds
    * them (`settle-moves.ts`, #14907).
    */
-  pendingElementMoves: Map<number, { modelId: string; delta: [number, number, number]; inModel: [number, number, number] }> | null;
+  pendingElementMoves: Map<number, { modelId: string; delta: [number, number, number]; inModel: [number, number, number]; /** The same until all of it is drawn, also when moves are added. */ wait: object }> | null;
   /** Take the edits' share of these elements out of both queues: the caller has drawn it. */
   dropPendingElementMoves: (ids: Iterable<number>) => void;
   clearPendingMeshTranslations: () => void;

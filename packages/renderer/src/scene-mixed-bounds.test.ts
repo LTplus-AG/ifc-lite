@@ -184,16 +184,56 @@ describe('mixed plain + repeated entity bounding boxes (#15027)', () => {
   });
 
   it('shrinks a mixed entity box to its surviving plain part when removeInstancedTemplatesForModel removes its last occurrence', async () => {
-    const scene = await buildMixedScene('plain-first', true);
-    const before = scene.getEntityBoundingBox(ENTITY_ID);
-    assert.ok(before && before.min.x === -0.5 && before.max.x === 21);
+    const assertSurvivingPlainOnly = (scene: Scene, label: string) => {
+      assert.equal(scene.removeInstancedTemplatesForModel(0), 1, `${label}: removed template`);
+      const after = scene.getEntityBoundingBox(ENTITY_ID);
+      assert.ok(after, `${label}: surviving plain part keeps its bounding box`);
+      assert.equal(after.min.x, 20, `${label}: removed repeated part no longer widens min.x`);
+      assert.equal(after.max.x, 21, `${label}: surviving plain max.x`);
+      assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), after, `${label}: cached`);
+      assert.equal(scene.raycast({ x: 20.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID, `${label}: raycast hits plain part`);
+      assert.deepEqual([...scene.selectRect(240, 0, 270, 100, 300, 100, VIEW_PROJ)], [ENTITY_ID], `${label}: rect selects plain part`);
+    };
 
-    assert.equal(scene.removeInstancedTemplatesForModel(0), 1);
+    const resident = await buildMixedScene('plain-first', true);
+    const before = resident.getEntityBoundingBox(ENTITY_ID);
+    assert.ok(before && before.min.x === -0.5 && before.max.x === 21);
+    assertSurvivingPlainOnly(resident, 'resident');
+
+    const released = await buildMixedScene('plain-first', true);
+    released.releaseGeometryData();
+    assertSurvivingPlainOnly(released, 'after releaseGeometryData');
+
+    const retainedEphemeral = await buildMixedScene('plain-first', false);
+    retainedEphemeral.finishEphemeralStreaming();
+    assertSurvivingPlainOnly(retainedEphemeral, 'after finishEphemeralStreaming (retained)');
+
+    const { device, pipeline } = fakeGpu();
+    const ephemeral = new Scene(undefined, () => true);
+    ephemeral.setEphemeralStreamingMode(true);
+    ephemeral.queueMeshes([plainMesh(ENTITY_ID, 20)]);
+    ephemeral.flushPending(device, pipeline, 1000);
+    ephemeral.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 0);
+    ephemeral.finishEphemeralStreaming();
+    assertSurvivingPlainOnly(ephemeral, 'after finishEphemeralStreaming (ephemeralStreamingMode)');
+  });
+
+  it('keeps released plain bounds alongside surviving instances when removeInstancedTemplatesForModel removes one of two instanced models', async () => {
+    const { device, pipeline } = fakeGpu();
+    const scene = new Scene(undefined, () => true);
+    scene.setQuantizedBatches(true);
+    scene.queueMeshes([plainMesh(ENTITY_ID, 20)]);
+    scene.flushPending(device, pipeline, 1000);
+    scene.addInstancedShard(device, repeatedShard(ENTITY_ID, -0.5), 1);
+    scene.addInstancedShard(device, repeatedShard(ENTITY_ID, 5), 2);
+    await scene.finalizeStreamingAsync(device, pipeline);
+    scene.releaseGeometryData();
+
+    assert.equal(scene.removeInstancedTemplatesForModel(1), 1);
     const after = scene.getEntityBoundingBox(ENTITY_ID);
-    assert.ok(after, 'surviving plain part keeps its bounding box');
-    assert.equal(after.min.x, 20, 'removed repeated part no longer widens min.x');
-    assert.equal(after.max.x, 21);
-    assert.strictEqual(scene.getEntityBoundingBox(ENTITY_ID), after);
+    assert.ok(after, 'surviving plain + model-2 instanced bounds preserved');
+    assert.equal(after.min.x, 5, 'model-1 occurrence removed, model-2 occurrence kept');
+    assert.equal(after.max.x, 21, 'released plain part kept');
     assert.equal(scene.raycast({ x: 20.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, ENTITY_ID);
   });
 

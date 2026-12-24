@@ -8,7 +8,7 @@
  * the rest. The viewer shows a missing coordinate as 0 everywhere (`mergeMapConversion`), so the edit that leaves one
  * missing stores that 0 itself, where the user sees it, can undo it and collaborators receive it like any other field.
  */
-import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, inferMapUnitScale } from './effective-georef';
 import { mapUnitName } from './epsg-map-unit';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
@@ -54,8 +54,17 @@ export function positionCompletion(
 
 export type GeorefCompletion = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number };
 
-const CRS_FIELDS = ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'] as const;
+export const CRS_FIELDS = ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'] as const;
 const CONVERSION_FIELDS = ['xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] as const;
+
+/**
+ * Whether the file names its CRS in an `ePSet_ProjectedCRS` alone: no position, and no IfcProjectedCRS record an edit
+ * could change in place. The reader gives such a file no `source`, since that names where a position came from.
+ */
+export function declaresOnlyCrsInSets(dataStore: IfcDataStore | null | undefined, file: GeoreferenceInfo | null | undefined): file is GeoreferenceInfo & { projectedCRS: ProjectedCRS } {
+  // @raw-entity-enumeration-ok whether the source declares the class at all; a deleted record is still no property set
+  return !!file?.projectedCRS && file.projectedCRS.kind !== 'geographic' && !file.source && !file.mapConversion && !dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS')?.length;
+}
 
 /**
  * Everything a pending edit must also carry: the position ({@link positionCompletion}) and, when the file holds its
@@ -64,6 +73,7 @@ const CONVERSION_FIELDS = ['xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX',
  * CRS name, the rotation, the unit) would be lost on reopening. The sets' offsets are in the project unit unless they
  * name one, so that unit is stated. A new conversion between different units also needs the Scale that bridges them:
  * without it the viewer still sizes the model right, but by the IFC definition a millimetre model is 1000 times too large.
+ * A file that names only its CRS in a set ({@link declaresOnlyCrsInSets}) needs that CRS and that Scale.
  */
 export function georefCompletion(
   dataStore: IfcDataStore | null | undefined,
@@ -77,21 +87,26 @@ export function georefCompletion(
   const file = extractGeoreferencingOnDemand(dataStore);
   const crs: Partial<ProjectedCRS> = pending?.projectedCRS ?? {};
   const metres = getIfcLengthUnitScale(dataStore);
+  const carried = (source: Partial<ProjectedCRS>) => CRS_FIELDS.flatMap((field): GeorefCompletion[] => {
+    const value = source[field];
+    return crs[field] === undefined && value !== undefined ? [{ entity: 'projectedCRS', field, value }] : [];
+  });
   if (file?.source !== 'ePSetMapConversion' || file.mapConversion?.operation === 'rigidOperation' || (!crs.name && !file.projectedCRS?.name)) {
     const editsRecord = file?.source === 'rigidOperation' || (file?.source === 'mapConversion' && !!file.mapConversion && !view?.isDeleted(file.mapConversion.id));
     const creates = !editsRecord && (position.length > 0 || Object.keys(pending?.mapConversion ?? {}).length > 0);
-    const mapMetres = crs.mapUnit !== undefined ? inferMapUnitScale(crs.mapUnit) : file?.projectedCRS?.mapUnitScale;
+    // The viewer reads the coordinates beside a unit label it does not know as metres, so that is the unit to state.
+    const declared = declaresOnlyCrsInSets(dataStore, file) ? file.projectedCRS : undefined;
+    const added = declared ? carried({ ...declared, mapUnit: declared.mapUnit !== undefined && declared.mapUnitScale === undefined ? 'METRE' : declared.mapUnit }) : [];
+    const unit = crs.mapUnit ?? added.find(({ field }) => field === 'mapUnit')?.value;
+    const mapMetres = unit !== undefined ? inferMapUnitScale(String(unit)) : file?.projectedCRS?.mapUnitScale;
     const bridges = creates && pending?.mapConversion?.scale === undefined && mapMetres !== undefined && Math.abs(mapMetres - metres) > 1e-9;
-    return bridges ? [...position, { entity: 'mapConversion', field: 'scale', value: metres / mapMetres }] : position;
+    return [...added, ...position, ...(bridges ? [{ entity: 'mapConversion', field: 'scale', value: metres / mapMetres } as const] : [])];
   }
   // A MapUnit label nobody can read leaves the offsets in the project unit, so that is the unit to state.
   const mapUnit = file.projectedCRS?.mapUnitScale !== undefined ? file.projectedCRS.mapUnit : mapUnitName(metres);
   const source = { ...file.projectedCRS, mapUnit };
   return [
-    ...CRS_FIELDS.flatMap((field): GeorefCompletion[] => {
-      const value = source[field];
-      return crs[field] === undefined && value !== undefined ? [{ entity: 'projectedCRS', field, value }] : [];
-    }),
+    ...carried(source),
     ...position,
     ...CONVERSION_FIELDS.flatMap((field): GeorefCompletion[] => {
       const value = file.mapConversion?.[field];

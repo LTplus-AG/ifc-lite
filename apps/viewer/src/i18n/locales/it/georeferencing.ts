@@ -51,6 +51,7 @@ export const georeferencingIt = {
   'properties.georef.unknownInFile': 'Impossibile leggere la georeferenziazione nel file di questo modello: una modifica potrebbe sovrascriverne le coordinate. Per modificarla, aprire il file IFC stesso.',
   'properties.georef.unknownMapUnit': 'L’unità di mappa "{unit}" non può essere scritta in un file IFC. Scegliere un’altra unità.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa e XAxisOrdinate descrivono la rotazione solo insieme, e questo file non ne indica nessuno o ne indica uno solo. Impostare invece la rotazione del modello come angolo.',
+  'properties.georef.positionFirst': 'Questo file indica il sistema di riferimento delle coordinate ma nessuna posizione, quindi questo valore non può essere salvato da solo. Inserire prima la posizione del modello.',
   'properties.georef.noProjectedCrs': 'Nessun CRS proiettato',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Questo modello è georeferenziato due volte. IFClite lo ha corretto.',

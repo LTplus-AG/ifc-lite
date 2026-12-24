@@ -51,6 +51,7 @@ export const georeferencingDe = {
   'properties.georef.unknownInFile': 'Die Georeferenzierung in der Datei dieses Modells konnte nicht gelesen werden, daher könnte eine Änderung ihre Koordinaten überschreiben. Zum Bearbeiten die IFC-Datei selbst öffnen.',
   'properties.georef.unknownMapUnit': 'Die Karteneinheit „{unit}“ lässt sich nicht in eine IFC-Datei schreiben. Eine andere Einheit wählen.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa und XAxisOrdinate beschreiben die Drehung nur gemeinsam, und diese Datei enthält keinen oder nur einen der beiden Werte. Stattdessen die Modelldrehung als Winkel eingeben.',
+  'properties.georef.positionFirst': 'Diese Datei nennt ihr Koordinatenreferenzsystem, aber keine Position. Deshalb lässt sich dieser Wert nicht allein speichern. Zuerst die Position des Modells eingeben.',
   'properties.georef.noProjectedCrs': 'Kein projiziertes KBS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Dieses Modell ist doppelt georeferenziert. IFClite hat es korrigiert.',

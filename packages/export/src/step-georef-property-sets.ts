@@ -12,7 +12,8 @@
  *
  * The offsets stay the record's numbers in the record's map unit, which the CRS set's `MapUnit` label names. Without a
  * CRS set there is nowhere to name it, and the convention then reads the offsets in the project length unit, so they are
- * converted to that. Where the sets cannot say what the records do, all of them stay as they are and the export warns.
+ * converted to that. Where the sets cannot say what the records do, or hold a value in a form this cannot rewrite (a
+ * list, a table), all of them stay as they are and the export warns.
  *
  * A changed property is a new IfcPropertySingleValue, since a source one may be shared with another set. The set keeps
  * its id, GlobalId and relationships. Twin of rust/export/src/step_log/georef_sets.rs.
@@ -21,6 +22,7 @@
 import { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, inferMapUnitScaleFromLabel, normalizeMapUnitName, type GeorefPsetKey, type IfcAttributeValue } from '@ifc-lite/parser';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString } from './schema-converter-structural-source.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -38,7 +40,8 @@ const CRS_TEXTS = ['Name', 'Description', 'GeodeticDatum', 'VerticalDatum', 'Map
 
 /** Property name -> its NominalValue token, `$` when the record has no value for it. */
 type Wanted = Map<string, string>;
-interface Member { id: number; slots: readonly string[] | null; name: string | null }
+/** `type` and `slots` are null for a member record that cannot be read. */
+interface Member { id: number; type: string | null; slots: readonly string[] | null; name: string | null }
 interface SetRecord { id: number; key: GeorefPsetKey; line: string; members: Member[] }
 
 const setsNotUpdated = (names: readonly string[], reason: string): string =>
@@ -46,6 +49,7 @@ const setsNotUpdated = (names: readonly string[], reason: string): string =>
 const SESSION_EDITED = 'they were edited in this session and are written as edited.';
 const NOT_THE_SAME_KIND = 'they describe a rigid operation or a geographic coordinate reference system, which cannot hold a map conversion.';
 const NO_UNIT = 'the length unit of the map coordinates cannot be named or read.';
+const NOT_REWRITABLE = 'one of their properties cannot be read, or states its value as something other than an IfcPropertySingleValue.';
 const OTHER_COPIES = 'another set of the same name states another georeference.';
 
 /** Bring the file's georeferencing property sets in line with the records `applyGeoreferencingMutations` just wrote or edited. */
@@ -60,6 +64,7 @@ export function updateGeoreferencingPropertySets(
 
   const sets: SetRecord[] = [];
   const edited = new Set<string>();
+  const unreadable = new Set<string>();
   for (const { psets } of pass.newPropertySets) for (const set of psets) if (georefPsetKey(set.name)) edited.add(set.name);
   for (const id of pass.effective.byType.get('IFCPROPERTYSET') ?? []) {
     if (pass.skipPropertySetIds.has(id) || (pass.allowedEntityIds !== null && !pass.allowedEntityIds.has(id))) continue;
@@ -70,10 +75,12 @@ export function updateGeoreferencingPropertySets(
     const line = currentSetLine(ctx, id);
     const members = line === null ? null : readMembers(ctx, line);
     if (line !== null && members) sets.push({ id, key, line, members });
+    else unreadable.add(GEOREF_PSET_NAMES[key]);
   }
   const present = [...new Set(sets.map((set) => GEOREF_PSET_NAMES[set.key]))];
   const leave = (names: readonly string[], reason: string) => { pass.warnings.push(setsNotUpdated(names, reason)); };
   if (edited.size) return leave([...new Set([...edited, ...present])], SESSION_EDITED);
+  if (unreadable.size) return leave([...new Set([...present, ...unreadable])], NOT_REWRITABLE);
   if (!sets.length) return;
   const first = new Map<GeorefPsetKey, SetRecord>();
   for (const set of sets) if (!first.has(set.key)) first.set(set.key, set);
@@ -100,6 +107,12 @@ export function updateGeoreferencingPropertySets(
   const reference: Wanted = new Map([...CRS_TEXTS.map((name, i) => [name, text(crs.slots[i], name)] as const),
     ['MapUnit', unit?.label && unitRef !== null ? `IFCLABEL('${escapeStepString(unit.label)}')` : '$']]);
 
+  // Before anything is rewritten: a value in another form (IfcPropertyListValue, ...) holds more than one value could keep.
+  const naming: Wanted = new Map([...placement, ['TargetCRS', text(crs.slots[0])]]);
+  if (sets.some((set) => (set.key === used.crs || used.operation.includes(set.key)) && !canTake(set, set.key === used.crs ? reference : naming))) {
+    return leave(present, NOT_REWRITABLE);
+  }
+
   // The set that takes a value neither operation set has yet: the plain one, which readers prefer.
   const [home] = used.operation.slice(-1);
   const stated = new Set(used.operation.flatMap((key) => first.get(key)!.members.map(({ name }) => name)));
@@ -109,10 +122,7 @@ export function updateGeoreferencingPropertySets(
     if (set.key !== used.crs && !used.operation.includes(set.key)) continue;
     if (set !== lead && !sameValues(set, lead)) { others = true; continue; }
     if (set.key === used.crs) rewriteSet(pass, ctx, set, reference, [...reference.keys()].filter((name) => !set.members.some((m) => m.name === name)));
-    else {
-      const naming: Wanted = used.crs ? new Map([...placement, ['TargetCRS', text(crs.slots[0])]]) : placement;
-      rewriteSet(pass, ctx, set, naming, set.key === home ? [...placement.keys()].filter((name) => !stated.has(name)) : []);
-    }
+    else rewriteSet(pass, ctx, set, naming, set.key === home ? [...placement.keys()].filter((name) => !stated.has(name)) : []);
   }
   if (others) leave(present, OTHER_COPIES);
 }
@@ -136,16 +146,25 @@ function finalLine(pass: ExportPass, ctx: PropertySetContext, id: number): strin
   return nativeSetLine(ctx, id, pass.sourceSchema as IfcSchemaVersion, pass.modifiedAttributes.get(id));
 }
 
+/** The properties of a set line, or null when its list is no list of references (a `#id` in a comment is none). */
 function readMembers(ctx: PropertySetContext, line: string): Member[] | null {
   const list = readStepSlots(line)?.slots[4];
-  if (list === undefined) return null;
-  return [...list.matchAll(/#(\d+)/g)].map((match) => {
-    const id = Number(match[1]);
-    const record = memberLine(ctx, id);
-    const slots = record === null ? null : readStepSlots(record)?.slots ?? null;
-    return { id, slots, name: slots ? stepString(slots[0]) : null };
-  });
+  const items = slotUnset(list) ? [] : listItems(list);
+  if (!items) return null;
+  const members: Member[] = [];
+  for (const item of items) {
+    const id = slotRef(item);
+    if (id === null) return null;
+    const source = memberLine(ctx, id);
+    const record = source === null ? null : readStepSlots(source);
+    members.push({ id, type: record?.type ?? null, slots: record?.slots ?? null, name: record ? stepString(record.slots[0]) : null });
+  }
+  return members;
 }
+
+/** Whether every member can be read, and each one `wanted` names is the single value a rewrite writes. */
+const canTake = (set: SetRecord, wanted: Wanted): boolean => set.members.every(({ type, name }) =>
+  type !== null && (name === null || !wanted.has(name) || type === 'IFCPROPERTYSINGLEVALUE'));
 
 /** A property record's current text; a large file keeps its property records in the deferred index. */
 function memberLine(ctx: PropertySetContext, id: number): string | null {

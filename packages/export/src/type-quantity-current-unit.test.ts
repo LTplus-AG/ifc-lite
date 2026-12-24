@@ -10,69 +10,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
-import { IfcParser, extractProjectUnits, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, quantitySiScale, readCurrentTypeQuantities } from '@ifc-lite/parser';
-import { MutablePropertyView, StoreEditor, replayQuantityMutation, type Mutation } from '@ifc-lite/mutations';
-import { StepExporter } from './step-exporter.js';
+import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, quantitySiScale, readCurrentTypeQuantities } from '@ifc-lite/parser';
+import { StoreEditor, replayQuantityMutation, type Mutation } from '@ifc-lite/mutations';
+import { SET, TYPE, WALL, both, open } from './__fixtures__/type-quantity-session.js';
 
-const WALL = 20, TYPE = 21, SET = 'Qto_Type';
 const { Length, Area, Volume, Weight, Time, Count, Number: Plain } = QuantityType;
-
-/** A metre file whose units from `#30` on are not in the project's unit assignment. */
-const file = ({ schema = 'IFC4', assigned = '#2,#3,#4,#5', extra = [] as string[], members = '' } = {}) => `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
-FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');
-FILE_SCHEMA(('${schema}'));
-ENDSEC;
-DATA;
-${[
-    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
-    '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
-    '#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);',
-    '#4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
-    '#5=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);',
-    `#8=IFCUNITASSIGNMENT((${assigned}));`,
-    `#${WALL}=IFCWALL('0WallGlobalId000000020',$,'Wall',$,$,$,$,$,$);`,
-    `#${TYPE}=IFCWALLTYPE('0WallTypeGlobalId00021',$,'Type',$,$,(#23),$,$,$,.STANDARD.);`,
-    `#22=IFCRELDEFINESBYTYPE('0RelTypeGlobalId000022',$,$,$,(#${WALL}),#${TYPE});`,
-    `#23=IFCELEMENTQUANTITY('0QuantitySetGlobalId23',$,'${SET}',$,$,(#24,#25,#26,#27,#28${members}));`,
-    "#24=IFCQUANTITYLENGTH('Plain',$,$,3.,$);",
-    "#25=IFCQUANTITYLENGTH('Stated',$,#30,30.,$);",
-    "#26=IFCQUANTITYAREA('Sibling',$,#31,5.,$);",
-    "#27=IFCQUANTITYLENGTH('Odd',$,#31,6.,$);",
-    "#28=IFCQUANTITYCOUNT('Pieces',$,$,7.,$);",
-    '#30=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
-    '#31=IFCSIUNIT(*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.);',
-    '#33=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);',
-    '#34=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.2286),#2);',
-    "#35=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#34);",
-    "#37=IFCCONTEXTDEPENDENTUNIT(#33,.LENGTHUNIT.,'course');",
-    '#38=IFCDERIVEDUNITELEMENT(#2,2);', "#39=IFCDERIVEDUNIT((#38),.USERDEFINED.,'metre squared');",
-    '#60=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#2);', "#61=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#60);",
-    ...extra,
-  ].join('\n')}
-ENDSEC;
-END-ISO-10303-21;
-`;
-
-const parse = (bytes: Uint8Array) => new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
-async function open(options?: Parameters<typeof file>[0]) {
-  return { store: await parse(new TextEncoder().encode(file(options))), view: new MutablePropertyView(null, 'm') };
-}
-
-type Session = Awaited<ReturnType<typeof open>>;
-/** The type's quantities as the session shows them and as the saved file has them. */
-async function both({ store, view }: Session, schema: 'IFC4' | 'IFC2X3' | 'IFC4X3' = 'IFC4') {
-  const read = readCurrentTypeQuantities(store, WALL, view);
-  const { content, stats } = new StepExporter(store, view).export({ schema, applyMutations: true });
-  const saved = await parse(content);
-  const members = (sets: { name: string; quantities: { name: string }[] }[] | undefined) => (sets ?? []).flatMap(set => set.quantities.map(q => ({ set: set.name, ...q })));
-  return {
-    read, warnings: stats.unitWarnings ?? [], units: extractProjectUnits(saved.source, saved.entityIndex),
-    card: members(read.value?.quantities) as ReturnType<typeof rows>, file: members(extractTypeQuantitiesOnDemand(saved, WALL)?.quantities) as ReturnType<typeof rows>,
-  };
-}
-const rows = () => [] as Array<{ set: string } & Parameters<typeof quantitySiScale>[0]>;
 
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}); });

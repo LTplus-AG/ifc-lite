@@ -105,9 +105,10 @@ pub(super) fn extract_entity_metadata(
                 });
                 // A container has geometry only with a Representation of its own,
                 // as in packages/parser: its class alone says nothing (#14614).
-                let has_geometry = match entity.attr(slot::IfcProduct::REPRESENTATION) {
-                    representation if container => representation.is_some_and(|value| !value.is_null()),
-                    _ => class_has_geometry,
+                let has_geometry = if container {
+                    entity.attr(slot::IfcProduct::REPRESENTATION).is_some_and(|value| !value.is_null())
+                } else {
+                    class_has_geometry
                 };
                 let global_id = string_at(&entity, idx.global_id);
                 let name = string_at(&entity, idx.name);

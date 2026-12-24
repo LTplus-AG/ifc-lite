@@ -15,7 +15,8 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { declared, defaulted, unknownUnitMessage, type ResolvedLengthUnit } from './length-unit-source.js';
+import { conversionFactorScale, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
+import { declared, defaulted, unknownUnitMessage, unusableFactor, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -77,43 +78,6 @@ export const CONVERSION_BASED_UNIT_FACTORS: Record<string, number> = {
   // even though every other spelling in the table has one.
   "'FEET'": 0.3048,
 };
-
-/** The exact ratio of a conversion-based length unit this table names. */
-const namedLengthFactor = (name: unknown): number | undefined =>
-  typeof name === 'string' ? CONVERSION_BASED_UNIT_FACTORS[name.toUpperCase()] : undefined;
-
-/** A bare or typed (`['IFCLENGTHMEASURE', 0.3048]`) ValueComponent, or 0 for one that is not a positive finite number. */
-function conversionValue(attr: unknown): number {
-  const value = Array.isArray(attr) && attr.length === 2 ? attr[1] : attr;
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-type UnitRecordReader = (id: number) => { type: string; attributes?: unknown[] } | null;
-
-/** How many conversion-based units a UnitComponent chain may name; `MAX_COMPONENT_DEPTH` in Rust. */
-const MAX_COMPONENT_DEPTH = 8;
-
-/**
- * The metre scale of a conversion factor's UnitComponent: an IfcSIUnit, or a length IfcConversionBasedUnit (a chain of
- * 66 FOOT), followed by name first and then by its own factor. `undefined` for anything else and for a chain past the
- * cap; 0 when a unit of the chain has an unusable factor ({@link conversionValue}).
- * Twin of `component_scale` in rust/core/src/units.rs.
- */
-function componentLengthScale(read: UnitRecordReader, ref: unknown, depth = 0): number | undefined {
-  const unit = typeof ref === 'number' ? read(ref) : null;
-  const attrs = unit?.attributes ?? [];
-  const token = (attr: unknown) => typeof attr === 'string' ? attr.replace(/\./g, '').toUpperCase() : '';
-  if (unit?.type.toUpperCase() === 'IFCSIUNIT') return SI_PREFIX_MULTIPLIERS[token(attrs[2])] ?? 1.0;
-  if (unit?.type.toUpperCase() !== 'IFCCONVERSIONBASEDUNIT' || depth >= MAX_COMPONENT_DEPTH
-    || token(attrs[1]) !== 'LENGTHUNIT') return undefined;
-  const known = namedLengthFactor(attrs[2]);
-  if (known !== undefined) return known;
-  const measure = typeof attrs[3] === 'number' ? read(attrs[3])?.attributes ?? [] : [];
-  const value = conversionValue(measure[0]);
-  if (value === 0) return 0;
-  const component = componentLengthScale(read, measure[1], depth + 1);
-  return component === undefined ? undefined : value * component;
-}
 
 /**
  * De-duplicates the "unknown unit, defaulting to meters" warning per
@@ -259,18 +223,15 @@ function resolveLengthUnitForProjectId(
   }
 
   // Search for length unit
+  const read = unitRecordReader(source, entityIndex);
   for (const unitRef of unitsList) {
     if (typeof unitRef !== 'number') continue;
 
-    // @raw-entity-enumeration-ok resolve each parsed unit declared by the assignment
-    const unitEntityRef = entityIndex.byId.get(unitRef);
-    if (!unitEntityRef) continue;
-
-    const unitEntity = extractor.extractEntity(unitEntityRef);
+    const unitEntity = read(unitRef);
     if (!unitEntity) continue;
 
-    const unitType = unitEntity.type.toUpperCase();
-    const unitAttrs = unitEntity.attributes || [];
+    const unitType = unitEntity.type;
+    const unitAttrs = unitEntity.attributes;
 
     // Handle IFCSIUNIT
     if (unitType === 'IFCSIUNIT') {
@@ -318,18 +279,11 @@ function resolveLengthUnitForProjectId(
       if (known !== undefined) return declared(known);
 
       // Else its ConversionFactor (IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent)
-      if (typeof unitAttrs[3] !== 'number') continue;
-      const read: UnitRecordReader = id => {
-        // @raw-entity-enumeration-ok read a record the parsed conversion factor names
-        const ref = entityIndex.byId.get(id);
-        return ref ? extractor.extractEntity(ref) : null;
-      };
-      const measure = read(unitAttrs[3])?.attributes ?? [];
-      const scale = conversionValue(measure[0]) * (componentLengthScale(read, measure[1]) ?? 1.0);
+      const factor = referenceAt(unitEntity, 3);
+      if (factor === undefined) continue;
+      const scale = conversionFactorScale(read, factor, 'LENGTHUNIT');
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
-      return Number.isFinite(scale) && scale > 0
-        ? declared(scale)
-        : defaulted('ConversionFactor is not a positive finite number');
+      return scale === undefined ? unusableFactor() : declared(scale);
     }
   }
 

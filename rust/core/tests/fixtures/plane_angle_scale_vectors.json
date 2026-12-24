@@ -6,6 +6,10 @@
     "projectPlaneAngleUnitToDegrees) and apps/viewer/src/lib/unbounded/plane-angle-scale.parity.test.ts",
     "(detectUnitsFromHeadTail).",
     "",
+    "`geometryCases` hold the readers geometry is built with (extract_plane_angle_to_radians, UnitScales,",
+    "declaredPlaneAngleToRadians, detectUnitsFromHeadTail). They need a number for every file; the unit that",
+    "is shown for a value may be none there.",
+    "",
     "`source` is the file and its line `{units}` the case's records; #3 is the assigned unit. The value",
     "of an IfcMeasureWithUnit is in its UnitComponent, which may be a conversion-based unit itself."
   ],
@@ -97,6 +101,225 @@
         "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
         "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
         "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
+      ]
+    }
+  ],
+  "geometryCases": [
+    {
+      "name": "no plane-angle unit is the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"
+      ]
+    },
+    {
+      "name": "chain of four inner units",
+      "radians": 8.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_0',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#20);",
+        "#20=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_1',#21);",
+        "#21=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#22);",
+        "#22=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_2',#23);",
+        "#23=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#24);",
+        "#24=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_3',#25);",
+        "#25=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#26);",
+        "#26=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_4',#27);",
+        "#27=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "chain of eight inner units is followed",
+      "radians": 768.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_0',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(3.),#20);",
+        "#20=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_1',#21);",
+        "#21=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#22);",
+        "#22=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_2',#23);",
+        "#23=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#24);",
+        "#24=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_3',#25);",
+        "#25=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#26);",
+        "#26=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_4',#27);",
+        "#27=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#28);",
+        "#28=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_5',#29);",
+        "#29=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#30);",
+        "#30=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_6',#31);",
+        "#31=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#32);",
+        "#32=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_7',#33);",
+        "#33=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#34);",
+        "#34=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_8',#35);",
+        "#35=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "chain of nine inner units is past the limit",
+      "radians": 3.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_0',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(3.),#20);",
+        "#20=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_1',#21);",
+        "#21=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#22);",
+        "#22=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_2',#23);",
+        "#23=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#24);",
+        "#24=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_3',#25);",
+        "#25=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#26);",
+        "#26=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_4',#27);",
+        "#27=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#28);",
+        "#28=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_5',#29);",
+        "#29=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#30);",
+        "#30=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_6',#31);",
+        "#31=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#32);",
+        "#32=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_7',#33);",
+        "#33=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#34);",
+        "#34=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_8',#35);",
+        "#35=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#36);",
+        "#36=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'UNIT_9',#37);",
+        "#37=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit naming itself as component keeps its value",
+      "radians": 0.5,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'LOOPED',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#3);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"
+      ]
+    },
+    {
+      "name": "chain looping through two units keeps the outer value",
+      "radians": 0.5,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'LOOPED',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'LOOPED_TOO',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(4.),#3);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"
+      ]
+    },
+    {
+      "name": "component of another kind keeps the value",
+      "radians": 0.5,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'STEP_ANGLE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#7);",
+        "#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"
+      ]
+    },
+    {
+      "name": "unit over one with a zero factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.016666666666666666),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit over one with a negative factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.016666666666666666),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(-1.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit over one with an overflowing factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.016666666666666666),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(1.E400),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit with a reference as its factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'OUTER',#4);",
+        "#4=IFCMEASUREWITHUNIT(#99,#9);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'INNER',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit with a bare list as its factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'OUTER',#4);",
+        "#4=IFCMEASUREWITHUNIT((1.,99.),#9);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'INNER',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit over one with a reference as its factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'OUTER',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.25),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'INNER',#6);",
+        "#6=IFCMEASUREWITHUNIT(#99,#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit over one with a bare list as its factor is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'OUTER',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.25),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'INNER',#6);",
+        "#6=IFCMEASUREWITHUNIT((1.,99.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "unit with a number for its component keeps its value",
+      "radians": 0.25,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'OUTER',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.25),5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'INNER',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.5),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "product rounding to zero is skipped for the radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'TINY',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(1.E-200),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'TINY_TOO',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(1.E-200),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
       ]
     }
   ]

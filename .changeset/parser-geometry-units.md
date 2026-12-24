@@ -1,0 +1,7 @@
+---
+"@ifc-lite/parser": minor
+---
+
+New exports for readers that build geometry. `resolveLengthUnit()` returns the length scale of a project with its source, and `unusableFactor: true` when a conversion factor in the unit's chain is unusable, where the native reader refuses to build geometry. `declaredPlaneAngleToRadians()` returns the size of the project's angle unit in radians as the native geometry reader reads it, or `undefined` when the project declares none that can be used. The type `ResolvedLengthUnit` is exported too.
+
+`EntityExtractor.isReference()` tells whether an attribute is an entity reference such as `#12`, which is decoded to the same value as the number `12`. The length unit uses it: a conversion factor that is a reference or a bare list, such as `IFCMEASUREWITHUNIT(#99,#5)`, is now unusable as in the native reader. It used to be read as 99.

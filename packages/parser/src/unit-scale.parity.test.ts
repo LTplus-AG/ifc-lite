@@ -76,6 +76,7 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
       if (c.unusableFactor !== undefined) {
         expect([unit.source, unit.reason]).toEqual(['default', 'ConversionFactor is not a positive finite number']);
       }
+      expect(unit.unusableFactor).toBe(c.unusableFactor === undefined ? undefined : true);
     });
   }
 });

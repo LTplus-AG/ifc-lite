@@ -18,6 +18,13 @@ const PROJECT: u32 = 1;
 
 /// Each case as its name, its file text and the size of its unit in radians.
 fn cases() -> Vec<(String, String, f64)> {
+    let cases = cases_in("cases");
+    assert_eq!(cases.len(), 7, "the whole fixture");
+    cases
+}
+
+/// The cases of the list `key`, see the fixture for what each one holds.
+fn cases_in(key: &str) -> Vec<(String, String, f64)> {
     let doc: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/plane_angle_scale_vectors.json"))
             .expect("fixture is valid JSON");
@@ -29,18 +36,16 @@ fn cases() -> Vec<(String, String, f64)> {
             .join("\n")
     };
     let source = lines(&doc["source"]);
-    let cases: Vec<_> = doc["cases"]
+    doc[key]
         .as_array()
-        .expect("cases is an array")
+        .expect("a list of cases")
         .iter()
         .map(|case| {
             let name = case["name"].as_str().expect("a name").to_string();
             let file = source.replace("{units}", &lines(&case["units"]));
             (name, file, case["radians"].as_f64().expect("a number"))
         })
-        .collect();
-    assert_eq!(cases.len(), 7, "the whole fixture");
-    cases
+        .collect()
 }
 
 /// The cases where `read` disagrees with the fixture, all of them at once.
@@ -61,6 +66,25 @@ fn the_geometry_reader_takes_the_whole_unit_chain() {
     assert_all(|file| {
         extract_plane_angle_to_radians(&mut EntityDecoder::new(file), PROJECT).expect("resolves")
     });
+}
+
+/// Chains past the limit, loops and unusable factors, which geometry reads as
+/// some number and a displayed unit may leave out.
+#[test]
+fn the_geometry_readers_agree_on_chains_without_a_displayed_unit() {
+    let cases = cases_in("geometryCases");
+    assert!(!cases.is_empty(), "the list has cases");
+    for (name, file, radians) in cases {
+        let read = extract_plane_angle_to_radians(&mut EntityDecoder::new(&file), PROJECT);
+        let import = UnitScales::resolve(
+            file.as_bytes(),
+            Some(PROJECT),
+            &mut EntityDecoder::new(&file),
+        );
+        for got in [read.expect("resolves"), import.plane_angle_to_radians] {
+            assert!((got / radians - 1.0).abs() < 1e-12, "{name}: got {got}, want {radians}");
+        }
+    }
 }
 
 /// The scales every mesh is built with, from a whole index and from one that

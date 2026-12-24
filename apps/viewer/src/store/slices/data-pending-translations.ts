@@ -5,6 +5,8 @@
 import type { DataSlice } from './dataSlice.js';
 
 type Queues = Pick<DataSlice, 'pendingMeshTranslations' | 'pendingElementMoves'>;
+/** With nothing left to draw, the scene holds the lifts that are recorded. */
+type Dropped = Queues & Partial<Pick<DataSlice, 'levelOffsetsBeforePending'>>;
 type Delta = [number, number, number];
 /** The edit a queued translation shows: which model it is in, and the move in that model's own axes. */
 export interface ElementEdit { modelId: string; move: readonly [number, number, number] }
@@ -28,7 +30,7 @@ export function queueTranslationsPatch(state: Queues, updates: ReadonlyMap<numbe
 }
 
 /** Take the moves of these elements out of both queues; an Exploded lift of the same element stays. */
-export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Queues {
+export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Dropped {
   const queue = new Map(state.pendingMeshTranslations ?? []), moves = new Map(state.pendingElementMoves ?? []);
   for (const id of ids) {
     const queued = queue.get(id), move = moves.get(id)?.delta;
@@ -38,7 +40,8 @@ export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Que
     // Below a nanometre it is the rounding of the sum, not a lift.
     if (Math.hypot(...rest) < 1e-9) queue.delete(id); else queue.set(id, rest);
   }
-  return { pendingMeshTranslations: queue.size > 0 ? queue : null, pendingElementMoves: moves.size > 0 ? moves : null };
+  return { pendingMeshTranslations: queue.size > 0 ? queue : null, pendingElementMoves: moves.size > 0 ? moves : null,
+    ...(queue.size > 0 ? {} : { levelOffsetsBeforePending: null }) };
 }
 
 const sum = (a: Delta | undefined, b: ElementEdit['move']): Delta => a ? [a[0] + b[0], a[1] + b[1], a[2] + b[2]] : [...b];

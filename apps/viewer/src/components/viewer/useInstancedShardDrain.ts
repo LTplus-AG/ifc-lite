@@ -24,7 +24,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
-import { noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
+import { collectInstanceLifts, noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
 import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
@@ -127,7 +127,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
             scene.setModelInstanceFrame(modelIndex, frame);
             const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map(), frame);
             trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
-            noteInstancesLifted(modelId, shard.instances.map(({ entityId }) => entityId), p.currentLevelY);
+            noteInstancesLifted(modelId, collectInstanceLifts(shard, p.currentLevelY, frame));
             uploaded++;
             outcome = 'uploaded';
           } catch (err) {

@@ -15,10 +15,13 @@
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { InstanceFrame } from '@ifc-lite/renderer/core';
-import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
+import { liftInShard, liftNewInstancedOccurrences } from '@/lib/level-arrival';
 
 export type Move = readonly [number, number, number];
-/** Per global id, how far its instances stand from where they were stored, in the render frame (Y up). */
+/**
+ * Per global id, how far its instances stand from where they were stored. In the axes of the stored shard, turned to
+ * Y up: a heading or an alignment is applied after it, so the moves stay right when one of them changes (#14862).
+ */
 export type InstanceMoves = ReadonlyMap<number, Move>;
 
 export interface ShapeMoveListener {
@@ -27,7 +30,7 @@ export interface ShapeMoveListener {
   /** The scene moved the instances of these elements by these amounts. */
   instancesMoved(moves: InstanceMoves): void;
   /** Instances of a model were uploaded at a storey lift that is not in their shard. */
-  instancesLifted(modelId: string, lifts: ReadonlyMap<number, number>): void;
+  instancesLifted(modelId: string, lifts: InstanceMoves): void;
   /** How far the scene has moved the instances of this model. */
   movesOf(modelId: string): InstanceMoves | undefined;
 }
@@ -51,19 +54,23 @@ export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (be
   }
 }
 
-interface MovingScene { isInstancedEntity?(id: number): boolean }
+interface MovingScene {
+  isInstancedEntity?(id: number): boolean;
+  /** A move as drawn, in the axes of the stored shard. */
+  instancedSourceMove?(id: number, move: Move): Move | null;
+}
 
 /**
- * Let the scene `apply` moves and tell the stored copy what moved. `translations` are those moves, null for turns, which leave
+ * Let the scene `apply` moves and tell the stored copy what moved. `translations` are those moves as drawn, null for turns, which leave
  * instances alone. `beforeWrite` is asked for each flat mesh about to be written.
  */
 export function moveShapes(
   scene: MovingScene, translations: InstanceMoves | null,
   beforeWrite: (mesh: MeshData) => void, apply: (beforeWrite: (mesh: MeshData) => void) => number,
 ): number {
-  // Asked first: only what the scene holds now is moved.
+  // Asked first: only what the scene holds now is moved, and in the pose it has now.
   const instances = new Map<number, Move>();
-  if (listeners.size > 0 && translations) for (const [id, move] of translations) if (scene.isInstancedEntity?.(id)) instances.set(id, move);
+  if (listeners.size > 0 && translations) for (const [id, move] of translations) if (scene.isInstancedEntity?.(id)) instances.set(id, scene.instancedSourceMove?.(id, move) ?? move);
   try {
     return writeShapes(beforeWrite, apply);
   } finally {
@@ -71,14 +78,19 @@ export function moveShapes(
   }
 }
 
-/** Tell the stored copy at which lift instances of `ids` were uploaded. */
-export function noteInstancesLifted(modelId: string, ids: Iterable<number>, currentLevelY: ReadonlyMap<number, number> | undefined): void {
-  if (listeners.size === 0 || !currentLevelY?.size) return;
-  const lifts = new Map<number, number>();
-  for (const id of ids) {
-    const y = currentLevelY.get(id);
-    if (y) lifts.set(id, y);
+/** Add to `lifts` how far `shard`'s instances are lifted when they are drawn in `frame`. */
+export function collectInstanceLifts(
+  shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number> | undefined, frame: InstanceFrame | null, lifts = new Map<number, Move>(),
+): Map<number, Move> {
+  if (listeners.size > 0 && currentLevelY?.size) for (const instance of shard.instances) {
+    const y = currentLevelY.get(instance.entityId);
+    if (y && !lifts.has(instance.entityId)) lifts.set(instance.entityId, liftInShard(instance, y, frame));
   }
+  return lifts;
+}
+
+/** Tell the stored copy how far instances were lifted when they were uploaded ({@link collectInstanceLifts}). */
+export function noteInstancesLifted(modelId: string, lifts: InstanceMoves): void {
   if (lifts.size > 0) for (const listener of listeners) listener.instancesLifted(modelId, lifts);
 }
 

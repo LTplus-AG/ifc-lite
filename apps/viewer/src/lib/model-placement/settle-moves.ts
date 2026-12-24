@@ -4,6 +4,7 @@
 
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 /**
@@ -25,20 +26,24 @@ export function settleQueuedMoves(modelId: string): void {
   const settled = settledStoreOf(store), renderer = getGlobalRenderer(), done = new Set<number>(), released = new Set<number>();
   const own = (state.models.get(modelId)?.geometryResult?.meshes ?? []).filter((mesh) => moves.has(mesh.expressId) && !hostsOtherEntities(mesh));
   for (const mesh of own) if (mesh.positions.length === 0) released.add(mesh.expressId); // only the renderer can bring these back
-  for (const mesh of own) {
-    if (released.has(mesh.expressId)) continue;
-    const { delta } = moves.get(mesh.expressId)!;
-    settled.preserveMeshBuffers(mesh, false);
-    for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] += delta[i % 3];
-    done.add(mesh.expressId);
-  }
-  // Written here and not through the scene, whose batches are uploaded again
-  // anyway; while a device is being recovered it must not be given work.
-  const redraw = done.size > 0;
+  const deltas = new Map([...moves].filter(([id]) => !released.has(id)).map(([id, { delta }]) => [id, delta]));
   const scene = renderer?.getScene();
-  for (const [id, { delta }] of moves) {
-    if (!released.has(id) && scene?.translateInstancedEntity?.(id, [...delta])) done.add(id);
-  }
+  let redraw = false;
+  // `moveShapes` tells the copy in browser storage of it (#14895).
+  moveShapes(scene ?? {}, deltas, (mesh) => settled.preserveMeshBuffers(mesh, false), (beforeWrite) => {
+    // Written here and not through the scene, whose batches are uploaded again
+    // anyway; while a device is being recovered it must not be given work.
+    for (const mesh of own) {
+      const delta = deltas.get(mesh.expressId);
+      if (!delta) continue;
+      beforeWrite(mesh);
+      for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] += delta[i % 3];
+      done.add(mesh.expressId);
+      redraw = true;
+    }
+    for (const [id, delta] of deltas) if (scene?.translateInstancedEntity?.(id, [...delta])) done.add(id);
+    return done.size;
+  });
   if (done.size === 0) return;
   state.dropPendingElementMoves(done);
   renderer?.clearCaches();

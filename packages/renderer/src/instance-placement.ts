@@ -67,6 +67,16 @@ export class InstancePlacements {
     return entry.unframed ?? { base: entry.base, anchors: entry.anchorBase ?? translations(entry.base) };
   }
 
+  /** What `delta`, metres as drawn, moves occurrence `i` by in its source records: the heading and the frame taken off. */
+  sourceMove(data: ArrayBuffer, i: number, delta: Offset): [number, number, number] {
+    const { yaw = null, frame = null, unframed } = this.instances.get(data) ?? {}, [dx, dy, dz] = delta;
+    const cos = yaw ? Math.cos(yaw.angle) : 1, sin = yaw ? Math.sin(yaw.angle) : 0;
+    const turned: [number, number, number] = yaw ? [dx * cos - dz * sin, dy, dx * sin + dz * cos] : [dx, dy, dz];
+    if (!frame || !unframed) return turned;
+    const at = i * 3, { anchors } = unframed;
+    return sourceDisplacement(frame.map, [anchors[at], anchors[at + 1], anchors[at + 2]], turned);
+  }
+
   /** Move what an entity edit wrote since the last placement into the baseline, and the source behind a frame. */
   private foldEdits(entry: PlacedBuffer, data: ArrayBuffer, stride: number, canonicalAnchors: Float64Array | undefined): void {
     const view = new DataView(data), { base, written, unframed, frame } = entry;

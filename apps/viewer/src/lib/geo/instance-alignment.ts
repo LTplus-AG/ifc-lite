@@ -10,7 +10,7 @@
  * that the cache and the geometry backing also hold, so nothing is rewritten
  * here: the model records the frame it was aligned into, the renderer applies
  * it to the occurrences (`Renderer.setModelInstanceFrame`), and whoever reads
- * the raw bytes instead of the scene applies the same frame (`instanceFrameOf`).
+ * the raw bytes instead of the scene applies the same frame (`instanceFrameAt`).
  */
 
 import { decodeInstancedShard, type CoordinateInfo } from '@ifc-lite/geometry';
@@ -87,9 +87,16 @@ export class InstanceAlignmentPass {
   }
 }
 
-/** The frame a model's occurrences are drawn in, for readers of raw shard bytes; null is the model's own. */
-export function instanceFrameOf(modelId: string): InstanceFrame | null {
-  return peekViewerStore()?.getState().models.get(modelId)?.instanceAlignment?.frame ?? null;
+/**
+ * The frame the occurrences of the model at `modelIndex` are drawn in, for readers of raw shard bytes; null is the
+ * model's own. By index, because a stored copy's `modelId` names one generation of the copy and not the model.
+ */
+export function instanceFrameAt(modelIndex: number): InstanceFrame | null {
+  const models = peekViewerStore()?.getState().models;
+  if (!models) return null;
+  const indices = modelIndices(models);
+  for (const [modelId, model] of models) if (indices.get(modelId) === modelIndex) return model.instanceAlignment?.frame ?? null;
+  return null;
 }
 
 /** Hand every model's frame to the renderer. Unchanged ones cost nothing. */

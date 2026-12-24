@@ -104,6 +104,9 @@ impl HalfSpacePlan {
     /// False when no corner of `mesh` lies further on the kept side than f32
     /// rounding can lift it. A corner is rounded twice: in the solid's own
     /// system, where its coordinates are about the solid's size, and in place.
+    /// Not covered: a profile that lies far from its own origin and is moved back
+    /// by the position. It is rounded more coarsely than this, and nothing in
+    /// `mesh` tells.
     pub(crate) fn leaves_a_solid(self, mesh: &Mesh) -> bool {
         let Some(normal) = self.normal.try_normalize(1e-12) else { return true };
         let kept = if self.agreement { normal } else { -normal };

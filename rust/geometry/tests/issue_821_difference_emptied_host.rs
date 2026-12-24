@@ -324,3 +324,30 @@ fn a_failed_cut_with_a_partial_boundary_does_not_delete_the_wall() {
         }
     }
 }
+
+/// Two separate triangles as an open sheet, the boundary around the first only.
+/// One triangle is left of it, and that is right: too few triangles say nothing
+/// about a host that encloses no volume. The sheet does not vanish.
+#[test]
+fn a_boundary_around_one_part_of_a_sheet_does_not_delete_the_other() {
+    let content = ifc_lite_testkit::step_file(
+        "IFC4",
+        &[
+            "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.)));".to_string(),
+            "#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3),(4,5,6)),$);".into(),
+            "#3=IFCCARTESIANPOINT((0.,0.,10.));\n#4=IFCAXIS2PLACEMENT3D(#3,$,$);\n#5=IFCPLANE(#4);".into(),
+            "#6=IFCCARTESIANPOINT((0.,0.,0.));\n#7=IFCAXIS2PLACEMENT3D(#6,$,$);".into(),
+            "#8=IFCPOLYLINE((#9,#10,#11,#12,#9));\n#9=IFCCARTESIANPOINT((-6.,-6.));".into(),
+            "#10=IFCCARTESIANPOINT((3.,-6.));\n#11=IFCCARTESIANPOINT((3.,6.));".into(),
+            "#12=IFCCARTESIANPOINT((-6.,6.));".into(),
+            "#13=IFCPOLYGONALBOUNDEDHALFSPACE(#5,.T.,#7,#8);\n#14=IFCBOOLEANRESULT(.DIFFERENCE.,#2,#13);".into(),
+        ],
+    );
+    let mut decoder = EntityDecoder::with_index(&content, ifc_lite_core::build_entity_index(&content));
+    let item = decoder.decode_by_id(14).expect("decode the boolean result");
+    let mesh = BooleanClippingProcessor::new()
+        .process(&item, &mut decoder, &IfcSchema::new(), TessellationQuality::Medium)
+        .expect("process the boolean result");
+    let far = mesh.positions.chunks_exact(3).filter(|p| p[0] >= 5.0).count();
+    assert!(far >= 3, "the triangle outside the boundary is gone: {} triangles left", mesh.triangle_count());
+}

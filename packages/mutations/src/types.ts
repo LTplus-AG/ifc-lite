@@ -21,9 +21,7 @@ export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
-/**
- * A single mutation operation
- */
+/** A single mutation operation */
 export interface Mutation {
   /** Unique identifier for this mutation */
   id: string;

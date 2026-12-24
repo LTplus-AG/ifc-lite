@@ -17,8 +17,7 @@ import type { NewEntityMap } from './new-entity-map.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId,
-  type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
   type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 

@@ -193,6 +193,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         activeRenderer.requestRender();
       },
+      onPartsMissing(missing) {
+        if (owns()) useViewerStore.getState().updateModel(modelId, { streamingPartsMissing: missing });
+      },
       onWarning(error) {
         if (!owns()) return;
         if (!warned) toast.info(error.message);

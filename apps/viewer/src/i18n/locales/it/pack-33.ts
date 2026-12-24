@@ -71,6 +71,7 @@ export const pack33It = {
   "unboundedStreaming.chip.title": "Modalità streaming locale per file IFC di grandi dimensioni (RAM/VRAM limitata). Modifica, esportazione modello, rilevamento interferenze, aggancio misure e federazione sono disattivati.",
   "unboundedStreaming.chip.aria": "Modalità streaming di sola lettura per file di grandi dimensioni",
   "unboundedStreaming.chip.ariaWithSize": "Modalità streaming di sola lettura per file di grandi dimensioni ({size})",
+  "unboundedStreaming.partsMissing": "In questa vista mancano parti del modello perché la memoria grafica non basta. Avvicinarsi per vedere di più.",
   "unboundedStreaming.schedule.reason": "La generazione di un programma da questo modello non è disponibile in modalità streaming di sola lettura",
   "unboundedStreaming.schedule.title": "Programma non letto",
   "unboundedStreaming.schedule.message": "In modalità streaming di sola lettura, usata per i file di grandi dimensioni, il visualizzatore non legge i programmi dal file. Questo file può contenere entità {task} che non sono mostrate qui. Per lo stesso motivo la generazione di un programma da questo modello è disattivata.",

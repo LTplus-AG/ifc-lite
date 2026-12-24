@@ -12,6 +12,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.chip.title': 'Large local IFC streaming mode (bounded RAM/VRAM). Editing, model export, clash detection, measurement snapping, and federation are disabled.',
   'unboundedStreaming.chip.aria': 'Read-only large-file streaming mode',
   'unboundedStreaming.chip.ariaWithSize': 'Read-only large-file streaming mode ({size})',
+  'unboundedStreaming.partsMissing': 'Parts of the model in this view are missing because the graphics memory has no room for them. Move closer to see more.',
   'unboundedStreaming.schedule.reason': 'Generating a schedule from this model is not available in read-only streaming mode',
   'unboundedStreaming.schedule.title': 'Schedule not read',
   'unboundedStreaming.schedule.message': 'The viewer does not read schedules from files in read-only streaming mode, which it uses for large files. This file may contain {task} records that are not shown here. Generating a schedule from this model is switched off for the same reason.',

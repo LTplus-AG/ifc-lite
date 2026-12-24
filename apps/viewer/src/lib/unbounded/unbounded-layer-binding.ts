@@ -38,6 +38,8 @@ export interface SessionCallbacks {
   onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
   /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
   onFirstPlace?: (bounds: Bounds) => void;
+  /** Whether parts of the picture stay out because there is no room for them. */
+  onPartsMissing?: (missing: boolean) => void;
   onWarning: (error: Error) => void;
   onError: (error: Error) => void;
 }
@@ -165,14 +167,16 @@ export function bindTileLayerIndex(args: {
   /** Tiles can no longer be read. The session has to end, or parts of the model stay missing without a word. */
   onStorageLost: (error: Error) => void;
   onFirstPlace?: SessionCallbacks['onFirstPlace'];
+  onPartsMissing?: SessionCallbacks['onPartsMissing'];
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
-  const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, indexProbe } = args;
+  const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, onPartsMissing, indexProbe } = args;
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
   const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal, onWarning: report,
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
+    onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
   bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));

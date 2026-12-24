@@ -88,6 +88,7 @@ fn crosses_host_face(host: &Mesh, op: &CutterKind) -> bool {
         if beside(u) || beside(v) {
             return false;
         }
+        let over = over(&points, u, v, (&min, &max));
         [min[k], max[k]].into_iter().any(|side| {
             let corner = |at_u: f64, at_v: f64| {
                 let mut p = Point3::origin();
@@ -97,9 +98,33 @@ fn crosses_host_face(host: &Mesh, op: &CutterKind) -> bool {
             // Both ways round: a small triangle gives a poor normal, a long
             // one a poor distance to the box's plane.
             crosses_zero(&points.map(|p| p[k] - side))
+                && over.iter().any(|p| p[k] - side <= noise)
+                && over.iter().any(|p| p[k] - side >= -noise)
                 && crosses_zero(&[
                     corner(min[u], min[v]), corner(max[u], min[v]), corner(max[u], max[v]), corner(min[u], max[v]),
                 ])
         })
     })
+}
+
+/// The part of a triangle whose `u` and `v` lie within the box's. Its bounds can
+/// overlap the box where it does not.
+fn over(triangle: &[Vector3<f64>; 3], u: usize, v: usize, (min, max): (&Point3<f64>, &Point3<f64>)) -> Vec<Vector3<f64>> {
+    let mut part = triangle.to_vec();
+    for (axis, limit, inwards) in [(u, min[u], 1.0), (u, max[u], -1.0), (v, min[v], 1.0), (v, max[v], -1.0)] {
+        let inside = |p: &Vector3<f64>| (p[axis] - limit) * inwards;
+        let mut kept = Vec::with_capacity(part.len() + 1);
+        for (i, a) in part.iter().enumerate() {
+            let b = &part[(i + 1) % part.len()];
+            let (da, db) = (inside(a), inside(b));
+            if da >= 0.0 {
+                kept.push(*a);
+            }
+            if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+                kept.push(a + (b - a) * (da / (da - db)));
+            }
+        }
+        part = kept;
+    }
+    part
 }

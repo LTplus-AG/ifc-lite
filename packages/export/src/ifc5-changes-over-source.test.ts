@@ -200,7 +200,7 @@ describe('a changes-only file over its source gives the tree of a full export (#
     }
 
     it('IFCX: a door listed below an opening keeps that entry, until the wall of the opening is deleted', async () => {
-      const { store, text } = await ifcxFile({ one: { wall: 'wall' } }, { path: 'wall', children: { hole: 'hole' } },
+      const { store } = await ifcxFile({ one: { wall: 'wall' } }, { path: 'wall', children: { hole: 'hole' } },
         node('hole', 'IfcOpeningElement', { door: 'door' }), node('door', 'IfcDoor'))();
       const session = new Session(store);
       const holders = (): string[] => {

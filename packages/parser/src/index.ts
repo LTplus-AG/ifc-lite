@@ -68,6 +68,7 @@ export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
+  OWNERSHIP_LINKS,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
 } from './unit-extractor.js';

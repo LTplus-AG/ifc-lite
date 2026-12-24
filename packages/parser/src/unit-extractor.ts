@@ -17,7 +17,7 @@ import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
 import { declared, defaulted, unknownUnitMessage, type ResolvedLengthUnit } from './length-unit-source.js';
 
-export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
+export { OWNERSHIP_LINKS, resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
 export { declareLengthUnitScale } from './declared-length-unit.js';
 

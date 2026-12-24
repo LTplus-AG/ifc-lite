@@ -10066,6 +10066,7 @@
     "MaterialVolumeShare: interface",
     "MaterialsData: interface",
     "MeasureUnit: type",
+    "OWNERSHIP_LINKS: const",
     "OccurrenceQuantityReadError: class",
     "ParseModelOptions: interface",
     "ParseOptions: interface",

@@ -10,8 +10,10 @@ import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 import { setElementSizeInStore } from './element-size-edit.js';
 import { transformElementsInStore } from './element-transform-edit.js';
 import {
-  BUILDING, COVERING, DOOR, idIn, METRE, MILLIMETRE, mixedUnitsStore, OPENING, PROJECTION, ROOM_COVERING, STOREY, SURFACE_FEATURE, WALL,
+  BUILDING, COVERING, DECLARED_ASSEMBLY, DECLARED_PART, DOOR, idIn, METRE, MILLIMETRE, mixedUnitsFile, mixedUnitsStore, OPENING, openMixed,
+  PROJECTION, ROOM_COVERING, STOREY, SURFACE_FEATURE, WALL, withLengthUnit,
 } from './__test__/mixed-units.oracle.js';
+import { projectUnitsInFile, sameUnit } from './project-units-in-file.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveHostAnchor } from './resolve-host.js';
 import { addStoreyInStore } from './storey/storey-add.js';
@@ -72,12 +74,24 @@ describe('geometry edits in a project with other units than the first (#14634)',
     expect(refusals(0)).not.toMatch(REFUSED);
   });
 
-  it('takes openings, features and coverings from their host', async () => {
+  it('takes openings, features and coverings from their host, and what stands nowhere from its declaration', async () => {
     const { store, view } = await mixedUnitsStore([MILLIMETRE, METRE]);
-    for (const offset of [WALL, OPENING, DOOR, STOREY, BUILDING, COVERING, SURFACE_FEATURE, PROJECTION, ROOM_COVERING]) {
+    for (const offset of [WALL, OPENING, DOOR, STOREY, BUILDING, COVERING, SURFACE_FEATURE, PROJECTION, ROOM_COVERING, DECLARED_ASSEMBLY, DECLARED_PART]) {
       expect(otherUnitsRefusal(store, view, [idIn(1, offset)]), `+${offset}`).toMatch(REFUSED);
       expect(otherUnitsRefusal(store, view, [idIn(0, offset)]), `+${offset}`).toBeNull();
     }
     expect(otherUnitsRefusal(store, view, [idIn(0, WALL), idIn(1, WALL)])).toContain(`#${idIn(1, WALL)} `);
+  });
+
+  it('refuses units a reader would call one but the engine draws apart', async () => {
+    const refusalAt = async (metres: string) => {
+      const { store, view } = await openMixed(withLengthUnit(mixedUnitsFile([METRE, METRE]), 1, metres));
+      const [first, second] = projectUnitsInFile(store).map(({ units }) => units.length);
+      expect(sameUnit('length', first, second), metres).toBe(true);
+      return otherUnitsRefusal(store, view, [idIn(1, WALL)]);
+    };
+    // 0.5 mm in a kilometre, and only another rounding of the same factor.
+    expect(await refusalAt('1.0000005')).toMatch(REFUSED);
+    expect(await refusalAt('1.000000001')).toBeNull();
   });
 });

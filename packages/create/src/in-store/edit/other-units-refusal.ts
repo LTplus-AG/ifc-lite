@@ -12,28 +12,25 @@
  * until the conversion knows the element's own units.
  */
 
-import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
+import { OWNERSHIP_LINKS, type IfcDataStore } from '@ifc-lite/parser';
 import { projectsInOtherUnits } from '../project-units-in-file.js';
 import { effectiveStoreyId } from './effective-storey.js';
 
-/** What an element without a place of its own hangs on, in the engine's order (`per_project.rs`). */
-const HOSTS = [
-  RelationshipType.VoidsElement, RelationshipType.ProjectsElement, RelationshipType.CoversBldgElements,
-  RelationshipType.CoversSpaces, RelationshipType.AdheresToElement, RelationshipType.FillsElement,
-];
-
-/** The project whose units `id` is drawn in: where it stands, else its host's. */
+/** The project whose units `id` is drawn in: the engine's walk up the strongest link of each object. */
 function owningProject(store: IfcDataStore, id: number): number | undefined {
+  // @raw-entity-enumeration-ok the file's own IfcProjects decide which units the engine drew it in
+  const projects = new Set(store.entityIndex.byType.get('IFCPROJECT'));
   const visited = new Set<number>();
   let current: number | undefined = id;
   while (current !== undefined && !visited.has(current)) {
+    if (projects.has(current)) return current;
     visited.add(current);
-    const project = resolveOwningIfcProjectId(store.entityIndex, store.relationships, current);
-    if (project !== undefined) return project;
     const from: number = current;
-    current = HOSTS.flatMap((relation) => store.relationships.getRelated(from, relation, 'inverse'))[0];
+    current = undefined;
+    for (const [type, direction] of OWNERSHIP_LINKS) {
+      current ??= store.relationships.getRelated(from, type, direction)[0];
+    }
   }
   return undefined;
 }

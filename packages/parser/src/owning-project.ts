@@ -21,6 +21,28 @@ export interface RelatedLookup {
 }
 
 /**
+ * The links from an object to what it belongs to, strongest first: its place,
+ * the whole it is a part of, its host, the first of the objects a type
+ * defines, and the declaration in a project. The geometry engine picks the
+ * project whose units it draws an element in by the same ranks
+ * (`rust/core/src/project_units/per_project.rs`). `IfcRelNests` is recorded
+ * under `Aggregates` too, but an edited relationship goes by its own name.
+ */
+export const OWNERSHIP_LINKS: readonly (readonly [type: RelationshipType, direction: 'forward' | 'inverse'])[] = [
+  [RelationshipType.ContainsElements, 'inverse'],
+  [RelationshipType.Aggregates, 'inverse'],
+  [RelationshipType.Nests, 'inverse'],
+  [RelationshipType.VoidsElement, 'inverse'],
+  [RelationshipType.ProjectsElement, 'inverse'],
+  [RelationshipType.CoversBldgElements, 'inverse'],
+  [RelationshipType.CoversSpaces, 'inverse'],
+  [RelationshipType.AdheresToElement, 'inverse'],
+  [RelationshipType.FillsElement, 'inverse'],
+  [RelationshipType.DefinesByType, 'forward'],
+  [RelationshipType.Declares, 'inverse'],
+];
+
+/**
  * Resolve the express id of the `IFCPROJECT` that owns `expressId`, for files
  * that legitimately contain more than one `IFCPROJECT` — the shape
  * `MergedExporter`'s documented `auto` unit-reconciliation mode produces for

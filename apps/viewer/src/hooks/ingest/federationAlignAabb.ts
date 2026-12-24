@@ -109,6 +109,14 @@ export function applyAffineTransform(
 }
 
 /**
+ * `transform` as a map that is kept with the model for as long as it is aligned. It is made here so that it holds the
+ * numbers alone: a function written inside the alignment would also keep that call's copies of all vertices in memory.
+ */
+export function affinePointMap(transform: AffineTransform3D): WorldPointMap {
+  return (x, y, z) => applyAffineTransform(transform, x, y, z);
+}
+
+/**
  * Lift a viewer-local point map into the absolute world frame the boxes use:
  * strip the source model's RTC/shift, align, then re-apply the reference
  * model's — the offset the aligned geometry inherits.

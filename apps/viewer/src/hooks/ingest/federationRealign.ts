@@ -34,7 +34,7 @@
  * here and cannot answer different questions.
  */
 
-import { ifcUnknownVerticalPolicy, ifcSharedVerticalDatumApplied } from './ifcGeorefAssumptions.js';
+import { ifcSharedVerticalDatumApplied, modelUnknownVerticalPolicy } from './ifcGeorefAssumptions.js';
 import type { FederatedModel, PreAlignmentSnapshot } from '../../store/index.js';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 import { InstanceAlignmentPass, measureLoadedInstances } from '../../lib/geo/instance-alignment.js';
@@ -352,11 +352,8 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
         continue;
       }
 
-      // A LandXML placed under a user-chosen shared vertical datum keeps that
-      // choice on its record; re-aligning it must not silently drop it.
       const assumeIfc = !model.landXmlDocument && params.assumeIfcSharedVerticalDatum === true;
-      const unknownVertical = model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
-        : ifcUnknownVerticalPolicy(georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
+      const unknownVertical = modelUnknownVerticalPolicy(model, georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
       const instances = new InstanceAlignmentPass((map) => measureLoadedInstances(modelId, map));
       const status = await alignGeometryToReference(geometry, georef, anchorGeoref, {
         allowEmptyGeometry: model.landXmlDocument !== undefined,

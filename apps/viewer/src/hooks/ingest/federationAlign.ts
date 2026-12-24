@@ -21,6 +21,7 @@ import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { buildSpatialAlignmentTransform, isIdentitySpatialTransform, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 import {
+  affinePointMap,
   alignEntityWorldAabbs,
   applyAffineTransform,
   entityBoundsFor,
@@ -220,7 +221,7 @@ function applyAlignmentTransformAndUpdateBounds(
     console.warn('[ifc-lite] Same-CRS alignment refused: an inline point cloud could not be aligned.');
     return false;
   }
-  const instanced = instances?.stage((x, y, z) => applyAffineTransform(transform, x, y, z));
+  const instanced = instances?.stage(affinePointMap(transform));
   if (instanced === null) {
     restoreSourceFrame();
     console.warn('[ifc-lite] Same-CRS alignment refused: a repeated part could not be aligned.');

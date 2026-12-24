@@ -77,7 +77,10 @@ export class InstancePlacements {
     return sourceDisplacement(frame.map, [anchors[at], anchors[at + 1], anchors[at + 2]], turned);
   }
 
-  /** Move what an entity edit wrote since the last placement into the baseline, and the source behind a frame. */
+  /**
+   * Move what an entity edit wrote since the last placement into the baseline, and the source behind a frame. The f64
+   * anchors go along: after a snap or gizmo move the next placement must keep their residual, not the decoded anchor.
+   */
   private foldEdits(entry: PlacedBuffer, data: ArrayBuffer, stride: number, canonicalAnchors: Float64Array | undefined): void {
     const view = new DataView(data), { base, written, unframed, frame } = entry;
     const cos = entry.yaw ? Math.cos(entry.yaw.angle) : 1, sin = entry.yaw ? Math.sin(entry.yaw.angle) : 0;
@@ -155,26 +158,14 @@ export class InstancePlacements {
       this.instances.set(data, entry);
     }
     if (entry.offset.every((value, i) => value === delta[i]) && yawEqual(entry.yaw, yaw) && entry.frame === frame) return false;
-    if (entry.unframed || frame) {
-      this.foldEdits(entry, data, stride, canonicalAnchors); // the loop below then finds none
-      if (entry.frame !== frame) reframe(entry, frame, box);
-    }
+    this.foldEdits(entry, data, stride, canonicalAnchors);
+    if (entry.frame !== frame) reframe(entry, frame, box);
 
-    const oldCos = entry.yaw ? Math.cos(entry.yaw.angle) : 1, oldSin = entry.yaw ? Math.sin(entry.yaw.angle) : 0;
     const newCos = yaw ? Math.cos(yaw.angle) : 1, newSin = yaw ? Math.sin(yaw.angle) : 0;
     const newPx = yaw?.px ?? 0, newPz = yaw?.pz ?? 0;
 
     for (let i = 0; i < count; i++) {
       const b0 = i * 12, tByte = i * stride + 48;
-      // Fold an intervening translation edit: undo the OLD yaw's rotation on
-      // the world-space delta before adding it back into the pristine base.
-      const diffX = view.getFloat32(tByte, true) - entry.written[b0 + 9];
-      const diffY = view.getFloat32(tByte + 4, true) - entry.written[b0 + 10];
-      const diffZ = view.getFloat32(tByte + 8, true) - entry.written[b0 + 11];
-      entry.base[b0 + 9] += diffX * oldCos - diffZ * oldSin;
-      entry.base[b0 + 10] += diffY;
-      entry.base[b0 + 11] += diffX * oldSin + diffZ * oldCos;
-
       // Linear columns (0, 1, 2): pure directions, rotate about no pivot.
       for (let c = 0; c < 3; c++) {
         const j = b0 + c * 3, bx = entry.base[j], by = entry.base[j + 1], bz = entry.base[j + 2];
@@ -203,16 +194,6 @@ export class InstancePlacements {
         && canonicalMatrixTranslations && canonicalAnchors.length === count * 3
         && canonicalMatrixTranslations.length === count * 3;
       if (canPlaceAnchor) {
-        // Fold an entity-local translation edit into the f64 baseline exactly
-        // like the V1 matrix path above. This is essential after a snap/gizmo
-        // move: subsequent model placement must preserve its source residual,
-        // not revert to the decoded anchor.
-        const anchorDiffX = canonicalAnchors[anchorOffset] - writtenAnchors[anchorOffset];
-        const anchorDiffY = canonicalAnchors[anchorOffset + 1] - writtenAnchors[anchorOffset + 1];
-        const anchorDiffZ = canonicalAnchors[anchorOffset + 2] - writtenAnchors[anchorOffset + 2];
-        anchorBase[anchorOffset] += anchorDiffX * oldCos - anchorDiffZ * oldSin;
-        anchorBase[anchorOffset + 1] += anchorDiffY;
-        anchorBase[anchorOffset + 2] += anchorDiffX * oldSin + anchorDiffZ * oldCos;
         const anchorDx = anchorBase[anchorOffset] - newPx;
         const anchorDz = anchorBase[anchorOffset + 2] - newPz;
         const ax = (yaw ? newPx + anchorDx * newCos + anchorDz * newSin : anchorBase[anchorOffset]) + delta[0];

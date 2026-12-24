@@ -3022,7 +3022,7 @@ fn space_contained_elements_map_to_the_storey_aggregating_the_space() {
 }
 
 #[test]
-fn issue_14643_spaces_nested_at_any_depth_map_to_the_storey_above_them() {
+fn issue_14643_spaces_nested_in_spaces_map_to_the_storey_above_them() {
     // Zone #15 is in room #13, which is in room #6 on storey #4. Nothing is contained in it.
     let nested = SPACE_CONTAINED_IFC.replace(
         "#30=",
@@ -3043,6 +3043,44 @@ fn issue_14643_spaces_nested_at_any_depth_map_to_the_storey_above_them() {
     let mut rows = dm.spatial_hierarchy.element_to_storey.clone();
     rows.sort_unstable();
     assert_eq!(rows, vec![(6, 4), (13, 4), (15, 4)]);
+}
+
+#[test]
+fn issue_14643_a_space_held_by_rel_nests_is_on_the_storey_above_it() {
+    // Room #13, with chair #14, is nested in room #6 on storey #4 through IfcRelNests only.
+    let nested = SPACE_CONTAINED_IFC.replace("#21=IFCRELAGGREGATES", "#21=IFCRELNESTS");
+    assert_ne!(nested, SPACE_CONTAINED_IFC);
+    let dm = extract_data_model_checked(&nested);
+    for id in [6, 13, 14] {
+        assert_eq!(storey_of(&dm, id), Some(4), "#{id}");
+    }
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let room = nodes
+        .iter()
+        .find(|n| n.entity_id == 13)
+        .expect("room #13 is a node");
+    assert_eq!(
+        (room.parent_id, room.level),
+        (6, 5),
+        "it is in the tree under room #6"
+    );
+    // The relationship itself is still reported as the file has it.
+    assert!(dm.relationships.iter().any(|r| {
+        r.rel_type.eq_ignore_ascii_case("IFCRELNESTS") && (r.relating_id, r.related_id) == (6, 13)
+    }));
+}
+
+#[test]
+fn issue_14643_nesting_other_than_a_space_stays_out_of_the_tree() {
+    // Storey #4 nests wall #15, which nothing else holds.
+    let model = SPACE_CONTAINED_IFC.replace(
+        "#30=",
+        "#15=IFCWALL('Wall0000000000000000002',$,'Loose',$,$,$,$,$,$);\n\
+         #23=IFCRELNESTS('Nst00000000000000000001',$,$,$,#4,(#15));\n#30=",
+    );
+    let dm = extract_data_model_checked(&model);
+    assert_eq!(storey_of(&dm, 15), None);
+    assert!(dm.spatial_hierarchy.nodes.iter().all(|n| n.entity_id != 15));
 }
 
 // Malformed: room #14 is aggregated by room #6 on storey #5 first and by room

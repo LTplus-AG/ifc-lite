@@ -131,12 +131,13 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
 }
 
 /**
- * The types a `{ typed }` value is read with in a file of `version`: IFC4X3
- * made `IfcCountMeasure` an INTEGER. Undefined: IFC4's, which the other
- * versions agree with on every type an attribute can name.
+ * The schema registry of `version` when it differs from IFC4 (`IFC2X3` and
+ * `IFC4X3`). Used for `{ typed }` values (`IFC4X3` made `IfcCountMeasure` an
+ * INTEGER) and SELECT auto-qualification (`IFC2X3` boundary-condition slots
+ * are plain REAL measures, not SELECTs, #14981). Undefined falls back to IFC4.
  */
 export function typeRegistry(version: IfcSchemaVersion): SchemaRegistry | undefined {
-  return version === 'IFC4X3' ? getSchemaRegistryForVersion(version) : undefined;
+  return version === 'IFC2X3' || version === 'IFC4X3' ? getSchemaRegistryForVersion(version) : undefined;
 }
 
 /** Whether `type` is INTEGER in `registry`, or a list of them: `IfcPositiveInteger[]`, `LIST [3:4] OF INTEGER`. */

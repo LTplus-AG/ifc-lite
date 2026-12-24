@@ -18,6 +18,8 @@ import { readAttributes } from './edit/placement-core.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
+import { moveSpaceBoundaries, type MergedArea } from './edit/space-boundaries.js';
+import { moveSpaceMemberships } from './edit/space-memberships.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
@@ -168,6 +170,17 @@ function planRooms(store: IfcDataStore, editor: StoreEditor, touched: readonly T
   return { keepers, merged };
 }
 
+/** The area that each merged room is part of now, with every room of the layout that became part of it. */
+function mergedAreas(before: readonly RoomCandidate[], after: readonly LayoutFace[], keepers: ReadonlyMap<number, RoomPlan>, merged: readonly RoomPlan[]): Map<number, MergedArea> {
+  const stayed = new Set(after.map(({ face }) => face)), areas = new Map<number, MergedArea>();
+  for (const { faces: [home] } of merged) if (!areas.has(home.face)) {
+    const { link, storeyId } = keepers.get(home.face)!;
+    const parts = before.filter(room => (stayed.has(room.face) ? room.face === home.face : faceHolding(after, room.interior) === home));
+    areas.set(home.face, { storeyId, into: link.expressId, before: parts.map(({ centre }) => centre), after: home.centre });
+  }
+  return new Map(merged.map(({ link, faces: [home] }) => [link.expressId, areas.get(home.face)!]));
+}
+
 /** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
 function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
   const { link, chain, cut } = plan, view = draft.getMutationView();
@@ -222,7 +235,10 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       out.remesh.push(plan.link.expressId);
     }
     // A room without a face was merged into the room that keeps its first one.
-    rehomeSpaceContents(store, draft, new Map(merged.map(({ link, faces }) => [link.expressId, keepers.get(faces[0].face)!.link.expressId])));
+    const into = new Map(merged.map(({ link, faces }) => [link.expressId, keepers.get(faces[0].face)!.link.expressId]));
+    rehomeSpaceContents(store, draft, into);
+    moveSpaceMemberships(store, draft, into);
+    moveSpaceBoundaries(store, draft, mergedAreas(before, after, keepers, merged));
     for (const { link } of merged) {
       if (!draft.removeEntity(link.expressId)) throw new Error('Room layout could not remove merged room');
       out.deleted.push(link.expressId);

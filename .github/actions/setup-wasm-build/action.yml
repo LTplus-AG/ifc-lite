@@ -47,6 +47,13 @@ inputs:
     description: 'Whether to archive binaries installed in Cargo home'
     required: false
     default: 'true'
+  # scripts/build-wasm.sh rebuilds whenever it finds wasm-pack and keeps the
+  # runtime on disk when it does not. A job that restored a verified build but
+  # still needs cargo passes 'false'. Any other value installs wasm-pack.
+  wasm-pack:
+    description: "Set to 'false' to set up Rust and its cache without wasm-pack"
+    required: false
+    default: 'true'
 
 outputs:
   cache-hit:
@@ -97,6 +104,7 @@ runs:
     # remain fatal rather than falling back from an untrusted archive.
     - name: Select pinned wasm-pack for host arch
       id: wasm-pack-config
+      if: inputs.wasm-pack != 'false'
       shell: bash
       env:
         WASM_PACK_VERSION: v0.15.0
@@ -125,13 +133,14 @@ runs:
 
     - name: Cache pinned wasm-pack binary
       id: wasm-pack-cache
+      if: inputs.wasm-pack != 'false'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.wasm-pack-config.outputs.dest }}/wasm-pack
         key: ${{ steps.wasm-pack-config.outputs.key }}
 
     - name: Install wasm-pack (host arch, pinned)
-      if: steps.wasm-pack-cache.outputs.cache-hit != 'true'
+      if: inputs.wasm-pack != 'false' && steps.wasm-pack-cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         WASM_PACK_VERSION: ${{ steps.wasm-pack-config.outputs.version }}
@@ -164,6 +173,7 @@ runs:
         chmod +x "$dest/wasm-pack"
 
     - name: Verify wasm-pack version (including cache hits)
+      if: inputs.wasm-pack != 'false'
       shell: bash
       env:
         WASM_PACK_VERSION: ${{ steps.wasm-pack-config.outputs.version }}

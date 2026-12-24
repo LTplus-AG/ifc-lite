@@ -320,7 +320,7 @@ END-ISO-10303-21;`);
       const written = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
       expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall', 'Lot 1']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([
-        expect.stringMatching(/^12 openings are not written as elements, .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
+        expect.stringMatching(/^12 openings are not written as elements of their own .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
         expect.stringMatching(/, so 1 group has no members in the file: "Lot 1" \(#80\)\.$/), // #14922
       ]);
     });

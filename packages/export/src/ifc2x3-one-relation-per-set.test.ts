@@ -67,6 +67,9 @@ const setsOf = ({ view }: Session, id: number): string[] => [
   ...view.getQuantitiesForEntity(id).map(set => `${set.name}=${set.quantities.map(q => String(q.value)).join('+')}`),
 ].sort();
 
+/** The values of an element's property sets, set by set, in the order a reader meets them. */
+const values = ({ view }: Session, id: number): string[] => view.getForEntity(id).map(set => set.properties.map(p => String(p.value)).join());
+
 interface Relation { id: number; guid: string; related: number[]; set: string }
 const relations = (text: string): Relation[] =>
   [...text.matchAll(/^#(\d+)=IFCRELDEFINESBYPROPERTIES\('([^']*)',[^,]*,[^,]*,[^,]*,\(([^)]*)\),(.*)\);$/gm)].map(m => ({
@@ -127,29 +130,67 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
   it('relations out of number order: the sets of an element keep their order, and an edit by name its set', async () => {
     // Both sets are called `A`. The file has #40 (a), #30 (b), #20 (a): by number #20 would take `a` and move it behind `b`.
     const text = model(schema, rel(40, [1, 3], [11]), rel(30, [1], [13]), rel(20, [2], [11])).replace("'B',$,(#12)", "'A',$,(#12)");
-    const values = ({ view }: Session) => view.getForEntity(1).map(set => set.properties.map(p => String(p.value)).join());
     const source = await open(text);
-    expect(values(source)).toEqual(['a', 'b']);
+    expect(values(source, 1)).toEqual(['a', 'b']);
     const saved = save(source);
     expect(await expectValid(saved, { 1: [A, 'A=b'], 2: [A], 3: [A] })).toEqual([kept(40, [1, 3, 2], 11), kept(30, [1], 13)]);
     const file = await open(saved);
-    expect(values(file)).toEqual(['a', 'b']);
+    expect(values(file, 1)).toEqual(['a', 'b']);
     file.view.setProperty(1, 'A', 'N', 'x');
-    expect(values(file)).toEqual(['x', 'b']);
+    expect(values(file, 1)).toEqual(['x', 'b']);
   });
 
-  it.each([['with one name', 'A'], ['with different names', 'B']])('two sets %s that have to change places', async (_case, second) => {
+  it('two sets with different names can change places', async () => {
     // Wall #2 names #13 first, so #20 takes it for wall #1 too, ahead of its set #11.
-    const text = model(schema, rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13])).replace("'B',$,(#12)", `'${second}',$,(#12)`);
-    const s = await open(text);
+    const s = await open(model(schema, rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13])));
     const { content, stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
     const saved = new TextDecoder().decode(content);
-    expect(await expectValid(saved, { 1: [A, `${second}=b`], 2: [`${second}=b`] })).toEqual([kept(20, [2, 1], 13), kept(30, [1], 11)]);
-    const values = ({ view }: Session) => view.getForEntity(1).map(set => set.properties.map(p => String(p.value)).join());
-    expect([values(s), values(await open(saved))]).toEqual([['a', 'b'], ['b', 'a']]);
-    expect(stats.warnings.filter(w => w.includes('changed places'))).toEqual(second === 'A'
-      ? ['IFC2X3 lets only one relation name a set, so the property sets named "A" changed places on #1. All of them were written, but an edit by that name can now reach a different one.']
-      : []);
+    expect(await expectValid(saved, { 1: [A, B], 2: [B] })).toEqual([kept(20, [2, 1], 13), kept(30, [1], 11)]);
+    expect([values(s, 1), values(await open(saved), 1)]).toEqual([['a', 'b'], ['b', 'a']]);
+    expect(stats.warnings.filter(w => w.includes('changed places'))).toEqual([]);
+  });
+
+  describe('#14834 two sets with one name', () => {
+    const sameName = (...lines: string[]) => model(schema, ...lines).replace("'B',$,(#12)", "'A',$,(#12)");
+    /** Save as IFC2X3 and hold the walls to the order the session reads. */
+    const saveInOrder = async (text: string, walls: number[]) => {
+      const s = await open(text);
+      const { content, stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
+      const saved = new TextDecoder().decode(content);
+      const file = await open(saved);
+      const swapped = walls.filter(id => values(file, id).join() !== values(s, id).join());
+      const written = await expectValid(saved, Object.fromEntries(walls.map(id => [id, setsOf(s, id)])));
+      return { file, written, swapped, warnings: stats.warnings.filter(w => w.includes('changed places')) };
+    };
+
+    it('a later relation takes the set over when that keeps the order', async () => {
+      const { file, written, swapped, warnings } = await saveInOrder(sameName(rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13])), [1, 2]);
+      expect(written).toEqual([kept(30, [1], 11), kept(40, [2, 1], 13)]);
+      expect([swapped, warnings]).toEqual([[], []]);
+      file.view.setProperty(1, 'A', 'N', 'x');
+      expect(values(file, 1)).toEqual(['x', 'b']);
+    });
+
+    it('a relation that names both, with other sets', async () => {
+      const { written, swapped, warnings } = await saveInOrder(sameName(rel(20, [2], [13]), rel(30, [1, 3], [15, 11, 13]), rel(40, [4], [11])), [1, 2, 3, 4]);
+      expect([swapped, warnings]).toEqual([[], []]);
+      expect(written.map(r => r.set).sort()).toEqual(['#11', '#13', '#15']);
+    });
+
+    it('walls that carry them in opposite orders: one wall changes, and the message names it', async () => {
+      const { written, swapped, warnings } = await saveInOrder(sameName(rel(20, [1], [11]), rel(21, [1], [13]), rel(22, [2], [13]), rel(23, [2], [11])), [1, 2]);
+      expect(written).toEqual([kept(20, [1, 2], 11), kept(21, [1, 2], 13)]);
+      expect(swapped).toEqual([2]);
+      expect(warnings).toEqual(['IFC2X3 lets only one relation name a set, so the property sets named "A" changed places on #2. All of them were written, but an edit by that name can now reach a different one.']);
+    });
+
+    it('sets that have no solution do not stop the others', async () => {
+      const more = [16, 17].map(id => `#${id}=IFCELEMENTQUANTITY('${guid(id)}',$,'R',$,$,(#14));`);
+      const text = sameName(...more, rel(20, [1], [11]), rel(21, [1], [13]), rel(22, [2], [13]), rel(23, [2], [11]), rel(24, [4], [17]), rel(25, [3], [16]), rel(26, [3], [17]));
+      const { written, warnings } = await saveInOrder(text, [1, 2, 3, 4]);
+      expect(written).toEqual([kept(20, [1, 2], 11), kept(21, [1, 2], 13), kept(25, [3], 16), kept(26, [4, 3], 17)]);
+      expect(warnings).toEqual([expect.stringContaining('the property sets named "A" changed places on #2.')]);
+    });
   });
 
   it('says nothing about sets with one name that keep their order', async () => {
@@ -200,22 +241,23 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
       const { stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
       return stats.warnings.filter(w => w.includes('changed places'));
     };
-    const pset = model(schema, rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13]))
+    // Walls #1 and #2 carry the two sets in opposite orders.
+    const pset = model(schema, rel(20, [1], [11]), rel(21, [1], [13]), rel(22, [2], [13]), rel(23, [2], [11]))
       .replace("$,'A',$,(#10)", `$,${gap}'A',$,(#10)`).replace("$,'B',$,(#12)", `$,${gap}'A',$,(#12)`);
     expect(pset.split(`${gap}'A'`)).toHaveLength(3);
-    expect(await swaps(pset)).toEqual([expect.stringContaining('the property sets named "A" changed places on #1.')]);
+    expect(await swaps(pset)).toEqual([expect.stringContaining('the property sets named "A" changed places on #2.')]);
     const other = `#16=IFCELEMENTQUANTITY('${guid(16)}',$,${gap}'Q',$,$,(#14));`;
-    const qset = model(schema, other, rel(20, [2], [16]), rel(30, [1], [15]), rel(40, [1], [16])).replace("$,'Q'", `$,${gap}'Q'`);
-    expect(await swaps(qset)).toEqual([expect.stringContaining('the quantity sets named "Q" changed places on #1.')]);
+    const qset = model(schema, other, rel(20, [1], [15]), rel(21, [1], [16]), rel(22, [2], [16]), rel(23, [2], [15])).replace("$,'Q'", `$,${gap}'Q'`);
+    expect(await swaps(qset)).toEqual([expect.stringContaining('the quantity sets named "Q" changed places on #2.')]);
   });
 
   it('two quantity sets that got one name in the session are named in the message', async () => {
     const other = `#16=IFCELEMENTQUANTITY('${guid(16)}',$,'R',$,$,(#14));`;
-    const s = await open(model(schema, other, rel(20, [2], [16]), rel(30, [1], [15]), rel(40, [1], [16])));
+    const s = await open(model(schema, other, rel(20, [1], [15]), rel(21, [1], [16]), rel(22, [2], [16]), rel(23, [2], [15])));
     const swaps = () => new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true }).stats.warnings.filter(w => w.includes('changed places'));
     expect(swaps()).toEqual([]);
     s.view.setAttribute(16, 'Name', 'Q');
-    expect(swaps()).toEqual([expect.stringContaining('the quantity sets named "Q" changed places on #1.')]);
+    expect(swaps()).toEqual([expect.stringContaining('the quantity sets named "Q" changed places on #2.')]);
   });
 
   it('without the edits of the session, they change nothing about the relations or the message', async () => {

@@ -472,7 +472,7 @@ Module limits respected: each stays under 400 LOC.
 ## Visual feedback layer
 
 New overlay `SplitOverlay.tsx` in `tools/`, sibling to
-`GizmoOverlay` / `WallEndpointOverlay`.
+`WallEndpointOverlay`.
 Mounted by `ToolOverlays` when `activeTool === 'split'`. Renders:
 
 - Cursor knife glyph (CSS cursor on the canvas)
@@ -490,7 +490,7 @@ Mounted by `ToolOverlays` when `activeTool === 'split'`. Renders:
 
 This is the same blocker called out in PR #723's deferred items.
 Split produces new walls/slabs whose geometry the renderer needs
-to see immediately — same problem as the move gizmo. We solve it
+to see immediately — same problem as moving an element. We solve it
 once, both features benefit:
 
 - **Path A (shipped, through the shared re-mesh seam):** the

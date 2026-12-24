@@ -80,6 +80,28 @@ impl IfcAPI {
         .map_err(|msg| JsError::new(&format!("exportStep: {msg}")))
     }
 
+    /// [`Self::export_step`] with the warnings of the export (#14870), one text
+    /// per thing the file holds otherwise than given: a fraction rounded for a
+    /// whole-number property, a value the target schema has no place for.
+    #[wasm_bindgen(js_name = exportStepWithWarnings, unchecked_return_type = "{ content: Uint8Array; warnings: string[] }")]
+    pub fn export_step_with_warnings(
+        &self,
+        content: &[u8],
+        schema: String,
+        included: Option<Vec<u32>>,
+        mutations_json: String,
+    ) -> Result<JsValue, JsError> {
+        let schema = (!schema.is_empty()).then_some(schema);
+        let (text, warnings) = ifc_lite_export::export_step_json_with_warnings(content, schema, included, &mutations_json)
+            .map_err(|msg| JsError::new(&format!("exportStepWithWarnings: {msg}")))?;
+        let result = js_sys::Object::new();
+        let warnings: js_sys::Array = warnings.into_iter().map(JsValue::from).collect();
+        // Setting a property of a plain new object cannot fail.
+        let _ = js_sys::Reflect::set(&result, &"content".into(), &js_sys::Uint8Array::from(text.as_bytes()));
+        let _ = js_sys::Reflect::set(&result, &"warnings".into(), &warnings);
+        Ok(result.into())
+    }
+
     /// Merge several IFC models into one STEP/IFC UTF-8 byte buffer (`Uint8Array`).
     /// `concatenated` is every model's
     /// bytes laid end-to-end; `lengths[i]` is the byte length of model `i`. The first model

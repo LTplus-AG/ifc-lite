@@ -48,7 +48,7 @@ export default function SolarAnalysisPanel({onClose}:{onClose?:()=>void}) {
       <Sun className="h-4 w-4"/><h2 className="flex-1 text-sm font-medium">{t('solarAnalysis.title')}</h2>
       {onClose && <IconButton label={t('solarAnalysis.close')} className="h-6 w-6" onClick={onClose}><X className="h-4 w-4"/></IconButton>}
     </div>
-    <nav className="flex gap-1 border-b p-2">
+    <nav className="flex flex-wrap gap-1 border-b p-2">
       {(['setup','results','panels'] as const).map(id=><Button key={id} size="segment" className="flex-1"
         variant={tab===id?'default':'ghost'} aria-pressed={tab===id} disabled={busy || (id!=='setup'&&!study)}
         onClick={()=>patch({tab:id,panels:id==='panels',error:''})}>{t(`solarAnalysis.${id}`)}</Button>)}

@@ -244,7 +244,7 @@ function georeferencingWarning({ reason, attributes, value = '' }: Ifc5Georefere
 
 /** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */
 function openingsWarning(openings: readonly Ifc5LeftOutElement[]): string {
-  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as elements, because the shapes they cut already have the holes`
+  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as ${openings.length === 1 ? 'an element of its own' : 'elements of their own'}`
     + ` (preserved in STEP provenance): ${namesOf(openings)}.`;
 }
 

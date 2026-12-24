@@ -281,7 +281,7 @@ export class Ifc5Exporter {
     }
 
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
-      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null, sourceTree)) nodes.push(place);
+      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options, treeIds === null, sourceTree)) nodes.push(place);
     }
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);

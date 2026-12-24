@@ -161,7 +161,7 @@ impl BaseSets<'_, '_> {
                         } else {
                             index
                         };
-                        properties.push(self.row(pid, source_index, &pty, &pattrs, pname));
+                        properties.push(self.row(o, pid, source_index, &pty, &pattrs, pname));
                     }
                 }
             }

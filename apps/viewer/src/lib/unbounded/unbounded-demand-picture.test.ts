@@ -156,7 +156,8 @@ describe('streaming what the picture shows', () => {
     const s = streamed(tiles, 1);
     for (const degrees of [-2, 2, -2, 2, -2, 2]) await s.look(turned(degrees));
     assert.deepEqual([...s.visible], [1]);
-    assert.deepEqual(s.meshed, [1]);
+    assert.deepEqual(s.evicted, []);
+    assert.deepEqual(s.meshed, [1, 2], 'the second only once, to learn that it has no room');
     s.stop();
   });
 

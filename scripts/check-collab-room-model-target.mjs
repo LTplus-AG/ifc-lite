@@ -74,6 +74,7 @@ const MUTATION_SLICE_FILES = readdirSync(join(ROOT, SLICES_DIR))
 const MUTATION_WALL_RESIZE = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_SERVICE = 'apps/viewer/src/lib/remesh/remesh-service.ts'; // re-meshed geometry is mirrored here (#6232)
 const MUTATION_ROTATE_ENTITY = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts'; // the shared STEP rotate tail (#8446)
+const ROOM_PUBLISH = 'apps/viewer/src/sdk/adapters/store-adapter-collab.ts'; // the records of a tool's new element (#14700)
 const ROOM_RECONSTRUCT = 'apps/viewer/src/lib/collab/room-reconstruct.ts'; // the recipient's reconstruct, since #4444
 
 const failures = [];
@@ -92,6 +93,7 @@ const mutationSlice = MUTATION_SLICE_FILES.map(load);
 const mutationWallResize = load(MUTATION_WALL_RESIZE);
 const remeshService = load(REMESH_SERVICE);
 const mutationRotateEntity = load(MUTATION_ROTATE_ENTITY);
+const roomPublish = load(ROOM_PUBLISH);
 const reconstruct = load(ROOM_RECONSTRUCT);
 
 // ── 1. The recipient's re-derivation (#2705) ────────────────────────────────
@@ -308,16 +310,17 @@ const CALL_SITE_FLOOR = {
   },
   'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {
     mirrorEntityRemove: 1,
-    mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
   },
+  // Every record an add* wrote, addColumn included, and the shells taken back when that fails (#14700).
+  [ROOM_PUBLISH]: { mirrorEntityCreate: 1, mirrorAttributeEdit: 1, mirrorEntityRemove: 1 },
   [MUTATION_ROTATE_ENTITY]: { mirrorPlacementEdit: 1 }, // the rotate (#10810)
   [REMESH_SERVICE]: { mirrorEntityGeometry: 1 }, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
 };
 {
   const entityActionNames = new Set(entityActions.map((a) => a.name));
   const seen = new Map(); // file → (action → count)
-  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity];
-  const CALL_RE = /(?:get\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
+  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity, roomPublish];
+  const CALL_RE = /(?:(?:get|\.getState)\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
   for (const file of scanned) {
     const counts = new Map();
     seen.set(file.rel, counts);
@@ -375,5 +378,5 @@ const callSiteTotal = Object.values(CALL_SITE_FLOOR)
   .flatMap((floors) => Object.values(floors))
   .reduce((a, b) => a + b, 0);
 console.log(
-  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across ${3 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
+  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across ${4 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
 );

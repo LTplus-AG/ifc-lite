@@ -48,6 +48,20 @@ const KINDS: Record<string, Kind> = {
   },
 };
 
+it('forgets a renamed member of the replaced set, and undoing the replacement brings it back', () => {
+  const view = fileView(), { create, read, row } = KINDS.properties;
+  create(view, 'New', ['A']);
+  view.renameProperty([WALL], { psetName: 'New', propName: 'A' }, { psetName: 'New', propName: 'B' });
+  const renamed = read(view, 'New');
+  const replacement = create(view, 'New', ['C']);
+  expect(row(view, 'New', 'B')).toBeUndefined();
+  expect(view.getPropertyValue(WALL, 'New', 'B')).toBeNull();
+  expect(read(view, 'New')).toEqual([[['C', 'old']]]);
+  view.restoreSetOverlay(replacement.setOverlay!.before);
+  expect(read(view, 'New')).toEqual(renamed);
+  expect(view.getPropertyValue(WALL, 'New', 'B')).toBe('old');
+});
+
 describe.each(Object.entries(KINDS))('replacing a set added in the session: %s', (_kind, { create, write, remove, undo, row, read }) => {
   it('forgets the old members, and undoing the replacement brings them back', () => {
     const view = fileView();

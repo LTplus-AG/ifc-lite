@@ -127,10 +127,11 @@ export function readPropertyValue(
 
 /** The member that shows without an edit of its own: of a set added in this session, or of the file. */
 function unwrittenMember(ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string, mutation?: PropertyMutation, ignoreClaimProp?: string) {
-  const authored = mutation ? undefined : ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
-  if (authored) return { ...authored, authored: true };
   const deleted = ctx.deletedPsets.has(`${entityId}:${psetName}`);
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName && (!deleted || isReadOnly('property', pset)));
+  // The list shows a set of the file before one of the session.
+  const authored = mutation || baseSets.some(pset => !isReadOnly('property', pset)) ? undefined : ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
+  if (authored) return { ...authored, authored: true };
   if (!baseSets.some(pset => pset.properties.some(p => p.name === propName))) return undefined;
   return deleted ? editableMember(baseSets, propName) : survivingBaseMember(baseSets, propName, mutation, setHiddenIds(ctx, entityId, psetName, ignoreClaimProp));
 }
@@ -274,10 +275,7 @@ export function removePropertyOverlay(
   const entityPsets = ctx.newPsets.get(entityId), newPset = entityPsets?.get(psetName);
   if (entityPsets && newPset) {
     newPset.properties = newPset.properties.filter(p => p.name !== propName);
-    if (newPset.properties.length === 0) {
-      entityPsets.delete(psetName);
-      if (entityPsets.size === 0) ctx.newPsets.delete(entityId);
-    }
+    if (!newPset.properties.length && entityPsets.delete(psetName) && !entityPsets.size) ctx.newPsets.delete(entityId);
   }
 
   const mutation: Mutation = {

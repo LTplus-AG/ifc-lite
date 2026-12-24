@@ -74,6 +74,14 @@ function editedSet(own: SetOverlaySnapshot['created'], fresh: SetOverlaySnapshot
   return { ...set, ['properties' in set ? 'properties' : 'quantities']: [...members.values()] } as SetOverlaySnapshot['created'];
 }
 
+const memberNames = (set: SetOverlaySnapshot['created']): string[] =>
+  !set ? [] : ('properties' in set ? set.properties : set.quantities).map(member => member.name);
+
+/** An edit of one value, which only shows in a set that lists its member. */
+const isPlainSet = (row: PropertyMutation | QuantityMutation): boolean => row.operation === 'SET'
+  && !('renamedFrom' in row && row.renamedFrom) && !('renameDestination' in row && row.renameDestination)
+  && !('renameRemoval' in row && row.renameRemoval);
+
 const quantityOf = (name: string, { quantityType, value, unit }: QuantityMutation) => ({ name, type: quantityType ?? QuantityType.Count, value: value ?? 0, unit });
 
 /** What a replay asks of its target. An adapter without the readers still gets every edit. */
@@ -106,18 +114,32 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const deletion = mutation.type.startsWith('DELETE');
   const start = deletion ? live.after : live.before;
   const own: Rows = new Map(live.after.entries);
-  const had: Rows = new Map(start.entries), rows: Rows = new Map(had), edits: Rows = new Map();
-  const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
-  const members = new Set(created?.map(member => from + member.name));
+  // A creation replaces a set that the target added, with the rows of its members (#14735):
+  // whether it did, the write above decided, as the target may show a set of the file.
+  const replaces = !deletion && (after.created !== null || before.created !== null);
+  const created = new Set(memberNames(after.created)), members = new Set([...created].map(name => from + name));
+  // A value beside the created set belongs to a set of the file that the recording session showed.
+  // The target may get the reader that shows it only later, and must not lose the value until then.
+  const ofFile = new Set(!replaces || !after.created || after.masked ? []
+    : after.entries.filter(([key, row]) => isPlainSet(row) && !members.has(key)).map(([key]) => key.slice(from.length)));
+  const had: Rows = new Map(!replaces ? start.entries : [...start.entries].flatMap(([key, row]) => {
+    const now = own.get(key);
+    if (!now) return ofFile.has(key.slice(to.length)) ? [[key, row] as const] : [];
+    return [[key, now.operation === 'DELETE' ? now : row] as const];
+  }));
+  const rows: Rows = new Map(had), edits: Rows = new Map();
   const stays = new Set<string>(after.entries.map(([key]) => key));
   // The members of a creation, which `newValue` holds without a type of their own.
   const newValue: unknown = mutation.newValue;
   const given: Array<{ name?: unknown } | null> = Array.isArray(newValue) ? newValue : [];
-  let certain = ![...given, ...(created ?? [])].some(member => canShareRow(setName, String(member?.name)))
+  const givenNames = new Set(given.map(member => String(member?.name)));
+  // The members that the recorded creation dropped with the set it replaced.
+  const replaced = new Set(replaces ? memberNames(before.created).filter(name => !ofFile.has(name) && !created.has(name) && !givenNames.has(name)) : []);
+  let certain = ![...givenNames, ...created].some(name => canShareRow(setName, name))
     && !canShareRow(setName, '') && before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
   const isOther = otherSetRowsOf(after);
   // The target's own rows first, then the recorded ones in their order.
-  for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
+  for (const [key] of [...before.entries, ...after.entries]) if (!replaced.has(key.slice(from.length))) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {
     const local = rekey(key), member = key.slice(from.length);
     // A row that is the same before and after may still be written: by a deletion, which
@@ -125,15 +147,22 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     // Any other was left alone and is the target's own: another value, or none, as for
     // the rows of `Q:Extra` that earlier versions recorded for `Q` too.
     const leftAlone = unchanged.has(key) && !(deletion ? row.operation === 'DELETE' : members.has(key));
+    if (replaced.has(member)) { certain &&= !canShareRow(setName, member); continue; }
     const kept = leftAlone ? had.get(local) : after.entityId !== entityId && namesRecord(row) ? own.get(local) : row;
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
     // One that is only carried along counts too: the record that wrote it was replayed plainly.
     certain &&= !canShareRow(setName, member) || (leftAlone && isOther(key, row));
   }
+  const masked = after.masked === before.masked ? live.after.masked : after.masked;
+  // With the file's set hidden, the target's edits of its other members have no set to show in.
+  if (replaces && masked) for (const [key, row] of rows) {
+    const member = key.slice(to.length);
+    if (isPlainSet(row) && !members.has(from + member) && !canShareRow(setName, member)) rows.delete(key);
+  }
   const next = !certain ? live.after : structuredClone({
     ...live.after,
-    masked: after.masked === before.masked ? live.after.masked : after.masked,
+    masked,
     created: after.created ?? (before.created ? null : editedSet(start.created, listed || deletion ? null : live.after.created, edits)),
     entries: [...rows],
   }) as SetOverlaySnapshot;

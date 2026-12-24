@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vid) -> bool {
     let axis = mesh.axis;
+    crate::kernel::zz::add(6, mesh.tris.len());
     let verts: BTreeSet<Vid> = mesh.tris.iter().flatten().copied().collect();
     // Broadphase: a vertex collinear with AND between s,t must lie in the
     // segment's 2D f64 AABB. Skip the (i1024, WASM-emulated) exact orient2d for

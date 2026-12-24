@@ -75,6 +75,7 @@ fn run(cli: &Cli) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
         let started = std::time::Instant::now();
         let result = process(&bytes, &request, &mut ());
+        ifc_lite_geometry::kernel::zz::report(path);
         let mut ordinal: HashMap<u32, u32> = HashMap::new();
         let mut meshes = 0usize;
         for mesh in &result.meshes {

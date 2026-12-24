@@ -240,6 +240,7 @@ pub(crate) fn tri_edges(t: SubTri) -> [(Vid, Vid); 3] {
 /// Is there a triangle with both `s` and `t` as vertices? (In a triangle any two
 /// vertices form an edge, so this is exactly "the segment s–t is already an edge".)
 pub(crate) fn edge_exists(mesh: &Mesh2d, s: Vid, t: Vid) -> bool {
+    super::zz::add(6, mesh.tris.len());
     mesh.tris.iter().any(|tri| tri.contains(&s) && tri.contains(&t))
 }
 
@@ -268,6 +269,7 @@ pub fn triangulate(input: &RetriInput, interner: &mut Interner) -> Option<Mesh2d
     }
     let mut ordered: Vec<Vid> = pts.into_iter().collect();
     ordered.sort_by(|&a, &b| lex_cmp(interner, a, b));
+    let z0 = super::zz::time(5); super::zz::add(8, ordered.len()); super::zz::add(7, ordered.len() * ordered.len());
     for p in ordered {
         // #1109 overshoot guard: a heavily-fragmented host face (a slab cut by
         // 24+ openings) inserts thousands of constraint points here, each
@@ -282,6 +284,7 @@ pub fn triangulate(input: &RetriInput, interner: &mut Interner) -> Option<Mesh2d
         }
         insert_point(&mut mesh, interner, p);
     }
+    drop(z0); let _z1 = super::zz::time(6);
     let converged = passes::recover(&mut mesh, interner, &canon.segments);
     // #1109: discard the partial arrangement if insertion/recovery already
     // tripped the standing budget. The final audit also checks trip state at

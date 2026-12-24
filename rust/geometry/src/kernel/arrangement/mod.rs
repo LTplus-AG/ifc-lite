@@ -151,6 +151,7 @@ fn split_crossings(t: &Tri, raws: &[RawSeg]) -> Vec<mixed::Supported> {
         .iter()
         .map(|r| (super::interval::ilambda_cached(&r.a), super::interval::ilambda_cached(&r.b)))
         .collect();
+    let _z = crate::kernel::zz::time(3); crate::kernel::zz::add(3, n * n.saturating_sub(1) / 2);
     let mut splits: Vec<Vec<ImplicitPoint>> = vec![Vec::new(); n];
     for k in 0..n {
         let (ka, kb) = ((&iv[k].0, &raws[k].a), (&iv[k].1, &raws[k].b));

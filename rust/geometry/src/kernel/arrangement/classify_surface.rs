@@ -77,6 +77,7 @@ pub(super) fn local_band_or_parallel(
 /// First triangle of `others` that carries `c` on its face AND is near-parallel
 /// to the sub-triangle whose raw normal is `n_own` ([`coincident_planes`]).
 pub(super) fn on_surface_normal(c: [f64; 3], n_own: [f64; 3], others: &[Tri]) -> Option<[f64; 3]> {
+    crate::kernel::zz::add(9, others.len());
     others
         .iter()
         .find_map(|t| on_surface_tri(c, t).filter(|n| coincident_planes(n_own, *n)))
@@ -136,7 +137,7 @@ pub(super) fn on_surface_normal(c: [f64; 3], n_own: [f64; 3], others: &[Tri]) ->
 /// requires the proposed shared patch to fit that same plane envelope.
 pub(super) fn near_on_surface_normal(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> Option<[f64; 3]> {
     let mut band = *paired_band;
-    band.observe_point(&c);
+    band.observe_point(&c); crate::kernel::zz::add(9, others.len());
     others
         .iter()
         .enumerate()
@@ -187,6 +188,7 @@ pub(super) fn surface_normal_near_a(
 pub(super) fn has_nonopposed_surface(c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], others: &[Tri], paired_band: &NearBand, adjacency: &OnceCell<AdjacentFaces>) -> bool {
     let mut band = *paired_band;
     band.observe_point(&c);
+    crate::kernel::zz::add(9, others.len());
     others.iter().enumerate().any(|(i, t)| on_surface_tri(c, t)
         .or_else(|| near_shared_patch(c, n_own, own, own_exact, others, i, &band, adjacency))
         .is_some_and(|n| coincident_planes(n_own, n) && dot3(n_own, n) >= 0.0))

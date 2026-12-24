@@ -18,6 +18,7 @@ pub(crate) mod abutting;
 pub mod arrangement;
 pub mod broadphase;
 pub mod budget;
+pub mod zz;
 pub mod coplanar;
 pub mod fixed;
 // Public because `fixed::Lam` (a `pub type`) and the `pub` cached-lambda

@@ -63,6 +63,7 @@ pub(crate) fn insert_point(mesh: &mut Mesh2d, it: &Interner, p: Vid) {
     } else {
         None
     };
+    crate::kernel::zz::add(4, 1); crate::kernel::zz::add(5, mesh.tris.len());
     let mut cavity = Vec::new();
     for ti in 0..mesh.tris.len() {
         let tri = mesh.tris[ti];

@@ -11,6 +11,7 @@ use crate::kernel::{arrangement::Tri, near_band::NearBand};
 
 pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(cutter: &mut [Tri], host: &[Tri]) -> usize {
     if cutter.is_empty() || host.is_empty() { return 0; }
+    let _z = crate::kernel::zz::time(0);
     let (mut welded, mut band) = (0usize, NearBand::default());
     [cutter as &[Tri], host].into_iter().for_each(|t| band.observe_tris(t));
     let host_verts = crate::kernel::near_band::exact_vertex_set(host); // #3353 N-ary half

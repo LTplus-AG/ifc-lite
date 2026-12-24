@@ -66,6 +66,7 @@ impl<'a> BoundaryCentroid<'a> {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in super::super) fn on_surface(&self, others: &[Tri]) -> bool {
         use crate::kernel::rational::{orient2d_exact_pt, orient3d_exact_pt};
+        crate::kernel::zz::add(9, others.len());
         for t in others {
             if budget::tripped() { return false; }
             if self.interval.as_ref().is_some_and(|c| {

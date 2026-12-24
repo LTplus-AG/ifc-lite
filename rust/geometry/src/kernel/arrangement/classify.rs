@@ -489,6 +489,7 @@ pub(super) fn boolean_vids_components(
     bc: &BComponents,
     op: BoolOp,
 ) -> (Vec<[Vid; 3]>, bool) {
+    let _z = crate::kernel::zz::time(10);
     use std::collections::HashSet;
     let ext_a = operand_extent(a);
     let a_closed = std::cell::OnceCell::new();

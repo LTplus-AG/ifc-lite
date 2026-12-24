@@ -35,7 +35,8 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
     let mut cop_b: Vec<Vec<SupportedClip>> = (0..b.len()).map(|_| Vec::new()).collect();
     let mut pt_a: Vec<Vec<ImplicitPoint>> = (0..a.len()).map(|_| Vec::new()).collect();
     let mut pt_b: Vec<Vec<ImplicitPoint>> = (0..b.len()).map(|_| Vec::new()).collect();
-    let pairs = crate::kernel::broadphase::candidate_pairs(a, b);
+    let z0 = crate::kernel::zz::time(14);
+    let pairs = crate::kernel::broadphase::candidate_pairs(a, b); crate::kernel::zz::add(2, pairs.len());
     for (i, j) in pairs {
         // Deterministic escalation guardrail (#1109): stop accumulating
         // intersections once this boolean has blown its BigRational budget. The
@@ -68,6 +69,7 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
             TriTri::None => {}
         }
     }
+    drop(z0); let z1 = crate::kernel::zz::time(12);
     // Per-ORIGINAL-triangle "had a coplanar overlap with the other operand" flag,
     // captured BEFORE `build` drains the coplanar-constraint accumulators.
     let cop_parent_a: Vec<bool> = cop_a.iter().map(|c| !c.is_empty()).collect();
@@ -76,6 +78,7 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
     let mut generated = Vec::new();
     let mut ca = mixed::build(a, &raw_a, &cop_a, &mut generated, has_coplanar);
     let mut cb = mixed::build(b, &raw_b, &cop_b, &mut generated, has_coplanar);
+    drop(z1); if a.len() + b.len() > 5000 { eprintln!("ZZ after build: esc {} tripped {}", crate::kernel::budget::element_count(), crate::kernel::budget::tripped()); } let z2 = crate::kernel::zz::time(13);
     if let Some(prepared) = mixed::prepare_generated(&generated) {
         mixed::propagate_prepared(a, &mut ca, &prepared, &mut pt_a);
         mixed::propagate_prepared(b, &mut cb, &prepared, &mut pt_b);
@@ -83,6 +86,7 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
     // Both operands have finished propagation, the last reader of the raw and
     // coplanar accumulators, so release them before retriangulation's peak.
     drop((raw_a, raw_b, cop_a, cop_b, generated));
+    drop(z2); let _z3 = crate::kernel::zz::time(11);
     // 3. re-triangulate each operand over the SHARED interner ⇒ conforming surfaces
     let mut interner = Interner::new();
     let mut unrecovered = 0usize;
@@ -90,6 +94,7 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
         retriangulate_each(a, &ca.constraints, &pt_a, &cop_parent_a, &mut interner, &mut unrecovered, None);
     let (tris_b, coplanar_b, component_b) =
         retriangulate_each(b, &cb.constraints, &pt_b, &cop_parent_b, &mut interner, &mut unrecovered, Some(parent_component_b));
+    if a.len() + b.len() > 5000 { eprintln!("ZZ after retri: esc {} tripped {}", crate::kernel::budget::element_count(), crate::kernel::budget::tripped()); }
     let n_pts = interner.len();
     Arrangement {
         interner,

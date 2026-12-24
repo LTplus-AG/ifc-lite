@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Find the exact crossed channel, retaining the existing conservative AABB
 /// prefilter and source triangle traversal order.
 fn crossed_channel(mesh: &mut Mesh2d, it: &Interner, a: Vid, b: Vid) -> Vec<usize> {
-    let axis = mesh.axis;
+    let axis = mesh.axis; crate::kernel::zz::add(6, mesh.tris.len());
     // Does any open edge of `tri` PROPERLY cross the open segment (a,b)? The
     // dominant cost of constraint recovery (#1109): runs per triangle for every
     // constraint sub-segment. Each vertex's side of the (a,b) line is computed

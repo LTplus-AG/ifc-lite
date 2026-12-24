@@ -190,7 +190,9 @@ pub fn element_cap() -> Option<u64> {
 /// Begin a boolean operation: reset the per-op escalation counter and snapshot
 /// the cap. Call once at every public boolean entry in [`crate::csg`].
 #[inline]
+pub fn zz_fold() { super::zz::fold(COUNT.with(Cell::get), incidence_work::zz_op()); }
 pub fn begin() {
+    zz_fold();
     incidence_work::begin();
     crate::progress::tick();
     // Fold the just-finished op's count into the global peak (calibration).

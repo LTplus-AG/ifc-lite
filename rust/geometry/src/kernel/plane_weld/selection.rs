@@ -124,6 +124,7 @@ pub(super) fn select<'a>(
     if !point.iter().all(|c| c.is_finite()) {
         return None;
     }
+    crate::kernel::zz::add(1, faces.len()); crate::kernel::zz::add(0, 1);
     let mut nearest: Option<(f64, f64, &Face)> = None;
     for face in faces {
         let Some((distance2, d)) = face.weld_distance(point) else { continue };

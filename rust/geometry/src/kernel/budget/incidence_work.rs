@@ -25,6 +25,7 @@ thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static LIMIT: Cell<u64> = const { Cell::new(OP_LIMIT) };
 }
+pub(super) fn zz_op() -> u64 { OP.with(Cell::get) }
 pub(super) fn begin() { OP.with(|v| v.set(0)); }
 pub(super) fn begin_element() {
     ELEMENT.with(|v| v.set(0)); ACTIVE.with(|v| v.set(true));

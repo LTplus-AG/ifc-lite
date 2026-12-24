@@ -255,6 +255,10 @@ export function prepareInstancedRender(shard: DecodedInstancedShard): InstancedR
       const inst = insts[i];
       const mat = composeInstanceMatrix(inst.transform, tmpl.origin);
       const anchor = composeInstanceAnchor(inst.transform, tmpl.origin);
+      if (inst.offset) {
+        const [x, y, z] = inst.offset; // IFC Z-up to Y-up, as in the anchor
+        [x, z, -y].forEach((delta, axis) => { anchor[axis] += delta; mat[12 + axis] += delta; });
+      }
       // Every occurrence starts unselected; the flags carry only its finish (#5984).
       const flags = packInstanceFinish(inst.metallic, inst.roughness);
       writeInstanceRecord(dv, i * INSTANCE_STRIDE_BYTES, mat, inst.entityId, inst.color, flags);

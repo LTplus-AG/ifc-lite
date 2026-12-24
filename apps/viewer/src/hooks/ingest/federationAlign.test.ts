@@ -20,6 +20,7 @@ import assert from 'node:assert';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, EntityWorldAabb, GeometryResult, MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import { alignGeometryToReference, type ModelSpatialPlacement } from './federationAlign.js';
+import { bringToLevel, heldLift } from '@/lib/held-lift';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 
 function mapConversion(over: Partial<MapConversion>): MapConversion {
@@ -194,6 +195,26 @@ describe('alignGeometryToReference — the world AABB rides with the vertices (#
     assert.ok(mesh.normals);
     assert.ok(Math.abs(mesh.normals[0] - 0.8944272) < 1e-6);
     assert.ok(Math.abs(mesh.normals[1] - 0.4472136) < 1e-6);
+  });
+
+  it('aligns a model lifted in Exploded as if it stood at its loaded height (#14935)', async () => {
+    const align = async (mesh: MeshData) => {
+      await alignGeometryToReference(geometry([mesh]), georef({ factorZ: 4 }), georef({ factorZ: 1 }));
+      return Array.from(mesh.positions);
+    };
+    const lifted = boxMesh(12, [1, 2, 3], [2, 3, 4]);
+    bringToLevel([lifted], new Map([[12, 5]]));
+    assert.equal(lifted.positions[1], 7, 'setup: lifted by 5');
+    assert.deepEqual(await align(lifted), await align(boxMesh(12, [1, 2, 3], [2, 3, 4])));
+    assert.equal(heldLift(lifted), 0);
+  });
+
+  it('a refused alignment leaves a model lifted in Exploded at its height (#14935)', async () => {
+    const lifted = boxMesh(12, [1, 2, 3], [2, 3, 4]), broken = boxMesh(13, [NaN, 0, 0], [1, 1, 1]);
+    bringToLevel([lifted], new Map([[12, 5]]));
+    const warn = mock.method(console, 'warn', () => {});
+    const status = await alignGeometryToReference(geometry([lifted, broken]), georef({ factorZ: 4 }), georef({ factorZ: 1 })).finally(() => warn.mock.restore());
+    assert.deepEqual([status, lifted.positions[1], heldLift(lifted)], ['failed', 7, 5]);
   });
 
   it('re-measures a meshed entity from its aligned vertices, not from its old box', async () => {
@@ -774,6 +795,21 @@ describe('alignGeometryToReference — inline point clouds ride with the meshes 
     assert.notEqual(points.chunk, before, 'a new chunk, so the old one is an intact rollback snapshot');
     assert.deepEqual(before.positions, sourcePositions, 'the old chunk keeps its source positions');
   });
+
+  for (const fails of [false, true]) {
+    it(`a switch to Exploded while the reprojection is prepared, which then ${fails ? 'fails: the model keeps its lift' : 'succeeds: aligned without the lift'} (#14935)`, async () => {
+      const box = () => boxMesh(37, [100, 200, 0], [110, 210, 10]);
+      const mesh = box(), plain = box(), bad = { pointClouds: [cloud([[3e8, 0, 0]])] };
+      const run = alignGeometryToReference({ ...geometry([mesh]), ...(fails ? bad : {}) }, utm32(), utm33());
+      bringToLevel([mesh], new Map([[37, 5]])); // what the switch does while the run waits
+      const warn = mock.method(console, 'warn', () => {});
+      const status = await run.finally(() => warn.mock.restore());
+      assert.equal(status, fails ? 'failed' : 'reprojected');
+      if (fails) bringToLevel([plain], new Map([[37, 5]]));
+      else await alignGeometryToReference(geometry([plain]), utm32(), utm33());
+      assert.deepEqual([worldAt(mesh, 0), heldLift(mesh)], [worldAt(plain, 0), fails ? 5 : 0]);
+    });
+  }
 
   it('refuses the alignment and publishes nothing when a cloud point cannot be reprojected', async () => {
     const origin: [number, number, number] = [105, 205, 5];

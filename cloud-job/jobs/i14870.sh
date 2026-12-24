@@ -40,7 +40,7 @@ if [ $GREEN = 0 ]; then
   red left-out-values $L/write.rs 's/let mut changed = std::mem::take(&mut pass.changed);/let mut changed = Vec::new();/'
   red merge-filter $L/merged.rs 's/finished.keep(changed, &target).into_iter()/changed.into_iter()/'
   red model-warnings $L/merged.rs 's/bake_stats.warnings.iter()/bake_stats.warnings.iter().take(0)/'
-  red repeated-ids $L/write.rs 's/if merge_target.is_none() { &src.duplicates }/if merge_target.is_none() || !src.duplicates.is_empty() { \&src.duplicates }/'
+  red repeated-ids $L/write.rs 's/src.duplicates.iter().map/src.duplicates.iter().filter(|_| merge_target.is_none()).map/'
   red class-spelling $L/refilter.rs 's/let class = class.name();/let class = upper;/'
 else say "no red proofs, the tests are not green"; fi
 # The engine: wasm-pack as the repository pins it.

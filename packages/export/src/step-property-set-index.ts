@@ -56,7 +56,7 @@ export function buildRelDefinesByPropertiesIndex(ctx: PropertySetContext, effect
 
 /** The relationship as the exporter will write it, including post-create edits
  * and source-backed reference retargets. */
-function writtenRelationLine(ctx: PropertySetContext, relId: number): string | null {
+export function writtenRelationLine(ctx: PropertySetContext, relId: number): string | null {
   try {
     return currentSetLine(ctx, relId);
   } catch {
@@ -69,17 +69,18 @@ function writtenRelationLine(ctx: PropertySetContext, relId: number): string | n
 function readRelation(line: string | null): DefinedRelation | null {
   if (line === null) return null;
   // The 5th argument is the list of related objects, the 6th nearly always one
-  // set. `[^()]`, not `[^)]`: the list must not open inside the match, or it
+  // set. No `(` in the class: the list must not open inside the match, or it
   // starts at the record's own `(` and a set OwnerHistory (`#5`) is read as a
   // related object, which kept an unshared set alive as an orphan (#5794).
+  // Plain references only: a `#3` in a comment names nothing (#14635).
   // Anchored at the record's own close (`stepRecordFrame`, #7682), so trivia
   // between its `)` and `;` does not hide the relation.
   const frame = stepRecordFrame(line);
-  const match = frame === null ? null : frameArgs(line, frame).match(/\(([^()]+)\)\s*,\s*#(\d+)\s*$/);
+  const match = frame === null ? null : frameArgs(line, frame).match(/\(([#\d,\s]+)\)\s*,\s*#(\d+)\s*$/);
   if (match) {
     return { related: Array.from(match[1].matchAll(/#(\d+)/g), ref => Number(ref[1])), setIds: [Number(match[2])] };
   }
-  // Several sets, a one-member set, or a comment between the arguments.
+  // Several sets, a one-member set, or a comment in or between the arguments.
   const slots = readStepSlots(line)?.slots;
   const setIds = [...new Set(slotReferences(slots?.[5]))];
   return setIds.length === 0 ? null : { related: slotReferences(slots?.[4]), setIds };

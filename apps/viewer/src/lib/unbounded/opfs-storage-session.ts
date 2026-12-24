@@ -66,12 +66,9 @@ interface ActiveSession {
 }
 
 export class OpfsStorageController {
-  private readonly host: OpfsStorageHost;
   private session: ActiveSession | null = null;
 
-  constructor(host: OpfsStorageHost) {
-    this.host = host;
-  }
+  constructor(readonly host: OpfsStorageHost) {}
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.host.probeSyncAccessHandle();

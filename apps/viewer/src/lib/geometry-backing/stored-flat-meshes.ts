@@ -33,15 +33,17 @@ type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'mod
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
-  constructor(model: Pick<Model, 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
+  readonly modelId: string;
+  constructor(model: Pick<Model, 'id' | 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
     super(t(reason, { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
+    this.modelId = model.id;
   }
 }
 
 /** The model is not the one the shapes were asked for any more: closed, loaded again, or some of it meshed again. */
 export class ModelShapesChangedError extends ModelShapesUnreadableError {
-  constructor(model: Pick<Model, 'name'>) {
+  constructor(model: Pick<Model, 'id' | 'name'>) {
     super(model, undefined, 'modelLoad.shapesChanged');
     this.name = 'ModelShapesChangedError';
   }
@@ -91,7 +93,8 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
 }
 
 /**
- * `stored` and the meshes in memory as one list in global ids. A re-mesh publishes all pieces
+ * `stored` and the meshes in memory as one list in global ids, with the model's index of now: a stored one has the
+ * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
  * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
  */
@@ -102,14 +105,15 @@ export function mergeStoredFlatMeshes(
   const model = state.models.get(modelId);
   if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
-  const edits = state.getMutationView(modelId);
+  const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
     if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    if (mesh.expressId === globalId) { merged.push(mesh); continue; }
+    if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;
+    if (modelIndex !== undefined) shell.modelIndex = modelIndex;
     merged.push(shell);
   }
   for (const mesh of resident) merged.push(mesh);
@@ -256,7 +260,7 @@ function storedElementAbsent(model: FederatedModel, state: ViewerState, present:
 export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
   const state = getViewerState();
   for (const entry of stored?.bound.values() ?? []) assertStillBound(entry);
-  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ name: '' });
+  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ id: modelId, name: '' });
   let { meshes } = geometry;
   for (const model of state.models.values()) {
     if (modelId === undefined ? model.visible === false : model.id !== modelId) continue;

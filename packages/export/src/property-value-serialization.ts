@@ -11,8 +11,8 @@
  * (#2472, #2488).
  */
 
-import { PropertyValueType, formatStepReal, largeIntegerDigits } from '@ifc-lite/data';
-import { escapeStepString, toStepInteger } from './step-serialization.js';
+import { PropertyValueType, formatStepReal } from '@ifc-lite/data';
+import { escapeStepString, stepIntegerDigits } from './step-serialization.js';
 
 /**
  * Serialize a property value to STEP format (e.g. IFCLABEL, IFCREAL, etc.).
@@ -90,7 +90,7 @@ export function serializePropertyValue(value: unknown, type: PropertyValueType):
     case PropertyValueType.Integer: {
       // No finite integer below 1e21 (NaN, Infinity, 1e21): the same `$` a
       // non-finite Real gets, never `IFCINTEGER(NaN)` or `IFCINTEGER(1e+21)` (#7679).
-      const digits = largeIntegerDigits(value) ?? toStepInteger(Math.round(Number(value)));
+      const digits = stepIntegerDigits(value);
       return digits === null ? '$' : `IFCINTEGER(${digits})`;
     }
 

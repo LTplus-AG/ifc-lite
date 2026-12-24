@@ -21,6 +21,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
@@ -279,11 +280,12 @@ export function useDrawingGeneration({
       setDrawingStatus('ready');
     } catch (error) {
       // Instanced shards still queued: the request waits for the queue to move and cuts again
-      // (`useDrawingRequests`), or ends in an error when it stops moving.
+      // (`useDrawingRequests`), or ends in an error when it stops moving. The same for shapes moved while they were read.
       if (error instanceof DrawingGeometryPendingError) {
         if (isCurrent()) setDrawingProgress(0, 'Waiting for instanced geometry...');
         throw error;
       }
+      if (error instanceof ShapesMovedError) throw error;
       console.error('Drawing generation failed:', error);
       if (isCurrent()) setDrawingError(error instanceof Error ? error.message : 'Generation failed');
     } finally {

@@ -94,7 +94,7 @@ export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: View
   for (const { id, name, meshes, count, frame, place, edits } of drawn) {
     const now = state.models.get(id)?.geometryResult;
     if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame || shapesEditedSince(edits, state, id)
-      || !placementSnapshotIsCurrent(place, state)) throw new ModelShapesChangedError({ name });
+      || !placementSnapshotIsCurrent(place, state)) throw new ModelShapesChangedError({ id, name });
   }
 }
 

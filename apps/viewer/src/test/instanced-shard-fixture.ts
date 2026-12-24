@@ -12,8 +12,8 @@ export function loseInstancedPart(modelId: string): void {
 
 /** One template (a single triangle), one instance — hand-built IFNS bytes
  *  (see packed-instanced-decoder.ts's documented layout) so the test needs
- *  no WASM / Rust fixture. */
-export function buildShardBytes(entityId: number): ArrayBuffer {
+ *  no WASM / Rust fixture. The instance stands at `[x, y, z]`, Z up. */
+export function buildShardBytes(entityId: number, [x, y, z] = [0, 0, 0]): ArrayBuffer {
   const HEADER_WORDS = 8;
   const TEMPLATE_BYTES = 48;
   const INSTANCE_BYTES = 88;
@@ -59,7 +59,7 @@ export function buildShardBytes(entityId: number): ArrayBuffer {
   dv.setFloat32(o, 1, true); o += 4;
   dv.setFloat32(o, 1, true); o += 4;
   dv.setFloat32(o, 1, true); o += 4;
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const identity = [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
   for (const v of identity) { dv.setFloat32(o, v, true); o += 4; }
 
   // Data: positions/normals (a degenerate but well-formed triangle), indices.

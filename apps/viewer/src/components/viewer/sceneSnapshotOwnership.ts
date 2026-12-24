@@ -294,9 +294,8 @@ interface PendingColdCapture {
   /** Another load registered before this one's geometry arrived. */
   replaced(): void;
   /**
-   * The load's first sync uploads directly instead of streaming (a renderer that
-   * finished starting after the stream ended, #7032): nothing is queued, so no
-   * finalize could complete a capture, and none is armed.
+   * The load's first sync uploads directly instead of streaming: nothing is
+   * queued, so no finalize could complete a capture, and none is armed.
    */
   notStreamed(): void;
 }

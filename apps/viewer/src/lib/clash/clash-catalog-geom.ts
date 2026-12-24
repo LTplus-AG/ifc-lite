@@ -17,6 +17,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { ClashElementRef, ClashRuleCoverage } from '@ifc-lite/clash';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
+import { assertShapesHeld } from './clash-released-shapes';
 import {
   absorbF32WorldBounds,
   exactInstancedBoundsScan,
@@ -144,6 +145,7 @@ export function decodeCatalogElementGeometry(
 ): { positions: Float32Array; indices: Uint32Array } {
   if (catalog.kind[idx] === 0) {
     const parts = catalog.flatParts[idx];
+    if (parts) assertShapesHeld(parts);
     return parts ? decodeFlatElementGeometry(parts) : { positions: new Float32Array(0), indices: new Uint32Array(0) };
   }
   const slot = catalog.instSlotOfElem[idx];
@@ -198,6 +200,7 @@ export function computeExactElementAabb(
   }
   const parts = catalog.flatParts[idx];
   if (!parts) return false;
+  assertShapesHeld(parts);
   EXACT_AABB_SCRATCH[0] = Infinity; EXACT_AABB_SCRATCH[1] = Infinity; EXACT_AABB_SCRATCH[2] = Infinity;
   EXACT_AABB_SCRATCH[3] = -Infinity; EXACT_AABB_SCRATCH[4] = -Infinity; EXACT_AABB_SCRATCH[5] = -Infinity;
   for (let p = 0; p < parts.length; p += 1) {

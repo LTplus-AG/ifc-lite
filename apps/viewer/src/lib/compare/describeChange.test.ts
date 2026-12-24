@@ -53,12 +53,6 @@ describe('summarizeGeometryChange (#1197)', () => {
     assert.ok(summary.movedDistance > 0);
     assert.ok(Math.abs(summary.sizeDelta.x - 0.5) < 1e-6);
   });
-
-  it('treats a missing side as a (re)shaped change, never a phantom move', () => {
-    const summary = summarizeGeometryChange(null, box([0, 0, 0], [1, 1, 1]))!;
-    assert.strictEqual(summary.movedDistance, 0);
-    assert.strictEqual(summary.reshaped, true);
-  });
 });
 
 // ── USERDEFINED enum qualifier (#1401) ────────────────────────────────
@@ -349,9 +343,9 @@ describe('describeChange - a geometry-less product that was re-georeferenced', (
     entry.base!.ref = { modelId: 'A', localId: 1, globalId: 1, meshed: true };
     entry.head!.ref = { modelId: 'B', localId: 1, globalId: 1, meshed: true };
     const detail = describeChange(entry, modelsFor(aStore, bStore));
-    // Falls through to the box comparison, whose missing-side answer is
-    // "reshaped" — the honest reading for a meshed entity we cannot bound.
-    assert.strictEqual(detail!.geometry!.reshaped, true);
+    // It is drawn on both sides and has no box on either, so how it changed is not known (#14846).
+    assert.strictEqual(detail!.geometry!.unmeasured, true);
+    assert.strictEqual(detail!.geometry!.reshaped, false);
     assert.strictEqual(detail!.geometry!.movedDistance, 0);
   });
 
@@ -375,6 +369,12 @@ describe('describeChange - a geometry-less product that was re-georeferenced', (
     entry.base!.ref = { modelId: 'A', localId: 1, globalId: 1, meshed: true };
     const detail = describeChange(entry, models);
     assert.strictEqual(detail!.geometry!.reshaped, true);
+    assert.strictEqual(detail!.geometry!.unmeasured, undefined);
+
+    // The head is drawn too, only its box is not known: nothing says that the shape changed (#14846).
+    entry.head!.ref = { modelId: 'B', localId: 1, globalId: 1, meshed: true };
+    const { movedDistance, reshaped, unmeasured } = describeChange(entry, models)!.geometry!;
+    assert.deepStrictEqual({ movedDistance, reshaped, unmeasured }, { movedDistance: 0, reshaped: false, unmeasured: true });
   });
 });
 

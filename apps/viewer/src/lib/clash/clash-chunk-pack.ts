@@ -21,6 +21,7 @@ import {
   WORKER_BASE_OVERHEAD_BYTES,
   type PackedPrototypes,
 } from './clash-worker-pool';
+import { assertShapesHeld } from './clash-released-shapes';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
 const INST_BIT = 0x8000_0000;
@@ -217,6 +218,7 @@ async function appendFlatElementToArenaSliced(
   };
   for (let p = 0; p < parts.length; p += 1) {
     await maybeYield();
+    assertShapesHeld([parts[p]]);
     const { mesh, placedOrigin } = parts[p];
     if (mesh.compact) {
       const d = mesh.compact.origin ?? ZERO_ORIGIN;
@@ -304,6 +306,7 @@ export async function packChunkBuffers(
       elemSlots[i] = flatSlot;
       const parts = catalog.flatParts[g];
       if (parts) {
+        assertShapesHeld(parts);
         const span = hasChunkOrigin || chunk.oversized || catalog.approxTris[g] >= LARGE_FLAT_TRIS
           ? await appendFlatElementToArenaSliced(parts, arena, chunkOrigin, signal)
           : appendFlatElementToArena(parts, arena);

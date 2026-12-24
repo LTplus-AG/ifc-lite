@@ -6,7 +6,7 @@
  * #14588: how copy, mirror, split and rooms write a relation naming several
  * sets. IFC4 and IFC4X3 spell it `IFCPROPERTYSETDEFINITIONSET((#a,#b))`,
  * whichever form the opened file used; IFC2X3 has no such type, so every
- * relation names one set. Each element reads back with the sets it had.
+ * relation names one set, and one relation names each set (#14635). Each element reads back with the sets it had.
  */
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -157,7 +157,10 @@ describe.each(['typed', 'bare'] as const)('#14588 a relation of several sets, op
         const { s, added } = await edited();
         const text = s.save('IFC2X3');
         expect(text).toContain("FILE_SCHEMA(('IFC2X3'))");
-        for (const { definition } of relations(text)) expect(definition).toMatch(/^#\d+$/);
+        const definitions = relations(text).map(({ definition }) => definition);
+        for (const definition of definitions) expect(definition).toMatch(/^#\d+$/);
+        expect(new Set(definitions).size, '#14635 one relation names each set').toBe(definitions.length);
+        for (const { related } of relations(text)) expect(new Set(related).size, 'an element is listed once').toBe(related.length);
         const ids = [...text.matchAll(/^#\d+=IFCRELDEFINESBYPROPERTIES\('([^']*)'/gm)].map(match => match[1]);
         expect(new Set(ids).size, 'GlobalIds are unique').toBe(ids.length);
         await expectSets(s, text, added);

@@ -72,6 +72,7 @@ import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { setCached } from '../services/cacheService.js';
 import { useIfcLoader } from './useIfcLoader.js';
+import { isUnconfirmedCacheContent } from './ingest/cacheRevalidation.js';
 import { getOpfsFastReopen, registerOpfsFastReopen } from './opfsReopenBridge.js';
 import { registerPickStarter } from './ingest/pickStart.js';
 
@@ -356,6 +357,12 @@ describe('useIfcLoader — a cache HIT reports the geometry fidelity it served (
   });
 });
 
+it('#14860 contents from an entry without a full hash are not known to be the ones in the file', async () => {
+  await captureCacheHitPayload('cache-hit-no-hash.ifc', 'fast', 'low');
+  const [model] = useViewerStore.getState().models.values();
+  assert.ok(model?.ifcDataStore, 'the cached contents are shown');
+  assert.equal(isUnconfirmedCacheContent(model.ifcDataStore), true);
+});
 
 it('#12980 a refused OPFS adoption resumes the normal cache load after its primary reset', async t => {
   const priorHandler = getOpfsFastReopen();

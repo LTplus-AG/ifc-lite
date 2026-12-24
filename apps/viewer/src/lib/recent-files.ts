@@ -39,6 +39,8 @@ interface CachedFileRecord {
   size: number;
   type: string;
   timestamp: number;
+  /** The file's own date. Records written before #14864 lack it. */
+  lastModified?: number;
 }
 
 export interface RecentFileEntry {
@@ -208,6 +210,7 @@ export async function cacheFileBlobs(files: File[]): Promise<void> {
       size: file.size,
       type: file.type,
       timestamp: Date.now(),
+      lastModified: file.lastModified,
     }));
     if (records.length === 0) return;
 
@@ -290,7 +293,10 @@ export async function getCachedFile(target: string | RecentFileEntry): Promise<F
       req.onerror = () => reject(req.error);
     });
     if (!result) return null;
-    const file = new File([result.blob], result.name, { type: result.type || 'application/octet-stream' });
+    // Without its date the file would count as changed now, and its stored model would be deleted (#14864).
+    // 0 stands for an unknown date: the stored model is then checked by content.
+    const lastModified = result.lastModified ?? (result.blob instanceof File ? result.blob.lastModified : 0);
+    const file = new File([result.blob], result.name, { type: result.type || 'application/octet-stream', lastModified });
     markLocalModelFiles([file]);
     return file;
   } catch (err) {

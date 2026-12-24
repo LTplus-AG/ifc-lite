@@ -357,10 +357,11 @@ describe('storage worker while tiles load (#14653)', () => {
     const { storage, client } = tab(opfs);
     await indexStreamed(client, 3);
     storage.unreadable = request => request.kind === 'readTileProducts' && request.tileId !== 3;
-    const ids = Uint32Array.of(1);
+    const detached = new ArrayBuffer(4);
+    structuredClone(detached, { transfer: [detached] });
     const results = await Promise.race([
       Promise.allSettled([
-        client.readCachedTile(1), client.lookupTileSideData(ids, [ids.buffer, ids.buffer]), // never sent
+        client.readCachedTile(1), client.writeCachedTile(1, detached), // never sent
         client.readTileProducts(1), client.readTileProducts(2), client.readTileProducts(3),
       ]),
       settled().then(() => 'a request got no answer'),

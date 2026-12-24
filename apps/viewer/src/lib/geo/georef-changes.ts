@@ -8,7 +8,13 @@
  * the panel shows, the count of a STEP export with the records that export edits.
  */
 
-import { computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
+import type { TranslationKey } from '@/i18n';
+import { declaresMapConversionScaled, isExpressibleMapUnit } from '@ifc-lite/export';
+import {
+  computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, parseSourceHeader,
+  type IfcDataStore, type MapConversion,
+} from '@ifc-lite/parser';
+import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
 
@@ -19,6 +25,11 @@ function differs(edited: object | undefined, shown: object | undefined): boolean
   const values = shown as Record<string, unknown> | undefined;
   return Object.entries(edited ?? {}).some(([field, value]) => stated(value) !== stated(values?.[field]));
 }
+
+/** The scale and the factors of a conversion, 1 where it states none. */
+const scales = (conversion: MapConversion | undefined) => ({
+  scale: conversion?.scale ?? 1, factorX: conversion?.factorX ?? 1, factorY: conversion?.factorY ?? 1, factorZ: conversion?.factorZ ?? 1,
+});
 
 type Axis = Partial<Pick<MapConversion, 'xAxisAbscissa' | 'xAxisOrdinate'>>;
 
@@ -54,7 +65,7 @@ export function changesAxis(file: Axis | undefined, edited: Axis): boolean {
 
 /**
  * Whether the edits change the georeferencing the panel shows for the file. Undo restores a shown value, so a missing
- * coordinate of an existing conversion is 0, and a missing scale is the default 1 the panel shows for it.
+ * coordinate of an existing conversion is 0, and a missing scale or factor is the default 1 the model is shown with.
  * Without a data store there is nothing to compare with, and every entry counts.
  */
 export function changesGeoreferencing(
@@ -65,11 +76,26 @@ export function changesGeoreferencing(
   const conversion = mergeMapConversion(file?.mapConversion, undefined);
   const { xAxisAbscissa, xAxisOrdinate, ...others } = edits.mapConversion ?? {};
   return changesAxis(conversion, { xAxisAbscissa, xAxisOrdinate })
-    || differs(others, conversion && { ...conversion, scale: conversion.scale ?? 1 })
+    || differs(others, conversion && { ...conversion, ...scales(conversion) })
     || differs(edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
 }
 
 type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;
+
+const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'];
+const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
+
+/** The file's first record of `types`. */
+function firstRecord(dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[]) {
+  // @raw-entity-enumeration-ok the record of the file that the STEP export edits in place; a deleted one is replaced by a new record
+  const id = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).find(candidate => !view?.isDeleted(candidate));
+  // @raw-entity-enumeration-ok point read of the record found above
+  const ref = id === undefined ? undefined : dataStore?.entityIndex?.byId.get(id);
+  return ref && dataStore?.source?.length ? new EntityExtractor(dataStore.source).extractEntity(ref) : null;
+}
+
+/** The STEP export writes the three factors together or not at all. */
+const allFactors = (edited: Partial<MapConversion> | undefined): boolean => FACTORS.every(field => Number.isFinite(edited?.[field]));
 
 /** Whether writing `edited` over the file's first record of `types` changes it. Without a record a new one is written. */
 function changesRecord(
@@ -77,16 +103,13 @@ function changesRecord(
 ): boolean {
   const entries = Object.entries(edited ?? {}).filter(([, value]) => value !== undefined);
   if (entries.length === 0) return false;
-  // @raw-entity-enumeration-ok the record of the file that the STEP export edits in place; a deleted one is replaced by a new record
-  const id = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).find(candidate => !view?.isDeleted(candidate));
-  // @raw-entity-enumeration-ok point read of the record found above
-  const ref = id === undefined ? undefined : dataStore?.entityIndex?.byId.get(id);
-  const record = ref && dataStore?.source?.length ? new EntityExtractor(dataStore.source).extractEntity(ref) : null;
+  const record = firstRecord(dataStore, view, types);
   if (!record) return true;
   const names = getAttributeNamesAcrossSchemas(record.type);
   return entries.some(([field, value]) => {
     const slot = names.indexOf(field.charAt(0).toUpperCase() + field.slice(1));
     if (slot < 0) return false; // no attribute of this record, so the export does not write it
+    if (FACTORS.some(factor => factor === field) && !allFactors(edited)) return false;
     if (field === 'mapUnit' && value !== '') return true; // the export always writes a unit as a new record
     return (value === '' ? null : value) !== (record.attributes[slot] ?? null);
   });
@@ -100,6 +123,48 @@ function changesRecord(
 export function writesGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
 ): boolean {
-  return changesRecord(dataStore, view, ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'], edits?.mapConversion)
+  return changesRecord(dataStore, view, CONVERSIONS, edits?.mapConversion)
     || changesRecord(dataStore, view, ['IFCPROJECTEDCRS'], edits?.projectedCRS);
+}
+
+/**
+ * Whether the edits hold a value that a STEP file of `schemaVersion` does not get: a unit the export cannot write, which
+ * leaves the CRS without one, or a changed factor. Only IfcMapConversionScaled has factors: the export fills those of
+ * such a record, or writes a new one where the schema has the class. It does not turn the file's plain IfcMapConversion
+ * into one.
+ */
+function losesValues(
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+): boolean {
+  const unit = edits?.projectedCRS?.mapUnit;
+  if (unit && !isExpressibleMapUnit(unit)) return true;
+  const edited = edits?.mapConversion;
+  if (FACTORS.every(field => edited?.[field] === undefined)) return false;
+  const shown = scales(dataStore ? extractGeoreferencingOnDemand(dataStore)?.mapConversion : undefined);
+  if (FACTORS.every(field => (edited?.[field] ?? shown[field]) === shown[field])) return false;
+  if (!allFactors(edited)) return true;
+  const record = firstRecord(dataStore, view, CONVERSIONS);
+  if (record) return record.type.toUpperCase() !== 'IFCMAPCONVERSIONSCALED';
+  // The export keeps the file's own FILE_SCHEMA (IFC4X3_RC4, say) unless it converts to another schema.
+  const target = mapStepSchema(schemaVersion);
+  const header = dataStore?.schemaVersion !== target ? undefined
+    : dataStore.sourceHeader ?? (dataStore.source?.length ? parseSourceHeader(dataStore.source) : undefined);
+  return !declaresMapConversionScaled(header?.schemaIdentifiers?.[0] ?? target);
+}
+
+/**
+ * A model's pending georeferencing edits. `edited` is what the warnings before they are lost count, `written` whether
+ * the model's own file gets any of them, and `leftOut` the note to show when it does not get all. One edit can do both:
+ * a plain IfcMapConversion takes new Eastings but not the factors changed beside them (#14804).
+ */
+export function pendingGeoreferencing(
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+): { edited: boolean; written: boolean; leftOut: TranslationKey | null } {
+  if (schemaVersion === 'IFC5') {
+    const edited = changesGeoreferencing(dataStore, edits);
+    return { edited, written: false, leftOut: edited ? 'exportDialog.ifcxGeorefNote' : null };
+  }
+  const written = writesGeoreferencing(dataStore, edits, view);
+  const leftOut = written ? losesValues(schemaVersion, dataStore, edits, view) : changesGeoreferencing(dataStore, edits);
+  return { edited: written || leftOut, written, leftOut: leftOut ? 'exportDialog.georefNotWrittenNote' : null };
 }

@@ -181,6 +181,10 @@ const WALL: [[f64; 2]; 4] = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
 /// Millimetres, metres and feet.
 const UNITS: [f64; 3] = [1000.0, 1.0, 1.0 / 0.3048];
 
+fn reasons(failures: &[BoolFailure]) -> Vec<&BoolFailureReason> {
+    failures.iter().map(|f| &f.reason).collect()
+}
+
 fn volume_m3(mesh: &Mesh, unit: f64) -> f64 {
     ifc_lite_testkit::mesh::signed_volume(&mesh.positions, &mesh.indices) / unit.powi(3)
 }
@@ -210,7 +214,13 @@ fn a_half_space_that_covers_the_wall_leaves_nothing() {
                 let (mesh, failures) = clip(&WALL, 3.0 + above, "T", cutter, unit);
                 let what = format!("unit {unit}, {cutter:?}, plane {above} m above the wall");
                 assert_eq!(mesh.triangle_count(), 0, "{what}");
-                assert!(failures.is_empty(), "{what}: an exact cut is no failure: {failures:?}");
+                // Only the kernel's cut can take a strip with it, so only that is on record.
+                match cutter {
+                    Cutter::Bounded => {
+                        assert_eq!(reasons(&failures), [&BoolFailureReason::DifferenceEmptiedHost], "{what}");
+                    }
+                    _ => assert!(failures.is_empty(), "{what}: an exact cut is no failure: {failures:?}"),
+                }
             }
         }
     }
@@ -258,16 +268,16 @@ fn a_thin_layer_above_a_bounded_cut_is_not_dropped() {
     }
 }
 
-/// The kernel's grid takes a side 2^-18 m beyond the wall's end and one as much
-/// before it for the same side, so nothing is left of the wall in either case.
-/// The second should leave a strip of 3.8 micrometres, and that is on record.
+/// The kernel takes a side 2^-18 m beyond the wall's end and one as much before
+/// it for the same side, so nothing is left of the wall in either case. The
+/// second should leave a strip of 3.8 micrometres: both are on record.
 #[test]
 fn a_wall_that_reaches_past_the_boundary_does_not_go_without_a_record() {
     let step = 2.0_f64.powi(-18);
-    for (right, recorded) in [(4.0 + step, false), (4.0 - step, true)] {
+    for right in [4.0 + step, 4.0 - step] {
         let (mesh, failures) = clip(&WALL, 3.0001, "T", Cutter::BoundedTo(right), 1.0);
-        let lost = failures.iter().any(|f| f.reason == BoolFailureReason::DifferenceEmptiedHost);
-        assert_eq!((mesh.triangle_count(), lost), (0, recorded), "right side at {right}: {failures:?}");
+        assert_eq!(mesh.triangle_count(), 0, "right side at {right}");
+        assert_eq!(reasons(&failures), [&BoolFailureReason::DifferenceEmptiedHost], "right side at {right}");
     }
 }
 

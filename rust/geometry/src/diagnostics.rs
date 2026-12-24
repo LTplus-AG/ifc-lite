@@ -125,12 +125,12 @@ pub enum BoolFailureReason {
     },
     /// Catch-all for kernel-specific errors (free-form string).
     KernelError(String),
-    /// A polygonal-bounded half-space removed the whole host in the kernel, and
-    /// the file's own numbers do not prove that it covers the host: a side ends
-    /// just short of it, or the boundary is concave. The kernel's grid (1/65536
-    /// of a file unit) can swallow a strip that thin, so the result stands but
-    /// is on record. Until #14808 this named a half-space whose cut was ignored
-    /// because it emptied a host near its own faces (#821).
+    /// A polygonal-bounded half-space removed the whole host. That is most often
+    /// what the file says, and the result stands. It is on record because the
+    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
+    /// in a file in metres): a boundary that ends just short of the host removes
+    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
     /// in `BooleanClippingProcessor::leaf_operand`, so the operand resolved
@@ -247,7 +247,7 @@ impl fmt::Display for BoolFailureReason {
                 "boolean operand walk exhausted its per-item node visit budget; the item is dropped",
             ),
             BoolFailureReason::DifferenceEmptiedHost => f.write_str(
-                "DIFFERENCE removed the entire host; not proven by the unrounded boundary",
+                "a bounded half-space removed the entire host",
             ),
             BoolFailureReason::ManifoldOutputDegenerate {
                 host_tris,

@@ -29,6 +29,8 @@ export interface LoadingSlice {
   error: string | null;
   /** Monotonic identity for stale error actions (#8947); never reset. */
   loadErrorSeq: number;
+  /** The `loadErrorSeq` of the last load that failed for want of browser storage; its card links to the stored models. */
+  storageFullErrorSeq: number | null;
   /**
    * Cancellation hook for an in-flight long-running operation (e.g.
    * streaming a 100M-point scan). UI components can show a Cancel
@@ -128,6 +130,7 @@ export const createLoadingSlice: StateCreator<LoadingSlice, [], [], LoadingSlice
   metadataProgress: null,
   error: null,
   loadErrorSeq: 0,
+  storageFullErrorSeq: null,
   activeStreamCanceller: null,
   activeLoadCanceller: null,
   loadCancelSeq: 0,

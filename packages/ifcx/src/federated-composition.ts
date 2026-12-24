@@ -24,6 +24,7 @@ import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLos
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
+import { leaveOutNamedOverrides } from './named-overrides.js';
 import type {
   ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult, PreComposedNode,
 } from './federated-types.js';
@@ -88,6 +89,8 @@ export function composeFederated(
   onProgress?.('merging', 100);
   onProgress?.('inheritance', 0);
 
+  const composed = new Map<string, ComposedNodeWithSources>();
+  leaveOutNamedOverrides(preComposed, composed, maxInheritDepth);
   noteLostAliases(preComposed, lostEdges);
 
   // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
@@ -107,8 +110,6 @@ export function composeFederated(
   onProgress?.('tree', 0);
 
   // Phase 3: Build composed tree
-  const composed = new Map<string, ComposedNodeWithSources>();
-
   for (const [path] of preComposed) {
     if (!composed.has(path)) {
       composeNode(path, preComposed, composed, new Set(), layers);

@@ -15,7 +15,7 @@ import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { checkBakedNodes, outputFaultReader } from './baked-nodes.js';
 import { ownKeys } from './carrier.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition } from './embedded-definitions.js';
-import { danglingEdges, IFC_ATTRIBUTES, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
+import { danglingEdges, ignoredNodes, IFC_ATTRIBUTES, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
 import { addAuthoredMesh, addBakedMeshes, type Report } from './export-meshes.js';
 import type { ExportElement, ExportIssue, ExportMesh, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes } from './export-scene-types.js';
 import { inputsUnknown, instanceFault, pinnedDefinition } from './export-status.js';
@@ -296,6 +296,9 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
   // In the order of their names, the parts of a body last.
   const rank = ({ name, part }: ExportMesh): string => (part === undefined ? `0${name}` : `1${part}`);
   for (const { meshes } of scene.elements) meshes.sort((a, b) => (rank(a) < rank(b) ? -1 : Number(rank(a) > rank(b))));
+  for (const { path, layer } of ignoredNodes(layers, composed)) {
+    report(path, 'dropped')('notMapped', `What ${layer} says of this node is left out, since layers are composed by the paths of nodes and not by child names`);
+  }
   for (const { path, edge, target } of danglingEdges(layers, composed, order)) {
     report(path, 'loss')('notMapped', `${edge} leads to ${target}, which the file does not hold`);
   }

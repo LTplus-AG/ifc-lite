@@ -18,10 +18,14 @@ export interface ResolvedLengthUnit {
   source: LengthUnitSource;
   /** Why the scale defaulted to metres; set only when `source` is `default`. */
   reason?: string;
+  /** The unit is declared, but a conversion factor in its chain is unusable: geometry refuses such a model (#7678). */
+  unusableFactor?: true;
 }
 
 export const declared = (scale: number): ResolvedLengthUnit => ({ scale, source: 'declared' });
 export const defaulted = (reason: string): ResolvedLengthUnit => ({ scale: 1.0, source: 'default', reason });
+export const unusableFactor = (): ResolvedLengthUnit =>
+  ({ ...defaulted('ConversionFactor is not a positive finite number'), unusableFactor: true });
 
 /**
  * The sentence both channels carry for a unit that defaulted to metres: the

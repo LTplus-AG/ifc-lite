@@ -19,7 +19,7 @@ interface AngleVector {
   units: string[];
 }
 
-const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
+const doc: { source: string[]; cases: AngleVector[]; geometryCases: AngleVector[] } = JSON.parse(
   readFileSync(
     new URL('../../../../../rust/core/tests/fixtures/plane_angle_scale_vectors.json', import.meta.url),
     'utf8',
@@ -28,7 +28,8 @@ const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
 
 describe('plane-angle unit shared vectors', () => {
   assert.equal(doc.cases.length, 7);
-  for (const vector of doc.cases) {
+  assert.equal(doc.geometryCases.length, 11);
+  for (const vector of [...doc.cases, ...doc.geometryCases]) {
     it(vector.name, () => {
       const text = doc.source.join('\n').replace('{units}', () => vector.units.join('\n'));
       const { planeAngleToRadians } = detectUnitsFromHeadTail(new TextEncoder().encode(text), new Uint8Array(0));

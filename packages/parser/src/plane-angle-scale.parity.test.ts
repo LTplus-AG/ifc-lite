@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { EntityExtractor } from './entity-extractor.js';
 import { projectPlaneAngleUnitToDegrees } from './georef-coordinate-operation.js';
-import { IfcParser } from './index.js';
+import { declaredPlaneAngleToRadians, IfcParser } from './index.js';
 import { extractProjectUnits } from './project-units.js';
 
 interface AngleVector {
@@ -20,9 +20,13 @@ interface AngleVector {
   units: string[];
 }
 
-const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
+const doc: { source: string[]; cases: AngleVector[]; geometryCases: AngleVector[] } = JSON.parse(
   readFileSync(new URL('../../../rust/core/tests/fixtures/plane_angle_scale_vectors.json', import.meta.url), 'utf8'),
 );
+
+const encode = (vector: AngleVector, assigned = '(#3)') => new TextEncoder().encode(
+  doc.source.join('\n').replace('(#3)', assigned).replace('{units}', () => vector.units.join('\n')));
+const parse = (source: Uint8Array) => new IfcParser().parseColumnar(source.slice().buffer);
 
 describe('plane-angle unit shared vectors', () => {
   it('carries the whole fixture', () => {
@@ -31,9 +35,8 @@ describe('plane-angle unit shared vectors', () => {
 
   for (const vector of doc.cases) {
     it(vector.name, async () => {
-      const text = doc.source.join('\n').replace('{units}', () => vector.units.join('\n'));
-      const source = new TextEncoder().encode(text);
-      const store = await new IfcParser().parseColumnar(source.buffer as ArrayBuffer);
+      const source = encode(vector);
+      const store = await parse(source);
       const displayed = extractProjectUnits(source, store.entityIndex).unitForMeasure('IfcPlaneAngleMeasure');
       expect((displayed?.siScale ?? NaN) / vector.radians).toBeCloseTo(1, 12);
 
@@ -45,4 +48,29 @@ describe('plane-angle unit shared vectors', () => {
       expect(((degrees ?? NaN) * Math.PI) / 180 / vector.radians).toBeCloseTo(1, 12);
     });
   }
+});
+
+describe('the plane-angle unit geometry is built with (#14664)', () => {
+  it('carries the whole list', () => {
+    expect(doc.geometryCases).toHaveLength(11);
+  });
+
+  for (const vector of [...doc.cases, ...doc.geometryCases]) {
+    it(vector.name, async () => {
+      const source = encode(vector);
+      const { entityIndex } = await parse(source);
+      expect((declaredPlaneAngleToRadians(source, entityIndex, 1) ?? 1) / vector.radians).toBeCloseTo(1, 12);
+    });
+  }
+
+  it('goes on to the next angle unit behind one with an unusable factor, and tells when there is none', async () => {
+    const skipped = doc.geometryCases.filter(({ name }) => name.includes('is skipped'));
+    expect(skipped).toHaveLength(4);
+    for (const vector of skipped) {
+      const alone = encode(vector);
+      expect(declaredPlaneAngleToRadians(alone, (await parse(alone)).entityIndex, 1), vector.name).toBeUndefined();
+      const source = encode({ ...vector, units: [...vector.units, '#10=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);'] }, '(#3,#10)');
+      expect(declaredPlaneAngleToRadians(source, (await parse(source)).entityIndex, 1), vector.name).toBe(0.001);
+    }
+  });
 });

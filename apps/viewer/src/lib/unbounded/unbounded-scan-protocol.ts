@@ -64,7 +64,7 @@ export type ScanReply =
   | { kind: 'scoutDone'; scout: ScoutResult }
   | { kind: 'scanBatch'; batch: AppendScanPayload; bytesScanned: number; totalEntities: number }
   | { kind: 'scanComplete'; result: ScanCompletePayload }
-  | { kind: 'error'; error: string };
+  | { kind: 'error'; error: string; lengthUnitRefused?: true };
 
 /** Several typed views can share one buffer. Never detach a buffer twice. */
 export function scanTransfers(...records: object[]): ArrayBuffer[] {

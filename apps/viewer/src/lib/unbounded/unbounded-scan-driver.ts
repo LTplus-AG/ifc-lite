@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { serializeBlocksToBuffer } from './entity-block-index.js';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
@@ -57,7 +58,7 @@ function exchange<T>(
     worker.onmessageerror = () => fail(new Error('Could not deserialize IFC scanner reply'));
     worker.onmessage = ({ data }: MessageEvent<ScanReply>) => {
       try {
-        if (data.kind === 'error') return fail(new Error(data.error));
+        if (data.kind === 'error') return fail(data.lengthUnitRefused ? new UnusableLengthUnitError() : new Error(data.error));
         receive(data, value => { cleanup(); resolve(value); }, fail);
       } catch (error) {
         fail(error);

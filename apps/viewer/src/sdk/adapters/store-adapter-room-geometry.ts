@@ -6,7 +6,7 @@ import type { ViewerState } from '@/store';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { effectiveStoreyId } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
-import { effectiveMutationRelationships } from './query-overlay-relations';
+import { effectiveSpatialContext } from '@/lib/effective-storey';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
 import { storeyRoomGeometryIds } from '@/lib/rooms/storey-rooms';
@@ -22,16 +22,15 @@ export function missingRoomWallGeometry(state: ViewerState, modelId: string, sto
     .filter(id => liveEntityConforms(store,id,'IfcWall',view)));
   // Even without edits, source containment may name a storey absent from the
   // displayed hierarchy. Read canonical source edges, never infer emptiness.
-  const options = {
-    relationships: view ? effectiveMutationRelationships(store,view)
-      : {relationships:[],supersededSourceIds:new Set<number>()},
-    isDeleted: (id: number) => view?.isDeleted(id) ?? false,
-    typeName: (id: number) => effectiveContextType(store,view ?? null,id),
+  const context = effectiveSpatialContext(store,view) ?? {
+    relationships: {relationships:[],supersededSourceIds:new Set<number>()},
+    isDeleted: () => false,
+    typeName: (id: number) => effectiveContextType(store,null,id),
   };
   let count = 0;
   for (const {expressId} of iterateEffectiveEntityIds(store,view,['IfcWall','IfcWallStandardCase'])) {
     if (++count > 200000) return 'The loaded model is too large for complete native wall coverage';
-    if (effectiveStoreyId(store,expressId,options) === storeyId) required.add(expressId);
+    if (effectiveStoreyId(store,expressId,context) === storeyId) required.add(expressId);
   }
   for (const mesh of model.geometryResult.meshes) {
     if (mesh.ifcType !== 'IfcWall' && mesh.ifcType !== 'IfcWallStandardCase') continue;

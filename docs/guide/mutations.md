@@ -66,7 +66,11 @@ The operation reads effective values, including earlier edits. It creates a miss
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 `view.getQuantitiesForEntity(entityId)` to remove only that instance from the
-selected element. Omitting the option removes all sets of that name. The view
+selected element. Omitting the option removes all ordinary sets of that name. A
+predefined set such as `IfcDoorLiningProperties` is read-only: a deletion by name
+throws if one has the name. With `{ besidePredefined: true }` it removes the
+ordinary sets and keeps the predefined one. The journal record then carries
+`besidePredefined: true`; a replay refuses the deletion without it. The view
 built in the quick start reads no quantities, so install a quantity extractor
 before reading quantity set GlobalIds.
 
@@ -174,16 +178,24 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
+To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves. Otherwise the view compares values, which can be ambiguous.
+
+An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it. To filter records yourself, use `recordsInEffect(records)`, which counts a rename as undone only when both of its records are.
+
 Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
 This lets `undoRecordedMutationOperations` restore a property's previous value,
 IFC type and unit after a `setProperty` call. Recording defaults to off.
-The extra history lives in memory and does not survive serialization (after
-serialization, raw replay cannot distinguish `IFCLOGICAL(.U.)` from an absent
-`$` value across a type change because both record `oldValue: null`).
+The extra history lives in memory and does not survive serialization.
 The adapter's own `undo()` and `redo()` still return `false`.
 
+Single-property edits also record `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(…)`, so that the file's own property shows and is saved again. Older entries without these fields come back with the type of the edit.
+
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
+
+For a quantity with its own unit in the file, `oldUnitFromFile` and `unitFromFile` say that no edit had named or removed a unit before or after the edit, with the symbol of the file's unit in `oldUnit` and `unit`, and its SI size in `oldUnitSiScale` and `unitSiScale`; Undo gives the quantity that unit again. `setQuantityInFileUnit` writes a value in the file's unit. On a file without that unit, a replay writes the symbol as a named unit, or throws if it would mean another size.
+
+A generated property or quantity keeps the unit of the member it replaces. A unit an edit names is written by its symbol (`mm`, `ft²`, `°`, `kg`), its name (`MILLIMETRE`) or its record (`#id`): STEP export reuses the file's unit of that kind and size, or adds one. It can add SI units and the common imperial, time, angle and mass units; any other has to be in the file. A standard name always means its standard size: `ft` is 0.3048 m, also in a file whose own `FOOT` has another factor. But repeating the symbol shown for the file's own unit means that unit, also on copies. A quantity takes only a named unit (`IfcNamedUnit`), no derived unit or currency. A unit is written as `$`, so that the value is read in the project's unit, if it is unknown, was deleted, does not fit the value, or stands for two sizes in the file; also if a quantity changes its kind without naming a unit. `stats.warnings`, and on its own `stats.unitWarnings`, then names the unit and the first three values it belongs to. An element whose existing sets state more than 512 different units still stops the export.
 
 Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does. A set creation or property set deletion that `applyMutations` or `importMutations` replayed onto a set with another state also carries `setOverlay.recorded`, the state its first session recorded; quantity deletions do not. Keep it when you store or pass on the journal; undo and redo do not use it. A set `Q` with the member `X:A` and a set `Q:X` with `A` share one storage key. Quantity snapshots list the rows that only `Q:X` can own in `otherSets`, and `restoreSetOverlay` leaves those alone; keep that field too. Where both sets can mean the row, undo and redo can still change both.
 
@@ -228,7 +240,16 @@ members. Without a context it reads the parsed spatial hierarchy snapshot.
 `effectiveStoreyId(store, expressId, context)` uses the same context to find a
 product's containing storey through edited containment and aggregate ancestors.
 It returns `undefined` if the product is deleted or no longer contained. With
-no context, it reads the parsed `elementToStorey` snapshot.
+no context, it reads the parsed `elementToStorey` snapshot. Both give a space
+nested in other spaces the storey above them. A space aggregated
+by several parents (a malformed file) follows the first one declared, as the
+spatial tree does. A space that is part of the building is on the first storey
+that contains it. An element in spaces on several storeys goes to the lowest
+storey express id, unless a storey contains it directly. A storey of the file
+that is not connected to the project does not count. A storey created in the
+session counts even before it has a parent, if the context says so through its
+optional `isCreated(expressId)`. In that state the saved file still has the
+storey outside the project, so connect it before saving.
 
 For per-class totals, `countEffectiveEntityTypes` applies the same membership
 and class changes. It returns a map keyed by uppercase IFC class and keeps a

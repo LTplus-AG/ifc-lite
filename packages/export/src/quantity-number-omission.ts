@@ -15,6 +15,7 @@ import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
 import { stepRecordType } from './step-record-frame.js';
 import { forEachExpressRef } from './step-ref-scan.js';
 
@@ -45,7 +46,7 @@ interface WrittenRecord { id: number; type: string; raw: string }
 const args = (record: WrittenRecord): string[] => splitTopLevelStepArguments(record.raw, Number.MAX_SAFE_INTEGER) ?? [];
 
 function text(token: string | undefined): string | null {
-  const literal = token?.trim() ?? '';
+  const literal = withoutComments(token ?? '');
   return literal.length > 1 && literal.startsWith("'") && literal.endsWith("'") ? decodeStepStringLiteral(literal.slice(1, -1)) : null;
 }
 
@@ -127,7 +128,7 @@ export function omittedQuantityWarnings(
   };
   for (const quantity of quantities) {
     const slots = args(quantity);
-    const value = (slots[3] ?? '$').trim().replace(/\.$/, '');
+    const value = withoutComments(slots[3] ?? '$').replace(/\.$/, '');
     warnings.set(quantity.id,
       `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
   }

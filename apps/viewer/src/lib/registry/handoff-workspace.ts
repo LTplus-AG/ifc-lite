@@ -11,7 +11,8 @@ interface HandoffWorkspace {
   sourceSession?: ResourceSession;
   saved?: { modelId: string; artifact: ArtifactSource };
   repositorySession?: ResourceSession;
-  unconfirmed: ReadonlyMap<string, { modelId: string; publication: HandoffPublication }>;
+  /** `warnings` are those of the uploaded file's export, shown once the upload is confirmed. */
+  unconfirmed: ReadonlyMap<string, { modelId: string; publication: HandoffPublication; warnings: readonly string[] }>;
 }
 /** Tokens and opened content remain in this tab's memory. */
 export const useHandoffWorkspace = create<HandoffWorkspace>(() => ({ unconfirmed: new Map() }));

@@ -236,6 +236,16 @@ fn logical_of(v: &AttributeValue) -> Option<Logical> {
     })
 }
 
+/// The text of a number, seeing through a typed wrapper. An integer reads from
+/// its own digits: `as_float` rounds one beyond 2^53 (#14585).
+pub(super) fn number_text(value: &AttributeValue) -> Option<String> {
+    match value.unwrap_typed() {
+        AttributeValue::Integer(i) => Some(i.to_string()),
+        AttributeValue::Float(f) => Some(fmt_number(*f)),
+        _ => None,
+    }
+}
+
 /// Resolve an `IfcPropertySingleValue` NominalValue → (value string, kind, data_type),
 /// matching `parsePropertyValue`'s single-value branch exactly.
 pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String, Option<String>) {
@@ -267,7 +277,7 @@ pub(super) fn resolve_single_value(nominal: &AttributeValue) -> (String, String,
             } else {
                 "real"
             };
-            return (fmt_number(n), kind.into(), Some(ty));
+            return (number_text(inner).unwrap_or_default(), kind.into(), Some(ty));
         }
         // String inner (IFCLABEL/IFCTEXT/IFCIDENTIFIER/...).
         if let Some(s) = inner.as_string() {

@@ -68,7 +68,7 @@ export async function exportChangedModelToStep(
     content = spliceScheduleIntoExport({ content }, modelId, dataStore, invocation.scheduleState).content;
   }
 
-  return packagePortableIfcAsync(modelId, content, serialized.resources);
+  return { ...await packagePortableIfcAsync(modelId, content, serialized.resources), warnings: result.stats.warnings };
 }
 
 /**
@@ -118,6 +118,17 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   const lost = collisions.filter((c) => c.valueLost).length;
   if (lost === 0) return '';
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
+}
+
+/**
+ * Toast suffix for integers beyond 2^53 whose session value was already
+ * rounded, so the file does not have the exact integer (#14585). One written
+ * with every digit is not a loss, so it is not counted.
+ */
+export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
+  const lost = rounded.filter((r) => r.valueLost).length;
+  if (lost === 0) return '';
+  return ` — ${translate('notices.export.roundedIntegers', { count: lost })}`;
 }
 
 /** How many elements or quantities a note names; it always gives the full number. */

@@ -94,6 +94,7 @@ export class MutableOverlayState extends OverlayRevisions {
   private allocatedId = 0;
   protected sourceWatermark = 0;
   protected minNextExpressId: () => number = () => 1;
+  protected expressIdFloor(): number { return Math.max(this.sourceWatermark + 1, this.minNextExpressId()); }
   private onNextExpressIdChange?: () => void;
   protected expressIdLimit?: ExpressIdLimit; // ids after the model's own can be another model's (#14699)
   private allocatorNotificationDepth = 0;

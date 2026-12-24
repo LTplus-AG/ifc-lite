@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Writing a quantity into a deleted set of the file (#14827), read back from the
- * saved file.
+ * Writing a quantity into a deleted set of the file (#14827), and deleting an
+ * added one (#14826), read back from the saved file.
  */
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
@@ -46,20 +46,22 @@ const parse = (bytes: Uint8Array): Promise<IfcDataStore> =>
 
 describe.each([['an element', 20], ['a type object', 60]] as const)('%s', (_, id) => {
   const extract = (store: IfcDataStore) => id === 60 ? extractTypeEntityOwnQuantities(store, id) : extractQuantitiesOnDemand(store, id);
-  async function open() {
-    const store = await parse(new TextEncoder().encode(FILE));
+  async function open(text = FILE) {
+    const store = await parse(new TextEncoder().encode(text));
     const view = new MutablePropertyView(null, 'm');
     view.setQuantityExtractor(() => extract(store));
     /** The value of each quantity by set, as saved; the view has to show the same. No quantity written here has a unit. */
+    const read = async () => extract(await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content));
+    const values = (list: ReturnType<typeof extract>) => Object.fromEntries(list.map(set => [set.name, Object.fromEntries(set.quantities.map(q => [q.name, q.value]))]));
     const saved = async () => {
-      const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
-      const sets = extract(await parse(content));
-      const values = (list: typeof sets) => Object.fromEntries(list.map(set => [set.name, Object.fromEntries(set.quantities.map(q => [q.name, q.value]))]));
+      const sets = await read();
       expect(values(view.getQuantitiesForEntity(id))).toEqual(values(sets));
       expect(sets.flatMap(set => set.quantities).filter(q => q.explicitUnit && q.value !== 30)).toEqual([]);
       return values(sets);
     };
-    return { view, saved };
+    /** As saved, where the view is known to show more. */
+    const file = async () => values(await read());
+    return { view, saved, file };
   }
   const OWN = { Length: 30, Height: 4 }, REST = { [OTHER]: { Depth: 9 } };
 
@@ -80,5 +82,17 @@ describe.each([['an element', 20], ['a type object', 60]] as const)('%s', (_, id
     view.deleteQuantitySet(id, SET);
     view.createQuantitySet(id, SET, [{ name: 'Length', value: 2, quantityType: QuantityType.Length }]);
     expect(await saved()).toEqual({ [SET]: { Length: 2 }, ...REST });
+  });
+
+  it('a quantity added to a set is not deleted or saved twice through a set whose name its name continues', async () => {
+    // `Q:Part` with `Net` and `Q` with `Part:Net` share one row, so `Q` shows a `Part:Net` that nobody entered (#14841).
+    const PART = `${SET}:Part`, { view, file } = await open(FILE.replaceAll(OTHER, PART));
+    view.setQuantity(id, PART, 'Net', 7, QuantityType.Length);
+    const entered = { [SET]: OWN, [PART]: { Depth: 9, Net: 7 } };
+    expect(await file()).toEqual(entered);
+    const deletion = view.deleteQuantity(id, SET, 'Part:Net');
+    expect(await file()).toEqual(entered);
+    if (deletion?.setOverlay) view.restoreSetOverlay(deletion.setOverlay.before);
+    expect(await file()).toEqual(entered);
   });
 });

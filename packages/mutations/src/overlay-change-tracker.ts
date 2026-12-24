@@ -7,8 +7,20 @@ const listeners = new WeakMap<object, Set<Listener>>();
 const batches = new WeakMap<object, Set<number | null>>();
 const origins = new WeakMap<MutablePropertyView, { view: MutablePropertyView; revision: number }>();
 
+const answers = new WeakMap<object, Map<number, boolean>>();
+
+/** @internal Yes or no per element, worked out from its rows and journal. Every change to the element drops its answer,
+ * also within a batch. Ask again after a change: a full restoration drops the whole map. */
+export function elementAnswers(view: object): Map<number, boolean> {
+  let known = answers.get(view);
+  if (!known) answers.set(view, known = new Map());
+  return known;
+}
+
 /** @internal Notify only invalidation; subscribers must read after the write. */
 export function overlayChanged(view: object, id: number | null = null): void {
+  if (id === null) answers.delete(view);
+  else answers.get(view)?.delete(id);
   const held = batches.get(view);
   if (held) { held.add(id); return; }
   const bucket = listeners.get(view);

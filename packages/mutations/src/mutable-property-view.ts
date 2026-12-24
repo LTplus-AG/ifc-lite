@@ -27,10 +27,10 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
+import { hasColonName } from './quantity-colon-names.js';
 import {
-  createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp, hasColonName,
-  readQuantitiesForEntity, removeQuantityMutationOverlay, writeQuantityOverlay, type QuantityOverlayContext,
-} from './quantity-overlay-ops.js';
+  createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp, readQuantitiesForEntity,
+  removeQuantityMutationOverlay, writeQuantityOverlay, type QuantityOverlayContext } from './quantity-overlay-ops.js';
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
@@ -370,7 +370,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
-      modelId: this.modelId, readsQuantityBase: this.quantityExtractor !== null,
+      modelId: this.modelId, view: this, readsQuantityBase: this.quantityExtractor !== null,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),

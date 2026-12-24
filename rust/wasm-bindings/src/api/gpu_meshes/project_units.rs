@@ -176,7 +176,7 @@ impl BatchSetup<'_> {
 }
 
 /// Say once, in the console, what the file leaves open or refuses.
-pub(super) fn warn_notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecoder) {
+pub(in crate::api) fn warn_notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecoder) {
     for note in ifc_lite_processing::project_units::notes(units, elements, decoder) {
         super::batch_host::warn(&format!("[IFC-LITE] {note}"));
     }

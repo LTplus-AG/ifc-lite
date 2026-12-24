@@ -22,8 +22,9 @@ pub(super) struct MappedResolution {
     pub representation_map_id: u32,
 }
 
-// Scoped to one IFC extraction: a STEP id is therefore unambiguous across
-// schema and unit contexts. Targets and their transforms remain per occurrence.
+// Scoped to one IFC extraction, and cleared where the units change: a STEP id
+// is therefore unambiguous across schema and unit contexts. Targets and their
+// transforms remain per occurrence.
 #[derive(Default)]
 pub(super) struct MappedSourceCache {
     entries: HashMap<u32, MappedSource>,
@@ -51,6 +52,12 @@ impl MappedSourceCache {
             enabled: true,
             ..Self::default()
         }
+    }
+
+    /// Forget what was read in other units (#14634).
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.cached_items = 0;
     }
 
     #[inline]

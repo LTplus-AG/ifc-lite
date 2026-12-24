@@ -21,11 +21,11 @@
 //! from the whole source; that best-effort choice can differ from an earlier
 //! streaming sample or a federation override. See `alignment_lines.rs`.
 
+use super::overlay_frame::{overlay_records, OverlayRecords};
 use super::IfcAPI;
-use ifc_lite_core::{
-    build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
-};
-use ifc_lite_geometry::{grid_axis_endpoints, GeometryRouter};
+use ifc_lite_core::{build_entity_index, slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_geometry::{grid_axis_endpoints, GeometryRouter, ProjectRouters};
+use ifc_lite_processing::project_units::overlay_frame;
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
 
@@ -55,21 +55,23 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
     // exactly like the mesh pipeline (and the symbolic builder).
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
+    let OverlayRecords { spans, units } = overlay_records(content, "IFCGRID", &mut decoder);
+    if spans.is_empty() || (router.length_unit_refused() && units.is_none()) {
         return Vec::new(); // a refused length unit draws nothing (#7678)
     }
-    let unit_scale = router.unit_scale();
 
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
     let rtc = frame
-        .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
+        .unwrap_or_else(|| overlay_frame(&router, content.as_bytes(), units.as_ref(), &mut decoder))
         .rtc_offset();
 
+    // Each grid is read in the units of its own project (#14634).
+    let mut routers = ProjectRouters::new(&router, units.as_ref(), &mut decoder);
     let mut out: Vec<GridAxis3D> = Vec::new();
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if !ifc_lite_core::keyword_eq(type_name, "IFCGRID") {
+    for (id, start, end) in spans {
+        let router = routers.enter(id, &mut decoder);
+        if router.length_unit_refused() {
             continue;
         }
         let Ok(grid) = decoder.decode_at_with_id(id, start, end) else {
@@ -80,7 +82,7 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         let Ok(matrix) = router.resolve_scaled_placement(&grid, &mut decoder) else {
             continue; // #7779 W1: an unreadable placement cannot draw at the origin.
         };
-        append_grid_axes(&grid, id, &mut decoder, unit_scale, &matrix, rtc, &mut out);
+        append_grid_axes(&grid, id, &mut decoder, router.unit_scale(), &matrix, rtc, &mut out);
     }
     out
 }

@@ -21,10 +21,9 @@ use super::ModelOptions;
 ///                             RelatedObjects(4, list), RelatingPropertyDefinition(5, ref or set)]
 pub(super) struct ScanFacts {
     pub(super) defs_by_object: HashMap<u32, Vec<u32>>,
-    /// The file's single IFCPROJECT, for the unit resolution in `stream_rows`.
-    /// First wins: the schema allows exactly one, and a malformed file with two
-    /// would otherwise make which units apply depend on scan order.
-    pub(super) project_id: Option<u32>,
+    /// Every IFCPROJECT in file order, for the unit resolution in `stream_rows`.
+    /// The first is the model's project; a merged file has several (#14634).
+    pub(super) projects: Vec<u32>,
     /// #957 "Route B": an IfcTypeProduct that carries its own RepresentationMaps
     /// renders directly under the type's expressId when NO occurrence draws it. The
     /// geometry pass (processor::process_geometry) decides this with three sets —
@@ -45,7 +44,7 @@ impl ScanFacts {
         opts: &ModelOptions,
     ) -> Self {
         let mut defs_by_object: HashMap<u32, Vec<u32>> = HashMap::new();
-        let mut project_id: Option<u32> = None;
+        let mut projects: Vec<u32> = Vec::new();
         let mut referenced_representation_maps: FxHashSet<u32> = FxHashSet::default();
         let mut instantiated_type_ids: FxHashSet<u32> = FxHashSet::default();
         let mut type_product_candidates: Vec<TypeProductCandidate> = Vec::new();
@@ -115,7 +114,7 @@ impl ScanFacts {
                     }
                 }
             } else if keyword_eq(type_name, "IFCPROJECT") {
-                project_id = project_id.or(Some(id));
+                projects.push(id);
             } else {
                 // An IfcTypeProduct subtype carrying RepresentationMaps (attr 6).
                 // `type_product_ifc_type` keeps its own cheap suffix pre-filter, so
@@ -154,7 +153,7 @@ impl ScanFacts {
         }
         Self {
             defs_by_object,
-            project_id,
+            projects,
             referenced_representation_maps,
             instantiated_type_ids,
             type_product_candidates,

@@ -111,8 +111,7 @@ const BYTES_PER_COORD: usize = 8;
 pub(super) struct SymbolicAccumulator {
     data: SymbolicData,
     fill_items: Vec<Option<u32>>,
-    /// Source-local, lazy canonical target resolver. Every item in this
-    /// extraction uses the same source length unit.
+    /// Lazy canonical target resolver, in the length unit of the last item.
     mapping_router: Option<ifc_lite_geometry::GeometryRouter>,
     /// Cap for this extraction. Injectable so a test can use 500 rather than
     /// building a fixture that emits two million primitives.
@@ -161,8 +160,11 @@ impl SymbolicAccumulator {
         }
     }
 
-    /// Allocate the router once per extraction, only if mapped symbols occur.
+    /// Allocate the router only if mapped symbols occur, and again only where
+    /// the units of the file's projects change (#14634).
     pub(super) fn mapping_router(&mut self, unit_scale: f64) -> &ifc_lite_geometry::GeometryRouter {
+        self.mapping_router
+            .take_if(|router| router.unit_scale().to_bits() != unit_scale.to_bits());
         self.mapping_router
             .get_or_insert_with(|| ifc_lite_geometry::GeometryRouter::with_scale(unit_scale))
     }

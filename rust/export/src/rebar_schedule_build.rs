@@ -11,15 +11,16 @@ struct RebarScan {
     types: HashMap<u32, DecodedEntity>,
     unreadable_types: HashSet<u32>,
     type_candidates: ifc_lite_processing::data_model::type_assignments::TypeAssignments,
-    project_id: Option<u32>,
+    projects: Vec<u32>,
 }
 
 struct AttrContext<'a> {
     bar_type: Option<&'a DecodedEntity>,
     type_id: Option<u32>,
     schema_label: &'a str,
-    scale: f64,
-    area_scale: Option<f64>,
+    /// The bar's length and area scales, then its type's.
+    scales: (f64, Option<f64>),
+    type_scales: (f64, Option<f64>),
 }
 
 struct SweepContext<'a> {
@@ -32,17 +33,22 @@ struct SweepContext<'a> {
     nominal_diameter_conflict: bool,
 }
 
-/// The length scale from the same `ProjectUnits` as the area scale
-/// (EXPORT-DATA-9): one resolution, one scan for the project. A length unit
+/// The length scales come from the same tables as the area scales
+/// (EXPORT-DATA-9): one resolution, one scan for the projects. A length unit
 /// whose declared factor is unusable keeps main's value (data path) but is no
 /// longer silent: the bar lengths are then not in metres.
-fn length_scale(project_units: &ProjectUnits, diagnostics: &mut Vec<String>) -> f64 {
-    if let Some(factor) = project_units.length_unit().unusable_factor {
+fn report_unusable_lengths(units: &ElementUnits, diagnostics: &mut Vec<String>) {
+    for factor in units.tables().filter_map(|table| table.length_unit().unusable_factor) {
         diagnostics.push(format!(
             "project length unit unresolved: ConversionFactor #{factor} is not a positive finite number; bar lengths are not in metres"
         ));
     }
-    project_units.length_unit_scale()
+}
+
+/// Length and area scales of one bar or type, in its own project's units
+/// (#14634).
+fn scales_of(units: &ElementUnits, id: u32) -> (f64, Option<f64>) {
+    (units.length_scale(id), units.of(id).unit_for_measure("IfcAreaMeasure").map(|unit| unit.si_scale))
 }
 
 fn scan_rebar_entities(
@@ -56,7 +62,7 @@ fn scan_rebar_entities(
         types: HashMap::new(),
         unreadable_types: HashSet::new(),
         type_candidates: ifc_lite_processing::data_model::type_assignments::TypeAssignments::new(),
-        project_id: None,
+        projects: Vec::new(),
     };
     let mut type_ref_budget = MAX_TYPE_RELATION_REFERENCES;
     let mut type_ref_budget_reported = false;
@@ -64,7 +70,7 @@ fn scan_rebar_entities(
     let mut scanner = EntityScanner::new(content);
     while let Some((id, kind, start, end)) = scanner.next_entity() {
         if keyword_eq(kind, "IFCPROJECT") {
-            scan.project_id.get_or_insert(id);
+            scan.projects.push(id);
         } else if keyword_eq(kind, "IFCREINFORCINGBAR") {
             if ids.is_none_or(|wanted| wanted.contains(&id)) {
                 match decoder.decode_at_with_id(id, start, end) {
@@ -147,10 +153,10 @@ fn populate_authored_attributes(
 ) -> bool {
     let mut nominal_diameter_conflict = false;
     for &field in FIELDS {
-        let own = attribute(bar, ctx.schema_label, field, ctx.scale, ctx.area_scale);
+        let own = attribute(bar, ctx.schema_label, field, ctx.scales.0, ctx.scales.1);
         // IfcTypeProduct.Tag identifies the type itself; it is not
         // inherited as the occurrence's IfcElement.Tag.
-        let inherited = if field == "Tag" { None } else { ctx.bar_type.map(|ty| attribute(ty, ctx.schema_label, field, ctx.scale, ctx.area_scale)) };
+        let inherited = if field == "Tag" { None } else { ctx.bar_type.map(|ty| attribute(ty, ctx.schema_label, field, ctx.type_scales.0, ctx.type_scales.1)) };
         if let Err(reason) = &own { row.diagnostics.push(format!("{field} on occurrence: {reason}")); }
         if let Some(Err(reason)) = &inherited { row.diagnostics.push(format!("{field} on type: {reason}")); }
         let own = own.ok().flatten();
@@ -255,9 +261,9 @@ pub(super) fn build_rebar_schedule_impl(
     let scan = scan_rebar_entities(content, ids, &mut decoder, &mut diagnostics);
     // IFC assigns area units independently of length units. In particular,
     // a millimetre model may declare square metres for IfcAreaMeasure.
-    let project_units = scan.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
-    let scale = length_scale(&project_units, &mut diagnostics); // EXPORT-DATA-9
-    let area_scale = project_units.unit_for_measure("IfcAreaMeasure").map(|unit| unit.si_scale);
+    let mut units = ElementUnits::resolve(content, &scan.projects, &mut decoder);
+    diagnostics.extend(units.take_diagnostics());
+    report_unusable_lengths(&units, &mut diagnostics); // EXPORT-DATA-9
     let (descriptions, definitions) = extract_swept_disk_views(content, Some(&scan.bars.keys().copied().collect::<HashSet<_>>()));
     diagnostics.extend(descriptions.diagnostics.iter().cloned());
     let known_diagnostics: HashSet<&str> = descriptions.diagnostics.iter().map(String::as_str).collect();
@@ -286,7 +292,13 @@ pub(super) fn build_rebar_schedule_impl(
             Some(schema_label) => populate_authored_attributes(
                 *id,
                 bar,
-                &AttrContext { bar_type, type_id, schema_label, scale, area_scale },
+                &AttrContext {
+                    bar_type,
+                    type_id,
+                    schema_label,
+                    scales: scales_of(&units, *id),
+                    type_scales: scales_of(&units, type_id.unwrap_or(*id)),
+                },
                 &mut row,
             ),
             None => false,
@@ -310,7 +322,7 @@ pub(super) fn build_rebar_schedule_impl(
     Ok(RebarSchedule {
         units: "m",
         coordinate_space: "absolute_ifc_world",
-        length_unit_scale: scale,
+        length_unit_scale: units.tables().next().map_or(1.0, ProjectUnits::length_unit_scale),
         bar_entity_count: rows.len(),
         represented_sweep_count: sweep_count,
         rows,

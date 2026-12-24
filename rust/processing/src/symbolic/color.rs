@@ -30,15 +30,21 @@ fn span_selected_by_decoder(
 /// The styled-item index alone, for tests that predate the fused pre-pass.
 #[cfg(test)]
 pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> HashMap<u32, Vec<u32>> {
-    build_prepass_indexes(content, decoder).0
+    build_prepass_indexes(content, decoder).styled_items
 }
 
-/// The extraction pre-pass: the styled-item index and the occurrence -> type
-/// map (#8233), from ONE scan of the file rather than one per index.
-pub(super) fn build_prepass_indexes(
-    content: &[u8],
-    decoder: &mut EntityDecoder,
-) -> (HashMap<u32, Vec<u32>>, FxHashMap<u32, u32>) {
+/// What one scan of the file finds before the extraction.
+pub(super) struct PrepassIndexes {
+    /// Styled item to its concrete styles.
+    pub(super) styled_items: HashMap<u32, Vec<u32>>,
+    /// Occurrence to type (#8233).
+    pub(super) type_of: FxHashMap<u32, u32>,
+    /// The file's projects in file order (#14634).
+    pub(super) projects: Vec<u32>,
+}
+
+/// The extraction pre-pass, from ONE scan of the file rather than one per index.
+pub(super) fn build_prepass_indexes(content: &[u8], decoder: &mut EntityDecoder) -> PrepassIndexes {
     // One scan finds every record kind (PROCESSING-SYM-18). Each scanned style
     // record is decoded only at the exact occurrence selected by `decoder`'s
     // active index so overwritten records are skipped and surviving duplicates
@@ -46,6 +52,7 @@ pub(super) fn build_prepass_indexes(
     let mut assignments: Vec<(u32, usize, usize)> = Vec::new();
     let mut styled_items: Vec<(u32, usize, usize)> = Vec::new();
     let mut type_of = FxHashMap::default();
+    let mut projects = Vec::new();
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if keyword_eq(type_name, "IFCPRESENTATIONSTYLEASSIGNMENT") {
@@ -54,12 +61,15 @@ pub(super) fn build_prepass_indexes(
             styled_items.push((id, start, end));
         } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
             record_type_assignment(decoder, id, start, end, &mut type_of);
+        } else if keyword_eq(type_name, "IFCPROJECT") {
+            projects.push(id);
         }
     }
-    (
-        index_styled_items(content, decoder, assignments, styled_items),
+    PrepassIndexes {
+        styled_items: index_styled_items(content, decoder, assignments, styled_items),
         type_of,
-    )
+        projects,
+    }
 }
 
 fn index_styled_items(

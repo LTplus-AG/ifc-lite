@@ -24,10 +24,10 @@ use crate::profiles::ProfileProcessor;
 use crate::representation::{
     NestedMaps, RepresentationWalk, Select, WalkCtx, WalkVisitor, MAX_WALK_LEVELS,
 };
-use crate::router::GeometryRouter;
+use crate::router::{GeometryRouter, ProjectRouters};
 use ifc_lite_core::{
-    build_entity_index, DecodedEntity, EntityDecoder, EntityScanner, IfcSchema, IfcType,
-    MAX_MAPPED_ITEM_DEPTH,
+    build_entity_index, find_project_ids, DecodedEntity, EntityDecoder, EntityScanner, IfcSchema, IfcType,
+    ProjectUnitMap, MAX_MAPPED_ITEM_DEPTH,
 };
 
 mod sink;
@@ -126,9 +126,12 @@ pub(crate) fn extract_profiles_with_budget<T: AsRef<[u8]> + ?Sized>(
     if crate::resource::check_current().is_err() {
         return (Vec::new(), Vec::new());
     }
-    if router.length_unit_refused() {
+    // Projects in different units: each element is read in its own (#14634).
+    let units = ProjectUnitMap::resolve(content, &find_project_ids(content), &mut decoder);
+    if router.length_unit_refused() && units.is_none() {
         return (Vec::new(), Vec::new()); // a refused length unit extracts nothing (#7678)
     }
+    let mut routers = ProjectRouters::new(&router, units.as_ref(), &mut decoder);
     let profile_processor = ProfileProcessor::new(IfcSchema::new());
     // What the mesh path renders (`Select::Meshed`: the effective
     // RepresentationType, the #4699 mapped-duplicate exclusion), bounded the way
@@ -172,10 +175,19 @@ pub(crate) fn extract_profiles_with_budget<T: AsRef<[u8]> + ?Sized>(
             continue;
         }
 
+        let router = routers.enter(id, &mut decoder);
+        if router.length_unit_refused() {
+            skipped.push(SkippedProfile {
+                express_id: id,
+                ifc_type: resolved_type.name().to_string(),
+                reason: "the length unit of its project is unusable".to_string(),
+            });
+            continue;
+        }
         // Fallible only privately: a terminal ends the entire scan, retaining
         // already completed profiles and the original resource terminal.
         if let Err(error) = extract_product(
-            &router,
+            router,
             &profile_processor,
             &walk,
             &entity,

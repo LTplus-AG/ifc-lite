@@ -37,10 +37,11 @@ pub use types::*;
 
 use classifications::extract_classifications;
 use documents::extract_documents;
-use ifc_lite_core::{build_entity_index, slot, DecodedEntity, EntityDecoder, EntityIndex};
+use crate::project_units::LengthScales;
+use ifc_lite_core::{build_entity_index, slot, DecodedEntity, EntityDecoder, EntityIndex, ProjectUnitMap};
 use jobs::JobBuckets;
 use material_rows::extract_materials;
-use material_units::MaterialUnitContext;
+use material_units::MaterialUnits;
 use metadata::extract_entity_metadata;
 use properties::extract_properties;
 use quantities::extract_quantities;
@@ -175,11 +176,12 @@ where
     // GlobalId and that nothing else references. See `rooted::metadata_jobs`.
     let Associations {
         length_unit_scale,
+        project_units,
         classifications,
         materials,
         documents,
         refused,
-    } = extract_associations(content, &entity_index, &buckets, &relationships);
+    } = extract_associations(content, &entity_index, &buckets);
 
     let entities = entities.unwrap_or_else(|| {
         let jobs = rooted::metadata_jobs(
@@ -203,7 +205,7 @@ where
         &entities,
         content,
         &entity_index,
-        length_unit_scale,
+        LengthScales { first: length_unit_scale, projects: project_units.as_ref() },
     );
 
     let extract_time = extract_start.elapsed();
@@ -244,6 +246,8 @@ where
 /// against.
 struct Associations {
     length_unit_scale: f64,
+    /// Set where the file's projects differ in their units (#14634).
+    project_units: Option<ProjectUnitMap>,
     classifications: Vec<ClassificationAssociation>,
     materials: Vec<MaterialAssociation>,
     documents: Vec<DocumentAssociation>,
@@ -258,22 +262,23 @@ fn extract_associations(
     content: &[u8],
     entity_index: &Arc<EntityIndex>,
     buckets: &JobBuckets,
-    relationships: &[Relationship],
 ) -> Associations {
     // Extract length unit scale (e.g., 0.001 for millimeters) from the model's
     // project, found by the one locator. Data path: main's value, never a
     // refusal (#7678); the decoder is lossless.
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
-    let project_ids = ifc_lite_core::find_project_ids(content);
     let length_unit_scale = unit_decoder.length_unit_scale();
     tracing::debug!(
         length_unit_scale = length_unit_scale,
         "Extracted length unit scale"
     );
+    let project_units = crate::project_units::units_of_file(content, &mut unit_decoder);
+    if let Some(units) = &project_units {
+        crate::project_units::warn(units, &[], &mut unit_decoder);
+    }
     // Materials need the length-unit scale to report layer thickness in metres.
-    let material_units = MaterialUnitContext::new(
-        &project_ids, relationships, &mut unit_decoder, length_unit_scale,
-    );
+    let lengths = LengthScales { first: length_unit_scale, projects: project_units.as_ref() };
+    let material_units = MaterialUnits::new(content, lengths, &unit_decoder);
 
     let ((classifications, materials), documents) = rayon::join(
         || {
@@ -301,6 +306,7 @@ fn extract_associations(
 
     Associations {
         length_unit_scale,
+        project_units,
         classifications,
         materials,
         documents,

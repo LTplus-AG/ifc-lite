@@ -79,6 +79,8 @@ export interface Ifc5ExportResult {
     parametricDataLeftOut: Ifc5ElementRef[];
     /** Elements in a `changesOnly` file whose edited GlobalId is not in it: the path is what finds them in the source (#14869). */
     globalIdsLeftOut: Ifc5ElementRef[];
+    /** Groups that are no system, such as an IfcGroup or IfcAsset: IFCX cannot state which elements belong to them (#14922). */
+    groupMembersLeftOut: Ifc5ElementRef[];
   };
 }
 

@@ -313,12 +313,15 @@ END-ISO-10303-21;`);
       const guid = (n: number) => String(n).padStart(22, '0');
       const openings = Array.from({ length: 12 }, (_, i) => `#${60 + i}=IFCOPENINGELEMENT('${guid(60 + i)}',$,${i === 0 ? '$' : `'Hole ${i}'`},$,$,$,$,$,$);`);
       await writeFile(src, MODEL.replace('IFC2X3', 'IFC4')
-        .replace('ENDSEC;\nEND-ISO', `#50=IFCWALL('${guid(50)}',$,'Loose wall',$,$,$,$,$,$);\n${openings.join('\n')}\nENDSEC;\nEND-ISO`));
+        .replace('ENDSEC;\nEND-ISO', `#50=IFCWALL('${guid(50)}',$,'Loose wall',$,$,$,$,$,$);\n${openings.join('\n')}
+#80=IFCGROUP('${guid(80)}',$,'Lot 1',$,$);
+#81=IFCRELASSIGNSTOGROUP('${guid(81)}',$,$,$,(#50),$,#80);\nENDSEC;\nEND-ISO`));
       await convertCommand([src, '--schema', 'IFC5', '--out', out, '--json']);
       const written = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
-      expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall']);
+      expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall', 'Lot 1']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([
         expect.stringMatching(/^12 openings are not written as elements, .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
+        expect.stringMatching(/, so 1 group has no members in the file: "Lot 1" \(#80\)\.$/), // #14922
       ]);
     });
 

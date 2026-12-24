@@ -66,11 +66,12 @@ export function collectRequiredImports(nodes: IfcxNodeOutputLike[]): { uri: stri
   for (const node of nodes) {
     if (!node.attributes) continue;
     for (const key of Object.keys(node.attributes)) {
-      // IFC core schemas: class, presentation, material, spaceBoundary
+      // IFC core schemas: class, presentation, material, system, spaceBoundary
       if (!needsIfcCore && (
         key === 'bsi::ifc::class' ||
         key.startsWith('bsi::ifc::presentation::') ||
         key === 'bsi::ifc::material' ||
+        key.startsWith('bsi::ifc::system::') ||
         key === 'bsi::ifc::spaceBoundary'
       )) {
         needsIfcCore = true;

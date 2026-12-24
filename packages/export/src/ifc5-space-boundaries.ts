@@ -18,14 +18,24 @@ export function writeSpaceBoundaries(
 ): IfcxNodeOutput[] {
   const nodes: IfcxNodeOutput[] = [];
   if (dataStore.schemaVersion !== 'IFC5') return nodes;
-  const isBelow = (id: number, space: number): boolean =>
-    [...TREE_RELATIONS].some((type) => dataStore.relationships?.getRelated(id, type, 'inverse').includes(space));
+  /** Everything below `space`, at any depth. */
+  const below = (space: number, childrenOf: (id: number) => readonly number[]): Set<number> => {
+    const found = new Set<number>();
+    for (const open = [space]; open.length;) {
+      for (const child of childrenOf(open.pop()!)) if (!found.has(child)) { found.add(child); open.push(child); }
+    }
+    return found;
+  };
+  const inSource = (id: number): number[] => [...TREE_RELATIONS].flatMap((type) => dataStore.relationships?.getRelated(id, type, 'forward') ?? []);
   for (const [space, elements] of dataStore.spatialHierarchy?.bySpace ?? []) {
     const holder = written.get(space);
     if (!holder) continue;
+    // What is in the space now is its child. What was in it in the file is content that moved out, no boundary.
+    const inside = below(space, (id) => maps.childrenOf.get(id) ?? []);
+    const wasInside = below(space, inSource);
     for (const element of elements) {
       const target = written.get(element);
-      if (!target || isBelow(element, space)) continue; // what is in the space is its child
+      if (!target || inside.has(element) || wasInside.has(element)) continue;
       const path = maps.newPath();
       const children = holder.children ??= Object.create(null) as Record<string, string | null>;
       children[`Boundary_${path}`] = path;

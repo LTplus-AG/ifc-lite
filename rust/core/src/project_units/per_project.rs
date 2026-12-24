@@ -14,8 +14,8 @@
 //! The owner of an object is found by the walk of `resolveOwningIfcProjectId`
 //! in `packages/parser/src/owning-project.ts`: containment, then aggregation,
 //! then the first object a type defines. Geometry also needs the links that
-//! walk has no use for: nested parts, openings and other features, fillings,
-//! and types a project declares.
+//! walk has no use for: nested parts, openings and other features, coverings,
+//! fillings, and types a project declares.
 
 use super::UnitScales;
 use crate::decoder::EntityDecoder;
@@ -47,29 +47,40 @@ pub struct ProjectUnitMap {
 impl ProjectUnitMap {
     /// The map of a file, or `None` when one pair of units holds for all of it.
     ///
-    /// `project_ids` are the file's projects in file order. `decoder` has to
-    /// see the complete entity index. With fewer than two projects this
-    /// returns at once; the relationships are read only once the units are
-    /// known to differ.
+    /// `project_ids` are the file's projects in file order; an id that is no
+    /// `IFCPROJECT` record is passed over. `decoder` has to see the complete
+    /// entity index. With fewer than two projects this returns at once; the
+    /// relationships are read only once the units are known to differ.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn resolve(content: &[u8], project_ids: &[u32], decoder: &mut EntityDecoder) -> Option<Self> {
+        let (mut map, known) = Self::of_projects(project_ids, decoder)?;
+        map.assign(&Links::read(content, decoder), known);
+        Some(map)
+    }
+
+    /// Whether [`Self::resolve`] finds a map, from the projects alone: all a
+    /// caller has to know that holds only a part of the file.
+    pub fn units_differ(project_ids: &[u32], decoder: &mut EntityDecoder) -> bool {
+        Self::of_projects(project_ids, decoder).is_some()
+    }
+
+    /// The map before any element is known, and each project's group.
+    fn of_projects(project_ids: &[u32], decoder: &mut EntityDecoder) -> Option<(Self, FxHashMap<u32, u32>)> {
         if project_ids.len() < 2 {
             return None;
         }
-        let mut map = Self { projects: project_ids.to_vec(), ..Self::default() };
-        // Project to its group.
+        let mut projects = project_ids.to_vec();
+        projects.retain(|&id| decoder.record_is(id, "IFCPROJECT"));
+        let mut map = Self::default();
         let mut known: FxHashMap<u32, u32> = FxHashMap::default();
         let mut first = None;
-        for &project in project_ids {
+        for &project in &projects {
             let scales = scales_beside(decoder, project, first.as_ref());
             let group = map.group_for(scales, first.get_or_insert(scales));
             known.insert(project, group);
         }
-        if map.groups.is_empty() {
-            return None;
-        }
-        map.assign(&Links::read(content, decoder), known);
-        Some(map)
+        map.projects = projects;
+        (!map.groups.is_empty()).then_some((map, known))
     }
 
     /// The scales `id` is written in, when they are not the first project's.
@@ -139,9 +150,11 @@ impl ProjectUnitMap {
             links.group_of(link.object, &mut known);
         }
         let mut several: FxHashSet<u32> = FxHashSet::default();
-        for &(object, rival) in &links.rivals {
-            if links.group_of(object, &mut known) != links.group_of(rival, &mut known) {
-                several.insert(object);
+        for rival in &links.rivals {
+            // A stronger link further down the file settles a tie above it.
+            let tied = links.link_of(rival.object).is_some_and(|link| link.rank == rival.rank);
+            if tied && links.group_of(rival.object, &mut known) != links.group_of(rival.owner, &mut known) {
+                several.insert(rival.object);
             }
         }
         self.several_projects = several.len();
@@ -214,8 +227,8 @@ struct Links {
     strongest: Vec<Link>,
     /// Object to its place in `strongest`.
     places: FxHashMap<u32, u32>,
-    /// Objects with a second, equally strong link, and its owner.
-    rivals: Vec<(u32, u32)>,
+    /// Links as strong as the object's strongest one when they were read.
+    rivals: Vec<Link>,
 }
 
 impl Links {
@@ -245,7 +258,8 @@ impl Links {
                     one(slot::IfcRelNests::RELATING_OBJECT),
                     list(slot::IfcRelNests::RELATED_OBJECTS),
                 ),
-                // An opening or a projection of its host.
+                // An opening, a projection, a covering or a surface feature of
+                // its host.
                 IfcType::IfcRelVoidsElement => (
                     3,
                     one(slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT),
@@ -255,6 +269,21 @@ impl Links {
                     3,
                     one(slot::IfcRelProjectsElement::RELATING_ELEMENT),
                     one(slot::IfcRelProjectsElement::RELATED_FEATURE_ELEMENT),
+                ),
+                IfcType::IfcRelCoversBldgElements => (
+                    3,
+                    one(slot::IfcRelCoversBldgElements::RELATING_BUILDING_ELEMENT),
+                    list(slot::IfcRelCoversBldgElements::RELATED_COVERINGS),
+                ),
+                IfcType::IfcRelCoversSpaces => (
+                    3,
+                    one(slot::IfcRelCoversSpaces::RELATING_SPACE),
+                    list(slot::IfcRelCoversSpaces::RELATED_COVERINGS),
+                ),
+                IfcType::IfcRelAdheresToElement => (
+                    3,
+                    one(slot::IfcRelAdheresToElement::RELATING_ELEMENT),
+                    list(slot::IfcRelAdheresToElement::RELATED_SURFACE_FEATURES),
                 ),
                 // A door or window in its opening.
                 IfcType::IfcRelFillsElement => (
@@ -294,8 +323,13 @@ impl Links {
         if link.rank < known.rank {
             *known = link;
         } else if link.rank == known.rank && link.owner != known.owner {
-            self.rivals.push((link.object, link.owner));
+            self.rivals.push(link);
         }
+    }
+
+    /// The strongest link of `object`.
+    fn link_of(&self, object: u32) -> Option<&Link> {
+        self.places.get(&object).map(|&place| &self.strongest[place as usize])
     }
 
     /// The group of the project that owns `object`; [`FIRST`] also stands in
@@ -312,8 +346,8 @@ impl Links {
             // Written ahead of the answer, this also stops a loop.
             known.insert(current, FIRST);
             path.push(current);
-            match self.places.get(&current) {
-                Some(&place) => current = self.strongest[place as usize].owner,
+            match self.link_of(current) {
+                Some(link) => current = link.owner,
                 None => break FIRST,
             }
         };

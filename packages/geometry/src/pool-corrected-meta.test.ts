@@ -17,6 +17,7 @@ const meta = (x: number, extra: Partial<Meta> = {}): Meta => (
   { type: 'meta', unitScale: 1, planeAngleToRadians: 1, needsShift: x !== 0, rtcOffset: Float64Array.of(x, 0, 0), ...extra });
 
 let metas: Meta[] = [];
+let withJob = true;
 const workers: PoolWorker[] = [];
 
 class PoolWorker extends EventTarget implements Worker {
@@ -38,8 +39,8 @@ class PoolWorker extends EventTarget implements Worker {
         emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(13) });
         emit({ type: 'styles', styleIds: new Uint32Array(), styleColors: new Uint8Array(),
           voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array() });
-        emit({ type: 'jobs', jobs: Uint32Array.of(1, 0, 13) });
-        emit({ type: 'complete', totalJobs: 1 });
+        if (withJob) emit({ type: 'jobs', jobs: Uint32Array.of(1, 0, 13) });
+        emit({ type: 'complete', totalJobs: withJob ? 1 : 0 });
       });
     }
     if (data.type === 'stream-end') queueMicrotask(() => reply({ type: 'complete', totalMeshes: 0 }));
@@ -63,6 +64,7 @@ async function load(sent: Meta[]) {
 
 beforeEach(() => {
   workers.length = 0;
+  withJob = true;
   vi.stubGlobal('SharedArrayBuffer', undefined);
   vi.stubGlobal('Worker', undefined);
   vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 4 });
@@ -103,5 +105,18 @@ describe('a corrected pre-pass meta (#14634)', () => {
     const { events, starts } = await load([meta(5_000_000, refused), meta(0, refused)]);
     expect(starts).toHaveLength(2);
     expect(events.filter(event => event.type === 'unitRefused')).toHaveLength(1);
+  });
+
+  it('reports the length unit of the final meta, with and without jobs', async () => {
+    const refused = { unitScale: NaN, unitRefused: true };
+    const reports = async (sent: Meta[]) => {
+      workers.length = 0;
+      return (await load(sent)).events.filter(event => event.type === 'unitRefused').length;
+    };
+    for (withJob of [true, false]) {
+      expect(await reports([meta(0, refused), meta(0)]), `taken back, jobs: ${withJob}`).toBe(0);
+      expect(await reports([meta(0), meta(0, refused)]), `found later, jobs: ${withJob}`).toBe(1);
+      expect(await reports([meta(0, refused)]), `one meta, jobs: ${withJob}`).toBe(1);
+    }
   });
 });

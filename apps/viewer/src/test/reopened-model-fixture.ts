@@ -178,10 +178,11 @@ END-ISO-10303-21;`;
 /**
  * Open the same file again: served from the stored copy, into an empty scene. It draws before it reads the rest of the
  * copy (#14752), unless `drawFirst` is false. `inGap` runs between the two, with the scene drawn and the model still empty.
+ * `beforeDraw` runs right before the scene is drawn, when the model is there but nothing says yet that it is being read.
  * `revalidate` gets the served copy that is to be confirmed.
  */
-export async function reopen({ drawFirst = true, inGap, revalidate = () => {} }: {
-  drawFirst?: boolean; inGap?: () => void | Promise<void>; revalidate?: (hit: ServedCacheHit) => void;
+export async function reopen({ drawFirst = true, beforeDraw, inGap, revalidate = () => {} }: {
+  drawFirst?: boolean; beforeDraw?: (scene: Scene) => void; inGap?: () => void | Promise<void>; revalidate?: (hit: ServedCacheHit) => void;
 } = {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
@@ -190,6 +191,7 @@ export async function reopen({ drawFirst = true, inGap, revalidate = () => {} }:
   disk.metadata = inGap ? new Promise((read) => {
     const draw = scene.commitDirectSnapshot.bind(scene);
     scene.commitDirectSnapshot = (...args) => {
+      beforeDraw?.(scene);
       const drawn = draw(...args);
       gap = new Promise((done) => { setTimeout(done, 20); }).then(inGap); // past the first frame
       void gap.then(read, read);

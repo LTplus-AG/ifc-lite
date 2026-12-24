@@ -155,6 +155,27 @@ it('#14752 a run started in between that is cancelled, cleared or torn down befo
   }
 });
 
+it('#14752 a run started just before the scene is drawn does not wait for the data either once it is cancelled', async () => {
+  const { runtime, runs } = clashRuns();
+  for (const [name, run] of Object.entries(runs)) {
+    await firstOpening();
+    let early: Promise<void> | undefined;
+    const kinds = await published(async () => {
+      await reopen({ beforeDraw(scene) {
+        Object.assign(scene, { getInstancedClashSnapshot: undefined }); // no clash workers: only the main thread gathers this way
+        early = run();
+      }, async inGap() {
+        await new Promise((passed) => { setTimeout(passed, 400); }); // past the run's frame wait, so it gathers and waits there
+        assert.equal(useViewerStore.getState().clashRunning, true, `${name}: waits`);
+        runtime.cancelRun();
+        assert.equal(await Promise.race([early!.then(() => 'ended'), new Promise((late) => { setTimeout(late, 1000, 'still waits'); })]), 'ended', name);
+      } });
+    });
+    const { clashResult, clashError, clashRunning } = useViewerStore.getState();
+    assert.deepEqual([kinds, clashResult, clashError, clashRunning], [[], null, null, false], name);
+  }
+});
+
 it('#14752 a run started in between refuses when the stored copy turns out unreadable, also when the file is loaded right after', async () => {
   for (const [name, run] of Object.entries(clashRuns().runs)) {
     const scene = await firstOpening();

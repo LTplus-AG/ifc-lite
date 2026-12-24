@@ -26,6 +26,7 @@ import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
 import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
 import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
+import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
@@ -413,4 +414,91 @@ it('#14770 editing raw Name/Description on a session-created element does not re
 
   view.setPositionalAttribute(createdPoint, 2, 5);
   assert.throws(() => assertBoundInPlace(bound), ModelShapesChangedError, 'positional edit on a created non-IfcRoot record still counts as shape-changing');
+});
+
+it('#14770/#14752 room tools started while stored scene data is still being read wait and then derive the same room', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  const firstRoom = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  const firstCorners = corners(firstRoom.preview.faces[0].inner);
+  firstRoom.dispose();
+
+  await reopenFromOpfs();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  clearStoreyRoomsCache();
+
+  // Simulate #14752's early-draw window: GPU scene is drawn, store has no data/geometry yet.
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  let settled = false;
+  try {
+    assert.equal(storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status, 'loading');
+    const pending = prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND).then((prepared) => {
+      settled = true;
+      return prepared;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(settled, false, 'room command waits while storedSceneRead is active');
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+    });
+    endRead(true);
+
+    const prepared = await pending;
+    try {
+      assert.equal(prepared.preview.faces.length, 1);
+      assert.deepEqual(corners(prepared.preview.faces[0].inner), firstCorners);
+    } finally {
+      prepared.dispose();
+    }
+
+    let ready: StoreyRooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    for (let i = 0; i < 40 && ready.status === 'loading'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      ready = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    }
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.walls, 4);
+    assert.deepEqual(corners(ready.rooms[0].inner), firstCorners);
+  } finally {
+    endRead(true);
+  }
+});
+
+it('#14770/#14752 room tools clear loading and refuse cleanly when an in-flight stored scene read is withdrawn', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  await reopenFromOpfs();
+  const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  clearStoreyRoomsCache();
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    assert.equal(storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status, 'loading');
+    const pending = prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+    endRead(false);
+
+    await assert.rejects(pending, ModelShapesChangedError);
+    assert.equal(storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status, 'noWalls');
+  } finally {
+    endRead(false);
+  }
 });

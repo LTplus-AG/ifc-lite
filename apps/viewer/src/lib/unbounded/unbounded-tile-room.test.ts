@@ -11,6 +11,7 @@ import { UNBOUNDED_INSTANCE_STRIDE, UnboundedTileLayer } from '@ifc-lite/rendere
 import { decodeTilePayload, encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
 import { selectDemandTiles } from './unbounded-demand-scheduler.js';
 import { TileDemand } from './unbounded-tile-demand.js';
+import { TileSizes } from './unbounded-tile-sizes.js';
 
 const PAGE = 1024;
 /** An entry of the product table. */
@@ -104,6 +105,15 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: (id: nu
     order = selectDemandTiles({ tiles: all, eye: [x, 0, 0], vpH: 800, residentTiles: 0, inFlightCount: 0, maxConcurrent: all.length, hasTile: () => false, isInFlight: () => false })
       .map(tile => tile.tileId);
     demand.update([x, 0, 0], 800, now += 1000);
+    return settle(x, steps);
+  };
+  /** Ask for one tile, whatever the camera at `x` sees. */
+  const ask = async (id: number, x: number) => {
+    order = [id, ...order.filter(other => other !== id)];
+    demand.setProbeTile(all[id - 1]);
+    return settle(x);
+  };
+  const settle = async (x: number, steps = Infinity) => {
     for (let quiet = 0, left = Math.min(steps, 5000); quiet < 12 && left > 0; left--) {
       assert.ok(left > 1 || steps < Infinity, 'the view does not come to rest');
       await setImmediate();
@@ -121,7 +131,7 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: (id: nu
     do if (upload(payload, { spare: [], maxTiles: 96 })) return true; while (await layer.memoryFreed());
     return false;
   };
-  return { look, reads, warnings, controller, layer, rank, loading, wouldFit };
+  return { look, ask, reads, warnings, controller, layer, rank, loading, wouldFit };
 }
 
 describe('room for a tile when the GPU memory is full', () => {
@@ -216,13 +226,47 @@ describe('room for a tile when the GPU memory is full', () => {
 
   it('tries a tile again when the one that kept it out came back to another place', async () => {
     // Eight pages for shapes, and tile 2 lies on pages 3 and 4. Tile 4 needs four in a row. Tile 3 never fits, and is slow.
-    const sizes = [{ at: 0, shapes: { 1: 3 } }, { at: 8, shapes: { 2: 2 } }, { at: 15, shapes: { 3: 12 } }, { at: 16, shapes: { 4: 5 } }, { at: -3, shapes: { 5: 2 } }, { at: 1000, shapes: { 6: 8 } }];
+    const sizes: Size[] = [{ at: 0, shapes: { 1: 3 } }, { at: 8, shapes: { 2: 2 } }, { at: 15, shapes: { 3: 12 } }, { at: 16, shapes: { 4: 5 } }, { at: -3, shapes: { 5: 2 } }, { at: 1000, shapes: { 6: 8 } }];
     const { look } = run(sizes, { shapes: 8 }, { wait: id => id === 3 ? 10 : 0 });
     assert.deepEqual(await look(4), [1, 2, 5]);
     assert.deepEqual(await look(12), [1, 2, 5], 'tile 4 matters more than tiles 1 and 5 now, but without them there are only gaps of three pages');
     assert.deepEqual(await look(1000), [6], 'all others left');
     // Tile 2 comes back to pages 0 and 1.
     assert.deepEqual(await look(12), [2, 4]);
+  });
+
+  describe('after a tile was refused because of a shape that it shares with a less important one', () => {
+    // Shape 2 of tile 1 lies on pages 2 and 3 and stays for tile 2. The gaps around it have two and four pages, and tile 2 needs six in a row.
+    const refused = async () => {
+      const view = run([{ at: 0, shapes: { 1: 2, 2: 2, 3: 4 } }, { at: 200, shapes: { 2: 2, 4: 6 } }, { at: 400, shapes: { 5: 8 } }], { shapes: 8 });
+      assert.deepEqual(await view.look(0), [1]);
+      assert.deepEqual(await view.look(200), [1]);
+      return view;
+    };
+
+    it('tries it again when that one has left', async () => {
+      const { look } = await refused();
+      assert.deepEqual(await look(400), [3]);
+      assert.deepEqual(await look(200), [2]);
+    });
+
+    it('also when only the search asks for it', async () => {
+      const { look, ask } = await refused();
+      assert.deepEqual(await look(400), [3]);
+      assert.deepEqual(await ask(2, 400), [2]);
+    });
+  });
+
+  it('forgets a refusal when the memory changed before it was noted', () => {
+    const sizes = new TileSizes(), layer = { hasTile: (id: number) => id === 1, fitsBeside: () => true };
+    const worthLoading = () => { const ask = sizes.inOrder(layer, new Set()); ask(1, 1); return ask(2, 1); };
+    const { changes } = sizes;
+    sizes.refuse(2, [1], changes);
+    assert.equal(worthLoading(), false);
+    sizes.memoryChanged();
+    assert.equal(worthLoading(), true);
+    sizes.refuse(2, [1], changes);
+    assert.equal(worthLoading(), true);
   });
 
   it('remembers nothing when the camera moves on while a tile waits for its room', async () => {

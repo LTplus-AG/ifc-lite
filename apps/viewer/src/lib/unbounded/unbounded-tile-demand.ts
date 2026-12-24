@@ -300,20 +300,19 @@ export class TileDemand {
       const spare = this.lessImportant(id);
       done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
       // At once: a load that runs beside this one may need the room.
-      if (done) {
-        this.resident.add(id);
-        this.sizes.entered(id);
-      }
+      if (done) this.resident.add(id);
+      if (done && layer.hasTile(0)) layer.evictTile(0);
       for (const key of spare) {
         if (layer.hasTile(key)) continue;
         this.resident.delete(key);
         left = true;
       }
+      if (done || left) this.sizes.memoryChanged();
       if (done) break;
       // As it is now: the view can change while this waits.
-      const beside = [...this.resident].filter(key => !spare.includes(key));
+      const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
       if (await this.memoryFreed()) continue;
-      if (layer.isFull()) this.sizes.refuse(id, beside);
+      if (layer.isFull()) this.sizes.refuse(id, beside, changes);
       break;
     }
     if (done) this.placedInVain = 0;
@@ -333,6 +332,7 @@ export class TileDemand {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
       this.resident.delete(id);
+      this.sizes.memoryChanged();
       this.retryBelow(id);
     }
     if (lost.length) this.pump();
@@ -343,13 +343,10 @@ export class TileDemand {
   }
 
   private async load(tile: UnboundedTileMeta): Promise<void> {
-    const { cache, layer, signal, onUpload } = this.options, id = tile.tileId;
+    const { cache, signal, onUpload } = this.options, id = tile.tileId;
     const ready = await this.fetch(tile, () => this.wanted(id));
     if (!ready || !this.wanted(id)) return;
-    if (await this.upload(id, ready.payload)) {
-      if (layer.hasTile(0)) layer.evictTile(0);
-      onUpload(ready.payload);
-    }
+    if (await this.upload(id, ready.payload)) onUpload(ready.payload);
     // Also without room: the next view asks for many of the same tiles.
     // decodeTilePayload owns its page data, so the encoded bytes can move.
     if (ready.save && !signal.aborted) await cache.writeCachedTile(id, ready.save, true);

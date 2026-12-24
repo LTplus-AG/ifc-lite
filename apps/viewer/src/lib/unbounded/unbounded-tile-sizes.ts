@@ -10,8 +10,10 @@ const MAX_TOO_LARGE = 8;
 /** What tiles take from the GPU memory for tiles. Only the mesh of a tile tells. Until then the number of its products gives an idea. */
 export class TileSizes {
   private readonly known = new Map<number, number>();
-  /** The more important tiles beside which a tile found no room in full memory, by its id. */
+  /** The more important tiles beside which a tile found no room in full memory, by its id. Holds only for the memory as it is. */
   private readonly refusedBeside = new Map<number, readonly number[]>();
+  /** How often a tile came in or left. */
+  changes = 0;
   private bytes = 0;
   private products = 0;
   /** The least that a product took in any tile so far. */
@@ -26,11 +28,15 @@ export class TileSizes {
     if (products) this.leanest = Math.min(this.leanest, bytes / products);
   }
 
-  refuse(tileId: number, beside: readonly number[]): void { this.refusedBeside.set(tileId, beside); }
+  /** `changes` is from when the tile was refused. If the memory changed since then, nothing is certain any more. */
+  refuse(tileId: number, beside: readonly number[], changes: number): void {
+    if (changes === this.changes) this.refusedBeside.set(tileId, beside);
+  }
 
-  /** The tile came in. If it was there before, it may lie elsewhere in the memory now, and leave a longer gap. */
-  entered(tileId: number): void {
-    for (const [refused, beside] of this.refusedBeside) if (beside.includes(tileId)) this.refusedBeside.delete(refused);
+  /** A tile came in or left, for whatever reason. The gaps and the shared shapes may be others now, so each tile gets a new try. */
+  memoryChanged(): void {
+    this.changes++;
+    this.refusedBeside.clear();
   }
 
   /**
@@ -41,8 +47,8 @@ export class TileSizes {
    * proved too large counts, not a failed read. One that is small enough starts the count again, also when it only lacks
    * room for shapes.
    *
-   * A tile that was refused stays out while the tiles that kept it out all stay and are still more important, whichever
-   * memory was full. More tiles beside them never make room. So a moving camera does not load it again for nothing.
+   * A tile that was refused stays out while no tile comes in or leaves, and those that kept it out are still more
+   * important, whichever memory was full. So small moves of the camera do not load it again for nothing.
    */
   inOrder(layer: Pick<UnboundedTileLayer, 'hasTile' | 'fitsBeside'>, attempted: ReadonlySet<number>): (tileId: number, products: number) => boolean {
     const there = new Set<number>();

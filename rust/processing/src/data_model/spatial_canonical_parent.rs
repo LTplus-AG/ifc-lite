@@ -78,6 +78,55 @@ fn aggregated_descendants(
     Some(visited)
 }
 
+/// The first of `candidates` that closes no cycle back through `child_id`, else
+/// the first. `None` when the budget ran out.
+fn first_acyclic_parent(
+    child_id: u32,
+    candidates: &[u32],
+    children: &FxHashMap<u32, Vec<u32>>,
+    budget: &mut u64,
+) -> Option<u32> {
+    let descendants = aggregated_descendants(child_id, children, budget)?;
+    let acyclic = candidates.iter().find(|candidate| !descendants.contains(candidate));
+    acyclic.or(candidates.first()).copied()
+}
+
+/// The one whole each of the `wanted` elements belongs to: the first link that
+/// names it, passing over a whole that is itself a part of the element (#14614).
+/// `links` are the `(whole, part)` pairs of `IFCRELAGGREGATES` and `IFCRELNESTS`
+/// in file order, which `packages/parser` reads as one kind (`aggregateParentChooser`).
+pub(crate) fn owning_wholes<I>(wanted: &FxHashSet<u32>, links: impl Fn() -> I) -> FxHashMap<u32, u32>
+where
+    I: Iterator<Item = (u32, u32)>,
+{
+    let mut candidates: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    if wanted.is_empty() {
+        return FxHashMap::default();
+    }
+    for (whole, part) in links().filter(|(_, part)| wanted.contains(part)) {
+        let wholes = candidates.entry(part).or_default();
+        if !wholes.contains(&whole) {
+            wholes.push(whole);
+        }
+    }
+    let mut children: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    if candidates.values().any(|wholes| wholes.len() > 1) {
+        for (whole, part) in links() {
+            children.entry(whole).or_default().push(part);
+        }
+    }
+    let mut budget = CYCLE_CHECK_VISIT_BUDGET;
+    let own = |(part, wholes): (u32, Vec<u32>)| {
+        let whole = match wholes[..] {
+            [only] => only,
+            // Past the budget the first declared one, as in the tree below.
+            _ => first_acyclic_parent(part, &wholes, &children, &mut budget).unwrap_or(wholes[0]),
+        };
+        (part, whole)
+    };
+    candidates.into_iter().map(own).collect()
+}
+
 /// Resolve each spatial child's ONE canonical `IFCRELAGGREGATES` parent,
 /// globally, from the raw relationship list. Plain first-declared-wins,
 /// EXCEPT that a candidate closing a cycle back through the child is skipped

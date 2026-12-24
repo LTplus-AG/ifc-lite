@@ -13,8 +13,10 @@ use super::entity_index::ProcessingIndex;
 use super::quick_metadata::{
     build_quick_spatial_tree_node, is_quick_spatial_type_ci, rel_links, spatial_node_entry,
 };
+use crate::data_model::owning_wholes;
 use crate::types::response::QuickMetadataBootstrap;
 use ifc_lite_core::{keyword_eq, parser::StepRecord};
+use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet};
 
 /// Keep only the relevant (id, start) pairs, in file order. An id can be
@@ -24,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct QuickCollector {
     nodes: Vec<(u32, usize)>,
     aggregates: Vec<(u32, usize)>,
+    nests: Vec<(u32, usize)>,
     containment: Vec<(u32, usize)>,
     references: Vec<(u32, usize)>,
     elements: Vec<(u32, usize)>,
@@ -35,6 +38,8 @@ impl QuickCollector {
             self.nodes.push((id, start));
         } else if keyword_eq(type_name, "IFCRELAGGREGATES") {
             self.aggregates.push((id, start));
+        } else if keyword_eq(type_name, "IFCRELNESTS") {
+            self.nests.push((id, start));
         } else if keyword_eq(type_name, "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
             self.containment.push((id, start));
         } else if keyword_eq(type_name, "IFCRELREFERENCEDINSPATIALSTRUCTURE") {
@@ -68,7 +73,7 @@ impl QuickCollector {
             Some((key.0, super::quick_metadata::element_placeholder(key.0, name)))
         }).collect();
         let links = |key| rel_links(current(key)?, 5, 4);
-        let quick_aggregate_links = self.aggregates.into_iter().filter_map(|key| rel_links(current(key)?, 4, 5));
+        let quick_aggregate_links = self.aggregates.iter().filter_map(|&key| rel_links(current(key)?, 4, 5));
         let quick_containment_links = self.containment.into_iter().filter_map(links);
         let quick_referenced_links = self.references.into_iter().filter_map(links);
         // A refused unit has no metre scale; its elevation stays in file units.
@@ -77,12 +82,22 @@ impl QuickCollector {
         // under one structure, by one link or by containment and reference
         // together, is one row and counts once in `element_count` (#14048).
         let mut element_rows: HashSet<(u32, u32)> = HashSet::new();
+        // Elements a structure aggregates directly, in file order. They are its
+        // elements too unless something contains them or they are part of
+        // another whole (#14614).
+        let mut aggregated: FxHashSet<u32> = FxHashSet::default();
+        let mut aggregated_elements: Vec<(u32, u32)> = Vec::new();
         for (parent_id, child_ids) in quick_aggregate_links {
-            if !spatial_nodes.contains_key(&parent_id) {
-                continue;
-            }
+            let spatial_parent = spatial_nodes.contains_key(&parent_id);
             for child_id in child_ids {
                 if !spatial_nodes.contains_key(&child_id) {
+                    if spatial_parent {
+                        aggregated.insert(child_id);
+                        aggregated_elements.push((parent_id, child_id));
+                    }
+                    continue;
+                }
+                if !spatial_parent {
                     continue;
                 }
                 if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
@@ -94,6 +109,9 @@ impl QuickCollector {
             }
         }
         for (parent_id, element_ids) in quick_containment_links {
+            for child_id in &element_ids {
+                aggregated.remove(child_id);
+            }
             if !spatial_nodes.contains_key(&parent_id) {
                 continue;
             }
@@ -121,6 +139,23 @@ impl QuickCollector {
                     if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
                         parent.elements.push(child_id);
                     }
+                }
+            }
+        }
+        // `aggregated` now holds only what no containment names.
+        let mut wholes = Vec::new();
+        if !aggregated.is_empty() {
+            wholes.extend(self.aggregates.iter().chain(&self.nests).copied());
+            wholes.sort_unstable_by_key(|&(_, start)| start);
+        }
+        let whole_of = owning_wholes(&aggregated, || {
+            let links = wholes.iter().filter_map(|&key| rel_links(current(key)?, 4, 5));
+            links.flat_map(|(whole, parts)| parts.into_iter().map(move |part| (whole, part)))
+        });
+        for (parent_id, child_id) in aggregated_elements {
+            if whole_of.get(&child_id) == Some(&parent_id) && element_rows.insert((parent_id, child_id)) {
+                if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
+                    parent.elements.push(child_id);
                 }
             }
         }

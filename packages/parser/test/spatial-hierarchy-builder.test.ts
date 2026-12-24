@@ -555,25 +555,30 @@ describe('SpatialHierarchyBuilder', () => {
       expect(hierarchy.byStorey.get(4)).toEqual([5]);
     });
 
-    it('falls back to first-declared once the cycle-check visit budget is spent, instead of stalling', () => {
-      // Same 2-node back-edge as above, declared first. With a budget the
-      // walk cannot finish, the resolver must not use a partial descendant
-      // set (that reads as "no cycle" for the unreached part): it stops
-      // checking and takes the first-declared edge, the pre-#4285 answer.
-      const strings = new StringTable();
-      const entities = new EntityTableBuilder(3, strings);
-      entities.add(1, 'IFCPROJECT', 'p0', 'Project', '', '');
-      entities.add(2, 'IFCBUILDING', 'b0', 'Building', '', '');
-      entities.add(3, 'IFCBUILDINGSTOREY', 'st0', 'Storey', '', '');
-      const relationships = new RelationshipGraphBuilder();
-      relationships.addEdge(3, 2, RelationshipType.Aggregates, 10); // Storey -> Building (spurious back-edge, FIRST)
-      relationships.addEdge(1, 2, RelationshipType.Aggregates, 11); // Project -> Building (real)
-      relationships.addEdge(2, 3, RelationshipType.Aggregates, 12); // Building -> Storey (real)
-      const graph = relationships.build();
-      const table = entities.build();
-
-      expect(computeCanonicalParent(table, graph).get(2)).toBe(1); // default budget: cycle broken
-      expect(computeCanonicalParent(table, graph, { cycleCheckVisitBudget: 0 }).get(2)).toBe(3); // exhausted: first-declared
+    it('rules out the cycles of a long chain of contested children in linear work', () => {
+      // Building #2 and storeys #3.. each aggregate the next, and each names the
+      // one above it as well, declared first: every child is contested.
+      const readsFor = (length: number) => {
+        const strings = new StringTable();
+        const entities = new EntityTableBuilder(length + 2, strings);
+        entities.add(1, 'IFCPROJECT', 'p0', 'Project', '', '');
+        const relationships = new RelationshipGraphBuilder();
+        for (let id = 2; id < length + 2; id++) {
+          entities.add(id, id === 2 ? 'IFCBUILDING' : 'IFCBUILDINGSTOREY', `s${id}`, 'S', '', '');
+          relationships.addEdge(id + 1, id, RelationshipType.Aggregates, 10_000 + id); // back-edge, FIRST
+          relationships.addEdge(id - 1, id, RelationshipType.Aggregates, 20_000 + id);
+        }
+        const graph = relationships.build();
+        const { inverse } = graph;
+        let reads = 0;
+        const counted = { ...graph, inverse: { ...inverse, offsets: inverse.offsets,
+          getEdges: (...args: Parameters<typeof inverse.getEdges>) => { reads++; return inverse.getEdges(...args); } } };
+        const parents = computeCanonicalParent(entities.build(), counted as typeof graph);
+        expect(parents.get(2)).toBe(1);
+        return reads;
+      };
+      const [short, long] = [readsFor(200), readsFor(800)];
+      expect(long / short, `${short} reads for 200 children, ${long} for 800`).toBeLessThan(5);
     });
   });
 

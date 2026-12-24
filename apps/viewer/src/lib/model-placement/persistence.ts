@@ -230,7 +230,7 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   if (placed.length === 0) return new Set();
   const previous = savedManifest(storage, state)?.text;
   let old: PlacementManifestEntry[] = [];
-  try { if (previous) old = parsePlacementManifest(previous).models; }
+  try { if (previous) old = parsePlacementManifest(previous, true).models; }
   catch (error) {
     if (!(error instanceof Error && error.name === 'SyntaxError')) throw error;
     console.warn('[Reposition] Replacing invalid saved placements:', error); // not even JSON: there is nothing to keep
@@ -250,6 +250,12 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   const counts = new Map<string | null, number>();
   for (const entry of manifest.models) counts.set(entry.sourceContentHash, (counts.get(entry.sourceContentHash) ?? 0) + 1);
   manifest.models = manifest.models.filter((entry) => entry.sourceContentHash !== null && counts.get(entry.sourceContentHash) === 1).slice(0, 1000);
+  // A model refreshed from a changed file keeps its id, and so does the record of the file before. Earlier viewers refuse that.
+  const ids = new Set<string>();
+  for (const entry of manifest.models) {
+    if (ids.has(entry.instanceId)) entry.instanceId = `source:${entry.sourceContentHash}`;
+    ids.add(entry.instanceId);
+  }
   storage.setItem(PREFIX + frame, JSON.stringify(manifest));
   return new Set(written.keys());
 }
@@ -339,7 +345,7 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): {
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>, ended?: ReadonlyMap<string, number>): Map<string, ModelPlacement> {
   const saved = savedManifest(storage, state);
   if (!saved) return new Map();
-  const manifest = parsePlacementManifest(saved.text), frames = recordFrames(state), marks = new Map<string, Pick<ModelPlacement, 'unread' | 'frameUnknown'>>();
+  const manifest = parsePlacementManifest(saved.text, true), frames = recordFrames(state), marks = new Map<string, Pick<ModelPlacement, 'unread' | 'frameUnknown'>>();
   manifest.models = manifest.models.flatMap((record) => {
     const models = [...state.models].filter(([, model]) => model.sourceContentHash === record.sourceContentHash);
     if (record.sourceContentHash === null || models.length !== 1) return [];

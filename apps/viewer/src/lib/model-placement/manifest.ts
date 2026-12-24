@@ -51,8 +51,12 @@ export function pivotFrameOffset(model: PlacementSource | undefined): Translatio
   return [x, y, z];
 }
 
-/** Validate the entire document before applying any member of an imported group. */
-export function parsePlacementManifest(text: string): PlacementManifest {
+/**
+ * Validate the entire document before applying any member of an imported group. `stored` reads what a viewer saved for
+ * itself: two entries may have the same id there, when a model was refreshed from a changed file (#14889). They are told
+ * apart by their contents. In a file the id says which model is meant.
+ */
+export function parsePlacementManifest(text: string, stored = false): PlacementManifest {
   if (text.length > 2_000_000) throw new Error('Placement manifest exceeds 2 MB.');
   const value: unknown = JSON.parse(text);
   if (!record(value) || value.version !== 1 || value.units !== 'm' || value.axes !== 'engineering-z-up' ||
@@ -63,7 +67,7 @@ export function parsePlacementManifest(text: string): PlacementManifest {
   const models: PlacementManifestEntry[] = value.models.map((entry: unknown) => {
     if (!record(entry) || !shortString(entry.instanceId) ||
       !(entry.sourceContentHash === null || shortString(entry.sourceContentHash)) ||
-      !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || seen.has(entry.instanceId)) {
+      !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || (!stored && seen.has(entry.instanceId))) {
       throw new Error('Invalid or duplicate model placement entry.');
     }
     // Absent is the pre-rotation shape and reads as no rotation. PRESENT and

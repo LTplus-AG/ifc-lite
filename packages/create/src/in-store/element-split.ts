@@ -8,7 +8,7 @@ import type { OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
-import { readSplitSource, type SplitIdentity } from './split-identity.js';
+import { carryClassAttributes, readSplitSource, type SplitIdentity } from './split-identity.js';
 import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
@@ -27,6 +27,8 @@ export interface SplitEnvironment {
   newGlobalId: string;
   /** The source's current name and other descriptive attributes, for the new piece. */
   identity: SplitIdentity;
+  /** The source is a space outside the building, which the new piece's property set repeats. */
+  external: boolean;
   guidRandom?: RandomSource;
 }
 export interface ElementSplitResult {
@@ -75,9 +77,12 @@ export function splitElementsInStore(
       newGlobalId: deriveSplitGlobalId(typeof sourceGuid === 'string' ? sourceGuid : String(expressId),
         globalIdTakenIn([{ dataStore: store, view }, ...(options.globalIdScopes ?? [])])),
       identity: source?.identity ?? {},
+      external: source?.attributes[9] === '.EXTERNAL.',
       guidRandom: options.guidRandom,
     };
-    return splitDraft(env, expressId, target, cut);
+    const result = splitDraft(env, expressId, target, cut);
+    if (source) carryClassAttributes(draft, source, result.addedId);
+    return result;
   }));
 }
 

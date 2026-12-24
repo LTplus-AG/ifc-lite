@@ -19,7 +19,7 @@ import type { StoreApi } from 'zustand';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
-import { rememberReleasedLift } from './moved-shapes';
+import { noteReleased } from './stored-placement';
 import type { ModelBackingOptions, ModelGeometryBacking } from './geometry-backing-registry';
 import type { BackingDatabaseOptions } from './backing-database';
 import { StoreGeometryBackingTap, type ModelBackingStatus, type TapState } from './store-backing-tap';
@@ -142,7 +142,8 @@ export async function releaseVerifiedGeometry(tap: StoreGeometryBackingTap, stor
   }
   scene.releaseGeometryData();
   if (scene.isGeometryDataReleased() !== true) throw new Error('The scene refused to release; store geometry was kept');
-  for (const meshes of lists) { rememberReleasedLift(meshes); releaseCpuMeshBuffers(meshes); }
+  for (const { backing: { placement } } of verified.values()) if (placement) noteReleased(placement);
+  for (const meshes of lists) releaseCpuMeshBuffers(meshes);
   // A device loss from here on rebuilds from the backing (no CPU restore); without this it is refused.
   renderer.setReleasedSceneRebuild?.(rebuildReleasedScene);
   rebuildOn = renderer;

@@ -2,8 +2,8 @@
 diff --git a/apps/viewer/src/lib/geometry-backing/moved-shapes.ts b/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
 --- a/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
 +++ b/apps/viewer/src/lib/geometry-backing/moved-shapes.ts
-@@ -51,7 +51,7 @@ export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (be
-       written.add(mesh.positions);
+@@ -46,7 +46,7 @@ export function writeShapes<T>(beforeWrite: (mesh: MeshData) => void, apply: (be
+       written.set(mesh.positions, mesh.expressId);
      });
    } finally {
 -    void written;

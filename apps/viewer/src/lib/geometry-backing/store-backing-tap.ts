@@ -78,7 +78,7 @@ export class StoreGeometryBackingTap {
     tap.stops.push(subscribeShapeMoves(trackShapeMoves(tap.tracked, () => store.getState().models)));
     tap.sync(store.getState());
     // Only a complete, current generation answers; anything else is unavailable.
-    setReleasedGeometryMetadata({ bounds: (modelId, id) => tap.completeBacking(modelId)?.directory.summary(id)?.bounds,
+    setReleasedGeometryMetadata({ bounds: (modelId, id) => tap.completeBacking(modelId)?.reader.entityBounds(id),
       area: (modelId, id) => (tap.completeBacking(modelId) ? tap.tracked.get(modelId)?.areas.get(id) : undefined) });
     return tap;
   }
@@ -176,16 +176,16 @@ export class StoreGeometryBackingTap {
     this.supersede(previous);
     if (this.acknowledged.get(modelId) !== previous) this.supersede(this.acknowledged.get(modelId));
     const key = `${modelId}\u0001${++this.sequence}`;
-    const next: Tracked = { ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous),
+    const next: Tracked = { ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
       // Lost instancing is sticky: no later edit may fall back to pre-loss (stale) occurrences.
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,
       ...(shards === 'carry' && { resupply: previous?.resupply, supplied: previous?.supplied }), carrying: shards === 'carry' || shards === 'withhold' };
-    if (previous && shards !== 'lost') next.instanceMoves = previous.instanceMoves; // the same shards: one record of their moves for all
+    if (shards === 'lost') next.placement = { ...next.placement, instanceMoves: new Map() }; // the moves were those of the lost shards
     const preTap = this.preTap.lost(modelId); if (preTap && !next.instancedLost) { next.instancedLost = true; next.lostAt = preTap; } // drawn before the tap
     const begun = (previous?.chain ?? Promise.resolve()).then(async () => {
       next.backing = await this.registry.begin(key, this.options);
-      next.backing.instanceMoves = next.instanceMoves;
+      next.backing.placement = next.placement;
       if (next.replaced) next.backing.supersede(); // replaced again before it began
       if (shards === 'withhold' || (shards === 'carry' && (!next.instancedLost || next.resupply))) {
         // Resolved after the chain. A re-supplying predecessor holds only fresh shards; `withhold` keeps all the scene drew.

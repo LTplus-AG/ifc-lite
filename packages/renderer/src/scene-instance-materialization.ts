@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from './scene-contents.js';
+import { frameInstanceRecords, type InstanceFrame } from './instance-frame.js';
+import { templateLocalBox } from './scene-instance-upload.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
 interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
@@ -174,12 +176,18 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
  * With `budgetBytes`, each occurrence's bytes (its template's positions, normals and indices) are charged
  * BEFORE it is expanded, and a `RangeError` is thrown as soon as the total would exceed the budget: a read
  * too large is refused without allocating it first.
+ *
+ * `frame`: the alignment the model's occurrences are drawn in (`setModelInstanceFrame`), so the copies
+ * stand where the picture shows them.
  */
 export function materializeShardOccurrences(
   shard: DecodedInstancedShard, modelIndex: number, keyPrefix: string,
-  wanted?: (entityId: number) => boolean, budgetBytes?: number,
+  wanted?: (entityId: number) => boolean, budgetBytes?: number, frame?: InstanceFrame | null,
 ): MeshData[] {
   const prepared = prepareInstancedRender(shard);
+  if (frame) for (const t of prepared) {
+    frameInstanceRecords(frame.map, t.instanceBuffer, t.canonicalAnchors, t.canonicalMatrixTranslations, templateLocalBox(t.positions));
+  }
   const templates = prepared.map((t) => ({ modelIndex, positions: t.positions, normals: t.normals, indices: t.indices,
     instanceData: t.instanceBuffer, canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations }));
   const byEntity = new Map<number, Occurrence[]>();

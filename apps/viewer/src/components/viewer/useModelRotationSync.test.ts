@@ -247,6 +247,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
         // position for anything that reads the scene after this call, and at
         // its ORIGINAL position for anything that reads it before. That is
         // what lets the assertions below tell "before" from "after" apart.
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number, angle: number, pivot: readonly [number, number, number]) => {
           calls.push({ index, angle, pivot: [...pivot] as [number, number, number] });
           const rotatedCorners = [0, 1].flatMap((cx) => [0, 1].flatMap((cy) => [0, 1].map((cz) =>
@@ -302,6 +303,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
       const calls: number[] = [];
       const fakeRenderer = {
         getScene: () => ({ getAllInstancedMeshData: () => [] }),
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number) => { calls.push(index); },
       } as unknown as Renderer;
       setGlobalRendererRef({ current: fakeRenderer } as RefObject<Renderer | null>);
@@ -320,6 +322,7 @@ describe('model rotation reaches the geometry every render path reads (#4869)', 
       const calls: Array<{ index: number; angle: number }> = [];
       const fakeRenderer = {
         getScene: () => ({ getAllInstancedMeshData: () => [] }),
+        setModelInstanceFrame: () => false,
         setModelRotation: (index: number, angle: number) => { calls.push({ index, angle }); },
       } as unknown as Renderer;
       setGlobalRendererRef({ current: fakeRenderer } as RefObject<Renderer | null>);

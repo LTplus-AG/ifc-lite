@@ -18,6 +18,7 @@ import {
   toAbsoluteFrameMap,
   type EntityBoundsAccumulator,
 } from './federationAlignAabb.js';
+import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-alignment.js';
 import { emptyAlignedCoordinateInfo } from './federationEmptyFrame.js';
 import {
   captureInlineClouds,
@@ -83,7 +84,8 @@ export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, 
  * Jacobian per mesh — acceptable trade-off for now, document if it bites.
  */
 export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, source: ModelSpatialPlacement,
-  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy): Promise<boolean> {
+  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy,
+  instances?: InstanceAlignmentPass): Promise<boolean> {
   // Reprojection is all-or-nothing.  Publishing a mesh with even one source
   // vertex left in its old CRS creates geometry that no later re-alignment can
   // repair: its pre-alignment snapshot contains one object in two frames.
@@ -203,6 +205,15 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
     console.warn(`[ifc-lite] Cross-CRS alignment refused: an inline point cloud's origin or a point could not be reprojected, or its f32 residual would overflow (${projFailures}/${attempts} vertex transforms failed).`, pointMap.firstError());
     return false;
   }
+  // A repeated part has no vertices here: it is measured under the same map and moves with the
+  // model's instance frame. A model may consist of nothing else.
+  const instanced = instances?.stage(toReferenceFrame);
+  if (instanced === null) {
+    restoreSourceFrame();
+    console.warn('[ifc-lite] Cross-CRS alignment refused: a repeated part could not be reprojected.', pointMap.firstError());
+    return false;
+  }
+  if (instanced) found = growBounds(bounds, instanced) || found;
   if (!found) {
     if (allowEmptyGeometry && attempts === 0) {
       geometry.coordinateInfo = emptyAlignedCoordinateInfo(originalCoordinateInfo, reference.coordinateInfo);

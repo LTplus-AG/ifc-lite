@@ -11,12 +11,13 @@ import {
     addRendererMeshes, addRendererPointClouds, applyRendererEdlOptions, assertRendererPointCloudSupport,
     computeRendererDeviations, ensureRendererPointCloudRenderer, fitRendererCameraToView, guardedRendererHighlightUpload,
     loadRendererGeometry, refreshRendererPlacementBounds, requireRendererDeviationComputer, restoreRendererForPointClouds,
-    setRendererModelRotation, setRendererModelTranslation, setRendererPointCloudOptions, setRendererPointClouds,
+    setRendererModelInstanceFrame, setRendererModelRotation, setRendererModelTranslation, setRendererPointCloudOptions, setRendererPointClouds,
     setRendererPointCloudTransform, setRendererPointCloudTranslation, setRendererPointCloudVisibility,
     type RendererGeometryUploadHost, type RendererPointCloudHost,
 } from './renderer-uploads-and-clouds.js';
 import { unionBounds } from './gaussian/gaussian-frame.js';
 import { modelPlacementBounds, sceneMeshBounds } from './model-placement-bounds.js';
+import type { InstanceFrame } from './instance-frame.js';
 import { ensureMeshUniform } from './mesh-uniform-resources.js';
 import { reportableItemId } from './pick-resolve.js';
 import type { MeshData, PointCloudAsset } from '@ifc-lite/geometry';
@@ -141,6 +142,11 @@ export abstract class RendererContent extends RendererLifecycle {
     /** Absolute workspace yaw about the render-frame pivot; GPU-instanced only (#4890). */
     setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
         return setRendererModelRotation(this.pointCloudHost(), modelIndex, angle, pivot);
+    }
+
+    /** The frame a federation alignment put the model in; GPU-instanced only, null is its own (#14862). */
+    setModelInstanceFrame(modelIndex: number, frame: InstanceFrame | null): boolean {
+        return setRendererModelInstanceFrame(this.pointCloudHost(), modelIndex, frame);
     }
 
     /** Streamed clouds are addressed by durable asset handle. */

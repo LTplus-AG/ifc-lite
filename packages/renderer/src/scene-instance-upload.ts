@@ -100,7 +100,8 @@ export function uploadInstancedTemplate(
   if (Math.floor(t.positions.length / 3) === 0 || t.indices.length === 0 || t.instanceCount === 0) return;
   // instanceBuffer is already the interleaved mat4 + entityId + rgba block
   // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
-  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
+  const box = templateLocalBox(t.positions);
+  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations, box);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
   const uploadRecords = () => createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
@@ -124,7 +125,6 @@ export function uploadInstancedTemplate(
       canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
     };
     host.instancedTemplates[templateIndex] = template;
-    const box = templateLocalBox(t.positions);
     // Retain the compact CPU geometry + the packed instance records (mat4 per
     // occurrence) so CPU consumers can reach instanced geometry without a full
     // per-occurrence MeshData each. These are references into the decoded shard.

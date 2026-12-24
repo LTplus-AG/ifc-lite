@@ -27,6 +27,7 @@ import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from 
 import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
+import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { tellPartMissing } from './tell-part-missing.js';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -122,6 +123,8 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           try {
             applyFederationOffsetToShard(shard, idOffset);
             liftNewInstancedOccurrences(shard, p.currentLevelY ?? new Map());
+            // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
+            scene.setModelInstanceFrame(modelIndex, liveModels.get(modelId)?.instanceAlignment?.frame ?? null);
             trace.span('instanced.upload', () => scene.addInstancedShard(device, shard, modelIndex));
             uploaded++;
             outcome = 'uploaded';
@@ -132,6 +135,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           if (outcome === 'dropped') { dropped++; notUploaded.push(modelId); }
           settle(pending, outcome);
         }
+        for (const modelId of new Set(shards.map((shard) => shard.modelId))) remeshOversizedInstances(modelId);
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
         for (const modelId of new Set([...unreadable, ...notUploaded])) tellPartMissing(modelId);

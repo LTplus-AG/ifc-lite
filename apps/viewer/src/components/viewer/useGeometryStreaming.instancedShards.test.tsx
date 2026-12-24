@@ -46,6 +46,7 @@ interface RecordedCall {
 
 function fakeRenderer(calls: RecordedCall[]): Renderer {
   const scene = {
+    setModelInstanceFrame: () => false,
     addInstancedShard: (_device: unknown, shard: DecodedInstancedShard, modelIndex?: number) => {
       calls.push({ modelIndex, entityIds: shard.instances.map((i) => i.entityId) });
     },

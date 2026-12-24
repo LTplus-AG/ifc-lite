@@ -12,7 +12,7 @@
 //! host winding. Uncertain finite-contact arithmetic retains the old verdict.
 
 mod paired;
-use super::super::geom::{mesh_point, point_inside_mesh_agreed, project_aabb_in_frame};
+use super::super::geom::{mesh_point, project_aabb_in_frame};
 use super::super::{OpeningFrame, NORMALIZE_EPSILON};
 // Re-exported (not just imported) so `exit_cap::any_vertex_is_large` and
 // `exit_cap::EXIT_CAP_FAR_FIELD_THRESHOLD_METERS` keep resolving for
@@ -24,6 +24,8 @@ pub(in crate::router::voids) use super::exit_cap_far_field::any_vertex_is_large;
 pub(in crate::router::voids) use super::exit_cap_far_field::EXIT_CAP_FAR_FIELD_THRESHOLD_METERS;
 use crate::{Mesh, Point3, Vector3};
 
+#[path = "exit_cap_footprint.rs"]
+mod footprint;
 #[path = "exit_cap_local.rs"]
 mod local;
 
@@ -171,25 +173,6 @@ impl CutterFrame {
         Point3::from(self.frame.cross_a * u + self.frame.cross_b * v + self.frame.depth * s)
     }
 
-    /// Where to sample across the axis: the HOST's cross-section centre, pulled
-    /// into the cutter's footprint. Not the cutter's own centre - these cutters
-    /// routinely run tens of metres through a 0.2 m layer, so their footprint
-    /// centre sits in mid-air far from the host and every probe there reads
-    /// empty. Clamping the host's centre into the footprint puts the sample
-    /// where the two actually meet.
-    fn probe_uv(&self, host: &Mesh) -> Option<(f64, f64)> {
-        let (hlo, hhi) = project_aabb_in_frame(
-            host,
-            &[self.frame.cross_a, self.frame.cross_b, self.frame.depth],
-            Vector3::zeros(),
-        )?;
-        let clamp = |c: f64, lo: f64, hi: f64| c.max(lo).min(hi);
-        Some((
-            clamp((hlo.x + hhi.x) * 0.5, self.lo.x, self.hi.x),
-            clamp((hlo.y + hhi.y) * 0.5, self.lo.y, self.hi.y),
-        ))
-    }
-
     /// How far past a cap to sample for host material. Small on purpose: it has
     /// to clear the coincident surface without leaving a thin pier behind the
     /// cap, and the pier is what the probe exists to find.
@@ -277,7 +260,7 @@ impl ExitCaps {
 /// measured cancelling to exactly 0.0000 on the doubled skin an exploded-layer
 /// host produces, which is contradictory evidence being read as "not an exit".
 /// Parity counts crossings and does not care how the exporter wound its faces.
-pub(super) fn detect(host: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
+pub(super) fn detect(host: &Mesh, cutter: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
     let (omn, omx) = f.caps();
     let (d, band, flush) = (f.depth(), f.cap_band(), local::flush_band(f));
     let (mut min_has_surface, mut max_has_surface) = (false, false);
@@ -323,7 +306,7 @@ pub(super) fn detect(host: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
     // Every way of having no usable evidence resolves to NO VETO, i.e. to
     // main's behaviour:
     //
-    //   - no probe point (the host does not project into the frame),
+    //   - a host that does not project into the frame,
     //   - a host whose parity cannot be trusted, because ray parity on a torn
     //     shell is a coin flip and a coin flip must not remove a push,
     //   - a probe that reads empty at every depth.
@@ -355,46 +338,28 @@ pub(super) fn detect(host: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
     let far_field = qualified && any_vertex_is_large(host);
     // `then`, not `filter`: projecting the host and discarding the result is
     // the whole cost of the call.
-    let probe = (qualified && !far_field)
-        .then(|| f.probe_uv(host))
+    let axes = [f.frame.cross_a, f.frame.cross_b, f.frame.depth];
+    let extent = (qualified && !far_field)
+        .then(|| project_aabb_in_frame(host, &axes, Vector3::zeros()))
         .flatten();
-    // The weakest contact that makes a cap a jamb: any overlap where the deep
-    // samples see host, a facet ON the cap where only the skin sample does.
-    // `None`: nothing behind the cap, so it is an exit.
-    let jamb_needs = |from: f64, dir: f64| -> Option<local::Contact> {
-        let (cu, cv) = probe?;
-        // Sample ACROSS the swept interval, not at one offset. A pier thinner
-        // than a single probe offset reads empty at that one depth and then
-        // takes the full 30%-of-span push straight through it.
-        //
-        // A depth whose parity does not AGREE between two ray directions is not
-        // evidence and is skipped rather than counted either way: the surface
-        // there is not closed to a ray, and a coin flip must not remove a push.
-        let at = |t: f64| point_inside_mesh_agreed(host, f.point_at(cu, cv, from + dir * t)).unwrap_or(false);
-        if [f.probe_offset(), pad * 0.5, pad].into_iter().any(at) {
-            return Some(local::Contact::Band);
-        }
-        // Then just past the flush band: a skin thinner than `probe_offset`
-        // (4 mm or more) behind the cap is host all the same.
-        at(flush).then_some(local::Contact::On)
-    };
-    // Probe ONLY a cap that qualified: `jamb_needs` casts up to four points
-    // and two rays each, and for a cap that is already `Free` every one of
-    // those traversals is discarded.
+    // Ask ONLY behind a cap that qualified: `beyond` casts rays, and for a cap
+    // that is already `Free` every one of those traversals is discarded.
     // A cap behind a skin, with no facet on its plane, is a blind end: pulling
     // it in would cut the recess a millimetre short.
-    let classify = |has_surface: bool, contact: local::Contact, from: f64, dir: f64, host_at: f64| {
+    let classify = |has_surface: bool, contact: local::Contact, max_cap: bool, host_at: f64| {
         if !has_surface {
             return Cap::Free;
         }
-        match jamb_needs(from, dir) {
-            None => Cap::Exit(host_at),
-            Some(need) if contact >= need => Cap::Jamb,
-            Some(_) => Cap::Free,
+        let side = footprint::Side { frame: f, cutter, max_cap, flush, pad };
+        let beyond = extent.map(|e| side.beyond(host, e, contact == local::Contact::Clear));
+        match beyond.unwrap_or(footprint::Beyond::Nothing) {
+            footprint::Beyond::Nothing => Cap::Exit(host_at),
+            footprint::Beyond::Host(need) if contact >= need => Cap::Jamb,
+            footprint::Beyond::Host(_) | footprint::Beyond::HostInPart => Cap::Free,
         }
     };
     paired::retain_floor(ExitCaps {
-        min: classify(min_has_surface, min_local, omn, -1.0, host_at_min),
-        max: classify(max_has_surface, max_local, omx, 1.0, host_at_max),
+        min: classify(min_has_surface, min_local, false, host_at_min),
+        max: classify(max_has_surface, max_local, true, host_at_max),
     }, host, f)
 }

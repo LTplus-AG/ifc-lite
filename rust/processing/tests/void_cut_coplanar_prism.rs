@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use ifc_lite_geometry::local_frame_set_enabled_override;
+use ifc_lite_geometry::{local_frame_set_enabled_override, take_prism_stats};
 use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_processing::{process, ProcessingRequest};
 use ifc_lite_testkit::mesh::signed_volume;
@@ -64,7 +64,13 @@ fn assert_closed_with_exact_measure(
     expected_area: f64,
 ) {
     in_both_frames(|local| {
+        let _ = take_prism_stats();
         let result = process(ifc, &ProcessingRequest::full_pass(), &mut ());
+        let (prism_hosts, _, _) = take_prism_stats();
+        assert!(
+            prism_hosts >= 1,
+            "{label} (local={local}): expected prism_cut to handle the opening"
+        );
         let mesh = result
             .meshes
             .iter()
@@ -165,5 +171,260 @@ fn sloped_roof_wall_with_flush_acute_triangular_opening_closes_14671() {
         50,
         7.054946,
         62.326578,
+    );
+}
+
+#[test]
+fn shallow_acute_edge_preserves_thin_non_flush_ligament() {
+    // Host box [-1, 3] x [-1, 0.00015] x [0, 0.25] has a real 0.15 mm ligament
+    // above y = 0. Through-triangle opening (0, 0), (0, -0.1), (2, 0) has a
+    // ~2.86 deg corner (sin ~ 0.05 < 0.1) along y = 0. The shallow sweep uses
+    // flush_band_at (~0.061 mm), so it detects the 0.15 mm ligament and does
+    // not break through it.
+    // Exact host volume = 4.0 * 1.00015 * 0.25 = 1.00015 m3.
+    // Exact opening intersection volume = (0.5 * 2.0 * 0.1) * 0.25 = 0.025 m3.
+    // Remaining volume = 0.97515 m3.
+    // Surface: host 2*(4*1.00015) + 2*(4+1.00015)*0.25 = 10.501275,
+    // minus 2*(0.1) = 0.20 on z=0/0.25 caps, plus opening perimeter
+    // (0.1 + 2.0 + hypot(2.0, 0.1)) * 0.25 = 4.10249844 * 0.25 = 1.0256246
+    // => 11.3269 m2 (if the 0.15 mm ligament were broken, area would drop by ~0.5 m2
+    // because the 2 m x 0.25 m top wall face and opening reveal would both vanish).
+    let lines: Vec<String> = [
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#2=IFCDIRECTION((0.,0.,1.));",
+        "#3=IFCDIRECTION((1.,0.,0.));",
+        "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);",
+        "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-7,#4,$);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCUNITASSIGNMENT((#6));",
+        "#8=IFCPROJECT('0ThinLigament00000001',$,'Project',$,$,$,$,(#5),#7);",
+        "#10=IFCLOCALPLACEMENT($,#4);",
+        // Extrude along +X (host axis != opening Z axis, so Bool2d skips and
+        // prism_cut runs directly). Local Z = +X, local X = +Y, local Y = +Z.
+        "#15=IFCDIRECTION((0.,1.,0.));",
+        "#16=IFCCARTESIANPOINT((-1.,0.,0.));",
+        "#17=IFCAXIS2PLACEMENT3D(#16,#3,#15);",
+        "#20=IFCCARTESIANPOINT((-0.499925,0.125));",
+        "#21=IFCAXIS2PLACEMENT2D(#20,$);",
+        "#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,1.00015,0.25);",
+        "#23=IFCEXTRUDEDAREASOLID(#22,#17,#2,4.0);",
+        "#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));",
+        "#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));",
+        "#30=IFCSLAB('0ThinLigament00000002',$,'Slab',$,$,#10,#25,$,.FLOOR.);",
+        "#40=IFCCARTESIANPOINT((0.,0.,-0.1));",
+        "#41=IFCAXIS2PLACEMENT3D(#40,#2,#3);",
+        "#42=IFCLOCALPLACEMENT(#10,#41);",
+        "#43=IFCCARTESIANPOINT((0.,0.));",
+        "#44=IFCCARTESIANPOINT((0.,-0.1));",
+        "#45=IFCCARTESIANPOINT((2.,0.));",
+        "#46=IFCPOLYLINE((#43,#44,#45,#43));",
+        "#47=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#46);",
+        "#48=IFCEXTRUDEDAREASOLID(#47,#4,#2,0.45);",
+        "#49=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#48));",
+        "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#49));",
+        "#60=IFCOPENINGELEMENT('0ThinLigament00000003',$,'Opening',$,'Opening',#42,#50,$,.OPENING.);",
+        "#61=IFCRELVOIDSELEMENT('0ThinLigament00000004',$,$,$,#30,#60);",
+    ]
+    .map(String::from)
+    .to_vec();
+    let ifc = step_file("IFC4", &lines);
+    assert_closed_with_exact_measure(
+        "shallow_acute_0.15mm_ligament",
+        ifc.as_bytes(),
+        30,
+        0.97515,
+        11.3269,
+    );
+}
+
+#[test]
+fn non_convex_step_cap_does_not_shrink_across_notch() {
+    // Stepped 2-slab Brep opening: low slab [0.5, 3.5]^2 at z = 0..1; high slab
+    // [0, 4]^2 with a concave notch x = 1..3, y = 1..4 open to the top at
+    // z = 1..1.2. Every corner of the low slab lies inside the high slab, yet
+    // the low slab's top edge crosses the notch. Host box [1.8, 2.2] x [2, 5]
+    // x [-0.1, 1.5] intersects the low slab in [1.8, 2.2] x [2, 3.5] x [0, 1]
+    // (0.6 m3 removed from 0.4 * 3.0 * 1.6 = 1.92 m3 => 1.32 m3 remaining).
+    // Moving the z = 1 step down to 0.75 would leave 0.15 m3 uncut (1.47 m3).
+    let lines: Vec<String> = [
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#2=IFCDIRECTION((0.,0.,1.));",
+        "#3=IFCDIRECTION((1.,0.,0.));",
+        "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);",
+        "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-7,#4,$);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCUNITASSIGNMENT((#6));",
+        "#8=IFCPROJECT('0NotchStep00000000001',$,'Project',$,$,$,$,(#5),#7);",
+        "#10=IFCLOCALPLACEMENT($,#4);",
+        // Host box [1.8, 2.2] x [2, 5] x [-0.1, 1.5], extruded along +X so
+        // Bool2d skips and prism_cut merges the two stepped openings into a
+        // 2-slab prism (local Z = +X, local X = +Y, local Y = +Z).
+        "#15=IFCDIRECTION((0.,1.,0.));",
+        "#16=IFCCARTESIANPOINT((1.8,0.,0.));",
+        "#17=IFCAXIS2PLACEMENT3D(#16,#3,#15);",
+        "#20=IFCCARTESIANPOINT((3.5,0.7));",
+        "#21=IFCAXIS2PLACEMENT2D(#20,$);",
+        "#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,3.0,1.6);",
+        "#25=IFCEXTRUDEDAREASOLID(#22,#17,#2,0.4);",
+        "#26=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#25));",
+        "#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));",
+        "#30=IFCSLAB('0NotchStep00000000002',$,'Slab',$,$,#10,#27,$,.FLOOR.);",
+        // Opening: two glued extrusions (low [0.5,3.5]^2 z=0..1, high U-shape z=1..1.2)
+        "#40=IFCCARTESIANPOINT((2.0,2.0));",
+        "#41=IFCAXIS2PLACEMENT2D(#40,$);",
+        "#42=IFCRECTANGLEPROFILEDEF(.AREA.,$,#41,3.0,3.0);",
+        "#43=IFCEXTRUDEDAREASOLID(#42,#4,#2,1.0);",
+        // Chamfer the distant (0, 0) outer corner slightly so +Z is the unique
+        // prism depth axis (otherwise an axis-aligned U-shape also reads as a
+        // 3-slab prism along +X and won't merge with the +Z low slab).
+        "#50=IFCCARTESIANPOINT((0.1,0.));",
+        "#51=IFCCARTESIANPOINT((4.,0.));",
+        "#52=IFCCARTESIANPOINT((4.,4.));",
+        "#53=IFCCARTESIANPOINT((3.,4.));",
+        "#54=IFCCARTESIANPOINT((3.,1.));",
+        "#55=IFCCARTESIANPOINT((1.,1.));",
+        "#56=IFCCARTESIANPOINT((1.,4.));",
+        "#57=IFCCARTESIANPOINT((0.,4.));",
+        "#570=IFCCARTESIANPOINT((0.,0.1));",
+        "#58=IFCPOLYLINE((#50,#51,#52,#53,#54,#55,#56,#57,#570,#50));",
+        "#59=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#58);",
+        "#60=IFCCARTESIANPOINT((0.,0.,1.0));",
+        "#61=IFCAXIS2PLACEMENT3D(#60,#2,#3);",
+        "#62=IFCEXTRUDEDAREASOLID(#59,#61,#2,0.2);",
+        "#63=IFCBOOLEANRESULT(.UNION.,#43,#62);",
+        "#64=IFCSHAPEREPRESENTATION(#5,'Body','CSG',(#63));",
+        "#65=IFCPRODUCTDEFINITIONSHAPE($,$,(#64));",
+        "#70=IFCOPENINGELEMENT('0NotchStep00000000003',$,'Opening',$,'Opening',#10,#65,$,.OPENING.);",
+        "#71=IFCRELVOIDSELEMENT('0NotchStep00000000004',$,$,$,#30,#70);",
+    ]
+    .map(String::from)
+    .to_vec();
+    let ifc = step_file("IFC4", &lines);
+    // Remaining volume = 1.92 - 0.60 = 1.32 m3.
+    // Remaining surface:
+    //   Host box 0.4 x 3.0 x 1.6 has faces 2*(0.4*3.0) + 2*(0.4*1.6) + 2*(3.0*1.6) = 2.4 + 1.28 + 9.6 = 13.28 m2
+    //   Subtracting [1.8, 2.2] x [2, 3.5] x [0, 1] removes:
+    //     two x-faces (each 1.5 * 1.0 = 1.5 -> -3.0) and y=2 face (0.4 * 1.0 = -0.4)
+    //   and adds:
+    //     y=3.5 reveal (0.4 * 1.0 = +0.4) and z=0, z=1 reveals (2 * 0.4 * 1.5 = +1.2)
+    //   Total area = 13.28 - 3.4 + 1.6 = 11.48 m2.
+    assert_closed_with_exact_measure("non_convex_step_notch", ifc.as_bytes(), 30, 1.32, 11.48);
+}
+
+#[test]
+fn non_convex_step_notch_cuts_full_lower_slab() {
+    // Lower step [-2, 2] x [2, 3], z = -0.4..0.0; upper U-shape [-3, 3] x [0, 4]
+    // minus (-1.5, 1.5) x [1, 4], z = 0.0..0.4. Host [-0.5, 0.5] x [1.6, 3.5]
+    // x [-1, 1] (3.8 m3). Intersection with the opening is [-0.5, 0.5] x [2, 3]
+    // x [-0.4, 0.0] = 0.4 m3 removed => 3.4 m3 remaining.
+    // Surface: host 2*(1.0*1.9 + 1.0*2.0 + 1.9*2.0) = 15.40 m2, minus two x-faces
+    // (2 * 1.0 * 0.4 = 0.80), plus 4 inner tunnel faces (2 * 1.0 * 0.4 + 2 * 1.0 * 1.0 = 2.80)
+    // => 17.40 m2.
+    let lines: Vec<String> = [
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#2=IFCDIRECTION((0.,0.,1.));",
+        "#3=IFCDIRECTION((1.,0.,0.));",
+        "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);",
+        "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-7,#4,$);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCUNITASSIGNMENT((#6));",
+        "#8=IFCPROJECT('0NotchFull00000000001',$,'Project',$,$,$,$,(#5),#7);",
+        "#10=IFCLOCALPLACEMENT($,#4);",
+        // Host box [-0.5, 0.5] x [1.6, 3.5] x [-1, 1], extruded along +X so
+        // Bool2d skips and prism_cut merges the two stepped openings into a
+        // 2-slab prism (local Z = +X, local X = +Y, local Y = +Z).
+        "#15=IFCDIRECTION((0.,1.,0.));",
+        "#16=IFCCARTESIANPOINT((-0.5,0.,0.));",
+        "#17=IFCAXIS2PLACEMENT3D(#16,#3,#15);",
+        "#20=IFCCARTESIANPOINT((2.55,0.0));",
+        "#21=IFCAXIS2PLACEMENT2D(#20,$);",
+        "#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,1.9,2.0);",
+        "#25=IFCEXTRUDEDAREASOLID(#22,#17,#2,1.0);",
+        "#26=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#25));",
+        "#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));",
+        "#30=IFCSLAB('0NotchFull00000000002',$,'Slab',$,$,#10,#27,$,.FLOOR.);",
+        "#40=IFCCARTESIANPOINT((0.,2.5));",
+        "#41=IFCAXIS2PLACEMENT2D(#40,$);",
+        "#42=IFCRECTANGLEPROFILEDEF(.AREA.,$,#41,4.0,1.0);",
+        "#43=IFCCARTESIANPOINT((0.,0.,-0.4));",
+        "#44=IFCAXIS2PLACEMENT3D(#43,#2,#3);",
+        "#45=IFCEXTRUDEDAREASOLID(#42,#44,#2,0.4);",
+        // Chamfer the distant (-3, 0) outer corner slightly so +Z is the unique
+        // prism depth axis and try_merge_prisms merges low+high into one 2-slab prism.
+        "#50=IFCCARTESIANPOINT((-2.9,0.));",
+        "#51=IFCCARTESIANPOINT((3.,0.));",
+        "#52=IFCCARTESIANPOINT((3.,4.));",
+        "#53=IFCCARTESIANPOINT((1.5,4.));",
+        "#54=IFCCARTESIANPOINT((1.5,1.));",
+        "#55=IFCCARTESIANPOINT((-1.5,1.));",
+        "#56=IFCCARTESIANPOINT((-1.5,4.));",
+        "#57=IFCCARTESIANPOINT((-3.,4.));",
+        "#570=IFCCARTESIANPOINT((-3.,0.1));",
+        "#58=IFCPOLYLINE((#50,#51,#52,#53,#54,#55,#56,#57,#570,#50));",
+        "#59=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#58);",
+        "#60=IFCEXTRUDEDAREASOLID(#59,#4,#2,0.4);",
+        "#61=IFCBOOLEANRESULT(.UNION.,#45,#60);",
+        "#62=IFCSHAPEREPRESENTATION(#5,'Body','CSG',(#61));",
+        "#63=IFCPRODUCTDEFINITIONSHAPE($,$,(#62));",
+        "#70=IFCOPENINGELEMENT('0NotchFull00000000003',$,'Opening',$,'Opening',#10,#63,$,.OPENING.);",
+        "#71=IFCRELVOIDSELEMENT('0NotchFull00000000004',$,$,$,#30,#70);",
+    ]
+    .map(String::from)
+    .to_vec();
+    let ifc = step_file("IFC4", &lines);
+    assert_closed_with_exact_measure("non_convex_step_notch_full", ifc.as_bytes(), 30, 3.4, 17.40);
+}
+
+#[test]
+fn shallow_acute_edge_preserves_015mm_bottom_strip() {
+    // Host [0, 4] x [0, 3] x [0, 0.3] extruded along +X so prism_cut runs
+    // directly. Triangular opening z = -0.1..0.4 with XY (1, 0.00015),
+    // (3, 0.00015), (1, 0.10015): 0.15 mm strip along y = 0..0.00015 must stay.
+    // Host vol = 3.6 m3, triangle area = 0.1 m2, removed vol = 0.03 m3 => 3.57 m3.
+    // Surface: host 2*(12 + 1.2 + 0.9) = 28.20, minus 2*0.10 = 0.20, plus
+    // opening perimeter (2.0 + 0.1 + hypot(2.0, 0.1)) * 0.3 = 4.10249844 * 0.3 = 1.23075
+    // => 29.23075 m2.
+    let lines: Vec<String> = [
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#2=IFCDIRECTION((0.,0.,1.));",
+        "#3=IFCDIRECTION((1.,0.,0.));",
+        "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);",
+        "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-7,#4,$);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCUNITASSIGNMENT((#6));",
+        "#8=IFCPROJECT('0ThinStrip00000000001',$,'Project',$,$,$,$,(#5),#7);",
+        "#10=IFCLOCALPLACEMENT($,#4);",
+        "#15=IFCDIRECTION((0.,1.,0.));",
+        "#16=IFCAXIS2PLACEMENT3D(#1,#3,#15);",
+        "#20=IFCCARTESIANPOINT((1.5,0.15));",
+        "#21=IFCAXIS2PLACEMENT2D(#20,$);",
+        "#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,3.0,0.3);",
+        "#23=IFCEXTRUDEDAREASOLID(#22,#16,#2,4.0);",
+        "#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));",
+        "#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));",
+        "#30=IFCSLAB('0ThinStrip00000000002',$,'Slab',$,$,#10,#25,$,.FLOOR.);",
+        "#40=IFCCARTESIANPOINT((0.,0.,-0.1));",
+        "#41=IFCAXIS2PLACEMENT3D(#40,#2,#3);",
+        "#42=IFCLOCALPLACEMENT(#10,#41);",
+        "#43=IFCCARTESIANPOINT((1.,0.00015));",
+        "#44=IFCCARTESIANPOINT((3.,0.00015));",
+        "#45=IFCCARTESIANPOINT((1.,0.10015));",
+        "#46=IFCPOLYLINE((#43,#44,#45,#43));",
+        "#47=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#46);",
+        "#48=IFCEXTRUDEDAREASOLID(#47,#4,#2,0.5);",
+        "#49=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#48));",
+        "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#49));",
+        "#60=IFCOPENINGELEMENT('0ThinStrip00000000003',$,'Opening',$,'Opening',#42,#50,$,.OPENING.);",
+        "#61=IFCRELVOIDSELEMENT('0ThinStrip00000000004',$,$,$,#30,#60);",
+    ]
+    .map(String::from)
+    .to_vec();
+    let ifc = step_file("IFC4", &lines);
+    assert_closed_with_exact_measure(
+        "shallow_acute_0.15mm_bottom_strip",
+        ifc.as_bytes(),
+        30,
+        3.57,
+        29.23075,
     );
 }

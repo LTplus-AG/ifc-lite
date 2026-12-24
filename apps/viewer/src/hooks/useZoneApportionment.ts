@@ -226,7 +226,7 @@ function assertApportionmentSnapshotCurrent(
     || state.geometryContentVersion !== before.geometryContentVersion
     || state.mutationVersion !== before.mutationVersion
   ) {
-    throw new ModelShapesChangedError({ name: zoneSet.name });
+    throw new ModelShapesChangedError({ id: zoneSet.id, name: zoneSet.name });
   }
   return liveSet ?? zoneSet;
 }

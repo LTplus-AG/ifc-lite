@@ -41,7 +41,7 @@ import { modelIndices } from '@/lib/model-placement/model-indices';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { hasRetainedShapeOnlyModel, type RetainedGeometrySummary } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
-import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
+import { sceneHoldsReleasedShapes } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import {
@@ -297,10 +297,10 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
   // An owner the store does not know: with resident geometry supplied, only a released scene
   // (its instancing must be read back) makes the export released; with none, fail closed.
   if (scope && [...scope].some((id) => !owners.some((owner) => owner.modelId === id))) {
-    return geometryResult ? !!renderer && sceneGeometryReleased(renderer) : true;
+    return geometryResult ? !!renderer && sceneHoldsReleasedShapes(renderer) : true;
   }
   const scene = renderer?.getScene();
-  if (!scope && renderer && sceneGeometryReleased(renderer)) return true;
+  if (!scope && renderer && sceneHoldsReleasedShapes(renderer)) return true;
   if (geometryResult && !scope) return false;
   const indices = modelIndices(state.models);
   return owners.some((owner) => (!scope || scope.has(owner.modelId))

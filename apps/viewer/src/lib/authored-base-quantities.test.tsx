@@ -156,13 +156,13 @@ END-ISO-10303-21;`);
   it('counts 3 m in a millimetre file as 3 m', async () => {
     const text = await totals('#900');
     assert.match(text, /Length\s*5 m(?![²³])/, '3 m + 2000 mm');
-    assert.doesNotMatch(text, /names its own unit/);
+    assert.doesNotMatch(text, /in a unit that is not known/);
   });
 
   it('leaves out a quantity whose own unit cannot be read, and says so', async () => {
     const text = await totals('#901'); // a length measured in square metres
     assert.match(text, /Length\s*2 m(?![²³])/, 'only the 2000 mm');
-    assert.match(text, /1 authored quantity names its own unit, which cannot be read/);
+    assert.match(text, /1 element has quantities in a unit that is not known/);
   });
 
   it('does not report an unreadable quantity that a preferred one would have replaced', async () => {
@@ -171,7 +171,7 @@ END-ISO-10303-21;`);
 #907=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSua',$,$,$,(#${MESH_WALL}),#906);
 `);
     assert.match(text, /Length\s*5 m(?![²³])/);
-    assert.doesNotMatch(text, /names its own unit/);
+    assert.doesNotMatch(text, /in a unit that is not known/);
   });
 });
 

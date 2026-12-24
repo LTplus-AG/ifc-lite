@@ -14,7 +14,7 @@ import {
   siUnitSymbolAndScale,
   type MeasureUnit,
 } from './project-units-symbols.js';
-import { ProjectUnits, type ResolvedUnit } from './project-unit-set.js';
+import { ProjectUnits, declaredProjectUnits, type ResolvedUnit } from './project-unit-set.js';
 import { CONVERSION_BASED_UNIT_FACTORS } from './unit-extractor.js';
 import { chargeRead, composeWithinLimit, enterDerived, enterUnit, leaveDerived, newUnitWalk, once, type UnitPlace, type UnitWalk } from './project-unit-walk.js';
 
@@ -262,6 +262,8 @@ export function extractProjectUnits(
   /** Native reads only: skip declared units outside these unit types. */
   types?: ReadonlySet<string>,
 ): ProjectUnits {
+  const known = declaredProjectUnits(entityIndex);
+  if (known) return known;
   if (readEntity) {
     const point = readEntity;
     let reads = 0;

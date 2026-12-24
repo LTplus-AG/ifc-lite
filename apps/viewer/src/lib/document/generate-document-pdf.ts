@@ -158,9 +158,10 @@ export async function resolveBlocks(input: DocumentPdfInput, imageSize: Document
           ? tableHeaderStyle(block.headerBackground, block.headerTextColor) : undefined;
         const message = tableMessage(state, input.labels);
         // The preview and PDF share this wrapped summary, including for an empty result.
-        const warning = state?.status === 'ok' && (!state.kind || state.kind === 'list') ? state.model.warning : undefined;
+        const list = state?.status === 'ok' && (!state.kind || state.kind === 'list') ? state.model : undefined;
+        const warnings = list?.warning ? list.warningKeys?.map((key) => input.labels?.(key).trim() ?? '') ?? [] : [];
         const summary = block.source.kind === 'comparison' ? comparisonSummary(block.source.comparison)
-          : warning ? [input.labels?.('lists.resultChrome.incompleteMaterials').trim() || warning] : undefined;
+          : list?.warning ? (warnings.length > 0 && warnings.every(Boolean) ? warnings : [list.warning]) : undefined;
         if (state?.status === 'ok' && message === null) {
           const flat = state.kind === 'validation' || state.kind === 'comparison'
             ? flattenRawModel(state.model, block.maxRows ?? TABLE_ROWS_DEFAULT, documentTableLabels(input.labels))

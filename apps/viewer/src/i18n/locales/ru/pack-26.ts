@@ -30,6 +30,7 @@ export const pack26Ru = {
   "lists.resultChrome.noPopulation": "В явно заданной области списка нет сущностей",
   "lists.resultChrome.noVisibleRows": "Соответствующие строки скрыты текущими фильтрами",
   'lists.resultChrome.incompleteMaterials': 'Не удалось прочитать некоторые назначения материалов. Количество и суммы могут быть неполными.',
+  'lists.resultChrome.unknownUnits': 'Единица чисел со знаком ? неизвестна. В суммы они не входят.',
   "lists.resultChrome.incompleteEvaluation": "В незавершенной или незарегистрированной оценке отсутствуют какие-либо строки",
   "lists.resultChrome.noReturnedRows": "Соответствующие строки для отображения недоступны",
   "lists.resultChrome.rowsUnavailable": {

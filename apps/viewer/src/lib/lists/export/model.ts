@@ -15,7 +15,7 @@ import { groupingColumnIds, type CellValue, type ColumnDefinition, type ListRow,
 import type { ProjectUnits } from '@ifc-lite/parser';
 import type { GroupSort, GroupOrder } from '@/lib/lists/group-sort';
 import { buildGroupedExport, sumColumnIndices } from './grouping';
-import { isLayerThickness, resolveListColumnUnits } from '@/lib/units/list-column-units';
+import { leavesOutNumbers, isLayerThickness, resolveListColumnUnits } from '@/lib/units/list-column-units';
 
 export interface ExportColumn {
   id: string;
@@ -52,8 +52,12 @@ export function exportMetadata(model: ExportModel): string {
   return `${coverage}${model.totals.count.toLocaleString()} rows · ${model.generatedAt}`;
 }
 
+export type ListWarningKey = 'lists.resultChrome.incompleteMaterials' | 'lists.resultChrome.unknownUnits';
+
 export interface ExportModel {
   warning?: string;
+  /** What `warning` says, for a writer with a language of its own. */
+  warningKeys?: ListWarningKey[];
   title: string;
   generatedAt: string;
   columns: ExportColumn[];
@@ -227,8 +231,12 @@ export function buildExportModel(input: BuildModelInput, translate = resolve): E
 
   const { groups, schedule } = buildGroupedExport({ columns: exportCols, rows: flatRows, groupColumnIds, sumColumnIds, formatLabel: displayCell, sort: sort ?? null, scheduleView: grouping?.view === 'schedule' });
 
-  const warning = input.incompleteMaterials ? translate('lists.resultChrome.incompleteMaterials') : undefined;
-  return { title, generatedAt, warning, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
+  const warningKeys: ListWarningKey[] = [
+    ...(input.incompleteMaterials ? ['lists.resultChrome.incompleteMaterials' as const] : []),
+    ...(leavesOutNumbers(rows, convertedRows) ? ['lists.resultChrome.unknownUnits' as const] : []),
+  ];
+  const warning = warningKeys.map((key) => translate(key)).join(' ') || undefined;
+  return { title, generatedAt, warning, warningKeys, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
 }
 
 /** Document-only group ordering (#6489), using cached converted rows without rerunning IFC evaluation. */

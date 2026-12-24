@@ -15,6 +15,7 @@ export const pack23Fr = {
   'lists.resultChrome.noPopulation': 'La portée explicite de la liste ne contient aucune entité',
   'lists.resultChrome.noVisibleRows': 'Les lignes correspondantes sont masquées par les filtres actuels',
   'lists.resultChrome.incompleteMaterials': 'Certaines affectations de matériaux sont illisibles. Les décomptes et les totaux peuvent être incomplets.',
+  'lists.resultChrome.unknownUnits': "L'unité des nombres suivis de ? n'est pas connue. Ils ne sont pas compris dans les totaux.",
   'lists.resultChrome.incompleteEvaluation': 'Aucune ligne n’est disponible : l’évaluation est incomplète ou non enregistrée',
   'lists.resultChrome.noReturnedRows': 'Les lignes correspondantes ne peuvent pas être affichées',
   'lists.resultChrome.rowsUnavailable': { one: '{count} ligne correspondante ne peut pas être affichée', many: '{count} de lignes correspondantes ne peuvent pas être affichées', other: '{count} lignes correspondantes ne peuvent pas être affichées' },

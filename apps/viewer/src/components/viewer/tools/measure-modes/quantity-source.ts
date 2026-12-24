@@ -13,7 +13,7 @@ import type { ToSiConverter } from './quantities';
 
 /**
  * Build the quantity -> SI converter for one store's declared units. A quantity
- * that declares its own `Unit` is read in that unit; NaN when it cannot be read.
+ * that declares its own `Unit` is read in that unit; NaN when the unit is not known.
  *
  * Goes through `convertValue` rather than multiplying by `siScale` directly so
  * an affine unit would carry its offset. None of the four families here is
@@ -28,8 +28,8 @@ export function siConverterFor(units: ProjectUnits): ToSiConverter {
     }
     const entry = QUANTITY_TYPE_UNIT[quantityType];
     if (!entry) return value;
-    const fileUnit = units.resolvedForUnitType(entry.unitType)
-      ?? { symbol: entry.defaultSymbol, siScale: 1.0 };
+    const fileUnit = units.unitForType(entry.unitType, entry.defaultSymbol);
+    if (!fileUnit) return Number.NaN;
     return convertValue(value, resolveFromUnit(entry.unitType, fileUnit), { scale: 1 });
   };
 }

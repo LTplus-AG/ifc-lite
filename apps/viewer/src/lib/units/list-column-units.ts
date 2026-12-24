@@ -149,12 +149,15 @@ export function resolveListColumnUnits(
     convertCell(colIndex, rawValue, modelId) {
       const kind = kinds[colIndex];
       const target = targets[colIndex];
-      if (!kind || !target) return rawValue;
-      if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) return rawValue;
+      if (!kind || typeof rawValue !== 'number' || !Number.isFinite(rawValue)) return rawValue;
+      // Unknown everywhere: one model's numbers share a unit and can be added up, those of several may not.
+      if (!target) return modelUnits.size > 1 ? `${rawValue} ?` : rawValue;
       // Parser layer thickness is already in metres even when project units are unavailable.
       if (isLayerThickness(columns[colIndex])) return convertValue(rawValue, { scale: 1, offset: 0 }, target);
       const pu = modelUnits.get(modelId);
       if (!pu) return rawValue;
+      // A number in a unit nobody knows is not in this column's: it is shown as doubtful, and no sum counts it.
+      if (!sourceUnitFor(pu, kind) && !pu.unitForType(kind.unitType, kind.defaultSymbol)) return `${rawValue} ?`;
       const from = sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
       // Identity short-circuit: when the row's declared unit already equals the
       // target (single model, no override — the common case), skip the round
@@ -174,7 +177,7 @@ function resolveTarget(
   kind: ColumnUnitKind,
   modelUnits: Map<string, ProjectUnits>,
   overrides: Record<string, string>,
-): TargetUnit {
+): TargetUnit | undefined {
   const overrideId = overrides[kind.unitType];
   if (overrideId) {
     const option = alternativesForUnitType(kind.unitType).find((o) => o.id === overrideId);
@@ -193,6 +196,14 @@ function resolveTarget(
       return { scale: lin.scale, offset: lin.offset, symbol: declared.symbol };
     }
   }
+  // Where no model knows the unit, neither does the column: the numbers stay as they are, without a symbol.
+  const units = [...modelUnits.values()];
+  if (units.length > 0 && units.every((pu) => !pu.unitForType(kind.unitType, kind.defaultSymbol))) return undefined;
   const def = resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
   return { scale: def.scale, offset: def.offset, symbol: kind.defaultSymbol };
+}
+
+/** Whether a number of `rows` was left without a unit in `converted`, and so out of every sum. */
+export function leavesOutNumbers(rows: readonly { values: CellValue[] }[], converted: readonly { values: CellValue[] }[]): boolean {
+  return rows.some((row, r) => row.values.some((value, i) => typeof value === 'number' && typeof converted[r]?.values[i] === 'string'));
 }

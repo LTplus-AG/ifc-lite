@@ -8,6 +8,7 @@
  * adapter shares with them (tree entry, undo entry, mesh).
  */
 
+import { failedEdit, refusalFrom, type FailedEdit } from '@/lib/refusal';
 import type { ViewerState } from '../index.js';
 import type { MutablePropertyView, NewEntity, StoreEditor, Mutation } from '@ifc-lite/mutations';
 import {
@@ -28,7 +29,7 @@ import { modelEditTarget, readModelEditTarget, removeProductWithHistory } from '
 import { completeEntityRemoval } from './mutation-mesh-stash.js';
 import { addHostedFillIn } from './mutation-hosted-fill.js';
 import { recordHistory } from './mutation-history-record.js';
-import { canMutate, mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, canMutate, mutationRefusal } from '../mutation-permission.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
@@ -44,19 +45,19 @@ function runInStoreElementBuilder(
   modelId: string,
   storeyExpressId: number,
   element: AuthoredElement,
-): { expressId: number } | { error: string } {
-  const denial = mutationDenial(get(), modelId);
-  if (denial) return { error: denial };
+): { expressId: number } | FailedEdit {
+  const denial = mutationRefusal(get(), modelId);
+  if (denial) return failedEdit(denial);
   const state = get();
   const model = state.models.get(modelId);
   const dataStore = model?.ifcDataStore;
-  if (!dataStore) return { error: `No model loaded for id "${modelId}"` };
+  if (!dataStore) return failedEdit(modelUnavailable(modelId));
 
   const view = writeView(get, modelId);
-  if (!view) return { error: 'Model has no editable mutation view yet' };
+  if (!view) return failedEdit(modelUnavailable(modelId));
 
   const editor = getOrCreateStoreEditor(get, set, modelId);
-  if (!editor) return { error: 'Failed to create store editor' };
+  if (!editor) return failedEdit(modelUnavailable(modelId));
 
   let entityId: number;
   try {
@@ -72,7 +73,7 @@ function runInStoreElementBuilder(
         ? editor.runAtomic(draft => addWindowToStore(draft, prepareAnchor(draft), element.params).windowId)
         : addOrdinaryElementInStore(editor, prepareAnchor, element);
   } catch (err) {
-    return { error: err instanceof Error ? err.message : `Failed to add ${element.kind}` };
+    return failedEdit(refusalFrom(err));
   }
 
   // Mirror the new entity to peers first; its mesh follows from the re-mesh
@@ -263,16 +264,16 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
 
   generateSpacesFromWalls: (modelId, storeyExpressId, options) => {
     if (!options?.dryRun) {
-      const denial = mutationDenial(get(), modelId);
-      if (denial) return { error: denial };
+      const denial = mutationRefusal(get(), modelId);
+      if (denial) return failedEdit(denial);
     }
     const state = get();
     const model = state.models.get(modelId);
     const dataStore = model?.ifcDataStore;
-    if (!dataStore) return { error: `No model loaded for id "${modelId}"` };
+    if (!dataStore) return failedEdit(modelUnavailable(modelId));
     // A dry run is inspection: it reads through an unregistered view (#8947).
     const target = options?.dryRun ? readModelEditTarget(state, modelId) : modelEditTarget(state, modelId);
-    if (!target) return { error: 'Model has no editable mutation view yet' };
+    if (!target) return failedEdit(modelUnavailable(modelId));
     const { view, editor } = target;
 
     let result: GenerateSpacesResult;
@@ -293,7 +294,7 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
         },
       );
     } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Failed to generate spaces' };
+      return failedEdit(refusalFrom(err));
     }
 
     // dryRun → nothing emitted; skip undo / dirty bookkeeping.

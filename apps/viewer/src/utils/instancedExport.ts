@@ -38,13 +38,12 @@
 import { getGlobalRenderer } from '../hooks/useBCF.js';
 import { placedViewGeometry } from '@/lib/model-placement/view-geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import type { GeometryResult } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { hasRetainedShapeOnlyModel, type RetainedGeometrySummary } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
-import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
-import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
+import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import {
   gpuParametricGeneration,
   gpuParametricGlobalRevision,
@@ -57,8 +56,8 @@ import {
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
+import { assertBoundInPlace, assertStoredModelsWhole, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
-import type { MeshData } from '@ifc-lite/geometry';
 import { localIdInParseRange } from '@/store/globalId';
 
 /** This model's global-id bracket, for scoping `getAllInstancedMeshData()`'s
@@ -105,6 +104,8 @@ export interface ReleasedExportContext {
   readonly scope?: readonly string[];
   /** On-demand CPU readback of live GPU-tessellated batches for this export scope (independent of CPU release state). */
   readonly gpuMeshes?: readonly MeshData[];
+  /** Flat meshes of models reopened from a stored copy (#14770); `'skip'` when the operation takes them from elsewhere. */
+  readonly stored?: StoredMeshes | 'skip';
 }
 
 type InstancedScene = {
@@ -189,12 +190,12 @@ export function withInstancedMeshes(
   /** Materialize only these instanced entities (the rest are taken as boxes, {@link instancedEntityBoxes}). */
   instancedIds?: ReadonlySet<number>,
 ): GeometryResult {
-  // Released CPU geometry (#10264): substitute what this operation read back; without its
-  // context, fail rather than export empty arrays and no occurrences.
+  // Released CPU geometry (#10264): substitute what this operation read back; without its context, fail rather than export empty arrays.
   const prepared = context?.prepared ?? null;
   if (!prepared && geometryReleased(geometryResult, modelRange?.modelId ? [modelRange.modelId] : context?.scope)) {
     throw new GeometryUnavailableError('Released geometry must be exported inside withReleasedExportGeometry');
   }
+  if (context?.stored !== 'skip') geometryResult = withStoredFlatMeshes(geometryResult, context?.stored, modelRange?.modelId);
   if (prepared) {
     geometryResult = { ...geometryResult, meshes: geometryResult.meshes.map((mesh) => {
       if (meshIsResident(mesh)) return mesh;
@@ -233,6 +234,8 @@ export function withInstancedMeshes(
         (m) => inParseRange(modelRange, m.expressId) && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
       )
     : all;
+  const meshes = instanced.length === 0 ? geometryResult.meshes : [...geometryResult.meshes, ...instanced];
+  if (context?.stored !== 'skip') assertStoredModelsWhole(context?.stored, modelRange?.modelId, meshes, geometryResult.meshes.length);
   if (instanced.length === 0) return geometryResult;
 
   let totalTriangles = geometryResult.totalTriangles;
@@ -241,12 +244,7 @@ export function withInstancedMeshes(
     totalTriangles += m.indices.length / 3;
     totalVertices += m.positions.length / 3;
   }
-  return {
-    ...geometryResult,
-    meshes: [...geometryResult.meshes, ...instanced],
-    totalTriangles,
-    totalVertices,
-  };
+  return { ...geometryResult, meshes, totalTriangles, totalVertices };
 }
 
 /**
@@ -317,8 +315,9 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
 export async function withReleasedExportGeometry<T>(run: (context: ReleasedExportContext) => T | Promise<T>, modelIds?: Iterable<string>,
   /** The resident geometry the export supplies, so an owner the store does not know is judged as the collector judges it. */
   residentGeometry?: GeometryResult,
-  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean }): Promise<T> {
+  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread'; ignoreEdits?: boolean }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
+  const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });
@@ -381,13 +380,16 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
       }
     }
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope, gpuMeshes });
+    // 'skip': the caller reads them itself. 'unread': it should not need them, and fails if it does after all.
+    const stored = options?.stored === 'skip' ? 'skip' : options?.stored !== 'unread' && bound ? await readStoredModels(bound) : undefined;
+    if (options?.isCurrent && !options.isCurrent()) return undefined as T;
+    if (!geometryReleased(residentGeometry, scope)) return await whileBound(bound, () => run({ prepared: null, scope, gpuMeshes, stored }));
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    const prepared = await prepareReleasedExport(getViewerState(), scene, scope);
+    const prepared = await prepareReleasedExport(getViewerState(), scene, scope, undefined, (id) => assertBoundInPlace(bound, id));
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
-    return await run({ prepared, scope, gpuMeshes });
+    return await whileBound(bound, () => run({ prepared, scope, gpuMeshes, stored }));
   } finally {
     finish();
   }

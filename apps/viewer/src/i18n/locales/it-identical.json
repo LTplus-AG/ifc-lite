@@ -1854,5 +1854,9 @@
   "siteContext.world3d.osm": {
     "value": "OSM 3D",
     "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "editRefusal.element": {
+    "value": "{id}: {reason}",
+    "reason": "Only punctuation between two parameters; Italian uses the same colon."
   }
 }

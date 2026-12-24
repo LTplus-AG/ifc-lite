@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { editRefusalError } from '@/lib/edit-refusals';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -44,7 +45,7 @@ export function MultiSelectionInspector({ onClose }: { onClose?: () => void }) {
       <CommitField value={common} ariaLabel={t('modelInspector.name.label')} readOnly={denied}
         onCommit={name => !denied && runInspectorEdit(items[0].modelId, tx => {
           for (const item of items) {
-            if (!tx.store.setAttribute(item.modelId, item.expressId, 'Name', name, item.name)) throw new Error('Selection changed');
+            if (!tx.store.setAttribute(item.modelId, item.expressId, 'Name', name, item.name)) throw editRefusalError('editRefusal.rename', { id: String(item.expressId) });
           }
           return [];
         })} />

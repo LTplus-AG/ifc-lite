@@ -24,7 +24,9 @@ export function produceNativeGlb(selectedModelId: string, selectedModel: { geome
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
   return withReleasedExportGeometry(
     (context) => assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex),
-    [selectedModelId],
+    [selectedModelId], undefined,
+    // Meshed again from the file: the shapes in the browser's stored copy are not needed (#14770).
+    resolveGlbSourceBytes(state, selectedModelId, { colorSource: options.colorSource, mergeLayers: state.mergeLayers }) ? { stored: 'unread' } : undefined,
   );
 }
 

@@ -14,6 +14,7 @@
  * stays under that storey when the level moves (#9296).
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { BeamPlaceProfileBar } from '@/components/viewer/tools/command/ProfileBars';
 import { WallPlaceScene } from '@/components/viewer/tools/command/WallPlaceScene';
 import { dist } from '@/lib/snap/constraints';
@@ -89,7 +90,7 @@ export const BEAM_PLACE: ModelingCommand<BeamPlaceGesture> = {
     const ends = { Start: [seg[0][0], seg[0][1], z] as [number, number, number], End: [seg[1][0], seg[1][1], z] as [number, number, number] };
     const params = profile ? { ...ends, Profile: profile } : { ...ends, Width, Height };
     const made = cls === 'member' ? tx.store.addMember(tx.modelId, tx.storeyId, params) : tx.store.addBeam(tx.modelId, tx.storeyId, params);
-    if ('error' in made) throw new Error(`Couldn't add the ${cls}: ${made.error}`);
+    if ('error' in made) throw quotedRefusalError(`editRefusal.add.${cls}`, made);
     // A beam whose top lands on the storey above follows it (`wall-top.ts`), in the same undo step.
     const attachTo = beamTopAttachment(tx.store, tx.modelId, tx.storeyId, planeZ(tx.workplane) + Bottom + Height);
     if (attachTo) recordWallTop(tx.store, tx.modelId, made.expressId, attachTo);

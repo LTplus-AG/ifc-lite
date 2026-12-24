@@ -305,21 +305,31 @@ it('a quantity whose unit cannot be converted is copied without one when two set
   expect(courses[0].unit).toBeUndefined();
 });
 
-it('copying a large set reads each record of the file a few times at most, for all targets together', async () => {
-  const COUNT = 200, TARGETS = 3;
+// `perQuantity` is what copying costs for each quantity, once for all targets. The copy reads the source's sets four
+// times, whatever the unit: twice for its edits, once for the deleted sets and once for the values. Each time that is
+// the quantity and its unit, and for #81 the unit's factor and the factor's unit. One more read lists the names. None
+// of these are new with #14672.
+// Only a unit the readers cannot convert adds one: the quantity's own record says which unit it is.
+it.each([
+  ['a unit the readers convert', '#81', 17],
+  ['a unit only the record itself states', '#37', 10],
+])('copying a large set looks the units up once for all targets: %s', async (_, unit, perQuantity) => {
+  const COUNT = 200, TARGETS = 6;
   const names = Array.from({ length: COUNT }, (_, i) => `Length ${i}`);
   const { store, view, editor } = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
     .replace('(#91,#92,#93,#95,#96,#98)', `(#96,${names.map((_, i) => `#${1000 + i}`).join()})`)
-    .replace('ENDSEC;\nEND-ISO', `${names.map((name, i) => `#${1000 + i}=IFCQUANTITYLENGTH('${name}',$,#81,${i}.,$);\n`).join('')}ENDSEC;\nEND-ISO`));
+    .replace('ENDSEC;\nEND-ISO', `${names.map((name, i) => `#${1000 + i}=IFCQUANTITYLENGTH('${name}',$,${unit},${i}.,$);\n`).join('')}ENDSEC;\nEND-ISO`));
   view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
   const pieces = Array.from({ length: TARGETS }, (_, i) =>
     editor.addEntity('IfcWall', [`1NNNNNNNNNNNNNNNNNNNN${i}`, null, 'Piece', null, null, '#63', null, null, '.STANDARD.']).expressId);
-  const reads = vi.spyOn(store.source, 'decodeUtf8');
+  const reads = vi.spyOn(store.source, 'decodeUtf8'), lookups = vi.spyOn(store.entityIndex.byType, 'get');
   cloneElementMetadata(store, view, editor, WALL, pieces);
-  expect(reads.mock.calls.length).toBeLessThan(10 * COUNT);
+  expect(reads.mock.calls.length).toBeLessThan((perQuantity + 1) * COUNT);
+  // The file's units are listed once. Their records are kept after the first read, so the count above would not tell.
+  expect(lookups.mock.calls.filter(([type]) => type === 'IFCDERIVEDUNIT').length).toBeLessThanOrEqual(1);
   for (const piece of pieces) {
     const quantities = view.getQuantitiesForEntity(piece).find(set => set.name === 'Qto_Own')!.quantities;
     expect(quantities).toHaveLength(COUNT + 1);
-    expect(quantities.filter(q => q.unit === '#81')).toHaveLength(COUNT);
+    expect(quantities.filter(q => q.unit === unit)).toHaveLength(COUNT);
   }
 });

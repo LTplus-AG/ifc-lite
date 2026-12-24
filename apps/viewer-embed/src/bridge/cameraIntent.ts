@@ -113,6 +113,13 @@ let queuedPose: CameraRotation | null = null;
 let destructiveLoadsInFlight = 0;
 
 /**
+ * Whether one of the loads that overlap has brought a model. The queue is released
+ * by whichever of them ends last, and that can be one that a newer load replaced
+ * and that therefore rejects (#14917): the pose still belongs to the model that came.
+ */
+let modelArrived = false;
+
+/**
  * Whether the model currently on screen arrived with a host pose applied to it.
  * Read (never consumed) by the embed's first-load framing; cleared when the
  * next destructive load starts, so it always answers for the newest model.
@@ -224,6 +231,7 @@ export async function aroundDestructiveLoad<A extends unknown[], R>(
   load: (...args: A) => Promise<R>,
   ...args: A
 ): Promise<R> {
+  if (destructiveLoadsInFlight === 0) modelArrived = false;
   destructiveLoadsInFlight += 1;
   // A new model is arriving, so whatever the outgoing one was framed for stops
   // being the answer to "did the host pose this?".
@@ -266,10 +274,11 @@ export async function aroundDestructiveLoad<A extends unknown[], R>(
 
   try {
     const result = await load(...args);
+    modelArrived = true;
     endDestructiveLoad();
     // Past `loadFile`, so past `resetViewerState()`: the pose can go to the
     // store now and nothing is left to discard it.
-    if (releaseQueuedPose(getState)) poseAppliedToCurrentModel = true;
+    releaseQueuedPose(getState);
     return result;
   } catch (err) {
     endDestructiveLoad();
@@ -278,24 +287,26 @@ export async function aroundDestructiveLoad<A extends unknown[], R>(
     // protecting from. Apply it to the scene that is still on screen, which is
     // where it would have landed before this queue existed. Leaving it queued
     // would be worse than losing it: it would surface on some later load and
-    // aim a model the host never asked about. The framing bit stays false —
-    // no model arrived to frame.
+    // aim a model the host never asked about. The framing bit stays false,
+    // unless a load that overlapped with this one brought a model to frame.
     releaseQueuedPose(getState);
     throw err;
   }
 }
 
 /**
- * Hand any queued pose to the store, once no destructive load is still running.
- * Returns whether a pose was applied.
+ * Hand any queued pose to the store, once no destructive load is still running,
+ * and note it for the framing of the model that arrived, if one did.
  */
-function releaseQueuedPose(getState: () => CameraIntentState): boolean {
-  if (destructiveLoadsInFlight > 0) return false;
+function releaseQueuedPose(getState: () => CameraIntentState): void {
+  if (destructiveLoadsInFlight > 0) return;
   const pose = queuedPose;
   queuedPose = null;
-  if (pose) getState().setCameraRotation(pose);
+  if (pose) {
+    getState().setCameraRotation(pose);
+    if (modelArrived) poseAppliedToCurrentModel = true;
+  }
   // After the actuation, never before: the ACK's whole job is to say the
   // camera has already moved.
   settleQueuedPoseWaiters();
-  return pose !== null;
 }

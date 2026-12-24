@@ -110,10 +110,14 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         if pass.attribute_edits(id).is_some_and(|e| !e.is_empty()) || !positionals.is_empty() {
             args_text = overrides(pass, id, &args_text, &upper, &positionals, &mut rounded)?;
         }
-        let Some(line) = super::cow::detach(pass, id, format!("#{id}={upper}({args_text});")) else { continue };
+        let Some(line) = super::cow::detach(pass, id, format!("#{id}={upper}({args_text});")) else {
+            pass.withheld_by_filter.insert(id);
+            continue;
+        };
         let line = match filter_log_line(pass, line, id, &upper) {
             Ok(line) => line,
             Err(warning) => {
+                pass.withheld_by_filter.insert(id);
                 if !pass.left_out.is_empty() { pass.withheld_created.push(id); }
                 pass.warnings.push(warning);
                 continue;

@@ -80,7 +80,8 @@ function sourceUnitFor(pu: ProjectUnits, kind: ColumnUnitKind): (LinearUnit & { 
     return { scale: lin.scale, offset: lin.offset, symbol: declared.symbol };
   }
   const power = AREA_VOLUME_POWER[kind.unitType];
-  if (power === undefined) return undefined;
+  // One that is declared but cannot be read is not the square of the length unit.
+  if (power === undefined || pu.isUnreadable(kind.unitType)) return undefined;
   // Derive only from a DECLARED length unit: `unitForMeasure` falls back to
   // the SI metre, which would label a unit-less file's areas `m²` (#4833).
   if (!pu.resolvedForUnitType('LENGTHUNIT')) return undefined;

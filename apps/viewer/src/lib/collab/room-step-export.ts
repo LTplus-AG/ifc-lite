@@ -9,7 +9,7 @@ import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/par
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { quantityInRoom, roomUnitsOf } from './room-units';
+import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveRotationState } from '@/lib/placement-rotate';
@@ -115,14 +115,21 @@ function snapshotView(
       const displayed = roomQsetDisplay.get(qsetName)?.quantities.find(item => item.name === quantityName);
       const current: Quantity = { name: quantityName, type: original?.type ?? displayed?.type ?? 0, value };
       if (original && quantityInRoom(roomStore, original, units) === value) continue;
+      // The file's own unit for a quantity goes with an edit: the number is written in the unit of the file. The room holds
+      // it in that already, except in an older version's room, where it is still in the quantity's own unit.
+      const hasOwnUnit = Boolean(original?.explicitUnit || original?.explicitUnitUnresolved);
+      const written = original && hasOwnUnit && !holdsFileUnits(roomStore) ? inUnitOfFile({ ...original, value }, units) : value;
+      if (written === null) {
+        console.warn(`[room export] ${qsetName}.${quantityName} was edited, but its unit cannot be read: left as in the file`);
+        continue;
+      }
       view.setQuantity(
         sourceId,
         qsetName,
         quantityName,
-        value,
+        written,
         original?.type ?? current.type,
-        // The room's number is in the unit of the file, also where the file has the quantity in another.
-        original?.explicitUnit || original?.explicitUnitUnresolved ? null : original?.unit ?? displayed?.unit,
+        hasOwnUnit ? null : original?.unit ?? displayed?.unit,
       );
     }
 

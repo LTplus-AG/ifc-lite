@@ -20,6 +20,19 @@ export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, lim
     return ids;
 }
 
+/** Whether the view takes away the unit assignment of a project the store holds, or puts another in its place. */
+function unitContextEdited(store: IfcDataStore, view: MetadataReadView): boolean {
+    for (const { expressId } of iterateEffectiveEntities(store, undefined, ['IfcProject'])) {
+        if (view.isDeleted(expressId) || editsUnitContext(view, expressId)) return true;
+    }
+    return false;
+}
+
+function editsUnitContext(view: MetadataReadView, projectId: number): boolean {
+    return view.getPositionalMutationsForEntity(projectId)?.has(8) === true
+        || view.getAttributeMutationsForEntity(projectId).some(edit => edit.name === 'UnitsInContext');
+}
+
 export interface CurrentProjectUnitResult {
     status: 'available' | 'unavailable';
     reason: string | null;
@@ -31,7 +44,9 @@ export function readCurrentProjectUnits(
     store: IfcDataStore, view?: MetadataReadView, projectId?: number, types?: ReadonlySet<string>,
 ): CurrentProjectUnitResult {
     const stated = declaredProjectUnits(store.entityIndex);
-    if (stated) return { status: 'available', reason: null, value: stated };
+    if (stated) return view && unitContextEdited(store, view)
+        ? { status: 'unavailable', reason: 'Native project unit context was edited', value: null }
+        : { status: 'available', reason: null, value: stated };
     if (!view && !store.source?.length) {
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }
@@ -51,9 +66,7 @@ export function readCurrentProjectUnits(
             const record = effectiveMetadataRecord(store, id, view);
             if (!record) throw new ProjectUnitReadError('Native project unit dependency is unreadable');
             // A clear remains explicit in the session overlay, even when the saved slot was $.
-            if (view && id === selected && record.attributes[8] === null &&
-                (view.getPositionalMutationsForEntity(id)?.has(8) ||
-                 view.getAttributeMutationsForEntity(id).some(edit => edit.name === 'UnitsInContext'))) {
+            if (view && id === selected && record.attributes[8] === null && editsUnitContext(view, id)) {
                 throw new ProjectUnitReadError('Native project unit context is unset');
             }
             return record;

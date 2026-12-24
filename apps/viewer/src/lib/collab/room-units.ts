@@ -14,7 +14,8 @@ import { roomSymbolicSource } from './room-symbolic-source';
 /** A file without a unit assignment is read in SI, also by its owner. Naming the metre keeps it apart from one we know nothing about. */
 const NONE_DECLARED: SlotUnits = { LENGTHUNIT: { symbol: 'm', siScale: 1 } };
 
-function unitTable(units: ProjectUnits): SlotUnits {
+/** `stated`: the units a shared room gave a model, where none means that they are not known. */
+function unitTable(units: ProjectUnits, stated = false): SlotUnits {
   const table: SlotUnits = {};
   for (const type of measureUnitTypes()) {
     const unit = units.resolvedForUnitType(type);
@@ -23,7 +24,7 @@ function unitTable(units: ProjectUnits): SlotUnits {
   }
   if (Object.values(table).some(Boolean)) return table;
   // An assignment that is broken, or that names money only, is not a missing one: nothing is known then.
-  return Object.keys(table).length === 0 && !units.monetary() ? NONE_DECLARED : {};
+  return !stated && Object.keys(table).length === 0 && !units.monetary() ? NONE_DECLARED : {};
 }
 
 /**
@@ -46,7 +47,7 @@ export function inUnitOfFile(quantity: Quantity, units: SlotUnits | undefined): 
  */
 export function roomUnitsOf(store: IfcDataStore): SlotUnits | undefined {
   const declared = declaredProjectUnits(store.entityIndex);
-  if (declared) return unitTable(declared);
+  if (declared) return unitTable(declared, true);
   if (store.schemaVersion === 'IFC5' || !store.source?.length) return undefined;
   // @raw-entity-enumeration-ok the units of the file as shared, whose edits are already written into its records
   const projects = store.entityIndex.byType.get('IFCPROJECT') ?? [];
@@ -56,6 +57,9 @@ export function roomUnitsOf(store: IfcDataStore): SlotUnits | undefined {
 }
 
 const seededInFileUnits = new WeakSet<IfcDataStore>();
+
+/** Whether this rebuilt model's room has every quantity in the unit of the file, and not in a unit of its own. */
+export const holdsFileUnits = (roomStore: IfcDataStore): boolean => seededInFileUnits.has(roomStore);
 
 /**
  * How a quantity of the file stands in this rebuilt model's room, `null` when it was left out there. A version that did

@@ -255,14 +255,24 @@ describe('standard footprint roof plane measurements (#9357)', () => {
     expect(exported.entityIndex.byType.get('IFCROOF')).toHaveLength(2);
   });
 
-  it('a copied roof and its planes keep the own unit of a saved area after another quantity of the set was edited (#14672)', async () => {
+  it('a copied roof and its planes keep the own units of a saved area and pitch after another quantity of the set was edited (#14672)', async () => {
     const initial = await session(), { roofId } = addRoofToStore(initial.editor, initial.anchor, HIP);
-    let areas = 0;
+    let areas = 0, pitches = 0;
     const text = exportText(initial)
       .replace(/(IFCQUANTITYAREA\('(?:GrossArea|ProjectedArea)',\$,)\$,[^,)]+/g, (_, head) => { areas++; return `${head}#900001,5000000.`; })
-      .replace('DATA;\n', 'DATA;\n#900001=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);\n');
+      .replace(/('PitchAngle',\$,IFCPLANEANGLEMEASURE\()[^)]+\),\$/g, (_, head) => { pitches++; return `${head}30.),#900005`; })
+      // A DEGREE of another size: its name alone would lead to the standard one.
+      .replace('DATA;\n', `DATA;
+#900001=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);
+#900002=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);
+#900003=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#900004=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0175),#900003);
+#900005=IFCCONVERSIONBASEDUNIT(#900002,.PLANEANGLEUNIT.,'DEGREE',#900004);
+`);
     expect(areas).toBeGreaterThanOrEqual(5);
+    expect(pitches).toBe(4);
     const store = await parse(text), view = new MutablePropertyView(null, 'own-units');
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
     view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
     const editor = new StoreEditor(store, view), s = { ...initial, store, view, editor };
     view.setQuantity(parts(s, roofId)[0], 'Qto_SlabBaseQuantities', 'GrossVolume', 2, QuantityType.Volume);
@@ -273,6 +283,10 @@ describe('standard footprint roof plane measurements (#9357)', () => {
     const own = { value: 5_000_000, explicitUnitSiScale: 1e-6 };
     expect(copied).toHaveLength(4);
     for (const id of [...parts(s, roofId), ...copied]) expect(saved(id, 'Qto_SlabBaseQuantities', 'GrossArea'), `#${id}`).toMatchObject(own);
+    for (const id of [...parts(s, roofId), ...copied]) {
+      const pitch = extractPropertiesOnDemand(reopened, id).find(set => set.name === 'Pset_SlabCommon')?.properties.find(p => p.name === 'PitchAngle');
+      expect(pitch, `#${id}`).toMatchObject({ value: 30, unitSiScale: 0.0175 });
+    }
     for (const id of [roofId, copy.copyId]) expect(saved(id, 'Qto_RoofBaseQuantities', 'ProjectedArea'), `#${id}`).toMatchObject(own);
     expect(saved(copied[0], 'Qto_SlabBaseQuantities', 'GrossVolume')?.value).toBe(2);
   });

@@ -527,6 +527,17 @@ fn issue_14115_a_smooth_bspline_with_more_bends_than_edge_segments_keeps_its_are
     }
 }
 
+/// #14782: a smooth wave past those segments, which read about 50 off at
+/// Medium. The area under it is 17/24 in each end span, and 1/3 and 2/3 in turn
+/// in the 253 between them, first and last 1/3: 127.75 in all.
+#[test]
+fn issue_14782_a_long_smooth_wave_keeps_its_area() {
+    use TessellationQuality::{Low, Medium};
+    for quality in [Medium, Low] {
+        wave_profile(2, 257, quality).assert_volume(512.0 - 127.75, 0.1, &format!("{quality:?}"));
+    }
+}
+
 /// A long gentle arch needs few points, however many knots it has.
 #[test]
 fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {

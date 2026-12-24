@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { RelationshipType } from '@ifc-lite/data';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { parseFederatedIfcx } from '@ifc-lite/ifcx';
 import { buildIfcxDataStore, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 import type { Ifc5ExportOptions } from './ifc5-types.js';
@@ -94,6 +95,10 @@ const cases: Case[] = [
       ...['onSite', 'onBuilding', 'onStorey', 'inSpace', 'onProject', 'part', 'loosePart', 'loose', 'belowTransform'].map((name) => node(name, 'IfcWall'))]),
     parents: { Project: null, site: 'Project', building: 'site', storey: 'building', space: 'storey', onSite: 'site', onBuilding: 'building', onStorey: 'storey', inSpace: 'space',
       onProject: 'Project', assembly: 'storey', part: 'assembly', belowTransform: 'storey', looseAssembly: null, loosePart: 'looseAssembly', loose: null, vendor: null } },
+  { name: 'IFCX: an opening in a wall, and a space boundary below a space',
+    store: () => ifcx([node('Project', 'IfcProject', 'space', 'wall'), node('space', 'IfcSpace', 'boundary'), node('boundary', 'IfcRelSpaceBoundary2ndLevel'),
+      node('wall', 'IfcWall', 'hole'), node('hole', 'IfcOpeningElement', 'door'), node('door', 'IfcDoor')]),
+    parents: { Project: null, space: 'Project', wall: 'Project', door: 'wall' }, leftOut: [{ type: 'IFCOPENINGELEMENT', name: 'hole', reason: 'opening' }] },
   { name: 'IFCX: a bridge',
     store: () => ifcx([node('Project', 'IfcProject', 'bridge'), node('bridge', 'IfcBridge', 'deck', 'onBridge'), node('deck', 'IfcBridgePart', 'onDeck'), node('onBridge', 'IfcWall'), node('onDeck', 'IfcWall')]),
     parents: { Project: null, bridge: 'Project', deck: 'bridge', onBridge: 'bridge', onDeck: 'deck' } },
@@ -103,14 +108,25 @@ const cases: Case[] = [
 const idOf = (store: IfcDataStore, name: string): number =>
   Array.from(store.entities.expressId).find((id) => store.entities.getName(id) === name) ?? -1;
 
+/** An edit session, whose new entities get ids the model does not use. */
+function viewOf(store: IfcDataStore): MutablePropertyView {
+  const view = new MutablePropertyView(store.properties, 'm');
+  view.setExpressIdWatermark(Array.from(store.entities.expressId).reduce((a, b) => Math.max(a, b), 100));
+  return view;
+}
+
+function parentsOf(store: Pick<IfcDataStore, 'entities' | 'relationships'>): Record<string, string | null> {
+  const ids = Array.from(store.entities.expressId).slice(0, store.entities.count);
+  return Object.fromEntries(ids.map((id) => {
+    const found = [RelationshipType.ContainsElements, RelationshipType.Aggregates].flatMap((type) => store.relationships.getRelated(id, type, 'inverse'));
+    expect(found.length, 'each element has at most one parent').toBeLessThanOrEqual(1);
+    return [store.entities.getName(id), found.length ? store.entities.getName(found[0]) : null];
+  }));
+}
+
 async function readBack(content: string): Promise<{ parents: Record<string, string | null>; classes: Record<string, string>; shapes: Record<string, unknown> }> {
   const store = await readIfcx(content);
   const ids = Array.from(store.entities.expressId).slice(0, store.entities.count);
-  const parent = (id: number): string | null => {
-    const found = [RelationshipType.ContainsElements, RelationshipType.Aggregates].flatMap((type) => store.relationships.getRelated(id, type, 'inverse'));
-    expect(found.length, 'each element has at most one parent').toBeLessThanOrEqual(1);
-    return found.length ? store.entities.getName(found[0]) : null;
-  };
   const data = (JSON.parse(content) as { data: Node[] }).data;
   const named = data.filter((n) => n.attributes?.['bsi::ifc::class']);
   expect(named.length, 'each element is written once').toBe(ids.length);
@@ -124,10 +140,19 @@ async function readBack(content: string): Promise<{ parents: Record<string, stri
   walk(ROOT);
   expect(named.filter((n) => !reached.has(n.path)).map((n) => n.path)).toEqual([]);
   return {
-    parents: Object.fromEntries(ids.map((id) => [store.entities.getName(id), parent(id)])),
+    parents: parentsOf(store),
     classes: Object.fromEntries(ids.map((id) => [store.entities.getName(id), store.entities.getTypeName(id)])),
     shapes: Object.fromEntries(named.map((n) => [n.attributes!['bsi::ifc::prop::Name'], (n.attributes!['usd::usdgeom::mesh'] as { points?: number[][] })?.points?.[1]?.[0]])),
   };
+}
+
+/** `changes` laid over `source`: every parent, and what the root node lists. */
+async function laidOver(source: string, changes: string): Promise<{ parents: Record<string, string | null>; root: string[] }> {
+  const layer = (text: string, name: string) => ({ name, buffer: new TextEncoder().encode(text).buffer as ArrayBuffer });
+  const model = await parseFederatedIfcx([layer(source, 'source.ifcx'), layer(changes, 'changes.ifcx')]);
+  const root: Record<string, string | null> = {};
+  for (const text of [source, changes]) for (const n of (JSON.parse(text) as { data: Node[] }).data) if (n.path === ROOT) Object.assign(root, n.children);
+  return { parents: parentsOf(model), root: Object.values(root).filter((path): path is string => path !== null).sort() };
 }
 
 const geometryFor = (ids: number[]): GeometryResult => ({
@@ -149,17 +174,21 @@ describe('IFC5 export writes or names every element (#14869)', () => {
       expect(file.parents).toEqual(parents);
       expect(file.classes).toEqual({ ...Object.fromEntries(written.map((n, i) => [n, store.entities.getTypeName(ids[i])])), ...classes });
       expect(file.shapes).toEqual(Object.fromEntries(written.map((n, i) => [n, ids[i]])));
-      expect(stats.leftOutElements).toEqual(leftOut);
+      expect(stats.leftOutElements).toMatchObject(leftOut);
+      expect(stats.leftOutElements).toHaveLength(leftOut.length);
     });
 
     it(`${name}: changes only`, async () => {
       const store = await open();
       for (const changed of written) {
         const id = idOf(store, changed);
-        const view = new MutablePropertyView(store.properties, 'm');
+        const view = viewOf(store);
         view.setAttribute(id, 'Description', 'edited');
-        const { content, stats } = new Ifc5Exporter(store, null, view).export({ visibleOnly: true, isolatedEntityIds: new Set([id]) });
-        expect((await readBack(content)).parents).toEqual({ [changed]: null });
+        const { content, stats } = new Ifc5Exporter(store, null, view).export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([id]) });
+        expect(parentsOf(await readIfcx(content))).toEqual({ [changed]: null });
+        // Laid over the model it changes nothing but the element.
+        const source = new Ifc5Exporter(await open()).export().content;
+        expect(await laidOver(source, content), changed).toEqual(await laidOver(source, source));
         expect(content).toContain('"edited"');
         expect(stats.leftOutElements).toEqual([]);
       }
@@ -169,9 +198,14 @@ describe('IFC5 export writes or names every element (#14869)', () => {
   it('changes only: an edited opening and an edited type are named, other left out elements are not', async () => {
     const store = await everyPlace('IFC4');
     const options: Ifc5ExportOptions = { visibleOnly: true, isolatedEntityIds: new Set([31, 35]) };
-    expect(new Ifc5Exporter(store).export(options).stats.leftOutElements).toEqual([
-      ...OPENING, { entityId: 35, type: 'IFCWALLTYPE', name: 'wallType', reason: 'type' },
-    ]);
+    const type = { entityId: 35, type: 'IFCWALLTYPE', name: 'wallType' };
+    expect(new Ifc5Exporter(store).export(options).stats.leftOutElements).toEqual([...OPENING, { ...type, reason: 'type' }]);
+    const view = viewOf(store);
+    view.setProperty(35, 'Pset_WallCommon', 'Reference', 'W-01');
+    for (const given of [options, {}]) {
+      expect(new Ifc5Exporter(store, null, view).export(given).stats.leftOutElements).toEqual([...OPENING, { ...type, reason: 'changed-type' }]);
+    }
+    expect(new Ifc5Exporter(store, null, view).export({ applyMutations: false }).stats.leftOutElements).toEqual(OPENING);
     expect(new Ifc5Exporter(store).export({ visibleOnly: true, isolatedEntityIds: new Set([20]) }).stats.leftOutElements).toEqual([]);
   });
 
@@ -190,7 +224,7 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     it('a deleted element does not come back, and its relation number deletes no other relation', async () => {
       const store = await open();
       for (const gone of ['Project', 'one', 'two', 'moved', 'stays']) {
-        const view = new MutablePropertyView(store.properties, 'm');
+        const view = viewOf(store);
         view.deleteEntity(idOf(store, gone));
         const { parents } = await readBack(new Ifc5Exporter(store, null, view).export().content);
         const all: Record<string, string | null> = { Project: null, one: 'Project', two: 'Project', moved: 'one', stays: 'one' };
@@ -203,7 +237,7 @@ describe('IFC5 export writes or names every element (#14869)', () => {
 
     it('an element moved by a new relation leaves its old parent', async () => {
       const store = await open();
-      const view = new MutablePropertyView(store.properties, 'm');
+      const view = viewOf(store);
       view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', [guid(9), null, null, null, [`#${idOf(store, 'moved')}`], `#${idOf(store, 'two')}`]);
       expect((await readBack(new Ifc5Exporter(store, null, view).export().content)).parents)
         .toEqual({ Project: null, one: 'Project', two: 'Project', moved: 'two', stays: 'one' });
@@ -219,5 +253,82 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     expect(content).not.toContain('"bsi::ifc::prop::Name": "IfcProject"');
     expect(stats.leftOutElements).toEqual([]);
     expect(stats.parametricDataLeftOut.map((element) => element.name).sort()).toEqual(['basin', 'handle']);
+  });
+
+  describe('a changes-only file is laid over its source', () => {
+    const changes = (store: IfcDataStore, view: MutablePropertyView, ...ids: number[]): string =>
+      new Ifc5Exporter(store, null, view).export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set(ids) }).content;
+
+    it('an edited wall does not push out a loose one of the same name', async () => {
+      const source = new Ifc5Exporter(await step('IFC4', rooted(2, 'IFCSITE', 'site', 14), aggregates(11, 1, 2), wall(20, 'Wall', 'IFC4'), contains(12, 2, 20),
+        wall(21, 'Wall', 'IFC4'))).export().content;
+      const store = await readIfcx(source);
+      const inSite = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20))!;
+      const view = viewOf(store);
+      view.setAttribute(inSite, 'Description', 'edited');
+      const file = changes(store, view, inSite);
+      expect((await laidOver(source, file)).root).toEqual([guid(1), guid(21)].sort());
+      expect(file).not.toContain('"children"');
+    });
+
+    it.each(['IFCX', 'IFC4'] as const)('%s: a new element and a moved one get their place, nothing else does', async (from) => {
+      const source4 = await step('IFC4', rooted(2, 'IFCSITE', 'one', 14), rooted(3, 'IFCSITE', 'two', 14), aggregates(11, 1, 2, 3),
+        wall(20, 'moved', 'IFC4'), wall(21, 'stays', 'IFC4'), wall(22, 'loose', 'IFC4'), contains(12, 2, 20), contains(13, 2, 21));
+      const source = new Ifc5Exporter(source4).export().content;
+      const store = from === 'IFC4' ? source4 : await readIfcx(source);
+      const view = viewOf(store);
+      const ids: number[] = [];
+      for (const [i, name] of ['moved', 'loose'].entries()) {
+        view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', [guid(90 + i), null, null, null, [`#${idOf(store, name)}`], `#${idOf(store, 'two')}`]);
+        ids.push(idOf(store, name));
+      }
+      if (from === 'IFC4') view.deleteEntity(12);
+      const added = view.createEntity('IFCWALL', [guid(95), null, 'added', null, null, null, null, null, null]).expressId;
+      view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', [guid(96), null, null, null, [`#${added}`], `#${idOf(store, 'one')}`]);
+      const { parents, root } = await laidOver(source, changes(store, view, added, ...ids));
+      expect(parents).toEqual({ Project: null, one: 'Project', two: 'Project', moved: 'two', stays: 'one', loose: 'two', added: 'one' });
+      expect(root).toEqual([guid(1)]);
+    });
+  });
+
+  it('IFCX without any tree: the first container assigned in the session is kept', async () => {
+    const store = await ifcx([node('Project', 'IfcProject'), node('site', 'IfcSite'), node('wall', 'IfcWall')]);
+    const view = viewOf(store);
+    view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', [guid(9), null, null, null, [`#${idOf(store, 'wall')}`], `#${idOf(store, 'site')}`]);
+    expect((await readBack(new Ifc5Exporter(store, null, view).export().content)).parents).toEqual({ Project: null, site: null, wall: 'site' });
+  });
+
+  it('a path belongs to one element: a deleted twin keeps its own, and the root and generated ones are not taken', async () => {
+    const paths = (content: string): Record<string, string> => Object.fromEntries((JSON.parse(content) as { data: Node[] }).data
+      .filter((n) => n.attributes?.['bsi::ifc::class']).map((n) => [n.attributes!['bsi::ifc::prop::Name'], n.path]));
+    const twins = await step('IFC4', wall(20, 'a', 'IFC4'), wall(21, 'b', 'IFC4').replace(guid(21), guid(20)));
+    const view = viewOf(twins);
+    view.deleteEntity(20);
+    expect(paths(new Ifc5Exporter(twins, null, view).export().content).b).toBe(paths(new Ifc5Exporter(twins).export().content).b);
+    // One wall sits at the path of the root node, another at the one generated for the second twin.
+    const generated = '00000000-0000-4000-8000-000000000015';
+    const store = await step('IFC4', wall(20, 'a', 'IFC4'), wall(21, 'b', 'IFC4').replace(guid(21), guid(20)),
+      wall(22, 'atRoot', 'IFC4').replace(guid(22), ROOT), wall(23, 'atGenerated', 'IFC4').replace(guid(23), generated));
+    const { content } = new Ifc5Exporter(store).export();
+    const { data } = JSON.parse(content) as { data: Node[] };
+    expect(new Set(data.map((n) => n.path)).size).toBe(data.length);
+    expect(paths(content)).toMatchObject({ a: guid(20), atRoot: ROOT, atGenerated: generated });
+  });
+
+  it('an element named __proto__ is listed under its parent', async () => {
+    const store = await step('IFC4', wall(20, '__proto__', 'IFC4'));
+    const root = (JSON.parse(new Ifc5Exporter(store).export().content) as { data: Node[] }).data.find((n) => n.path === ROOT)!;
+    expect(Object.values(root.children!)).toContain(guid(20));
+  });
+
+  it('parametric data: inherited from the type counts, removed by a later record does not', async () => {
+    const wallOf = (name: string, more: object = {}): Node => ({ ...node(name, 'IfcWall'), ...more });
+    const store = await ifcx([node('Project', 'IfcProject', 'inherits', 'removed', 'own', 'plain'),
+      { path: 'type', attributes: { 'ifcxparam::ref': 'x' } }, wallOf('inherits', { inherits: { type: 'type' } }),
+      wallOf('plain'), wallOf('removed'), wallOf('own'),
+      { path: 'removed', attributes: { 'ifcxparam::ref': 'x' } }, { path: 'removed', attributes: { 'ifcxparam::ref': null } }, { path: 'own', attributes: { 'ifcxparam::ref': 'x' } }]);
+    const view = viewOf(store);
+    view.setAttribute(idOf(store, 'own'), 'GlobalId', guid(5));
+    expect(new Ifc5Exporter(store, null, view).export().stats.parametricDataLeftOut.map(({ name }) => name).sort()).toEqual(['inherits', 'own']);
   });
 });

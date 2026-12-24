@@ -24,14 +24,15 @@ export interface Ifc5ElementRef {
 export interface Ifc5LeftOutElement extends Ifc5ElementRef {
   /**
    * `opening`: the shape of its wall or slab already has the hole, and a solid opening would close it.
-   * `type`: a type object named in `isolatedEntityIds`; the file holds occurrences only.
+   * `changed-type`: a type object the session edited or created; the file holds occurrences only.
+   * `type`: any other type object named in `isolatedEntityIds`.
    */
-  reason: 'opening' | 'type';
+  reason: 'opening' | 'changed-type' | 'type';
 }
 
-type ElementKind = 'element' | 'opening' | 'type' | 'other';
+type ElementKind = 'element' | 'opening' | 'type' | 'unknown' | 'other';
 
-/** Tells what each row is: a product, group or project (`element`), an opening, a type, or none of these. */
+/** Tells what each row is: a product, group or project (`element`), an opening, a type, a class in no schema (`unknown`), or none of these. */
 export function ifc5ElementKinds(dataStore: IfcDataStore, effective: EffectiveEntityIndex): (row: Ifc5EntityRow) => ElementKind {
   const byClass = new Map<string, ElementKind>();
   const ofClass = (type: string): ElementKind => {
@@ -42,7 +43,7 @@ export function ifc5ElementKinds(dataStore: IfcDataStore, effective: EffectiveEn
     // Every classed node of an IFCX file is an object, also with a class no schema has.
     const kind: ElementKind = is('IfcFeatureElementSubtraction') ? 'opening'
       : is('IfcProduct') || is('IfcGroup') || is('IfcProject') || (chain.length === 0 && dataStore.schemaVersion === 'IFC5') ? 'element'
-        : is('IfcTypeObject') ? 'type' : 'other';
+        : is('IfcTypeObject') ? 'type' : chain.length === 0 ? 'unknown' : 'other';
     byClass.set(type, kind);
     return kind;
   };
@@ -52,25 +53,21 @@ export function ifc5ElementKinds(dataStore: IfcDataStore, effective: EffectiveEn
   };
 }
 
-const PARAMETRIC = 'ifcxparam::';
+/** The rows a file with elements only holds. What a row is decides, not where it hangs; a class in no schema counts when it is in the tree. */
+export function ifc5ElementIds(rows: readonly Ifc5EntityRow[], kindOf: (row: Ifc5EntityRow) => ElementKind, treeIds: ReadonlySet<number>): Set<number> {
+  const ids = new Set<number>();
+  for (const row of rows) {
+    const kind = kindOf(row);
+    if (kind === 'element' || (kind === 'unknown' && treeIds.has(row.expressId))) ids.add(row.expressId);
+  }
+  return ids;
+}
 
 /** Written elements whose parametric data (`ifcxparam::*`) in the IFCX source is not in the export (#14872). */
 export function parametricDataLeftOut(dataStore: IfcDataStore, written: readonly Ifc5EntityRow[]): Ifc5ElementRef[] {
-  if (dataStore.schemaVersion !== 'IFC5' || dataStore.source.byteLength === 0) return [];
-  const text = dataStore.source.decodeUtf8(0, dataStore.source.byteLength);
-  if (!text.includes(PARAMETRIC)) return [];
-  let nodes: unknown;
-  try {
-    nodes = (JSON.parse(text) as { data?: unknown }).data;
-  } catch {
-    return []; // the source is no IFCX document, so it states no parametric data
-  }
-  if (!Array.isArray(nodes)) return [];
-  const parametric = new Set<string>();
-  for (const node of nodes as Array<{ path?: unknown; attributes?: object } | null>) {
-    if (typeof node?.path === 'string' && Object.keys(node.attributes ?? {}).some((key) => key.startsWith(PARAMETRIC))) parametric.add(node.path);
-  }
+  const parametric = dataStore.derivedEntities?.parametric;
+  if (!parametric?.size) return [];
   return written
-    .filter((row) => parametric.has(row.globalId) && !/^ifcproject$/i.test(row.type))
+    .filter((row) => parametric.has(row.expressId) && !/^ifcproject$/i.test(row.type))
     .map(({ expressId, type, name }) => ({ entityId: expressId, type, name }));
 }

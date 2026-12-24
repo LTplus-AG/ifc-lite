@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned control frames. A suspended operand owns its host and remaining spine.
-use super::lost::Operand;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::{BoolOp, Mesh, Point3, Vector3};
@@ -19,32 +18,23 @@ pub(super) struct Walk {
     /// Shorter groups that still contain a cutter whose trial rejected this base.
     pub skip_batch_steps: usize,
     pub depth: u32,
-    /// The failure log before the spine.
-    pub mark: usize,
 }
 
 impl Walk {
-    pub fn new(current: DecodedEntity, depth: u32, mark: usize) -> Self {
-        Self { current, depth, mark, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
+    pub fn new(current: DecodedEntity, depth: u32) -> Self {
+        Self { current, depth, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
     }
 
-    /// Start applying the spine to `base`. `batched` is true when it already
-    /// carries a successfully batched cutter group, so a lone leftover node is
-    /// not the true single-cutter shape (#3923).
-    pub fn steps(self, base: Operand, batched: bool) -> Steps {
-        let everything = matches!(base, Operand::Everything);
-        let (mesh, empty_recorded) = match base {
-            Operand::Solid(value) => value,
-            Operand::Everything => (Mesh::new(), true),
-        };
+    /// Start applying the spine to `(mesh, empty_recorded)`. `batched` is true
+    /// when the mesh already carries a successfully batched cutter group, so a
+    /// lone leftover node is not the true single-cutter shape (#3923).
+    pub fn steps(self, (mesh, empty_recorded): Value, batched: bool) -> Steps {
         Steps {
             solo_step: self.spine.len() == 1 && !batched,
             nodes: self.spine,
             depth: self.depth,
-            mark: self.mark,
             mesh,
             empty_recorded,
-            everything,
             retained: None,
         }
     }
@@ -54,14 +44,9 @@ impl Walk {
 pub(super) struct Steps {
     pub nodes: Vec<DecodedEntity>,
     pub depth: u32,
-    /// The failure log before the spine, which a loss that takes `mesh` with
-    /// it rewinds to (#14734).
-    pub mark: usize,
     pub solo_step: bool,
     pub mesh: Mesh,
     pub empty_recorded: bool,
-    /// The spine so far is everything; `mesh` is empty and stands for nothing.
-    pub everything: bool,
     pub retained: Option<Box<crate::program::retained::LogicalRetainedValue>>,
 }
 

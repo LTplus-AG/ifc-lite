@@ -26,12 +26,10 @@ use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailureReason, BoolOp, Error, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
-mod lost;
 mod spine;
 mod retained;
 mod state;
 mod walk;
-use lost::Operand;
 use state::{Frame, Value, Walk};
 
 /// Owned continuation state. Holds no decoder and no processor: each step
@@ -40,7 +38,7 @@ pub(crate) struct BooleanMachine {
     visited: OperandPath,
     quality: TessellationQuality,
     frames: Vec<Frame>,
-    value: Option<Operand>,
+    value: Option<Value>,
     retained: crate::program::retained::RetainedSlot<retained::RetainedState>,
 }
 
@@ -101,11 +99,7 @@ impl BooleanMachine {
         if !self.frames.is_empty() {
             return Err(stale());
         }
-        match self.take_value()? {
-            Operand::Solid(value) => Ok(value),
-            // Only the hole of a cutter is ever everything.
-            Operand::Everything => Err(stale()),
-        }
+        self.take_value()
     }
 
     /// Drive every step synchronously with one recorder and decoder: the
@@ -189,24 +183,21 @@ impl BooleanMachine {
             Frame::Operand { entity, operator, .. } if !Frame::dispatches(&entity) => {
                 match recorder.leaf_operand(operator, &entity, decoder, self.quality) {
                     Ok(value) => {
-                        self.operand_meshed(value, recorder);
+                        self.value = Some(value);
                         Ok(())
                     }
-                    Err(error) => self.drop_operand(error, &entity, recorder),
+                    Err(error) => self.drop_cutter(error, &entity, recorder),
                 }
             }
             Frame::Walk(walk) => self.walk(walk, recorder, decoder),
             Frame::Steps(steps) => self.steps(steps, recorder, decoder),
             Frame::PolygonalPrism { cut, cutter, plane } => self.polygonal_prism(cut, cutter, plane, recorder, decoder),
             Frame::BatchLower(batch) => self.batch_lower(batch, recorder, decoder),
-            Frame::Defer(walk) => self.next_first(walk, recorder, decoder),
-            Frame::AfterStep { steps, operator, host, mark } => {
+            Frame::Defer(walk) => self.next_first(walk, decoder),
+            Frame::AfterStep { steps, operator, host, .. } => {
                 // The unit scale is read after the operand: it can be
                 // discovered late. The boolean itself is the next, numerical step.
-                let second = match self.take_value()? {
-                    Operand::Solid(second) if !steps.everything => second,
-                    second => return self.with_everything(steps, operator, host, second, mark, recorder),
-                };
+                let second = self.take_value()?;
                 let plan = SolidBooleanPlan {
                     operator,
                     length_unit_scale: decoder.length_unit_scale(),
@@ -272,7 +263,7 @@ impl BooleanMachine {
                 "Boolean nesting depth {depth} exceeds limit {MAX_BOOLEAN_DEPTH}"
             )));
         }
-        self.frames.push(Frame::Walk(Walk::new(entity, depth, recorder.failure_mark())));
+        self.frames.push(Frame::Walk(Walk::new(entity, depth)));
         Ok(())
     }
 
@@ -283,7 +274,7 @@ impl BooleanMachine {
         }
         let root = match resolve_tree_root(&entity, decoder) {
             Ok(root) => root,
-            Err(error) => return self.drop_operand(error, &entity, recorder),
+            Err(error) => return self.drop_cutter(error, &entity, recorder),
         };
         match root.ifc_type {
             IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult => {
@@ -293,11 +284,57 @@ impl BooleanMachine {
             _ => {
                 if self.retained.is_some() { return Err(Error::geometry("retained CSG primitive unsupported")); }
                 match primitive_root_mesh(&root, decoder, recorder.schema(), self.quality) {
-                    Ok(mesh) => self.operand_meshed((mesh, false), recorder),
-                    Err(error) => return self.drop_operand(error, &root, recorder),
+                    Ok(mesh) => self.value = Some((mesh, false)),
+                    Err(error) => return self.drop_cutter(error, &root, recorder),
                 }
             }
         }
+        Ok(())
+    }
+
+    /// An operand that does not mesh inside a SecondOperand empties the
+    /// pending operand [`drop_level`] picks: a solid step's SecondOperand, or
+    /// the base of a spine inside one. Its `Err` used to drop the element,
+    /// host included (#14115). What that subtree recorded is retracted for
+    /// ONE `UnsupportedOperand` record. The item's own base (no solid step
+    /// around it), a resource stop and a retained replay still propagate. An
+    /// operand TYPE with no meshing branch stays the local empty operand of
+    /// `leaf_operand` (#3821).
+    fn drop_cutter(&mut self, error: Error, operand: &DecodedEntity, recorder: &BooleanClippingProcessor)
+        -> Result<()> {
+        if self.retained.is_some() || matches!(error, Error::ProgramStopped(_)) {
+            return Err(error);
+        }
+        let pending: Vec<(usize, BoolOp, usize)> = (self.frames.iter().enumerate())
+            .filter_map(|(index, frame)| match frame {
+                Frame::AfterStep { operator, mark, .. } => Some((index, *operator, *mark)),
+                // A base is read before its spine's operators: `Unknown`, as
+                // `leaf_operand` attributes it.
+                Frame::AfterBase { mark, .. } | Frame::AfterBatch { mark, .. } => Some((index, BoolOp::Unknown, *mark)),
+                _ => None,
+            })
+            .skip_while(|&(_, operator, _)| operator == BoolOp::Unknown)
+            .collect();
+        if pending.is_empty() {
+            return Err(error);
+        }
+        let operators: Vec<BoolOp> = pending.iter().map(|&(_, operator, _)| operator).collect();
+        let (index, operator, mark) = pending[drop_level(&operators)];
+        recorder.rewind_to(mark);
+        for frame in self.frames.drain(index + 1..) {
+            if let Frame::ExitPath(id) = frame {
+                self.visited.remove(id);
+            }
+        }
+        crate::diag::diag_debug!(
+            { operand = operand.id, error = %error, "boolean: operand could not be meshed, cutter dropped" }
+            else {
+                #[cfg(feature = "debug_geometry")]
+                eprintln!("[ifc-lite][boolean] {operator} operand #{} not meshed, cutter dropped: {error}", operand.id);
+            }
+        );
+        recorder.record_failure(operator, BoolFailureReason::UnsupportedOperand(operand.ifc_type.to_string()));
+        self.value = Some((crate::Mesh::new(), true));
         Ok(())
     }
 
@@ -312,11 +349,32 @@ impl BooleanMachine {
         }
     }
 
-    fn take_value(&mut self) -> Result<Operand> {
+    fn take_value(&mut self) -> Result<Value> {
         self.value
             .take()
             .ok_or_else(|| Error::geometry("Boolean continuation completed without a value"))
     }
+}
+
+/// Which pending operand (`operators`, outermost first) takes a dropped one:
+/// the innermost whose emptying cannot over-cut. Emptying a SecondOperand
+/// makes a DIFFERENCE's result bigger and a UNION's or INTERSECTION's
+/// smaller; emptying a base (`Unknown`) makes any spine's smaller. Every
+/// enclosing DIFFERENCE (the operand sits in its SecondOperand) flips that.
+/// The item may come out bigger (a cut left out), or smaller with no
+/// DIFFERENCE around the operand (a solid left out), but never smaller through
+/// a DIFFERENCE: `DIFFERENCE(host, DIFFERENCE(A, bad))` drops the whole cutter
+/// rather than cut all of A, while `DIFFERENCE(host, UNION(c, bad))` still
+/// cuts `c`, in either order. The outermost, a solid step, always qualifies.
+fn drop_level(operators: &[BoolOp]) -> usize {
+    (0..operators.len())
+        .rev()
+        .find(|&level| {
+            let flips = operators[..level].iter().filter(|&&outer| outer == BoolOp::Difference).count();
+            let bigger = (operators[level] == BoolOp::Difference) != (flips % 2 == 1);
+            bigger || flips == 0
+        })
+        .unwrap_or(0)
 }
 
 pub(super) fn stale() -> Error {

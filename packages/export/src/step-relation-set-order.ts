@@ -9,7 +9,7 @@
  * edit by name reaches the first one), or a relation goes that the session edited.
  */
 
-import { getCurrentQuantitySetName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
+import { getElementQuantityName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 import { attributeEdit } from './step-native-set-record.js';
 import type { DefinedRelation } from './step-relation-splits.js';
 
@@ -65,7 +65,7 @@ export function swappedSetWarnings(
     let name = names.get(setId);
     if (name === undefined) {
       const property = getPropertySetName(ctx, setId);
-      const quantity = property === null ? getCurrentQuantitySetName(ctx, setId) : null;
+      const quantity = property === null ? getElementQuantityName(ctx, setId) : null;
       name = property !== null ? `property sets named "${property}"` : quantity !== null ? `quantity sets named "${quantity}"` : null;
       names.set(setId, name);
     }

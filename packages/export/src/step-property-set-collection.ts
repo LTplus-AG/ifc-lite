@@ -18,7 +18,7 @@ import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySet
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -271,8 +271,8 @@ export function collectPropertyAndQuantitySetMutations(
       const box = { store: ctx.dataStore };
       exporterQuantityBase.set(quantityView, box);
       // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
-      quantityView.setQuantityExtractor((id: number) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
-        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id));
+      quantityView.setQuantityExtractor((id, live) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
+        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id, live));
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {
@@ -303,8 +303,8 @@ export function collectPropertyAndQuantitySetMutations(
       ? projectTypeQuantityEdits(pass, ctx, entityId, qsetNames, relDefinesByEntity.get(entityId) ?? []) : undefined;
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
-    const allQsets = typeProjection?.qsets ?? mutationView.getQuantitiesForEntity(entityId,
-      overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true);
+    const allQsets = typeProjection?.qsets ?? withCurrentSetNames(ctx, entityId, relDefinesByEntity.get(entityId), qsetNames,
+      mutationView.getQuantitiesForEntity(entityId, overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true));
     let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
 
     const typeCopy = typeOwned

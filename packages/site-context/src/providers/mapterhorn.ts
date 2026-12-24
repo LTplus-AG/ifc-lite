@@ -21,6 +21,8 @@ const MAX_TILES = 9;
 const MAX_SAMPLES = 65_536;
 const HALF_WORLD = 20_037_508.342789244;
 const ZERO_METRES = 32_768;
+/** Heights on land, with room to spare: a value outside is a damaged pixel, not ground. */
+const LOWEST_LAND = -1_000, HIGHEST_LAND = 9_000;
 
 export const MAPTERHORN_CREDIT: SiteContextAttribution = {
   datasetId: 'mapterhorn-terrain',
@@ -60,7 +62,7 @@ export interface TerrainTileOptions extends TileReadOptions {
 interface Lattice extends Window {
   step: number;
   usage: { requests: number; bytes: number };
-  /** Height at a world pixel, or null where no tile is published. */
+  /** Height at a world pixel, or null where no tile is published or the pixel holds no height (transparent or damaged). */
   heightAt(px: number, py: number): number | null;
 }
 
@@ -188,7 +190,8 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
       const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
       if (!pixels) return null;
       const at = ((py % TILE_PIXELS) * TILE_PIXELS + px % TILE_PIXELS) * 4;
-      return pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+      const height = pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+      return pixels[at + 3] === 0 || height < LOWEST_LAND || height > HIGHEST_LAND ? null : height;
     },
   };
 }
@@ -266,7 +269,7 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
   const layer = snapshot.layers[0];
   layer.complete = complete;
   layer.coverage = { status: complete ? 'complete' : 'partial', requestedExtent: extent(), receivedExtent: complete ? extent() : null,
-    reasons: complete ? [] : ['Some terrain tiles are not published for this area.'] };
+    reasons: complete ? [] : ['Some terrain heights for this area are missing or damaged at the source.'] };
   layer.provenance = { ...layer.provenance,
     ...(complete ? { terrainReplacement: { compatibilityKey: `${target}/unknown/mapterhorn/${zoom}`, sourceId: id } } : {}),
     receivedTerrainCoverage: { frame: 'EPSG:4326', complete, patches: complete ? [{ bounds: [...bounds], sourceId: id }] : [] } };

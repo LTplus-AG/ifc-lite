@@ -15,12 +15,12 @@ const artifact = { type: 'object', properties: {
 }, required: ['artifact_id', 'filename', 'mime_type', 'bytes'], additionalProperties: false };
 export const modelExportOperations = [
   viewerOperation({ id: 'exports.changedModels', owner: 'changes',
-    description: 'Produce full native IFC/IFCX files with pending edits for every changed model, using the same exporter and ZIP bundler as Export modified IFC. Retains schedule attribution, portable appearance resources, native skips and format-loss diagnostics. Returns one connection-owned file or ZIP; no browser download or remote publication. Model/federation changes during production refuse the result.',
+    description: 'Produce full native IFC/IFCX files with pending edits for every changed model, using the same exporter and ZIP bundler as Export modified IFC. Retains schedule attribution, portable appearance resources, native skips, format-loss diagnostics and the export warnings per file. Returns one connection-owned file or ZIP; no browser download or remote publication. Model/federation changes during production refuse the result.',
     features: ['export.files'], effects: ['artifact'], capability: 'commands-and-edits', implementation: 'native-store', policy: { artifact: 'native-export' },
     outputSchema: { type: 'object', properties: {
       artifact, files: { type: 'array', items: { type: 'object', properties: {
-        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' },
-      }, required: ['filename', 'model_id', 'changes', 'skipped_psets'], additionalProperties: false } },
+        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' }, warnings: { type: 'array', items: { type: 'string' } },
+      }, required: ['filename', 'model_id', 'changes', 'skipped_psets', 'warnings'], additionalProperties: false } },
       skipped: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, reason: { type: 'string' } }, required: ['name', 'reason'], additionalProperties: false } },
       schedule_spliced: { type: 'boolean' },
     }, required: ['artifact', 'files', 'skipped', 'schedule_spliced'], additionalProperties: false },
@@ -49,7 +49,7 @@ export const modelExportOperations = [
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount })),
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: [...file.warnings] })),
       skipped: result.skipped, schedule_spliced: result.scheduleSpliced };
   }),
 ];

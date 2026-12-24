@@ -154,6 +154,20 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     assert.match(unload.text, /unexported changes/);
     assert.ok(useViewerStore.getState().models.has('A'));
   });
+  it('returns the warnings of each exported model with its file (#14871)', async () => {
+    const view = new MutablePropertyView(null, 'A');
+    view.setAttribute(1, 'Name', 'Renamed');
+    useViewerStore.setState({ mutationViews: new Map([['A', view]]), mutationVersion: 1 });
+    const warnings = async () => data<{ result: { files: Array<{ warnings: string[] }> } }>(await execute('exports.changedModels')).result.files.map(file => file.warnings);
+    assert.deepEqual(await warnings(), [[]]);
+    // The fixture has no geometric context, so the map conversion cannot be written.
+    useViewerStore.setState({ mutationVersion: 2, georefMutations: new Map([['A', { mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } }]]) });
+    try {
+      const [[warning, ...more]] = await warnings();
+      assert.match(warning, /IfcMapConversion/);
+      assert.deepEqual(more, []);
+    } finally { useViewerStore.setState({ georefMutations: new Map() }); }
+  });
   it('reports the actual artifact filename for a long single-model name (#10795 item 82)', async () => {
     const models = new Map(useViewerStore.getState().models);
     models.set('A', { ...models.get('A')!, name: `${'long-name-'.repeat(12)}.ifc` });

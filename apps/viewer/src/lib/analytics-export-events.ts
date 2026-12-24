@@ -86,7 +86,7 @@ const ENUMS: Readonly<Record<string, readonly string[]>> = {
   projection_mode: ['perspective', 'orthographic'],
   render_mode: ['lines', 'shaded'],
 };
-const RELATION_TOGGLES = new Set(['voids', 'fills', 'aggregates', 'type', 'material', 'psets', 'connected']);
+const RELATION_TOGGLES = new Set(['voids', 'projects', 'adheres', 'fills', 'aggregates', 'type', 'material', 'psets', 'connected']);
 
 /** Runtime allowlist at PostHog's before_send boundary. */
 export function scrubExportEvent<T extends { event?: string; properties?: Record<string, unknown> } | null>(event: T): T | null {

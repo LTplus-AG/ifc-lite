@@ -42,6 +42,8 @@ export interface DataStoreTransport {
   sourceKind?: IfcDataStore['sourceKind'];
   sourceHeader?: IfcDataStore['sourceHeader'];
   entityCount: number;
+  /** Byte offsets of the refused records the worker reported (#14546). */
+  reportedRecords?: number[];
   parseTime: number;
   lengthUnitScale?: number;
   lengthUnitSource?: IfcDataStore['lengthUnitSource'];

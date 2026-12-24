@@ -10,6 +10,7 @@ type Volume = LightingEnvironment['daylightVolume'];
 export function useDaylight(ref: RefObject<Renderer | null>, enabled: boolean,
   hiddenIds: ReadonlySet<number>, isolatedIds: ReadonlySet<number> | null) {
   const [revision, changed] = useState(0);
+  const [told] = useState(() => new Set<string>()); // refusals the user has seen while the light is on
   const [result, publish] = useState<{ token: symbol; volume: Volume }>();
   const scene = enabled ? ref.current?.getScene() : undefined;
   useEffect(() => {
@@ -31,10 +32,10 @@ export function useDaylight(ref: RefObject<Renderer | null>, enabled: boolean,
         }
       }, 250);
     }).catch(error => console.warn('[Daylight] Material watch unavailable', error));
-    return () => { disposed = true; clearInterval(timer); unsubscribe?.(); };
-  }, [scene]);
-  const job = useMemo(() => scene && { scene, hiddenIds, isolatedIds, revision, token: Symbol() },
-    [scene, hiddenIds, isolatedIds, revision]);
+    return () => { disposed = true; clearInterval(timer); unsubscribe?.(); told.clear(); };
+  }, [scene, told]);
+  const job = useMemo(() => scene && { scene, hiddenIds, isolatedIds, told, revision, token: Symbol() },
+    [scene, hiddenIds, isolatedIds, told, revision]);
   useEffect(() => {
     if (!job) return;
     const controller = new AbortController();

@@ -174,16 +174,16 @@ fn holes_and_pockets_in_a_slab_stay_what_they_are() {
     ]);
 }
 
-/// A plate that leans by `fall` degrees, with an upright box wholly inside it.
-/// Both are 200 mm and 100 mm thick, so that the box fits in at 10 degrees.
-const INSIDE: [Block; 1] = single([-150.0, -50.0]);
+/// A 200 mm plate that leans by `fall` degrees, with two upright boxes inside.
+/// They are 100 mm deep, so that they still fit in at 10 degrees.
+const INSIDE: [Block; 2] = overlapping([-150.0, -50.0], [-150.0, -50.0]);
 const fn leaning(fall: f64) -> Cast<'static> {
     Cast { thickness: 200.0, fall, blocks: &INSIDE, ..SLAB }
 }
 
 /// Up to 3 degrees a plate is a floor or a flat roof, laid to a fall.
 #[test]
-fn a_flat_roof_keeps_its_cavity() {
+fn a_flat_roof_keeps_its_cavities() {
     check([("fall of 2.9 degrees", leaning(2.9), None)]);
 }
 
@@ -191,10 +191,10 @@ fn a_flat_roof_keeps_its_cavity() {
 #[test]
 fn a_pitched_roof_is_still_cut_through() {
     // Straight up, the plate measures more than its thickness.
-    let depth = |fall: f64| single([-200.0 / fall.to_radians().cos(), 0.0]);
+    let depth = |fall: f64| [-200.0 / fall.to_radians().cos(), 0.0];
     let (just_over, pitched) = (depth(3.1), depth(10.0));
     check([
-        ("pitch of 3.1 degrees", leaning(3.1), Some(&just_over)),
-        ("pitch of 10 degrees", leaning(10.0), Some(&pitched)),
+        ("pitch of 3.1 degrees", leaning(3.1), Some(&overlapping(just_over, just_over))),
+        ("pitch of 10 degrees", leaning(10.0), Some(&overlapping(pitched, pitched))),
     ]);
 }

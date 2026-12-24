@@ -209,7 +209,7 @@ export function writeOverlayCreatedEntities(
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
     let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);
-    if (line === null) continue;
+    if (line === null) { pass.withheldByFilter.add(entity.expressId); continue; }
     // Same gap as the source-iteration pass, for an overlay-authored
     // relationship instead of a parsed one (#2398).
     //
@@ -223,6 +223,7 @@ export function writeOverlayCreatedEntities(
     if (mayNameOmittedRefs && upperType.startsWith('IFCREL')) {
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -234,6 +235,7 @@ export function writeOverlayCreatedEntities(
       // source one is, instead of shipping a dangling `#N` (#5941 review).
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         pass.warnings.push(styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -246,6 +248,7 @@ export function writeOverlayCreatedEntities(
     if (pass.filterRetypedAssignment && upperType === 'IFCRELDEFINESBYTYPE') {
       line = pass.filterRetypedAssignment(line, entity.expressId, pass.warnings);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.omittedTypeAssignments.add(entity.expressId);
         continue;
       }

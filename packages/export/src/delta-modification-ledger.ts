@@ -201,6 +201,11 @@ export interface ModificationLedger {
    * format for a drop that has nothing to do with it.
    */
   acknowledgeUndelivered(entityId: number, kind: ModificationKind): void;
+  /**
+   * Drop in-place edit records for a source entity that a later cascade
+   * withheld from the output (#15065), so it does not inflate the count.
+   */
+  revokeInPlace(entityId: number): void;
   /** Final count, plus a warning per kind the file left undelivered. */
   settle(): { modifiedEntityCount: number; warnings: string[] };
 }
@@ -251,6 +256,12 @@ export function createModificationLedger(deltaOnly: boolean): ModificationLedger
       if (!deltaOnly) mark(delivered, entityId, kind);
     },
     acknowledgeUndelivered: (entityId, kind) => { mark(acknowledged, entityId, kind); },
+    revokeInPlace: (entityId) => {
+      for (const kind of ['attribute', 'georeferencing', 'retype', 'positional'] as const) {
+        nominated.get(kind)?.delete(entityId);
+        delivered.get(kind)?.delete(entityId);
+      }
+    },
     settle: () => {
       // An entity counts once, however many of its kinds landed - the header
       // claim is per entity and this keying must not inflate it. Only a

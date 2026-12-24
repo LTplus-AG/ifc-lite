@@ -50,6 +50,19 @@ impl Ledger {
         self.delivered.entry(kind).or_default().insert(id);
     }
 
+    /// Drop in-place edit records for a source entity that a later cascade
+    /// withheld from the output (#15065).
+    pub(crate) fn revoke_in_place(&mut self, id: u32) {
+        for kind in [Kind::Attribute, Kind::Georeferencing, Kind::Retype, Kind::Positional] {
+            if let Some(ids) = self.nominated.get_mut(&kind) {
+                ids.remove(&id);
+            }
+            if let Some(ids) = self.delivered.get_mut(&kind) {
+                ids.remove(&id);
+            }
+        }
+    }
+
     /// `recordSourceLineDelivery`.
     pub(crate) fn record_line(&mut self, id: u32, delivery: &Delivery) {
         if delivery.attributed {

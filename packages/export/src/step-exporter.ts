@@ -21,6 +21,7 @@ import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportRoundedRecords } from './rounded-records.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
+import { cascadeWithheldRecords } from './step-withheld-cascade.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
 import {
   allocatedExpressId,
@@ -261,10 +262,11 @@ export class StepExporter {
       buildOverlayEntitiesContext(this.dataStore, this.mutationView, this.propertySetContext().allocateExpressId),
     );
 
-    // Complete map metadata adaptation before optional Rust planning and assembly.
+    // Cascade any record withheld by the reference filter across all emitted lines (#15065).
+    const countedRanges = cascadeWithheldRecords(pass, [[generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length]]);
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
-      [generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length],
+      countedRanges[0], [countedRanges[1][0], pass.entities.length],
     ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };

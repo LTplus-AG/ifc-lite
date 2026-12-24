@@ -93,6 +93,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     sourceHeader,
     schemaToken,
     omittedTypeAssignments: new Set(),
+    withheldByFilter: new Set(),
     filterRetypedAssignment: applyMutations && mutationView?.getTypeMutations?.().size
       ? createRetypedAssignmentFilter(sourceSchema, effective, dataStore.source)
       : undefined,

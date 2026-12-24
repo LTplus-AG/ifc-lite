@@ -234,7 +234,7 @@ export function writeSourceEntityLines(
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
       const narrowed = narrowSplitRelation(pass, expressId, nextEntityText, nextEntityText !== entityText);
-      if (narrowed === null) continue;
+      if (narrowed === null) { pass.withheldByFilter.add(expressId); continue; }
       nextEntityText = narrowed;
 
       // A hidden PRODUCT's own line is already out of the export via
@@ -261,6 +261,7 @@ export function writeSourceEntityLines(
       if (mayNameOmittedRefs && effectiveRelType.startsWith('IFCREL')) {
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
           pass.warnings.push(ctx.relationshipWithheldWarning(expressId, displayRelType));
           continue;
@@ -285,6 +286,7 @@ export function writeSourceEntityLines(
         // replaced (#5262).
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
           pass.warnings.push(styleEntityWithheldWarning(expressId, displayRelType));
           continue;
@@ -331,6 +333,7 @@ export function writeSourceEntityLines(
       if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {
         const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass.warnings);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.omittedTypeAssignments.add(expressId);
           continue;
         }

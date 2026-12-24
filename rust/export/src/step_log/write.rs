@@ -273,9 +273,10 @@ fn emit<W: Write>(
 
     // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
     prepare::prepare_edited_lines(&mut pass, &src)?;
-    report_edited(&mut pass);
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
+    super::cascade::settle_withheld(&mut pass, &src);
+    report_edited(&mut pass);
     // A conversion can drop an attribute or a record, so there the finished file decides which rounded value is named.
     let rounded = std::mem::take(&mut pass.rounded);
     let mut out = Finished::new(out, if converting { rounded.iter().map(|c| c.record).collect() } else { HashSet::new() });

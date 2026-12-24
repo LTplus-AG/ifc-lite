@@ -9,7 +9,8 @@
 mod common;
 
 use common::quick_metadata::{bootstrap, tree};
-use ifc_lite_processing::{extract_data_model, QuickMetadataSpatialNode};
+use ifc_lite_processing::data_model::extract_data_model;
+use ifc_lite_processing::QuickMetadataSpatialNode;
 use std::collections::BTreeMap;
 
 type Lists = BTreeMap<u32, Vec<u32>>;

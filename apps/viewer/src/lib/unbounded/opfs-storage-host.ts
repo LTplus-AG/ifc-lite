@@ -7,9 +7,9 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
-import { holdFolder, makeRoom, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
+import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
-import type { SerializedRingState } from './tile-cache-ring.js';
+import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
 export const folderOf = (key: string) => `m_${key}`;
@@ -29,8 +29,10 @@ export interface OpfsDirLike {
 }
 
 export interface OpfsStorageHost {
-  /** Remove old folders so that the file `key` fits, or none if it never does. `full`: a write has been refused. */
-  makeRoom(key: string, requiredBytes: number, full: boolean): Promise<void>;
+  /** Remove old folders so that the file `key` fits, or none if it never does. */
+  makeRoom(key: string, requiredBytes: number): Promise<void>;
+  /** The same for the next try, after the scan of `key` has been refused a write. */
+  makeRoomAfterScan(key: string, requiredBytes: number): Promise<void>;
   /** Remove the oldest folders above the limit for all of them, now that the one of `key` is complete. */
   trim(key: string): Promise<void>;
   /** The finished folder of `key` has been opened now. */
@@ -208,7 +210,14 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
   const names = new Map<string, string>();
   const nameOf = (key: string) => names.get(key) ?? folderOf(key);
   return {
-    makeRoom: (key, requiredBytes, full) => makeRoom(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes, full),
+    makeRoom(key, requiredBytes) {
+      const isFull = () => this.probeSyncAccessHandle().then(() => false, (error: unknown) => {
+        if (isQuotaExceededError(error)) return true;
+        throw error;
+      });
+      return makeRoom(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes, isFull);
+    },
+    makeRoomAfterScan: (key, requiredBytes) => makeRoomAfterScan(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key), requiredBytes),
     trim: key => trimFolders(env, UNBOUNDED_OPFS_ROOT_DIR, nameOf(key)),
     async markUsed(key: string): Promise<void> { await markUsed(await this.getKeyDir(key, false)); },
     async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
@@ -217,7 +226,8 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}, env: Storage
       if (!names.has(key)) {
         if (!(await holdFolder(env.locks, name))) {
           name = spareFolder();
-          await holdFolder(env.locks, name);
+          // With this name the user is told that the stored files cannot be read, and can retry.
+          if (!(await holdFolder(env.locks, name))) throw new DOMException('The browser gives no lock for the stored files', 'UnknownError');
         }
         names.set(key, name);
       }

@@ -140,8 +140,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
   }
   /** Never fails: a file opens also when no old folder could be removed. */
-  async makeRoom(key: string, requiredBytes: number, full = false): Promise<void> {
-    await this.request({ kind: 'makeRoom', key, requiredBytes, full }).catch((error: unknown) => {
+  async makeRoom(key: string, requiredBytes: number): Promise<void> {
+    await this.request({ kind: 'makeRoom', key, requiredBytes }).catch((error: unknown) => {
       if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
     });
   }

@@ -23,9 +23,13 @@ export class FolderOpfs extends MemoryOpfs {
   hidesQuota = false;
   /** The browser has files, but none that a worker can keep open. */
   noSyncFiles = false;
-  /** Runs before each removal. Throw to refuse it, return a promise that never settles to hang. */
+  /** Runs before each removal in the stored folders. Throw to refuse it, return a promise that never settles to hang. */
   onRemove?: (path: string) => Promise<void> | void;
   readonly removed: string[] = [];
+  /** Runs before a lock is given. Throw to refuse the request. */
+  onLock?: (name: string, shared: boolean) => void;
+  /** No request for a lock is ever answered, not even when it is taken back. */
+  silentLocks = false;
   private clock = 1_000;
   private held: LockRequest[] = [];
   private queued: LockRequest[] = [];
@@ -61,8 +65,18 @@ export class FolderOpfs extends MemoryOpfs {
   env(owner: object): Pick<Navigator, 'storage' | 'locks'> {
     const locks = {
       request: (name: string, options: LockOptions | LockRequest['run'], callback?: LockRequest['run']) => new Promise((resolve, reject) => {
-        const { mode, ifAvailable = false } = typeof options === 'function' ? {} as LockOptions : options;
-        this.queued.push({ owner, name, shared: mode === 'shared', ifAvailable, run: callback ?? options as LockRequest['run'], resolve, reject });
+        const { mode, ifAvailable = false, signal } = typeof options === 'function' ? {} as LockOptions : options;
+        const request: LockRequest = { owner, name, shared: mode === 'shared', ifAvailable, run: callback ?? options as LockRequest['run'], resolve, reject };
+        if (this.silentLocks) return;
+        try { this.onLock?.(name, request.shared); } catch (error) { reject(error); return; }
+        this.queued.push(request);
+        // As in the browser, this ends only the wait: a lock that was given stays.
+        signal?.addEventListener('abort', () => {
+          if (!this.queued.includes(request)) return;
+          this.queued.splice(this.queued.indexOf(request), 1);
+          reject(named('AbortError'));
+          this.grant();
+        });
         this.grant();
       }),
       query: async () => ({ held: this.held.map(({ name }) => ({ name })), pending: [] }),
@@ -121,7 +135,7 @@ export class FolderOpfs extends MemoryOpfs {
       removeEntry: async (name: string, options?: { recursive?: boolean }) => {
         const entry = tree.get(name);
         if (!entry) throw named('NotFoundError');
-        await this.onRemove?.(path + name);
+        if (path.startsWith(UNBOUNDED_OPFS_ROOT_DIR)) await this.onRemove?.(path + name);
         if (entry instanceof Map ? entry.size && !options?.recursive : entry.openIn) {
           throw named(entry instanceof Map ? 'InvalidModificationError' : 'NoModificationAllowedError');
         }

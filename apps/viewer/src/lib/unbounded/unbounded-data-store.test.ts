@@ -130,6 +130,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
   syncSupported = true;
 
   async makeRoom(): Promise<void> {}
+  async makeRoomAfterScan(): Promise<void> {}
   async trim(): Promise<void> {}
   async markUsed(): Promise<void> {}
 

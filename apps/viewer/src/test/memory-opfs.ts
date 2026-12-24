@@ -113,6 +113,7 @@ export class MemoryOpfs {
     const dir = wrapBrowserDir(this.folder(owner), alive);
     return {
       makeRoom: async () => {},
+      makeRoomAfterScan: async () => {},
       trim: async () => {},
       markUsed: async () => {},
       getKeyDir: async () => dir,

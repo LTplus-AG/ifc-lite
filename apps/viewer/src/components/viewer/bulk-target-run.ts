@@ -30,6 +30,30 @@ export async function runBulkTargetBatches(options: {
   const batchId = newMutationBatchId();
   const recorders = new Map<string, ReturnType<typeof recordRun>>();
   const activeModelIdAtStart = useViewerStore.getState().activeModelId;
+  if (action.type === 'SET_ATTRIBUTE' && action.attribute === 'Name' && total > 0) {
+    const value = action.value;
+    const byModelIds = new Map<string, number[]>();
+    for (const { modelId, id } of targets) {
+      let list = byModelIds.get(modelId);
+      if (!list) byModelIds.set(modelId, list = []);
+      list.push(id);
+    }
+    const state = useViewerStore.getState();
+    for (const [modelId, ids] of byModelIds) {
+      const view = state.getMutationView(modelId);
+      if (!view) continue;
+      try {
+        view.validateSetRenames(ids.map(entityId => ({ entityId, attr: 'Name' as const, value })));
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        errors.push(detail);
+        failures.push({ kind: 'execute', detail });
+      }
+    }
+    if (errors.length > 0) {
+      return { result: { mutations: [], affectedEntityCount: 0, success: false, errors }, failures };
+    }
+  }
   for (let i = 0; i < total; i += 500) {
     if (isCancelled()) break;
     const end = Math.min(i + 500, total);

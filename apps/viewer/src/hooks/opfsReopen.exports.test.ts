@@ -11,23 +11,27 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { after, before, beforeEach, it } from 'node:test';
+import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { act, createElement } from 'react';
 import type { DiffEntry } from '@ifc-lite/diff';
 import type { MeshData } from '@ifc-lite/geometry';
 import { initSync } from '@ifc-lite/wasm';
+import { ComparePanel } from '../components/viewer/ComparePanel.js';
 import type { CompareRef } from '../lib/compare/buildFingerprints.js';
 import { describeChange } from '../lib/compare/describeChange.js';
-import { buildCompareReport } from '../lib/compare/exportReport.js';
+import { buildCompareReport, reportToCsv } from '../lib/compare/exportReport.js';
 import { exportModelIfcx } from '../lib/export/model-ifcx-export.js';
 import { produceNativeGlb } from '../lib/export/native-glb.js';
 import { readViewPdfSource } from '../lib/export/view-pdf/view-pdf-export-source.js';
 import { buildCesiumModelForView } from '../lib/geo/cesium-model-glb.js';
 import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
+import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
 import { buildPlacedSpatialIndex } from '../lib/model-placement/spatial-index.js';
 import { readModelBounds } from '../sdk/adapters/model-bounds.js';
 import { useViewerStore } from '../store/index.js';
 import type { CompareResult } from '../store/slices/compareSlice.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { cleanup, render } from '../test/render.js';
 import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { gatherProvedVolumes } from './useZoneApportionment.js';
@@ -37,7 +41,8 @@ before(() => {
   installBrowser();
 });
 after(restoreBrowser);
-beforeEach(() => { discardInstancedShards(); useViewerStore.setState({ mutationViews: new Map() }); });
+beforeEach(() => { discardInstancedShards(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
+afterEach(() => { cleanup(); useViewerStore.setState({ compareResult: null, compareSelectedKey: null }); });
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
@@ -167,4 +172,42 @@ it('#14770 a comparison reports how far an element moved, not a new shape, when 
   assert.deepEqual([first.change, first.movedDistance], ['Moved', 0.5]);
   await reopen();
   assert.deepEqual(read(), first);
+});
+
+// #14846: until #14787 the boxes of a turned model's stored shapes are withheld. That is no evidence of another shape.
+const turn = (angle: number) => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
+  new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
+
+const drawn = (id: number) => ({ ref: { modelId: MODEL, localId: id, globalId: id, meshed: true }, key: 'wall', ifcType: 'IfcWall' });
+// Wall 2 is wall 1's box, half a metre along.
+const moved = { key: 'wall', state: 'modified', changeKinds: ['geometry'], base: drawn(1), head: drawn(2) } as DiffEntry<CompareRef>;
+const comparison = { baseModelId: MODEL, headModelId: MODEL, baseName: 'A', headName: 'B', scope: 'both', geometryUnavailable: false, excludedHiddenIds: new Set(),
+  diff: { scope: 'both', excludedTypes: [], entries: [moved], byKey: new Map([['wall', moved]]), counts: { added: 0, modified: 1, deleted: 0, unchanged: 0 } } } as unknown as CompareResult;
+
+it('#14846 the report does not say that an element was reshaped because its box is withheld', async () => {
+  await firstOpening();
+  await reopen();
+  const read = () => { const [{ change, movedDistance }] = buildCompareReport(comparison, state().models).rows; return [change, movedDistance]; };
+  assert.deepEqual(read(), ['Moved', 0.5]);
+  turn(Math.PI / 2);
+  assert.equal(read()[0], 'Geometry changed');
+  assert.doesNotMatch(reportToCsv(buildCompareReport(comparison, state().models)), /Reshaped|Moved,|0\.0000/, 'the CSV gives no distance');
+  assert.equal(describeChange(moved, state().models)?.geometry?.reshaped, false);
+  turn(0);
+  assert.deepEqual(read(), ['Moved', 0.5], 'heading 0 brings the distance back');
+});
+
+it('#14846 the details of a selected change follow a turn of the model while they are open', async () => {
+  await firstOpening();
+  await reopen();
+  useViewerStore.setState({ compareBaseModelId: MODEL, compareHeadModelId: MODEL, compareResult: comparison, compareSelectedKey: 'wall' });
+  const panel = render(createElement(ComparePanel));
+  const text = () => panel.textContent ?? '';
+  assert.match(text(), /0\.5/, 'in place, it shows how far the element moved');
+  act(() => turn(Math.PI / 2));
+  assert.match(text(), /cannot be compared/);
+  assert.doesNotMatch(text(), /Reshaped/i);
+  act(() => turn(0));
+  assert.match(text(), /0\.5/);
+  assert.doesNotMatch(text(), /cannot be compared/);
 });

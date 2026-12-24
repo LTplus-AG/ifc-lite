@@ -160,6 +160,7 @@ export const pack11Fr = {
   "comparePanel.changeDetail.headlineGeometryChanged": "Géométrie modifiée",
   "comparePanel.changeDetail.movedLine": "{distance} m (Δx {dx}, Δy {dy}, Δz {dz})",
   "comparePanel.changeDetail.sizeLine": "dimensions (Δx {dx}, Δy {dy}, Δz {dz}) m",
+  "comparePanel.changeDetail.unmeasured": "L’élément a changé, mais sa position et ses dimensions ne peuvent pas être comparées pour le moment. Un déplacement ou une nouvelle forme n’est donc pas affiché.",
   "comparePanel.changeDetail.unchangedShapeHash": "L’empreinte de forme diffère, mais la position et les dimensions de l’élément sont inchangées.",
   "comparePanel.blacklist.ignoreLabel": "Ignorer",
   "comparePanel.blacklist.pickerTitle": "Ignorer une classe IFC — non comptabilisée comme modification",

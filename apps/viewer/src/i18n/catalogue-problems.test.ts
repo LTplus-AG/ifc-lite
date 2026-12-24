@@ -227,3 +227,10 @@ it('startup metadata matches every lazy definition-editor key and placeholder (L
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every lazy editing refusal and its placeholders (#14777)', async () => {
+  const { editRefusalsEn } = await requiredModule(() => import('./catalogues/edit-refusals.en'), 'the editing refusals have a catalogue');
+  for (const [key, value] of Object.entries(editRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});

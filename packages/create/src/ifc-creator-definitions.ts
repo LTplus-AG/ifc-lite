@@ -16,7 +16,7 @@
  * when these bodies lived on the class.
  */
 
-import { esc, quantityValueField, serializePropertyValue } from './ifc-creator-math.js';
+import { esc, serializePropertyValue, serializeQuantity } from './ifc-creator-math.js';
 import type { EmitEntity } from './ifc-creator-cost.js';
 import type { PropertySetDef, QuantitySetDef } from './types.js';
 
@@ -35,6 +35,7 @@ function assertDense(items: readonly unknown[], what: string): void {
 
 /** The creator hooks these emitters need. */
 export interface DefinitionContext {
+  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
   emit: EmitEntity;
   newGlobalId: () => string;
   ownerRef: string;
@@ -75,10 +76,10 @@ export function emitElementQuantity(
 ): number {
   assertDense(qset.Quantities, `addIfcElementQuantity '${qset.Name}': Quantities`);
   // As for a property set: every quantity is serialized before the first record is written (#14788).
-  const records = qset.Quantities.map(qty => ({
-    type: qty.Kind.toUpperCase(),
-    args: `'${esc(qty.Name)}',$,${quantityValueField(qty)}${context.ifc4Only('$')}`,
-  }));
+  const records = qset.Quantities.map(qty => {
+    const { type, valueField } = serializeQuantity(qty, context.schema);
+    return { type, args: `'${esc(qty.Name)}',$,${valueField}${context.ifc4Only('$')}` };
+  });
   const qtyIds = records.map(({ type, args }) => context.emit(type, args));
   const refs = qtyIds.map(id => `#${id}`).join(',');
   const qsetId = context.emit('IFCELEMENTQUANTITY',

@@ -62,6 +62,37 @@ test('a value that is not finite is refused wherever it is in the mesh (#14742)'
     await assert.rejects(subtractTerrain([mesh], farAway, [0, 0, 0]), `${channel} ${value}`);
   }
 });
+// The square is clear of `beside`, so only a check before the split can notice what is wrong with it.
+const beside: TerrainTriangle[] = [[[50, 50], [60, 50], [50, 60]]];
+for (const value of [Number.NaN, Infinity, -Infinity, 1.1e12]) {
+  test(`an outline, origin or translation with ${value} is refused with a readable reason (#14742)`, async () => {
+    for (const axis of [0, 1]) {
+      const outline: TerrainTriangle[] = [[[50, 50], [60, 50], [50, 60]]];
+      outline[0]![2][axis] = value;
+      await assert.rejects(subtractTerrain([square()], outline, [0, 0, 0]), /^Error: The outline to cut out/, `outline ${axis}`);
+    }
+    for (const axis of [0, 1, 2]) {
+      const place: [number, number, number] = [0, 0, 0];
+      place[axis] = value;
+      await assert.rejects(subtractTerrain([{ ...square(), origin: place }], beside, [0, 0, 0]), /^Error: The position of the terrain/, `origin ${axis}`);
+      await assert.rejects(subtractTerrain([square()], beside, place), /^Error: The position of the terrain/, `translation ${axis}`);
+    }
+  });
+  test(`a vertex value of ${value} is refused with a readable reason, near the coverage and away from it (#14742)`, async () => {
+    for (const coverage of [beside, [[[0, 0], [2, 0], [0, 2]]] as TerrainTriangle[]]) {
+      for (const channel of ['positions', 'normals', 'uvs'] as const) {
+        const mesh = { ...square(), uvs: new Float32Array(8) };
+        mesh[channel][1] = value;
+        await assert.rejects(subtractTerrain([mesh], coverage, [0, 0, 0]), /^Error: The terrain has a point/, channel);
+      }
+    }
+  });
+}
+test('a point that only its origin takes over the limit is refused, and one just below it is cut (#14742)', async () => {
+  const at = (x: number) => subtractTerrain([{ ...square(), positions: square().positions.map((value, i) => (i % 3 === 0 ? value * 4e11 : value)), origin: [x, 0, 0] }], beside, [0, 0, 0]);
+  await assert.rejects(at(3e11), /^Error: The terrain has a point/);
+  assert.equal((await at(1e11)).length, 1);
+});
 /** A square of 128 x 128 cells with shared vertices: 16,641 of them, or 98,304 if every triangle had its own. */
 function grid(): MeshData {
   const positions: number[] = [];

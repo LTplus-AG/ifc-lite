@@ -47,6 +47,7 @@ export const pack42Ru = {
   "shellChrome.activityBar.resetLayoutMenuItem": "Сбросить расположение",
   "shellChrome.activityBar.floatCurrentPanel": "Сделать текущую панель плавающей",
   "shellChrome.activityBar.popOutToAnotherScreen": "Открыть на другом экране",
+  "shellChrome.activityBar.popOutBlocked": "Браузер заблокировал новое окно. Разрешите всплывающие окна для этого сайта и попробуйте снова.",
   "shellChrome.customizeSidebar.ariaLabel": "Настройка боковых панелей",
   "shellChrome.customizeSidebar.resetTitle": "Сбросить расположение элементов: порядок боковой панели и панелей, плавающие панели, области",
   "shellChrome.customizeSidebar.moveUp": "Переместить {title} вверх",

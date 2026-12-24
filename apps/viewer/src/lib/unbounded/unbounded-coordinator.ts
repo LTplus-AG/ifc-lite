@@ -6,7 +6,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { browserStorageProbeEnv, checkUnboundedStorageSupport } from './opfs-quota-guard.js';
+import { browserStorageProbeEnv, checkUnboundedStorageSupport, requestPersistentStorage } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -105,13 +105,14 @@ export class UnboundedSessionCoordinator {
       const support = await checkUnboundedStorageSupport(file.size,
         browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
       signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC');
+      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
       callbacks.onAdmitted();
       signal.throwIfAborted();
+      requestPersistentStorage(file.size);
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
@@ -311,7 +312,7 @@ export class UnboundedSessionCoordinator {
       if (!this.boundIndex && session.previewBuffer) uploadPreviewTile(layer, session.previewBuffer);
       this.attach(layer, session);
       if (this.signal.aborted || this.layer !== layer || this.renderer.getExternalTileLayer() !== layer) return;
-      if (this.boundIndex && this.meshers) this.bindActiveIndex(layer, this.boundIndex, this.meshers, session.opfs);
+      if (this.boundIndex && this.meshers) this.bindActiveIndex(layer, this.boundIndex, this.meshers, session);
       this.detachedPose = null;
       if (isRemount) restoreCameraPose(next, prevPose, session.boundsMinYup, session.boundsMaxYup);
       next.requestRender();
@@ -325,12 +326,13 @@ export class UnboundedSessionCoordinator {
   }
 
   private bindActiveIndex(
-    layer: UnboundedTileLayer, index: BoundIndexState<SessionCallbacks>, meshers: RecyclingMesherPool, opfs: OpfsStorageClient,
+    layer: UnboundedTileLayer, { tiles, boundsMinYup, boundsMaxYup, callbacks }: BoundIndexState<SessionCallbacks>,
+    meshers: RecyclingMesherPool, { store, opfs }: Pick<AttachedSession<SessionCallbacks>, 'store' | 'opfs'>,
   ): void {
     bindTileLayerIndex({
-      layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer,
-      tiles: index.tiles, boundsMinYup: index.boundsMinYup, boundsMaxYup: index.boundsMaxYup,
-      meshers, opfs, signal: this.demand.signal, onWarning: index.callbacks.onWarning, indexProbe: this.indexProbe,
+      layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer, store, tiles, boundsMinYup, boundsMaxYup,
+      meshers, opfs, signal: this.demand.signal, onWarning: callbacks.onWarning, indexProbe: this.indexProbe,
+      onStorageLost: error => this.track(Promise.reject(error), callbacks),
     });
   }
 
@@ -367,7 +369,7 @@ export class UnboundedSessionCoordinator {
     const liveLayer = this.layer;
     const liveDevice = this.renderer.getGPUDevice();
     if (liveLayer && liveDevice === this.attachedDevice && this.renderer.getExternalTileLayer() === liveLayer) {
-      this.bindActiveIndex(liveLayer, indexState, meshers, opfs);
+      this.bindActiveIndex(liveLayer, indexState, meshers, { store, opfs });
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }

@@ -188,6 +188,8 @@ on:
       - 'scripts/lib/stitch-wasm-extras.mjs'
       - 'scripts/lib/wasm-dts-scanner.mjs'
       - 'scripts/lib/wasm-export-parity.mjs'
+      - 'scripts/lib/license-header.mjs'
+      - 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
       - 'packages/wasm/retained.*'
       - 'packages/wasm/pkg-retained/**'
       - 'packages/wasm/test/retained-browser.test.mjs'
@@ -634,6 +636,21 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+      # tiles3d's context runtime is not part of @ifc-lite/wasm. na-viewer and na-cli-parity
+      # build tiles3d without wasm-pack, and its build refuses an engine without it (#14696).
+      - name: Build the tiles3d context WASM
+        run: node packages/tiles3d/scripts/build-metadata-wasm.mjs
+      # Only the binary is handed over; the receiving jobs pair it with the committed glue.
+      - name: Committed context glue matches the generated one
+        run: git diff --exit-code -- packages/tiles3d/src/metadata-wasm
+      - name: Hand the tiles3d context WASM over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: na-split-context-wasm
+          path: packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
       - name: This job's verdict
         id: verdict
         if: always()
@@ -693,6 +710,10 @@ jobs:
         with:
           name: na-split-wasm-pkg
           path: packages/wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: na-split-context-wasm
+          path: packages/tiles3d/src/metadata-wasm
       # The CLI and viewer builds reach build-wasm.sh through turbo. Without wasm-pack it
       # keeps the runtime on disk (na-wasm's). With one, it would rebuild through a Rust
       # toolchain this job does not install, so refuse that instead of guessing.
@@ -707,7 +728,8 @@ jobs:
             packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
             packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js \
             packages/wasm/pkg-render-optics/ifc-lite-render-optics.js \
-            packages/wasm/pkg-solar/ifc-lite-solar.js packages/wasm/pkg-solar/ifc-lite-solar_bg.wasm; do
+            packages/wasm/pkg-solar/ifc-lite-solar.js packages/wasm/pkg-solar/ifc-lite-solar_bg.wasm \
+            packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm; do
             test -s "$f"
           done
       - name: Resolve Playwright version
@@ -987,6 +1009,10 @@ jobs:
           path: packages/wasm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: na-split-context-wasm
+          path: packages/tiles3d/src/metadata-wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: na-split-emscripten-license
           path: emsdk/upstream/emscripten
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1008,7 +1034,8 @@ jobs:
             packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
             packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js \
             packages/wasm/pkg-render-optics/ifc-lite-render-optics.js \
-            packages/wasm/pkg-solar/ifc-lite-solar.js packages/wasm/pkg-solar/ifc-lite-solar_bg.wasm; do
+            packages/wasm/pkg-solar/ifc-lite-solar.js packages/wasm/pkg-solar/ifc-lite-solar_bg.wasm \
+            packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm; do
             test -s "$f"
           done
       # na-viewer's cli-retained staging and CLI build, from the same commit and the same

@@ -17,6 +17,7 @@ import { act } from 'react';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import type { Renderer } from '@ifc-lite/renderer';
 import { HierarchyPanel } from '@/components/viewer/HierarchyPanel.js';
+import { ViewportLoadErrorCard } from '@/components/viewer/ViewportLoadErrorCard.js';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary.js';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { EntityBlockIndex, serializeBlocksToBuffer } from '@/lib/unbounded/entity-block-index.js';
@@ -233,6 +234,22 @@ for (const from of ['the file', 'the saved index'] as const) {
     }
   });
 }
+
+it('opens the same file when Retry is pressed after the browser said nothing about its storage (#14704)', async () => {
+  const { estimate } = navigator.storage;
+  navigator.storage.estimate = async () => { throw new Error('not now'); };
+  installWorkers(null, Promise.resolve('indexed'));
+  const page = render(<><Probe /><ViewportLoadErrorCard /></>);
+  await act(async () => { await api.loadFile(new File([step], 'harbour.ifc', { lastModified: 0 }), { kind: 'primary', modelId: 'harbour' }); });
+  assert.match(page.textContent ?? '', /could not be checked/);
+  assert.equal(state().models.size, 0);
+  navigator.storage.estimate = estimate;
+  click([...page.querySelectorAll('button')].find((button) => button.textContent?.includes('Retry'))!);
+  await until('the model is indexed', () => state().models.get('harbour')?.geometryLoadState === 'interactive');
+  assert.equal(state().models.get('harbour')?.name, 'harbour.ifc');
+  assert.equal(state().error, null);
+  assert.equal(page.textContent, '');
+});
 
 it('leaves a streamed model whose index breaks alone in the scene, without a range (#14655)', async () => {
   let breakScan!: (end: 'broken') => void;

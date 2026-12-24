@@ -18,6 +18,7 @@ import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
 import { getMutationViewForModel } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
+import { isUnboundedStreamingStore, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { Button } from '@/components/ui/button';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
@@ -46,6 +47,7 @@ export function GanttPanel() {
     () => resolveActiveDataStore(ifcDataStore, activeModelId, models),
     [ifcDataStore, activeModelId, models],
   );
+  const streamed = isUnboundedStreamingStore(activeStore);
 
   const {
     scheduleData,
@@ -272,6 +274,7 @@ export function GanttPanel() {
         onOpenGenerate={() => setGenerateOpen(true)}
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
+        generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
       />
 
       {scheduleData && (
@@ -311,6 +314,7 @@ export function GanttPanel() {
         <GanttEmptyState
           loading={loading}
           hasModel={!!ifcDataStore || models.size > 0}
+          streamed={streamed}
           canGenerate={canGenerate}
           extractionError={extractionError}
           hasWorkPlans={hasWorkPlans}

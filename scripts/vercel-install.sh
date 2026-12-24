@@ -110,12 +110,14 @@ if [ -n "${WASM_VERSION:-}" ] && command -v git >/dev/null 2>&1; then
   elif git diff --quiet "refs/tags/${WASM_TAG}" HEAD -- "${WASM_SRC_PATHS[@]}"; then
     echo "🅰  WASM source identical to ${WASM_TAG} — using prebuilt npm bundle,"
     echo "   skipping Rust toolchain + emsdk bootstrap + from-source compile."
-    if node scripts/fetch-prebuilt-wasm.mjs; then
+    # The tiles3d context WASM comes from another package; both must match.
+    # Install first: the fetch reads the published glue with the repo's typescript.
+    if bash scripts/context-wasm-prebuilt-eligible.sh "${WASM_REPO_URL}"; then
       echo "📦 Running pnpm install --frozen-lockfile..."
       pnpm install --frozen-lockfile
-      exit 0
+      if node scripts/fetch-prebuilt-wasm.mjs; then exit 0; fi
     fi
-    echo "⚠️  Prebuilt WASM fetch failed — falling back to from-source build."
+    echo "⚠️  Prebuilt WASM not usable — falling back to from-source build."
   else
     echo "🛠  Rust sources changed since ${WASM_TAG} — building WASM from source."
     git diff --name-only "refs/tags/${WASM_TAG}" HEAD -- "${WASM_SRC_PATHS[@]}" \

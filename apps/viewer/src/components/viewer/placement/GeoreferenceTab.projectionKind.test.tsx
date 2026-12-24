@@ -357,16 +357,17 @@ it('only describes translation and height when map-absolute geometry disables th
 });
 
 /** The panel on the saved georeference, which changes with every apply and undo, as in the app. */
-function SavedGeoreference() {
+function SavedGeoreference({ file = conversion }: { file?: MapConversion }) {
   const saved = useViewerStore(state => state.georefMutations.get('m')?.mapConversion);
-  const current = useMemo<MapConversion>(() => ({ ...conversion, ...saved }), [saved]);
+  const current = useMemo<MapConversion>(() => ({ ...file, ...saved }), [file, saved]);
   const props = { modelId: 'm', mapConversion: current, baseMapConversion: current, projectedCRS: projected };
   return <><GeoreferenceTab {...props} /><CesiumPlacementGizmo {...props} /></>;
 }
 
-async function applyNudgeEast() {
+async function applyNudgeEast(file: MapConversion = conversion) {
   seed();
-  const ui = render(<SavedGeoreference />);
+  useViewerStore.getState().beginCesiumPlacementDraft('m', file);
+  const ui = render(<SavedGeoreference file={file} />);
   await waitFor(() => ui.querySelector('[aria-label="Nudge east"]') !== null, 'projected nudge is available');
   click(ui.querySelector('[aria-label="Nudge east"]')!);
   click(Array.from(ui.querySelectorAll('button')).find(button => button.textContent?.includes('Set as georeference'))!);
@@ -392,3 +393,13 @@ it('keeps a pending change through an undo of the applied move (#14151)', async 
   await settle();
   assert.equal(useViewerStore.getState().cesiumPlacementDraft?.eastings, 7, 'the edited draft stays as it is');
 });
+
+for (const axis of [{ xAxisAbscissa: -1 }, { xAxisOrdinate: 1 }, {}]) {
+  it(`undoing an applied move adds no axis value to a file that states ${JSON.stringify(axis)} (#14814)`, async () => {
+    const { xAxisAbscissa: _abscissa, xAxisOrdinate: _ordinate, scale: _scale, id: _id, sourceCRS: _source, targetCRS: _target, ...position } = conversion;
+    await applyNudgeEast({ ...position, ...axis, id: 1, sourceCRS: 2, targetCRS: 3 });
+    act(() => useViewerStore.getState().undo('m'));
+    await settle();
+    assert.deepEqual(useViewerStore.getState().georefMutations.get('m')?.mapConversion, { ...position, ...axis });
+  });
+}

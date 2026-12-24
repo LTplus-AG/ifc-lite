@@ -29,6 +29,8 @@ import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } 
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
+import { withSessionEdits } from '@/lib/effective-entity';
+import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -195,8 +197,19 @@ function stashForgottenRecords(
 
 /**
  * Delete `expressId` and the records only it used (its shape, placement, an opening that voided it, a material
- * usage only it had), as one batch of undo history (#12372). False when the entity is not live.
+ * usage only it had), as one batch of undo history (#12372). False when the entity is not live. The features that go
+ * with their host leave the scene and the tree here; `expressId` itself is left to the caller.
  */
 export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number, mirror = true): boolean {
-  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId), undefined, false, undefined, undefined, mirror).length > 0;
+  const { modelId, dataStore, view } = target;
+  const removed = recordResolvedModellingCommit(store, target, (editor, source) => removeProductInStore(source, editor, expressId), undefined, false, undefined, undefined, mirror);
+  for (const id of removed) {
+    if (id === expressId) continue;
+    const record = store.getState().removedNewEntities.get(`${modelId}:${id}`);
+    const source = record ? null : dataStore.getEntity(id);
+    // Edits made to a session record after its creation are not in the stash, so only its class is known.
+    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, view);
+    if (entity && mayBeDrawn(entity)) completeEntityRemoval(store.getState, store.setState, modelId, id, record);
+  }
+  return removed.length > 0;
 }

@@ -10,12 +10,17 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { ProjectUnits } from '@ifc-lite/parser';
+import { Rule } from '@ifc-lite/rules';
 import { TooltipProvider } from '@/components/ui/tooltip.js';
 import { render, cleanup, click } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
 import { BsddCard } from './BsddCard.js';
 import { useSelectedEntityData } from './useSelectedEntityData.js';
+import { PropertySetCard } from './PropertySetCard.js';
+import { usePendingPropertyFocus } from './usePendingPropertyFocus.js';
+import { buildFilterListDraft } from '../useSearchFilterRowActions.js';
 
 const realFetch = globalThis.fetch;
 const originalState = useViewerStore.getState();
@@ -70,4 +75,24 @@ it('offers a bSDD member that only another set has', async () => {
     return [set, header.parentElement?.querySelector('button[aria-label="Add to element"]') != null];
   });
   assert.deepEqual(offered, [['Pset', false], ['Pset:X', true], ['Qto_Wall', false], ['Qto_Wall:X', true]]);
+});
+
+it('highlights only the property that the bSDD card added', () => {
+  const rows = () => [...document.querySelectorAll('[data-prop-key]')].map(row => [row.textContent?.startsWith('X:A') ? 'Q.X:A' : 'Q:X.A', row.className.includes('ring-foreground')]);
+  function Panel() {
+    const focusedPropKey = usePendingPropertyFocus({ modelId: 'm1', expressId: 10 }, 'properties', '', () => {});
+    return <TooltipProvider>{[['Q', 'X:A'], ['Q:X', 'A']].map(([name, member]) => <PropertySetCard key={name} modelId="m1" entityId={10} focusedPropKey={focusedPropKey} projectUnits={ProjectUnits.empty()}
+      searchQuery={member} pset={{ name, properties: [{ name: member, value: 1, isMutated: false }] }} />)}</TooltipProvider>;
+  }
+  useViewerStore.setState({ pendingPropertyFocus: { modelId: 'm1', entityId: 10, psetName: 'Q:X', propName: 'A' } });
+  render(<Panel />);
+  assert.deepEqual(rows(), [['Q.X:A', false], ['Q:X.A', true]]);
+});
+
+it('makes a list column for each property and quantity of a filter', () => {
+  const rules = [Rule.property('Q', 'X:A', 'isSet', ''), Rule.property('Q:X', 'A', 'isSet', ''), Rule.quantity('Q', 'X:A', 'gte', 1), Rule.quantity('Q:X', 'A', 'gte', 1)];
+  const result = { columns: ['express_id'], rows: [[10]] } as unknown as Parameters<typeof buildFilterListDraft>[0];
+  const draft = buildFilterListDraft(result, [{ rules, combinator: 'AND' }], 'm1');
+  assert.deepEqual(draft?.columns.slice(2).map(column => [column.source, column.psetName, column.propertyName]),
+    [['property', 'Q', 'X:A'], ['property', 'Q:X', 'A'], ['quantity', 'Q', 'X:A'], ['quantity', 'Q:X', 'A']]);
 });

@@ -4,6 +4,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
+import * as mutationsMod from '@ifc-lite/mutations';
 import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { EntityExtractor, IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
@@ -14,6 +15,15 @@ import { generatePropertySetEntities } from './step-property-set-generators.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { getEffectiveEntityIndex } from './effective-index.js';
+
+/** Seed a colliding native set Name for exporter tests without tripping interactive #15089 Step 1 refusal. */
+const forceSetName = (view: MutablePropertyView, id: number, name: string): void => {
+  const runUnrefused = (mutationsMod as Record<string, unknown>).runWithoutRenameRefusal as
+    | (<T>(v: object, fn: () => T, onWarn?: () => void) => T)
+    | undefined;
+  if (runUnrefused) runUnrefused(view, () => view.setAttribute(id, 'Name', name), () => {});
+  else view.setAttribute(id, 'Name', name);
+};
 
 const fixture = `ISO-10303-21;
 HEADER;
@@ -734,7 +744,7 @@ it('exports a single edited survivor when removed and surviving members sit in d
   );
   view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
   view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
-  view.setAttribute(10, 'Name', 'A');
+  forceSetName(view, 10, 'A');
   view.setProperty(1, 'A', 'Width', 'v');
 
   const out = write();
@@ -758,7 +768,7 @@ it('exports a SET row under the hidden member instance when no survivor claims t
   );
   view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
   view.renameProperty([1], path('A', 'X'), path('Q', 'X'));
-  view.setAttribute(7, 'Name', 'A');
+  forceSetName(view, 7, 'A');
   view.setProperty(1, 'A', 'X', 'v');
 
   const out = write();
@@ -792,8 +802,8 @@ it('keeps deleted siblings absent in STEP export after deleteAll and rename back
   );
   view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
   view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
-  view.setAttribute(10, 'Name', 'A');
-  view.setAttribute(13, 'Name', 'A');
+  forceSetName(view, 10, 'A');
+  forceSetName(view, 13, 'A');
   view.deleteProperty(1, 'A', 'Width');
   view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
 
@@ -834,7 +844,7 @@ it('exports a single P.X after deleteAll and setProperty with an id-less sibling
   )));
 
   view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
-  view.setAttribute(10, 'Name', 'A');
+  forceSetName(view, 10, 'A');
   view.deleteProperty(1, 'A', 'Width');
   view.setProperty(1, 'A', 'Width', 'new');
 
@@ -1401,7 +1411,7 @@ it.each(['file', 'live'])('N2b preserves IFCPROPERTYLISTVALUE Title and unit #3 
   const listOnly = await setup(extra, source);
   if (mode === 'live') listOnly.view.setOnDemandExtractor(id => extractPropertiesOnDemand(listOnly.store, id, listOnly.view));
   listOnly.view.renameProperty([1], path('A', 'List'), path('B', 'MovedList'));
-  listOnly.view.setAttribute(30, 'Name', 'B');
+  forceSetName(listOnly.view, 30, 'B');
 
   const listOut = listOnly.write();
   expect.soft(listOut).toContain("IFCPROPERTYLISTVALUE('MovedList','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
@@ -1415,7 +1425,7 @@ it.each(['file', 'live'])('N2b preserves IFCPROPERTYLISTVALUE Title and unit #3 
   withUnit.view.renameProperty([1], path('A', 'List'), path('B', 'MovedList'));
   withUnit.view.renameProperty([1], path('A', 'Width'), path('B', 'MovedSize'));
   withUnit.view.setProperty(1, 'B', 'MovedSize', 42, PropertyValueType.Real);
-  withUnit.view.setAttribute(30, 'Name', 'B');
+  forceSetName(withUnit.view, 30, 'B');
 
   const unitOut = withUnit.write();
   expect.soft(unitOut).toContain("IFCPROPERTYLISTVALUE('MovedList','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
@@ -2185,7 +2195,7 @@ it('refuses unwritable members on whole-set rename destinations when liveSetMemb
   conflictRoundTrip.view.renameProperty([1], path('Pset_Own', 'A'), path('Pset_Own', 'Other'));
   conflictRoundTrip.view.renameProperty([1], path('Pset_Own'), path('R'));
   conflictRoundTrip.view.renameProperty([1], path('R'), path('Pset_Own'));
-  conflictRoundTrip.view.setAttribute(24, 'Name', 'Pset_Own');
+  forceSetName(conflictRoundTrip.view, 24, 'Pset_Own');
   expect(conflictRoundTrip.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(conflictRoundTrip.store, conflictRoundTrip.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
@@ -2265,7 +2275,7 @@ it('refuses unwritable members on whole-set rename destinations when liveSetMemb
     property: { name: 'A' },
   });
   expect(idlessConflictSourceName.view.getPropertyMutation(1, 'R', 'A')?.renamedFrom?.sourceId).toBeUndefined();
-  idlessConflictSourceName.view.setAttribute(24, 'Name', 'Pset_Own');
+  forceSetName(idlessConflictSourceName.view, 24, 'Pset_Own');
   expect(idlessConflictSourceName.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   expect(() => writeDelta(idlessConflictSourceName.store, idlessConflictSourceName.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
@@ -2360,7 +2370,7 @@ it('refuses unwritable dropped/empty-name renamed members across cross-set moves
     const conflictNative = await setup(conflictOther);
     conflictNative.view.setPositionalAttribute(20, 2, { typed: { type: 'IFC;BAD', value: 1 } });
     conflictNative.view.renameProperty([1], path('Pset_Own', 'A'), target);
-    conflictNative.view.setAttribute(24, 'Name', 'Pset_Own');
+    forceSetName(conflictNative.view, 24, 'Pset_Own');
     expect(conflictNative.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
     expect(() => writeDelta(conflictNative.store, conflictNative.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 
@@ -3032,7 +3042,8 @@ it('recovers moved structured property source records when a second native set s
   const unedited = await setup(conflictingExtra, baseSource);
   unedited.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
   unedited.view.renameProperty([1], path('P', 'Width'), path('Q', 'Size'));
-  unedited.view.setAttribute(10, 'Name', 'P');
+  expect(() => unedited.view.setAttribute(10, 'Name', 'P')).toThrow(/Cannot rename set "Other" \(#10\) to "P"/);
+  forceSetName(unedited.view, 10, 'P');
   const uneditedOut = unedited.write();
   expect(uneditedOut).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
   expect(uneditedOut).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
@@ -3043,7 +3054,7 @@ it('recovers moved structured property source records when a second native set s
   edited.view.renameProperty([1], path('P', 'Width'), path('Q', 'Size'));
   edited.view.setProperty(1, 'Q', 'Status', 'EXISTING');
   edited.view.setProperty(1, 'Q', 'Size', 40, PropertyValueType.Real);
-  edited.view.setAttribute(10, 'Name', 'P');
+  forceSetName(edited.view, 10, 'P');
   const editedOut = edited.write();
   expect(editedOut).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
   expect(editedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
@@ -3055,7 +3066,7 @@ it('recovers moved structured property source records when a second native set s
     properties: s.properties.map(stripExpressId),
   })));
   idless.view.renameProperty([1], path('P', 'Status'), path('Q', 'Status'));
-  idless.view.setAttribute(10, 'Name', 'P');
+  forceSetName(idless.view, 10, 'P');
   expect(idless.write).toThrow(/Cannot recover source record for "Q\.Status"/);
 });
 

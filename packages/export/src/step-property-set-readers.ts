@@ -28,6 +28,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js';
 import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
+import { withoutComments } from './step-comment-skip.js';
 import type { SourceLineMutations } from './step-exporter.js';
 
 /**
@@ -169,9 +170,10 @@ function propertyIdsFromLine(entityText: string | null): number[] {
   if (entityText === null) return [];
 
   // Parse: IFCPROPERTYSET(...,(#prop1,#prop2,...)); - Last argument is properties
-  // list, read up to the record's own close (`stepRecordFrame`, #7682).
+  // list, read up to the record's own close (`stepRecordFrame`, #7682) and
+  // without comments: a `#3` in one names nothing (#14842).
   const frame = stepRecordFrame(entityText);
-  const match = frame === null ? null : frameArgs(entityText, frame).match(/\(\s*(#[^)]+)\s*\)\s*$/);
+  const match = frame === null ? null : withoutComments(frameArgs(entityText, frame)).match(/\(\s*(#[^)]+)\s*\)\s*$/);
   if (!match) return [];
 
   const propsList = match[1];

@@ -12,10 +12,22 @@
 //! writer's parity target is what those readers answer, not what the record
 //! means.
 
+use std::borrow::Cow;
+
 use ifc_lite_core::parser::is_step_space;
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 
 use crate::step_record_frame::{record_frame, record_head};
+use crate::step_slot::without_comments;
+
+/// `line` with its comments gone: a `#3` in one names nothing (#14842).
+fn uncommented(line: &str) -> Cow<'_, str> {
+    if line.contains("/*") {
+        Cow::Owned(without_comments(line))
+    } else {
+        Cow::Borrowed(line)
+    }
+}
 
 /// JavaScript's `\s` over ASCII is the STEP whitespace set (space, tab, LF,
 /// CR, FF and VT): core's [`is_step_space`]. `u8::is_ascii_whitespace` leaves
@@ -103,6 +115,8 @@ pub(crate) fn element_quantity_name(line: &str) -> Option<String> {
 /// `getPropertyIdsInSet`: `/\(\s*(#[^)]+)\s*\)\s*$/` over the record's
 /// argument list (its frame, #7682), the members of its closing list.
 pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let Some(frame) = record_frame(line) else { return Vec::new() };
     let b = line.as_bytes();
     let k = ws_back(b, frame.close);
@@ -129,6 +143,8 @@ pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
 /// may not open inside the match, or a set OwnerHistory is read as a related
 /// object (#5794).
 pub(crate) fn related_entities(line: &str) -> Vec<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let Some(frame) = record_frame(line) else { return Vec::new() };
     let frame_close = frame.close;
     let b = line.as_bytes();
@@ -164,6 +180,8 @@ pub(crate) fn related_entities(line: &str) -> Vec<u32> {
 /// `getRelatedPropertySet`: `/,\s*#(\d+)\s*$/` over the record's argument
 /// list (its frame, #7682).
 pub(crate) fn related_property_set(line: &str) -> Option<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let frame = record_frame(line)?;
     let b = line.as_bytes();
     let mut k = ws_back(b, frame.close);

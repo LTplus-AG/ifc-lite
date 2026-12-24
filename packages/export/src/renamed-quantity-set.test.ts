@@ -153,3 +153,22 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#14842 a renamed quantity 
     expect(quantities(file)).toEqual(['Q{L=5,Untouched=3}']);
   });
 });
+
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#14842 a comment in the member list of a set in %s', schema => {
+  const ghost = "#12=IFCPROPERTYSINGLEVALUE('Ghost',$,IFCLABEL('no'),$);\n";
+  it.each(['(#10,#9 /* was #12 */)', '(#10 /* (#12) */,#9)', '(/* #12 */ #10,#9)', '(#10,#9) /* (#12) */'])('%s names two properties', async list => {
+    const text = model(schema, ghost).replace("'P',$,(#10,#9))", `'P',$,${list})`);
+    expect(text).toContain(list);
+    const s = await open(text);
+    s.view.setProperty(1, 'P', 'N', 'x', PropertyValueType.Label);
+    const saved = save(s, schema);
+    expect(properties(await open(saved))).toEqual(['P{Keep=kept,N=x}']);
+    // The untouched member is still the record of the file, and nobody took the one in the comment.
+    const members = [...saved.matchAll(/=IFCPROPERTYSET\([^\n]*\(([^()]*)\)\);/g)].map(match => match[1].split(','));
+    expect(members).toHaveLength(1);
+    expect(members[0]).toHaveLength(2);
+    expect(members[0]).toContain('#9');
+    expect(members[0]).not.toContain('#12');
+    expect(saved).toContain("#12=IFCPROPERTYSINGLEVALUE('Ghost'");
+  });
+});

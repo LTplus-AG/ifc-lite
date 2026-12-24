@@ -28,6 +28,8 @@ import { appearanceOwners } from '../lib/appearance/scope.js';
 import { defaultBuildArtifactsDeps } from '../lib/export/changed-model-export.js';
 import { buildChangedArtifacts } from '../lib/export/model-changes.js';
 import { spatialReferenceFromIfc } from '../lib/geo/ifc-spatial-reference.js';
+import { ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
+import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
 import { requestRemesh } from '../lib/remesh/remesh-service.js';
@@ -616,4 +618,126 @@ it('#14770 deleting a wall, preparing appearance on another, and undoing twice r
   );
   assert.equal(state().hiddenEntities.has(1), false);
   assert.equal(state().removedMeshes.has(`${MODEL}:1`), false);
+});
+
+it('#14770/#14752 site-context, appearance and remesh wait during storedSceneRead and match first opening after publish', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  georeferenceSwiss();
+  const firstAnchor = await resolveSiteContextAnchor(MODEL);
+  assert.ok(firstAnchor.ok && firstAnchor.subject?.footprint);
+
+  const scene = await reopen();
+  georeferenceSwiss();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+  const reopenedModel = model();
+  const renderer = getGlobalRenderer()!;
+  const device = renderer.getGPUDevice()!;
+  const pipeline = renderer.getPipeline()!;
+
+  // Phase 1: site-context anchor & worldwide subject wait during storedSceneRead (read-only).
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endSiteRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    let settledSite = 0;
+    const worldwide = buildingLayerMatchingHouse();
+    const anchorP = resolveSiteContextAnchor(MODEL).then((v) => { settledSite += 1; return v; });
+    const worldwideP = markWorldwideSubject(worldwide.snapshot, worldwide.layer, MODEL).then(() => { settledSite += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(settledSite, 0, 'site-context tools wait while storedSceneRead is active');
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+    });
+    endSiteRead(true);
+
+    const [anchor] = await Promise.all([anchorP, worldwideP]);
+    assert.deepEqual(anchor, firstAnchor, 'site-context anchor matches first opening after storedSceneRead publishes');
+    assert.equal(worldwide.layer.features[0].subject, true, 'worldwide subject matches after storedSceneRead publishes');
+  } finally {
+    endSiteRead(true);
+  }
+
+  // Phase 2: remesh & appearance wait during storedSceneRead, then hydrate and apply cleanly.
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endEditRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    let settledEdit = 0;
+    const remeshP = requestRemesh(useViewerStore.getState, MODEL, [1], 'shape').then((v) => { settledEdit += 1; return v; });
+    const appearanceP = ensureExactSourceGeometry(MODEL, [2], new AbortController().signal).then(() => { settledEdit += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(settledEdit, 0, 'remesh and appearance wait while storedSceneRead is active');
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+    });
+    endEditRead(true);
+
+    await waitFor(() => model().geometryResult.meshes.some((m) => m.expressId === 2), 'hydration promotes wall 2');
+    scene.appendToBatches(model().geometryResult.meshes.filter((m) => m.expressId === 2), device, pipeline, false);
+
+    const [remeshOutcome] = await Promise.all([remeshP, appearanceP]);
+    assert.equal(remeshOutcome.status, 'applied', 'remesh succeeds after storedSceneRead publishes');
+  } finally {
+    endEditRead(true);
+    mesher.restore();
+  }
+});
+
+it('#14770/#14752 site-context, appearance and remesh stop cleanly when storedSceneRead is withdrawn or aborted', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  georeferenceSwiss();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+  const reopenedModel = model();
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    const abortAc = new AbortController();
+    const abortedP = ensureExactSourceGeometry(MODEL, [2], abortAc.signal);
+    abortAc.abort(new DOMException('cancelled', 'AbortError'));
+    await assert.rejects(abortedP, { name: 'AbortError' });
+
+    const worldwide = buildingLayerMatchingHouse();
+    const anchorP = resolveSiteContextAnchor(MODEL);
+    const worldwideP = markWorldwideSubject(worldwide.snapshot, worldwide.layer, MODEL);
+    const remeshP = requestRemesh(useViewerStore.getState, MODEL, [1], 'shape');
+    const appearanceP = ensureExactSourceGeometry(MODEL, [2], new AbortController().signal);
+
+    endRead(false);
+
+    const anchor = await anchorP;
+    assert.deepEqual(anchor, { ok: false, reason: 'stale' });
+    await worldwideP;
+    assert.equal(Boolean(worldwide.layer.features[0].subject), false);
+    assert.equal(worldwide.layer.issues.some((issue) => issue.code === 'context-subject-unreadable'), true);
+    const remeshOutcome = await remeshP;
+    assert.deepEqual(remeshOutcome, { status: 'stale' });
+    assert.equal(getToasts().length, 0);
+    await assert.rejects(appearanceP, ModelShapesChangedError);
+  } finally {
+    endRead(false);
+  }
 });

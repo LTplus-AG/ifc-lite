@@ -43,6 +43,7 @@ import { withAuthoredStyles } from './authored-style-wire';
 import { loadRtcFrame, toRenderFrame } from './render-frame';
 import { hydrateStoredModelMeshes } from '@/lib/geometry-backing/hydrate-stored-model';
 import { keepsFlatMeshesStored, ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 
 export type { RemeshCause } from './affected-set';
 type Get = () => ViewerState;
@@ -292,9 +293,9 @@ async function remeshHeld(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const start = performance.now();
-  const state = get();
-  const model = state.models.get(modelId);
-  const store = model?.ifcDataStore;
+  const unread = storedSceneRead();
+  if (unread) { try { await unread; } catch (error) { if (error instanceof ModelShapesChangedError) return { status: 'stale' }; throw error; } }
+  const state = get(), model = state.models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return { status: 'stale' };
   if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource');
   const frame = loadRtcFrame(model);

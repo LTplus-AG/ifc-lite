@@ -40,6 +40,7 @@ import {
   type IfcDataStore,
   normalizeIfcTypeName,
 } from '@ifc-lite/parser';
+import { literalText } from './authored-attribute-value.js';
 import { effectiveSourceIds, pendingEntityMembership } from './effective-entity-membership.js';
 /** An entity that exists only in the overlay (`entity_create`). */
 export interface CreatedEntity {
@@ -371,9 +372,12 @@ function toCreatedEntity(entity: NewEntity): CreatedEntity {
  * ways to write a string attribute, so the quotes have to come off before the
  * value is hashed — otherwise a created entity could never content-match the
  * same entity read back out of a file. `$` (unset), `*` (derived) and `#42`
- * (a reference) are not text.
+ * (a reference) are not text, unless they were authored as `{ literal }`, which
+ * the export quotes (#14669).
  */
 export function stepText(value: unknown): string | undefined {
+  const text = literalText(value);
+  if (text !== undefined) return text || undefined;
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed === '' || trimmed === '$' || trimmed === '*' || trimmed.startsWith('#')) return undefined;

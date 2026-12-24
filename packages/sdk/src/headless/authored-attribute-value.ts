@@ -2,9 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** The text of a `{ literal }` value: text whatever it looks like (`#12`, `.A.`, `*`, `$`), never a STEP token (#9876). */
+export function literalText(value: unknown): string | undefined {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
+}
+
 /** Coerce one authored STEP attribute to the scalar shape used by queries. */
 export function authoredValue(value: unknown): string | number | boolean | undefined {
   if (typeof value === 'number' || typeof value === 'boolean') return value;
+  const text = literalText(value);
+  if (text !== undefined) return text;
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const wrapper = value as { real?: number; typed?: { value?: string | number | boolean } };
     if (typeof wrapper.real === 'number') return wrapper.real;

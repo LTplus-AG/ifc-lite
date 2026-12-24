@@ -972,3 +972,207 @@ fn orienter_refuses_partial_triangles_before_flipping_14122() {
         assert_eq!(mesh.indices, before);
     }
 }
+
+// ---------------------------------------------------------------------------
+// #15035: placement-invariant closure for sub-tolerance duplicate seams.
+// ---------------------------------------------------------------------------
+
+/// Rodrigues rotation of `p` by `angle` radians around unit-normalized `axis`.
+fn rotate_3d(p: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    let k = [axis[0] / len, axis[1] / len, axis[2] / len];
+    let (s, c) = angle.sin_cos();
+    let dot = k[0] * p[0] + k[1] * p[1] + k[2] * p[2];
+    let cross = [
+        k[1] * p[2] - k[2] * p[1],
+        k[2] * p[0] - k[0] * p[2],
+        k[0] * p[1] - k[1] * p[0],
+    ];
+    [
+        p[0] * c + cross[0] * s + k[0] * dot * (1.0 - c),
+        p[1] * c + cross[1] * s + k[1] * dot * (1.0 - c),
+        p[2] * c + cross[2] * s + k[2] * dot * (1.0 - c),
+    ]
+}
+
+/// Build a unit cube (flat-shaded) whose duplicate corner copies are separated
+/// by `gap` metres, then rotated and translated before storing as `f32`.
+fn gapped_cube(
+    gap: f64,
+    inward: bool,
+    axis: [f64; 3],
+    angle: f64,
+    shift: [f64; 3],
+) -> Mesh {
+    let base: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0],
+    ];
+    let faces: [[usize; 3]; 12] = [
+        [0, 2, 1], [0, 3, 2],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [2, 3, 7], [2, 7, 6],
+        [1, 2, 6], [1, 6, 5],
+        [0, 4, 7], [0, 7, 3],
+    ];
+    let dirs: [[f64; 3]; 8] = [
+        [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0],
+        [0.577_350_269, 0.577_350_269, 0.577_350_269],
+        [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0],
+        [0.707_106_781, -0.707_106_781, 0.0],
+    ];
+    let mut m = Mesh::new();
+    for (fi, f) in faces.iter().enumerate() {
+        let mut tri = *f;
+        if inward {
+            tri.swap(1, 2);
+        }
+        // Half the faces carry the +gap offset at each corner so duplicate
+        // copies of every corner sit exactly `gap` apart in local space.
+        let shifted_copy = fi % 2 == 1;
+        for &vi in &tri {
+            let mut p = base[vi];
+            if shifted_copy {
+                for k in 0..3 {
+                    p[k] += gap * dirs[vi][k];
+                }
+            }
+            let r = rotate_3d(p, axis, angle);
+            let q = [(r[0] + shift[0]) as f32, (r[1] + shift[1]) as f32, (r[2] + shift[2]) as f32];
+            m.positions.extend_from_slice(&q);
+            m.normals.extend_from_slice(&[0.0, 0.0, 0.0]);
+        }
+        let b = m.indices.len() as u32;
+        m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+    }
+    m
+}
+
+/// #15035: a closed solid with duplicate-vertex gaps of 1, 5, 9 and 15 µm must
+/// orient outward regardless of shift, 3D rotation, distance from origin (0 m
+/// and 500 m), and authored winding.
+#[test]
+fn gapped_solid_orients_outward_across_placements_and_rotations_15035() {
+    let gaps = [1.0e-6, 5.0e-6, 9.0e-6, 15.0e-6];
+    let shifts = [
+        [0.0, 0.0, 0.0],
+        [4.8e-6, 5.1e-6, 4.9e-6],
+        [0.123_456, -0.654_321, 1.333_333],
+        [500.0, 0.0, 0.0],
+        [500.0, 500.0, 500.0],
+        [497.321, -503.117, 489.654],
+    ];
+    let rotations = [
+        ([0.0, 0.0, 1.0], 0.0),
+        ([0.0, 0.0, 1.0], 0.65),
+        ([1.0, 2.0, 3.0], 1.13),
+        ([-2.0, 1.0, 0.5], 2.41),
+    ];
+
+    for gap in gaps {
+        for shift in shifts {
+            for (axis, angle) in rotations {
+                for inward in [false, true] {
+                    let mut m = gapped_cube(gap, inward, axis, angle, shift);
+                    let v = orient_mesh_outward_verdict(&mut m);
+                    let p = |i: u32| {
+                        let k = i as usize * 3;
+                        [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+                    };
+                    let vol = signed_volume6_of(
+                        m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+                    ) / 6.0;
+                    assert!(
+                        v.is_single_closed_solid(),
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: {v:?}"
+                    );
+                    assert_eq!(
+                        v.flipped, inward,
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: flipped={}",
+                        v.flipped
+                    );
+                    assert!(
+                        (vol - 1.0).abs() < 1e-2,
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: vol={vol}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// #15035: a real 0.1 mm (100 µm) gap in a folded sheet must NEVER be closed,
+/// neither near the origin nor 500 m out, keeping its authored winding.
+#[test]
+fn folded_sheet_with_100um_gap_stays_open_15035() {
+    // A 1 m × 1 m sheet folded 180° back on itself with a 0.1 mm gap between
+    // the two layers: bottom (z=0), hinge (x=0), top (z=0.1 mm), consistently
+    // wound inward. Every one of the 6 open boundary edges has an exact
+    // opposite-direction partner 0.1 mm away, so only the tolerance rejects it.
+    let shifts = [[0.0, 0.0, 0.0], [500.0, 500.0, 500.0]];
+    let rotations = [([0.0, 0.0, 1.0], 0.0), ([1.0, 2.0, 3.0], 0.91)];
+    let gap = 1.0e-4; // 0.1 mm
+    let pts: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, gap], [1.0, 0.0, gap], [1.0, 1.0, gap], [0.0, 1.0, gap],
+    ];
+    let faces: [[usize; 3]; 6] = [
+        [0, 1, 2], [0, 2, 3], // bottom z=0 (normal +z, into the pocket)
+        [0, 3, 7], [0, 7, 4], // hinge x=0  (normal +x, into the pocket)
+        [4, 7, 6], [4, 6, 5], // top z=gap  (normal -z, into the pocket)
+    ];
+    for shift in shifts {
+        for (axis, angle) in rotations {
+            let mut m = Mesh::new();
+            for f in faces {
+                for vi in f {
+                    let r = rotate_3d(pts[vi], axis, angle);
+                    m.positions.extend_from_slice(&[
+                        (r[0] + shift[0]) as f32,
+                        (r[1] + shift[1]) as f32,
+                        (r[2] + shift[2]) as f32,
+                    ]);
+                    m.normals.extend_from_slice(&[0.0, 0.0, 0.0]);
+                }
+                let b = m.indices.len() as u32;
+                m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+            }
+            let authored = m.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut m);
+            assert!(!v.all_closed, "0.1 mm folded sheet closed at shift={shift:?} angle={angle}: {v:?}");
+            assert!(!v.flipped, "0.1 mm folded sheet flipped at shift={shift:?} angle={angle}");
+            assert_eq!(m.indices, authored);
+        }
+    }
+}
+
+/// #15035: Stage 2 only accepts a merged group when EVERY open edge closes
+/// uniquely. A missing face or an ambiguous third edge keeps the group open.
+#[test]
+fn partial_or_ambiguous_gapped_shell_stays_open_15035() {
+    // Missing one triangle on a 12 µm-gapped inward cube.
+    let mut holed = gapped_cube(12.0e-6, true, [0.0, 0.0, 1.0], 0.0, [0.0, 0.0, 0.0]);
+    holed.indices.truncate(33);
+    let authored = holed.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut holed);
+    assert!(!v.all_closed, "holed shell must stay open: {v:?}");
+    assert!(!v.flipped);
+    assert_eq!(holed.indices, authored);
+
+    // Extra fin triangle creating an ambiguous 3rd open edge within 12 µm.
+    let mut finned = gapped_cube(12.0e-6, true, [0.0, 0.0, 1.0], 0.0, [0.0, 0.0, 0.0]);
+    let base = (finned.positions.len() / 3) as u32;
+    finned.positions.extend_from_slice(&[
+        1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0,
+        0.5, -1.0, 0.0,
+    ]);
+    finned.normals.extend_from_slice(&[0.0; 9]);
+    finned.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    let authored = finned.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut finned);
+    assert!(!v.all_closed, "ambiguous finned shell must stay open: {v:?}");
+    assert!(!v.flipped);
+    assert_eq!(finned.indices, authored);
+}

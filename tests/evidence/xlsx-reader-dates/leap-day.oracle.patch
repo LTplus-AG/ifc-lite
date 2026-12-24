@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/export/src/xlsx-styles.ts b/packages/export/src/xlsx-styles.ts
+--- a/packages/export/src/xlsx-styles.ts
++++ b/packages/export/src/xlsx-styles.ts
+@@ -198,7 +198,7 @@ export function formatExcelDate(serial: number, date1904: boolean): string {
+   if (!Number.isFinite(serial)) return '';
+   const baseMs = date1904
+     ? Date.UTC(1904, 0, 1)
+-    : excelDay(serial) > 61
++    : excelDay(serial) > 60
+       ? Date.UTC(1899, 11, 30)
+       : Date.UTC(1899, 11, 31);
+   const roundedMs = Math.round(serial * 86_400_000);

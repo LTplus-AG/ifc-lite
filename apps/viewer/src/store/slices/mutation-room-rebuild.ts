@@ -19,9 +19,10 @@ import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressId
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import { editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
-import { syncTypeOverride } from './mutation-history-apply.js';
+import { applyUndoToView, syncTypeOverride } from './mutation-history-apply.js';
+import { fileLike } from './mutation-history-record.js';
 import { modelEditTarget, type ModelEditTarget } from './mutation-modelling-records.js';
-import { revertedMutationIds } from './mutation-inverse-registry.js';
+import { markReverted, revertedMutationIds } from './mutation-inverse-registry.js';
 
 type History = Pick<ViewerState, 'undoStacks' | 'redoStacks' | 'changeSets' | 'activeChangeSetId' | 'mutationBatchTags'>;
 
@@ -49,8 +50,8 @@ class Renumbering {
 
   typeOf(id: number): string { return this.old.getNewEntityType(id) ?? this.from.entities.getTypeName(id); }
 
-  /** The edit for the new model, without what the new view works out itself. */
-  edit(mutation: Mutation): Mutation | null {
+  /** The edit for the new model as `view` has it so far, without what the new view works out itself. */
+  edit(mutation: Mutation, view: MutablePropertyView): Mutation | null {
     const entityId = this.idOf(mutation.entityId);
     if (entityId === null) return null;
     const { setOverlay: _overlay, setExpressId: _record, ...edit } = mutation;
@@ -61,6 +62,10 @@ class Renumbering {
     if (!value) return null;
     // The value to undo to is what the new model has there now.
     delete moved.oldValue;
+    if (mutation.type === 'UPDATE_ATTRIBUTE') { // A raw write finds the value before it itself, a named one has to be told.
+      const before = view.getAttributeMutationsForEntity(entityId).find((each) => each.name === mutation.attributeName);
+      if (before) moved.oldValue = before.value;
+    }
     return { ...moved, newValue: value.value as Mutation['newValue'] };
   }
 }
@@ -95,7 +100,7 @@ const refused = (error: unknown): void => console.warn('[collab] a local edit co
 function applyEdits(view: MutablePropertyView, edits: readonly CarriedEdit[], ids: Renumbering): Map<string, Mutation> {
   const records = new Map<string, Mutation>();
   for (const group of groupsOf(edits)) {
-    const next = group.map(({ mutation }) => ids.edit(mutation));
+    const next = group.map(({ mutation }) => ids.edit(mutation, view));
     if (next.some((edit) => edit === null)) continue;
     const from = view.getMutationCount();
     try { view.applyMutations(next as Mutation[]); }
@@ -141,19 +146,31 @@ function offered(stack: readonly Mutation[], stays: (mutation: Mutation) => bool
   return stack.slice(gone + 1).filter(({ id }) => batch === undefined || tags.get(id) !== batch);
 }
 
-/** Undo's counterpart of `applyEdits`: what the undone edits are on the new view, which stays as it is. */
-function redoSteps(view: MutablePropertyView, redo: readonly Mutation[], ids: Renumbering, unsent: (mutation: Mutation) => boolean, tags: ReadonlyMap<string, string>): Mutation[] {
+/**
+ * Undo's counterpart of `applyEdits`: carry the undone edits too, applied and taken back again. The new view then holds
+ * their records as the old one did, out of effect: a redo brings back an edit that later rebuilds and exports see.
+ * Gives the new record of each old one.
+ */
+function carryUndone(api: StoreApi<ViewerState>, modelId: string, view: MutablePropertyView, redo: readonly Mutation[], ids: Renumbering,
+  unsent: (mutation: Mutation) => boolean, tags: ReadonlyMap<string, string>): Map<string, Mutation> {
   const steps = offered(redo, unsent, tags);
-  if (steps.length === 0 || steps.some(({ type }) => type === 'CREATE_ENTITY' || type === 'DELETE_ENTITY')) return [];
+  if (steps.length === 0 || steps.some(({ type }) => type === 'CREATE_ENTITY' || type === 'DELETE_ENTITY')) return new Map();
   // The last of the stack is redone first.
   const order = steps.map((mutation) => ({ mutation })).reverse();
-  const records = view.prepareAtomic((draft) => structuredClone([...applyEdits(draft, order, ids)])).result;
-  const byId = new Map(records);
-  return steps.flatMap(({ id }) => byId.get(id) ?? []);
+  let records: Map<string, Mutation>;
+  try {
+    records = view.runAtomic((draft) => {
+      const applied = structuredClone(applyEdits(draft, order, ids));
+      for (const record of [...applied.values()].reverse()) applyUndoToView(api.getState, api.setState, modelId, draft, record);
+      return applied;
+    });
+  } catch (error) { refused(error); return new Map(); }
+  markReverted(api, modelId, records.values(), true);
+  return records;
 }
 
 /** Put the carried steps back where they were among those that stayed. */
-function restoreHistory(before: History, now: ViewerState, modelId: string, records: ReadonlyMap<string, Mutation>, redo: Mutation[]): Partial<ViewerState> {
+function restoreHistory(before: History, now: ViewerState, modelId: string, records: ReadonlyMap<string, Mutation>, undone: ReadonlyMap<string, Mutation>): Partial<ViewerState> {
   const merge = (old: readonly Mutation[], kept: readonly Mutation[]): Mutation[] => {
     const stayed = new Map(kept.map((mutation) => [mutation.id, mutation]));
     return old.flatMap((mutation) => records.get(mutation.id) ?? stayed.get(mutation.id) ?? []);
@@ -163,10 +180,13 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, reco
   const steps = new Set(offered(stack, ({ id }) => records.has(id) || staying.has(id), before.mutationBatchTags));
   const undo = merge(stack.filter((mutation) => steps.has(mutation) || staying.has(mutation.id)), stayed);
   const tags = new Map(now.mutationBatchTags);
-  for (const [old, { id }] of records) {
+  for (const [old, { id }] of [...records, ...undone]) {
     const batch = before.mutationBatchTags.get(old);
     if (batch !== undefined) tags.set(id, batch);
   }
+  const redoStack = before.redoStacks.get(modelId) ?? [], redo = redoStack.flatMap(({ id }) => undone.get(id) ?? []);
+  for (const mutation of stack) fileLike(records.get(mutation.id), mutation);
+  for (const mutation of redoStack) fileLike(undone.get(mutation.id), mutation);
   const changeSets = new Map(now.changeSets);
   for (const [id, set] of before.changeSets) {
     const current = changeSets.get(id);
@@ -210,9 +230,9 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   const ids = new Renumbering(from, target.dataStore, old);
   const records = createRecords(target, edits, old, ids);
   for (const [id, record] of applyEdits(target.view, edits.filter(({ mutation }) => mutation.type !== 'CREATE_ENTITY'), ids)) records.set(id, record);
-  const redo = redoSteps(target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
+  const redo = carryUndone(api, modelId, target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
   for (const id of [...records.keys()]) if (!unsentIds.has(id)) records.delete(id);
   for (const { type, entityId } of records.values()) if (type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);
-  if (records.size > 0 || redo.length > 0) api.setState((now) => restoreHistory(before, now, modelId, records, redo));
+  if (records.size > 0 || redo.size > 0) api.setState((now) => restoreHistory(before, now, modelId, records, redo));
   return lost(records);
 }

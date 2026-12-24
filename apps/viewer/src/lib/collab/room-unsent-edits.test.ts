@@ -158,10 +158,65 @@ describe('an edit the room does not hold survives a change by someone else (#148
       assert.notDeepEqual(shown(room), value);
       await room.rebuild();
       assert.notDeepEqual(shown(room), value, 'an undone edit stays undone');
+      await room.rebuild();
       state().redo(room.modelId);
-      assert.deepEqual(shown(room), value);
+      assert.deepEqual(shown(room), value, 'offered again after a second rebuild');
+      await room.rebuild();
+      assert.deepEqual(shown(room), value, 'a redone edit is kept like any other');
+      state().undo(room.modelId);
+      assert.notDeepEqual(shown(room), value);
     });
   }
+
+  it('several values of one edit are undone and redone together after a rebuild', async (t) => {
+    const room = await join(t), wall = () => room.id(OTHER);
+    const values = () => [3, 4].map((slot) => room.view().getPositionalMutationsForEntity(wall())?.get(slot));
+    state().setPositionalAttributesBatch(room.modelId, [{ entityId: wall(), index: 3, value: 'a' }, { entityId: wall(), index: 4, value: 'b' }]);
+    state().undo(room.modelId);
+    await room.rebuild();
+    state().redo(room.modelId);
+    assert.deepEqual(values(), ['a', 'b']);
+    await room.rebuild();
+    assert.deepEqual(values(), ['a', 'b']);
+    state().undo(room.modelId);
+    assert.deepEqual(values(), [undefined, undefined]);
+  });
+
+  it('a carried edit leaves its change set with undo and returns with redo', async (t) => {
+    const room = await join(t), inSets = () => [...state().changeSets.values()].map(({ name, mutations }) => [name, mutations.length]);
+    const own = state().createChangeSet('Mine');
+    state().setQuantity(room.modelId, room.id(OTHER), 'Qto', 'Length', 12.5, QuantityType.Length);
+    state().setActiveChangeSet(state().createChangeSet('Later'));
+    assert.ok(state().changeSets.has(own));
+    await room.rebuild();
+    assert.deepEqual(inSets(), [['Mine', 1], ['Later', 0]]);
+    state().undo(room.modelId);
+    assert.deepEqual(inSets(), [['Mine', 0], ['Later', 0]]);
+    await room.rebuild();
+    state().redo(room.modelId);
+    assert.deepEqual(inSets(), [['Mine', 1], ['Later', 0]]);
+  });
+
+  it('undo after a rebuild goes back one local value at a time, and so does redo', async (t) => {
+    const room = await join(t);
+    useViewerStore.setState({ mirrorAttributeEdit: () => {} });
+    const name = () => room.view().getAttributeMutationsForEntity(room.id(OTHER)).find((each) => each.name === 'Name')?.value;
+    state().setAttribute(room.modelId, room.id(OTHER), 'Name', 'B', 'Other wall');
+    state().setAttribute(room.modelId, room.id(OTHER), 'Name', 'C', 'B');
+    await room.rebuild();
+    assert.equal(name(), 'C');
+    state().undo(room.modelId);
+    assert.equal(name(), 'B');
+    state().undo(room.modelId);
+    assert.equal(name(), undefined, 'the name the room gives');
+    await room.rebuild();
+    state().redo(room.modelId);
+    assert.equal(name(), 'B');
+    state().redo(room.modelId);
+    assert.equal(name(), 'C');
+    state().undo(room.modelId);
+    assert.equal(name(), 'B');
+  });
 });
 
 describe('what a rebuild carries over (#14866)', () => {

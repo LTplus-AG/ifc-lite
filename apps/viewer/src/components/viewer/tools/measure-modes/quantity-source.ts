@@ -3,23 +3,29 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Native quantity source/unit adapters extracted without changing the engine (#7184).
-import { extractQuantitiesOnDemand, extractTypeQuantitiesOnDemand, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { extractQuantitiesOnDemand, extractTypeQuantitiesOnDemand, ProjectUnits, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveQuantitySets } from '../../properties/effectiveSets';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { resolveFromUnit, convertValue } from '@/lib/units/convert';
+import type { ToSiConverter } from './quantities';
 
 /**
- * Build the file-unit -> SI converter for one store's declared units.
+ * Build the quantity -> SI converter for one store's declared units. A quantity
+ * that declares its own `Unit` is read in that unit; NaN when it cannot be read.
  *
  * Goes through `convertValue` rather than multiplying by `siScale` directly so
  * an affine unit would carry its offset. None of the four families here is
  * affine today, which is exactly why doing it by hand would look correct
  * forever and then not be.
  */
-export function siConverterFor(units: ProjectUnits) {
-  return (value: number, quantityType: number): number => {
+export function siConverterFor(units: ProjectUnits): ToSiConverter {
+  return (quantity) => {
+    const { value, type: quantityType } = quantity;
+    if (quantity.explicitUnitUnresolved || quantity.explicitUnitSiScale !== undefined) {
+      return value * quantitySiScale(quantity, units);
+    }
     const entry = QUANTITY_TYPE_UNIT[quantityType];
     if (!entry) return value;
     const fileUnit = units.resolvedForUnitType(entry.unitType)

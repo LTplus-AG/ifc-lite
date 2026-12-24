@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Quantity } from '@ifc-lite/data';
+import { sameUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 import type { Mutation, QuantityMutation } from './types.js';
 
 /**
@@ -39,10 +40,12 @@ export function inheritedFileUnit(own: Quantity | undefined, type: Quantity['typ
 
 /**
  * Whether a record made by {@link inheritedFileUnit} means the unit `own` has in this file. A journal can be replayed
- * on another file, where a unit that only happens to be there would change the size of the value. `symbol` is `null`
- * for a unit that cannot be read, and `undefined` for one the kind does not use.
+ * on another file, where a unit that only happens to be there, or has the symbol but another size, would change the
+ * size of the value.
  */
-export function isRecordedFileUnit(own: Quantity | undefined, type: Quantity['type'], symbol: string | null | undefined): boolean {
+export function isRecordedFileUnit(own: Quantity | undefined, type: Quantity['type'], { symbol, siScale }: RecordedUnit): boolean {
   if (!statesUnit(own) || (own.type === type) === (symbol === undefined)) return false;
-  return symbol === undefined || (symbol === null ? own.explicitUnitUnresolved === true : own.explicitUnit === symbol);
+  if (typeof symbol !== 'string') return symbol === undefined || own.explicitUnitUnresolved === true;
+  return own.explicitUnit === symbol
+    && (siScale === undefined || (own.explicitUnitSiScale !== undefined && sameUnitSize(own.explicitUnitSiScale, siScale)));
 }

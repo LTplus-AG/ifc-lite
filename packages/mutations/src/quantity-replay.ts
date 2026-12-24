@@ -5,6 +5,7 @@
 import { QuantityType, type QuantitySet } from '@ifc-lite/data';
 import type { Mutation } from './types.js';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import type { RecordedUnit } from './quantity-unit-size.js';
 
 type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
@@ -12,9 +13,9 @@ type QuantityReplayTarget = {
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
   deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
-  /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
+  /** Sets the value in the unit of a record. Throws if the file has no such unit there and the symbol would mean another size. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
-    type: QuantityType, symbol: string | null | undefined, skipHistory?: boolean): unknown;
+    type: QuantityType, unit: RecordedUnit, skipHistory?: boolean): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -44,11 +45,14 @@ export function replayQuantityMutation(
   const type = ((undo ? mutation.oldQuantityType : mutation.quantityType) ?? current?.type ?? QuantityType.Count) as QuantityType;
   const recorded = undo ? mutation.oldUnit : mutation.unit;
   const fromFile = undo ? mutation.oldUnitFromFile : mutation.unitFromFile;
+  const siScale = undo ? mutation.oldUnitSiScale : mutation.unitSiScale;
+  // An edit that repeated the symbol of the file's unit meant that unit, so its size counts too.
+  const repeated = !fromFile && typeof recorded === 'string' && siScale !== undefined;
+  if ((fromFile || repeated) && target.setQuantityInFileUnit) {
+    const unit: RecordedUnit = { symbol: fromFile === 'unused' ? undefined : recorded ?? null, siScale, ...(repeated && { named: true }) };
+    return replay(() => target.setQuantityInFileUnit?.(entityId, psetName, propName, Number(value), type, unit, skipHistory));
+  }
   if (fromFile) {
-    if (target.setQuantityInFileUnit) {
-      const symbol = fromFile === 'unused' ? undefined : recorded ?? null;
-      return replay(() => target.setQuantityInFileUnit?.(entityId, psetName, propName, Number(value), type, symbol, skipHistory));
-    }
     // Its symbol means the file's unit as well. Without one, a plain write would keep the edit's unit without a word.
     if (fromFile !== 'unused' && typeof recorded !== 'string') {
       throw new Error(`Cannot restore the unit of quantity "${psetName}.${propName}" on #${entityId}: the file's unit has no readable symbol and the target has no setQuantityInFileUnit.`);

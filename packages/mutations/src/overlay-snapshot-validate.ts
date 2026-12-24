@@ -97,6 +97,7 @@ function journal(value: unknown): void {
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
     for (const mark of [row.oldUnitFromFile, row.unitFromFile]) if (mark !== undefined && mark !== true && mark !== 'unused') throw new TypeError('Invalid snapshot journal unit mark.');
+    for (const size of [row.oldUnitSiScale, row.unitSiScale]) if (size !== undefined && !(typeof size === 'number' && Number.isFinite(size))) throw new TypeError('Invalid snapshot journal unit size.');
     optionalFlag(row.unitRemoved); optionalEnum(row.oldValueType); optionalEnum(row.oldQuantityType); optionalText(row.oldDataType);
     if (row.oldUnit !== null) optionalText(row.oldUnit);
     if (row.rows !== undefined) for (const side of [record(row.rows).before, record(row.rows).after]) if (side !== null) historyRow(side);

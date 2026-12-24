@@ -41,6 +41,7 @@ import {
 } from './entity-overlay-ops.js';
 import { removePositionalAttributeOverlay, writeAttributeOverlay } from './attribute-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
+import type { RecordedUnit } from './quantity-unit-size.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 export type { PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
@@ -210,8 +211,8 @@ export class MutablePropertyView extends MutableOverlayState {
   setQuantity(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType = QuantityType.Count, unit?: string | null, skipHistory: boolean = false): Mutation {
     return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory));
   }
-  /** Set a value in the unit the file states, whatever an edit named or removed. `symbol` is that unit's: `null` if it cannot be read, `undefined` if this kind does not use it. In a file with another unit there, `symbol` is written, and `null` throws (#14755). */
-  setQuantityInFileUnit(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType, symbol: string | null | undefined, skipHistory: boolean = false): Mutation { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, { symbol }, skipHistory)); }
+  /** Set a value in the unit the file states, whatever an edit named or removed. `unit.symbol` is that unit's: `null` if it cannot be read, `undefined` if this kind does not use it. In a file with another unit there, the symbol is written; `null`, or a symbol that would not have the size `unit.siScale`, throws (#14755). */
+  setQuantityInFileUnit(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType, unit: RecordedUnit, skipHistory: boolean = false): Mutation { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory)); }
   deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory)); }
   deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): Mutation {
     return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)

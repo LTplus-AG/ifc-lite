@@ -76,7 +76,7 @@ export interface Mutation {
   oldUnit?: string | null;
   /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
   oldUnitFromFile?: true | 'unused';
-  unitFromFile?: true | 'unused';
+  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; // SI factor of `oldUnit` and `unit`, when that is the file's unit.
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */

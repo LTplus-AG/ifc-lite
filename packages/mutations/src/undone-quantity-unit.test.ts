@@ -211,7 +211,7 @@ describe('the exported journal after an undo that gives the unit of the file bac
     const { view, set, read } = open(NAMED);
     set(30, QuantityType.Length, 'cm');
     expect(imported(view).unit).toBe('cm');
-    view.setQuantityInFileUnit(1, SET, 'Length', 30, QuantityType.Length, 'mm', true);
+    view.setQuantityInFileUnit(1, SET, 'Length', 30, QuantityType.Length, { symbol: 'mm' }, true);
     expect(read()).toEqual({ ...NAMED, unit: undefined });
     expect(view.getMutations().map(row => row.undone)).toEqual([true]);
     expect(imported(view)).toEqual(read());

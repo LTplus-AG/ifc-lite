@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #14634: the retained engine reads each product in the units of its own
 //! project. The peer notes what it is asked to build and builds nothing.
-#[path = "../../../tests/common/mixed_units_14634.rs"]
-mod mixed_units;
 
 use super::super::inert_tests::{Domain, InertReceipt};
 use super::super::model::{run_model, ModelOptions, ProductOutcome};
 use super::super::runtime::{AsyncRetainedExecutor, Invocation, NumericalLimits, RuntimeFault};
 use super::super::*;
-use mixed_units::{
+use crate::project_units::tests::mixed_units::{
     id, model, with_a_refused_unit, BEAM, BEND, DOOR, METRE, METRE_DEGREE, MILLIMETRE_DEGREE, TYPE, WALL,
 };
 use std::cell::{Cell, RefCell};
@@ -22,9 +20,11 @@ const OWN_SOLIDS: [u32; 3] = [201, 221, 231];
 const SHARED_SOLID: u32 = 41;
 
 /// The extrusions asked for: the solid, and metres per file unit.
-type Asked = Rc<RefCell<Vec<(u32, f64)>>>;
+type Asked = Vec<(u32, f64)>;
+/// The products refused, each with the code of its refusal.
+type Refused = Vec<(u32, &'static str)>;
 
-struct Peer(Domain, Asked);
+struct Peer(Domain, Rc<RefCell<Asked>>);
 impl RetainedRuntime for Peer {
     type Receipt = InertReceipt;
     fn domain(&self) -> Domain {
@@ -46,9 +46,9 @@ impl AsyncRetainedExecutor for Peer {
     }
 }
 
-fn run(file: String) -> (Vec<(u32, f64)>, Vec<(u32, &'static str)>) {
-    let asked = Asked::default();
-    let mut refused = Vec::new();
+fn run(file: String) -> (Asked, Refused) {
+    let asked = Rc::<RefCell<Asked>>::default();
+    let mut refused = Refused::new();
     let acquire = || Ok(Peer(Domain(Rc::new(Cell::new(true))), Rc::clone(&asked)));
     let options = ModelOptions::default();
     let future = run_model(ifc_lite_core::SourceBundle::new(file.into_bytes()), &options, acquire, |outcome| {

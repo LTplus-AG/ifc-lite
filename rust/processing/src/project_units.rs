@@ -86,4 +86,4 @@ pub fn notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecod
 
 #[cfg(test)]
 #[path = "project_units_tests.rs"]
-mod tests;
+pub(crate) mod tests;

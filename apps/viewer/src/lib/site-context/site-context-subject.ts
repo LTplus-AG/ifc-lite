@@ -22,6 +22,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import {
+  assertBoundInPlace,
   bindStoredModels,
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
@@ -134,6 +135,7 @@ async function buildingMeshesForFootprint(model: FederatedModel): Promise<readon
   const bound = bindStoredModels([model.id]);
   return whileBound(bound, async () => {
     const stored = await readStoredFlatMeshesShared(model);
+    assertBoundInPlace(bound);
     return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), model.id, stored, resident) : resident;
   });
 }

@@ -94,7 +94,7 @@ describe('workspace placement persistence (#4226)', () => {
     assert.throws(() => resolvePlacementManifest(manifest, opened.models, manifest.frameKey), /renderable/);
   });
 
-  it('keeps what is saved for a model that has no place in this session, and saves no copy that cannot be told apart (#14889)', () => {
+  it('keeps what is saved for a model that has no place in this session, also when it is one of two copies that cannot be told apart (#14889)', () => {
     const disk = storage(), original = state('a');
     original.modelPlacement = importPlacements(original.modelPlacement, new Map([['a', { translation: [3, 0, 0], locked: false }]]));
     saveWorkspacePlacements(disk, original);
@@ -107,7 +107,7 @@ describe('workspace placement persistence (#4226)', () => {
     assert.deepEqual(read(), [3, 0, 0]);
     copies.modelPlacement = importPlacements(copies.modelPlacement, new Map([['c', { translation: [4, 0, 0], locked: false }]]));
     saveWorkspacePlacements(disk, copies);
-    assert.equal(read(), undefined);
+    assert.deepEqual(read(), [3, 0, 0], 'nor does the move of a copy replace it');
   });
 });
 

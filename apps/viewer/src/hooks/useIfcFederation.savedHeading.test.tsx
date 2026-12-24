@@ -15,6 +15,7 @@ import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useModelPlacementPersistence } from '@/components/viewer/useModelPlacementPersistence';
 import { useModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { PlacementFiles } from '@/components/viewer/reposition/PlacementFiles';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, type PlacementManifestEntry } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -27,7 +28,8 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { noteInstancedShardModel } from '@/store/instancedShardModels';
-import { cleanup, render } from '@/test/render';
+import { cleanup, click, render } from '@/test/render';
+import '@/test/download-capture';
 import { fixtureModel } from '@/test/store-fixture';
 import { markModelLoadEnded } from './modelLoadEnd';
 import { useIfcFederation } from './useIfcFederation';
@@ -789,6 +791,120 @@ it('#14889 there is no notice when a model without a saved rotation, or with a n
     await wait();
     assert.deepEqual([notices(), savedHouse()?.locked], [[], true], name);
   }
+});
+
+it('#14889 a place that was only read does not replace the one saved for the frame it comes into; one the user gives does', async () => {
+  await open('house');
+  await turn(1, [4.1, 0.3, 0.2]);
+  await open('far', 'house');
+  await turn(QUARTER);
+  const stored = savedHouse();
+  assert.equal(stored?.rotation?.angle, QUARTER);
+  await open('house', 'far');
+  assert.equal(heading().angle, 1, 'read before the far model came');
+  state().setModelPositionLocked('far', true);
+  await wait();
+  assert.deepEqual([savedHouse(), saved('far')?.locked], [stored, true]);
+  await turn(2);
+  assert.equal(savedHouse()?.rotation?.angle, 2);
+});
+
+it('#14889 moving a house onto the shared frame does not rewrite the record it was read from', async () => {
+  const turned = await saveHeading();
+  rewrite({ pivotOffset: undefined });
+  const stored = localStorage.getItem(key());
+  beforeConverged = () => wait(10); // the record is read before the house is moved
+  await open('house', 'far');
+  assert.deepEqual([corners(), heading(), localStorage.getItem(key())], [turned, { angle: QUARTER, pivot: PIVOT }, stored]);
+});
+
+it('#14889 a change of one model does not write back an older place of another', async () => {
+  await saveHeading();
+  rewrite({ rotation: { angle: 1, pivot: PIVOT } }); // as another tab does
+  state().setModelPositionLocked('far', true);
+  await wait();
+  assert.deepEqual([savedHouse()?.rotation?.angle, saved('far')?.locked], [1, true]);
+});
+
+it('#14889 the record of a source that is open twice stays, whichever copy is changed', async () => {
+  await saveHeading();
+  const stored = savedHouse();
+  state().addModel({ ...model('copy', 5, null), sourceContentHash: 'house' });
+  await wait();
+  for (const id of ['copy', 'house', 'far']) state().setModelPositionLocked(id, true);
+  await wait();
+  assert.deepEqual([savedHouse(), saved('far')?.locked], [stored, true]);
+});
+
+it('#14889 nothing is written over records that cannot be read, and the user is told', async () => {
+  await saveHeading();
+  const manifest = JSON.parse(localStorage.getItem(key())!) as PlacementManifest;
+  const damaged = JSON.stringify({ ...manifest, models: [...manifest.models, { ...manifest.models[0], instanceId: 'closed', sourceContentHash: 'closed', pivotOffset: ['x', 0, 0] }] });
+  localStorage.setItem(key(), damaged);
+  state().setModelPositionLocked('far', true);
+  await wait();
+  assert.equal(localStorage.getItem(key()), damaged);
+  assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notSaved')));
+});
+
+for (const [name, id, end, hashLater] of [
+  ['had failed before the room brought in its frame', 'mast', () => state().updateModel('mast', { loadState: 'error', loadError: 'broken' }), false],
+  ['had ended without a word before its content was known', 'boom', () => markModelLoadEnded('boom'), true],
+] as const) {
+  it(`#14889 an old record that is found when the load of its model ${name} is not taken as certain, and does not lock the model for good`, async () => {
+    await open('far', id);
+    const stored = storeOldRecord(id, PIVOT);
+    await open();
+    state().addModel({ ...model(id, 1, null), loadState: 'streaming-geometry', ...(hashLater ? { sourceContentHash: undefined } : {}) });
+    await wait();
+    end();
+    state().addModel(roomModel());
+    if (hashLater) state().updateModel(id, { sourceContentHash: id });
+    await wait();
+    assert.deepEqual([heading(id).angle, placementFor(state().modelPlacement, id).unread], [QUARTER, 'failed']);
+    assert.doesNotThrow(() => state().setModelPositionLocked(id, true));
+    await wait();
+    assert.equal(localStorage.getItem(key()), stored);
+    assert.deepEqual(getToasts().filter((item) => item.key === 'placement-session-only').map(({ message }) => message), [translate('notices.placement.sessionOnly', { models: id })]);
+  });
+}
+
+for (const [name, id, complete] of [['while it loads', 'blind', false], ['when it has loaded', 'awning', true]] as const) {
+  it(`#14889 a move begun before the saved place of a model was found does not wipe its turn and its lock (${name})`, async () => {
+    await open('far', id);
+    state().setModelRotation([id], { angle: QUARTER, pivot: PIVOT });
+    state().setModelPositionLocked(id, true);
+    await wait();
+    const stored = localStorage.getItem(key());
+    await open();
+    state().addModel({ ...model(id, 1, null), loadState: 'streaming-geometry', sourceContentHash: undefined });
+    state().addModel(roomModel());
+    await wait();
+    state().openReposition([id]);
+    state().previewModelTranslation([7, 0, 0]);
+    state().updateModel(id, { sourceContentHash: id, ...(complete ? { loadState: 'complete' as const } : {}) });
+    await wait();
+    assert.deepEqual([state().modelPlacement.preview, state().repositionOpen], [null, false]);
+    state().applyModelTranslation();
+    await wait();
+    const { rotation, locked, translation } = placementFor(state().modelPlacement, id);
+    assert.deepEqual([rotation.angle, locked, translation, localStorage.getItem(key())], [QUARTER, true, [0, 0, 0], stored]);
+  });
+}
+
+it('#14889 a heading of a model that is not drawn yet goes into a file with the frame its point is measured from', async () => {
+  await saveHeading();
+  await openWhileLoading('not drawn yet');
+  let file: Blob | undefined;
+  const before = URL.createObjectURL;
+  URL.createObjectURL = (blob: Blob | MediaSource) => { file = blob as Blob; return 'blob:placements'; };
+  try {
+    const ui = render(<PlacementFiles />);
+    click([...ui.querySelectorAll('button')].find((one) => one.textContent === translate('repositionPanel.files.exportButton'))!);
+  } finally { URL.createObjectURL = before; }
+  assert.ok(file);
+  const entry = parsePlacementManifest(await file.text()).models.find((one) => one.sourceContentHash === 'house');
+  assert.deepEqual([entry?.rotation, entry?.pivotOffset], [{ angle: QUARTER, pivot: PIVOT }, [FAR.x, FAR.y, FAR.z]]);
 });
 
 // Last: a model id that ever had instanced shapes counts as having them for good.

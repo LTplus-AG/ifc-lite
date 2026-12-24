@@ -44,6 +44,7 @@ import {
   deleteEntity,
   setPropertyValue,
   deletePropertyValue,
+  deleteAttribute,
   setAttribute,
   matrixToPlacement,
   USD_XFORMOP,
@@ -68,6 +69,7 @@ const api: CollabDocApi = {
     }),
   deletePropertyValue: (doc, path, pset, prop) => deletePropertyValue(doc, path, pset, prop),
   setAttribute: (doc, path, name, value) => setAttribute(doc, path, name, value),
+  deleteAttribute: (doc, path, name) => deleteAttribute(doc, path, name),
   setEntityPlacement: (doc, path, placement) => setEntityPlacement(doc, path, placement),
   deleteEntity: (doc, path) => deleteEntity(doc, path),
   createEntity: (doc, path, options) => {

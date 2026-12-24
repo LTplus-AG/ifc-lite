@@ -16,7 +16,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { localViewerToProjected, projectedToLocalViewer } from '@ifc-lite/geometry';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { computeTransformMatrix, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { axisAngleDegrees } from '../../components/viewer/placement/cesium-placement-math.js';
 
 import { computeCesiumModelOrigin, createCesiumBridge } from './cesium-bridge.js';
 import { projectedDeltaToViewerDelta, viewerDeltaToProjectedDelta } from './cesium-placement.js';
@@ -25,6 +26,7 @@ import { mergeMapConversion } from './effective-georef.js';
 import { resolveKmzHeading } from './kmz-export.js';
 import { spatialReferenceFromIfc } from './ifc-spatial-reference.js';
 import { refusedAxisDelta, resolveMapAxisDirection } from './map-axis-direction.js';
+import { placementTransformOf } from './placement-draft.js';
 import { computeFootprintGeoJSON, reprojectToLatLon } from './reproject.js';
 
 const CRS: ProjectedCRS = { id: 1, name: 'EPSG:32632', mapUnit: 'METRE', mapUnitScale: 1 };
@@ -66,10 +68,26 @@ describe('resolveMapAxisDirection (#6700)', () => {
     assert.ok(Math.abs(Math.hypot(d.a, d.b) - 1) < 1e-15, 'unit length');
   });
 
-  it('an absent component takes the IFC default, as every consumer did before', () => {
-    assert.deepEqual(resolveMapAxisDirection(undefined, undefined), { a: 1, b: 0 });
-    assert.deepEqual(resolveMapAxisDirection(2, undefined), { a: 1, b: 0 });
-    assert.deepEqual(resolveMapAxisDirection(undefined, 3), resolveMapAxisDirection(1, 3));
+  it('one component stated alone is no rotation, whichever one it is (#14849)', () => {
+    for (const [a, b] of [[undefined, undefined], [2, undefined], [-1, undefined], [0, undefined], [undefined, 3], [undefined, -1], [Number.NaN, undefined]] as const) {
+      assert.deepEqual(resolveMapAxisDirection(a, b), { a: 1, b: 0 }, `${a}, ${b}`);
+      assert.equal(refusedAxisDelta(a, b), 0, `${a}, ${b}`);
+    }
+  });
+
+  it('every place that reads the rotation agrees with the parser on a lone component (#14849)', () => {
+    for (const lone of [{ xAxisOrdinate: 1 }, { xAxisAbscissa: 0 }, { xAxisAbscissa: -1 }]) {
+      const mc = conversion(lone), label = JSON.stringify(lone);
+      const matrix = computeTransformMatrix(mc);
+      assert.deepEqual([matrix[0], matrix[1]], [1, 0], label);
+      const draft = placementTransformOf(mc);
+      assert.deepEqual([draft.xAxisAbscissa, draft.xAxisOrdinate], [1, 0], label);
+      assert.equal(axisAngleDegrees(mc), 0, label);
+      const operation = spatialReferenceFromIfc({ mapConversion: mc, projectedCRS: CRS, lengthUnitScale: 1 })?.localToProjected;
+      assert.deepEqual([operation?.xAxisAbscissa, operation?.xAxisOrdinate], [1, 0], label);
+      const moved = viewerDeltaToProjectedDelta(40, -25, mc, CRS, 1);
+      assert.deepEqual(moved, viewerDeltaToProjectedDelta(40, -25, conversion(), CRS, 1), label);
+    }
   });
 
   for (const [label, a, b] of NO_DIRECTION) {

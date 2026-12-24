@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { crsRequirements, diagnoseGeoreference } from './diagnose.js';
 import { AREA_OF_USE_MARGIN_DEGREES } from './area.js';
 import { DOUBLE_GEOREF_RADIUS_METRES, UNIT_MISMATCH_MIN_UNIT_RATIO } from './position.js';
+import { rotationDegrees } from './context.js';
 import { FALSE_ORIGIN_RADIUS_METRES, SITE_CONTRADICTION_KM } from './detectors/site.js';
 import { SOURCE_SCALE_RELATIVE_TOLERANCE } from './detectors/consistency.js';
 import { UNEXPLAINED_SCALE_BAND } from './detectors/units.js';
@@ -151,6 +152,14 @@ describe('rotation', () => {
   });
   it('unset axis means no turn and is fine', () => {
     expect(run(facts({}, { xAxisAbscissa: undefined, xAxisOrdinate: undefined })).findings).toEqual([]);
+  });
+  it('one component alone is read as no turn, and reported when another reader would turn the model (#14849)', () => {
+    for (const lone of [{ xAxisAbscissa: undefined, xAxisOrdinate: 0.5 }, { xAxisAbscissa: -1, xAxisOrdinate: undefined }]) {
+      const context = facts({}, lone);
+      expect(rotationDegrees(context.operation!)).toBe(0);
+      expect(run(context).findings.map((f) => f.code)).toEqual(['ROTATION_INVALID']);
+    }
+    expect(run(facts({}, { xAxisAbscissa: 1, xAxisOrdinate: undefined })).findings).toEqual([]);
   });
   it(`TrueNorth within ${TRUE_NORTH_TOLERANCE_DEGREES}° of grid north (convergence) is fine; beyond is a contradiction`, () => {
     const theta = (20 * Math.PI) / 180;

@@ -48,7 +48,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     if (fields.length === 0) return null;
     // Resolves the ids that stand for a store without a model row too: what the file states is read, never assumed (#14848).
     const dataStore = getModelForRef(get(), modelId)?.ifcDataStore;
-    const refused = mutationRefusal(get(), modelId) ?? georefEditRefusal(dataStore, fields);
+    const refused = mutationRefusal(get(), modelId) ?? georefEditRefusal(dataStore, fields, get().georefMutations.get(modelId)?.mapConversion);
     if (refused) return refused;
     const view = get().getMutationView(modelId) ?? undefined;
     set((state) => {

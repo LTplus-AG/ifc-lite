@@ -1170,6 +1170,11 @@ absent on stores not parsed from STEP here.
 `computeTransformMatrix(MapConversion)` derives the canonical 4×4 matrix
 from the current conversion, including its optional axis scale factors.
 
+`mapAxisPair(xAxisAbscissa, xAxisOrdinate)` returns the direction a map
+conversion states as `[abscissa, ordinate]`. The two attributes are a direction
+only together: with one missing it returns `[1, 0]`, no rotation, the same
+reading `computeTransformMatrix` uses.
+
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 
 ## Material occurrence precedence

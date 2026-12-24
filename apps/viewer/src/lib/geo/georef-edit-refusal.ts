@@ -8,7 +8,7 @@
  * An edit is completed with what the file states (`complete-position.ts`), so a file whose georeferencing cannot be
  * read would get a 0 for every coordinate that was not edited, although it may state another one.
  */
-import { inferMapUnitScaleFromLabel, normalizeMapUnitName, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, inferMapUnitScaleFromLabel, normalizeMapUnitName, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { refusal, type Refusal } from '@/lib/refusal';
 
 /** Without its STEP source (or a pre-extracted result, `null` for none) a store cannot say whether it is georeferenced. */
@@ -20,9 +20,15 @@ export function georeferenceKnowable(store: IfcDataStore | null | undefined): st
 export function georefEditRefusal(
   store: IfcDataStore | null | undefined,
   fields: ReadonlyArray<{ field: string; value: string | number }> = [],
+  pending?: Partial<MapConversion>,
 ): Refusal | null {
   if (!georeferenceKnowable(store)) return refusal('properties.georef.unknownInFile');
-  const unit = fields.find(({ field }) => field === 'mapUnit')?.value;
+  const edited = (name: string) => fields.find(({ field }) => field === name)?.value;
+  const stated = (axis: 'xAxisAbscissa' | 'xAxisOrdinate') => edited(axis) ?? pending?.[axis] ?? extractGeoreferencingOnDemand(store)?.mapConversion?.[axis];
+  const turns = edited('xAxisAbscissa') !== undefined || edited('xAxisOrdinate') !== undefined;
+  // One component alone is no direction (`mapAxisPair`), and the other one is not ours to make up (#14849).
+  if (turns && (stated('xAxisAbscissa') === undefined || stated('xAxisOrdinate') === undefined)) return refusal('properties.georef.axisNeedsPair');
+  const unit = edited('mapUnit');
   if (unit === undefined || String(unit).trim() === '') return null;
   // The names the reader resolves are the names the export writes; any other leaves MapUnit empty, which is the project unit.
   return inferMapUnitScaleFromLabel(normalizeMapUnitName(String(unit))) === undefined

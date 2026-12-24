@@ -95,6 +95,20 @@ export abstract class SceneInstanceLayer extends SceneCore {
     return [...seen];
   }
 
+  /** Set by a release that emptied a template, until none is left: without one, asking on every pointer move costs nothing. */
+  private holdsReleasedInstances = false;
+
+  /** Model indices of which a CPU release emptied instanced templates. They stay empty when another
+   *  model's geometry clears the released state of the scene as a whole. Empty can only mean released:
+   *  neither upload path (`uploadInstancedTemplate`, `KeyedInstancing.route`) keeps a template that has no vertices. */
+  getReleasedInstanceModelIndices(): number[] {
+    if (!this.holdsReleasedInstances) return [];
+    const seen = new Set<number>();
+    this.instancedTemplateCpu.forEach((cpu) => { if (cpu?.positions.length === 0) seen.add(cpu.modelIndex); });
+    this.holdsReleasedInstances = seen.size > 0;
+    return [...seen];
+  }
+
   /**
    * Free every instanced template owned by `modelIndex`: destroy exactly its
    * own vertex/index/instance buffers, blank its slots (leaving holes, so no
@@ -321,6 +335,11 @@ export abstract class SceneInstanceLayer extends SceneCore {
     destroyAllInstancedTemplatesIn(this, SceneInstanceLayer.lifecycleBridge);
   }
 
+  private releaseInstanceCpu(): void {
+    if (releaseInstanceVertices(this.instancedTemplateCpu)) this.holdsReleasedInstances = true;
+    this.instancePool.releaseCpuGeometry();
+  }
+
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
   releaseInstancedCpuGeometry(): void {
     const pool = this.instancePool.pool, epoch = this.clearEpoch;
@@ -330,20 +349,20 @@ export abstract class SceneInstanceLayer extends SceneCore {
         void pool.validationDone.then((ok) => {
           if (ok && this.deferredInstancedCpuReleaseEpoch === epoch && epoch === this.clearEpoch && this.instancePool.pool === pool) {
             this.deferredInstancedCpuReleaseEpoch = null;
-            releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+            this.releaseInstanceCpu();
           }
         }).catch(() => { /* swallow-ok: pool validation settles boolean; guard against mock rejection */ });
       }
       return;
     }
     this.deferredInstancedCpuReleaseEpoch = null;
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+    this.releaseInstanceCpu();
   }
   /** Complete a deferred CPU release after successful pool-rejection fallback reconstruction. */
   completeDeferredInstancedCpuRelease(): void {
     if (this.deferredInstancedCpuReleaseEpoch !== this.clearEpoch) return;
     this.deferredInstancedCpuReleaseEpoch = null;
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+    this.releaseInstanceCpu();
   }
 
   // The lifecycle helpers' view of the non-public state.

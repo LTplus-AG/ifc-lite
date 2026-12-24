@@ -27,7 +27,9 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { MeshLease } from './backing-reader';
 import { type BackingSource, GeometryUnavailableError } from './geometry-readback';
+import { type GeometryOwnerScene, modelInstancesReleased } from './geometry-owner-residency';
 import { readInstancedOccurrences } from './instanced-readback';
+import { sceneGeometryReleased, sceneHoldsReleasedShapes } from './scene-released';
 
 export interface ReadbackRaycastHost {
   pick(x: number, y: number, options?: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }):
@@ -47,11 +49,6 @@ export const DEFAULT_FEED_BYTES = 64 * 1024 * 1024;
 const MAX_SEE_THROUGH_LAYERS = 8;
 /** Instanced neighbours materialized around one hit, at most. */
 const MAX_INSTANCED_NEIGHBOURS = 256;
-
-function released(scene: object): boolean {
-  return 'isGeometryDataReleased' in scene && typeof scene.isGeometryDataReleased === 'function'
-    && scene.isGeometryDataReleased() === true;
-}
 
 function place(scene: Pick<SceneContents, 'placeAppearanceSource'>, mesh: MeshData): MeshData {
   // Backed meshes are model-local store sources; scene pieces carry the model translation.
@@ -75,6 +72,13 @@ function modelOffset(scene: Pick<SceneContents, 'placeAppearanceSource'>, modelI
   return place(scene, probe).origin ?? [0, 0, 0];
 }
 
+/** The one model whose instances this entity has: the pick pass does not name it for an instanced hit. */
+function instancedModelIndex(scene: object, expressId: number): number | undefined {
+  const { getInstancedTemplatesOf } = scene as { getInstancedTemplatesOf?: (id: number) => readonly { modelIndex: number }[] };
+  const models = new Set(getInstancedTemplatesOf?.call(scene, expressId).map((template) => template.modelIndex));
+  return models.size === 1 ? [...models][0] : undefined;
+}
+
 export class ReadbackRaycastFeeder {
   private leases: MeshLease[] = [];
   private controller: AbortController | undefined;
@@ -95,7 +99,7 @@ export class ReadbackRaycastFeeder {
   async prepare(x: number, y: number, visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null } = {}):
     Promise<FeedOutcome> {
     const scene = this.host.getScene();
-    if (!released(scene)) { this.clear(); return this.finish('resident'); }
+    if (!sceneHoldsReleasedShapes(this.host)) { this.clear(); return this.finish('resident'); }
     this.controller?.abort(new DOMException('Superseded by a newer pointer position', 'AbortError'));
     const controller = new AbortController();
     this.controller = controller;
@@ -117,6 +121,13 @@ export class ReadbackRaycastFeeder {
       }
       if (view !== this.host.readbackRaycastViewKey?.()) return this.finish('cancelled'); // a miss under an older view says nothing
       if (!hit) { this.swap([], [], { x, y }); return this.finish('no-hit'); }
+      const modelIndex = hit.modelIndex ?? instancedModelIndex(scene, hit.expressId);
+      // Only the instances of some model are released, and the ray meets something else: its shapes are in memory.
+      if (!sceneGeometryReleased(this.host) && (modelIndex === undefined
+        ? !scene.getInstancedEntityBounds(hit.expressId) : !modelInstancesReleased(scene as GeometryOwnerScene, modelIndex))) {
+        this.swap([], []);
+        return this.finish('resident');
+      }
       const modelId = this.owner(hit.expressId);
       const backing = modelId ? this.source()?.backing(modelId) : undefined;
       const complete = !!backing?.isCurrent && backing.isComplete;
@@ -125,7 +136,7 @@ export class ReadbackRaycastFeeder {
       if (!modelId || !backing || !(complete || flatOnly)) {
         throw new GeometryUnavailableError(`No complete geometry backing for entity ${hit.expressId}`);
       }
-      if (placementRotated(scene, hit.modelIndex)) {
+      if (placementRotated(scene, modelIndex)) {
         throw new GeometryUnavailableError(`Model ${modelId} is rotated; readback of rotated placements is not available yet`);
       }
       const leases: MeshLease[] = [];
@@ -157,7 +168,7 @@ export class ReadbackRaycastFeeder {
             instancedIds.add(id);
           }
           // The hit is in the placed scene frame; directory bounds are model-local sources.
-          const [dx, dy, dz] = modelOffset(scene, hit.modelIndex);
+          const [dx, dy, dz] = modelOffset(scene, modelIndex);
           const lx = p.x - dx, ly = p.y - dy, lz = p.z - dz;
           const chunks = backing.directory.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r]);
           // Greedy within the budget: a chunk that does not fit is skipped, never charged.
@@ -175,10 +186,10 @@ export class ReadbackRaycastFeeder {
         }
         // Occurrences are materialized in their model's frame: a hit that does not say which model is refused,
         // never placed as model 0's.
-        if (instancedIds.size > 0 && hit.modelIndex === undefined) {
+        if (instancedIds.size > 0 && modelIndex === undefined) {
           throw new GeometryUnavailableError(`Instanced hit ${hit.expressId} carries no model index`);
         }
-        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, hit.modelIndex!, { signal });
+        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, modelIndex!, { signal });
         if (own.meshes.length === 0 && !instanced.some((mesh) => mesh.expressId === hit.expressId)) {
           throw new GeometryUnavailableError(`Instanced entity ${hit.expressId} has no backed opaque occurrence`);
         }

@@ -5,13 +5,14 @@ import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef } from 'react';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
-import { restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey } from '@/lib/model-placement/persistence';
+import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import type { ModelPlacement } from '@/lib/model-placement/state';
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
   // move, lock, reset or import, including an edit subsequently undone.
   const automatic = useRef(new Map<string, ModelPlacement>());
+  const loading = useRef(new Map<string, LoadingPivot>());
   const restoring = useRef(false);
   const knownIdentities = useRef(new Map<string, string | undefined>());
   // The frame identity the last save/restore ran under. Compared against a
@@ -39,7 +40,7 @@ export function useModelPlacementPersistence(): void {
         if (state.modelPlacement.placements.get(id) !== placement || !fingerprint) automatic.current.delete(id);
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
-      const restored = restoreWorkspacePlacements(localStorage, state);
+      const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
       if (restored.size === 0 && revoked.size === 0) {
         if (identityCompleted) saveWorkspacePlacements(localStorage, state);
         return;
@@ -66,10 +67,23 @@ export function useModelPlacementPersistence(): void {
     }
   }, [models, anchor]);
 
-  useEffect(() => useViewerStore.subscribe((state, previous) => {
+  useEffect(() => useViewerStore.subscribe((changed, previous) => {
     // Restoration must not rewrite the saved source record (especially while
     // duplicate instances make automatic binding ambiguous).
     if (restoring.current) return;
+    // Before anything is saved, and in the same step as the load that made a model's frame known.
+    let state = changed;
+    const followed = loading.current.size > 0 && state.models !== previous.models
+      ? followLoadingPivots(loading.current, state) : state.modelPlacement;
+    if (followed !== state.modelPlacement) {
+      for (const [id, placement] of automatic.current) {
+        const now = followed.placements.get(id);
+        if (now && state.modelPlacement.placements.get(id) === placement) automatic.current.set(id, now);
+      }
+      restoring.current = true;
+      try { useViewerStore.setState({ modelPlacement: followed }); } finally { restoring.current = false; }
+      state = useViewerStore.getState();
+    }
     for (const [id, placement] of automatic.current) {
       if (state.modelPlacement.placements.get(id) !== placement) automatic.current.delete(id);
     }

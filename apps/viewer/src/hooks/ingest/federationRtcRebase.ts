@@ -28,25 +28,12 @@ import {
 import { chooseSharedRtcOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import type { Vec3 } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
-import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
+import { hasSettledGeometry, isMeshlessLandXml, meshBearingFrame } from '@/lib/render-frame/meshlessLandXml';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
 import type { PreAlignmentSnapshot } from '../../store/index.js';
 import { invalidateSpatialIndex } from '../../utils/loadingUtils.js';
 import { hasInstancedShards } from '../../store/instancedShardModels.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
-import { isLandXmlSchema } from './landXmlSemantics.js';
-
-/**
- * A model whose geometry is final. A model still streaming keeps receiving
- * batches meshed against the frame it started with, so moving what it has so
- * far would split it; it is converged when its own load settles.
- */
-function hasSettledGeometry(model: FederatedModel): boolean {
-  return !model.gaussianSplat && model.geometryResult != null
-    && model.loadState !== 'pending'
-    && model.loadState !== 'streaming-geometry'
-    && model.loadState !== 'error';
-}
 
 /**
  * The pre-alignment snapshot is the model's own frame that a later re-align
@@ -80,14 +67,13 @@ let lastRefusalKey = '';
 function adoptMeshlessLandXmlFrame(
   settled: ReadonlyArray<readonly [string, FederatedModel]>,
 ): Map<string, Vec3> {
-  const meshBearing = settled.filter(([, model]) => (model.geometryResult?.meshes.length ?? 0) > 0);
-  const frame = sharedRenderFrame(meshBearing.map(([, model]) => model));
+  const frame = meshBearingFrame(settled.map(([, model]) => model));
   const adopted = new Map<string, Vec3>();
   if (!frame) return adopted;
   const to = totalYupOffset(frame);
   for (const [modelId, model] of settled) {
     const geometry = model.geometryResult;
-    if (!model.sourceSchema || !isLandXmlSchema(model.sourceSchema) || !geometry || geometry.meshes.length !== 0) continue;
+    if (!geometry || !isMeshlessLandXml(model)) continue;
     const from = totalYupOffset(geometry.coordinateInfo);
     geometry.coordinateInfo = structuredClone(frame);
     adopted.set(modelId, { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });

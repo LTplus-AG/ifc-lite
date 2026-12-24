@@ -10,11 +10,11 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { afterEach, beforeEach, it } from 'node:test';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useModelPlacementPersistence } from '@/components/viewer/useModelPlacementPersistence';
-import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { useModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, type PlacementManifestEntry } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -52,6 +52,8 @@ END-ISO-10303-21;
 
 /** The house as a LandXML file that has lines and no surface: it takes over the shared frame, and nothing of it is moved. */
 let meshless = false;
+/** A shift the house was given of its own when it was read, along x. */
+let shift = 0;
 
 /** A model with one triangle at its own origin. The house is drawn in the frame it is given, the far model always in its own. */
 function model(id: string, loadedAt: number, frame: typeof FAR | null): FederatedModel {
@@ -61,7 +63,7 @@ function model(id: string, loadedAt: number, frame: typeof FAR | null): Federate
   return { ...fixtureModel(id), ...(id === 'far' && mapped ? { ifcDataStore: mapped } : {}), ...(lines ? { sourceSchema: 'LandXML-1.2' as const } : {}), idOffset: loadedAt * 100, maxExpressId: 9, loadedAt, loadState: 'complete', sourceContentHash: id, geometryResult: {
     totalTriangles: 1, totalVertices: 3,
     meshes: lines ? [] : [{ expressId: loadedAt * 100 + 1, positions: new Float32Array([0, 0, 0, 3, 0, 0, 3, 2, -1]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], origin: [x, y, z] } as MeshData],
-    coordinateInfo: { originShift: ZERO, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: !!frame, ...(frame ? { wasmRtcOffset: { ...frame } } : {}) } as CoordinateInfo } };
+    coordinateInfo: { originShift: id === 'house' && !frame ? { ...ZERO, x: shift } : ZERO, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: !!frame, ...(frame ? { wasmRtcOffset: { ...frame } } : {}) } as CoordinateInfo } };
 }
 
 let federation: ReturnType<typeof useIfcFederation>;
@@ -75,13 +77,11 @@ const loadFile: Parameters<typeof useIfcFederation>[0] = async (_file, target, o
   options?.onModelRegistered?.();
   await beforeConverged?.();
 };
-function Probe() { useModelPlacementPersistence(); federation = useIfcFederation(loadFile); return null; }
+/** The hooks in the order the app has them (`useModelAssetsSync`): saving hears of a change before turning does. */
+function Probe() { useModelPlacementPersistence(); useModelRotationSync(); federation = useIfcFederation(loadFile); return null; }
 
 const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }, kept = react.IS_REACT_ACT_ENVIRONMENT;
-let unsubscribe = () => {};
-before(() => { unsubscribe = subscribeModelRotationSync(); });
-after(() => { unsubscribe(); });
-beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; });
+beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; shift = 0; });
 afterEach(() => { react.IS_REACT_ACT_ENVIRONMENT = kept; cleanup(); localStorage.clear(); });
 
 /** Open one model in a fresh session, and add the other. React runs as in the browser: its effects follow each store change at once. */
@@ -119,6 +119,12 @@ async function saveHeading() {
   assert.deepEqual(corners(), PLAIN);
   await turn(QUARTER);
   return corners();
+}
+/** The same for a house that has lines only, whose corners cannot be read. */
+async function saveLines() {
+  await open('house', 'far');
+  await turn(QUARTER);
+  assert.deepEqual(savedHouse()?.rotation, { angle: QUARTER, pivot: PIVOT });
 }
 /** Change what is saved for the house. An earlier viewer did not save which frame a point was measured from. */
 function rewrite(change: Partial<PlacementManifestEntry>) {
@@ -249,25 +255,83 @@ for (const first of ['house', 'far']) {
   });
 }
 
+it('#14889 a heading an earlier viewer saved for a LandXML file without a surface is read about its point, when that file was given a shift of its own', async () => {
+  meshless = true;
+  await saveLines();
+  rewrite({ pivotOffset: undefined });
+  shift = 20_000;
+  for (const [first, second] of [['house', 'far'], ['far', 'house'], ['house', 'far']]) {
+    await open(first, second);
+    assert.deepEqual(state().models.get('house')?.geometryResult?.coordinateInfo.originShift, ZERO, 'it has taken over the whole frame');
+    assert.deepEqual(heading(), { angle: QUARTER, pivot: PIVOT }, `${first} opened first`);
+    rewrite({ pivotOffset: undefined });
+  }
+});
+
 /** The far model as a shared room brings it in: registered finished, and without the content hash that saved places need. */
 const roomModel = () => ({ ...model('far', 2, FAR), sourceContentHash: undefined });
-it('#14889 a house that is still loading when a room gives the workspace its frame gets its saved heading once it has finished', async () => {
-  const turned = await saveHeading(), before = savedHouse();
+/** The house is still being read, and a room brings in the far model meanwhile. */
+async function openWhileLoading(geometry: 'drawn' | 'not drawn yet') {
   await open('house');
-  state().updateModel('house', { loadState: 'streaming-geometry' }); // its content hash is known while it is read
+  state().updateModel('house', { loadState: 'streaming-geometry', ...(geometry === 'drawn' ? {} : { geometryResult: null }) }); // its content hash is known while it is read
   state().addModel(roomModel());
   await wait();
-  assert.deepEqual([corners(), heading().angle], [PLAIN, 0], 'not before it is known where the house stands');
-  state().openReposition(['far']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation(); // saves the workspace
+}
+const EDITS: Array<[string, () => void, moved: number, locked: boolean]> = [
+  ['left alone', () => {}, 0, false],
+  ['locked', () => state().setModelPositionLocked('house', true), 0, true],
+  ['moved', () => { state().openReposition(['house']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation(); }, 7, false],
+  ['moved and moved back', () => { EDITS[2][1](); state().undoModelTranslation(); }, 0, false],
+];
+for (const [edit, run, moved, locked] of EDITS) for (const [name, geometry, frame] of [
+  ['drawn already', 'drawn', null], ['not drawn yet', 'not drawn yet', null], ['not drawn yet, and read in the shared frame', 'not drawn yet', FAR],
+] as const) {
+  it(`#14889 a house that is still loading beside a room model keeps its saved heading: ${name}, ${edit}`, async () => {
+    const turned = await saveHeading(), before = savedHouse();
+    await openWhileLoading(geometry);
+    run();
+    await wait();
+    const place = () => { const { translation, locked: isLocked, rotation } = placementFor(state().modelPlacement, 'house'); return [translation[0], isLocked, rotation.angle]; };
+    assert.deepEqual(place(), [moved, locked, QUARTER]);
+    if (geometry === 'not drawn yet') {
+      const { geometryResult } = model('house', 1, frame);
+      state().updateModel('house', { geometryResult });
+      await wait();
+    }
+    assert.deepEqual(corners(), turned, 'while it loads');
+    state().updateModel('house', { loadState: 'complete' });
+    await wait();
+    assert.deepEqual(corners(), turned, 'when it has finished');
+    await add('more', 3); // moves the house onto the frame
+    assert.deepEqual(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
+    assert.deepEqual([corners(), place()], [turned, [moved, locked, QUARTER]]);
+    assert.deepEqual([heading(), savedHouse()?.rotation], [before?.rotation, before?.rotation]);
+    for (const first of ['house', 'far']) {
+      await open(first, first === 'house' ? 'far' : 'house');
+      assert.deepEqual([corners(), place()], [turned, [moved, locked, QUARTER]], `opened again, ${first} first`);
+    }
+  });
+}
+
+it('#14889 a heading that has followed a loading house is still taken back when a second copy of the house arrives', async () => {
+  await saveHeading();
+  await openWhileLoading('not drawn yet');
+  state().updateModel('house', { geometryResult: model('house', 1, null).geometryResult });
   await wait();
-  assert.deepEqual(savedHouse()?.rotation, before?.rotation, 'what is saved for it stays');
-  state().updateModel('house', { loadState: 'complete' });
+  assert.equal(heading().angle, QUARTER);
+  state().addModel({ ...model('copy', 5, null), sourceContentHash: 'house' });
   await wait();
+  assert.deepEqual([corners(), heading().angle], [PLAIN, 0]);
+});
+
+it('#14889 a house whose frame is known only when it has finished is turned about its saved point', async () => {
+  const turned = await saveHeading();
+  await openWhileLoading('drawn');
+  const { geometryResult } = model('house', 1, FAR);
+  state().updateModel('house', { geometryResult, loadState: 'complete' }); // in one step, as the loader does
+  await add('more', 3);
   assert.deepEqual(corners(), turned);
-  await add('more', 3); // moves the house onto the frame
-  assert.deepEqual(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
-  assert.deepEqual(corners(), turned);
-  assert.deepEqual([heading(), savedHouse()?.rotation], [before?.rotation, before?.rotation]);
+  assert.deepEqual(heading(), { angle: QUARTER, pivot: PIVOT });
 });
 
 it('#14889 a house that only loaded in part is turned about the same point, and stays where it was turned', async () => {
@@ -283,7 +347,15 @@ it('#14889 a house that only loaded in part is turned about the same point, and 
 
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {
+  // An earlier viewer saved the point in the house's own frame, and only a part of it says that it cannot be moved.
+  await saveHeading();
+  rewrite({ rotation: { angle: QUARTER, pivot: [4.1, 0.3, 0.2] }, pivotOffset: undefined });
+  await openWhileLoading('drawn');
   noteInstancedShardModel('house');
+  state().updateModel('house', { loadState: 'complete' });
+  await wait();
+  assert.deepEqual(corners(), [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
+  localStorage.clear();
   await open('house', 'far');
   assert.equal(state().models.get('house')?.geometryResult?.coordinateInfo.wasmRtcOffset, undefined);
   await turn(QUARTER, [4.1, 0.3, 0.2]);

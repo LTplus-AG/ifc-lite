@@ -14,8 +14,8 @@
 //!
 //! What is a contact is for [`super::gate`] to say; nothing is measured here.
 
-use super::gate::{Band, Side};
-use super::{Edge, Face, Refuse, Seam, Solid};
+use super::gate::{side, Side};
+use super::{planar_tolerance, Edge, Face, Refuse, Seam, Solid};
 use crate::math::v3::{add, cross, dot, norm, scale, sub, V3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -30,7 +30,6 @@ pub(super) struct Growing<'a> {
     corner_speed: Vec<Option<V3>>,
     edge_speed: Vec<Option<V3>>,
     pub convex: bool,
-    pub band: Band,
     /// Host corners inside a cutter plane, and cutter corners outside a host
     /// plane, because those two faces are in contact.
     held: FxHashSet<(u32, u32)>,
@@ -69,7 +68,7 @@ fn point_speed(normals: &[V3]) -> Option<V3> {
 
 impl<'a> Growing<'a> {
     /// `flush` are the pairs of a face of `host` and one of `solid` in contact.
-    pub fn new(host: &Solid, flush: &[(u32, u32)], solid: &'a Solid, band: Band) -> Result<Self, Refuse> {
+    pub fn new(host: &Solid, flush: &[(u32, u32)], solid: &'a Solid) -> Result<Self, Refuse> {
         let all: Vec<u32> = (0..solid.faces.len() as u32).collect();
         let own = super::reached(solid, &all, &solid.bounds, f64::INFINITY);
         let super::Reached { seams, index, .. } = own.ok_or(Refuse::Chain)?;
@@ -85,24 +84,24 @@ impl<'a> Growing<'a> {
             .iter()
             .map(|s| line_speed(solid.faces[s.left as usize].n, solid.faces[s.right as usize].n))
             .collect();
-        let convex = solid
-            .faces
-            .iter()
-            .all(|f| solid.pts.iter().all(|&p| dot(f.n, p) - f.d <= Band::at(p).along(f.n)));
+        let convex = solid.faces.iter().all(|f| {
+            let flat = planar_tolerance(&solid.bounds, f.n);
+            solid.pts.iter().all(|&p| dot(f.n, p) - f.d <= flat)
+        });
         let corner_speed = around.iter().map(|n| point_speed(n)).collect();
         let (mut held, mut raised) = (FxHashSet::default(), FxHashSet::default());
         for &(f, g) in flush {
             held.extend(host.faces[f as usize].edges.iter().map(|e| (e.0, g)));
             raised.extend(solid.faces[g as usize].edges.iter().map(|e| (e.0, f)));
         }
-        Ok(Self { solid, seams, index, corner_speed, edge_speed, convex, band, held, raised })
+        Ok(Self { solid, seams, index, corner_speed, edge_speed, convex, held, raised })
     }
 
     /// Whether host corner `v` at `p` is on the cutter's side of its face `g`.
     /// A corner on the plane is: the plane has grown past it.
     pub fn holds(&self, v: u32, p: V3, g: u32) -> Result<bool, Refuse> {
         let face = &self.solid.faces[g as usize];
-        Ok(self.held.contains(&(v, g)) || self.band.side(p, dot(face.n, p) - face.d, face.stray, face.n)? != Side::Above)
+        Ok(self.held.contains(&(v, g)) || side(p, dot(face.n, p) - face.d, face.stray, face.n)? != Side::Above)
     }
 
     /// Whether cutter corner `c` is outside the plane of host face `f`.
@@ -111,7 +110,7 @@ impl<'a> Growing<'a> {
             return Ok(true);
         }
         let p = self.solid.pts[c as usize];
-        match self.band.side(p, dot(face.n, p) - face.d, face.stray, face.n)? {
+        match side(p, dot(face.n, p) - face.d, face.stray, face.n)? {
             Side::Contact => {}
             side => return Ok(side == Side::Above),
         }
@@ -138,7 +137,7 @@ impl<'a> Growing<'a> {
         let at = dot(cross(sub(k0, a), k_dir), across) / (size * size);
         let place = add(a, scale(e, at.clamp(0.0, 1.0)));
         // Both lines run between stored corners: neither strays from itself.
-        match self.band.side(place, gap, 0.0, scale(across, 1.0 / size))? {
+        match side(place, gap, 0.0, scale(across, 1.0 / size))? {
             Side::Contact => {}
             side => return Ok((side == Side::Above, false)),
         }

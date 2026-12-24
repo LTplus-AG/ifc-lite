@@ -11,7 +11,6 @@
 use super::clear;
 use super::cut::subtract;
 use super::emit::emit;
-use super::gate::Band;
 use super::{intake, Budget, Refuse, Solid};
 use crate::mesh::Mesh;
 use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
@@ -50,8 +49,7 @@ impl Work<'_> {
         for cutter in cutters {
             self.budget.spend(1, self.host.iter().map(|body| body.faces.len()).sum())?;
             for body in &mut self.host {
-                let band = Band::over(&body.bounds, &cutter.bounds);
-                let change = subtract(body, &cutter, band, &self.budget)?;
+                let change = subtract(body, &cutter, &self.budget)?;
                 let same = change.as_ref().is_none_or(|change| change.keeps(body));
                 if same && clear::proven(body, &cutter, self.mesh, &self.earlier, &self.budget)? {
                     continue;

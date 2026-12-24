@@ -11,8 +11,8 @@
 //! joining two faces drops the edge they shared.
 
 use super::cut::{Change, Redrawn};
-use super::gate::{touching, Band};
-use super::{Edge, Refuse, Solid};
+use super::gate::same;
+use super::{planar_tolerance, Edge, Face, Refuse, Solid};
 use crate::math::aabb::Aabb3;
 use crate::math::v3::{dot, sub, V3};
 use rustc_hash::FxHashMap;
@@ -42,21 +42,29 @@ fn cancel(edges: &mut Vec<Edge>) -> Result<(), Refuse> {
 }
 
 impl Change {
-    pub(super) fn tidy(&mut self, host: &Solid) -> Result<(), Refuse> {
+    /// `corners` of the points are the cutter's own, before the crossings.
+    pub(super) fn tidy(&mut self, host: &Solid, corners: usize) -> Result<(), Refuse> {
         let base = host.pts.len() as u32;
+        let crossings = base + corners as u32;
         let own = &self.pts;
         let at = |v: u32| -> V3 {
             if v < base { host.pts[v as usize] } else { own[(v - base) as usize] }
         };
         let mut parent: FxHashMap<u32, u32> = FxHashMap::default();
         for &(a, b) in self.faces.iter().flat_map(|r| &r.face.edges) {
-            // Authored points keep their places and their short edges.
-            if a.max(b) < base || !touching(at(a), at(b)) {
+            // Both solids keep the short edges they came with.
+            if a.max(b) < crossings || !same(at(a), at(b))? {
                 continue;
             }
             let (a, b) = (find(&parent, a), find(&parent, b));
             if a != b && a.max(b) >= base {
                 parent.insert(a.max(b), a.min(b));
+            }
+        }
+        // Point by point, not only link by link.
+        for &v in parent.keys() {
+            if !same(at(v), at(find(&parent, v)))? {
+                return Err(Refuse::Unsure);
             }
         }
         for Redrawn { face, .. } in &mut self.faces {
@@ -72,6 +80,8 @@ impl Change {
             let mut bounds = if place.is_some() { face.bounds } else { Aabb3::EMPTY };
             face.edges.iter().for_each(|e| bounds.extend(at(e.0)));
             face.bounds = bounds;
+            // Joined points can be off the plane by as much as they were moved.
+            face.stray = face.edges.iter().map(|e| off(face, at(e.0))).fold(face.stray, f64::max);
         }
         Ok(())
     }
@@ -88,6 +98,11 @@ impl Change {
                 now == before
             })
     }
+}
+
+/// How far `p` is off the plane of `face`.
+fn off(face: &Face, p: V3) -> f64 {
+    (dot(face.n, p) - face.d).abs()
 }
 
 /// Two touched faces in one plane with a common edge are one face.
@@ -115,8 +130,8 @@ fn join_coplanar(all: &mut [Redrawn], at: &impl Fn(u32) -> V3) -> Result<(), Ref
                 continue;
             }
             let mut edges = second.face.edges.iter().chain(&second.far);
-            let on = |p: V3| (dot(first.n, p) - first.d).abs() <= 2.0 * Band::at(p).along(first.n);
-            if edges.all(|e| on(at(e.0))) {
+            let flat = planar_tolerance(&first.bounds.union(&second.face.bounds), first.n);
+            if edges.all(|e| off(first, at(e.0)) <= flat) {
                 into.insert(j, i);
             }
         }
@@ -128,9 +143,12 @@ fn join_coplanar(all: &mut [Redrawn], at: &impl Fn(u32) -> V3) -> Result<(), Ref
             let edges = std::mem::take(&mut all[j as usize].face.edges);
             let far = std::mem::take(&mut all[j as usize].far);
             let bounds = all[j as usize].face.bounds;
-            all[i].face.edges.extend(edges);
+            let whole = &mut all[i].face;
+            let stray = edges.iter().chain(&far).map(|e| off(whole, at(e.0))).fold(whole.stray, f64::max);
+            whole.stray = stray;
+            whole.edges.extend(edges);
+            whole.bounds = whole.bounds.union(&bounds);
             all[i].far.extend(far);
-            all[i].face.bounds = all[i].face.bounds.union(&bounds);
             joined.push(i);
         }
     }

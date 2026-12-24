@@ -5,6 +5,7 @@
 //! Is a point on a face's plane inside its outline, and is a point inside a
 //! solid?
 
+use super::gate::NEAR;
 use super::{Edge, Face, Refuse, Solid};
 use crate::math::v3::{add, cross, dot, norm, scale, sub, V3};
 
@@ -27,8 +28,10 @@ fn distance_to_segment(p: V3, a: V3, b: V3) -> f64 {
     norm(sub(p, add(a, scale(ab, t))))
 }
 
-/// Even-odd reading of `p` against the outline, and the edges within `reach`.
-fn read(p: V3, face: &Face, pts: &[V3], reach: f64) -> (bool, Vec<Edge>) {
+/// Even-odd reading of `p` against the outline, and the edges so close to it
+/// that a line through `p` can come within [`NEAR`] of them.
+fn read(p: V3, face: &Face, pts: &[V3]) -> (bool, Vec<Edge>) {
+    let reach = 4.0 * NEAR;
     let [u, v] = view(face.n);
     let (x, y) = (p[u], p[v]);
     let mut inside = false;
@@ -62,10 +65,9 @@ pub(super) fn crossed_inside(
     p: V3,
     face: &Face,
     pts: &[V3],
-    band: f64,
     outside: impl Fn(Edge) -> Result<(bool, bool), Refuse>,
 ) -> Result<Option<Vec<Edge>>, Refuse> {
-    let (inside, close) = read(p, face, pts, 4.0 * band);
+    let (inside, close) = read(p, face, pts);
     if close.is_empty() {
         return Ok(inside.then(Vec::new));
     }
@@ -96,7 +98,7 @@ pub(super) fn crossed_inside(
 
 /// Whether `p` is inside `solid`; `None` when it is on the surface or no
 /// probe direction misses every edge.
-pub(super) fn contains(solid: &Solid, p: V3, band: f64) -> Option<bool> {
+pub(super) fn contains(solid: &Solid, p: V3) -> Option<bool> {
     const PROBES: [V3; 3] = [
         [0.812_376_1, 0.471_298_7, 0.343_117_9],
         [-0.310_472_3, 0.843_917_1, 0.437_512_7],
@@ -107,8 +109,8 @@ pub(super) fn contains(solid: &Solid, p: V3, band: f64) -> Option<bool> {
         for face in &solid.faces {
             let height = face.d - dot(face.n, p);
             let slope = dot(face.n, dir);
-            if height.abs() <= band {
-                let (over, close) = read(p, face, &solid.pts, 4.0 * band);
+            if height.abs() <= NEAR {
+                let (over, close) = read(p, face, &solid.pts);
                 if over || !close.is_empty() {
                     return None;
                 }
@@ -118,7 +120,7 @@ pub(super) fn contains(solid: &Solid, p: V3, band: f64) -> Option<bool> {
                 continue;
             }
             let q = add(p, scale(dir, height / slope));
-            let (over, close) = read(q, face, &solid.pts, 4.0 * band);
+            let (over, close) = read(q, face, &solid.pts);
             if !close.is_empty() {
                 continue 'probe;
             }

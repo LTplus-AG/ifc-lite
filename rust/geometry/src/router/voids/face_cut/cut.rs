@@ -14,7 +14,7 @@
 //! Every edge piece and every seam is handed to exactly two faces in opposite
 //! directions, so the result is closed because the operands were.
 
-use super::gate::{flush, touching, Band};
+use super::gate::{explained, flush, same, NEAR};
 use super::intervals::{pair, pieces, settle, Event, Touches};
 use super::polygon::{contains, crossed_inside};
 use super::ties::Growing;
@@ -64,20 +64,19 @@ struct Cut<'a> {
 
 /// `Ok(None)` when no crossing was found. That rests on the faces' planes, so
 /// [`super::clear`] has to agree.
-pub(super) fn subtract(host: &Solid, cutter: &Solid, band: Band, budget: &Budget) -> Result<Option<Change>, Refuse> {
-    let pad = band.reach();
-    if !near(&host.bounds, &cutter.bounds, pad) {
+pub(super) fn subtract(host: &Solid, cutter: &Solid, budget: &Budget) -> Result<Option<Change>, Refuse> {
+    if !near(&host.bounds, &cutter.bounds, NEAR) {
         return Ok(None);
     }
     let faces: Vec<u32> = (0..host.faces.len() as u32)
-        .filter(|&f| near(&host.faces[f as usize].bounds, &cutter.bounds, pad))
+        .filter(|&f| near(&host.faces[f as usize].bounds, &cutter.bounds, NEAR))
         .collect();
     // Every corner and every face the cutter reaches is held against its planes.
     budget.spend(cutter.faces.len() + faces.len(), cutter.pts.len())?;
     budget.spend(2, faces.iter().map(|&f| host.faces[f as usize].edges.len()).sum())?;
-    let flush = flush(host, &faces, cutter, band, budget)?;
-    let grow = Growing::new(host, &flush, cutter, band)?;
-    let near = reached(host, &faces, &cutter.bounds, pad).ok_or(Refuse::Chain)?;
+    let flush = flush(host, &faces, cutter, budget)?;
+    let grow = Growing::new(host, &flush, cutter)?;
+    let near = reached(host, &faces, &cutter.bounds, NEAR).ok_or(Refuse::Chain)?;
     let mut cut = Cut {
         host,
         grow: &grow,
@@ -115,21 +114,32 @@ fn meet(a: V3, b: V3, n: V3, d: f64) -> f64 {
 
 /// The point at `t` from [`meet`], but where the contact rule moved an end
 /// across, on the plane itself: a host face stays flat, and the opening ends on
-/// it instead of up to a band before it.
+/// it instead of just before it.
 fn on_plane(a: V3, b: V3, n: V3, d: f64, t: f64) -> V3 {
     let (da, db) = (dot(n, a) - d, dot(n, b) - d);
     let at = |t: f64| add(a, scale(sub(b, a), t));
     let (end, beyond) = (at(t), at(da / (da - db)));
-    if touching(end, beyond) { beyond } else { end }
+    if same(end, beyond) == Ok(true) { beyond } else { end }
 }
 
-/// How far along `a -> b` the point `p` lies, if it is on that line's stretch
-/// between the two or one contact away from it.
-fn stretch(a: V3, b: V3, p: V3) -> Option<f64> {
+/// How far along `a -> b` the point `p` lies, `None` past its ends. It was met
+/// in contact with that line, so beside it there is only the same place.
+fn stretch(a: V3, b: V3, p: V3) -> Result<Option<f64>, Refuse> {
     let length = norm(sub(b, a));
     let along = scale(sub(b, a), 1.0 / length);
     let at = dot(sub(p, a), along);
-    touching(p, add(a, scale(along, at.clamp(0.0, length)))).then_some(at)
+    let nearest = add(a, scale(along, at.clamp(0.0, length)));
+    match same(p, nearest)? {
+        true => Ok(Some(at)),
+        false if (0.0..=length).contains(&at) => Err(Refuse::Unsure),
+        false => Ok(None),
+    }
+}
+
+/// How far two of these points on a line along `dir` can be from each other and
+/// still be one: at the place where storing them moves them least.
+fn same_along(points: impl IntoIterator<Item = V3>, dir: V3) -> f64 {
+    points.into_iter().map(|p| explained(p, p, dir)).fold(f64::INFINITY, f64::min)
 }
 
 impl Cut<'_> {
@@ -140,7 +150,6 @@ impl Cut<'_> {
 
     fn cross_host_edges(&mut self) -> Result<(), Refuse> {
         let cutter = self.grow.solid;
-        let pad = self.grow.band.reach();
         for e in 0..self.near.seams.len() {
             crate::progress::tick();
             let seam = self.near.seams[e];
@@ -148,7 +157,7 @@ impl Cut<'_> {
             let [a, b] = ends.map(|v| self.host.pts[v as usize]);
             let reach = edge_bounds(&self.host.pts, &[seam.ends, (seam.ends.1, seam.ends.0)]);
             for (g, face) in cutter.faces.iter().enumerate() {
-                if !near(&reach, &face.bounds, pad) {
+                if !near(&reach, &face.bounds, NEAR) {
                     continue;
                 }
                 let g = g as u32;
@@ -159,7 +168,7 @@ impl Cut<'_> {
                 self.budget.spend(1, face.edges.len())?;
                 let t = meet(a, b, face.n, face.d);
                 let p = add(a, scale(sub(b, a), t));
-                let hit = crossed_inside(p, face, &cutter.pts, pad, |(u, v)| {
+                let hit = crossed_inside(p, face, &cutter.pts, |(u, v)| {
                     let k = self.grow.index[&(u.min(v), u.max(v))];
                     let (left, contact) = self.grow.passes(a, b, k)?;
                     Ok(((left == (u < v)) != from_inside, contact))
@@ -170,7 +179,7 @@ impl Cut<'_> {
                 let id = self.point(p);
                 for (u, v) in met {
                     let (u, v) = (u.min(v), u.max(v));
-                    if let Some(at) = stretch(cutter.pts[u as usize], cutter.pts[v as usize], p) {
+                    if let Some(at) = stretch(cutter.pts[u as usize], cutter.pts[v as usize], p)? {
                         self.cutter_touches[self.grow.index[&(u, v)] as usize].add(at, id);
                     }
                 }
@@ -185,7 +194,6 @@ impl Cut<'_> {
 
     fn cross_cutter_edges(&mut self) -> Result<(), Refuse> {
         let cutter = self.grow.solid;
-        let pad = self.grow.band.reach();
         for k in 0..self.grow.seams.len() {
             crate::progress::tick();
             let seam = self.grow.seams[k];
@@ -194,7 +202,7 @@ impl Cut<'_> {
             for i in 0..self.faces.len() {
                 let f = self.faces[i];
                 let face = &self.host.faces[f as usize];
-                if !near(&reach, &face.bounds, pad) {
+                if !near(&reach, &face.bounds, NEAR) {
                     continue;
                 }
                 let from_above = self.grow.above(seam.ends.0, f, face)?;
@@ -204,7 +212,7 @@ impl Cut<'_> {
                 self.budget.spend(1, face.edges.len())?;
                 let t = meet(c, d, face.n, face.d);
                 let p = on_plane(c, d, face.n, face.d, t);
-                let hit = crossed_inside(p, face, &self.host.pts, pad, |(u, v)| {
+                let hit = crossed_inside(p, face, &self.host.pts, |(u, v)| {
                     let (a, b) = (self.host.pts[u as usize], self.host.pts[v as usize]);
                     // Asked low to high, like the host edge's own question.
                     let (left, contact) = if u < v {
@@ -221,7 +229,7 @@ impl Cut<'_> {
                 let id = self.point(p);
                 for (u, v) in met {
                     let (u, v) = (u.min(v), u.max(v));
-                    let on = stretch(self.host.pts[u as usize], self.host.pts[v as usize], p);
+                    let on = stretch(self.host.pts[u as usize], self.host.pts[v as usize], p)?;
                     if let (Some(at), Some(&e)) = (on, self.near.index.get(&(u, v))) {
                         self.host_touches[e as usize].add(at, id);
                     }
@@ -238,11 +246,10 @@ impl Cut<'_> {
     /// Which reached host corners are inside the cutter.
     fn host_corners(&self) -> Result<FxHashMap<u32, bool>, Refuse> {
         let cutter = self.grow.solid;
-        let pad = self.grow.band.reach();
         let mut known = FxHashMap::default();
         for v in self.near.seams.iter().flat_map(|s| [s.ends.0, s.ends.1]) {
             let p = self.host.pts[v as usize];
-            if (0..3).any(|k| p[k] < cutter.bounds.min[k] - pad || p[k] > cutter.bounds.max[k] + pad) {
+            if (0..3).any(|k| p[k] < cutter.bounds.min[k] - NEAR || p[k] > cutter.bounds.max[k] + NEAR) {
                 known.insert(v, false);
             } else if self.grow.convex {
                 let mut inside = true;
@@ -252,36 +259,34 @@ impl Cut<'_> {
                 known.insert(v, inside);
             }
         }
-        settle(&self.near.seams, &self.host_events, known, 4.0 * pad, |v| {
+        settle(&self.near.seams, &self.host_events, known, |v| {
             self.budget.spend(3, cutter.edge_count())?;
-            Ok(contains(cutter, self.host.pts[v as usize], pad))
+            Ok(contains(cutter, self.host.pts[v as usize]))
         })
     }
 
     /// Which cutter corners are inside the host.
     fn cutter_corners(&self) -> Result<FxHashMap<u32, bool>, Refuse> {
-        let pad = self.grow.band.reach();
         let mut known = FxHashMap::default();
         for (v, p) in self.grow.solid.pts.iter().enumerate() {
             let bounds = &self.host.bounds;
-            if (0..3).any(|k| p[k] < bounds.min[k] - pad || p[k] > bounds.max[k] + pad) {
+            if (0..3).any(|k| p[k] < bounds.min[k] - NEAR || p[k] > bounds.max[k] + NEAR) {
                 known.insert(v as u32, false);
             }
         }
-        settle(&self.grow.seams, &self.cutter_events, known, 4.0 * pad, |v| {
+        settle(&self.grow.seams, &self.cutter_events, known, |v| {
             self.budget.spend(3, self.host.edge_count())?;
-            Ok(contains(self.host, self.grow.solid.pts[v as usize], pad))
+            Ok(contains(self.host, self.grow.solid.pts[v as usize]))
         })
     }
 
     /// The kept pieces of an edge from `a` to `b`, low to high end, with every
     /// point that touches them as a corner.
     fn kept(&self, ends: Edge, line: [V3; 2], inside: (bool, bool), events: &[Event], touches: &Touches, keep: bool) -> Result<Vec<Edge>, Refuse> {
-        let kept = pieces(ends, inside, events, keep, 16.0 * self.grow.band.reach())?;
         let whole = sub(line[1], line[0]);
         let length = norm(whole);
-        let slack = 1.5 * self.grow.band.along(scale(whole, 1.0 / length));
-        Ok(touches.split(kept, ends, length, events, slack))
+        let same = same_along(line, scale(whole, 1.0 / length));
+        touches.split(pieces(ends, inside, events, keep, same)?, ends, length, events, same)
     }
 
     /// The seams of host face `f`, in the direction `f` runs them.
@@ -290,9 +295,10 @@ impl Cut<'_> {
         let along = cross(ng, nf);
         let along = scale(along, 1.0 / norm(along).max(f64::MIN_POSITIVE));
         let base = self.host.pts.len();
-        let place = |m: &Mark| (dot(along, self.pts[m.id as usize - base]), m.id);
+        let at = |m: &Mark| self.pts[m.id as usize - base];
+        let place = |m: &Mark| (dot(along, at(m)), m.id);
         let pick = |starts: bool| marks.iter().filter(|m| m.starts == starts).map(place).collect();
-        pair(pick(true), pick(false), 16.0 * self.grow.band.reach())
+        pair(pick(true), pick(false), same_along(marks.iter().map(at), along))
     }
 
     fn assemble(
@@ -358,7 +364,7 @@ impl Cut<'_> {
             return Ok(None);
         }
         let mut change = Change { faces, pts: self.pts };
-        change.tidy(self.host)?;
+        change.tidy(self.host, self.grow.solid.pts.len())?;
         Ok(Some(change))
     }
 }

@@ -5,6 +5,7 @@
 //! The one-dimensional half of a cut: which stretches of an edge or of a
 //! face-to-face line are inside, read from the crossings on it.
 
+use super::gate::{one, NEAR};
 use super::{Edge, Refuse, Seam};
 use rustc_hash::FxHashMap;
 
@@ -16,17 +17,22 @@ pub(super) struct Event {
     pub id: u32,
 }
 
-/// Join the i-th start to the i-th end along a line. Crossings closer than
-/// `slack` may come in either order.
-pub(super) fn pair(mut starts: Vec<(f64, u32)>, mut ends: Vec<(f64, u32)>, slack: f64) -> Result<Vec<Edge>, Refuse> {
+/// Join the i-th start to the i-th end along a line. Crossings at one place,
+/// no more than `same` apart, may come in either order; any others are apart.
+pub(super) fn pair(mut starts: Vec<(f64, u32)>, mut ends: Vec<(f64, u32)>, same: f64) -> Result<Vec<Edge>, Refuse> {
     if starts.len() != ends.len() {
         return Err(Refuse::Chain);
     }
     let order = |a: &(f64, u32), b: &(f64, u32)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
     starts.sort_by(order);
     ends.sort_by(order);
-    let forward = starts.iter().zip(&ends).all(|(s, e)| e.0 >= s.0 - slack);
-    let apart = starts.iter().skip(1).zip(&ends).all(|(s, e)| s.0 >= e.0 - slack);
+    let mut places: Vec<f64> = starts.iter().chain(&ends).map(|(at, _)| *at).collect();
+    places.sort_by(f64::total_cmp);
+    for next in places.windows(2) {
+        one(next[1] - next[0], same)?;
+    }
+    let forward = starts.iter().zip(&ends).all(|(s, e)| e.0 >= s.0 - same);
+    let apart = starts.iter().skip(1).zip(&ends).all(|(s, e)| s.0 >= e.0 - same);
     if !forward || !apart {
         return Err(Refuse::Chain);
     }
@@ -39,7 +45,7 @@ pub(super) fn pieces(
     inside: (bool, bool),
     events: &[Event],
     keep: bool,
-    slack: f64,
+    same: f64,
 ) -> Result<Vec<Edge>, Refuse> {
     if events.is_empty() {
         return if inside.0 != inside.1 {
@@ -59,7 +65,7 @@ pub(super) fn pieces(
     if inside.1 == keep {
         stops.push((f64::INFINITY, ends.1));
     }
-    pair(starts, stops, slack)
+    pair(starts, stops, same)
 }
 
 /// Points of other edges that lie on an edge, in contact with it.
@@ -78,10 +84,10 @@ impl Touches {
     /// Make the points on each kept piece corners of it, so that an outline
     /// running back along the piece uses the same edges and cancels. One at
     /// the end of a piece gives a step of no size, which `tidy` takes out.
-    /// `length` is the edge's, `slack` the band along it.
-    pub fn split(&self, kept: Vec<Edge>, ends: Edge, length: f64, events: &[Event], slack: f64) -> Vec<Edge> {
+    /// `length` is the edge's, `same` as for [`pair`].
+    pub fn split(&self, kept: Vec<Edge>, ends: Edge, length: f64, events: &[Event], same: f64) -> Result<Vec<Edge>, Refuse> {
         if self.0.is_empty() {
-            return kept;
+            return Ok(kept);
         }
         let place = |id: u32| match events.iter().find(|e| e.id == id) {
             Some(event) => event.at,
@@ -92,7 +98,12 @@ impl Touches {
         on.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut out = Vec::with_capacity(kept.len() + on.len());
         for (a, b) in kept {
-            let (from, to) = (place(a) - slack, place(b) + slack);
+            let (from, to) = (place(a), place(b));
+            for (at, _) in &on {
+                one(at - from, same)?;
+                one(at - to, same)?;
+            }
+            let (from, to) = (from - same, to + same);
             let mut last = a;
             for &(_, id) in on.iter().filter(|(at, _)| *at >= from && *at <= to) {
                 out.push((last, id));
@@ -100,7 +111,7 @@ impl Touches {
             }
             out.push((last, b));
         }
-        out
+        Ok(out)
     }
 }
 
@@ -110,7 +121,8 @@ enum Says {
     Same,
 }
 
-fn read(events: &[Event], tie: f64) -> Result<Says, Refuse> {
+/// Crossings closer than [`NEAR`] are one place here, or [`pair`] refuses them.
+fn read(events: &[Event]) -> Result<Says, Refuse> {
     let first = |enters: bool| {
         events.iter().filter(|e| e.enters == enters).map(|e| e.at).fold(f64::INFINITY, f64::min)
     };
@@ -120,8 +132,8 @@ fn read(events: &[Event], tie: f64) -> Result<Says, Refuse> {
         (i, o) if i == o + 1 => Ok(Says::Ends(false, true)),
         (i, o) if i + 1 == o => Ok(Says::Ends(true, false)),
         (i, o) if i != o => Err(Refuse::Chain),
-        _ if first(true) + tie < first(false) => Ok(Says::Ends(false, false)),
-        _ if first(false) + tie < first(true) => Ok(Says::Ends(true, true)),
+        _ if first(true) + NEAR <= first(false) => Ok(Says::Ends(false, false)),
+        _ if first(false) + NEAR <= first(true) => Ok(Says::Ends(true, true)),
         _ => Ok(Says::Same),
     }
 }
@@ -132,13 +144,12 @@ pub(super) fn settle(
     seams: &[Seam],
     events: &[Vec<Event>],
     mut known: FxHashMap<u32, bool>,
-    tie: f64,
     probe: impl Fn(u32) -> Result<Option<bool>, Refuse>,
 ) -> Result<FxHashMap<u32, bool>, Refuse> {
     // Corners joined by an edge that says they agree.
     let mut agree: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for (seam, events) in seams.iter().zip(events) {
-        match read(events, tie)? {
+        match read(events)? {
             Says::Ends(a, b) => {
                 note(&mut known, seam.ends.0, a)?;
                 note(&mut known, seam.ends.1, b)?;

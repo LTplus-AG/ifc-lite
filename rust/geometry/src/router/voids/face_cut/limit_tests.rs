@@ -6,8 +6,9 @@
 
 use super::clear::{proven, reaches_into};
 use super::cut::subtract;
-use super::gate::{Band, Side};
-use super::tests::{block, cut_some, hole, prism, shape, wall, window};
+use super::gate::{side, Side, NEAR};
+use super::intervals::{pieces, Event};
+use super::tests::{block, check, cut_some, hole, prism, shape, wall, window};
 use super::{intake, Budget, Refuse};
 use crate::mesh_check::signed_volume;
 use crate::router::voids::CutterKind;
@@ -34,25 +35,17 @@ fn slab_with_plateau(z: f64, rise: f64) -> Mesh {
     mesh
 }
 
-/// A plateau of 0.18 mm is far from the rounding of heights near zero, however
-/// far out in x the slab stands. A recess of 0.06 mm in it was once taken for a
-/// miss, because the plateau counted as part of the flat top. Alone, and beside
-/// a hole that is cut as it should be.
+/// A recess of 0.06 mm in a plateau of 0.18 mm was once taken for a miss,
+/// because the plateau counted as part of the flat top. Alone, and beside a hole
+/// that is cut as it should be: the slab goes the other way with both.
 #[test]
 fn a_shallow_recess_in_a_low_plateau_is_no_miss() {
     let slab = slab_with_plateau(0.0, 1.8e-4);
     let recess = hole([511.75, -0.25, 1.2e-4], [512.25, 0.25, 0.2]);
     let shaft = hole([510.25, -1.75, -1.0], [510.75, -1.25, 1.0]);
-    for (openings, volume) in [
-        (vec![recess.clone()], 0.25 * 6.0e-5),
-        (vec![recess.clone(), shaft.clone()], 0.25 * 6.0e-5 + 0.25 * 0.3),
-        (vec![shaft, recess], 0.25 * 6.0e-5 + 0.25 * 0.3),
-    ] {
-        let (mesh, left) = cut_some(&slab, openings).expect("cut");
-        assert_eq!(left, 0, "the recess was missed");
-        assert!(crate::exact_topology::strict_closed_mesh(&mesh));
-        let removed = signed_volume(&slab) - signed_volume(&mesh);
-        assert!((removed - volume).abs() < 1.0e-7, "removed {removed} instead of {volume}");
+    assert!(cut_some(&slab, vec![shaft.clone()]).is_some());
+    for openings in [vec![recess.clone()], vec![recess.clone(), shaft.clone()], vec![shaft, recess]] {
+        assert!(cut_some(&slab, openings).is_none());
     }
 }
 
@@ -75,7 +68,7 @@ fn a_miss_has_to_be_proven_from_the_triangles() {
     assert!(clear([510.1, -1.9, 0.0], [510.9, -1.1, 0.2]), "on the border");
 }
 
-/// Two low plateaus facing each other, each within the band of its border: the
+/// Two low plateaus facing each other, each counted to its border's face: the
 /// borders are 90 um apart, the plateaus 32 um inside each other. Every single
 /// face would pass; the pair must not, and neither may the proof.
 #[test]
@@ -96,8 +89,7 @@ fn plateaus_that_meet_behind_their_borders_are_no_miss() {
     assert!(cutter[0].bounds.min[2] < body[0].bounds.max[2] - 3.0e-5, "premise: they overlap");
     let budget = Budget::new(100_000);
     assert_eq!(proven(&body[0], &cutter[0], &slab, &[], &budget), Ok(false));
-    let band = Band::over(&body[0].bounds, &cutter[0].bounds);
-    assert!(subtract(&body[0], &cutter[0], band, &budget).is_err());
+    assert!(subtract(&body[0], &cutter[0], &budget).is_err());
     assert!(cut_some(&slab, vec![opening]).is_none());
 }
 
@@ -144,25 +136,53 @@ fn a_skin_under_a_low_plateau_is_no_contact() {
 }
 
 /// How far an opening reaches past the wall says nothing about the skin it
-/// leaves: 100 um at the back of a niche that starts 900 m before the wall, and
-/// two steps of f32 storage 512 m out.
+/// leaves: 1.1 mm at the back of a niche is cut and 0.1 mm refused, also when
+/// the niche starts 900 m before the wall. So are two steps of f32 storage, 61 um,
+/// 512 m out.
 #[test]
 fn a_skin_is_measured_where_it_is() {
     let long = hole([2.0, -900.0, 1.0], [3.0, 0.2999, 2.0]);
     let far = block([0.0, 511.75, 0.0], [10.0, 512.0, 3.0]);
     let near_far = hole([2.0, 511.0, 1.0], [3.0, 512.0 - 2.0_f64.powi(-14), 2.0]);
-    for (host, opening, left) in [(wall(), long, 8.7001), (far, near_far, 7.25 + 2.0_f64.powi(-14))] {
-        // Kept or refused, but never gone.
-        if let Some((mesh, _)) = cut_some(&host, vec![opening]) {
-            let volume = signed_volume(&mesh);
-            assert!((volume - left).abs() < 1.0e-5, "{volume} instead of {left}");
+    assert!(cut_some(&wall(), vec![long]).is_none());
+    assert!(cut_some(&far, vec![near_far]).is_none());
+    for front in [-9.0, -900.0] {
+        for (back, left) in [(0.2989, 8.7011), (0.3, 8.7)] {
+            check(&wall(), vec![hole([2.0, front, 1.0], [3.0, back, 2.0])], left);
         }
     }
-    // The same niche starting nearby is cut, and so is one flush with the back.
-    for (back, left) in [(0.2999, 8.7001), (0.3, 8.7)] {
-        let (mesh, _) = cut_some(&wall(), vec![hole([2.0, -9.0, 1.0], [3.0, back, 2.0])]).expect("cut");
-        assert!((signed_volume(&mesh) - left).abs() < 1.0e-5, "{back}");
+}
+
+/// The opening ends two steps of f32 storage, 122 um, inside the wall 900 m out,
+/// once below the wall's top and once above it. Neither the strip that stays nor
+/// a part of it may fold onto the wall's end.
+#[test]
+fn a_strip_of_two_steps_is_not_folded_away() {
+    let far = block([900.0, 0.0, 0.0], [904.0, 1.0, 1.0]);
+    let from = |x: f64, top: f64| vec![hole([x, -1.0, -1.0], [902.0, 2.0, top])];
+    for top in [0.75, 2.0] {
+        assert!(cut_some(&far, from(900.0 + 2.0_f64.powi(-13), top)).is_none(), "up to {top}");
+        // 18 steps, 1.1 mm, are a strip. One is rounding: that is the wall's end.
+        for (steps, strip) in [(18.0, 18.0 * 2.0_f64.powi(-14)), (1.0, 0.0), (0.0, 0.0)] {
+            check(&far, from(900.0 + steps * 2.0_f64.powi(-14), top), 4.0 - (2.0 - strip) * top.min(1.0));
+        }
     }
+}
+
+/// On an edge from outside to outside, leaving 0.4 mm before entering is no
+/// order of crossings, and 0.4 mm the right way round is too thin to be sure.
+/// Only at one place does their order not matter.
+#[test]
+fn crossings_that_come_the_wrong_way_round_are_refused() {
+    let run = |enters: f64, leaves: f64| {
+        let events = [Event { at: leaves, enters: false, id: 2 }, Event { at: enters, enters: true, id: 3 }];
+        pieces((0, 1), (false, false), &events, false, 1.0e-7)
+    };
+    assert_eq!(run(0.1004, 0.1), Err(Refuse::Unsure));
+    assert_eq!(run(0.1, 0.1004), Err(Refuse::Unsure));
+    assert_eq!(run(0.104, 0.1), Err(Refuse::Chain));
+    assert_eq!(run(0.1, 0.104), Ok(vec![(0, 3), (2, 1)]));
+    assert_eq!(run(0.1, 0.1), Ok(vec![(0, 3), (2, 1)]));
 }
 
 /// A recess turned about its own corner, which lies on the wall's face: in
@@ -197,21 +217,25 @@ fn corners_that_differ_do_not_speak_for_the_middle() {
 
 #[test]
 fn what_is_neither_apart_nor_in_contact_for_certain_is_refused() {
-    let near = intake::outward(&wall()).expect("a closed wall")[0].bounds;
-    let (band, up) = (Band::over(&near, &near), [0.0, 0.0, 1.0]);
-    // On the floor, where storing a height of zero moves nothing.
-    let reach = Band::at([0.0; 3]).along(up);
-    assert!(reach < band.along(up));
-    for sign in [1.0, -1.0] {
-        let side = |height: f64, stray: f64| {
-            let height = sign * height * reach;
-            band.side([0.0, 0.0, height], height, stray * reach, up)
-        };
-        let away = if sign > 0.0 { Side::Above } else { Side::Below };
-        assert_eq!((side(0.9, 0.0), side(1.1, 0.0)), (Ok(Side::Contact), Ok(away)));
-        assert_eq!((side(0.5, 0.4), side(1.5, 0.4)), (Ok(Side::Contact), Ok(away)));
-        assert_eq!((side(0.9, 0.2), side(1.1, 0.2)), (Err(Refuse::Unsure), Err(Refuse::Unsure)));
+    let up = [0.0, 0.0, 1.0];
+    // A face at height `z`, a point `gap` over or under it, both stored exactly.
+    let at = |z: f64, gap: f64, stray: f64| side([3.0, 0.0, z + gap], gap, stray, up);
+    let step = 2.0_f64.powi(-14);
+    for (sign, away) in [(1.0, Side::Above), (-1.0, Side::Below)] {
+        for z in [0.0, 3.0, 512.0, 900.0] {
+            assert_eq!(at(z, sign * 1.1 * NEAR, 0.0), Ok(away));
+            assert_eq!(at(z, sign * 0.9 * NEAR, 0.0), Err(Refuse::Unsure));
+            assert_eq!(at(z, sign * 1.1 * NEAR, 0.2 * NEAR), Err(Refuse::Unsure));
+        }
+        // At zero only the grid counts: half a step, 7.6 um, and the author's 1 um.
+        assert_eq!((at(0.0, sign * 8.0e-6, 0.0), at(0.0, sign * 9.0e-6, 0.0)), (Ok(Side::Contact), Err(Refuse::Unsure)));
+        assert_eq!((at(0.0, sign * 4.0e-6, 4.0e-6), at(0.0, sign * 4.0e-6, 5.0e-6)), (Ok(Side::Contact), Err(Refuse::Unsure)));
+        // 900 m out one step of f32 is explained and two are not.
+        assert_eq!((at(900.0, sign * step, 0.0), at(900.0, sign * 2.0 * step, 0.0)), (Ok(Side::Contact), Err(Refuse::Unsure)));
+        // At a power of two the finer steps below it count.
+        assert_eq!(at(512.0, sign * step, 0.0), Err(Refuse::Unsure));
     }
+    assert_eq!(at(512.0, -0.5 * step, 0.0), Ok(Side::Contact));
 }
 
 /// A triangle cut off at the sides of a round prism grows a corner per side
@@ -232,8 +256,7 @@ fn the_work_on_a_host_has_a_limit() {
     let host = intake::outward(&wall()).expect("a closed wall");
     let cutter = intake::cutter(&window([2.0, 3.0], [1.0, 2.0]), &wall()).expect("a closed box");
     let run = |comparisons| {
-        let band = Band::over(&host[0].bounds, &cutter[0].bounds);
-        subtract(&host[0], &cutter[0], band, &Budget::new(comparisons)).map(|change| change.is_some())
+        subtract(&host[0], &cutter[0], &Budget::new(comparisons)).map(|change| change.is_some())
     };
     assert_eq!(run(100), Err(Refuse::Work));
     assert_eq!(run(100_000), Ok(true));

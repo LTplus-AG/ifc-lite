@@ -147,29 +147,36 @@ fn windows_sharing_an_edge_leave_nothing_between_them() {
 }
 
 #[test]
-fn a_half_millimetre_post_stays() {
-    let out = check(&wall(), vec![window([2.0, 3.0], [1.0, 2.0]), window([3.0005, 4.0], [1.0, 2.0])], 8.40015);
-    assert_eq!(topology(&out), (1, -2), "two holes");
-}
-
-/// From one step of the kernel grid (15.3 um) up, what the author left stays:
-/// between two windows, and behind a niche.
-#[test]
-fn a_web_of_16_micrometres_stays() {
-    let web = 1.6e-5;
+fn just_over_a_millimetre_stays() {
+    let web = 1.1e-3;
     let out = check(&wall(), vec![window([2.0, 3.0], [1.0, 2.0]), window([3.0 + web, 4.0], [1.0, 2.0])], 8.4 + 0.3 * web);
     assert_eq!(topology(&out), (1, -2), "two holes");
-    let niche = hole([2.0, -1.0, 1.0], [3.0, 0.3 - web, 2.0]);
-    let out = check(&wall(), vec![niche], 8.7 + web);
+    let out = check(&wall(), vec![hole([2.0, -1.0, 1.0], [3.0, 0.3 - web, 2.0])], 8.7 + web);
     assert_eq!(topology(&out), (1, 2), "a niche, not a hole");
 }
 
-/// Below one step it may go, but the solid stays closed.
+/// Under half a step of the kernel grid it is rounding, and the solid is closed.
 #[test]
 fn a_web_of_8_micrometres_leaves_no_gap() {
-    let web = 8.0e-6;
-    check(&wall(), vec![window([2.0, 3.0], [1.0, 2.0]), window([3.0 + web, 4.0], [1.0, 2.0])], 8.4);
-    check(&wall(), vec![hole([2.0, -1.0, 1.0], [3.0, 0.3 - web, 2.0])], 8.7);
+    for web in [8.0e-6, 1.0e-6, -1.0e-6, -8.0e-6] {
+        check(&wall(), vec![window([2.0, 3.0], [1.0, 2.0]), window([3.0 + web, 4.0], [1.0, 2.0])], 8.4);
+        check(&wall(), vec![hole([2.0, -1.0, 1.0], [3.0, 0.3 - web, 2.0])], 8.7);
+    }
+}
+
+/// From there to a millimetre, whether it is material or rounding is not for this cut
+/// to say: between two windows, behind a niche, and where a niche goes that far
+/// past the back.
+#[test]
+fn under_a_millimetre_is_refused() {
+    for web in [9.0e-4, 5.0e-4, 1.0e-4, 1.6e-5] {
+        for web in [web, -web] {
+            let post = vec![window([2.0, 3.0], [1.0, 2.0]), window([3.0 + web, 4.0], [1.0, 2.0])];
+            assert!(cut_some(&wall(), post).is_none(), "{web} between two windows");
+            let niche = vec![hole([2.0, -1.0, 1.0], [3.0, 0.3 - web, 2.0])];
+            assert!(cut_some(&wall(), niche).is_none(), "{web} behind a niche");
+        }
+    }
 }
 
 /// Two openings meeting along one edge give that edge four faces, and only it.
@@ -218,25 +225,18 @@ fn a_passage_at_45_degrees() {
     check(&wall(), vec![shape(prism(&ring, [0.0, 0.0, 1.0]))], 9.0 - 0.3 / h);
 }
 
-#[test]
-fn a_tenth_of_a_millimetre_is_not_flush() {
-    let out = check(&wall(), vec![hole([2.0, 0.0, 1.0], [3.0, 0.2999, 2.0])], 8.7001);
-    assert_eq!(topology(&out), (1, 2), "the skin stays");
-}
-
 /// The wall is turned by 2e-6 rad: its face is 0 to 20 um outside the plane the
 /// opening ends on, but 4 to 6 um over the opening itself. That is flush. Turned
-/// ten times as far, it is 40 to 60 um there, and that skin stays.
+/// ten times as far, it is 40 to 60 um there, neither flush nor apart.
 #[test]
 fn flushness_is_read_at_the_opening_not_at_the_walls_far_end() {
-    for (turn, shape) in [(2.0e-6, (1, 0)), (2.0e-5, (1, 2))] {
+    for (turn, taken) in [(0.0, true), (2.0e-6, true), (2.0e-5, false)] {
         let out = |x: f64| -turn * x;
         let ring = [[0.0, out(0.0), 0.0], [10.0, out(10.0), 0.0], [10.0, 0.3 + out(10.0), 0.0], [0.0, 0.3 + out(0.0), 0.0]];
         let turned = prism(&ring, [0.0, 0.0, 3.0]);
-        let (mesh, left) = cut_some(&turned, vec![hole([2.0, 0.0, 1.0], [3.0, 1.0, 2.0])]).expect("cut");
-        assert_eq!(left, 0);
-        assert!(crate::exact_topology::strict_closed_mesh(&mesh));
-        assert_eq!(topology(&mesh), shape, "turned by {turn}");
+        let cut = cut_some(&turned, vec![hole([2.0, 0.0, 1.0], [3.0, 1.0, 2.0])]);
+        assert_eq!(cut.is_some(), taken, "turned by {turn}");
+        assert!(cut.is_none_or(|(mesh, _)| topology(&mesh) == (1, 0)), "one hole");
     }
 }
 

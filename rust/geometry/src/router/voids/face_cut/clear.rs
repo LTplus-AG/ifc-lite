@@ -6,8 +6,8 @@
 //!
 //! A cut that finds no crossing has only looked at planes and outlines. Taking
 //! that for a miss would leave a wall uncut without a word, so it is shown a
-//! second way, from the corners and triangles the body came with. The contact
-//! band has no part in it: an overlap of more than [`SLACK`] is no miss.
+//! second way, from the corners and triangles the body came with. What the
+//! cut takes for a contact has no part in it: an overlap of more than [`SLACK`] is no miss.
 
 use super::{near, Budget, Refuse, Solid};
 use crate::math::v3::{add, cross, dot, norm, scale, sub, V3};

@@ -9,7 +9,7 @@
  */
 
 import type { Renderer } from '@ifc-lite/renderer';
-import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { getGlobalRenderer, globalRendererFailure, isGlobalRendererConfigured } from '@/lib/renderer-ref';
 import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
 
 const POLL_MS = 50;
@@ -29,6 +29,17 @@ async function waitUntil(done: () => boolean, deadline: number, wake?: Promise<v
 export async function mountedRenderer(cancelled: () => boolean, deadline: number): Promise<Renderer | null> {
   await waitUntil(() => getGlobalRenderer() !== null || cancelled() || webGPUUnavailable(), deadline);
   return getGlobalRenderer();
+}
+
+/**
+ * Whether a mounted viewport's `renderer` can draw or still may, for work that asks now and then instead of waiting
+ * (#14598). It gives up where `waitRendererReady` does: once the start is reported as failed, which includes missing
+ * WebGPU here, or `RENDERER_START_MS` after `since`.
+ */
+export function rendererExpected(renderer: Renderer | null, since: number): boolean {
+  if (!renderer || globalRendererFailure(renderer) !== undefined) return false;
+  if (renderer.getGPUDevice()) return true;
+  return !isGlobalRendererConfigured(renderer) && performance.now() - since < RENDERER_START_MS;
 }
 
 export type RendererStart = { state: 'ready' } | { state: 'failed'; error: unknown } | { state: 'pending' };

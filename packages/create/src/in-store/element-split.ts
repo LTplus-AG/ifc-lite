@@ -9,6 +9,7 @@ import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { readAttributes } from './edit/placement-core.js';
+import { joinSplitMemberships } from './edit/split-memberships.js';
 import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
@@ -76,7 +77,9 @@ export function splitElementsInStore(
       name: typeof attrs?.[2] === 'string' ? attrs[2] : undefined,
       guidRandom: options.guidRandom,
     };
-    return splitDraft(env, expressId, target, cut);
+    const result = splitDraft(env, expressId, target, cut);
+    joinSplitMemberships(store, draft, expressId, [result.addedId]);
+    return result;
   }));
 }
 

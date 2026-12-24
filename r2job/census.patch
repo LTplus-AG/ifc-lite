@@ -1,0 +1,71 @@
+diff --git a/rust/geometry/src/csg/mod.rs b/rust/geometry/src/csg/mod.rs
+index eb76c7d32a..d3fb75bb58 100644
+--- a/rust/geometry/src/csg/mod.rs
++++ b/rust/geometry/src/csg/mod.rs
+@@ -355,7 +355,17 @@ impl ClippingProcessor {
+             );
+             return GroupCut::Rejected(GroupReject::BudgetTripped);
+         }
++        let trace = std::env::var_os("R2_TRACE").is_some();
++        let kept = trace.then(|| raw.clone());
+         let result = if opening { self.consolidate(raw) } else { self.consolidate_operand(raw) };
++        if let Some(raw) = kept {
++            let open = |m: &Mesh, k| crate::mesh_check::EdgeLedger::build(m, k, crate::mesh_check::Degenerate::SkipTriangle).unbalanced().count();
++            let g = crate::mesh_check::VertexKey::GridMul(1.0e4 * self.length_unit_scale);
++            let b = crate::mesh_check::VertexKey::BitsZeroFolded;
++            eprintln!("R2 sub opening={opening} scale={} host {}t {}/{} cutter {}t {}/{} raw {}t {}/{} conf={conforming} out {}t {}/{}", self.length_unit_scale,
++                host_mesh.triangle_count(), open(host_mesh, b), open(host_mesh, g), opening_mesh.triangle_count(), open(opening_mesh, b), open(opening_mesh, g),
++                raw.triangle_count(), open(&raw, b), open(&raw, g), result.triangle_count(), open(&result, b), open(&result, g));
++        }
+         if !result.is_empty() && !self.validate_mesh(&result) {
+             self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
+             return GroupCut::Rejected(GroupReject::InvalidOutput);
+diff --git a/rust/processing/examples/mesh_census.rs b/rust/processing/examples/mesh_census.rs
+index 2ba9912c25..94360088a9 100644
+--- a/rust/processing/examples/mesh_census.rs
++++ b/rust/processing/examples/mesh_census.rs
+@@ -69,6 +69,7 @@ fn main() {
+ 
+ fn run(cli: &Cli) -> Result<(), String> {
+     let request = cli.request();
++    if std::env::var_os("R2_OWN").is_some() { ifc_lite_geometry::local_frame_set_enabled_override(Some(true)); }
+     let out = std::io::stdout();
+     let mut out = BufWriter::new(out.lock());
+     for path in &cli.models {
+@@ -86,7 +87,7 @@ fn run(cli: &Cli) -> Result<(), String> {
+                 json!({
+                     "model": path, "id": mesh.express_id, "ord": *n,
+                     "type": mesh.ifc_type, "tris": row.tris,
+-                    "open": row.open, "nonmanifold": row.nonmanifold,
++                    "open": row.open, "open100": row.open100, "unpaired": row.unpaired, "vol": row.vol, "nonmanifold": row.nonmanifold,
+                     "open10": row.open10, "nonmanifold10": row.nonmanifold10,
+                     "slivers": row.slivers, "degenerate": row.degenerate,
+                     "maxAspect": row.max_aspect, "area": row.area,
+@@ -108,6 +109,9 @@ fn run(cli: &Cli) -> Result<(), String> {
+ struct Row {
+     tris: usize,
+     open: usize,
++    open100: usize,
++    unpaired: usize,
++    vol: f64,
+     nonmanifold: usize,
+     open10: usize,
+     nonmanifold10: usize,
+@@ -192,6 +196,17 @@ fn census(mesh: &MeshData) -> Row {
+     row.open10 = uses10.values().filter(|&&c| c == 1).count();
+     row.nonmanifold10 = uses10.values().filter(|&&c| c > 2).count();
+ 
++    let directed = |vid: &[u32]| {
++        let mut e: HashMap<(u32, u32), i32> = HashMap::new();
++        for t in &tris { let v = t.map(|i| vid[i]);
++            if v[0]==v[1]||v[1]==v[2]||v[0]==v[2] { continue; }
++            for i in 0..3 { let (x,y)=(v[i],v[(i+1)%3]); *e.entry((x.min(y),x.max(y))).or_insert(0) += if x<y {1} else {-1}; } }
++        e.values().map(|n| n.unsigned_abs() as usize).sum::<usize>()
++    };
++    row.unpaired = directed(&exact);
++    row.open100 = directed(&weld(count, |i| p[i].map(|v| (v / 1.0e-4).round() as i64)));
++    let o = p.first().copied().unwrap_or_default();
++    row.vol = tris.iter().map(|t| { let [a,b,c] = t.map(|i| sub(p[i], o)); dot(a, cross(b, c)) / 6.0 }).sum();
+     for t in &tris {
+         let [a, b, c] = t.map(|i| p[i]);
+         let n = cross(sub(b, a), sub(c, a));

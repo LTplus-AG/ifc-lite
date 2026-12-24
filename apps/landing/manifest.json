@@ -1,11 +1,11 @@
 {
   "name": "IFClite",
   "short_name": "IFClite",
-  "description": "Parse, view, query, edit, and export IFC files in the browser.",
+  "description": "Open-source tools to read, view, query, edit and check IFC building models.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0b0c",
-  "theme_color": "#0b0b0c",
+  "background_color": "#fcfcfa",
+  "theme_color": "#fcfcfa",
   "icons": [
     {
       "src": "/icons/mark-16.png",

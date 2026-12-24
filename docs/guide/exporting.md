@@ -698,6 +698,70 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Whole-number properties
+
+A property such as `IfcInteger` holds whole numbers only. When an edited value
+has a fraction, the export writes it rounded and goes through. Halves go up,
+towards positive infinity, so a negative half gets closer to zero:
+
+| Value | Written |
+| --- | --- |
+| `2.4` | `2` |
+| `2.5` | `3` |
+| `-2.5` | `-2` |
+| `-2.6` | `-3` |
+
+A value that cannot be written as a whole number (from 1e21, or text that is no
+number) is left out: the property is written without a value. A type that allows
+a fraction, such as `IfcCountMeasure` in an IFC4 file, keeps it.
+
+Counts depend on the schema of the exported file. IFC4X3 allows whole numbers
+only, so an `IfcQuantityCount` or `IfcCountMeasure` is written as `3` there and a
+fraction is rounded and listed. IFC2X3 and IFC4 write `3.` and keep a fraction. A
+count quantity from 1e21 cannot be written in IFC4X3 and is an error. In a
+merge the schema of the merged file decides.
+
+The same holds for a value set directly on a record (`setAttribute`,
+`setPositionalAttribute`, `createEntity`), if the attribute holds whole numbers
+only, such as `CreationDate` of `IfcOwnerHistory`, or a list of them, such as
+`RefLatitude` of `IfcSite`, or if the value is given with such a type: `{ typed: { type: 'IfcInteger', value: 2.5 } }`. With a type, a value
+that cannot be written as a whole number is an error.
+
+Every value changed this way has its own line in `result.stats.warnings`, with
+the element and the property. For a value set directly on a record, it names the
+record and the attribute instead. Text is compared by the number it states: `"5.0"`
+written as `5` is no change, `"1.00000000000000001"` written as `1` is one:
+
+```typescript
+import { StepExporter } from '@ifc-lite/export';
+
+const edited = new StepExporter(dataStore, mutationView).export({ schema: 'IFC4' });
+for (const { entityId, message } of edited.stats.changedValues ?? []) console.warn(entityId, message);
+// 10 Property 'Layers' in 'Pset_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 2.5 was written as 3, because this property holds whole numbers only.
+```
+
+`stats.changedValues` holds only these changes. `entityId` is the element or type
+of a property, or the record itself for a value set directly on one. `recordId`,
+`attribute` and `written` say where the value is and what was written (`null` if
+it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
+see them. A merged export (`MergedExporter`) has these lines in `stats.warnings`
+only, without `changedValues`. It puts the name of the model in front of each line,
+and lists only values that are in the merged file.
+
+#### Quantities the target schema does not have
+
+`IfcQuantityNumber` exists from IFC4X3 on. An export to IFC2X3 or IFC4 leaves such
+a quantity out, also when it converts an IFC4X3 file, and removes a quantity set
+that has nothing else in it. Each one has a line in `result.stats.warnings` with
+its set, name and value:
+
+```text
+Quantity 'Ratio' in 'Qto_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 0.5 was left out, because IFC4 has no IfcQuantityNumber.
+```
+
+Export to IFC4X3 to keep it. A file saved in its own schema keeps such a record if
+it was already in there.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -899,7 +963,7 @@ When `visibleOnly` is enabled, the exporter:
 2. Checks each product entity against `hiddenEntityIds` / `isolatedEntityIds`
 3. Walks `#ID` references transitively to include all dependent geometry, properties, and materials
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
-5. Propagates visibility to hosted openings (`IfcRelVoidsElement`) and projections (`IfcRelProjectsElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
+5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
 
 Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 
@@ -1906,3 +1970,57 @@ the built WASM runtime; it is deliberately opt-in and does not run during normal
 model loading or ordinary IFC export.
 
 Native export options expose `layer_slicing` (GLB: `with_layer_slicing(true)`); it defaults to false for GLB, OBJ, USD and BOS. Native callers can use `ProcessingRequest::layer_slicing(true)` directly.
+
+## Reading `.xlsx` workbooks
+
+`@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
+and `selectXlsxHeaderRow`). The Flow nodes
+read workbooks with their own `readXlsxTable`. It inflates only the selected worksheet, preserves cell
+types, dates, shared and rich text, number formats, alignment indentation,
+merged ranges, and sheet visibility state, and refuses files over the configured
+limits with a structured `XlsxReadError`. A limit you pass must be a whole number
+of 0 or more; `undefined` keeps the default.
+
+The reader takes the files that spreadsheet programs write. No value it understands
+is returned wrong or left out without a message: it either refuses the file with the
+code `INVALID_XLSX` or adds a line to `warnings`.
+
+| Part | Read | Refused | Read with a warning |
+| --- | --- | --- | --- |
+| Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
+| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, a document type, an unknown entity in a text the reader uses, a row, cell, value or format without the namespace of the file | |
+| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values and formulas hidden behind merged cells, merged ranges that overlap, errors, formulas without a result |
+| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format the workbook does not define, a number whose format it does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
+| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape in a cell that names no character |
+
+It is no validator: XML that is broken in ways no program writes can still be read
+when the table itself is not affected.
+
+Reading is synchronous. A sheet near the limits can take a few seconds, so call the
+reader in a worker when the files may be large and a page must stay responsive.
+
+A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
+date format is read as a number, with a warning. A cell with a time-only format
+gives the time as `value` and the stored number as `rawNumber`, because that
+number can hold a date as well.
+
+Cells and rows without content count against a limit of their own
+(`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
+areas can still be read. A workbook can hold 1,000,000 shared strings
+(`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
+workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
+Some programs write such a text without that preparation, also in sheet names; the
+format then says `A`, and the reader gives `A` without a warning.
+
+```typescript
+import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';
+
+// Reads the first visible sheet. Pass `sheet: 'Name'` for another one.
+const workbook = readXlsxWorkbook(bytes, {
+  visibleOnlyDefault: true,
+  mergeMode: 'master-only',
+});
+console.log(workbook.sheets.map((sheet) => `${sheet.name} (${sheet.state})`));
+const { headers, dataRows } = selectXlsxHeaderRow(workbook);
+console.log(headers, dataRows.length);
+```

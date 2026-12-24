@@ -217,8 +217,10 @@ export function buildMergeStats(
   normalizedModelCount: number,
   normalizeWarnings: Set<string>,
   droppedContainerCount: number,
+  /** One line per changed value: two equal ones are two values (#14819). */
+  changedValueWarnings: readonly string[] = [],
 ): MergeExportResult['stats'] {
-  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings];
+  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
     federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,

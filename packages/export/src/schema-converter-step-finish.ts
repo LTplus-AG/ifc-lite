@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
 import { outputRecordId, pruneUpgradeFromSource, removesObsoleteResources } from './schema-converter-unrooted-upgrade.js';
+import { isOmittedQuantityNumber, retypedToQuantityNumber } from './quantity-number-omission.js';
 import type { ExportPass } from './step-export-types.js';
 
 /** Finish conversions on the emitted DATA before writing the STEP header. */
@@ -8,13 +9,27 @@ export function finishStepConversion(
   pass: ExportPass,
   nextExpressId: number,
   countedRanges: readonly (readonly [start: number, end: number])[],
+  keepQuantityNumbers = false,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
 ): number {
   const { entities, enums } = pass;
   enums.forms.durations.finish(entities);
   const next = enums.typedProperties.finish(entities, pass.ifc4Slots, nextExpressId, enums.structural);
   const varyingStart = entities.length;
   pass.newEntityCount += enums.structural.finishEffectiveVarying(entities);
-  if (!pass.omittedTypeAssignments.size && !removesObsoleteResources(pass.sourceSchema, pass.schema)) {
+  // A converted file loses each IfcQuantityNumber the target lacks. Without a conversion only
+  // what this session wrote does: a record already in the file stays as it is (#14882).
+  const omitted = new Set(pass.omittedTypeAssignments);
+  if (!keepQuantityNumbers) {
+    const written = pass.converting ? entities : countedRanges.flatMap(([start, end]) => entities.slice(start, end));
+    for (const line of written) if (isOmittedQuantityNumber(line, pass.schema)) omitted.add(outputRecordId(line));
+    // A record of the file that the session made one stands outside those ranges.
+    const retyped = retypedToQuantityNumber(retypes, (id) => pass.effective.get(id)?.type, pass.schema);
+    if (retyped.size > 0) for (const line of entities) {
+      if (isOmittedQuantityNumber(line, pass.schema) && retyped.has(outputRecordId(line))) omitted.add(outputRecordId(line));
+    }
+  }
+  if (!omitted.size && !removesObsoleteResources(pass.sourceSchema, pass.schema)) {
     enums.forms.dates.finish(entities);
     return next;
   }
@@ -26,8 +41,8 @@ export function finishStepConversion(
     for (let i = start; i < end; i++) countedIds.add(outputRecordId(entities[i]));
   }
   enums.forms.dates.finish(entities);
-  pass.warnings.push(...pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), pass.omittedTypeAssignments, (id) => {
+  pass.warnings.push(...pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), omitted, (id) => {
     if (countedIds.delete(id)) pass.newEntityCount--;
-  }));
+  }, omitted.size > pass.omittedTypeAssignments.size ? 14882 : 11500));
   return next;
 }

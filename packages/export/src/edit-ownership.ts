@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
@@ -126,7 +127,7 @@ function fallbackCreatedReferences(
   const retype = view.getEntityTypeMutation?.(expressId) ?? null;
   const effectiveType = retype?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
-  const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
+  const attrNames = schemaAttributeNames(effectiveType, schema);
   const coveredSlots = new Set<number>();
   let failedTokens: Map<string, unknown> | undefined;
   const rawTokens = row.attributes.map((value, i) => {
@@ -179,7 +180,7 @@ function fallbackCreatedReferences(
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || coveredSlots.has(index)) continue;
-      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
     }
   }
   // Scan the exporter-ordered authored tokens for slots no override decided.

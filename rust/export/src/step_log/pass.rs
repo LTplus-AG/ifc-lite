@@ -21,6 +21,8 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) src: &'s Source<'a>,
     /// Source schema family (`IFC2X3` / `IFC4` / `IFC4X3` / `IFC5`).
     pub(crate) schema: &'static str,
+    /// The finished file holds counts as whole numbers only (#14817): its schema decides, in a merge the merged file's.
+    pub(crate) whole_counts: bool,
     pub(crate) overlay: Overlay,
     pub(crate) ledger: Ledger,
     pub(crate) nominees: Nominees,
@@ -72,6 +74,7 @@ impl<'s, 'a> Pass<'s, 'a> {
         Pass {
             src,
             schema,
+            whole_counts: super::counts::are_whole(schema),
             overlay,
             ledger: Ledger::default(),
             nominees: Nominees::default(),
@@ -325,7 +328,7 @@ pub(crate) fn apply_record_edits(
         working = new_type.to_uppercase();
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit);
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit)?;
         for (attr, value) in rejected {
             warnings.push(format!(
                 "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",

@@ -17,6 +17,9 @@ import {
   WalkCharacter, WALK_CROUCH_EYE, WALK_CROUCH_HEIGHT, WALK_STAND_EYE, WALK_STAND_HEIGHT,
 } from './walkCharacter.js';
 import type { WalkCollisionWorld } from './walkCollisionWorld.js';
+import {
+  ENCLOSURE_REACH, FLOOR_NORMAL, floorBelow, interiorFloorBelow, isBesideModel, isOutdoorsAt, nearestTerrain, openGroundAt,
+} from './walkFloors.js';
 import { flyHeading } from '../flyNavigation.js';
 
 export const WALK_TICK = 1 / 120;
@@ -27,16 +30,12 @@ export const RUN_SPEED = 6;
 const CROUCH_SPEED = 1.2;
 /** Physics off: the walker floats through everything at this speed, Space or Shift up, Z or C down. */
 const FLOAT_SPEED = 3;
-/** Floor-like contacts only, the same threshold the character uses. */
-const FLOOR_NORMAL = 0.7;
 /** Down-probes along the line of sight when the view ray itself hits nothing. */
 const LINE_OF_SIGHT_SAMPLES = 48;
 /** Footprint probes per side for the last-resort spawn. */
 const FOOTPRINT_GRID = 16;
 /** Radii (m) searched around a spawn spot whose capsule does not fit. */
 const FIT_RINGS = [0.35, 0.7, 1.2];
-/** How far a spawn spot looks for a wall on each side to count as indoors. */
-const ENCLOSURE_REACH = 60;
 
 /** Entry and exit distances of a ray through a box, or null if it misses. */
 function rayBox(o: Vec3, dx: number, dy: number, dz: number, b: { min: Vec3; max: Vec3 }): [number, number] | null {
@@ -66,7 +65,7 @@ export interface Vec3 { x: number; y: number; z: number }
 export const NO_INPUT: WalkInput = { forward: 0, right: 0, run: false, jump: false, crouch: false };
 
 /** Where a spawn put the walker, for the HUD and the tests. */
-export type WalkSpawn = 'floor-below' | 'view-target' | 'ground-plane' | 'free' | 'placed';
+export type WalkSpawn = 'floor-below' | 'view-target' | 'terrain-edge' | 'ground-plane' | 'free' | 'placed';
 
 /** How far a placed start backs off a wall it was put on, toward the viewer (m). */
 const PLACED_WALL_BACKOFF = 0.5;
@@ -81,6 +80,8 @@ export class WalkSession {
   private jumpQueued = false;
   /** Crouch as of the last physics step: a release wakes frames until one steps. */
   private crouchHeld = false;
+  /** False until the walker has stood somewhere: a first spawn has no place to stay near. */
+  private placed = false;
 
   constructor(private readonly world: WalkCollisionWorld) {
     this.character = new WalkCharacter(world);
@@ -90,10 +91,12 @@ export class WalkSession {
   }
 
   /**
-   * Put the walker down near an eye position. Prefers the floor straight below
-   * the eye when the eye is inside the model; otherwise (an aerial orbit view,
-   * the usual way into walk mode) the spot the view is aimed at, so entering
-   * walk mode lands you where you were looking instead of on the roof.
+   * Put the walker down near an eye position. An eye outside the building
+   * stays outside (#12224): on the ground below it, or beside a model without
+   * terrain. Inside, it is the floor straight below the eye. A view from above
+   * the roofs, the usual way into walk mode, goes to the spot it is aimed at,
+   * so you land where you were looking instead of on the roof; but a walker
+   * who already stood outdoors is not taken inside by zooming up there.
    */
   spawn(eye: Vec3, look: Vec3): WalkSpawn {
     const b = this.world.bounds;
@@ -103,14 +106,34 @@ export class WalkSession {
       this.place(eye.x, this.character.groundY, eye.z);
       return 'free';
     }
+    const c = this.character;
+    const wasOutdoors = this.placed && isOutdoorsAt(this.world, { x: c.feetX, y: c.feetY, z: c.feetZ });
+    const staysOutdoors = wasOutdoors || eye.y <= b.max.y + WALK_STAND_HEIGHT;
+    // Zooming out while looking up sinks the eye under the terrain the walker
+    // stood on. Any other surface over the eye is a canopy, not the ground.
+    const highest = wasOutdoors ? Math.max(eye.y, c.feetY + WALK_STAND_HEIGHT) : eye.y;
+    if (staysOutdoors) {
+      const ground = openGroundAt(this.world, eye.x, eye.z);
+      if (ground !== null && ground <= highest) {
+        this.placeFitting(eye.x, ground, eye.z);
+        return 'floor-below';
+      }
+    }
     const inside = eye.x >= b.min.x && eye.x <= b.max.x && eye.z >= b.min.z && eye.z <= b.max.z
       && eye.y >= b.min.y && eye.y <= b.max.y + WALK_STAND_HEIGHT;
     if (inside) {
-      const floor = this.floorBelow(eye.x, eye.y, eye.z);
+      const floor = floorBelow(this.world, eye.x, eye.y, eye.z);
       if (floor !== null) {
         this.placeFitting(eye.x, floor, eye.z);
         return 'floor-below';
       }
+    }
+
+    if (staysOutdoors && isBesideModel(this.world, eye)) {
+      const edge = nearestTerrain(this.world, eye, highest);
+      if (edge) this.placeFitting(edge.x, edge.y, edge.z);
+      else this.place(eye.x, c.groundY, eye.z);
+      return edge ? 'terrain-edge' : 'ground-plane';
     }
 
     const len = Math.hypot(look.x, look.y, look.z);
@@ -127,7 +150,7 @@ export class WalkSession {
         // Probe from a little above the hit, so a hit on a floor finds that
         // floor; prefer the first floor under a ceiling, so aiming at a roof
         // enters the building there instead of standing on top of it.
-        const floor = this.interiorFloorBelow(hx, eye.y + dy * hit.t + 0.5, hz);
+        const floor = interiorFloorBelow(this.world, hx, eye.y + dy * hit.t + 0.5, hz);
         if (floor !== null) {
           this.placeFitting(hx, floor, hz);
           return 'view-target';
@@ -164,7 +187,7 @@ export class WalkSession {
     // Probe from just above a floor pick, at a wall pick's height and from
     // just under a ceiling pick: any higher could find the slab over the spot.
     const lift = normal.y > FLOOR_NORMAL ? 0.1 : normal.y < -FLOOR_NORMAL ? -0.05 : 0;
-    const floor = this.floorBelow(x, point.y + lift, z);
+    const floor = floorBelow(this.world, x, point.y + lift, z);
     if (floor === null) this.place(x, point.y, z);
     else this.placeFitting(x, floor, z);
     return 'placed';
@@ -189,7 +212,7 @@ export class WalkSession {
       for (let i = 0; i < LINE_OF_SIGHT_SAMPLES; i++) {
         const t = span[0] + ((span[1] - span[0]) * (i + 0.5)) / LINE_OF_SIGHT_SAMPLES;
         const x = eye.x + dx * t, z = eye.z + dz * t;
-        const y = this.interiorFloorBelow(x, b.max.y + 0.5, z);
+        const y = interiorFloorBelow(this.world, x, b.max.y + 0.5, z);
         if (y === null) continue;
         if (this.isEnclosed(x, y, z)) return { x, y, z };
         firstOpen ??= { x, y, z };
@@ -210,7 +233,7 @@ export class WalkSession {
     cells.sort((p, q) => p.d - q.d);
     let open: Vec3 | null = null;
     for (const { x, z } of cells) {
-      const y = this.interiorFloorBelow(x, b.max.y + 0.5, z);
+      const y = interiorFloorBelow(this.world, x, b.max.y + 0.5, z);
       if (y === null) continue;
       if (this.isEnclosed(x, y, z)) return { x, y, z };
       open ??= { x, y, z };
@@ -228,43 +251,6 @@ export class WalkSession {
   }
 
   /**
-   * The first floor-like surface straight below `y`, or null. Steeper hits (a
-   * beam's side, a pitched roof) are passed through, up to a few of them.
-   */
-  private floorBelow(x: number, y: number, z: number): number | null {
-    const b = this.world.bounds;
-    if (!b) return null;
-    let from = y;
-    for (let attempts = 0; attempts < 8; attempts++) {
-      const hit = this.world.raycast(x, from, z, 0, -1, 0, from - b.min.y + 1);
-      if (!hit) return null;
-      const floorY = from - hit.t;
-      if (hit.ny > FLOOR_NORMAL) return floorY + 0.01;
-      from = floorY - 0.01;
-    }
-    return null;
-  }
-
-  /**
-   * Like {@link floorBelow}, but skips floors open to the sky (roofs,
-   * terraces) for the first one with a ceiling at least a standing height
-   * overhead. The clearance also rejects a slab's own underside, which a ray
-   * that started inside the slab sees as a floor (winding is unreliable, so
-   * the normal cannot tell). Falls back to the first floor when no covered
-   * one fits (an open site).
-   */
-  private interiorFloorBelow(x: number, y: number, z: number): number | null {
-    const first = this.floorBelow(x, y, z);
-    let floor = first;
-    for (let attempts = 0; floor !== null && attempts < 64; attempts++) {
-      const ceiling = this.world.raycast(x, floor + 0.1, z, 0, 1, 0, 1e4);
-      if (ceiling && ceiling.t + 0.1 >= WALK_STAND_HEIGHT) return floor;
-      floor = this.floorBelow(x, floor - 0.05, z);
-    }
-    return first;
-  }
-
-  /**
    * Place at the spot, or, when a standing capsule does not fit there (a low
    * soffit, a column beside the hit), at the nearest spot on the same floor
    * within a metre or so that it does fit. Keeps the spot if none fits:
@@ -277,7 +263,7 @@ export class WalkSession {
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI) / 4;
           const nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r;
-          const floor = this.floorBelow(nx, y + WALK_STAND_HEIGHT / 2, nz);
+          const floor = floorBelow(this.world, nx, y + WALK_STAND_HEIGHT / 2, nz);
           if (floor === null || Math.abs(floor - y) > c.stepHeight) continue;
           if (!c.overlaps(nx, floor, nz, WALK_STAND_HEIGHT)) {
             this.place(nx, floor, nz);
@@ -304,6 +290,7 @@ export class WalkSession {
 
   private place(x: number, y: number, z: number): void {
     this.character.teleport(x, y, z);
+    this.placed = true;
     this.prevX = x; this.prevY = y; this.prevZ = z;
     this.visualY = y;
     this.accumulator = 0;

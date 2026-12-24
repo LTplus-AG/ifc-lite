@@ -610,6 +610,21 @@ it('#14889 a loading model without a saved place, or with one that was only move
   }
 });
 
+it('#14889 the old record of a model that can be moved stays as it is when it is read after loading, until its place is changed', async () => {
+  await open('far', 'shelf');
+  const stored = storeOldRecord('shelf', PIVOT);
+  await open();
+  state().addModel({ ...model('shelf', 1, null), loadState: 'streaming-geometry' });
+  state().addModel(roomModel());
+  await wait();
+  state().updateModel('shelf', { loadState: 'complete' });
+  await wait();
+  assert.deepEqual([corners('shelf'), placementFor(state().modelPlacement, 'shelf').unread, localStorage.getItem(key())], [TURNED, undefined, stored]);
+  state().setModelPositionLocked('shelf', true);
+  await wait();
+  assert.deepEqual([rounded(saved('shelf')!.rotation!), saved('shelf')?.pivotOffset, saved('shelf')?.locked], [{ angle: QUARTER, pivot: OWN }, [0, 0, 0], true]);
+});
+
 /** The notices that a place is not certain or not saved. Adding a model that cannot be moved shows another one, that it renders apart. */
 const unsavedNotices = () => getToasts().filter(({ key: name }) => name === 'placement-frame-unknown' || name === 'placement-session-only');
 const notices = () => unsavedNotices().map(({ message, count }) => [message, count]);

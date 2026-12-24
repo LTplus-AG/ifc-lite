@@ -15,6 +15,7 @@ import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { render, cleanup, click, press, type } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { useViewerStore } from '@/store';
 import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
@@ -98,6 +99,7 @@ describe('two-point align panel (#11505)', () => {
     act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements } }));
     const alerts = () => [...ui.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
     const messages = new Set<string>();
+    clearDownloads();
     const mark = (unread: 'loading' | 'failed') => act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread }]]) } }));
     const clickLock = (locale: string) => {
       const lock = ui.querySelector<HTMLButtonElement>(`button[aria-label="${translate('repositionPanel.toggleLockAriaLabel', { action: translate('repositionPanel.lockAction'), name: 'scan' })}"]`);
@@ -124,6 +126,10 @@ describe('two-point align panel (#11505)', () => {
     clickLock('en'); // a message that is shown stays in the language it was written in
     click(button(ui, 'Export placements'));
     assert.deepEqual(alerts(), [translate('notices.placement.stillLoading'), translate('notices.placement.stillLoading')], 'nor is it exported');
+    assert.deepEqual(downloadedNames(), [], 'no file is written beside the message, while it is loading or after it failed');
+    act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread: undefined }]]) } }));
+    click(button(ui, 'Export placements'));
+    assert.deepEqual(downloadedNames(), ['model-placements.json'], 'it is once the heading can be read');
   });
 
   it('walks the four prompts in order and enables Apply only once the result exists', () => {

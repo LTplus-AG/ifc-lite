@@ -160,14 +160,13 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   const geometry = model.geometryResult!;
   const meshes = [...geometry.meshes];
   const gpu: MeshData[] = [];
-  // One reference for all pieces: they share the way back to the terrain without the image.
-  const textureRef = { textureId: drape.textureId, url: drape.sourceName, repeatS: false, repeatT: false };
   const points: Array<{ image: Float32Array; terrain: Float32Array }> = [];
-  let color: MeshData['color'] | undefined;
+  const undraped: Array<{ textureRef: NonNullable<MeshData['textureRef']>; color: MeshData['color']; hadUvs: boolean }> = [];
   for (const { index, uvs } of plan.meshes) {
     const mesh = meshes[index];
     const before = undrapedMesh(mesh);
-    color ??= before?.color;
+    // A reference for each piece, which has a colour of its own to go back to. The texture is the same.
+    const textureRef = { textureId: drape.textureId, url: drape.sourceName, repeatS: false, repeatT: false };
     const draped: MeshData = {
       ...mesh,
       uvs: borderedGpuUvs(uvs, texture.imageWidth, texture.imageHeight),
@@ -179,9 +178,11 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
     meshes[index] = draped;
     gpu.push({ ...draped, modelIndex });
     if (before?.uvs) points.push({ image: draped.uvs!, terrain: before.uvs });
+    undraped.push({ textureRef, color: (before ?? mesh).color, hadUvs: Boolean(before?.uvs) });
   }
   const back = fitUvs(points);
-  if (color) rememberUndraped(textureRef, { color, ...(back ? { uvs: back } : {}) });
+  // All pieces share the way back. One that had no coordinates of the terrain, or unknown ones, gets none.
+  for (const { textureRef, color, hadUvs } of undraped) rememberUndraped(textureRef, { color, ...(back && hadUvs ? { uvs: back } : {}) });
   renderer.getScene().removeMeshesForEntities(gpu.map((mesh) => mesh.expressId));
   const uploaded = renderer.addMeshes(gpu, false);
   if (!uploaded.ok) throw new Error(translate('terrainImagery.failure.uploadFailed', { reason: uploaded.reason }));

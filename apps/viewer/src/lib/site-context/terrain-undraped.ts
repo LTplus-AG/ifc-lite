@@ -20,6 +20,8 @@ interface Undraped {
   color: MeshData['color'];
   /** Between the coordinates in the image and those of the terrain. None: they do not follow from each other. */
   uvs?: { toTerrain: MapUvs; toImage: MapUvs };
+  /** The image was made to reach all the ground it is on, unlike an image file, which ends where it ends. */
+  reachesAll?: true;
 }
 
 const undrapedBy = new WeakMap<TextureRef, Undraped>();
@@ -51,6 +53,27 @@ export function uvsFor(uvs: Float32Array, from: TextureRef | undefined, to: Text
   if ((from && !back) || (to && !on)) return null;
   const terrain = back ? back.toTerrain(uvs) : uvs;
   return on ? on.toImage(terrain) : terrain;
+}
+
+/** Whether the image of `mesh` was made to reach all of its ground, and does not. */
+export function imageEndsShort(mesh: MeshData): boolean {
+  return Boolean(mesh.uvs && mesh.textureRef && undrapedBy.get(mesh.textureRef)?.reachesAll && !liesInImage(mesh.uvs, mesh));
+}
+
+/** Whether all of `uvs` lie in the image of `shown`. Its outermost texel is a border in the colour of the ground. */
+export function liesInImage(uvs: Float32Array, shown: MeshData): boolean {
+  const size = shown.textureBitmap ?? shown.texture;
+  const edge = [size?.width, size?.height].map((texels) => (texels ? 0.5 / texels : 0));
+  return uvs.every((value, i) => value >= edge[i % 2]! && value <= 1 - edge[i % 2]!);
+}
+
+/** `ground` with the image of `shown` at `uvs`. Without the image it has its own colour again, not that of `shown`. */
+export function withImageOf(shown: MeshData, ground: MeshData, uvs: Float32Array): MeshData {
+  const { textureRef, textureBitmap, texture, color } = shown;
+  const undraped = textureRef && undrapedBy.get(textureRef);
+  const ref = undraped ? { ...textureRef } : textureRef;
+  if (ref && undraped) undrapedBy.set(ref, { ...undraped, color: ground.color });
+  return { ...ground, uvs, color, textureRef: ref, ...(textureBitmap ? { textureBitmap } : {}), ...(texture ? { texture } : {}) };
 }
 
 type Plane = (x: number, z: number) => number;
@@ -93,6 +116,11 @@ export function fitUvs(points: ReadonlyArray<{ image: Float32Array; terrain: Flo
   const toS = fitPlane(u, v, s, TOLERANCE), toT = fitPlane(u, v, t, TOLERANCE);
   const det = toS && toT ? toS.a * toT.b - toS.b * toT.a : 0;
   if (!toS || !toT || !det) return undefined;
+  return wayBetween(toS, toT, det);
+}
+
+/** Apart from `fitUvs`, so that the way, which lives as long as the image, does not hold on to the points. */
+function wayBetween(toS: Plane & { a: number; b: number }, toT: Plane & { a: number; b: number }, det: number): Undraped['uvs'] {
   const [s0, t0] = [toS(0, 0), toT(0, 0)];
   const map = (to: (a: number, b: number) => [number, number]): MapUvs => (uvs) => {
     const out = new Float32Array(uvs.length);

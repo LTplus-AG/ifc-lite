@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { drapeRasterOnTerrains } from '@/hooks/ingest/terrainImageryDrape';
 import { measureCpuGeometryHeld } from '@/lib/perf/cpuGeometryHeld';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -39,7 +41,9 @@ beforeEach(() => {
   class Canvas {
     drawn?: Picture;
     constructor(readonly width: number, readonly height: number) {}
-    getContext() { return { fillRect() {}, drawImage: (source: Picture) => { this.drawn = source; } }; }
+    getContext() {
+      return { fillRect() {}, drawImage: (source: Picture | Canvas) => { this.drawn = source instanceof Canvas ? source.drawn : source; }, getImageData: () => ({ data: new Uint8ClampedArray(4).fill(255) }) };
+    }
     transferToImageBitmap(): Picture { return { ...this.drawn!, width: this.width, height: this.height }; }
   }
   Object.assign(globalThis, {
@@ -79,13 +83,15 @@ function piece(row: number, col: number): MeshData {
 const PIECES = [0, 1, 2, 3].flatMap((row) => [0, 1, 2, 3].map((col) => piece(row, col)));
 
 type Box = [minX: number, minZ: number, maxX: number, maxZ: number];
-function open(house: Box) {
+function open(house: Box, pieces = PIECES) {
   const native = appearanceInstanceScene([]);
   const renderer = new Renderer(document.createElement('canvas'));
-  mock.method(renderer, 'isReady', () => true);
-  mock.method(renderer, 'getScene', () => native.scene);
-  mock.method(renderer, 'requestRender', () => {});
-  mock.method(renderer, 'addMeshes', () => ({ ok: true as const, value: undefined }));
+  const calls = [
+    mock.method(renderer, 'isReady', () => true),
+    mock.method(renderer, 'getScene', () => native.scene),
+    mock.method(renderer, 'requestRender', () => {}),
+    mock.method(renderer, 'addMeshes', () => ({ ok: true as const, value: undefined })),
+  ];
   setGlobalRendererRef({ current: renderer });
   const model = (id: string, meshes: MeshData[], [minX, minZ, maxX, maxZ]: Box) => {
     const bounds = { min: { x: minX, y: 400, z: minZ }, max: { x: maxX, y: 410, z: maxZ } };
@@ -93,17 +99,20 @@ function open(house: Box) {
       coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false } } }] as const;
   };
   useViewerStore.setState({
-    models: new Map([model('house', [], house), model('terrain', PIECES.map((mesh) => ({ ...mesh })), [-HALF, -HALF, HALF, HALF])].map(([id, loaded]) => [id, { ...loaded,
+    models: new Map([model('house', [], house), model('terrain', pieces.map((mesh) => ({ ...mesh })), [-HALF, -HALF, HALF, HALF])].map(([id, loaded]) => [id, { ...loaded,
       ...(id === 'terrain' ? { spatialReference: siteContextSpatialReference({ crs: 'EPSG:2056', verticalCrs: null, origin: [EAST, NORTH, 0] }, 'terrain') } : {}) }] as const)),
     siteContextModels: new Map([['terrain', { kind: 'terrain' as const, attribution: [], issues: [], complete: true, origin: [EAST, NORTH, 0] as [number, number, number], planBox: SITE }]]),
     siteContextVisualStyle: 'satellite-natural',
   });
   return {
+    /** A recorded call holds on to its arguments, and by its stack to what the caller had. */
+    forgetCalls: () => calls.forEach((method) => method.mock.resetCalls()),
     cut: () => cutAnchorFootprintFromTerrain('house'),
     moveAway: () => native.scene.setModelTranslation(modelIndices(store().models).get('house')!, [5000, 0, 0]),
   };
 }
 const drape = () => drapeSiteContextTerrain('terrain', { imagery: true });
+const hazard = (on: boolean) => drapeSiteContextTerrain('terrain', { hazard: on });
 const meshes = () => store().models.get('terrain')!.geometryResult!.meshes;
 const pictureOf = (mesh: MeshData) => mesh.textureBitmap as unknown as Picture | undefined;
 const imagery = () => store().siteContextModels.get('terrain')!.imagery;
@@ -116,7 +125,11 @@ function imageOffset(shown: readonly MeshData[]): number {
     assert.ok(picture && uvs, `piece ${mesh.expressId} has no image`);
     const [minE, minN, maxE, maxN] = picture.box as [number, number, number, number];
     // The image lies inside a border of one texel.
-    const across = (value: number, texels: number) => (value * texels - 1) / (texels - 2);
+    const across = (value: number, texels: number) => {
+      // Beyond the image the border is shown, wherever the coordinates point.
+      assert.ok(value * texels > 0.5 && value * texels < texels - 0.5, `piece ${mesh.expressId} reaches beyond its image`);
+      return (value * texels - 1) / (texels - 2);
+    };
     for (let i = 0; i < positions.length / 3; i += 1) {
       const east = minE + across(uvs[i * 2]!, picture.width) * (maxE - minE);
       const north = maxN - across(uvs[i * 2 + 1]!, picture.height) * (maxN - minN);
@@ -305,4 +318,96 @@ test('an image kept for covered ground is in the account of geometry memory, and
   applySiteContextVisualStyle('satellite-natural');
   store().removeModel('terrain');
   assert.deepEqual([...uncutTerrainMeshes()].flat(), []);
+});
+
+const SKIRT: MeshData = { ...PIECES[0]!, expressId: 99, uvs: undefined, material: { roughness: SITE_CONTEXT_MATERIALS.skirt.roughness } as MeshData['material'] };
+for (const [left, pieces] of [['nothing', PIECES], ['only the skirt', [...PIECES, SKIRT]]] as const) {
+  test(`a hazard map switched off while a pad leaves ${left} does not come back with the ground (#14906)`, async () => {
+    const { cut, moveAway } = open(ALL, [...pieces]);
+    await hazard(true);
+    assert.ok(meshes().some((mesh) => mesh.textureRef), 'setup: the hazard map is on');
+    await cut();
+    assert.deepEqual(meshes().map((mesh) => mesh.expressId), pieces.filter((mesh) => !mesh.uvs).map((mesh) => mesh.expressId));
+    await hazard(false);
+    moveAway();
+    await cut();
+    assert.equal(meshes().length, pieces.length);
+    assert.ok(meshes().every((mesh) => !mesh.textureRef && !mesh.textureBitmap), 'the ground has no map');
+    await drape();
+    assert.ok(imageOffset(meshes().filter((mesh) => mesh.uvs)) < 0.05);
+  });
+}
+
+/** A pad over the whole depth of the site: of the pieces from x = 0 it leaves 120 m, and of those behind nothing. */
+const SIDE: Box = [120.25, -310, 310, 310];
+test('ground that comes back beyond the near image is in the far one (#14919)', async () => {
+  const { cut, moveAway } = open(SIDE);
+  await cut();
+  await drape();
+  inPlace('the ground that was left');
+  moveAway();
+  await cut();
+  assert.equal(meshes().length, PIECES.length);
+  inPlace('the ground that came back');
+  await hazard(true);
+  inPlace('one more image');
+});
+
+test('ground that comes back beyond the only image has none, and can get one (#14919)', async () => {
+  const near = PIECES.filter(({ positions }) => positions.every((value, i) => i % 3 === 1 || Math.abs(value) <= 150));
+  assert.equal(near.length, 4);
+  const { cut, moveAway } = open(SIDE, near);
+  await cut();
+  await drape();
+  assert.equal(new Set(meshes().map((mesh) => mesh.textureRef!.textureId)).size, 1, 'setup: only a near image');
+  moveAway();
+  await cut();
+  const [back, kept] = [true, false].map((atSide) => meshes().filter((mesh) => (Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) > 0) === atSide));
+  assert.equal(back!.length, 2);
+  assert.ok(back!.every((mesh) => !mesh.textureRef && !mesh.textureBitmap), 'no image that ends short of the ground');
+  assert.deepEqual(back!.map((mesh) => [...mesh.uvs!].map((value) => value.toFixed(4))),
+    near.filter((mesh) => back!.some(({ expressId }) => expressId === mesh.expressId)).map((mesh) => [...mesh.uvs!].map((value) => value.toFixed(4))));
+  assert.deepEqual(back!.map((mesh) => mesh.color), back!.map(() => PIECES[0]!.color));
+  assert.ok(imageOffset(kept!) < 0.05);
+  await drape();
+  inPlace('a new image');
+});
+
+test('a replaced image is let go of although a pad was cut under it (#14919)', async () => {
+  setFlagsFromString('--expose_gc');
+  const collect = runInNewContext('gc') as () => void;
+  const { cut, forgetCalls } = open(MIDDLE);
+  await drape();
+  const old = new Set(meshes().map((mesh) => pictureOf(mesh)!.request));
+  const pictures = [...new Set(meshes().map((mesh) => pictureOf(mesh)!))].map((picture) => new WeakRef(picture));
+  assert.equal(pictures.length, 2);
+  await cut();
+  await drape();
+  assert.ok(meshes().every((mesh) => !old.has(pictureOf(mesh)!.request)), 'setup: all images are new');
+  forgetCalls();
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    collect();
+  }
+  assert.deepEqual(pictures.map((picture) => picture.deref()?.request), [undefined, undefined]);
+  inPlace('the new image');
+});
+
+test('elevation colours are back after an image file of the user\'s own and the hazard map (#14919)', async () => {
+  open(MIDDLE);
+  applySiteContextVisualStyle('topographic-elevation');
+  const colours = () => meshes().map((mesh) => mesh.color.join());
+  const bands = colours();
+  assert.ok(new Set(bands).size > 3, 'setup: several bands');
+  const [outcome] = await drapeRasterOnTerrains({
+    name: 'own.tif', source: 'file',
+    placement: { width: 400, height: 400, affine: { a: 2, b: 0, c: EAST - 400, d: 0, e: -2, f: NORTH + 400 }, crs: 'EPSG:2056', crsSource: 'test', placement: 'GeoTIFF' },
+    texture: async () => ({ bitmap: { width: 402, height: 402, box: [], request: 0, close() {} } as never, imageWidth: 400, imageHeight: 400 }),
+  });
+  assert.ok(outcome!.result.ok);
+  assert.equal(new Set(meshes().map((mesh) => mesh.textureRef!.textureId)).size, 1, 'one texture for all pieces');
+  await hazard(true);
+  inPlace('the hazard map');
+  await hazard(false);
+  assert.deepEqual(colours(), bands);
 });

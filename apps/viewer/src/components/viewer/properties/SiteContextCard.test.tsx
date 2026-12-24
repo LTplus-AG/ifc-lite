@@ -81,4 +81,10 @@ test('the card offers the image again when ground has lost it, without a change 
   assert.ok(offered(), 'all of the ground has lost it');
   show([]);
   assert.ok(!offered(), 'there is no ground to put it on');
+  act(() => useViewerStore.getState().updateSiteContextModel('terrain', { imagery: undefined }));
+  assert.ok(!offered(), 'nor is there when the image was switched off');
+  show([skirt(piece(2, false))]);
+  assert.ok(!offered(), 'a skirt alone is no ground');
+  show([piece(1, false)]);
+  assert.ok(offered(), 'ground without an image can get one');
 });

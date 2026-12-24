@@ -16,7 +16,7 @@ import type { ContextVisualStyle } from './context-lookdev';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainTriangle } from './terrain-replacement-geometry';
 import { terrainInStyle } from './terrain-style';
-import { fitPlane, stripTexture, uvsFor } from './terrain-undraped';
+import { fitPlane, imageEndsShort, liesInImage, stripTexture, undrapedMesh, uvsFor, withImageOf } from './terrain-undraped';
 
 type Vec3 = [number, number, number];
 
@@ -161,15 +161,24 @@ function placeImage(mesh: MeshData, at: (x: number, z: number) => [number, numbe
  */
 function lookOfCovered(mesh: MeshData, surfaces: readonly MeshData[], style: ContextVisualStyle, sameImages: boolean): MeshData {
   if (mesh.textureRef && sameImages) return mesh;
-  for (const other of surfaces) {
-    const at = other.textureRef && mesh.uvs ? imagePlacing(other) : null;
-    const uvs = at && placeImage(mesh, at);
-    if (!uvs?.every((value) => value > -1e-3 && value < 1 + 1e-3)) continue;
-    const { textureRef, textureBitmap, texture, color } = other;
-    return { ...mesh, uvs, color, textureRef, ...(textureBitmap ? { textureBitmap } : {}), ...(texture ? { texture } : {}) };
-  }
   const { color } = terrainInStyle([mesh], style === 'topographic-elevation' ? 'architectural-clay' : style)[0]!;
-  return stripTexture(mesh, color);
+  const bare = stripTexture(mesh, color);
+  return inImageOfOthers(bare, surfaces, mesh) ?? bare;
+}
+
+/** `ground`, which has no image, in one of `surfaces` that reaches all of it. `before`: the same ground with the image it had. */
+function inImageOfOthers(ground: MeshData, surfaces: readonly MeshData[], before = ground): MeshData | null {
+  const tried = new Set<number>();
+  for (const other of surfaces) {
+    if (!before.uvs || !other.textureRef || tried.has(other.textureRef.textureId)) continue;
+    const known = uvsFor(before.uvs, before.textureRef, other.textureRef);
+    const at = known ? null : imagePlacing(other);
+    const uvs = known ?? (at && placeImage(ground, at));
+    if (uvs && liesInImage(uvs, other)) return withImageOf(other, ground, uvs);
+    // One image can be on many pieces, and where it lies is the same for all.
+    if (known) tried.add(other.textureRef.textureId);
+  }
+  return null;
 }
 
 /**
@@ -209,7 +218,10 @@ export function uncutTerrain(
       if (!known && !at) return null;
       uvs = known ?? placeImage(mesh, at!);
     }
-    pieces.push({ mesh: uvs ? { ...mesh, uvs } : mesh, piece, shown, whole: true });
+    const whole = uvs ? { ...mesh, uvs } : mesh;
+    // The image can be from after the cut, and end with the ground that was left.
+    const bare = imageEndsShort(whole) ? undrapedMesh(whole) : null;
+    pieces.push({ mesh: bare ? inImageOfOthers(bare, surfaces) ?? bare : whole, piece, shown, whole: true });
   }
   const today = surfaces.map((mesh, shown): GroundPiece => ({ mesh, shown, piece: last.cut[shown]!.piece, whole: last.cut[shown]!.whole }));
   return { uncut: pieces, today, pads: last.pads, shift: last.shift };

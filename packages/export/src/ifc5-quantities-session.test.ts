@@ -123,6 +123,22 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     });
   });
 
+  it('a deleted unit that a quantity does not need: the quantity keeps its own', async () => {
+    const angle = await model(`${SQUARE_AND_CUBIC_METRES}\n#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);`, '#2,#4,#5,#7');
+    const view = viewOf(angle);
+    view.deleteEntity(7);
+    view.setPositionalAttribute(2, 2, '.CENTI.');
+    expect(exported(angle, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::Length': '27.001 m' }, leftOut: [LAYERS] });
+
+    const store = await model();
+    const areas = viewOf(store);
+    areas.deleteEntity(2);
+    areas.setPositionalAttribute(4, 2, '.CENTI.');
+    expect(exported(store, areas)).toEqual({
+      file: { ...NO_LENGTH, 'Qto_WallBaseQuantities::NetSideArea': '0.000725 m²' }, leftOut: ['Qto_WallBaseQuantities.Length: unknown-unit', LAYERS],
+    });
+  });
+
   it('a new name of the project is no edit of its units', async () => {
     // The assignment names two length units. The first one counts, as before the edit.
     const store = await model(SQUARE_AND_CUBIC_METRES, '#2,#6,#4,#5');

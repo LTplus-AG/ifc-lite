@@ -65,6 +65,10 @@ pub(crate) struct ExtrusionMesh {
 }
 
 impl ExtrusionMesh {
+    pub(super) fn new((positions, indices): (Vec<Point3<f64>>, Vec<u32>), rtc: (f64, f64, f64)) -> Self {
+        Self { positions, indices, rtc }
+    }
+
     pub(super) fn evaluate(self) -> (Vec<f32>, Vec<u32>) {
         let mut positions = Vec::with_capacity(self.positions.len() * 3);
         push_rebased(&mut positions, &self.positions, self.rtc);

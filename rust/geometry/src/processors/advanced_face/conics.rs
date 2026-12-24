@@ -98,6 +98,10 @@ impl Conic {
                 let n = scale_segments(24, 8, 96, quality);
                 return Ok((0..=n).map(|i| at(TAU * i as f64 / n as f64)).collect());
             }
+            // The faces on both sides of an edge walk it in opposite directions
+            // and need the same points to the last bit, so an edge is always
+            // sampled along its curve (#14983).
+            Span::Edge(a, b, false) => (b, a, true),
             Span::Edge(a, b, forward) | Span::Trimmed(a, b, forward) => (a, b, forward),
         };
         // Scale ellipse projections even for equal semi-axes. Circles use
@@ -129,8 +133,13 @@ impl Conic {
             let t = delta * i as f64 / n as f64;
             points.push(at(a + sign * t));
         }
-        if matches!(span, Span::Trimmed(..)) {
-            points.push(*end);
+        match span {
+            Span::Trimmed(..) => points.push(*end),
+            Span::Edge(_, _, false) => {
+                points[0] = *end;
+                points[1..].reverse();
+            }
+            _ => {}
         }
         Ok(points)
     }

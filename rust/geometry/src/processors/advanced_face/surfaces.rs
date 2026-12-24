@@ -7,10 +7,12 @@
 use super::analytic_plan::{CylinderPlan, PlanarPlan};
 use super::angular::{angular_extent, full_turn_angle, Polar};
 use super::bounds::noting_refusal;
-use super::edge_loop::extract_boundary_loops;
+use super::cylinder_band::{band, SurfacePoint};
+use super::edge_loop::{extract_boundary_loops, BoundaryPoint};
+use super::extrusion::ExtrusionMesh;
 use super::plan::FaceGeometry;
 use crate::placement::Axis2Placement;
-use crate::{scale_segments, Error, Result, TessellationQuality};
+use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
@@ -74,7 +76,7 @@ pub(super) fn lower_cylindrical(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
-) -> Result<Option<CylinderPlan>> {
+) -> Result<FaceGeometry> {
     // Radius (attribute 1) is an IfcPositiveLengthMeasure. A zero one divides
     // the height-segment count by zero and a negative one mirrors the patch
     // to the far side of the axis from its bounds, so either refuses the
@@ -97,30 +99,39 @@ pub(super) fn lower_cylindrical(
     // collapsing the boundary to vertex corners). This is critical for the
     // glazing-mullion fillet faces in IFC4 door exports, where each
     // cylindrical face has B-spline edge curves running along the surface.
-    let mut loops = extract_boundary_loops(face, decoder, quality)?;
+    let loops = extract_boundary_loops(face, decoder, quality)?;
 
     if loops.iter().all(Vec::is_empty) {
-        return Ok(None);
+        return Ok(FaceGeometry::Empty);
     }
 
-    // Transform boundary points to local cylinder coordinates
+    // The boundary points in the cylinder's own coordinates
     let inv_transform = axis_transform
         .try_inverse()
         .unwrap_or(Matrix4::identity());
-    for p in loops.iter_mut().flatten() {
-        p.point = inv_transform.transform_point(&p.point);
-    }
-
-    let (min_angle, angle_span) = angular_extent(&loops, |p| Polar {
-        radius: p.x.hypot(p.y),
-        angle: Some(full_turn_angle(p.y, p.x)),
+    let polar = |p: &Point3<f64>| {
+        let p = inv_transform.transform_point(p);
+        (p.x.hypot(p.y), full_turn_angle(p.y, p.x), p.z)
+    };
+    let (min_angle, angle_span) = angular_extent(&loops, |p| {
+        let (radius, angle, _) = polar(p);
+        Polar { radius, angle: Some(angle) }
     });
+    let on_surface = |p: BoundaryPoint| {
+        let (radius, angle, height) = polar(&p.point);
+        SurfacePoint { xyz: p.point, radius, angle, height, follows_curve: p.follows_curve }
+    };
+    let loops: Vec<Vec<SurfacePoint>> = loops.into_iter().map(|ring| ring.into_iter().map(on_surface).collect()).collect();
+    if let Some(mesh) = band(&loops, radius, (min_angle, angle_span)) {
+        return Ok(FaceGeometry::Extrusion(ExtrusionMesh::new(mesh, rtc)));
+    }
+    super::note_unshared_cylinder_face(face.id);
 
     let mut min_z = f64::MAX;
     let mut max_z = f64::MIN;
     for p in loops.iter().flatten() {
-        min_z = min_z.min(p.point.z);
-        max_z = max_z.max(p.point.z);
+        min_z = min_z.min(p.height);
+        max_z = max_z.max(p.height);
     }
 
     // Tessellation parameters
@@ -134,7 +145,7 @@ pub(super) fn lower_cylindrical(
     let height_base = (height / (radius * 2.0)).ceil() as usize;
     let height_segments = scale_segments(height_base, 1, 8, quality);
 
-    Ok(Some(CylinderPlan { radius, axis_transform, min_angle, angle_span,
+    Ok(FaceGeometry::Cylinder(CylinderPlan { radius, axis_transform, min_angle, angle_span,
         min_z, height, angle_segments, height_segments, rtc }))
 }
 

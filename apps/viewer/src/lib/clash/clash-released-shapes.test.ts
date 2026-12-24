@@ -16,6 +16,7 @@ import { decodeInstancedShard } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hook';
 import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
 import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
@@ -30,6 +31,7 @@ import { buildShardBytes } from '@/test/instanced-shard-fixture';
 import { buildClashCatalog } from './clash-catalog';
 import { createClashDetection } from './clash-native-detection';
 import { runDuplicatesWithWorkers } from './clash-duplicates-worker';
+import { gatherReleasedElements, refuseReleasedShapes } from './clash-released-shapes';
 import { ClashRunInterruptedError } from './one-storey-height';
 import { runClashWithWorkers } from './clash-worker-runner';
 
@@ -352,3 +354,21 @@ for (const what of ['run', 'duplicates'] as const) {
     assert.equal(useViewerStore.getState().clashResult, null);
   });
 }
+
+it('#14902 without workers, a run names B when its repeated shapes are released while the elements are collected', async () => {
+  await seedCoincidentWalls(2, 4);
+  const { scene } = repeatedShapesInB('B of a run that started with everything in memory');
+  const { elements } = await gatherReleasedElements();
+  assert.equal(new Set(elements.map(({ model }) => model)).size, 2, 'setup: both models have elements');
+  const collected = gatherReleasedElements(); // runs until it waits for the stored meshes of A
+  scene.releaseGeometryData();
+  assert.ok(scene.isGeometryDataReleased(), 'setup: the repeated shapes are released');
+  await assert.rejects(collected, (err) => err instanceof ModelShapesUnreadableError && /“B\.ifc”/.test(err.message));
+});
+
+it('#14902 an error that names no model is passed on unchanged', async () => {
+  await seedCoincidentWalls(2, 4);
+  release('A');
+  const cause = new GeometryUnavailableError('Shapes made on the graphics card are still loading');
+  assert.throws(() => refuseReleasedShapes(cause), (err) => err === cause);
+});

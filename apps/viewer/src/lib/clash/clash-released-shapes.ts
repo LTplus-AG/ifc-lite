@@ -95,8 +95,9 @@ export async function readAgainWhenReleased<T>(
   }
 }
 
-/** Say which model's shapes are gone; without one, the cause itself. */
+/** Say which model's shapes are gone. An error about no model in particular (shapes still loading on the GPU) stays as it is. */
 export function refuseReleasedShapes(cause: unknown): never {
+  if (cause instanceof GeometryUnavailableError && cause.modelId === undefined) throw cause;
   const state = useViewerStore.getState();
   const failed = cause instanceof GeometryUnavailableError || cause instanceof ClashShapesReleasedError ? cause.modelId : undefined;
   const id = failed !== undefined && state.models.has(failed) ? failed : [...state.models.keys()].find((model) => needsReadback(state, model));

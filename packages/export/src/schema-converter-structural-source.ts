@@ -6,6 +6,7 @@
  */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { deterministicGlobalId, getCanonicalEntityName, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { getCompleteEntityIndex, replacedRecords } from './entity-iteration.js';
 import { listItems } from './schema-converter-structural-axes.js';
 import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
@@ -98,17 +99,11 @@ export class SourceRecords {
     }
   }
 
-  /** The kept source records, including deferred atoms, without caching their text. */
+  /** The kept source records ({@link replacedRecords}), including deferred atoms, without caching their text. */
   *texts(): Generator<{ id: number; text: string }> {
-    const deferred = this.store.deferredEntityIndex;
-    // @raw-entity-enumeration-ok same unedited source-only prepass
-    const primary = this.store.entityIndex.byId;
-    for (const index of deferred ? [primary, deferred] : [primary]) {
-      for (const [id, entry] of index) {
-        if (deferred && this.entry(id) !== entry) continue;
-        yield { id, text: this.decode(entry) };
-      }
-    }
+    const index = getCompleteEntityIndex(this.store);
+    const replaced = replacedRecords(index);
+    for (const [id, entry] of index) if (!replaced.has(entry.byteOffset)) yield { id, text: this.decode(entry) };
   }
 
   /** A repeated id belongs to its last record, at that record's position. */
@@ -129,6 +124,11 @@ export class SourceRecords {
     const primary = this.store.entityIndex.byId.get(id);
     const deferred = this.store.deferredEntityIndex?.get(id);
     return deferred && (!primary || deferred.byteOffset > primary.byteOffset) ? deferred : primary;
+  }
+
+  /** Where the kept record of `id` stands in the file. */
+  offset(id: number): number | undefined {
+    return this.entry(id)?.byteOffset;
   }
 
   type(id: number | null): string | undefined {

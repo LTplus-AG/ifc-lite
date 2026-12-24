@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, test, type TestContext } from 'node:test';
 import { act } from 'react';
+import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { render, click, cleanup, settle, waitFor } from '@/test/render';
@@ -13,6 +14,7 @@ import { skip, secondHook, blankFile } from '@/test/blank-ifc-loader-harness';
 import { editedRegistryModel } from '@/test/registry-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { installRegistryPopup, registryCallback, registryOAuthConfig, registryTokenReply } from '@/test/registry-oauth-fixture';
+import { toast } from '@/components/ui/toast';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { registryTransport, clearRegistrySession, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { OCI_MANIFEST_TYPE, sha256 } from '@/lib/registry/artifacts';
@@ -162,6 +164,17 @@ test('committed publication remains successful when subsequent metadata is unava
   assert.equal(useRegistryWorkspace.getState().published, await sha256(new TextEncoder().encode(raw)));
   assert(button(f.ui, 'Open saved version'));
   assert.equal(f.metadataReads(), 0, 'metadata refresh is separate from the committed write');
+});
+
+test('publication names a value the file holds without its unit (#14672)', { skip }, async context => {
+  const f = await fixture(context);
+  f.view.setProperty(f.wall, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  const kept = context.mock.method(toast, 'persistentInfo', () => {});
+  click(button(f.ui, 'Publish edited model'));
+  await waitFor(() => !button(f.ui, 'Publish edited model').disabled, 'publication settles');
+  assert.equal(f.manifests.size, 1, 'the warning does not stop the publication');
+  assert.equal(kept.mock.callCount(), 1);
+  assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
 });
 
 test('failed sign-out remains retryable after a later 401 and panel remount (#8310)', { skip }, async context => {

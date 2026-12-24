@@ -23,6 +23,7 @@
  * bloat both — see the SAB/IFCX memory). The doc holds only the blob hash.
  */
 
+import { atLoadedHeight } from '../held-lift.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { BlobStore, CollabSession } from '@ifc-lite/collab';
 import { encodeMesh } from './mesh-codec';
@@ -112,7 +113,7 @@ export async function seedGeometryToRoom(
         skippedNoEntity++;
         continue;
       }
-      jobs.push({ mesh, path });
+      jobs.push({ mesh: atLoadedHeight(mesh), path }); // the others in the room choose their own view
     }
   });
 

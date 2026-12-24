@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EntityWorldAabb, GeometryResult } from '@ifc-lite/geometry';
+import { copyLiftedPositions } from '@/lib/held-lift';
 import type { PreAlignmentSnapshot } from '../types.js';
 
 /**
@@ -42,7 +43,7 @@ export function growPreAlignment(
     ...snapshot,
     positions: [
       ...snapshot.positions,
-      ...appended.map((mesh) => new Float32Array(mesh.positions)),
+      ...appended.map((mesh) => copyLiftedPositions(mesh.positions)),
     ],
     normals: [
       ...snapshot.normals,
@@ -95,7 +96,7 @@ export function correctPreAlignmentTail(
   for (let i = 0; i < count; i += 1) {
     const baseline = known[i];
     if (!baseline) continue;
-    positions[start + i] = new Float32Array(baseline.positions);
+    positions[start + i] = copyLiftedPositions(baseline.positions);
     normals[start + i] = baseline.normals ? new Float32Array(baseline.normals) : undefined;
     origins[start + i] = baseline.origin ? [...baseline.origin] : undefined;
     geometryAabbs[start + i] = baseline.geometryAabb;

@@ -58,6 +58,13 @@ pub(crate) fn signed_permutation_map(m: &Matrix3<f64>, tol: f64) -> Option<[(usi
     Some(out)
 }
 
+/// How far a corner of the box `half` moves, on the axis it moves most, when
+/// the turn left in `m` beside its signed permutation `map` is dropped.
+pub(in crate::router::voids) fn corner_shift(m: &Matrix3<f64>, map: &[(usize, f64); 3], half: &[f64; 3]) -> f64 {
+    let along = |i: usize| (0..3).filter(|&j| j != map[i].0).map(|j| m[(i, j)].abs() * half[j]).sum::<f64>();
+    (0..3).map(along).fold(0.0, f64::max)
+}
+
 /// Rotate a world mesh into frame F (`v_F = Rᵀ(v − center)`); small coords. Normals are
 /// dropped (the cellular cut recomputes per-face flat normals).
 pub(in crate::router::voids) fn rotate_mesh_into_frame(

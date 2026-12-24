@@ -167,29 +167,21 @@ pub(crate) fn spatial_cluster_count(
     (0..n).filter(|&i| find(&mut parent, i) == i).count()
 }
 
-/// Whether `dir` is (essentially) parallel to a world axis.
+/// Whether the unit `dir` points along a world axis to within 1°.
 ///
-/// This gates the opening-classification fork: an opening only takes the fast
-/// world-axis-aligned-AABB `Rectangular` cut path when its extrusion direction
-/// AND its inferred frame are axis-aligned; otherwise it is cut as its true
-/// oriented box (`DiagonalRectangular` / exact mesh). The AABB of a *rotated*
-/// opening box is strictly larger than the box itself, so cutting the AABB
-/// removes wall material outside the real opening — leaving a hole that is
-/// bigger than the window and skewed to the world grid instead of orthogonal
-/// to the wall.
+/// This is about the direction only. It says nothing about a box that lies
+/// along `dir`: the bounds of a box turned by `θ` gain `size · sin θ`, 17 mm
+/// for a 1 m opening at 1° and 0.17 mm at 0.01°, so no fixed angle keeps that
+/// error small. Whether an opening may be cut as its bounds is decided by the
+/// box itself, in [`bounds_are_the_box`] and [`box_in_frame`] (#14569).
 ///
-/// The tolerance must therefore be TIGHT. The previous value (0.95, ≈ 18°) let
-/// a wall rotated in plan by up to ~18° — a façade a few degrees off the
-/// project grid, or an entire building rotated relative to the world axes —
-/// fall onto the AABB path and over-cut its openings by tens of centimetres
-/// (issue #1167, "weird wall hole cutting"). `cos(1°)` keeps genuinely
-/// axis-aligned walls — whose direction cosines are exact up to f32 mesh-normal
-/// noise (~1e-6 ≈ 0.0001°) — on the fast path with a ~1000× margin, while
-/// routing anything rotated by ≥ 1° to the exact oriented cut. At 1° the
-/// residual AABB over-cut would be sub-millimetre anyway.
+/// The callers ask which axis a cutter points along, or whether an opening is
+/// turned far enough to choose the wall's frame by itself. The limit was 18°
+/// once, which cut the openings of a façade a few degrees off the project grid
+/// as their bounds, tens of centimetres too large (#1167).
 #[inline]
 pub(crate) fn is_axis_aligned_direction(dir: &Vector3<f64>) -> bool {
-    // cos(1°). Deliberately tight — see the doc comment (issue #1167).
+    // cos(1°).
     const AXIS_THRESHOLD: f64 = 0.999_847_695;
     dir.x.abs().max(dir.y.abs()).max(dir.z.abs()) > AXIS_THRESHOLD
 }
@@ -218,9 +210,10 @@ pub(super) fn extent_along_axis(mesh: &Mesh, axis: &Vector3<f64>) -> Option<f64>
 
 pub(crate) use frame_rotate::signed_permutation_map;
 pub(super) use frame_rotate::{
-    rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, thin_axis,
+    corner_shift, rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, thin_axis,
 };
 pub(crate) use opening_frame::{bounds_are_the_box, infer_opening_frame, is_rectangular_box_mesh};
+pub(super) use opening_frame::box_in_frame;
 pub(super) use parity::{
     opening_engulfs_host_solid, opening_redundant_with_host, point_inside_mesh_agreed,
     point_outside_mesh_agreed,

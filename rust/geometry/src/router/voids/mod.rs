@@ -6,8 +6,8 @@
 //! ([`VoidContext`]), as an ordered chain of statically dispatched stages:
 //!
 //! - A, whole-host strategies on the host as it arrived, first acceptance
-//!   wins: Partition, ParamRect, Bool2d, Prism (`strategy::HOST_STAGES`). A residual a
-//!   strategy leaves is cut by recursion on its result.
+//!   wins: Partition, ParamRect, Bool2d, Faces, Prism (`strategy::HOST_STAGES`). A
+//!   residual a strategy leaves is cut by recursion on its result.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.
 //! - B, frame-local: WallLocalFrame (with its snapped retry), the facet weld,
@@ -50,8 +50,11 @@ pub(crate) mod coaxial_union;
 // Native only: the wasm viewer's batch path never enables it (#11865).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cut_cache;
+pub(crate) mod closed_cut;
 mod cutter;
+mod flat_contact;
 mod flush;
+mod face_cut;
 pub(crate) mod geom;
 mod malformed_opening_repair;
 mod local_frame;

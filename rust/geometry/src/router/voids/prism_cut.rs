@@ -101,6 +101,7 @@ use crate::mesh_check::{closed_enough_to_emit, directed_closed, ClosureVerdict};
 use crate::mesh_check::closed_or_hairline;
 pub(crate) use vertex_dedup::dedup_cut_vertices;
 pub(in crate::router::voids) use finish::finish_cut_verdict;
+pub(in crate::router::voids) use reconsolidate::open_edges;
 pub(super) use planar_correction::correct_planar_overlap;
 
 /// `IFC_LITE_PRISM_CUT=0` disables the analytic prism-subtraction path (exact
@@ -243,7 +244,7 @@ pub use diag::{take_prism_defers, take_prism_stats};
 
 mod cap_cdt;
 mod caps;
-mod checks;
+pub(super) mod checks;
 mod cut;
 mod decompose;
 mod detect;

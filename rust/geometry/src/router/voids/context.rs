@@ -21,6 +21,7 @@ use nalgebra::Matrix3;
 /// reused across every sub-mesh of the same element without re-doing any of
 /// that work, so the voided styled program pays the classification cost once
 /// per element rather than once per sub-mesh.
+#[derive(Clone)]
 pub(crate) struct VoidContext {
     /// All classified openings. The diagonal-opening pass needs the raw list
     /// (unmerged) so its per-item box rotation stays accurate.

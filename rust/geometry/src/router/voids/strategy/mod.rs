@@ -17,12 +17,13 @@
 //! comes with a stage-order guard in `stage_order_tests.rs` and re-pinned
 //! determinism manifests if any output moves.
 
-use super::VoidContext;
+use super::{flat_contact, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
 mod bool2d;
 mod exact;
+mod faces;
 mod inner;
 mod param_rect;
 mod partition;
@@ -37,6 +38,7 @@ pub(super) enum HostStage {
     Partition,
     ParamRect,
     Bool2d,
+    Faces,
     Prism,
 }
 
@@ -45,10 +47,11 @@ pub(super) enum HostStage {
 /// Reordering this list changes which cut a host gets, and so its geometry
 /// and diagnostics: it is a determinism-contract change, not a refactor
 /// (`docs/architecture/mesh-determinism.md`).
-pub(super) const HOST_STAGES: [HostStage; 4] = [
+pub(super) const HOST_STAGES: [HostStage; 5] = [
     HostStage::Partition,
     HostStage::ParamRect,
     HostStage::Bool2d,
+    HostStage::Faces,
     HostStage::Prism,
 ];
 
@@ -62,8 +65,18 @@ impl Execution {
     /// Apply the classified openings before changing the host's coordinate frame.
     pub(crate) fn apply_void_context(&self, mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
+        let settled = std::cell::OnceCell::new();
+        let mut ctx = ctx;
         let result = 'cut: {
             for stage in HOST_STAGES {
+                // The stages before the prism read the authored boxes.
+                if let HostStage::Prism = stage {
+                    let authored = ctx;
+                    ctx = settled
+                        .get_or_init(|| flat_contact::as_bounds(&mesh, authored))
+                        .as_ref()
+                        .unwrap_or(authored);
+                }
                 match stage.try_cut(self, &mesh, ctx, element_id) {
                     Some(Cut::OneBody { mesh: active, sibling }) => {
                         mesh = active;
@@ -91,6 +104,7 @@ impl HostStage {
             Self::Partition => partition::try_cut(execution, host, ctx, element_id),
             Self::ParamRect => param_rect::try_cut(execution, host, ctx),
             Self::Bool2d => bool2d::try_cut(execution, host, ctx, element_id),
+            Self::Faces => faces::try_cut(execution, host, ctx, element_id),
             Self::Prism => prism::try_cut(execution, host, ctx, element_id),
         }
     }

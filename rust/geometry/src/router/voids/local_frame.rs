@@ -82,12 +82,17 @@ pub(super) fn host_thickness_wall_frame(
     thin_wall_frame(host, normal)
 }
 
-/// Qualify the candidate normal against the stored host's run, height and thickness.
+/// The frame of a wall turned by more than 1°. A smaller turn needs an opening
+/// that is turned with the wall, see `Execution::wall_frame_axes`.
 fn thin_wall_frame(host: &Mesh, normal: Vector3<f64>) -> Option<[Vector3<f64>; 3]> {
     if is_axis_aligned_direction(&normal) {
         return None;
     }
+    qualified_wall_frame(host, normal)
+}
 
+/// Qualify the candidate normal against the stored host's run, height and thickness.
+pub(super) fn qualified_wall_frame(host: &Mesh, normal: Vector3<f64>) -> Option<[Vector3<f64>; 3]> {
     let axes = wall_frame_from_depth(normal)?;
     let run = extent_along_axis(host, &axes[0])?;
     let height = extent_along_axis(host, &axes[1])?;

@@ -76,7 +76,7 @@ export async function loadFederatedIfcxFiles(
   beforePrimaryReset?: () => void,
   onLoadError?: (message: string) => void,
   offerRetry = true,
-  { requireIdle, onPrimaryReset }: CompositionReplacement = {},
+  { requireIdle, onPrimaryReset, retry }: CompositionReplacement = {},
 ): Promise<CompositionOutcome> {
   if (files.length === 0) {
     reportFederationError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
@@ -110,7 +110,7 @@ export async function loadFederatedIfcxFiles(
     offerRetry,
     { requireIdle, onPrimaryReset },
   );
-  refuseWhileWorkflowRuns(offerRetry && !beforePrimaryReset ? retryStack : null); // a guarded caller decides again
+  refuseWhileWorkflowRuns(retry ?? (offerRetry && !beforePrimaryReset ? retryStack : null)); // a guarded caller decides again
   // A guard refusal stays refused, so it offers no Retry; an earlier failure's Retry would replace the
   // scene the guard protects. The guard runs again at loadFile's commit, so it must be a pure check.
   try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
@@ -125,7 +125,7 @@ export async function loadFederatedIfcxFiles(
       beforePrimaryReset: commit.check,
       onPrimaryReset,
       onLoadError,
-      retryOperation: offerRetry ? retryComposition(() => retryStack(commit.committed() ? undefined : beforePrimaryReset)) : null,
+      retryOperation: offerRetry ? retryComposition(retry ?? (() => retryStack(commit.committed() ? undefined : beforePrimaryReset))) : null,
     },
   );
   commit.settle();

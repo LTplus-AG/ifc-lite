@@ -14,8 +14,9 @@
  * Importing REPLACES the schedule currently in memory and wipes undo/redo
  * history unconditionally, so a clobber confirmation is staged here
  * (`pendingImport`) whenever there is real work to lose — hand-edited
- * changes, or tasks read from the model itself (`expressId > 0`). A fresh or
- * purely-generated-but-untouched schedule is replaced without asking.
+ * changes, tasks read from the model itself (`expressId > 0`), or unsaved work
+ * of another model (#14946). A fresh or purely-generated-but-untouched schedule
+ * of the same model is replaced without asking.
  *
  * The size guard, clobber decision, and toast wording below are pulled out
  * as pure functions (`exceedsImportSizeLimit`, `shouldConfirmClobber`,
@@ -28,13 +29,11 @@ import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
-import type { useIfc } from '@/hooks/useIfc';
+import { rememberSchedule, replacesOtherSchedule } from '@/store/slices/pending-outside-view';
 import { toast } from '@/components/ui/toast';
 import { sanitizeFilename } from '@/lib/export/download.js';
 import { importScheduleFromText, type ScheduleImportResult } from './import/index.js';
 import { decodeScheduleFileBytes } from './import/decode-text.js';
-
-type IfcModels = ReturnType<typeof useIfc>['models'];
 
 // A schedule import (CSV or MSPDI XML) is plain text; 20 MB comfortably
 // covers even a large multi-thousand-task MSPDI export (which is verbose —
@@ -45,6 +44,8 @@ const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
 export interface PendingScheduleImport {
   result: ScheduleImportResult;
   fileName: string;
+  /** Whether the schedule and the active model are still the ones the user was asked about. */
+  unchanged: () => boolean;
 }
 
 /** Whether `fileSizeBytes` is over the import limit — pulled out for testing. */
@@ -75,15 +76,15 @@ export function sanitizeImportFileName(fileName: string): string {
 /**
  * Whether an import should be staged behind a clobber confirmation rather
  * than applied immediately: true whenever the schedule currently in the
- * panel carries real work — hand edits, or tasks read from the model
- * itself (`expressId > 0`) — that a straight replace would discard.
+ * panel carries real work — hand edits, also when they deleted every task
+ * (#15020), or tasks read from the model itself (`expressId > 0`) — that a
+ * straight replace would discard.
  */
 export function shouldConfirmClobber(
   scheduleData: { tasks: { expressId: number }[] } | null,
   scheduleIsEdited: boolean,
 ): boolean {
-  return !!scheduleData && scheduleData.tasks.length > 0
-    && (scheduleIsEdited || scheduleData.tasks.some(t => t.expressId > 0));
+  return !!scheduleData && (scheduleIsEdited || scheduleData.tasks.some(t => t.expressId > 0));
 }
 
 export interface ImportOutcome {
@@ -114,7 +115,13 @@ export function describeImportOutcome(result: ScheduleImportResult, fileName: st
   };
 }
 
-export function useScheduleFileImport(models: IfcModels, activeModelId: string | null) {
+/** The model an imported schedule goes to: the active one, or '__legacy__' without models. */
+function importTarget(): string {
+  const { models, activeModelId } = useViewerStore.getState();
+  return resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
+}
+
+export function useScheduleFileImport() {
   const commitGeneratedSchedule = useViewerStore(s => s.commitGeneratedSchedule);
   const importFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -134,8 +141,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
     // schedule to the active model (or '__legacy__' for single-model
     // sessions with no explicit active id) and let the store's dirty
     // tracking take it from there.
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId, '__legacy__');
-    commitGeneratedSchedule(result.extraction, sourceModelId);
+    commitGeneratedSchedule(result.extraction, importTarget());
     // Deliberately NOT calling setAnimationEnabled(true) here: the 4D
     // animator paints per bound IFC product, and an imported schedule binds
     // no products (see import/build.ts's module doc comment) — enabling it
@@ -164,22 +170,19 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
     } else {
       toast.success(outcome.message);
     }
-  }, [models, activeModelId, commitGeneratedSchedule]);
+  }, [commitGeneratedSchedule]);
 
   const confirmPendingImport = useCallback(() => {
     if (!pendingImport) return;
-    applyScheduleImport(pendingImport.result, pendingImport.fileName);
+    if (pendingImport.unchanged()) applyScheduleImport(pendingImport.result, pendingImport.fileName);
+    else toast.error(translate('schedule.toolbar.changedMeanwhile'));
     setPendingImport(null);
   }, [pendingImport, applyScheduleImport]);
 
   const cancelPendingImport = useCallback(() => setPendingImport(null), []);
 
   const handleImportFileChange = useCallback(
-    (
-      e: React.ChangeEvent<HTMLInputElement>,
-      scheduleData: { tasks: { expressId: number }[] } | null,
-      scheduleIsEdited: boolean,
-    ) => {
+    (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
@@ -211,6 +214,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
       }
 
       const seq = ++importSeqRef.current;
+      const target = importTarget();
 
       const reader = new FileReader();
       reader.onload = () => {
@@ -241,8 +245,15 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
           return;
         }
 
-        if (shouldConfirmClobber(scheduleData, scheduleIsEdited)) {
-          setPendingImport({ result, fileName: displayFileName });
+        // The file was picked for the model that was active then, not for one that became active while it was read (#15020).
+        if (importTarget() !== target) {
+          toast.error(translate('schedule.toolbar.changedMeanwhile'));
+          return;
+        }
+        // Read now: the schedule can have changed while the file was read.
+        const state = useViewerStore.getState();
+        if (shouldConfirmClobber(state.scheduleData, state.scheduleIsEdited || replacesOtherSchedule(state, target))) {
+          setPendingImport({ result, fileName: displayFileName, unchanged: rememberSchedule(useViewerStore.getState) });
           return;
         }
         applyScheduleImport(result, displayFileName);

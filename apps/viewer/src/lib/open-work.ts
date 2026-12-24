@@ -8,7 +8,8 @@
  */
 
 import type { BcfAutosaveStatus } from './bcf-project/autosave.js';
-import { totalChangeCount, collectChangedModels, type ChangesExportState } from './export/model-changes.js';
+import type { ChangesExportState } from './export/model-changes.js';
+import { unexportedEdits } from './export/unexported-edits.js';
 
 /** Work that needs no model. */
 export interface DraftState {
@@ -23,10 +24,6 @@ export interface OpenWorkState extends ChangesExportState, DraftState {
   geometryStreamingActive: boolean;
   /** The surroundings request that is running, if any. Loaded surroundings are models. */
   siteContextAbort: AbortController | null;
-}
-
-export function hasUnsavedChanges(state: ChangesExportState): boolean {
-  return totalChangeCount(collectChangedModels(state)) > 0;
 }
 
 /** A script or flow with unsaved edits, or a BCF project the browser has not stored. They are only in memory. */
@@ -47,5 +44,5 @@ export function pageWasUsed(): boolean {
 export function hasOpenWork(state: OpenWorkState): boolean {
   return state.models.size > 0 || state.ifcDataStore !== null || state.geometryResult !== null
     || state.loading || state.geometryStreamingActive || state.siteContextAbort !== null
-    || hasUnsavedChanges(state) || hasUnsavedDrafts(state) || pageWasUsed();
+    || unexportedEdits().count > 0 || hasUnsavedDrafts(state) || pageWasUsed();
 }

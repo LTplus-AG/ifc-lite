@@ -191,6 +191,12 @@ export function pickElementQuantities(
       a.quantityType - b.quantityType || BASIS_ORDER[a.basis] - BASIS_ORDER[b.basis]);
 }
 
+/** Whether the element has a quantity that is in no total because `toSi` does not know its unit. */
+export function hasUnknownUnit(qsets: ReadonlyArray<QuantitySetLike>, toSi: ToSiConverter): boolean {
+  return qsets.some((qset) => qset.quantities.some((q) =>
+    MEASURABLE.has(q.type) && Number.isFinite(q.value) && !Number.isFinite(toSi(q.value, q.type))));
+}
+
 /** A (type, basis) total across a selection of elements. */
 export interface QuantityRollup {
   quantityType: number;

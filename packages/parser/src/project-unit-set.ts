@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { measureUnit } from './project-units-symbols.js';
+import { measureUnit, measureUnitTypes } from './project-units-symbols.js';
 
 /** A resolved display unit: the symbol to render plus the factor that converts a
  *  value in this unit to its canonical SI base (`mm` → `1e-3`, `m³/h` → `1/3600`,
@@ -39,8 +39,14 @@ export class ProjectUnits {
     if (!m) return null;
     if (m.kind === 'dimensionless') return null;
     if (m.kind === 'monetary') return this.monetaryUnit;
-    const declared = this.byType.get(m.unitType);
-    return declared !== undefined ? declared : { symbol: m.defaultSymbol, siScale: 1.0 };
+    return this.unitForType(m.unitType, m.defaultSymbol);
+  }
+
+  /** The same for a unit-type token: the declared unit, the SI default when the file declares none, and `null` when
+   *  the unit is not known and must not be shown as SI. */
+  unitForType(unitType: string, defaultSymbol: string): ResolvedUnit | null {
+    const declared = this.byType.get(unitType);
+    return declared !== undefined ? declared : { symbol: defaultSymbol, siScale: 1.0 };
   }
 
   /** A declared unit whose scale could not be resolved is `undefined` here too. */
@@ -56,3 +62,17 @@ export class ProjectUnits {
     return this.byType.size;
   }
 }
+
+const stated = new WeakMap<object, ProjectUnits>();
+
+/**
+ * State the units of a model whose own records cannot say them, such as one rebuilt from a shared room (#14923).
+ * `extractProjectUnits` answers with these for that `entityIndex` from then on. A unit type missing in `known` counts
+ * as not known, and never as SI.
+ */
+export function declareProjectUnits(entityIndex: object, known: ReadonlyMap<string, ResolvedUnit>): void {
+  stated.set(entityIndex, new ProjectUnits(new Map(measureUnitTypes().map((type) => [type, known.get(type) ?? null])), null));
+}
+
+/** The units stated for this model, if any. */
+export const declaredProjectUnits = (entityIndex: object): ProjectUnits | undefined => stated.get(entityIndex);

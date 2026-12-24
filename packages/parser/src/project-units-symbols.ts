@@ -282,3 +282,8 @@ export function measureUnit(measureType: string): MeasureUnit | undefined {
   const key = up.startsWith('IFC') ? up.slice(3) : up;
   return MEASURE_TABLE[key];
 }
+
+/** Every unit-type token a measure can have. */
+export function measureUnitTypes(): string[] {
+  return [...new Set(Object.values(MEASURE_TABLE).flatMap((unit) => unit.kind === 'typed' ? [unit.unitType] : []))];
+}

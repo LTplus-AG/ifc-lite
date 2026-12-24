@@ -209,6 +209,10 @@ export const pack13En = {
     other:
       '{count} elements sit in a model federation alignment rescaled; their proved volume no longer describes the geometry on screen and is withheld.',
   },
+  'measure.quantities.unknownUnits': {
+    one: "{count} element has quantities in a unit that is not known. They are not in the totals.",
+    other: "{count} elements have quantities in a unit that is not known. They are not in the totals.",
+  },
   'measure.quantities.unresolvedElements': {
     one: '{count} selected element could not be resolved to a loaded model.',
     other: '{count} selected elements could not be resolved to a loaded model.',

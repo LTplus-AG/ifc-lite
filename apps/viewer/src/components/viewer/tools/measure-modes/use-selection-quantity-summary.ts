@@ -10,7 +10,7 @@ import { stringToEntityRef, type EntityRef } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { extractMaterialPropertiesOnDemand, extractProjectUnits, ProjectUnits, type IfcDataStore, type extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
-import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
+import { hasUnknownUnit, pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
@@ -147,6 +147,7 @@ export function useSelectionQuantitySummary() {
     const weightOutcomes: WeightOutcome[] = [];
     let withoutStore = 0;
     let rescaled = 0;
+    let unknownUnits = 0;
 
     for (const ref of refs) {
       // A federated ref resolves ONLY through its own model. Falling back to
@@ -182,10 +183,10 @@ export function useSelectionQuantitySummary() {
         typeCaches.set(ref.modelId, typeCache);
       }
 
-      const picked = pickElementQuantities(
-        quantitySetsFor(store, ref.expressId, typeCache, mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId)),
-        siConverterFor(units),
-      );
+      const sets = quantitySetsFor(store, ref.expressId, typeCache, mutationViews.get(ref.modelId === 'legacy' ? '__legacy__' : ref.modelId));
+      const toSi = siConverterFor(units);
+      const picked = pickElementQuantities(sets, toSi);
+      if (hasUnknownUnit(sets, toSi)) unknownUnits += 1;
       perElement.push(picked);
 
       const volumeTrusted = !rescaledModelIds.has(ref.modelId);
@@ -270,6 +271,7 @@ export function useSelectionQuantitySummary() {
       elements: refs.length,
       withoutStore,
       rescaled,
+      unknownUnits,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
   }, [refs, models, ifcDataStore, geometryResult, meshAreasByModel, mutationViews, mutationVersion]);

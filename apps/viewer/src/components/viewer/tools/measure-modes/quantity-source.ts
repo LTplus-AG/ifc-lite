@@ -22,8 +22,8 @@ export function siConverterFor(units: ProjectUnits) {
   return (value: number, quantityType: number): number => {
     const entry = QUANTITY_TYPE_UNIT[quantityType];
     if (!entry) return value;
-    const fileUnit = units.resolvedForUnitType(entry.unitType)
-      ?? { symbol: entry.defaultSymbol, siScale: 1.0 };
+    const fileUnit = units.unitForType(entry.unitType, entry.defaultSymbol);
+    if (!fileUnit) return Number.NaN;
     return convertValue(value, resolveFromUnit(entry.unitType, fileUnit), { scale: 1 });
   };
 }

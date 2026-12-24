@@ -48,7 +48,7 @@ const KNOWN_REFUSALS: ReadonlySet<string> = new Set([
 ]);
 import { resolveQuantityDisplay, formatConverted, QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { VOLUME_QUANTITY_TYPE } from '@/lib/zones';
-import type { ProjectUnits } from '@ifc-lite/parser';
+import { ProjectUnits } from '@ifc-lite/parser';
 
 interface Props {
   zoneSet: ZoneSet;
@@ -76,7 +76,9 @@ function useVolumeFormatter(projectUnits: ProjectUnits, overrides: Record<string
       siScale: scale,
       format(valueM3: number): string {
         const inFileUnit = valueM3 / scale;
-        const display = resolveQuantityDisplay(inFileUnit, VOLUME_QUANTITY_TYPE, projectUnits, overrides);
+        // These numbers are measured, so they are cubic metres where the file's own unit is not known.
+        const units = projectUnits.unitForType('VOLUMEUNIT', 'm³') ? projectUnits : ProjectUnits.empty();
+        const display = resolveQuantityDisplay(inFileUnit, VOLUME_QUANTITY_TYPE, units, overrides);
         const shown = display.converted ?? inFileUnit;
         return `${formatConverted(shown)}${display.unit ? ` ${display.unit}` : ''}`;
       },

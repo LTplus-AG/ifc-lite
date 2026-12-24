@@ -1,0 +1,222 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** A joiner sees the file's own units (#14923): from a real share, through a real document, to the rebuilt model. */
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import * as collab from '@ifc-lite/collab';
+import { QuantityType } from '@ifc-lite/data';
+import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, declaredProjectUnits, extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
+import type { CollabSeedModel } from './owner-seed.js';
+import { createRoomSpatialContext } from './room-spatial-context.js';
+import { roomStepExportSource } from './room-step-export.js';
+import { applyRoomUnits } from './room-units.js';
+import { ownerShare, joiner } from '@/test/collab-room-harness.js';
+import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context.js';
+import { resolveQuantityDisplay } from '@/lib/units/display.js';
+import { buildExportModel } from '@/lib/lists/export/model.js';
+import { hasUnknownUnit, pickElementQuantities } from '@/components/viewer/tools/measure-modes/quantities.js';
+import { siConverterFor } from '@/components/viewer/tools/measure-modes/quantity-source.js';
+import { resolveListColumnUnits } from '@/lib/units/list-column-units.js';
+
+const MM = '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);';
+const FEET = `#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',#6);
+#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#4);`;
+
+const ifc = (unit: string, length = '3000.', more = '') => `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('a','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+${unit}
+#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);
+#11=IFCQUANTITYLENGTH('Length',$,$,${length},$);
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#11));
+#13=IFCRELDEFINESBYPROPERTIES('0000000000000000000013',$,$,$,(#10),#12);
+${more}
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+const seed = (modelId: string, store: IfcDataStore, extra: Partial<CollabSeedModel> = {}): CollabSeedModel =>
+  ({ modelId, name: `${modelId}.ifc`, store, isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', ...extra });
+
+async function room(...models: CollabSeedModel[]) {
+  const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  await ownerShare(doc, blobs, models, new Map(models.map((model, i) => [model.modelId, collab.modelSlotRef(`m${i}`)])));
+  return { doc, blobs };
+}
+
+async function join({ doc, blobs }: Awaited<ReturnType<typeof room>>) {
+  const guest = joiner(doc, blobs, 'r');
+  await guest.reconstructor.reconstruct();
+  return [...guest.store.get().models.values()].map((model) => model.ifcDataStore!);
+}
+
+/** The wall's length as the property panel shows it. */
+function shown(store: IfcDataStore, overrides: Record<string, string> = {}) {
+  const wall = [...store.entities.expressId].find((id) => store.quantities.getForEntity(id).length > 0)!;
+  const { value } = store.quantities.getForEntity(wall)[0]!.quantities[0]!;
+  const display = resolveQuantityDisplay(value, QuantityType.Length, currentProjectUnitContext(store, null).value!, overrides);
+  return `${display.converted ?? value} ${display.unit}`;
+}
+
+/** Take a field out of a slot's record, as a version that did not have it would have left it. */
+function without(doc: ReturnType<typeof collab.createCollabDoc>, slotId: string, field: string) {
+  const models = collab.modelsMap(doc);
+  const { [field]: _gone, ...rest } = models.get(slotId) as unknown as Record<string, unknown>;
+  models.set(slotId, rest as never);
+}
+const put = (doc: ReturnType<typeof collab.createCollabDoc>, units: unknown) => {
+  const models = collab.modelsMap(doc);
+  models.set('m0', { ...(models.get('m0') as object), units } as never);
+};
+
+describe('the units of a shared file', () => {
+  it('shows 3000 mm to a joiner as 3000 mm', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    assert.equal(shown(store!), '3000 mm');
+    const units = extractProjectUnits(store!.source, store!.entityIndex);
+    assert.equal(quantitySiScale({ name: 'Length', value: 3000, type: QuantityType.Length }, units), 0.001);
+  });
+
+  it('keeps a conversion unit: ten feet are ten feet', async () => {
+    const owner = await parse(ifc(FEET, '10.'));
+    const [store] = await join(await room(seed('a', owner)));
+    const { unit } = resolveQuantityDisplay(10, QuantityType.Length, extractProjectUnits(owner.source, owner.entityIndex), {});
+    assert.equal(shown(store!), `10 ${unit}`);
+    assert.notEqual(shown(store!), '10 m');
+    assert.equal(extractProjectUnits(store!.source, store!.entityIndex).resolvedForUnitType('LENGTHUNIT')?.siScale, 0.3048);
+  });
+
+  it('keeps each model of a room in its own units', async () => {
+    const stores = await join(await room(seed('a', await parse(ifc(MM))), seed('b', await parse(ifc(FEET, '10.')))));
+    assert.deepEqual(stores.map((store) => extractProjectUnits(store.source, store.entityIndex)
+      .resolvedForUnitType('LENGTHUNIT')?.siScale), [0.001, 0.3048]);
+  });
+
+  it('shows no unit for a kind the file does not declare', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    assert.equal(resolveQuantityDisplay(80, QuantityType.Weight, currentProjectUnitContext(store!, null).value!, {}).unit, null);
+  });
+
+  it('states none when the projects of one file differ, and theirs when they agree', async () => {
+    const second = (prefix: string) => `#21=IFCPROJECT('0000000000000000000021',$,'Q',$,$,$,$,$,#22);
+#22=IFCUNITASSIGNMENT((#23));
+#23=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`;
+    const differing = await room(seed('a', await parse(ifc(MM, '3000.', second('$')))));
+    assert.deepEqual(collab.getModelSlot(differing.doc, 'm0')?.units, {});
+    assert.equal(shown((await join(differing))[0]!), '3000 null');
+    assert.equal(shown((await join(await room(seed('a', await parse(ifc(MM, '3000.', second('.MILLI.')))))))[0]!), '3000 mm');
+  });
+
+  it('shows the number without a unit in an old room, whatever unit is chosen for display', async () => {
+    const old = await room(seed('a', await parse(ifc(MM))));
+    without(old.doc, 'm0', 'units');
+    const [store] = await join(old);
+    assert.equal(shown(store!), '3000 null');
+    assert.equal(shown(store!, { LENGTHUNIT: 'cm' }), '3000 null');
+  });
+
+  it('reads them from the file itself where an old room holds it', async () => {
+    const text = ifc(MM);
+    const old = await room(seed('a', await parse(text), { portableStepSource: new TextEncoder().encode(text), portableStepSourceFormat: 'step' }));
+    without(old.doc, 'm0', 'units');
+    assert.equal(shown((await join(old))[0]!), '3000 mm');
+  });
+
+  it('drops what another participant wrote wrongly, and keeps the rest', async () => {
+    const shared = await room(seed('a', await parse(ifc(MM))));
+    put(shared.doc, {
+      LENGTHUNIT: { symbol: 'mm', siScale: 0.001 }, AREAUNIT: { symbol: 'm²', siScale: 0 }, VOLUMEUNIT: { symbol: 'm³', siScale: Infinity },
+      MASSUNIT: { symbol: 'k'.repeat(65), siScale: 1 }, TIMEUNIT: { symbol: 's' }, 'no type': { symbol: 'x', siScale: 1 }, FORCEUNIT: null,
+      THERMODYNAMICTEMPERATUREUNIT: { symbol: '°F', siScale: 0.5, siOffset: 'much' }, NOSUCHUNIT: { symbol: 'q', siScale: 2 },
+    });
+    assert.deepEqual(Object.keys(collab.getModelSlot(shared.doc, 'm0')!.units!), ['LENGTHUNIT', 'NOSUCHUNIT']);
+    const [store] = await join(shared);
+    assert.equal(shown(store!), '3000 mm');
+    assert.equal(extractProjectUnits(store!.source, store!.entityIndex).resolvedForUnitType('NOSUCHUNIT'), undefined);
+    for (const broken of ['mm', 7, null, []]) {
+      put(shared.doc, broken);
+      assert.equal(shown((await join(shared))[0]!), '3000 null');
+    }
+  });
+
+  it('survives an older version writing the same record', async () => {
+    const shared = await room(seed('a', await parse(ifc(MM))));
+    // What every version does when a joiner edits the georeference: spread the raw record and replace one field.
+    const models = collab.modelsMap(shared.doc), record = models.get('m0') as unknown as Record<string, unknown>;
+    models.set('m0', { ...record, spatialContext: structuredClone(record.spatialContext) } as never);
+    assert.equal(shown((await join(shared))[0]!), '3000 mm');
+  });
+
+  it('passes them on when a joiner shares the rebuilt model again', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    const again = await room(seed('b', store!, { isIfcx: true, schemaVersion: 'IFC5', spatialContext: createRoomSpatialContext(store!) }));
+    assert.deepEqual(collab.getModelSlot(again.doc, 'm0')?.units, { LENGTHUNIT: { symbol: 'mm', siScale: 0.001 } });
+  });
+
+  it('exports what the joiner sees: 3000 mm, and a changed 3500 mm', async () => {
+    const text = ifc(MM);
+    const [store] = await join(await room(seed('a', await parse(text), { portableStepSource: new TextEncoder().encode(text), portableStepSourceFormat: 'step' })));
+    const wall = [...store!.entities.expressId].find((id) => store!.quantities.getForEntity(id).length > 0)!;
+    for (const [edited, length] of [[false, 3000], [true, 3500]] as const) {
+      const view = new MutablePropertyView(store!.properties, 'a');
+      if (edited) view.setQuantity(wall, 'Qto_WallBaseQuantities', 'Length', 3500, QuantityType.Length);
+      const source = roomStepExportSource(store!, view, 'a')!;
+      const { content } = await new StepExporter(source.dataStore, source.mutationView).exportAsync({ schema: 'IFC4', applyMutations: true, includeGeometry: true });
+      const file = await parse(typeof content === 'string' ? content : new TextDecoder().decode(content));
+      const quantity = extractQuantitiesOnDemand(file, file.entityIndex.byType.get('IFCWALL')![0]!)[0]!.quantities[0]!;
+      assert.equal(quantity.value * quantitySiScale(quantity, extractProjectUnits(file.source, file.entityIndex)), length / 1000);
+    }
+  });
+
+  it('leaves IFCX rooms in SI, also those from before models had a record', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    for (const legacy of [false, true]) {
+      const doc = collab.createCollabDoc();
+      if (legacy) collab.metaMap(doc).set('header', { id: 'x' } as never);
+      else collab.createModelSlot(doc, 'm0', { name: 'x.ifcx', order: 0, schemaVersion: 'IFC5' });
+      const model = { ...store!, entityIndex: { ...store!.entityIndex } } as IfcDataStore;
+      applyRoomUnits(model, collab.listModelSlots(doc)[0]!);
+      assert.equal(declaredProjectUnits(model.entityIndex), undefined);
+    }
+  });
+
+  it('leaves a list without known units bare, and marks the numbers it cannot convert', async () => {
+    const [known, unknown] = await (async () => {
+      const shared = await room(seed('a', await parse(ifc(MM))), seed('b', await parse(ifc(MM))));
+      without(shared.doc, 'm1', 'units');
+      return join(shared);
+    })();
+    const column = [{ id: 'l', source: 'quantity', psetName: 'Qto_WallBaseQuantities', propertyName: 'Length', quantityType: QuantityType.Length }] as never;
+    const units = (store: IfcDataStore) => extractProjectUnits(store.source, store.entityIndex);
+    const alone = resolveListColumnUnits(column, new Map([['b', units(unknown!)]]), {});
+    assert.deepEqual([alone.unitSymbol(0), alone.convertCell(0, 3000, 'b')], [null, 3000]);
+    const both = resolveListColumnUnits(column, new Map([['a', units(known!)], ['b', units(unknown!)]]), {});
+    assert.deepEqual([both.unitSymbol(0), both.convertCell(0, 3000, 'a'), both.convertCell(0, 3000, 'b')], ['mm', 3000, '3000 ?']);
+    // Two models that both say nothing may well be in different units, so their numbers are not added up either.
+    const neither = resolveListColumnUnits(column, new Map([['b', units(unknown!)], ['c', units(unknown!)]]), {});
+    assert.deepEqual([neither.unitSymbol(0), neither.convertCell(0, 3000, 'b')], [null, '3000 ?']);
+    const rows = ['a', 'b'].map((modelId) => ({ modelId, entityId: 10, values: [3000] })) as never;
+    const model = buildExportModel({ title: 't', columns: column, rows, grouping: { columnId: '', sumColumnIds: ['l'] }, numericCols: [true], columnWidths: [],
+      generatedAt: '', modelUnits: new Map([['a', units(known!)], ['b', units(unknown!)]]), unitDisplayOverrides: {} } as never);
+    assert.deepEqual([model.totals.sums.l, model.warningKeys], [3000, ['lists.resultChrome.unknownUnits']]);
+    assert.match(model.warning!, /not in the totals/);
+  });
+
+  it('says that the measuring tool leaves out a quantity whose unit is not known', async () => {
+    const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
+    const toSi = siConverterFor(extractProjectUnits(store!.source, store!.entityIndex));
+    const sets = (type: QuantityType) => [{ name: 'Q', quantities: [{ name: 'X', type, value: 3000 }] }];
+    assert.deepEqual([hasUnknownUnit(sets(QuantityType.Length), toSi), pickElementQuantities(sets(QuantityType.Length), toSi)[0]?.value], [false, 3]);
+    assert.deepEqual([hasUnknownUnit(sets(QuantityType.Area), toSi), pickElementQuantities(sets(QuantityType.Area), toSi)], [true, []]);
+  });
+});

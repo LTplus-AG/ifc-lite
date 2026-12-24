@@ -7,15 +7,12 @@
 import { RelationshipType, createLogger, flattenRelationshipEdges } from '@ifc-lite/data';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
-import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
+import type { EffectiveEntityIndex } from './effective-index.js';
+import { addEdge, newEdges, refs, type RelationEdges } from './ifc5-tree-edges.js';
+export const TREE_RELATIONS: ReadonlySet<RelationshipType> = new Set([RelationshipType.Aggregates, RelationshipType.Nests, RelationshipType.ContainsElements]);
 const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
 const log = createLogger('Ifc5TreeScope');
 interface SpatialTreeNode { expressId: number; name?: string; children: SpatialTreeNode[] }
-interface RelationEdges {
-  childrenByParent: Map<number, number[]>;
-  parentsByChild: Map<number, number[]>;
-  parentSetsByChild: Map<number, Set<number>>;
-}
 interface EffectiveTreeGraph {
   decomposition: RelationEdges;
   containment: RelationEdges;
@@ -23,76 +20,23 @@ interface EffectiveTreeGraph {
   hasContainmentRecords: boolean;
   decompositionModified: boolean;
   containmentModified: boolean;
+  /** The edges are those of an IFCX file, which states every parent. */
+  statedByIfcx?: boolean;
+  /** Of an IFCX file: the elements the session placed with a relation of its own. */
+  placed?: ReadonlySet<number>;
 }
 /** All tree answers used by one IFC5 export. */
 export interface Ifc5TreeScope {
   treeIds: Set<number>;
   parentOf: Map<number, number>;
   spatialNodeNames: Map<number, string>;
+  /** Of an IFCX file: the elements the session placed with a relation of its own. They left every parent the file states. */
+  placed: ReadonlySet<number>;
 }
 
-function newEdges(): RelationEdges {
-  return { childrenByParent: new Map(), parentsByChild: new Map(), parentSetsByChild: new Map() };
-}
-function parsedSingleRef(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
-}
-
-function parsedRefs(value: unknown): number[] {
-  if (Array.isArray(value)) return value.flatMap(parsedRefs);
-  const id = parsedSingleRef(value);
-  return id === undefined ? [] : [id];
-}
-
-function authoredKnownRefs(value: unknown): number[] {
-  const found: number[] = [];
-  const pending: unknown[] = [value];
-  const seen = new WeakSet<object>();
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (Array.isArray(current)) {
-      if (seen.has(current)) continue;
-      seen.add(current);
-      for (let i = current.length - 1; i >= 0; i--) pending.push(current[i]);
-      continue;
-    }
-    const numeric = parsedSingleRef(current);
-    found.push(...(numeric === undefined
-      ? authoredEntityRefs(current as Parameters<typeof authoredEntityRefs>[0])
-      : [numeric]));
-  }
-  return found;
-}
-
-function refs(value: unknown, authored: boolean): number[] {
-  return authored ? authoredKnownRefs(value) : parsedRefs(value);
-}
-
-function appendChild(edges: RelationEdges, parentId: number, childId: number): void {
-  if (parentId === childId) return;
-  const children = edges.childrenByParent.get(parentId) ?? [];
-  children.push(childId); // duplicates are harmless to the visited-set closure
-  edges.childrenByParent.set(parentId, children);
-}
-
-function appendCandidate(edges: RelationEdges, childId: number, parentId: number): void {
-  if (parentId === childId) return;
-  const seen = edges.parentSetsByChild.get(childId) ?? new Set<number>();
-  if (seen.has(parentId)) return;
-  seen.add(parentId);
-  edges.parentSetsByChild.set(childId, seen);
-  const parents = edges.parentsByChild.get(childId) ?? [];
-  parents.push(parentId);
-  edges.parentsByChild.set(childId, parents);
-}
-
-function addEdge(edges: RelationEdges, parentId: number, childId: number): void {
-  appendChild(edges, parentId, childId);
-  appendCandidate(edges, childId, parentId);
-}
-
-const existsOrWasDeleted = (effective: EffectiveEntityIndex, id: number): boolean =>
-  effective.has(id) || effective.isDeleted(id);
+/** Whether `id` is an entity, also one the session deleted. A tabular store (IFCX) lists its own in the entity table only. */
+const existsOrWasDeleted = (dataStore: IfcDataStore, effective: EffectiveEntityIndex, id: number): boolean =>
+  effective.has(id) || effective.isDeleted(id) || (dataStore.sourceKind === 'tabular' && dataStore.getEntity(id) !== null);
 
 function effectiveAttributes(
   id: number,
@@ -183,11 +127,20 @@ function addRawEdges(
     const attributes = effectiveAttributes(id, source, undefined, view) as unknown[];
     const parentId = refs(attributes[isDecomposition ? 4 : 5], modified)[0];
     const edges = isDecomposition ? graph.decomposition : graph.containment;
-    if (parentId === undefined || !existsOrWasDeleted(effective, parentId)) continue;
+    if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
     for (const childId of refs(attributes[isDecomposition ? 5 : 4], modified)) {
-      if (existsOrWasDeleted(effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
     }
   }
+  addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
+}
+
+/** Add the relations the session created. Returns the children they place. */
+function addCreatedEdges(
+  graph: EffectiveTreeGraph, created: ReadonlyMap<number, NewEntity>, effective: EffectiveEntityIndex,
+  view: MutablePropertyView | null, known: (id: number) => boolean,
+): Set<number> {
+  const placed = new Set<number>();
   for (const entity of created.values()) {
     const type = effective.typeOf(entity.expressId);
     const decomposition = type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS';
@@ -197,11 +150,41 @@ function addRawEdges(
     else graph.containmentModified = true;
     const attributes = effectiveAttributes(entity.expressId, undefined, entity, view) as unknown[];
     const parentId = refs(attributes[decomposition ? 4 : 5], true)[0];
-    if (parentId === undefined || !existsOrWasDeleted(effective, parentId)) continue;
+    if (parentId === undefined || !known(parentId)) continue;
     const edges = decomposition ? graph.decomposition : graph.containment;
     for (const childId of refs(attributes[decomposition ? 5 : 4], true)) {
-      if (existsOrWasDeleted(effective, childId)) addEdge(edges, parentId, childId);
+      if (!known(childId)) continue;
+      addEdge(edges, parentId, childId);
+      placed.add(childId);
     }
+  }
+  return placed;
+}
+
+/**
+ * Whether the store's tree comes from an IFCX file. Such a file has no relationship records: its parser states every
+ * parent in the relationship graph, numbering the relations on their own, so those numbers are no entity ids.
+ */
+function hasIfcxRelations(dataStore: IfcDataStore): boolean {
+  if (dataStore.schemaVersion !== 'IFC5' || !dataStore.relationships) return false;
+  // @raw-entity-enumeration-ok asks whether the source is STEP, whose records decide instead of the parsed graph
+  const { byType } = dataStore.entityIndex;
+  if (['IFCRELAGGREGATES', 'IFCRELNESTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE'].some((type) => byType.get(type)?.length)) return false;
+  return flattenRelationshipEdges(dataStore.relationships.forward).some((edge) => TREE_RELATIONS.has(edge.type));
+}
+
+/** The tree of an IFCX file. A child the session placed with a relation of its own leaves its parent in the file. */
+function addIfcxEdges(
+  dataStore: IfcDataStore, graph: EffectiveTreeGraph, effective: EffectiveEntityIndex, view: MutablePropertyView | null,
+): void {
+  const created = new Map((view?.readNewEntities?.() ?? view?.getNewEntities?.() ?? []).map((entity) => [entity.expressId, entity]));
+  const placed = addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
+  graph.placed = placed;
+  const edges = flattenRelationshipEdges(dataStore.relationships.forward)
+    .filter((edge) => TREE_RELATIONS.has(edge.type) && !placed.has(edge.targetId))
+    .sort((left, right) => left.relationshipId - right.relationshipId); // the order of the file
+  for (const { type, sourceId, targetId } of edges) {
+    addEdge(type === RelationshipType.ContainsElements ? graph.containment : graph.decomposition, sourceId, targetId);
   }
 }
 function buildEffectiveTreeGraph(
@@ -224,6 +207,12 @@ function buildEffectiveTreeGraph(
     decompositionModified: false,
     containmentModified: false,
   };
+  if (hasIfcxRelations(dataStore)) {
+    graph.hasDecompositionRecords = graph.hasContainmentRecords = true;
+    graph.statedByIfcx = true;
+    addIfcxEdges(dataStore, graph, effective, view);
+    return graph;
+  }
   // Server/synthetic stores retain a truthy zero-byte source object. In that
   // state the parsed RelationshipGraph is the only relationship authority.
   if (dataStore.source.byteLength === 0) {
@@ -257,13 +246,13 @@ function buildEffectiveTreeGraph(
       attributes[parentIndex],
       slotIsAuthored(id, parentIndex, parentName, createdEntity, view),
     )[0];
-    if (parentId === undefined || !existsOrWasDeleted(effective, parentId)) continue;
+    if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
     const edges = decomposition ? graph.decomposition : graph.containment;
     for (const childId of refs(
       attributes[childrenIndex],
       slotIsAuthored(id, childrenIndex, childrenName, createdEntity, view),
     )) {
-      if (existsOrWasDeleted(effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
     }
   }
   return graph;
@@ -379,7 +368,7 @@ export function buildIfc5TreeScope(
   const parentOf = new Map<number, number>();
   const spatialNodeNames = new Map<number, string>();
   const graph = buildEffectiveTreeGraph(dataStore, effective, view);
-  const sourceless = dataStore.source.byteLength === 0;
+  const sourceless = dataStore.source.byteLength === 0 && !graph.statedByIfcx;
   const useRawDecomposition = sourceless
     ? !graph.decompositionModified
     : !graph.hasDecompositionRecords;
@@ -396,5 +385,5 @@ export function buildIfc5TreeScope(
   if (!hasProject) for (const childId of graph.containment.parentsByChild.keys()) treeIds.add(childId);
   closeTree(treeIds, graph);
   addParents(graph, treeIds, parentOf);
-  return { treeIds, parentOf, spatialNodeNames };
+  return { treeIds, parentOf, spatialNodeNames, placed: graph.placed ?? new Set() };
 }

@@ -74,6 +74,7 @@ export function extractEntities(
 
   const retyped = new Map<number, string>();
   const added = new Set<number>();
+  const parametric = new Set<number>();
   const builder = new EntityTableBuilder(Math.max(entityCount, 100), strings);
   let nextExpressId = 1;
 
@@ -89,6 +90,9 @@ export function extractEntities(
 
     const expressId = nextExpressId++;
     if (typeDefs.has(node.path) && ifcClass?.code) retyped.set(expressId, ifcClass.code);
+    for (const [key, value] of node.attributes) {
+      if (value !== null && key.startsWith('ifcxparam::')) { parametric.add(expressId); break; }
+    }
     pathToId.set(node.path, expressId);
     idToPath.set(expressId, node.path);
 
@@ -151,7 +155,7 @@ export function extractEntities(
 
   return {
     entities: builder.build(),
-    derived: { retyped, added },
+    derived: { retyped, added, parametric },
     pathToId,
     idToPath,
   };

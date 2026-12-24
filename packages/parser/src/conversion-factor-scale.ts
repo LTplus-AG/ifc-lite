@@ -1,0 +1,110 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The SI scale of an `IfcConversionBasedUnit`'s `ConversionFactor`, for a length
+ * and for a plane angle. Twin of `conversion_factor_scale` and `component_scale`
+ * in rust/core/src/units.rs.
+ */
+
+import { isDecodedTyped } from './decoded-step-kind.js';
+import { EntityExtractor } from './entity-extractor.js';
+import type { IfcSourceBytes } from './source-bytes.js';
+import type { EntityRef } from './types.js';
+import { CONVERSION_BASED_UNIT_FACTORS, siPrefixScale } from './unit-extractor.js';
+
+/** A record of the unit chain. Its attributes give the reference `#5` and the number `5` alike; `isRef` tells them apart. */
+interface UnitRecord {
+  type: string;
+  attributes: unknown[];
+  isRef(index: number): boolean;
+}
+
+export type UnitRecordReader = (id: number | undefined) => UnitRecord | undefined;
+
+export function unitRecordReader(
+  source: Uint8Array | IfcSourceBytes,
+  entityIndex: { byId: { get(expressId: number): EntityRef | undefined } },
+): UnitRecordReader {
+  const extractor = new EntityExtractor(source);
+  return id => {
+    // @raw-entity-enumeration-ok read a record that the parsed project's unit assignment names
+    const ref = id === undefined ? undefined : entityIndex.byId.get(id);
+    if (!ref) return undefined;
+    const entity = extractor.extractEntity(ref);
+    return entity ? { type: entity.type, attributes: entity.attributes, isRef: i => extractor.isReference(ref, i) } : undefined;
+  };
+}
+
+/** The entity that attribute `index` names; a number names none. */
+export function referenceAt(record: UnitRecord | undefined, index: number): number | undefined {
+  const id = record?.attributes[index];
+  return typeof id === 'number' && record?.isRef(index) ? id : undefined;
+}
+
+/** The unit types geometry is built with. */
+type GeometryUnitType = 'LENGTHUNIT' | 'PLANEANGLEUNIT';
+
+/** Told of an SI prefix that IFC does not define, and of the IfcSIUnit that has it. */
+type UnknownPrefixSink = (prefix: string, unitId: number) => void;
+
+/** How many conversion-based units a UnitComponent chain may name; `MAX_COMPONENT_DEPTH` in Rust. */
+const MAX_COMPONENT_DEPTH = 8;
+
+/** An enumeration token (`.LengthUnit.`) without its dots, in upper case; empty for anything else. */
+export const enumToken = (attr: unknown): string =>
+  typeof attr === 'string' ? attr.replace(/\./g, '').toUpperCase() : '';
+
+/** The exact ratio of a conversion-based length unit the name table knows. */
+export const namedLengthFactor = (name: unknown): number | undefined =>
+  typeof name === 'string' ? CONVERSION_BASED_UNIT_FACTORS[name.toUpperCase()] : undefined;
+
+/** The bare or typed (`IFCLENGTHMEASURE(0.3048)`) ValueComponent of a measure, or 0 when it is not a positive finite number. */
+function conversionValue(measure: UnitRecord | undefined): number {
+  let value = measure?.attributes[0];
+  while (isDecodedTyped(value)) value = value[1];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && !measure?.isRef(0) ? value : 0;
+}
+
+/**
+ * The SI scale of a conversion factor's UnitComponent: an IfcSIUnit, or an IfcConversionBasedUnit of the same type (a
+ * chain of 66 FOOT, a minute of 1/60 DEGREE), followed by its own factor. A length is read by its name first; angles
+ * have no name table. `undefined` for anything else and for a chain past the cap; 0 when a unit of the chain has an
+ * unusable factor ({@link conversionValue}).
+ */
+function componentScale(
+  read: UnitRecordReader, measure: UnitRecord | undefined, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink, depth = 0,
+): number | undefined {
+  const isLength = unitType === 'LENGTHUNIT';
+  const id = referenceAt(measure, 1);
+  const unit = read(id);
+  const attrs = unit?.attributes ?? [];
+  const sameType = enumToken(attrs[1]) === unitType;
+  if (id !== undefined && unit?.type === 'IFCSIUNIT') {
+    // An angle in a prefixed SI unit of another kind keeps its value.
+    return isLength || sameType ? siPrefixScale(attrs[2], prefix => onUnknownPrefix(prefix, id)) : undefined;
+  }
+  if (unit?.type !== 'IFCCONVERSIONBASEDUNIT' || depth >= MAX_COMPONENT_DEPTH || !sameType) return undefined;
+  const known = isLength ? namedLengthFactor(attrs[2]) : undefined;
+  if (known !== undefined) return known;
+  const own = read(referenceAt(unit, 3));
+  const value = conversionValue(own);
+  if (value === 0) return 0;
+  const component = componentScale(read, own, unitType, onUnknownPrefix, depth + 1);
+  return component === undefined ? undefined : value * component;
+}
+
+/**
+ * The SI scale of the `IfcMeasureWithUnit` that `factorRef` names, or `undefined` when it is unusable: its own value or
+ * that of a unit its chain names is not a positive finite number, or the product is not. A component that cannot be
+ * followed is taken as the SI base unit. An SI prefix that IFC does not define is left out and goes to `onUnknownPrefix`.
+ */
+export function conversionFactorScale(
+  read: UnitRecordReader, factorRef: number, unitType: GeometryUnitType, onUnknownPrefix: UnknownPrefixSink,
+): number | undefined {
+  const measure = read(factorRef);
+  const value = conversionValue(measure);
+  const scale = value === 0 ? 0 : value * (componentScale(read, measure, unitType, onUnknownPrefix) ?? 1.0);
+  return Number.isFinite(scale) && scale > 0 ? scale : undefined;
+}

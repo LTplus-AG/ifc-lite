@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import initWasm from '@ifc-lite/wasm';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { scanFile, scoutFile } from './unbounded-file-scan.js';
 import { SCAN_CREDITS, scanTransfers, type ScanReply, type ScanRequest } from './unbounded-scan-protocol.js';
 import { postWorkerMessage } from './worker-post.js';
@@ -60,6 +61,7 @@ async function handle(msg: ScanRequest): Promise<void> {
 self.onmessage = ({ data }: MessageEvent<ScanRequest>) => {
   void handle(data).catch(error => {
     state = 'done';
-    send({ kind: 'error', error: error instanceof Error ? error.message : String(error) });
+    send({ kind: 'error', error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof UnusableLengthUnitError ? { lengthUnitRefused: true } : {}) });
   });
 };

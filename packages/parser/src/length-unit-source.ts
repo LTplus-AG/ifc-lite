@@ -21,13 +21,19 @@ export interface ResolvedLengthUnit {
   reason?: string;
   /** How the unit was read instead; absent when it defaulted to metres. */
   assumption?: string;
+  /** The unit is declared, but a conversion factor in its chain is unusable: geometry refuses such a model (#7678). */
+  unusableFactor?: true;
 }
 
 export const declared = (scale: number): ResolvedLengthUnit => ({ scale, source: 'declared' });
 export const defaulted = (reason: string): ResolvedLengthUnit => ({ scale: 1.0, source: 'default', reason });
+export const WITHOUT_PREFIX = 'reading the unit without a prefix';
+export const unknownPrefixReason = (prefix: string): string => `Unrecognized SI prefix "${prefix}"`;
 /** A conversion factor stated in a unit whose SI prefix is unknown: the factor holds, the unit is read without it. */
 export const withoutPrefix = (reason: string, scale: number): ResolvedLengthUnit =>
-  ({ scale, source: 'default', reason, assumption: 'reading the unit without a prefix' });
+  ({ scale, source: 'default', reason, assumption: WITHOUT_PREFIX });
+export const unusableFactor = (): ResolvedLengthUnit =>
+  ({ ...defaulted('ConversionFactor is not a positive finite number'), unusableFactor: true });
 
 /**
  * The sentence both channels carry for a unit whose scale is unconfirmed: the

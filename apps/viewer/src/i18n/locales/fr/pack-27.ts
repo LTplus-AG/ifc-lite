@@ -83,6 +83,7 @@ export const pack27Fr = {
   "unboundedStreaming.error.storageTooSmall": "Le streaming de ce grand modèle IFC nécessite {needed} de stockage dans le navigateur, mais ce site ne peut en utiliser que {available}. Libérez de l’espace disque ou utilisez une fenêtre normale au lieu d’une fenêtre privée, puis réessayez. Le modèle n’a pas été ouvert.",
   "unboundedStreaming.error.storageLost": "Le navigateur ne peut plus lire les fichiers de travail de ce grand modèle IFC ; le modèle ne peut donc pas être affiché en entier. Cela peut arriver lorsque le disque est presque plein ou que les données du site sont effacées. Chargez à nouveau le fichier.",
   "unboundedStreaming.error.storageFull": "Le stockage du navigateur est plein ; ce grand modèle IFC n’a donc pas pu être préparé. Libérez de l’espace disque, puis chargez à nouveau le fichier.",
+  "unboundedStreaming.error.lengthUnit": "L’unité de longueur de ce grand modèle IFC est inutilisable, car l’un de ses facteurs de conversion est absent, nul, négatif ou trop grand. La taille du modèle est donc inconnue. Corrigez l’unité dans le logiciel de conception, puis exportez à nouveau le fichier. Le modèle n’a pas été ouvert.",
   "unboundedStreaming.frame.indexing": "Le zoom sur des éléments fonctionnera dès que tout le fichier sera indexé",
   "unboundedStreaming.frame.locating": "Recherche de la sélection dans le fichier…",
   "unboundedStreaming.frame.noGeometry": "La sélection n’a pas de géométrie propre sur laquelle zoomer",

@@ -64,6 +64,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     m.tileCount > MAX_TILES || !Array.isArray(m.knownRepMapIds) || m.knownRepMapIds.length > MAX_MAPS ||
     !m.knownRepMapIds.every(id => id > 0 && id === (id >>> 0)) ||
     typeof m.schema !== 'string' || !finitePoint(m.rtcZup) || typeof m.needsShift !== 'boolean' ||
+    !(m.unitReports ?? []).every(report => typeof report === 'string') ||
     ![m.lengthScale, m.planeAngleToRadians].every(x => x > 0 && Number.isFinite(x)) ||
     !validBounds(m.boundsMinYup, m.boundsMaxYup) || m.stripeHashes.length !== expectedStripeCount(m.fileSize) ||
     typeof m.preambleBase64 !== 'string' || m.preambleBase64.length > 4 * Math.ceil((16 * 1024 * 1024) / 3)) return null;
@@ -89,6 +90,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
   const { lengthScale, planeAngleToRadians, rtcZup, needsShift, schema, totalEntities,
     oversizedIdCount, truncatedRecordCount, totalProducts, stripeHashes, boundsMinYup, boundsMaxYup } = m;
   const knownRepMapIds = Uint32Array.from(m.knownRepMapIds);
+  for (const report of m.unitReports ?? []) console.warn(report);
   return {
     schema,
     frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds },

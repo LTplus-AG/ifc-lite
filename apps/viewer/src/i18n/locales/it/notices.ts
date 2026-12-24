@@ -163,6 +163,7 @@ export const noticesIt = {
   'notices.placement.stillLoading': 'Questo modello è ancora in fase di caricamento. Potrai spostarlo, ruotarlo o bloccarlo una volta caricato.',
   'notices.placement.notExported': 'I posizionamenti non sono stati esportati. "{model}" non è stato caricato completamente, quindi il suo posizionamento salvato non è certo. Prima ricaricalo o rimuovilo.',
   'notices.placement.frameUnknown': 'La rotazione salvata proviene da una versione precedente, quindi il modello potrebbe trovarsi nel posto sbagliato: {models}. Le modifiche alla posizione vengono salvate solo dopo averlo ruotato di nuovo o reimpostato.',
+  'notices.placement.sessionOnly': 'Caricamento incompleto: {models}. Le modifiche alla posizione valgono solo per questa sessione. Per fare modifiche che vengano salvate, ricarica prima il modello.',
   'notices.federation.unknownCrs': 'SR sconosciuto',
   'notices.federation.reprojected': '"{file}" riproiettato da {source} a {target} per l’allineamento della federazione.',
   'notices.federation.notAligned': 'Impossibile allineare "{file}" all’ancoraggio della federazione: {reason}. Il modello è mostrato nel proprio sistema locale e può apparire in una posizione reale errata.',

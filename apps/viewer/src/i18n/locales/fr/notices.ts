@@ -163,6 +163,7 @@ export const noticesFr = {
   'notices.placement.stillLoading': 'Ce modèle est encore en cours de chargement. Vous pourrez le déplacer, le tourner ou le verrouiller une fois chargé.',
   'notices.placement.notExported': 'Les placements n’ont pas été exportés. « {model} » n’a pas été entièrement chargé, son placement enregistré n’est donc pas certain. Rechargez-le ou retirez-le d’abord.',
   'notices.placement.frameUnknown': 'La rotation enregistrée provient d’une version antérieure, le modèle est donc peut-être affiché au mauvais endroit : {models}. Les changements de position ne seront enregistrés qu’une fois le modèle tourné à nouveau ou réinitialisé.',
+  'notices.placement.sessionOnly': 'Chargement incomplet : {models}. Les changements de position ne valent que pour cette session. Pour que des changements soient enregistrés, rechargez d’abord le modèle.',
   'notices.federation.unknownCrs': 'SCR inconnu',
   'notices.federation.reprojected': '« {file} » reprojeté de {source} vers {target} pour l’alignement de la fédération.',
   'notices.federation.notAligned': 'Impossible d’aligner « {file} » sur l’ancrage de la fédération — {reason}. Le modèle est affiché dans son propre repère local et peut apparaître au mauvais endroit.',

@@ -15,13 +15,11 @@ use super::matrix::{baked_basis_yup, compose_world_meta};
 /// frame the vertices are baked in, turned to Y-up.
 pub(super) struct BakedFrame([f64; 16]);
 
-/// Where a copy stands. The matrix only turns, moves and mirrors; a scaled copy
-/// is a shape of its own, shared by the copies with the same scale.
+/// Where a copy stands. The matrix turns, moves, mirrors and scales along the
+/// shape's own axes, so one shape serves copies of every size.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Placement {
     pub(super) matrix: [f64; 16],
-    /// Applied to the shape itself. Exactly 1 for a copy at its own size.
-    pub(super) scale: f32,
     /// How far the item's mapping moves the vertices before the product's
     /// placement does, in metres: meshing rounds to f32 there once more.
     pub(super) via: f64,
@@ -42,7 +40,7 @@ impl BakedFrame {
     }
 
     /// From the shape's Y-up coordinates to its place (row-major), or `None`
-    /// for a sheared or unevenly scaled copy, which gets its own triangles.
+    /// for a sheared copy, which gets its own triangles.
     pub(super) fn placement(&self, meta: &InstanceMeta) -> Option<Placement> {
         if !meta.instanceable || meta.canonical_transform.is_some() {
             return None;
@@ -58,42 +56,28 @@ impl BakedFrame {
 
     /// [`Self::placement`] from a composed world placement (native, row-major).
     pub(super) fn placement_of(&self, world: &[f64; 16]) -> Option<Placement> {
-        let mut matrix = mat4::mul(&mat4::mul(&self.0, world), &frame::YUP_TO_ZUP);
-        let scale = even_scale(&matrix)?;
-        if (scale - 1.0).abs() <= SCALE_TOL {
-            return Some(Placement { matrix, scale: 1.0, via: 0.0 });
-        }
-        // Turning leaves noise in the last f64 digits; f32 gives equal scales
-        // one key. What the rounding drops stays in the matrix.
-        let scale = scale as f32;
-        for row in 0..3 {
-            for column in 0..3 {
-                matrix[row * 4 + column] /= scale as f64;
-            }
-        }
-        Some(Placement { matrix, scale, via: 0.0 })
+        let matrix = mat4::mul(&mat4::mul(&self.0, world), &frame::YUP_TO_ZUP);
+        axis_scales(&matrix)?;
+        Some(Placement { matrix, via: 0.0 })
     }
 }
-
-const SCALE_TOL: f64 = 1e-6;
 
 /// The router keeps mapped moves from this length on in the f64 origin
 /// (`LARGE_MAPPED_ORIGIN_M` in the geometry crate).
 const MAPPED_IN_F32_M: f64 = 1000.0;
 
-/// The one length of three columns at right angles; a mirror passes.
-fn even_scale(m: &[f64; 16]) -> Option<f64> {
+/// Lengths of the three columns if they stand at right angles; `None` for a
+/// shear or a collapsed axis. A mirror passes.
+fn axis_scales(m: &[f64; 16]) -> Option<[f64; 3]> {
+    const RIGHT_ANGLE: f64 = 1e-6;
     let dot = |a: usize, b: usize| (0..3).map(|r| m[r * 4 + a] * m[r * 4 + b]).sum::<f64>();
-    let len = dot(0, 0);
-    let even = len.is_finite()
-        && len > 0.0
-        && [dot(1, 1) - len, dot(2, 2) - len, dot(0, 1), dot(0, 2), dot(1, 2)]
-            .iter()
-            .all(|d| d.abs() <= SCALE_TOL * len);
-    even.then(|| len.sqrt())
+    let len: [f64; 3] = std::array::from_fn(|k| dot(k, k).sqrt());
+    let upright = |a: usize, b: usize| dot(a, b).abs() <= RIGHT_ANGLE * len[a] * len[b];
+    let usable = len.iter().all(|l| l.is_finite() && *l > 0.0);
+    (usable && upright(0, 1) && upright(0, 2) && upright(1, 2)).then_some(len)
 }
 
-/// Whether `placed` is `source` scaled and moved by `placement`, corner for corner.
+/// Whether `placed` is `source` moved by `placement`, corner for corner.
 ///
 /// Two copies of one mapped item can differ (one of them clipped, say), and
 /// then sharing would show the wrong shape. Every corner of every triangle is
@@ -104,7 +88,8 @@ pub(super) fn is_copy(source: Triangles<'_>, placed: Triangles<'_>, placement: &
     if source.indices.len() != placed.indices.len() {
         return false;
     }
-    let (matrix, scale) = (&placement.matrix, placement.scale as f64);
+    let matrix = &placement.matrix;
+    let Some(scales) = axis_scales(matrix) else { return false };
     // Placing a mirrored copy swaps the second and third corner of a triangle;
     // a glTF reader does the same for a node that mirrors.
     let swap = if mirrors(matrix) { [0, 2, 1] } else { [0, 1, 2] };
@@ -118,11 +103,14 @@ pub(super) fn is_copy(source: Triangles<'_>, placed: Triangles<'_>, placement: &
         let j = i / 3 * 3 + swap[i % 3];
         let (a, na) = (corner(source, source.positions, j)?, corner(source, source.normals, j)?);
         let (b, nb) = (corner(placed, placed.positions, i)?, corner(placed, placed.normals, i)?);
-        let moved = mat4::transform_point(matrix, std::array::from_fn(|k| (a[k] + from[k]) * scale));
+        let moved = mat4::transform_point(matrix, std::array::from_fn(|k| a[k] + from[k]));
         let distance = length(std::array::from_fn(|k| moved[k] - (b[k] + to[k])));
-        let turned = mat4::transform_vector(matrix, na);
+        // A normal shrinks where the shape grows; readers do the same.
+        let turned = mat4::transform_vector(matrix, std::array::from_fn(|k| na[k] / (scales[k] * scales[k])));
+        let size = length(turned);
+        let turned = if size > 0.0 { turned.map(|c| c / size) } else { turned };
         let bend = length(std::array::from_fn(|k| turned[k] - nb[k]));
-        let stored = (0..3).fold(0.0, |m: f64, k| m.max(a[k].abs() * scale).max(b[k].abs()));
+        let stored = (0..3).fold(0.0, |m: f64, k| m.max(a[k].abs() * scales[k]).max(b[k].abs()));
         let limit = (stored * tol::F32_ULP_8).max(1e-6) + placement.via * tol::F32_ULP_REL;
         // Written so that a NaN on either side fails.
         Some(stored.is_finite() && distance <= limit && bend <= NORMAL_TOL)

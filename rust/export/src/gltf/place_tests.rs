@@ -15,7 +15,11 @@ fn bake(m: &[f64; 16], origin: [f64; 3]) -> (Vec<f32>, Vec<f32>, Vec<u32>) {
     let turn = |values: &[f32], point: bool| -> Vec<f32> {
         values.chunks(3).flat_map(|c| {
             let v = [c[0] as f64, c[1] as f64, c[2] as f64];
-            let moved = if point { mat4::transform_point(m, v) } else { mat4::transform_vector(m, v) };
+            let moved = if point { mat4::transform_point(m, v) } else {
+                // Along an axis, so only the length needs mending after a scale.
+                let n = mat4::transform_vector(m, v);
+                n.map(|c| c / length(n))
+            };
             std::array::from_fn::<f32, 3, _>(|k| (moved[k] - if point { origin[k] } else { 0.0 }) as f32)
         }).collect()
     };
@@ -57,39 +61,29 @@ fn a_clipped_or_shifted_copy_is_not() {
 }
 
 #[test]
-fn a_node_does_not_carry_shear_or_uneven_scale() {
+fn a_node_does_not_carry_shear() {
     let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
-    let mut uneven = mat4::IDENTITY;
-    uneven[0] = 2.0;
     let mut sheared = mat4::IDENTITY;
     sheared[1] = 0.5;
-    assert!(frame.placement(&meta(uneven)).is_none());
+    let mut flat = mat4::IDENTITY;
+    flat[10] = 0.0;
     assert!(frame.placement(&meta(sheared)).is_none());
+    assert!(frame.placement(&meta(flat)).is_none());
     assert!(frame.placement(&meta(mat4::IDENTITY)).is_some());
     let fixed = InstanceMeta { instanceable: false, ..meta(mat4::IDENTITY) };
     assert!(frame.placement(&fixed).is_none());
 }
 
 #[test]
-fn a_scale_goes_to_the_shape_and_never_into_the_matrix() {
-    let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
-    let scaled = |m: [f64; 16], by: f64| {
-        let mut m = m;
-        (0..3).for_each(|r| (0..3).for_each(|c| m[r * 4 + c] *= by));
-        m
-    };
-    // The same scale under different turns is one shape.
-    let (s, c) = 0.7f64.sin_cos();
-    let slanted = [c, -s, 0.0, 5.0, s, c, 0.0, 6.0, 0.0, 0.0, 1.0, 7.0, 0.0, 0.0, 0.0, 1.0];
-    for m in [TURNED, MIRRORED, slanted] {
-        let own = frame.placement(&meta(m)).unwrap();
-        let big = frame.placement(&meta(scaled(m, 0.3))).unwrap();
-        assert_eq!((own.scale, big.scale), (1.0, 0.3));
-        for k in 0..16 {
-            assert!((own.matrix[k] - big.matrix[k]).abs() < 1e-6, "entry {k}");
+fn copies_of_every_size_are_copies() {
+    // Scaled along the shape's own axes, then turned.
+    for m in [TURNED, MIRRORED] {
+        for scale in [[0.3; 3], [2.0, 0.5, 7.25]] {
+            let mut sized = m;
+            (0..3).for_each(|r| (0..3).for_each(|c| sized[r * 4 + c] *= scale[c]));
+            assert!(check(sized, [0.0; 3], |_| ()));
+            assert!(!check(sized, [0.0; 3], |p| p[4] += 1e-4));
         }
-        assert!(check(scaled(m, 0.3), [0.0; 3], |_| ()));
-        assert!(!check(scaled(m, 0.3), [0.0; 3], |p| p[4] += 1e-4));
     }
 }
 

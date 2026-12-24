@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! A shape several products use: finished once, packed once per scale.
+//! A shape several products use: finished once, packed once.
 //!
 //! The geometry caches hold it as meshed. Between there and a placed copy the
 //! pipeline joins equal vertices, turns triangles outward and drops collapsed
@@ -16,11 +16,13 @@ use super::place::{is_copy, Placement, Triangles};
 pub(super) struct SharedShape {
     source: Arc<Mesh>,
     finished: OnceLock<Mesh>,
-    /// By the bits of the scale.
-    packed: Mutex<Vec<(u32, State)>>,
+    packed: Mutex<State>,
 }
 
+#[derive(Default)]
 enum State {
+    #[default]
+    New,
     Ready(Box<Packed>),
     /// Already in the scene.
     Taken,
@@ -51,45 +53,30 @@ impl SharedShape {
         is_copy(source, placed, at)
     }
 
-    /// Pack this scale on first use. Others wait for it rather than pack it again.
-    pub(super) fn usable(&self, scale: f32, quantize: bool) -> bool {
+    /// Pack on first use. Others wait for it rather than pack it again.
+    pub(super) fn usable(&self, quantize: bool) -> bool {
         let mut packed = self.packed.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, state)) = packed.iter().find(|(bits, _)| *bits == scale.to_bits()) {
-            return !matches!(state, State::Refused);
+        if matches!(*packed, State::New) {
+            *packed = self.pack(quantize).map_or(State::Refused, |p| State::Ready(Box::new(p)));
         }
-        let state = match self.pack(scale, quantize) {
-            Some(shape) => State::Ready(Box::new(shape)),
-            None => State::Refused,
-        };
-        let usable = matches!(state, State::Ready(_));
-        packed.push((scale.to_bits(), state));
-        usable
+        !matches!(*packed, State::Refused)
     }
 
     /// The packed shape, for the scene; `None` when it is already there.
-    pub(super) fn take(&self, scale: f32) -> Option<Packed> {
+    pub(super) fn take(&self) -> Option<Packed> {
         let mut packed = self.packed.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, state) = packed.iter_mut().find(|(bits, _)| *bits == scale.to_bits())?;
-        if !matches!(state, State::Ready(_)) {
+        if !matches!(*packed, State::Ready(_)) {
             return None;
         }
-        match std::mem::replace(state, State::Taken) {
+        match std::mem::replace(&mut *packed, State::Taken) {
             State::Ready(shape) => Some(*shape),
             _ => None,
         }
     }
 
-    fn pack(&self, scale: f32, quantize: bool) -> Option<Packed> {
-        let mesh = self.mesh();
-        let scaled: Vec<f32>;
-        let (positions, origin) = if scale == 1.0 {
-            (&mesh.positions, mesh.origin)
-        } else {
-            scaled = mesh.positions.iter().map(|p| p * scale).collect();
-            (&scaled, mesh.origin.map(|o| o * scale as f64))
-        };
-        let (normals, indices) = (&mesh.normals, &mesh.indices);
-        Packed::new(Source { positions, normals, indices, uvs: None, origin, zup: true }, quantize)
+    fn pack(&self, quantize: bool) -> Option<Packed> {
+        let Mesh { positions, normals, indices, origin, .. } = self.mesh();
+        Packed::new(Source { positions, normals, indices, uvs: None, origin: *origin, zup: true }, quantize)
     }
 }
 

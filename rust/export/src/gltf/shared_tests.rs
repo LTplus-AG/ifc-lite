@@ -110,12 +110,17 @@ fn a_clipped_copy_and_a_broken_one_do_not_fit() {
 }
 
 #[test]
-fn each_scale_is_packed_and_taken_once() {
-    let shape = SharedShape::new(Arc::new(box_by_triangle()));
-    for scale in [1.0, 0.5] {
-        assert!(shape.usable(scale, false) && shape.usable(scale, false));
+fn a_box_in_a_hundred_sizes_is_one_shape() {
+    let source = box_by_triangle();
+    let shape = SharedShape::new(Arc::new(source.clone()));
+    for n in 1..=100 {
+        let mut world = if n % 2 == 0 { TURNED } else { MIRRORED };
+        let size = [n as f64 * 0.1, 3.0 / n as f64, 0.4 + n as f64 * 0.03];
+        (0..3).for_each(|r| (0..3).for_each(|c| world[r * 4 + c] *= size[c]));
+        assert!(fits(&shape, &place(&source, &world), &world), "size {size:?}");
+        assert!(shape.usable(false));
     }
-    let (own, half) = (shape.take(1.0).unwrap(), shape.take(0.5).unwrap());
-    assert_eq!((own.max[0] - own.min[0], half.max[0] - half.min[0]), (2.0, 1.0));
-    assert!(shape.take(1.0).is_none() && shape.usable(1.0, false));
+    let packed = shape.take().unwrap();
+    assert_eq!((packed.vertices(), packed.triangles()), (24, 12));
+    assert!(shape.take().is_none() && shape.usable(false));
 }

@@ -104,8 +104,13 @@ pub(crate) fn typed_marker(type_name: &str, value: &Value) -> Result<String, Unw
     Ok(format!("{token}({inner})"))
 }
 
+/// The text of a `{ literal }` marker (`stepString`): written quoted even where it reads like `#12`, `$` or `.T.`.
+pub(crate) fn literal_text(value: &Value) -> Option<&str> {
+    value.as_object()?.get("literal")?.as_str()
+}
+
 fn is_marker(value: &Value) -> bool {
-    matches!(value, Value::Object(m) if m.contains_key("real") || m.contains_key("typed"))
+    matches!(value, Value::Object(m) if m.contains_key("real") || m.contains_key("typed") || literal_text(value).is_some())
 }
 
 /// A number as `typeof === 'number'` sees it: a JSON number, or (only as a
@@ -158,6 +163,9 @@ fn step_value_at(value: &Value, force_real: bool, in_list: bool, top: bool) -> R
             let ty = typed.get("type").map(json_to_js_string).unwrap_or_default();
             let inner = typed.get("value").cloned().unwrap_or(Value::Null);
             return typed_marker(&ty, &inner);
+        }
+        if let Some(text) = literal_text(value) {
+            return Ok(quoted(text));
         }
         return Ok("'[object Object]'".to_string());
     }

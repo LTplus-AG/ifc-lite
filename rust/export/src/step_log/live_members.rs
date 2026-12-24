@@ -19,7 +19,7 @@ use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::overlay::Op;
 use super::pass::Pass;
-use super::readers::{property_ids_in_set, property_set_name};
+use super::readers::{element_quantity_name, property_ids_in_set, property_set_name};
 use super::values::Unwritable;
 
 /// `IfcProperty.Name`: the slot a rename edits.
@@ -73,15 +73,24 @@ pub(crate) fn current_line<'a>(pass: &Pass<'_, 'a>, id: u32) -> Result<Option<Co
 /// An unwritable member list must not hide the set from a deletion. Defer
 /// its error to `refuse_unwritable_members` if regeneration still needs it.
 pub(crate) fn current_set_name(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    set_name(pass, id, property_set_name)
+}
+
+/// `getCurrentQuantitySetName`: the same for a quantity set.
+pub(crate) fn current_quantity_set_name(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    set_name(pass, id, element_quantity_name)
+}
+
+fn set_name(pass: &Pass<'_, '_>, id: u32, read: fn(&str) -> Option<String>) -> Option<String> {
     match current_line(pass, id) {
-        Ok(line) => line.and_then(|text| property_set_name(&text)),
+        Ok(line) => line.and_then(|text| read(&text)),
         Err(_) => {
             let slot = ifc_lite_core::slot::IfcPropertySet::NAME.index();
             if let Some(name) = attribute_edit(pass, id, slot, "Name") {
                 return name.map(str::to_owned);
             }
             pass.overlay.created(id).and_then(|e| e.attributes.get(slot)?.as_str().map(str::to_owned))
-                .or_else(|| pass.src.line(id).and_then(|text| property_set_name(&text)))
+                .or_else(|| pass.src.line(id).and_then(|text| read(&text)))
         }
     }
 }

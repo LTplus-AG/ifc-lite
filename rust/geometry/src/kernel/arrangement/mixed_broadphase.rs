@@ -6,7 +6,7 @@
 //! Only disjoint interval boxes are omitted. Uncertain coordinates retain every
 //! candidate, and sorted source indices preserve the original crossing order.
 use super::Supported;
-use crate::kernel::{ImplicitPoint, broadphase::{Aabb, Bvh}, interval::{IvLam, RnInterval, ilambda_cached, next_down, next_up}};
+use crate::kernel::{DropAxis, ImplicitPoint, broadphase::{Aabb, Bvh}, interval::{IvLam, RnInterval, ilambda_cached, next_down, next_up}};
 
 fn coordinate(n: RnInterval, d: RnInterval) -> Option<(f64, f64)> {
     if ![n.lo,n.hi,d.lo,d.hi].iter().all(|x| x.is_finite()) || n.lo>n.hi || d.lo>d.hi
@@ -28,7 +28,7 @@ fn segment_bounds(a: &IvLam, b: &IvLam) -> Option<Aabb> {
     Some((lo,hi))
 }
 
-pub(super) struct Candidates {
+pub(in crate::kernel::arrangement) struct Candidates {
     tree: Bvh,
     known_indices: Vec<usize>,
     unknown_indices: Vec<usize>,
@@ -52,6 +52,15 @@ impl Candidates {
     pub(super) fn point_box(p: &ImplicitPoint, lambda: &IvLam) -> Option<Aabb> {
         if !super::finite(p) { return None; }
         segment_bounds(lambda, lambda)
+    }
+    /// The segments of one triangle by their extent in its projection (#14931). The dropped
+    /// axis is left out: a point welded onto the plane may lie a little off it.
+    pub(in crate::kernel::arrangement) fn projected(ends: &[(IvLam, IvLam)], axis: DropAxis) -> Self {
+        Self::from_boxes(ends.iter().map(|(a, b)| {
+            let mut bb = segment_bounds(a, b)?;
+            (bb.0[axis as usize], bb.1[axis as usize]) = (0.0, 0.0);
+            Some(bb)
+        }).collect())
     }
     #[cfg(test)]
     fn from_lambdas<'a>(segments: impl Iterator<Item=(&'a IvLam,&'a IvLam)>) -> Self {
@@ -93,7 +102,7 @@ impl Candidates {
             .chain(self.unknown_indices.iter().copied()).collect();
         result.sort_unstable();result.dedup();result
     }
-    pub(super) fn after(&self,k:usize)->Vec<usize> {
+    pub(in crate::kernel::arrangement) fn after(&self,k:usize)->Vec<usize> {
         let mut result = self.overlapping(self.boxes[k]);
         result.retain(|&i| i > k); result
     }

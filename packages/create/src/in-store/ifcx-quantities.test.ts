@@ -16,10 +16,19 @@ import { resolveSpatialAnchor } from './resolve-anchor.js';
 
 const PREFIX = 'bsi::ifc::v5a::Qto_WallBaseQuantities::';
 
+const SAMPLE = '../../../../apps/viewer/public/samples/hello-wall.ifc';
+/** The sample in millimetres, without a unit for areas and volumes. */
+const ONLY_MILLIMETRES = (text: string): string => text
+  .replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);')
+  .replace('#9=IFCUNITASSIGNMENT((#2,#8,#3,#4));', '#9=IFCUNITASSIGNMENT((#2,#8));');
+
 /** The sample model with a new wall of 8 m, 0.2 m and 3 m. */
-async function session() {
-  const bytes = await readFile(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
-  const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
+async function session(change: (text: string) => string = (text) => text) {
+  const text = await readFile(new URL(SAMPLE, import.meta.url), 'utf8');
+  const changed = change(text);
+  // A sample with other records must not turn the test into one of the unchanged file.
+  if (change === ONLY_MILLIMETRES) expect(changed.match(/\.MILLI\.,\.METRE\.|\(\(#2,#8\)\)/g)).toHaveLength(2);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(changed).buffer as ArrayBuffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm');
   configureAuthoredQuantityReader(store, view);
   const wall = addOrdinaryElementInStore(new StoreEditor(store, view), resolveSpatialAnchor(store, 42, view),
@@ -48,6 +57,33 @@ it('a new wall has every quantity the session shows for it', async () => {
     Length: { type: 'IfcQuantityLength', value: 8, unit: 'm' }, Height: { type: 'IfcQuantityLength', value: 3, unit: 'm' },
     GrossSideArea: { type: 'IfcQuantityArea', value: 24, unit: 'm²' }, NetVolume: { type: 'IfcQuantityVolume', value: 4.8, unit: 'm³' },
   });
+});
+
+it('a file in millimetres that gives no unit for areas and volumes: what the session measured is not scaled again', async () => {
+  const { view, wall, written } = await session(ONLY_MILLIMETRES);
+  const measured = { Length: { value: 8, unit: 'm' }, GrossSideArea: { value: 24, unit: 'm²' }, NetVolume: { value: 4.8, unit: 'm³' } };
+  expect(written()).toMatchObject({ file: measured, leftOut: [] });
+  // A number typed over a measured one stands for the same unit; a set of the user's own is as in the file.
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'GrossSideArea', 25, QuantityType.Area);
+  expect(written()).toMatchObject({ file: { ...measured, GrossSideArea: { value: 25, unit: 'm²' } }, leftOut: [] });
+});
+
+it('only the areas and volumes whose own unit was edited are left out, and never a value the user typed', async () => {
+  const { view, wall, written } = await session();
+  const before = written().file;
+  const namesOf = (...types: QuantityType[]) => view.getQuantitiesForEntity(wall).flatMap(({ quantities }) => quantities)
+    .filter(({ type }) => types.includes(type)).map(({ name }) => name);
+  // #6 is the unit of angles.
+  view.setPositionalAttribute(6, 2, '.MILLI.');
+  expect(written()).toEqual({ file: before, leftOut: [] });
+  view.setPositionalAttribute(4, 2, '.CENTI.');
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'GrossSideArea', 25, QuantityType.Area);
+  view.setQuantity(wall, 'Qto_WallBaseQuantities', 'NetVolume', 5000000, QuantityType.Volume);
+  const { file, leftOut } = written();
+  expect(file).toMatchObject({ GrossSideArea: { value: 25, unit: 'm²' }, NetVolume: { value: 5, unit: 'm³' } });
+  expect(leftOut.map(({ quantityName, reason }) => [quantityName, reason])).toEqual(
+    namesOf(QuantityType.Volume).filter((name) => name !== 'NetVolume').map((name) => [name, 'unknown-unit']));
+  expect(Object.keys(file)).toEqual(expect.arrayContaining(namesOf(QuantityType.Length, QuantityType.Area)));
 });
 
 it('after an edit of the length unit its lengths follow, and its areas and volumes are named', async () => {

@@ -71,4 +71,37 @@ describe('headless authored base quantities (#9296)', () => {
       expect(span()).toBe(7);
     } finally { session.close(); }
   });
+
+  it('reads the edited records of a set that a type names itself (#15039)', async () => {
+    const text = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('q','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#30=IFCQUANTITYLENGTH('Length',$,$,2.7,$);
+#31=IFCQUANTITYLENGTH('Width',$,#6,57.,$);
+#35=IFCELEMENTQUANTITY('0000000000000000000035',$,'Own',$,$,(#30,#31));
+#40=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#41=IFCELEMENTQUANTITY('0000000000000000000041',$,'Related',$,$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#50),#41);
+#50=IFCWALLTYPE('0000000000000000000050',$,'type',$,$,(#35),$,$,$,.NOTDEFINED.);
+ENDSEC;
+END-ISO-10303-21;`;
+    const session = await openModel(new TextEncoder().encode(text), { disableWorkerScan: true });
+    try {
+      const { bim } = session;
+      const modelId = bim.model.activeId()!;
+      const read = () => bim.quantities({ modelId, expressId: 50 }).map(({ name, quantities }) => [name, ...quantities.map(({ value }) => value)]);
+      expect(read()).toEqual([['Own', 2.7, 57], ['Related', 3]]);
+      bim.store.setPositionalAttribute({ modelId, expressId: 30 }, 3, 5);
+      bim.store.setPositionalAttribute({ modelId, expressId: 40 }, 3, 4);
+      expect(read()).toEqual([['Own', 5, 57], ['Related', 4]]);
+    } finally { session.close(); }
+  });
 });

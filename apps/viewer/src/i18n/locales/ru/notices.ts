@@ -85,7 +85,7 @@ export const noticesRu = {
   'notices.export.quantityReason.unknownUnit': 'единица измерения неизвестна',
   'notices.export.quantityReason.nameTaken': 'другое значение имеет то же имя',
   'notices.export.quantityReason.grouped': 'это группа величин, а в IFCX для неё нет формы',
-  'notices.export.quantityReason.unreadable': 'запись в модели не читается',
+  'notices.export.quantityReason.unreadable': 'в модели нет читаемого значения',
   'notices.export.quantityReason.notWritable': 'имя или значение нельзя сохранить в IFCX',
   'notices.export.lostLags': { one: '{count} зависимость экспортирована без задержки: её не удалось прочитать в исходном файле', few: '{count} зависимости экспортированы без задержки: её не удалось прочитать в исходном файле', many: '{count} зависимостей экспортировано без задержки: её не удалось прочитать в исходном файле', other: '{count} зависимости экспортировано без задержки: её не удалось прочитать в исходном файле' },
   'notices.export.openingsLeftOut': { one: '{count} проём не записан как элемент, потому что в вырезанной форме отверстие уже есть: {names}', few: '{count} проёма не записаны как элементы, потому что в вырезанных формах отверстия уже есть: {names}', many: '{count} проёмов не записаны как элементы, потому что в вырезанных формах отверстия уже есть: {names}', other: '{count} проёма не записаны как элементы, потому что в вырезанных формах отверстия уже есть: {names}' },

@@ -4,85 +4,115 @@
 
 /**
  * The SI scale of a quantity in an IFCX export, from the units of the project
- * as the session has them (#15039). The file's own units answer as long as no
- * unit was edited.
+ * as the session has them (#15039). Each kind of unit is looked at on its own:
+ * the file's own units answer for every kind that no edit touched.
  */
 
 import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractProjectUnits, quantitySiScale, readCurrentProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { effectiveMetadataRecord, extractProjectUnits, readCurrentProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import type { QuantityOrigin } from './ifc5-quantity-read.js';
 
 type ProjectUnits = ReturnType<typeof extractProjectUnits>;
+interface SiUnit { symbol: string; measure: string; unitType: string; lengthPower?: number }
 
-export const SI_UNITS: Partial<Record<QuantityType, { symbol: string; measure: string; unitType: string }>> = {
-  [QuantityType.Length]: { symbol: 'm', measure: 'IfcLengthMeasure', unitType: 'LENGTHUNIT' },
-  [QuantityType.Area]: { symbol: 'm²', measure: 'IfcAreaMeasure', unitType: 'AREAUNIT' },
-  [QuantityType.Volume]: { symbol: 'm³', measure: 'IfcVolumeMeasure', unitType: 'VOLUMEUNIT' },
+const LENGTH: SiUnit = { symbol: 'm', measure: 'IfcLengthMeasure', unitType: 'LENGTHUNIT', lengthPower: 1 };
+export const SI_UNITS: Partial<Record<QuantityType, SiUnit>> = {
+  [QuantityType.Length]: LENGTH,
+  [QuantityType.Area]: { symbol: 'm²', measure: 'IfcAreaMeasure', unitType: 'AREAUNIT', lengthPower: 2 },
+  [QuantityType.Volume]: { symbol: 'm³', measure: 'IfcVolumeMeasure', unitType: 'VOLUMEUNIT', lengthPower: 3 },
   [QuantityType.Weight]: { symbol: 'kg', measure: 'IfcMassMeasure', unitType: 'MASSUNIT' },
   [QuantityType.Time]: { symbol: 's', measure: 'IfcTimeMeasure', unitType: 'TIMEUNIT' },
 };
-const LENGTH_POWER: Partial<Record<QuantityType, number>> = { [QuantityType.Length]: 1, [QuantityType.Area]: 2, [QuantityType.Volume]: 3 };
 
-/** Every record the units of a project are made of, apart from the project itself. */
-const UNIT_RECORDS = [
-  'IFCUNITASSIGNMENT', 'IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT',
-  'IFCDERIVEDUNIT', 'IFCDERIVEDUNITELEMENT', 'IFCMEASUREWITHUNIT',
-];
+/** The records that say in slot 1 what they are a unit of. */
+const TYPED_UNITS = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT'];
+/** Every other record the units of a project are made of, apart from the project itself. An edit there can touch any kind. */
+const SHARED_RECORDS = ['IFCUNITASSIGNMENT', 'IFCDERIVEDUNITELEMENT', 'IFCMEASUREWITHUNIT'];
 /** `IfcProject.UnitsInContext`. */
 const UNITS_IN_CONTEXT = 8;
 
-/** Whether the session changed a record the project's units come from. A new unit counts only through the record that names it. */
-function unitsEdited(store: IfcDataStore, view: MutablePropertyView | null): boolean {
+/** The kinds of unit an edit touched; `null` for any. A new unit counts only through the record that names it. */
+function touchedKinds(store: IfcDataStore, view: MutablePropertyView | null): ReadonlySet<string> | null {
+  const kinds = new Set<string>();
   // Older integrations can supply view shims without records to edit.
-  if (typeof view?.getPositionalMutationsForEntity !== 'function') return false;
+  if (typeof view?.getPositionalMutationsForEntity !== 'function') return kinds;
   const replaced = (id: number): boolean => view.isDeleted(id) || Boolean(view.getEntityTypeMutation?.(id));
+  const edited = (id: number): boolean =>
+    replaced(id) || Boolean(view.getPositionalMutationsForEntity(id)?.size) || view.getAttributeMutationsForEntity(id).length > 0;
   // @raw-entity-enumeration-ok it asks which records of the file were edited; the view answers for each of them
   const byType = store.entityIndex?.byType;
-  if (!byType) return false;
+  if (!byType) return kinds;
   const projects = byType.get('IFCPROJECT') ?? [];
-  if (projects.length === 0) return view.getNewEntitiesOfType?.('IFCPROJECT').next().done === false;
-  return projects.some((id) => replaced(id) || view.getPositionalMutationsForEntity(id)?.has(UNITS_IN_CONTEXT)
-      || view.getAttributeMutationsForEntity(id).some(({ name }) => name === 'UnitsInContext'))
-    || UNIT_RECORDS.some((type) => byType.get(type)?.some((id) =>
-      replaced(id) || Boolean(view.getPositionalMutationsForEntity(id)?.size) || view.getAttributeMutationsForEntity(id).length > 0));
+  if (projects.length === 0) return view.getNewEntitiesOfType?.('IFCPROJECT').next().done === false ? null : kinds;
+  if (projects.some((id) => replaced(id) || view.getPositionalMutationsForEntity(id)?.has(UNITS_IN_CONTEXT)
+    || view.getAttributeMutationsForEntity(id).some(({ name }) => name === 'UnitsInContext'))) return null;
+  if (SHARED_RECORDS.some((type) => byType.get(type)?.some(edited))) return null;
+  for (const id of TYPED_UNITS.flatMap((type) => byType.get(type) ?? []).filter(edited)) {
+    for (const record of [effectiveMetadataRecord(store, id), effectiveMetadataRecord(store, id, view)]) {
+      if (record) kinds.add(String(record.attributes[1]).replace(/\./g, '').trim().toUpperCase());
+    }
+  }
+  return kinds;
 }
 
 export class Ifc5QuantityUnits {
-  /** The session changed the units of the project. */
-  readonly edited: boolean;
+  private readonly touched: ReadonlySet<string> | null;
   private readonly source: ProjectUnits | null;
   private readonly current = new Map<string, ProjectUnits | null>();
 
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null) {
-    this.edited = unitsEdited(store, view);
-    this.source = !this.edited && store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
+    this.touched = touchedKinds(store, view);
+    this.source = store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
   }
 
-  /** One unit at a time: an unreadable one then costs only the quantities that need it. */
-  private currentUnits(unitType: string): ProjectUnits | null {
+  private isTouched({ unitType }: SiUnit): boolean {
+    return this.touched === null || this.touched.has(unitType);
+  }
+
+  /** The scale the project declares in `units`; `undefined` where it declares none, `null` where it cannot be read. */
+  private declared(si: SiUnit, units: ProjectUnits | null): number | null | undefined {
+    if (!units || units.unitForMeasure(si.measure) === null) return null;
+    const scale = units.resolvedForUnitType(si.unitType)?.siScale;
+    return scale === undefined || Number.isFinite(scale) ? scale : null;
+  }
+
+  /** `declared` with the edits of the session. */
+  private now(si: SiUnit): number | null | undefined {
+    const { unitType } = si;
+    if (!this.isTouched(si)) return this.source ? this.declared(si, this.source) : undefined;
     let units = this.current.get(unitType);
     if (units === undefined) {
+      // One kind at a time: an unreadable unit then costs only the quantities that need it.
       units = readCurrentProjectUnits(this.store, this.view ?? undefined, undefined, new Set([unitType])).value;
       this.current.set(unitType, units);
     }
-    return units;
+    return this.declared(si, units);
   }
 
-  /** `null` where the unit cannot be read. */
-  scaleOf(quantity: Quantity): number | null {
-    const { type, explicitUnitSiScale, explicitUnitUnresolved } = quantity;
+  private length(): number | null {
+    const scale = this.now(LENGTH);
+    return scale === undefined ? (this.source ? 1 : this.store.lengthUnitScale ?? 1) : scale;
+  }
+
+  private isChanged(si: SiUnit): boolean {
+    return this.isTouched(si) && (this.now(si) === null || this.now(si) !== this.declared(si, this.source));
+  }
+
+  /** `null` where the unit cannot be read, or where its edit leaves the size of a measured value open. */
+  scaleOf({ type, explicitUnitSiScale, explicitUnitUnresolved }: Quantity, origin?: QuantityOrigin): number | null {
     const si = SI_UNITS[type];
     if (explicitUnitUnresolved || !si) return explicitUnitUnresolved ? null : 1;
     if (explicitUnitSiScale !== undefined) return Number.isFinite(explicitUnitSiScale) ? explicitUnitSiScale : null;
-    let units = this.edited ? this.currentUnits(si.unitType) : this.source;
-    if (!units) return this.edited ? null : (this.store.lengthUnitScale ?? 1) ** (LENGTH_POWER[type] ?? 0);
-    if (units.unitForMeasure(si.measure) === null) return null;
-    // Without a unit of its own, an area or a volume is in powers of the length unit, which may be the unreadable one.
-    if (LENGTH_POWER[type] !== undefined && !units.resolvedForUnitType(si.unitType)) {
-      if (this.edited) units = this.currentUnits('LENGTHUNIT');
-      if (!units || units.unitForMeasure('IfcLengthMeasure') === null) return null;
-    }
-    const scale = quantitySiScale(quantity, units);
-    return Number.isFinite(scale) ? scale : null;
+    if (si === LENGTH) return this.length();
+    const own = this.now(si);
+    if (si.lengthPower === undefined) return own === undefined ? 1 : own;
+    // A session gives an area or a volume it measured in the unit the file declares for it, else in m² or m³: never in
+    // powers of the length unit. It measures with the units of the file, so an edit of one of the two leaves the size open.
+    if (origin === 'derived') return this.isChanged(si) || this.isChanged(LENGTH) ? null : this.declared(si, this.source) ?? 1;
+    if (own !== undefined || origin === 'entered') return own === undefined ? 1 : own;
+    // Without a unit of its own, an area or a volume of the file is in powers of the length unit, which may be the unreadable one.
+    const length = this.length();
+    return length === null ? null : length ** si.lengthPower;
   }
 }

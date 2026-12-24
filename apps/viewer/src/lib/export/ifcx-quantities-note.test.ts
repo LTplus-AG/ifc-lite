@@ -45,7 +45,7 @@ describe('quantities an IFCX file lacks (#14955)', () => {
       '1 quantity could not be written (Q4): the unit is not known',
       '1 quantity could not be written (Q3): another value has the same name',
       '1 quantity could not be written (Q2): this is a group of quantities, which IFCX has no form for',
-      '1 quantity could not be written (Q1): the record in the model cannot be read',
+      '1 quantity could not be written (Q1): the model has no readable value for it',
       '1 quantity could not be written (Q0): IFCX cannot store the name or the value',
     ]);
     const english = new Set(quantityNotes(rows).map((note) => note.split('): ')[1]));

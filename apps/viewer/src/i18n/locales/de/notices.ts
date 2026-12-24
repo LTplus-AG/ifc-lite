@@ -85,7 +85,7 @@ export const noticesDe = {
   'notices.export.quantityReason.unknownUnit': 'die Einheit ist nicht bekannt',
   'notices.export.quantityReason.nameTaken': 'ein anderer Wert hat denselben Namen',
   'notices.export.quantityReason.grouped': 'es ist eine Gruppe von Mengen, und dafür hat IFCX keine Form',
-  'notices.export.quantityReason.unreadable': 'der Datensatz im Modell ist nicht lesbar',
+  'notices.export.quantityReason.unreadable': 'das Modell hat dafür keinen lesbaren Wert',
   'notices.export.quantityReason.notWritable': 'Name oder Wert lassen sich in IFCX nicht speichern',
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.openingsLeftOut': { one: '{count} Öffnung ist nicht als Bauteil in der Datei, weil die geschnittene Form das Loch schon hat: {names}', other: '{count} Öffnungen sind nicht als Bauteile in der Datei, weil die geschnittenen Formen die Löcher schon haben: {names}' },

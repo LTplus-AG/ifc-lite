@@ -85,7 +85,7 @@ export const noticesIt = {
   'notices.export.quantityReason.unknownUnit': 'l’unità non è nota',
   'notices.export.quantityReason.nameTaken': 'un altro valore ha lo stesso nome',
   'notices.export.quantityReason.grouped': 'si tratta di un gruppo di quantità, che IFCX non può rappresentare',
-  'notices.export.quantityReason.unreadable': 'il record nel modello non è leggibile',
+  'notices.export.quantityReason.unreadable': 'il modello non ha un valore leggibile per essa',
   'notices.export.quantityReason.notWritable': 'il nome o il valore non può essere salvato in IFCX',
   'notices.export.lostLags': { one: '{count} dipendenza è stata esportata senza il suo ritardo, illeggibile nel file di origine', many: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine', other: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine' },
   'notices.export.openingsLeftOut': { one: '{count} apertura non è scritta come elemento, perché la forma che taglia ha già il foro: {names}', many: '{count} aperture non sono scritte come elementi, perché le forme che tagliano hanno già i fori: {names}', other: '{count} aperture non sono scritte come elementi, perché le forme che tagliano hanno già i fori: {names}' },

@@ -15,8 +15,8 @@ const SQUARE_AND_CUBIC_METRES = `#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
 #5=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);`;
 
 /** A wall of 2700.1 mm. Its width names centimetres itself, and `Layers` groups other quantities. */
-async function model(units = SQUARE_AND_CUBIC_METRES, assigned = '#2,#4,#5'): Promise<IfcDataStore> {
-  return new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
+async function model(units = SQUARE_AND_CUBIC_METRES, assigned = '#2,#4,#5', more = '', edit = (text: string) => text): Promise<IfcDataStore> {
+  return new IfcParser().parseColumnar(new TextEncoder().encode(edit(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('q','',(''),(''),'','','');
@@ -38,14 +38,17 @@ ${units}
 #41=IFCPHYSICALCOMPLEXQUANTITY('Layers',$,(#40),'layer',$,$);
 #42=IFCELEMENTQUANTITY('${guid(42)}',$,'Assembly',$,$,(#41));
 #43=IFCRELDEFINESBYPROPERTIES('${guid(43)}',$,$,$,(#20),#42);
+${more}
 ENDSEC;
-END-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+END-ISO-10303-21;`)).buffer as ArrayBuffer, { disableWorkerScan: true });
 }
 
-type Reader = 'session' | 'none';
+/** `session` reads the edits of the records, `file` knows only the file, and `none` leaves the reading to the export. */
+type Reader = 'session' | 'file' | 'none';
+const READERS: Reader[] = ['session', 'file', 'none'];
 function viewOf(store: IfcDataStore, reader: Reader = 'session'): MutablePropertyView {
   const view = new MutablePropertyView(store.properties, 'm');
-  if (reader === 'session') view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current));
+  if (reader !== 'none') view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, reader === 'session' ? current : undefined));
   return view;
 }
 
@@ -61,10 +64,12 @@ function exported(store: IfcDataStore, view: MutablePropertyView | null, options
   };
 }
 const FILE = { 'Qto_WallBaseQuantities::Length': '2.7001 m', 'Qto_WallBaseQuantities::Width': '0.57 m', 'Qto_WallBaseQuantities::NetSideArea': '7.25 m²' };
+const NO_LENGTH = { 'Qto_WallBaseQuantities::Width': FILE['Qto_WallBaseQuantities::Width'], 'Qto_WallBaseQuantities::NetSideArea': FILE['Qto_WallBaseQuantities::NetSideArea'] };
 const LAYERS = 'Assembly.Layers: grouped';
+const ALL_UNREADABLE = ['Length', 'Width', 'NetSideArea'].map((name) => `Qto_WallBaseQuantities.${name}: unreadable`);
 
 describe('quantities of the session in an IFCX export (#15039)', () => {
-  it.each<Reader>(['session', 'none'])('an edited record of a quantity: the new value, and the old one without the edits (reader: %s)', async (reader) => {
+  it.each(READERS)('an edited record of a quantity: the new value, and the old one without the edits (reader: %s)', async (reader) => {
     const store = await model();
     const view = viewOf(store, reader);
     view.setPositionalAttribute(30, 3, 5000);
@@ -96,20 +101,23 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     expect(exported(store, view).file['Qto_WallBaseQuantities::NetSideArea']).toBe('0.000725 m²');
   });
 
-  it('the edited unit of one quantity', async () => {
+  it.each(READERS)('the edited unit of one quantity (reader: %s)', async (reader) => {
     const store = await model();
-    const view = viewOf(store);
+    const view = viewOf(store, reader);
     view.setPositionalAttribute(6, 2, '.DECI.');
     expect(exported(store, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::Width': '5.7 m' }, leftOut: [LAYERS] });
   });
 
-  it('a project unit that is gone after an edit: only the quantity with a unit of its own is written', async () => {
+  it('a project unit that is gone after an edit: only the quantities that need it are left out', async () => {
     const store = await model();
     const view = viewOf(store);
     expect(view.deleteEntity(2)).toBe(true);
-    expect(exported(store, view)).toEqual({
-      file: { 'Qto_WallBaseQuantities::Width': '0.57 m' },
-      leftOut: ['Qto_WallBaseQuantities.Length: unknown-unit', 'Qto_WallBaseQuantities.NetSideArea: unknown-unit', LAYERS],
+    expect(exported(store, view)).toEqual({ file: NO_LENGTH, leftOut: ['Qto_WallBaseQuantities.Length: unknown-unit', LAYERS] });
+    const areas = await model('', '#2');
+    const edited = viewOf(areas);
+    edited.deleteEntity(2);
+    expect(exported(areas, edited)).toEqual({
+      file: { 'Qto_WallBaseQuantities::Width': '0.57 m' }, leftOut: ['Qto_WallBaseQuantities.Length: unknown-unit', 'Qto_WallBaseQuantities.NetSideArea: unknown-unit', LAYERS],
     });
   });
 
@@ -125,7 +133,7 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     const store = await model();
     const view = viewOf(store);
     view.setPositionalAttribute(35, 5, 'nothing');
-    expect(exported(store, view)).toEqual({ file: {}, leftOut: [...['Length', 'Width', 'NetSideArea'].map((name) => `Qto_WallBaseQuantities.${name}: unreadable`), LAYERS] });
+    expect(exported(store, view)).toEqual({ file: {}, leftOut: [...ALL_UNREADABLE, LAYERS] });
   });
 
   it('a group of quantities is named as long as the session has it', async () => {
@@ -136,6 +144,115 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     expect(exported(store, view).leftOut).toEqual(['Assembly.Shells: grouped']);
     view.deleteEntity(42);
     expect(exported(store, view)).toEqual({ file: FILE, leftOut: [] });
+  });
+
+  it.each(READERS)('the sets a type names itself, with the edits of their records (reader: %s)', async (reader) => {
+    const type = `#50=IFCWALLTYPE('${guid(50)}',$,'type',$,$,(#35),$,$,$,.NOTDEFINED.);`;
+    const store = await model(undefined, undefined, type, (text) => text.replace(/^#36=.*$/m, ''));
+    expect(store.entities.getName(50)).toBe('type');
+    const view = viewOf(store, reader);
+    expect(exported(store, view)).toEqual({ file: FILE, leftOut: [LAYERS] });
+    view.setPositionalAttribute(30, 3, 5000);
+    view.setPositionalAttribute(6, 2, '.DECI.');
+    expect(exported(store, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::Length': '5 m', 'Qto_WallBaseQuantities::Width': '5.7 m' }, leftOut: [LAYERS] });
+    view.setPositionalAttribute(50, 5, 'nothing');
+    expect(exported(store, view)).toEqual({ file: {}, leftOut: [LAYERS, ...ALL_UNREADABLE] });
+  });
+
+  it.each(READERS)('a cleared value is named, and a zero the user typed is written (reader: %s)', async (reader) => {
+    const store = await model();
+    const view = viewOf(store, reader);
+    view.setPositionalAttribute(30, 3, null);
+    expect(exported(store, view)).toEqual({ file: NO_LENGTH, leftOut: ['Qto_WallBaseQuantities.Length: unreadable', LAYERS] });
+    view.setPositionalAttribute(30, 3, 0);
+    expect(exported(store, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::Length': '0 m' }, leftOut: [LAYERS] });
+    view.setPositionalAttribute(30, 3, null);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'Length', 0, QuantityType.Length);
+    expect(exported(store, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::Length': '0 m' }, leftOut: [LAYERS] });
+  });
+
+  it('a value the file itself leaves empty is named, and its own zero is written', async () => {
+    const store = await model(undefined, undefined, '', (text) => text.replace('2700.1', '$').replace('57.', '0.'));
+    for (const view of [null, viewOf(store)]) {
+      expect(exported(store, view)).toEqual({
+        file: { 'Qto_WallBaseQuantities::Width': '0 m', 'Qto_WallBaseQuantities::NetSideArea': '7.25 m²' }, leftOut: ['Qto_WallBaseQuantities.Length: unreadable', LAYERS],
+      });
+    }
+  });
+
+  it('a quantity that lost its name is named by its id', async () => {
+    const store = await model();
+    const view = viewOf(store);
+    view.setPositionalAttribute(30, 0, '');
+    expect(exported(store, view)).toEqual({ file: NO_LENGTH, leftOut: ['Qto_WallBaseQuantities.#30: unreadable', LAYERS] });
+    // A deleted one is gone, with nothing to report.
+    view.deleteEntity(30);
+    expect(exported(store, view)).toEqual({ file: NO_LENGTH, leftOut: [LAYERS] });
+  });
+
+  it.each(READERS)('an unreadable set costs only its own quantities (reader: %s)', async (reader) => {
+    const store = await model();
+    const view = viewOf(store, reader);
+    view.setQuantity(20, 'Mine', 'Span', 1500, QuantityType.Length);
+    view.setPositionalAttribute(35, 5, 'nothing');
+    expect(exported(store, view)).toEqual({ file: { 'Mine::Span': '1.5 m' }, leftOut: [...ALL_UNREADABLE, LAYERS] });
+    view.setPositionalAttribute(42, 5, 'nothing');
+    expect(exported(store, view).leftOut).toEqual([...ALL_UNREADABLE, 'Assembly.Layers: unreadable']);
+  });
+
+  it('a value the user typed stays when the record of its set cannot be read later', async () => {
+    const store = await model();
+    const view = viewOf(store);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'Length', 6000, QuantityType.Length);
+    view.setPositionalAttribute(35, 5, 'nothing');
+    expect(exported(store, view)).toEqual({ file: { 'Qto_WallBaseQuantities::Length': '6 m' }, leftOut: [...ALL_UNREADABLE.slice(1), LAYERS] });
+  });
+
+  it('an unreadable set that has nothing but a group does not stop the export', async () => {
+    const store = await model(undefined, undefined, '', (text) => text.replace(/^#36=.*$/m, ''));
+    const view = viewOf(store);
+    view.setPositionalAttribute(42, 5, 'nothing');
+    expect(exported(store, view)).toEqual({ file: {}, leftOut: ['Assembly.Layers: unreadable'] });
+  });
+
+  it('a set the session cannot list as measured again does not stop the export', async () => {
+    const store = await model();
+    const view = viewOf(store);
+    view.setQuantityBaseRevisions(() => { extractQuantitiesOnDemand(store, 20, view); return []; });
+    view.setPositionalAttribute(35, 5, 'nothing');
+    expect(exported(store, view)).toEqual({ file: {}, leftOut: [...ALL_UNREADABLE, LAYERS] });
+  });
+
+  it('a set measured again after an edit of the shape: measured values are in m², those of the file in its own units', async () => {
+    const store = await model('', '#2');
+    const view = viewOf(store);
+    view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current).map((set) => (set.name === 'Assembly' ? set
+      : { ...set, quantities: [set.quantities[0], set.quantities[1], { name: 'NetSideArea', type: QuantityType.Area, value: 9 }] })));
+    expect(exported(store, view).file['Qto_WallBaseQuantities::NetSideArea']).toBe('0.00000725 m²');
+    view.setQuantityBaseRevisions(() => [{ entityId: 20, setName: 'Qto_WallBaseQuantities' }]);
+    expect(exported(store, view)).toEqual({ file: { ...FILE, 'Qto_WallBaseQuantities::NetSideArea': '9 m²' }, leftOut: [LAYERS] });
+  });
+
+  it('a group is named once, and not at all where its set was taken off the element', async () => {
+    // The set holds a plain quantity too, and names the group twice.
+    const store = await model(undefined, undefined, '', (text) => text.replace("'Assembly',$,$,(#41)", "'Assembly',$,$,(#40,#41,#41)"));
+    const view = viewOf(store);
+    expect(exported(store, view)).toEqual({ file: { ...FILE, 'Assembly::Thickness': '0.1 m' }, leftOut: [LAYERS] });
+    view.deleteQuantitySet(20, 'Assembly', { globalId: guid(42) });
+    expect(exported(store, view)).toEqual({ file: FILE, leftOut: [] });
+  });
+
+  it('a set with more members than a session reads: it is named, and the others are written', async () => {
+    const store = await model(undefined, undefined, '', (text) => text.replace("'Assembly',$,$,(#41)", `'Assembly',$,$,(${Array(4097).fill('#41').join()})`));
+    for (const view of [null, viewOf(store)]) expect(exported(store, view)).toEqual({ file: FILE, leftOut: ['Assembly.#42: unreadable'] });
+  });
+
+  it('an edited unit of another kind changes nothing', async () => {
+    // The assignment names two length units: read again after an edit, it would be unreadable.
+    const store = await model(SQUARE_AND_CUBIC_METRES, '#2,#6,#4,#5');
+    const view = viewOf(store);
+    view.setPositionalAttribute(5, 2, '.CENTI.');
+    expect(exported(store, view)).toEqual({ file: FILE, leftOut: [LAYERS] });
   });
 
   it('a new element has the quantities its session gives it', async () => {
@@ -151,7 +268,7 @@ describe('quantities of the session in an IFCX export (#15039)', () => {
     const buffer = new TextEncoder().encode(new Ifc5Exporter(await model()).export({ onlyKnownProperties: false, onlyTreeEntities: false }).content).buffer as ArrayBuffer;
     const store = buildIfcxDataStore(await parseIfcx(buffer), buffer);
     const wall = Array.from(store.entities.expressId).find((id) => store.entities.getName(id) === 'wall')!;
-    for (const reader of ['session', 'none'] as const) {
+    for (const reader of READERS) {
       const view = viewOf(store, reader);
       expect(exported(store, view)).toEqual({ file: FILE, leftOut: [] });
       view.setQuantity(wall, 'Qto_WallBaseQuantities', 'Length', 5, QuantityType.Length, 'm');

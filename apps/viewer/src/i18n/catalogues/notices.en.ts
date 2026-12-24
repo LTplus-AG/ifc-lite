@@ -84,7 +84,7 @@ export const noticesEn = {
   'notices.export.quantityReason.unknownUnit': 'the unit is not known',
   'notices.export.quantityReason.nameTaken': 'another value has the same name',
   'notices.export.quantityReason.grouped': 'this is a group of quantities, which IFCX has no form for',
-  'notices.export.quantityReason.unreadable': 'the record in the model cannot be read',
+  'notices.export.quantityReason.unreadable': 'the model has no readable value for it',
   'notices.export.quantityReason.notWritable': 'IFCX cannot store the name or the value',
   'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },
   'notices.export.openingsLeftOut': { one: '{count} opening is not written as an element, because the shape it cuts already has the hole: {names}', other: '{count} openings are not written as elements, because the shapes they cut already have the holes: {names}' },

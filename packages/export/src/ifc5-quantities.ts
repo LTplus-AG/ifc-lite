@@ -19,7 +19,7 @@ import { QuantityType, type Quantity } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { QUANTITY_TYPE_NAMES, V5A_ATTR_PREFIX, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
-import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
+import { Ifc5QuantityReader, type QuantityOrigin } from './ifc5-quantity-read.js';
 import { Ifc5QuantityUnits, SI_UNITS } from './ifc5-quantity-units.js';
 
 /** A quantity that is missing in the exported file. */
@@ -34,7 +34,8 @@ export interface Ifc5LeftOutQuantity {
    * `unknown-unit`: the unit declared for it cannot be read, or an edit of the project's units left its size open.
    * `not-writable`: the value is no number or too large in SI units, or its name cannot be a part of a key.
    * `grouped`: an `IfcPhysicalComplexQuantity`, which groups other quantities. IFCX has no form for it.
-   * `unreadable`: the record of the quantity or of its set was edited to something that cannot be read.
+   * `unreadable`: the record of the quantity or of its set has no value that can be read, for example after an edit.
+   * A member without a name is given as `#id`.
    */
   reason: 'no-official-name' | 'name-taken' | 'unknown-unit' | 'not-writable' | 'grouped' | 'unreadable';
 }
@@ -51,62 +52,38 @@ export class Ifc5QuantityWriter {
   readonly leftOut: Ifc5LeftOutQuantity[] = [];
   private readonly reader: Ifc5QuantityReader;
   private readonly units: Ifc5QuantityUnits | null;
-  /** `entity:set` of the file's sets that the session measured again after an edit of the shape. */
-  private remeasured: ReadonlySet<string> | undefined;
 
-  constructor(store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
+  constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
     this.reader = new Ifc5QuantityReader(store, view);
     this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view);
   }
 
   /** The value in SI units with the symbol of its unit; `null` where the unit cannot be read. */
-  private converted(quantity: Quantity): { value: number; unit?: string } | null {
+  private converted(quantity: Quantity, origin?: QuantityOrigin): { value: number; unit?: string } | null {
     const { type, value, unit, explicitUnit } = quantity;
     // A unit an edit names, or one an IFCX file states: the value belongs to it.
     if (unit !== undefined && unit !== explicitUnit) return { value, unit };
     const si = SI_UNITS[type];
     if (!this.units || !si) return { value };
-    const scale = this.units.scaleOf(quantity);
+    const scale = this.units.scaleOf(quantity, origin);
     if (scale === null) return null;
     // 2.7 rather than the 2.7000000000000002 that a factor of 0.001 leaves.
     return { value: scale === 1 ? value : Number((value * scale).toPrecision(15)), unit: si.symbol };
   }
 
-  /**
-   * The sets the session measures from the shape of an element. Their areas and volumes are in the units of the
-   * file, so after an edit of those units their size is open; a length is as the shape has it and stays right.
-   */
-  private measuredSets(entityId: number): (setName: string) => boolean {
-    const { view } = this;
-    if (!view || !this.units?.edited || !view.hasQuantityBase?.()) return () => false;
-    if (view.getNewEntity(view.resolveBaseEntityId(entityId))) {
-      const typed = new Set(view.getQuantitiesForEntity(entityId, () => []).map(({ name }) => name));
-      return (setName) => !typed.has(setName);
-    }
-    const remeasured = this.remeasured ??= new Set([...view.getQuantityBaseRevisions?.() ?? []].map((set) => `${set.entityId}:${set.setName}`));
-    return (setName) => remeasured.has(`${entityId}:${setName}`);
-  }
-
   write(attributes: Record<string, unknown>, entityId: number): void {
-    const { sets, missing } = this.reader.read(entityId);
-    const isMeasured = this.measuredSets(entityId);
-    for (const { name: setName, quantities } of sets) {
-      for (const quantity of quantities) {
-        const isOpen = (quantity.type === QuantityType.Area || quantity.type === QuantityType.Volume)
-          && quantity.explicitUnit === undefined && quantity.unit === undefined && isMeasured(setName);
-        const reason = isOpen ? 'unknown-unit' : this.writeOne(attributes, setName, quantity);
-        if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
-      }
+    for (const { setName, quantity, origin, missing } of this.reader.read(entityId)) {
+      const reason = missing ?? this.writeOne(attributes, setName, quantity, origin);
+      if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
     }
-    for (const quantity of missing) this.leftOut.push({ entityId, ...quantity });
   }
 
-  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity): Ifc5LeftOutQuantity['reason'] | null {
+  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity, origin?: QuantityOrigin): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
     const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
-    const converted = this.converted(quantity);
+    const converted = this.converted(quantity, origin);
     if (!converted) return 'unknown-unit';
     const { value, unit } = converted;
     // JSON has no infinity: it would become `null` without a word.

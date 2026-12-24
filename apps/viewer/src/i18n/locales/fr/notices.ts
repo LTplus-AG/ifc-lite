@@ -85,7 +85,7 @@ export const noticesFr = {
   'notices.export.quantityReason.unknownUnit': 'l’unité n’est pas connue',
   'notices.export.quantityReason.nameTaken': 'une autre valeur porte le même nom',
   'notices.export.quantityReason.grouped': 'il s’agit d’un groupe de quantités, sans équivalent en IFCX',
-  'notices.export.quantityReason.unreadable': 'l’enregistrement dans le modèle est illisible',
+  'notices.export.quantityReason.unreadable': 'le modèle n’a pas de valeur lisible pour elle',
   'notices.export.quantityReason.notWritable': 'le nom ou la valeur ne peut pas être enregistré en IFCX',
   'notices.export.lostLags': { one: '{count} dépendance a été exportée sans son décalage, illisible dans le fichier source', many: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source', other: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source' },
   'notices.export.openingsLeftOut': { one: '{count} ouverture n’est pas écrite comme élément, car la forme qu’elle découpe a déjà le trou : {names}', many: '{count} ouvertures ne sont pas écrites comme éléments, car les formes qu’elles découpent ont déjà les trous : {names}', other: '{count} ouvertures ne sont pas écrites comme éléments, car les formes qu’elles découpent ont déjà les trous : {names}' },

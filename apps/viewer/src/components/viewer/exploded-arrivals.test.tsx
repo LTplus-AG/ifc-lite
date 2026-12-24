@@ -16,13 +16,13 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_WALL_B, parseFixtureModel } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
+import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 import { gatherClashElements } from '@/lib/clash/gather-elements';
 import { geometryWithAppearance } from '@/lib/appearance/command-geometry';
 import { buildShardBytes } from '@/test/instanced-shard-fixture';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 import { exportGlbFromGeometry, type GlbProcessor } from '@/lib/export/glb';
-import { sceneLevelY } from '@/lib/level-arrival';
 import { captureRotationBaseline } from '@/lib/model-placement/rotation-baseline';
 import { applyModelRotation } from '@/lib/model-placement/rotation-geometry';
 import { capturePreAlignment, restorePreAlignment } from '@/hooks/ingest/federationPreAlignment';
@@ -64,7 +64,7 @@ async function mount(wall = triangle(FIXTURE_WALL_B)) {
     // The two hooks between the store and the upload, as in ViewportContainer.
     const merged = useFederatedGeometry(s.models, s.geometryResult, indices, s.geometryContentVersion);
     const { sceneGeometry: geometry, geometryVersion, geometryReplacementVersion } = useFilteredGeometry(merged, s.geometryContentVersion, s.typeVisibility, 'model');
-    const currentLevelY = useMemo(() => sceneLevelY(s), [s]);
+    const currentLevelY = useSceneLevelY();
     useGeometryStreaming({
       rendererRef: useRef<Renderer | null>(renderer), geometryKernel: 'exact', geometry, geometryVersion, geometryReplacementVersion, modelIdToIndex: indices, geometryContentVersion: s.geometryContentVersion,
       appearanceSourceGeometry: geometry ?? [], coordinateInfo, isInitialized: true, gpuRecoveryEpoch, isStreaming: false,
@@ -149,6 +149,17 @@ it('a storey switch while there is no graphics device: lifted once when it is ba
   assert.deepEqual([exploded, await h.at()], [H(LIFT), H(0)]);
 });
 
+it('a move by hand that cancels a waiting lift stays when the storeys go back', async () => {
+  const h = await mount();
+  await h.connect(false);
+  await h.show('exploded');
+  await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, -LIFT, 0]]])));
+  await h.connect(true);
+  const exploded = await h.at();
+  await h.show('stacked');
+  assert.deepEqual([exploded, await h.at()], [H(0), H(-LIFT)]);
+});
+
 it('a repeated shape that arrives while the storey move still waits is lifted once', async () => {
   const h = await mount();
   await h.connect(false);
@@ -172,6 +183,16 @@ it('a model that is hidden while the storeys move is read at the height it is sh
   await hide(true);
   const back = await h.at(OTHER, 'other');
   assert.deepEqual([{ ...hidden, drawn: [] }, shown, back], [{ ...H(LIFT), drawn: [] }, H(LIFT), H(0)]);
+});
+
+it('an element of a hidden model that is meshed again is read at the height of the others', async () => {
+  const h = await mount();
+  await h.show('exploded');
+  await change(() => state().setModelVisibility('other', false));
+  await change(() => state().replaceEntityMeshes('other', new Map([[OTHER, [triangle(OTHER)]]])));
+  const hidden = await h.at(OTHER, 'other');
+  await change(() => state().setModelVisibility('other', true));
+  assert.deepEqual([hidden, await h.at(OTHER, 'other')], [{ ...H(LIFT), drawn: [] }, H(LIFT)]);
 });
 
 for (const [from, to] of [['exploded', 'stacked'], ['stacked', 'exploded'], ['exploded', 'exploded']] as const) {
@@ -216,11 +237,14 @@ it('a move by hand stays apart from the lift', async () => {
   assert.deepEqual([exploded, stacked, await h.at()], [H(LIFT + 0.5), H(0.75), H(0.75)]);
 });
 
-it('a move by hand does not go through the meshes of the models', async () => {
+it('a move by hand goes neither through the meshes of the models nor through their lifts', async () => {
   const h = await mount(), { meshes } = state().models.get('other')!.geometryResult!;
   await h.show('exploded');
   let walks = 0;
-  Object.defineProperty(meshes, Symbol.iterator, { value: () => { walks++; return Array.prototype.values.call(meshes); } });
+  const count = (list: object, values: () => IterableIterator<unknown>) => Object.defineProperty(list, Symbol.iterator, { value: () => { walks++; return values(); } });
+  const { offsets } = state().appliedEntityLevelOffsets.get('other')!;
+  count(meshes, () => Array.prototype.values.call(meshes));
+  count(offsets, () => offsets.entries());
   await change(() => state().setPendingMeshTranslations(new Map([[WALL, [0, 0.5, 0]]])));
   const byHand = walks;
   await h.show('stacked');

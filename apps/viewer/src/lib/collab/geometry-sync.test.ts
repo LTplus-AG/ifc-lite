@@ -107,6 +107,17 @@ describe('geometry-sync seed → hydrate', () => {
     }
   });
 
+  it('shares a model at its loaded height when Exploded is switched during the uploads (#14935)', async () => {
+    const doc = createCollabDoc(), guid = '0aBcDeFgHiJkLmNoPqRsT5';
+    seedFromStep(doc, { entities: [{ guid, ifcClass: 'IfcWallStandardCase' }] });
+    const blobStore = new MemoryBlobStore(), session = { doc, transact: (fn: () => void) => doc.transact(fn) } as never;
+    const first = sampleMesh(5), second = sampleMesh(6), put = blobStore.put.bind(blobStore);
+    blobStore.put = (...args) => { bringToLevel([first, second], new Map([[5, 2], [6, 2]])); return put(...args); };
+    await seedGeometryToRoom(api, session, blobStore, [first, second], () => guidToPath(guid), { concurrency: 1 });
+    assert.equal(second.positions[1], sampleMesh(6).positions[1] + 2, 'setup: lifted before its own upload');
+    for (const mesh of await hydrateGeometryFromRoom(api, session, blobStore)) assert.deepEqual(mesh.positions, sampleMesh(5).positions);
+  });
+
   it('shares a model that is lifted in Exploded at its loaded height (#14935)', async () => {
     const doc = createCollabDoc(), guid = '0aBcDeFgHiJkLmNoPqRsT5';
     seedFromStep(doc, { entities: [{ guid, ifcClass: 'IfcWallStandardCase' }] });

@@ -10,8 +10,13 @@
 //! UNION, INTERSECTION and DIFFERENCE carry it outwards as plain set algebra:
 //! `DIFFERENCE(host, DIFFERENCE(A, lost))` cuts nothing rather than all of A,
 //! `DIFFERENCE(host, UNION(DIFFERENCE(A, lost), C))` still cuts C, and a hole
-//! `INTERSECTION(UNION(B, lost), C)` is C. The order of the operands never
-//! matters. With no DIFFERENCE around it a lost solid is left out.
+//! `INTERSECTION(UNION(B, lost), C)` is C. The order of the operands of a UNION
+//! or an INTERSECTION does not change the solid. With no DIFFERENCE around it a
+//! lost solid is left out.
+//!
+//! A loss that is reached is recorded, and one that can change the solid leaves
+//! at least one record in either order. How many there are, and for which
+//! operand, can depend on the order: a step that no longer matters is not read.
 use super::state::Steps;
 use super::{BooleanMachine, Frame, Value};
 use crate::processors::BooleanClippingProcessor;

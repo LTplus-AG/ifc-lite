@@ -25,6 +25,8 @@ export interface Ifc5EntityMaps {
   childNames: Map<number, string>;
   /** Path of the document root node, which is no entity's. */
   rootPath: string;
+  /** A path no entity has, for a node that is none; a new one with every call, the same ones in every export. */
+  newPath: () => string;
 }
 
 /**
@@ -189,7 +191,13 @@ export function buildIfc5EntityMaps(
     }
   }
 
-  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames, rootPath };
+  let made = 0;
+  const newPath = (): string => {
+    const path = freePath(2 ** 40 + made++);
+    claimed.add(path);
+    return path;
+  };
+  return { entityUuids, spatialNodeNames, childrenOf, rootIds, childNames, rootPath, newPath };
 }
 
 /** Take the parent from one member of every loop, so that all of its members can be reached from the document root. */

@@ -20,7 +20,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { StringTable, EntityTableBuilder, IfcTypeEnum } from '@ifc-lite/data';
+import { StringTable, EntityTableBuilder, IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 import type { EntityTable, PropertySet, PropertyTable, SpatialHierarchy } from '@ifc-lite/data';
 // Import the built view without the mutations barrel's unrelated query engine;
 // tsx's test loader resolves that engine's regex-guard types condition.
@@ -278,6 +278,35 @@ describe('IfcxWriter — applyMutations tri-state', () => {
     delete base.mutationView;
     const file = parse(new IfcxWriter(base).export().content);
     assert.strictEqual(file.data[0].attributes?.[KEY], 'ORIGINAL');
+  });
+});
+
+describe('IfcxWriter — a mutation view without a property reader (#14977)', () => {
+  const sets = (value: string) => [{ name: 'Pset_X', globalId: 'g', properties: [
+    { name: 'A', type: PropertyValueType.String, value }, { name: 'B', type: PropertyValueType.String, value: 'b' },
+  ] }] as PropertySet[];
+  function written(edit: (view: MutablePropertyView) => void) {
+    const { entities, strings } = makeEntities([{ expressId: 7, typeEnum: TYPE_WALL }, { expressId: 8, typeEnum: TYPE_WALL }]);
+    const view = new MutablePropertyView(null, 'm');
+    edit(view);
+    const properties = makePropertyTable(new Map([[7, sets('a')], [8, sets('other')]]));
+    const file = parse(new IfcxWriter({ entities, strings, properties, mutationView: view }).export().content);
+    return file.data.map(node => [node.attributes?.['user::Pset_X::A'], node.attributes?.['user::Pset_X::B']]);
+  }
+
+  it('writes the edit together with the other properties of the table', () => {
+    assert.deepStrictEqual(written(view => { view.setProperty(7, 'Pset_X', 'B', 'new'); }), [['a', 'new'], ['other', 'b']]);
+  });
+
+  it('refuses the rename of a set whose other properties the session never saw (#14977)', () => {
+    assert.throws(() => written(view => {
+      view.setProperty(7, 'Pset_X', 'B', 'new');
+      view.renameProperty([7], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+    }), /Cannot export the rename of "Pset_X" on #7/);
+  });
+
+  it('leaves the table to a view that has its own reader', () => {
+    assert.deepStrictEqual(written(view => { view.setOnDemandExtractor(() => sets('mine')); }), [['mine', 'b'], ['mine', 'b']]);
   });
 });
 

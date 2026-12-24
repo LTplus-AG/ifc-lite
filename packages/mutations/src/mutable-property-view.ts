@@ -8,6 +8,7 @@ import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type 
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
+import { keepDeletion, markDeleted } from './blind-property-edits.js';
 import { completesRecord, journalToExport, markRestored, replayRecorded, type Replaying, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
@@ -142,7 +143,7 @@ export class MutablePropertyView extends MutableOverlayState {
   setQuantityExtractor(extractor: QuantityExtractor): void { this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
   getQuantityBaseRevisions(): Iterable<QuantityBaseRevision> { return this.quantityBaseRevisions?.(this) ?? []; }
-  hasPropertyBase(): boolean { return this.onDemandExtractor !== null || this.baseTable !== null; }
+  hasPropertyBase(): boolean { return this.onDemandExtractor !== null || (this.baseTable !== null && this.baseTable.count !== 0); } // The parser leaves its table empty and reads on demand.
   hasQuantityBase(): boolean { return this.quantityExtractor !== null; }
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
@@ -182,8 +183,8 @@ export class MutablePropertyView extends MutableOverlayState {
       view => writePropertyOverlay(view.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType)));
   }
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
-    return this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
-      view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory)));
+    const deletion = this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
+      view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory))); if (skipHistory && this.replaying.id === null) keepDeletion(this.overlayContext(), { entityId, psetName, propName }); return deletion;
   }
   /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
   removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, propertyKey(entityId, psetName, propName))); }
@@ -322,7 +323,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getEffectiveChanges(entityId?: number): EffectiveChange[] {
     const state = this.overlayState();
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {
-      attributeExtractor: this.attributeExtractor,
+      attributeExtractor: this.attributeExtractor, hasPropertyBase: () => this.hasPropertyBase(),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
@@ -343,6 +344,7 @@ export class MutablePropertyView extends MutableOverlayState {
         },
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+        mutation => { if (markDeleted(draft.overlayContext(), mutation)) draft.mutationHistory.push({ ...mutation }); },
       );
     });
   }
@@ -370,10 +372,9 @@ export class MutablePropertyView extends MutableOverlayState {
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
-      modelId: this.modelId,
+      modelId: this.modelId, hasPropertyBase: () => this.hasPropertyBase(),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
-      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
-      getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id), getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
       sourceQuantitySets: id => this.sourceQuantitySets(id), hasQuantityBase: () => this.hasQuantityBase(),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
@@ -385,8 +386,7 @@ export class MutablePropertyView extends MutableOverlayState {
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),
       setQuantityMutation: (id, k, m, t?: readonly [string, string]) => this.setQuantityMutation(id, k, m, t),
       deleteQuantityMutation: (id, k) => this.deleteQuantityMutation(id, k),
-      setAttributeMutation: (id, k, m) => this.setAttributeMutation(id, k, m),
-      deleteAttributeMutation: (id, k) => this.deleteAttributeMutation(id, k),
+      setAttributeMutation: (id, k, m) => this.setAttributeMutation(id, k, m), deleteAttributeMutation: (id, k) => this.deleteAttributeMutation(id, k),
       markOverlayChanged: (id, shapeless) => this.markOverlayChanged(id, shapeless), markAttributeChanged: (id, attribute) => this.markAttributeChanged(id, attribute),
       indexAttributeOverride: id => this.indexAttributeOverride(id),
       captureSetOverlay: (kind, id, name) => this.captureSetOverlay(kind, id, name),

@@ -89,6 +89,7 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
+  markPropertyDeleted?: (mutation: Mutation) => void,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -204,7 +205,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
+          // A target that cannot see the property keeps the deletion for an export, which can (#14977).
+          if (target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName) === null) markPropertyDeleted?.(mutation);
         }
         break;
 

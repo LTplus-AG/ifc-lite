@@ -17,6 +17,7 @@
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { keepDeletion, markDeleted } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { historyBefore, historyForEntity, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
@@ -222,6 +223,20 @@ export interface Replaying { id: string | null; readonly revision: () => number 
  * order around a deletion of its whole set, the replay can differ in the unit, the type or the order of a member,
  * or show a member that the session does not. */
 export function replayRecorded<T>(
+  context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
+): T {
+  // A deletion that a view without a property reader redoes leaves its mark again, which the write alone cannot know (#14977).
+  const marked = direction === 'redo' && record.type === 'DELETE_PROPERTY' && !record.rows;
+  const result = settleReplay(context, record, direction, !marked ? write : () => {
+    const written = write();
+    markDeleted(context(), record);
+    return written;
+  }, replaying);
+  if (direction === 'undo' && replaying.id === null && scopeOf(record)?.[0] === 'property') keepDeletion(context(), record, record);
+  return result;
+}
+
+function settleReplay<T>(
   context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
 ): T {
   if (replaying.id === record.id) return write();

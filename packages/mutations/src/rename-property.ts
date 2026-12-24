@@ -122,9 +122,11 @@ export function renamePropertyOverlay(
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);
     const origins = new Map(source.properties.map(p => [p.name, origin(p)]));
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
+    // Without a reader the file may have a set of this name. An export then asks where the new one came from (#14977).
+    const blind = ctx.hasPropertyBase() || ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : source.name;
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
-      name: source.renamedFrom ?? baseSets[0]?.name, origins, maskBase: base.some(set => set.name === to.psetName),
+      name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
     }).renamedPath = renamedPath;
     return;
   }

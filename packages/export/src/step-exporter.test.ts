@@ -68,6 +68,10 @@ function buildMockDataStore(
     parseTime: 0,
     source: asSourceBytes(source),
     entityIndex: { byId, byType },
+    getEntity: (id: number) => {
+      const ref = byId.get(id);
+      return ref ? new EntityExtractor(source).extractEntity(ref) : null;
+    },
     ...(deferred.size > 0 ? { deferredEntityIndex: deferred } : {}),
   } as unknown as IfcDataStore;
 }

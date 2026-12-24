@@ -154,16 +154,24 @@ ENDSEC;\nEND-ISO-10303-21;\n`);
   // A cache rebuilds this list from the relationship and the id index, which
   // both keep a refused set. Its values are missing either way.
   it.each([
-    ['IFCPROPERTYSET', "(#20)", 'onDemandPropertyMap'],
-    ['IFCELEMENTQUANTITY', "$,(#20)", 'onDemandQuantityMap'],
-  ] as const)('stays linked to its element as a refused %s', async (type, members, map) => {
+    ['IFCPROPERTYSET', '(#20)', 'onDemandPropertyMap', { name: 'A', value: 'x' }],
+    ['IFCELEMENTQUANTITY', '$,(#27)', 'onDemandQuantityMap', { name: 'L', value: 1 }],
+  ] as const)('stays linked to its element as a refused %s, without its values', async (type, members, map, member) => {
     const refusals = spyOnRefusals();
-    const sets = `#30=${type}('0aBcDeFgHiJkLmNoPqRsT9',$,'Wide',$,${members}${pad(260)});
+    const read = async (extra: number) => {
+      const sets = `#30=${type}('0aBcDeFgHiJkLmNoPqRsT9',$,'Set',$,${members}${pad(extra)});
 #31=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsTA',$,$,$,(#10),#30);\nENDSEC;\nEND-`;
-    const store = await load(step(0).replace('ENDSEC;\nEND-', sets));
-    expect(store[map]?.get(10)).toContain(30);
-    expect(store.getProperties(10).map((set) => set.name)).not.toContain('Wide');
-    expect(store.getQuantities(10)).toEqual([]);
+      const store = await load(step(0).replace('ENDSEC;\nEND-', sets));
+      expect(store[map]?.get(10)).toContain(30);
+      return [
+        ...store.getProperties(10).flatMap((set) => set.name === 'Set' ? set.properties : []),
+        ...store.getQuantities(10).flatMap((set) => set.name === 'Set' ? set.quantities : []),
+      ];
+    };
+    // The same set of ordinary size gives its value, so an empty answer means refused.
+    expect(await read(0)).toEqual([expect.objectContaining(member)]);
+    expect(refusals()).toEqual([]);
+    expect(await read(260)).toEqual([]);
     expect(refusals()).toEqual([30]);
   });
 

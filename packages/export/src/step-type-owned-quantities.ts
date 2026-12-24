@@ -128,7 +128,8 @@ export function collectTypeQuantitySources(
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
-    if (!source && raw.has(qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
+    // A set made again under the name of a deleted one is new, and the deleted one is not written.
+    if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];

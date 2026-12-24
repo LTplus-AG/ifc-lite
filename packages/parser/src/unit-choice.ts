@@ -9,13 +9,14 @@
  */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { readCurrentProjectUnits } from './current-project-units.js';
+import { getReference } from './attribute-helpers.js';
 import { propertyRecord } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { findFileUnit, readFileUnits, standardUnit, type FileUnit, type StandardUnit } from './named-units.js';
-import { extractProjectUnits, measureUnit, type ProjectUnits } from './project-units.js';
-import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+import { extractProjectUnits, measureUnit } from './project-units.js';
+import { isLengthUnitNamed, normalizeMapUnitName } from './source-project-length-unit.js';
 
 /** What a value needs its unit to be. */
 export interface UnitNeed {
@@ -38,7 +39,7 @@ export type UnitChoice =
   /** With `reason`, the name is that of the unit the project had in the file, and `$` would now be read in another one. */
   | { kind: 'unwritable'; reason?: 'former project unit' };
 
-/** The records a value may name, as the caller sees the file. */
+/** The records a value may name, as the caller sees the file. The order of the ids does not matter. */
 export interface UnitScope {
   store: IfcDataStore;
   view?: MetadataReadView;
@@ -91,17 +92,45 @@ export function unitChoices(scope: UnitScope): UnitChoices {
   const { store, view } = scope;
   let fileUnits: FileUnit[] | undefined;
   let namedUnits: FileUnit[] | undefined;
-  let projectUnits: ProjectUnits | undefined;
+  let assignment: number[] | undefined;
+  let formerUnits: ReturnType<typeof extractProjectUnits> | undefined;
+
+  /** The record as the session has it: a unit can be renamed, resized, deleted or replaced in it. */
+  const read = (id: number): ReturnType<typeof propertyRecord> => {
+    try {
+      return propertyRecord(store, id, view);
+    } catch {
+      // swallow-ok: a record that cannot be read is no unit, which every reader and writer of the value reports
+      return null;
+    }
+  };
+
+  /** The place of a record in the saved file: those of the file in their order, then the added ones. */
+  const place = (id: number): number => {
+    const ref = getEntityRefFromStore(store, id);
+    return ref ? ref.byteOffset : Infinity;
+  };
+  const inFileOrder = (ids: readonly number[]): number[] => ids.map(id => ({ id, at: place(id) }))
+    .sort((a, b) => (a.at === b.at ? a.id - b.id : a.at < b.at ? -1 : 1)).map(({ id }) => id);
+  /**
+   * Of several records that fit a name the first one is taken, and callers list
+   * retyped and added records in different orders. Sorted here, class by class,
+   * the session and the saved file agree on it (#14775).
+   */
+  const unitIds = (types: readonly string[]): number[] => types.flatMap(type => inFileOrder(scope.idsOf([type])));
+
+  /** The units the project assigns now. A reader of the saved file takes its first project. */
+  const assignedUnits = (): number[] => {
+    if (assignment) return assignment;
+    const [project] = inFileOrder(scope.projectIds());
+    const context = project === undefined ? undefined : getReference(read(project)?.attributes[8]);
+    const units = context === undefined || scope.isDeleted(context) ? undefined : read(context)?.attributes[0];
+    return assignment = (Array.isArray(units) ? units : []).map(getReference).filter(id => id !== undefined).filter(id => !scope.isDeleted(id));
+  };
 
   /** Whether the record is a unit whose stated `UnitType` fits; `null` is money. */
   const fits = (id: number, unitType: string | null | undefined, namedOnly: boolean | undefined): boolean => {
-    let record: ReturnType<typeof propertyRecord>;
-    try {
-      record = propertyRecord(store, id, view);
-    } catch {
-      // swallow-ok: a record that cannot be read is no unit, which every reader and writer of the value reports
-      return false;
-    }
+    const record = read(id);
     const type = record?.type.toUpperCase() ?? '';
     if (![...(namedOnly ? NAMED_UNIT_RECORDS : UNIT_RECORDS), 'IFCCONTEXTDEPENDENTUNIT'].includes(type)) return false;
     if (unitType === undefined) return true;
@@ -123,14 +152,17 @@ export function unitChoices(scope: UnitScope): UnitChoices {
     const name = normalizeMapUnitName(unitName);
     const standard = standardUnit(unitName, 'LENGTHUNIT');
     if (!standard && name !== unitName.trim().toUpperCase().replace(/\s+/g, ' ')) return null;
-    const id = store.source ? findSourceProjectLengthUnit(name, store, scope.projectIds(), each => scope.isDeleted(each)) : null;
-    if (id === null) return null;
-    if (standard || siScale !== undefined) {
-      return findFileUnit(readFileUnits(store, [id], view), { name: unitName, unitType: 'LENGTHUNIT', siScale }) ? id : null;
-    }
+    const id = assignedUnits().find(each => {
+      const record = read(each);
+      return record !== null && isLengthUnitNamed(record, name);
+    });
+    if (id === undefined) return null;
+    const own = readFileUnits(store, [id], view);
+    if (standard || siScale !== undefined) return findFileUnit(own, { name: unitName, unitType: 'LENGTHUNIT', siScale }) ? id : null;
     const named = readFileUnits(store, scope.idsOf(UNIT_RECORDS), view)
       .filter(unit => unit.unitType === 'LENGTHUNIT' && normalizeMapUnitName(unit.symbol) === name);
-    return named.every(unit => Math.abs(unit.siScale - named[0].siScale) <= 1e-9 * named[0].siScale) ? id : null;
+    // A size that cannot be read is compared with none: the name is the assigned unit's, as the file states it.
+    return own.every(({ siScale: size }) => named.every(unit => Math.abs(unit.siScale - size) <= 1e-9 * size)) ? id : null;
   };
 
   const choose: UnitChoices['choose'] = (name, { measure, siScale, countOnly, namedOnly }) => {
@@ -146,22 +178,21 @@ export function unitChoices(scope: UnitScope): UnitChoices {
     }
     const assigned = siScale === undefined ? assignedLength(text, { measure }) : null;
     if (assigned !== null) return { kind: 'record', id: assigned };
-    const read = (types: readonly string[]) => readFileUnits(store, scope.idsOf(types).filter(id => scope.canName(id)), view);
-    const units = namedOnly ? namedUnits ??= read(NAMED_UNIT_RECORDS) : fileUnits ??= read(UNIT_RECORDS);
+    const nameable = (types: readonly string[]) => readFileUnits(store, unitIds(types).filter(id => scope.canName(id)), view);
+    const units = namedOnly ? namedUnits ??= nameable(NAMED_UNIT_RECORDS) : fileUnits ??= nameable(UNIT_RECORDS);
     const found = findFileUnit(units, { name: text, unitType, siScale });
     if (found === 'ambiguous') return { kind: 'unwritable' };
     if (found) return { kind: 'record', id: found.id };
     const standard = unitType === null ? null : standardUnit(text, unitType);
     if (standard && (siScale === undefined || Math.abs(standard.siScale - siScale) <= 1e-9 * siScale)) return { kind: 'standard', unit: standard };
     // `$` reads as the project's unit, so a name that is that unit loses nothing.
-    projectUnits ??= extractProjectUnits(store.source, store.entityIndex);
-    const states = (units: ProjectUnits | null) => {
-      const inherited = measure && measureUnit(measure) ? units?.unitForMeasure(measure) : null;
-      return inherited?.symbol === text && (siScale === undefined || inherited.siScale === siScale);
-    };
-    if (!states(projectUnits)) return { kind: 'unwritable' };
-    return states(readCurrentProjectUnits(store, view, undefined, unitType ? new Set([unitType]) : undefined).value)
-      ? { kind: 'project' } : { kind: 'unwritable', reason: 'former project unit' };
+    const states = (unit: Pick<FileUnit, 'symbol' | 'siScale'> | null | undefined) => unit?.symbol === text && (siScale === undefined || unit.siScale === siScale);
+    const kind = measure ? measureUnit(measure) : undefined;
+    if (!kind || kind.kind === 'dimensionless') return { kind: 'unwritable' };
+    const id = assignedUnits().find(each => fits(each, unitType, false));
+    if (states(id !== undefined ? readFileUnits(store, [id], view)[0] : kind.kind === 'typed' ? { symbol: kind.defaultSymbol, siScale: 1 } : null)) return { kind: 'project' };
+    formerUnits ??= extractProjectUnits(store.source, store.entityIndex);
+    return { kind: 'unwritable', ...(states(formerUnits.unitForMeasure(measure!)) ? { reason: 'former project unit' } : {}) };
   };
   return { choose, assignedLength };
 }

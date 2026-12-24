@@ -74,6 +74,8 @@ export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord |
 // Keep the shared zero fallback and record shape. Only material volumes need
 // to distinguish a missing measurement from a measured zero (#13363).
 export const missingMeasurements = new WeakSet<CollectedQuantity>();
+/** The `Unit` record of each quantity it could not be resolved for, for a reader that refuses such a unit. */
+export const unresolvedUnitRefs = new WeakMap<CollectedQuantity, number>();
 
 /** One extracted quantity, in the shape both call sites report. */
 export interface CollectedQuantity {
@@ -234,14 +236,10 @@ function collectQuantitiesFromRefs(
         //
         // The diagnostic is per occurrence, deliberately. Each line names a
         // different entity id and quantity name, so it is the list of what was
-        // dropped rather than one message repeated — collapsing it to
-        // once-per-file would leave a reader knowing that something was
-        // discarded and not which. There is also no per-file context threaded
-        // through this function to hang a once-per-file flag on: the only
-        // place to keep one is module scope, which outlives a file in the
-        // viewer's long-lived worker and would then silence the *next* file's
-        // first warning. No `console.warn` in this package is throttled
-        // today, so a local cap here would be the one-off. The cost is bounded by how
+        // dropped rather than one message repeated. A once-per-file flag would
+        // have to live in module scope, which outlives a file in the viewer's
+        // long-lived worker and would then silence the *next* file's first
+        // warning. No `console.warn` in this package is throttled today. The cost is bounded by how
         // corrupt the file is, and a file with thousands of unrepresentable
         // measures has a louder problem than its console output.
         if (isUnrepresentableNumericValue(rawValue)) {
@@ -264,6 +262,7 @@ function collectQuantitiesFromRefs(
                 : unitRef !== null && unitRef !== undefined ? { explicitUnitUnresolved: true as const } : {}),
         };
         if (typeof rawValue !== 'number') missingMeasurements.add(quantity);
+        if (!unit && typeof unitRef === 'number') unresolvedUnitRefs.set(quantity, unitRef);
         quantities.push(quantity);
     }
 

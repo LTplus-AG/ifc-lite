@@ -218,6 +218,7 @@ export class StoredWalkLoader {
   private failedSig = '';
   private loadedSig = '';
   private builtSig = '';
+  private worldHasStored = false;
   private data: LoadedStoredWalk | null = null;
   private disposed = false;
 
@@ -243,6 +244,7 @@ export class StoredWalkLoader {
           assertBoundInPlace(this.data.bound);
         } catch {
           this.loadedSig = '';
+          this.builtSig = '';
           this.data = null;
           if (!this.inFlight) this.start();
           return 'wait';
@@ -256,7 +258,7 @@ export class StoredWalkLoader {
       this.seq++;
       walkStatusStore.set({ loading: false, error: null });
     }
-    if (this.data !== null || this.failed || this.builtSig !== '') {
+    if (this.data !== null || this.failed || this.builtSig !== '' || this.worldHasStored) {
       this.clearState();
       walkStatusStore.set({ loading: false, error: null });
       return 'rebuild';
@@ -265,7 +267,10 @@ export class StoredWalkLoader {
   }
 
   /** Record that the collision world was built from {@link current}. */
-  markBuilt(): void { this.builtSig = this.data ? this.loadedSig : ''; }
+  markBuilt(): void {
+    this.builtSig = this.data ? this.loadedSig : '';
+    this.worldHasStored = this.data !== null;
+  }
 
   dispose(): void {
     this.disposed = true;
@@ -278,6 +283,7 @@ export class StoredWalkLoader {
     this.failedSig = '';
     this.loadedSig = '';
     this.builtSig = '';
+    this.worldHasStored = false;
     this.data = null;
   }
 
@@ -292,7 +298,6 @@ export class StoredWalkLoader {
     if (this.inFlight || this.disposed) return;
     const targetSig = storedWalkSignature();
     if (!targetSig) {
-      this.clearState();
       walkStatusStore.set({ loading: false, error: null });
       return;
     }
@@ -311,7 +316,7 @@ export class StoredWalkLoader {
       const liveSig = storedWalkSignature();
       if (liveSig !== targetSig) {
         if (liveSig) this.start(1);
-        else { this.clearState(); walkStatusStore.set({ loading: false, error: null }); }
+        else walkStatusStore.set({ loading: false, error: null });
         return;
       }
       if (loaded) assertBoundInPlace(loaded.bound);
@@ -330,7 +335,7 @@ export class StoredWalkLoader {
       const liveSig = storedWalkSignature();
       if (liveSig !== targetSig) {
         if (liveSig) this.start(1);
-        else { this.clearState(); walkStatusStore.set({ loading: false, error: null }); }
+        else walkStatusStore.set({ loading: false, error: null });
         return;
       }
       if (error instanceof ModelShapesChangedError && retries > 0) {
@@ -342,6 +347,7 @@ export class StoredWalkLoader {
       this.data = null;
       this.loadedSig = '';
       this.builtSig = '';
+      this.worldHasStored = false;
       this.onRefused();
       const message = error instanceof ModelShapesUnreadableError
         ? error.message

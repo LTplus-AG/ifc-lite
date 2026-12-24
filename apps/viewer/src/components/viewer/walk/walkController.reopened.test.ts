@@ -15,6 +15,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { seedSharedMeshedIds } from '@/lib/object-count';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
@@ -70,13 +71,18 @@ function makeWalkRenderer(startPos: Vec3, startTarget: Vec3): { renderer: Render
 const hook = (): WalkHookSnapshot | undefined =>
   (globalThis as { __ifc_lite_walk__?: () => WalkHookSnapshot }).__ifc_lite_walk__?.();
 
-async function settleWalk(predicate: () => boolean, maxFrames = 120): Promise<void> {
+async function settleWalk(predicate: () => boolean, description: string, maxFrames = 120): Promise<void> {
   for (let i = 0; i < maxFrames; i++) {
     if (predicate()) return;
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     if (predicate()) return;
   }
+  const snap = hook();
+  assert.fail(
+    `walk did not settle within ${maxFrames} frames: ${description} `
+    + `(loading=${walkStatusStore.get().loading}, error=${JSON.stringify(walkStatusStore.get().error)}, entities=${snap?.world?.entities ?? null})`,
+  );
 }
 
 describe('Walk mode on reopened models (#14770)', () => {
@@ -98,7 +104,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
     const firstRig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(firstRig.renderer, () => true, () => 0);
-    await settleWalk(() => hook()?.feet !== null && hook()?.feet !== undefined);
+    await settleWalk(() => hook()?.feet !== null && hook()?.feet !== undefined, 'first opening spawns walker');
     const firstState = hook()!;
     assert.equal(firstState.world?.entities, 5, 'first opening indexes all 3 flat and 2 instanced-only entities');
     assert.ok(Math.abs(firstState.feet!.y - 4.3) < 0.05, `first opening stands on the flat slab (y=${firstState.feet!.y})`);
@@ -108,7 +114,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     await reopen();
     const reopenedRig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(reopenedRig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'reopened walker spawns on flat slab');
     const reopenedState = hook()!;
     assert.equal(walkStatusStore.get().error, null);
     assert.equal(reopenedState.world?.entities, 5, 'reopened walk world includes stored flat entities alongside instanced ones');
@@ -127,7 +133,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     });
     const rig = makeWalkRenderer({ x: 114, y: 15.9, z: 0 }, { x: 114, y: 15.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'translated walker spawns on flat slab');
     const state = hook()!;
     assert.equal(walkStatusStore.get().error, null);
     assert.ok(Math.abs(state.feet!.y - 14.3) < 0.05, `walker stands on the translated flat slab (y=${state.feet!.y})`);
@@ -139,7 +145,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     disk.files.delete('cpu.bin');
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && walkStatusStore.get().error !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && walkStatusStore.get().error !== null, 'unreadable model reports refusal');
     assert.match(walkStatusStore.get().error ?? '', /“house” could not be read/);
     assert.equal(hook()?.world, null, 'must not build a partial collision world from instanced shapes alone');
     assert.equal(hook()?.feet, null, 'must not spawn the walker without its stored flat shapes');
@@ -157,7 +163,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     });
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && walkStatusStore.get().error !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && walkStatusStore.get().error !== null, 'turned model reports refusal');
     assert.match(walkStatusStore.get().error ?? '', /“house” was turned, or moved to line up with another model/);
     assert.equal(hook()?.world, null);
     assert.equal(hook()?.feet, null);
@@ -169,7 +175,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     addStoredModel('annex', null, false);
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'walker spawns while hidden model is unreadable');
     assert.equal(walkStatusStore.get().error, null);
     assert.ok(Math.abs(hook()!.feet!.y - 4.3) < 0.05);
   });
@@ -201,14 +207,13 @@ describe('Walk mode on reopened models (#14770)', () => {
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
     try {
-      await settleWalk(() => readStarted, 40);
-      assert.ok(readStarted, 'expected stored-shape read to start');
+      await settleWalk(() => readStarted, 'expected stored-shape read to start', 40);
       // Reveal the second stored model while the first read is still in flight.
       useViewerStore.setState(({ models }) => ({
         models: new Map(models).set('annex', { ...models.get('annex')!, visible: true }),
       }));
       releaseRead();
-      await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 6);
+      await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 6, 'both house and annex indexed');
       assert.equal(walkStatusStore.get().error, null);
       assert.equal(hook()?.world?.entities, 6, 'both house (5) and newly revealed annex (1) are indexed');
     } finally {
@@ -221,7 +226,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     const scene = await reopen();
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'initial walker spawn');
     assert.ok(Math.abs(hook()!.feet!.y - 4.3) < 0.05);
 
     // Turning the reopened model refuses and tears down the session.
@@ -232,13 +237,13 @@ describe('Walk mode on reopened models (#14770)', () => {
         new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }]]),
       ),
     });
-    await settleWalk(() => walkStatusStore.get().error !== null);
+    await settleWalk(() => walkStatusStore.get().error !== null, 'turned model refusal');
     assert.equal(hook()?.world, null);
 
     // Undoing the turn recovers and spawns at the current camera (14, 5.9, 0) -> feet.y = 4.3, not (0,0,0).
     scene.setModelRotation(0, 0, [0, 0, 0]);
     useViewerStore.setState({ modelPlacement: emptyPlacementState() });
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'recovered walker spawn');
     assert.equal(walkStatusStore.get().error, null);
     const feet = hook()!.feet!;
     assert.ok(Math.abs(feet.x - 14) < 0.05 && Math.abs(feet.y - 4.3) < 0.05,
@@ -250,7 +255,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     const scene = await reopen();
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'initial walker spawn');
     assert.ok(Math.abs(hook()!.feet!.y - 4.3) < 0.05);
 
     const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
@@ -290,14 +295,14 @@ describe('Walk mode on reopened models (#14770)', () => {
         });
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         if (dx === 10) {
-          await settleWalk(() => firstStarted, 40);
-          assert.ok(firstStarted, 'expected placement change to start a stored-shape rebuild read');
+          await settleWalk(() => firstStarted, 'expected placement change to start a stored-shape rebuild read', 40);
         }
       }
       assert.equal(maxInFlight, 1, 'never runs overlapping reads while placement changes');
       assert.equal(readCalls, 1, 'waits for the in-flight read before starting the settled re-read');
       releaseFirst();
-      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2);
+      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2, 'follow-up placement read finishes');
+      assert.equal(walkStatusStore.get().loading, false);
       assert.equal(maxInFlight, 1);
       assert.equal(readCalls, 2, 'runs one follow-up read for the settled placement');
       assert.equal(walkStatusStore.get().error, null);
@@ -327,20 +332,19 @@ describe('Walk mode on reopened models (#14770)', () => {
     const rig = makeWalkRenderer({ x: 14, y: 10, z: 0 }, { x: 14, y: 10, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
     try {
-      await settleWalk(() => readStarted, 40);
-      assert.ok(readStarted, 'expected stored-shape read to start');
+      await settleWalk(() => readStarted, 'expected stored-shape read to start', 40);
       // Right-button flight takes the camera before the read finishes.
       setFlySpeedState({ active: true });
       rig.camera.setPosition(15, 12, 0);
       rig.camera.setTarget(15, 12, 5);
       releaseRead();
-      await settleWalk(() => !walkStatusStore.get().loading);
+      await settleWalk(() => !walkStatusStore.get().loading, 'stored read finishes during flight');
       for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       assert.equal(rig.camera.getPosition().y, 12, 'flight owns the camera even after the stored read finishes');
       assert.equal(hook()?.feet, null, 'walker does not spawn while flight is active');
 
       setFlySpeedState({ active: false });
-      await settleWalk(() => hook()?.feet !== null);
+      await settleWalk(() => hook()?.feet !== null, 'walker spawns after flight ends');
       assert.ok(Math.abs(hook()!.feet!.x - 15) < 0.05 && Math.abs(hook()!.feet!.y - 4.3) < 0.05,
         'walker spawns cleanly at the post-flight camera once flight ends');
     } finally {
@@ -379,8 +383,7 @@ describe('Walk mode on reopened models (#14770)', () => {
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
     try {
-      await settleWalk(() => firstStarted, 40);
-      assert.ok(firstStarted, 'expected initial stored-shape read to start');
+      await settleWalk(() => firstStarted, 'expected initial stored-shape read to start', 40);
       // Hide the only stored model, let sync() observe 0 stored models, then show it again before read #1 settles.
       useViewerStore.setState(({ models }) => ({
         models: new Map(models).set(MODEL, { ...models.get(MODEL)!, visible: false }),
@@ -395,13 +398,95 @@ describe('Walk mode on reopened models (#14770)', () => {
       assert.equal(readCalls, 1, 'waits for the first read to settle before restarting');
 
       releaseFirst();
-      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2 && hook()?.world?.entities === 5);
+      await settleWalk(() => !walkStatusStore.get().loading && readCalls === 2 && hook()?.world?.entities === 5,
+        'hide-all then show-again follow-up read finishes');
       assert.equal(maxInFlight, 1);
       assert.equal(readCalls, 2, 'starts one fresh read once the outdated read settles');
       assert.equal(walkStatusStore.get().error, null);
       assert.equal(hook()?.world?.entities, 5, 'rebuilds the full 5-entity world with stored flat shapes');
     } finally {
       releaseFirst();
+    }
+  });
+
+  it('rebuilds the walk world after replacing a stored model with the same signature', async () => {
+    await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
+    await reopen();
+    const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
+    controller = createWalkController(rig.renderer, () => true, () => 0);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 5, 'initial 5-entity walk world');
+
+    const oldModel = useViewerStore.getState().models.get(MODEL);
+    assert.ok(oldModel?.ifcDataStore && oldModel.geometryResult);
+    const oldBacking = getOpfsAnalysisBacking(oldModel.ifcDataStore);
+    assert.ok(oldBacking);
+    const originalMeshes = await oldBacking.readMeshes();
+    const extraMesh: MeshData = { ...elevatedFlatFloor(), expressId: 6 };
+    const newStore = { ...oldModel.ifcDataStore };
+    setOpfsAnalysisBacking(newStore, {
+      ...oldBacking,
+      flatEvidence: [...oldBacking.flatEvidence, extraMesh],
+      readMeshes: async () => [...originalMeshes, extraMesh],
+    });
+    const newGeometryResult = { ...oldModel.geometryResult, meshes: [] };
+    seedSharedMeshedIds(newGeometryResult, new Set([1, 2, 3, 4, 5, 6]));
+
+    // Replacing the model keeps storedWalkSignature() identical while invalidating assertBoundInPlace().
+    useViewerStore.setState(({ models }) => ({
+      models: new Map(models).set(MODEL, { ...oldModel, ifcDataStore: newStore, geometryResult: newGeometryResult }),
+    }));
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 6,
+      'world rebuilds with replacement stored shapes despite unchanged signature');
+    assert.equal(walkStatusStore.get().error, null);
+    assert.equal(hook()?.world?.entities, 6);
+  });
+
+  it('rebuilds without stored shapes when the last stored model is removed while a read settles before the next frame', async () => {
+    await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
+    const scene = await reopen();
+    const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
+    controller = createWalkController(rig.renderer, () => true, () => 0);
+    await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 5, 'initial 5-entity walk world');
+
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+    const cachedMeshes = await backing.readMeshes();
+    let readStarted = false;
+    let releaseRead = () => {};
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        readStarted = true;
+        await new Promise<void>((done) => { releaseRead = done; });
+        return cachedMeshes;
+      },
+    });
+
+    try {
+      // Trigger a second read via placement change, then remove the model and let the read settle before the next frame.
+      scene.setModelTranslation(0, [10, 0, 0]);
+      useViewerStore.setState({
+        modelPlacement: importPlacements(
+          emptyPlacementState(),
+          new Map([[MODEL, { translation: [10, 0, 0], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]),
+        ),
+      });
+      await settleWalk(() => readStarted, 'expected second stored-shape read to start', 40);
+      useViewerStore.setState({ models: new Map() });
+      releaseRead();
+      for (let i = 0; i < 16; i++) await Promise.resolve();
+      assert.equal(walkStatusStore.get().loading, false, 'in-flight read settled before the next frame');
+
+      // Removing the model also clears its direct-snapshot instanced templates via sceneSnapshotOwnership,
+      // so the rebuilt collision world has 0 entities (rather than staying stuck at 5).
+      await settleWalk(() => !walkStatusStore.get().loading && hook()?.world?.entities === 0,
+        'world rebuilds without removed stored model shapes', 20);
+      assert.equal(walkStatusStore.get().error, null);
+      assert.equal(hook()?.world?.entities, 0, 'removed model shapes are cleared from the collision world');
+    } finally {
+      releaseRead();
     }
   });
 });

@@ -1524,8 +1524,10 @@ The journal's model IDs are preserved; bind host stacks to the same logical
 model. Rebuild meshes and host Revert state separately after restoring.
 Restored edits keep their mutation IDs. A host that notes something per ID, for
 example that an edit was undone, must drop those notes when
-`overlayRestoreCount(view)` changes. It counts the restores of a view, including
-those made inside `runAtomic`.
+`overlayRestoreCount(view)` changes. It goes up with every restore of a view,
+including those made inside `runAtomic` or on a `prepareAtomic` draft that is
+committed. Rolling that transaction back returns to the earlier number, together
+with the earlier edits.
 
 When historical model aliases have their own overlays, use
 `prepareMutationViewMerge(preferred, historicalViews)` to stage their

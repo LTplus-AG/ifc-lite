@@ -42,4 +42,9 @@ for f in $SRC; do git show "$OLD:$f" > "$f"; done
 echo "[# sources put back: $(git status --porcelain | wc -l | tr -d ' ')"
 STATE=OLD; tests
 git checkout -q "$HEADC" -- packages apps
+F=packages/create/src/in-store/_emit-helpers.ts; A=597749f64474a41a533b25dd57ddfacd625a4b96
+STATE=NEW; v create src/in-store/split-identity.test.ts
+git show "$A:$F" > "$F"; echo "[# only _emit-helpers.ts put back: $(git status --porcelain | wc -l | tr -d ' ')"
+STATE=OLD; v create src/in-store/split-identity.test.ts
+git checkout -q "$HEADC" -- packages apps
 echo "[# END, tracked changes left: $(git status --porcelain | wc -l | tr -d ' ')"

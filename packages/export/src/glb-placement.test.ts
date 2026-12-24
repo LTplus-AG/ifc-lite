@@ -85,12 +85,13 @@ describe('parseGLBToMeshData: placement', () => {
     [-4, 0, 0].forEach((v, k) => expect(c[k]).toBeCloseTo(v, 6));
   });
 
-  it('turns the normal of a stretched slope against the stretch', () => {
+  it.each([1, -1])('turns the normal of a stretched slope against the stretch (x times %i)', (side) => {
     const r = 1 / Math.sqrt(3);
-    const stretched = [3, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const stretched = [3 * side, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const [mesh] = parseGLBToMeshData(glb([{ mesh: 0, matrix: stretched }], 1, [r, r, r]));
     const size = Math.hypot(1 / 3, 5, 1);
-    [1 / 3, 5, 1].forEach((v, k) => expect(mesh.normals[k]).toBeCloseTo(v / size, 6));
+    [side / 3, 5, 1].forEach((v, k) => expect(mesh.normals[k]).toBeCloseTo(v / size, 6));
+    expect(Array.from(mesh.indices)).toEqual(side < 0 ? [0, 2, 1] : [0, 1, 2]);
   });
 
   it('leaves the shared shape alone when one of its copies is mirrored', () => {

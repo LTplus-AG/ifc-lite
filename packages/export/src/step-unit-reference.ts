@@ -54,8 +54,8 @@ export interface UnitWriter {
   reportUnreadable(use: ReportedUse): void;
   /** The records of the units written since the last call. */
   takeLines(): string[];
-  /** One warning for each unit that was not written, naming the first few values it belongs to. */
-  warnings(): string[];
+  /** One warning for each unit that was not written, naming the first few values it belongs to, with the ids of all their elements. */
+  warnings(): { message: string; recordIds: readonly number[] }[];
 }
 
 /** Values a warning names before it only counts the rest. */
@@ -159,7 +159,7 @@ function describeElement(ctx: PropertySetContext, pass: ExportPass, entityId: nu
 export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): UnitWriter {
   const { effective } = pass;
   const written = new Map<string, number>();
-  const lost = new Map<string, { count: number; first: { subject: string; entityId: number }[] }>();
+  const lost = new Map<string, { count: number; first: { subject: string; entityId: number }[]; elements: Set<number> }>();
   let pending: string[] = [];
   let fileUnits: FileUnit[] | undefined;
   let projectUnits: ProjectUnits | undefined;
@@ -186,8 +186,9 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
   };
 
   const lose = (name: string, subject: string, entityId: number) => {
-    const entry = lost.get(name) ?? { count: 0, first: [] };
+    const entry = lost.get(name) ?? { count: 0, first: [], elements: new Set() };
     entry.count++;
+    entry.elements.add(entityId);
     if (entry.first.length < NAMED_VALUES) entry.first.push({ subject, entityId });
     lost.set(name, entry);
     return null;
@@ -254,12 +255,13 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
       pending = [];
       return lines;
     },
-    warnings: () => [...lost].map(([name, { count, first }]) => {
+    warnings: () => [...lost].map(([name, { count, first, elements }]) => {
       const named = first.map(({ subject, entityId }) => `${subject} of ${describeElement(ctx, pass, entityId)}`).join(', ');
       const more = count > first.length ? ` and ${count - first.length} more` : '';
-      return `${name === UNREADABLE ? 'A unit without a readable name' : `The unit ${JSON.stringify(name)}`} could not be written for `
+      const message = `${name === UNREADABLE ? 'A unit without a readable name' : `The unit ${JSON.stringify(name)}`} could not be written for `
         + `${count === 1 ? named : `${count} values: ${named}${more}`}. `
         + `${count === 1 ? 'The value was' : 'The values were'} saved without a unit and will be read in the project's unit.`;
+      return { message, recordIds: [...elements] };
     }),
   };
 }

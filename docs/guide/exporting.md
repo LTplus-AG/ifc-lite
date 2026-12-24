@@ -771,9 +771,10 @@ it was already in there.
 `stats.recordWarnings` says which records a line in `stats.warnings` is about,
 such as an edit that was not written or a relation that was left out. It has one
 entry with `recordId` and `message` for each record. If you remove records from
-the exported file, drop a line when all its records are gone. A line that is
-neither here nor in `stats.changedValues` is about the whole file, or about
-records counted together.
+the exported file, drop a line when all its records are gone. A line about a
+unit that was not written names only the first few elements, and has an entry
+for each of them. A line that is neither here nor in `stats.changedValues` is
+about the whole file, or about records that were counted or joined.
 
 #### Save with source bytes preserved
 
@@ -1962,7 +1963,9 @@ in either mode. Spatial containers retain their metadata without excluded bodies
 The option applies to STEP IFC exports with geometry, for both a
 single model and a merged federation.
 Export warnings about elements that the section cut away are left out; warnings
-about the whole file stay.
+about the whole file stay. A warning about a unit that was not written can be
+about many elements. If the section cut away some of them, it also says which
+are left: `The section kept 4 of these 6 elements: #51, #52, #53 and 1 more.`
 
 The export works on a temporary copy after applying the selected edits and
 visibility filters. Fully inside elements keep their original representations.

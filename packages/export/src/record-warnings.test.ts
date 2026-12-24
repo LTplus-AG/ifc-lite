@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
-import { QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 
@@ -129,6 +129,18 @@ describe('records behind the warnings of a STEP export (#14968)', () => {
       const lines = warnings.filter(({ message }) => message.includes(`(${type}) was omitted`));
       expect(lines.map(({ ids }) => ids)).toEqual([[10], [11]]);
     }
+  });
+
+  it('names every element of a unit that was not written, also those the line only counts', async () => {
+    const created: number[] = [];
+    const warnings = await warningsOf((view, editor) => {
+      for (const n of [1, 2, 3]) created.push(editor.addEntity('IfcDoor', [`000000000000000000009${n}`, null, 'New']).expressId);
+      for (const id of [10, 11, ...created]) view.setProperty(id, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+      view.setProperty(10, 'Pset_New', 'B', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+      view.setQuantity(12, 'Qto_Type', 'Width', 2, QuantityType.Length, 'cubit');
+    });
+    expect(idsOf(warnings, 'The unit "furlong" could not be written for 6 values: ').sort((a, b) => a - b)).toEqual([10, 11, ...created]);
+    expect(idsOf(warnings, 'The unit "cubit" could not be written for Qto_Type.Width of ')).toEqual([12]);
   });
 
   it('names no record for a warning about the whole file', async () => {

@@ -67,7 +67,7 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
       seen.add(piece);
       scene.translations.placeMesh(piece);
     }
-    const flat = worldAabbFromPieces(pieces);
+    const flat = worldAabbFromPieces(pieces, id);
     if (flat) scene.bounds.set(id, flat);
   }
   for (const mesh of scene.meshes) scene.translations.placeAuthoredMesh(mesh);
@@ -109,7 +109,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
   // only after all its matrices have moved (a multi-template entity must not lose pieces).
   for (const [id, occurrences] of scene.occurrences) {
     if (!occurrences.some((occ) => scene.templates[occ.templateIndex]?.modelIndex === modelIndex)) continue;
-    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!) : scene.translations.releasedEntityBounds(id);
+    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!, id) : scene.translations.releasedEntityBounds(id);
     if (flat) scene.bounds.set(id, flat); else scene.bounds.delete(id);
     scene.evictHighlight(id);
     for (const occ of occurrences) {

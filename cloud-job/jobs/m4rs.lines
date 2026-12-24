@@ -1,0 +1,2 @@
+cargo test -p ifc-lite-geometry --test triangulation_invariance the_heavy_golden
+cargo clippy -p ifc-lite-geometry --test triangulation_invariance -- -D warnings

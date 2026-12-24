@@ -1,0 +1,2 @@
+git fetch -q origin 7f92e38313; git checkout -q 7f92e38313 -- $(git diff --name-only --diff-filter=M 7f92e38313 38b867f487 -- apps/viewer/src | grep -v '\.test\.') && git status --short
+TEST_PATTERN='/(emptyViewer.asks|useFileCommands.openAsks|unexported-edits|reloadActiveModel).test' pnpm --filter @ifc-lite/viewer test

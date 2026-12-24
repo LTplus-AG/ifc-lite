@@ -1,0 +1,5 @@
+pnpm --filter @ifc-lite/viewer-embed test
+pnpm --filter @ifc-lite/mcp test
+pnpm --filter @ifc-lite/tiles3d test
+node --test scripts/*.test.mjs
+for i in 1 2 3 4 5; do (cd packages/mcp && pnpm exec vitest run) > /tmp/m & sleep 3; (cd packages/mcp && pnpm exec vitest run src/tools/bcf-publication-native.test.ts --reporter=verbose) > /tmp/p 2>&1; rc=$?; wait; echo "run $i exit $rc"; grep -aE "did not finish|✓|✗|×|Test Files|Tests " /tmp/p | tail -12; done

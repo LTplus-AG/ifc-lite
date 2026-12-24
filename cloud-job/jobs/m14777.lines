@@ -1,0 +1,8 @@
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/flow && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/mutations && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+pnpm --filter @ifc-lite/viewer typecheck
+pnpm --filter @ifc-lite/flow test
+pnpm --filter @ifc-lite/mutations test
+pnpm --filter viewer build 2>&1 | grep -aiE "startup|refusals|chunk.*bytes|error" | tail -30; exit ${PIPESTATUS[0]}
+git checkout -q 4ac5bb01bda6775d398ff47dfcc04359cc479e68 && pnpm exec turbo run build --filter="./packages/*" --output-logs=errors-only && pnpm --filter viewer build 2>&1 | grep -aiE "startup|refusals|error" | tail -30

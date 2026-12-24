@@ -1,0 +1,2 @@
+cargo test -p ifc-lite-export --no-fail-fast
+cargo clippy -p ifc-lite-export --all-targets -- -D warnings

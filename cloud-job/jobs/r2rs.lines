@@ -1,0 +1,1 @@
+cargo test -p ifc-lite-geometry -p ifc-lite-processing --no-fail-fast

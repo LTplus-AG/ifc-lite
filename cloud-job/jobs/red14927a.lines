@@ -1,0 +1,2 @@
+git fetch -q origin 116416f06d671d035c0478bdc191719ea0654936; git checkout -q 116416f06d671d035c0478bdc191719ea0654936 -- $(git diff --name-only --diff-filter=M 116416f06d671d035c0478bdc191719ea0654936 38b867f487 -- apps/viewer/src | grep -v '\.test\.') && git status --short
+TEST_PATTERN='/(emptyViewer.asks|useFileCommands.openAsks|unexported-edits|reloadActiveModel).test' pnpm --filter @ifc-lite/viewer test

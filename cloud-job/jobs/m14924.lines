@@ -1,0 +1,7 @@
+(cd packages/mutations && pnpm typecheck && pnpm test)
+(cd packages/create && pnpm typecheck && pnpm test)
+pnpm exec oxlint packages/mutations/src packages/create/src
+node scripts/check-module-size.mjs
+git checkout -q f2efe00e86fcf3c8ffc28c269eaf5b882b2dbdc5 -- packages/mutations/src/property-overlay-ops.ts packages/create/src/in-store/edit/metadata-clone-effective.ts && pnpm --filter @ifc-lite/mutations build
+(cd packages/mutations && pnpm exec vitest run parameter-values-set)
+(cd packages/create && pnpm exec vitest run predefined-set-deletion)

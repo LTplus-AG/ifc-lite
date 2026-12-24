@@ -166,25 +166,35 @@ fn the_native_origin_reads_every_project_in_its_own_units() {
     }
 }
 
-/// All elements stand in the project whose unit geometry refuses. How far away
+/// All elements belong to the project whose unit geometry refuses. How far away
 /// they are is then unknown, so the origin is that of a file without placements,
-/// and the meta still says that the model's unit is refused if it is that one.
+/// and the meta still says that the model's unit is refused if it is that one. A
+/// site is an element, shape or not: one the other project keeps has a known
+/// place, and the origin moves there.
 #[test]
 fn elements_in_a_refused_unit_alone_move_no_origin() {
     for refused in [0, 1] {
         let file = model([METRE, METRE], refused);
-        let unit = format!("#{}01=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", refused + 1);
-        let other_site = format!("),#{}10);", 2 - refused);
-        assert_eq!((file.matches(&unit).count(), file.matches(&other_site).count()), (1, 1), "premise");
-        let file = file
-            .replace(&unit, &format!("#{}01=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#99);", refused + 1))
-            .replace(&other_site, &format!("),#{}10);", refused + 1));
-        let content = file.as_bytes();
-        let map = units_of(content).expect("a refused unit differs from metres");
-        let site = Some(first_site(content));
-        let meta = resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), site, Some(&map), &mut decoder(content)).0;
-        assert_eq!(meta.frame, MeshFrame::RawIfc, "project {} refused", refused + 1);
-        assert_eq!(meta.length_unit_refused.is_some(), refused == 0, "project {} refused", refused + 1);
+        let (own, other) = (refused + 1, 2 - refused);
+        let unit = format!("#{own}01=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);");
+        // The other project's site with the walls in it, or its walls alone.
+        let its_site = (format!(",#{other},(#{other}10));"), format!(",#{own},(#{other}10));"));
+        let its_walls = (format!("),#{other}10);"), format!("),#{own}10);"));
+        for ((from, to), origin) in [(its_site, None), (its_walls, Some(SITE_X))] {
+            assert_eq!((file.matches(&unit).count(), file.matches(&from).count()), (1, 1), "premise");
+            let file = file
+                .replace(&unit, &format!("#{own}01=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#99);"))
+                .replace(&from, &to);
+            let content = file.as_bytes();
+            let map = units_of(content).expect("a refused unit differs from metres");
+            let site = Some(first_site(content));
+            let meta = resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), site, Some(&map), &mut decoder(content)).0;
+            match origin {
+                Some(x) => assert_near(meta.frame.rtc_offset().into(), x, &format!("project {own} refused, a site beside it")),
+                None => assert_eq!(meta.frame, MeshFrame::RawIfc, "project {own} refused"),
+            }
+            assert_eq!(meta.length_unit_refused.is_some(), refused == 0, "project {own} refused");
+        }
     }
 }
 

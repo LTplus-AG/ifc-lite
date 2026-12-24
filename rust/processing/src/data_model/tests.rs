@@ -1381,28 +1381,22 @@ fn spurious_back_edge_ifc(order: &str) -> String {
     )
 }
 
-/// #4285 review: the back-edge check is bounded by an upload-wide visit
-/// budget. Once spent, contested children resolve plain first-declared (the
-/// pre-#4285 answer) instead of the parse stalling on a crafted graph - and a
-/// partial descendant walk is never used as "no cycle".
+/// #4285 review: a crafted graph must not make the parse stall. Every part of
+/// this ring has two parents, and the check stays linear and exact (#14614).
 #[test]
-fn back_edge_cycle_check_falls_back_to_first_declared_once_budget_is_spent() {
+fn every_child_of_a_ring_keeps_the_parent_outside_it() {
     let rel = |rel_id: u32, relating_id: u32, related_id: u32| Relationship {
         rel_type: "IfcRelAggregates".to_string(),
         rel_id,
         relating_id,
         related_id,
     };
-    // Storey(#3) -> Building(#2) spurious back-edge declared FIRST, then the
-    // real Project(#1) -> Building(#2) and Building(#2) -> Storey(#3).
-    let relationships = vec![rel(10, 3, 2), rel(11, 1, 2), rel(12, 2, 3)];
-
+    const PARTS: u32 = 100_000;
+    let ring = (0..PARTS).map(|i| rel(10, 100 + i, 100 + (i + 1) % PARTS));
+    let relationships: Vec<Relationship> = ring.chain((0..PARTS).map(|i| rel(11, 1, 100 + i))).collect();
     let resolved = spatial::resolve_aggregate_canonical_parents_for_tests(&relationships);
-    assert_eq!(resolved.get(&2), Some(&1), "default budget: the cycle is broken");
-
-    let starved = spatial::resolve_aggregate_canonical_parents_with_budget(&relationships, 0);
-    assert_eq!(starved.get(&2), Some(&3), "budget spent: first-declared edge wins");
-    assert_eq!(starved.get(&3), Some(&2));
+    assert_eq!(resolved.len(), PARTS as usize);
+    assert!(resolved.values().all(|&parent| parent == 1));
 }
 
 #[test]

@@ -336,7 +336,7 @@ export interface ExportPass {
   // ---- resolved options / schema ----
   readonly schema: IfcSchemaVersion;
   readonly sourceSchema: IfcSchemaVersion;
-  readonly converting: boolean;
+  readonly countSchema: IfcSchemaVersion; readonly converting: boolean; // the first decides whether a count is whole: `schema`, or the merge's (#14817)
   readonly sourceHeader: IfcSourceHeader | undefined;
   readonly schemaToken: string;
   readonly overlayActive: boolean;

@@ -18,14 +18,16 @@ timeout 600 node scripts/fixtures/fetch-fixtures.mjs >"$L/fixtures.log" 2>&1; sa
 
 # results <log>: failed tests with the first line each one printed.
 results() {
-  grep -E '^test result|^error(\[|:)|could not compile' "$1" | cut -c1-150 | head -4
-  grep -oE '^test .* \.\.\. FAILED' "$1" | cut -c1-110 | head -12
-  grep -E ', turned by .*: volume|panicked at' "$1" | grep -v panicked | cut -c1-190 | head -${2:-4}
+  {
+    grep -E '^test result|^error(\[|:)|could not compile' "$1" | cut -c1-130 | head -4
+    grep -oE '^test .* \.\.\. FAILED' "$1" | cut -c6-110 | head -12
+    grep -E ', turned by .*: volume' "$1" | cut -c1-190 | head -"${2:-4}"
+  } | head -c "${3:-450}"; echo
 }
 issue_test() { timeout "$(left)" cargo test -j "$JOBS" $PRO --test pocket_depth_14980 -- --test-threads=4 "$@"; }
 
 say "GREEN $FIX"
-issue_test --include-ignored >"$L/green.log" 2>&1; results "$L/green.log" 8
+issue_test --include-ignored >"$L/green.log" 2>&1; results "$L/green.log" 8 1000
 
 # Count the casts of the void code: one line for each point asked with two rays.
 cat >"$L/count.py" <<'PY'
@@ -61,7 +63,7 @@ count() { # label
 }
 say "RED: engine source of main, tests of the fix"
 git checkout -q "$BASE" -- rust/geometry/src && git rm -q --cached "$VOIDS/synthesis/exit_cap_footprint.rs" && rm -f "$VOIDS/synthesis/exit_cap_footprint.rs"
-issue_test >"$L/red.log" 2>&1; results "$L/red.log" 5
+issue_test >"$L/red.log" 2>&1; results "$L/red.log" 5 900
 python3 "$L/count.py" && count main
 git reset -q --hard "$FIX"; python3 "$L/count.py" && count fix; git reset -q --hard "$FIX"
 

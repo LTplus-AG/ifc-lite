@@ -138,6 +138,7 @@ impl BooleanMachine {
         -> Result<()> {
         let (point, normal, agreement) = plane;
         let (mut bounded, mut covered) = (false, false);
+        let boundary = prism.clone();
         if let Some(Ok(bound)) = prism.map(|prism| prism.build_mesh(&host, plane)) {
             bounded = true;
             // `single_cutter_gate.rs`: the #3919/#3923 gate and `solo_step`.
@@ -152,8 +153,16 @@ impl BooleanMachine {
         // reaches up to the plane keeps its top as a flat sheet in `clipped`.
         // The kernel's grid is coarser than f32: a thin layer that is really
         // above the plane is empty there too, and only the plane clip has it.
-        if covered && (clipped.is_empty() || half_space_covers_host(&host, point, normal, agreement)) {
-            return self.applied(steps, (Mesh::new(), false));
+        let below = half_space_covers_host(&host, point, normal, agreement);
+        if covered && (clipped.is_empty() || below) {
+            // On that grid a side of the boundary just short of the host lies
+            // on it too. Unless the file's own numbers prove that the boundary
+            // holds the host, the loss goes on record.
+            let proven = below && boundary.is_some_and(|boundary| boundary.boundary_holds(&host));
+            if !proven {
+                recorder.record_failure(BoolOp::Difference, BoolFailureReason::DifferenceEmptiedHost);
+            }
+            return self.applied(steps, (Mesh::new(), !proven));
         }
         // The bounded prism subtract (or its build) failed. Taking more off the
         // hole of a cutter cuts more from the item than the file does: that

@@ -125,6 +125,8 @@ enum Cutter {
     Unbounded,
     /// Limited to a 20 m square around the origin.
     Bounded,
+    /// That square with its right side at this x, in metres.
+    BoundedTo(f64),
     /// `IfcPolygonalBoundedHalfSpace` whose boundary is missing.
     BoundaryMissing,
 }
@@ -140,9 +142,10 @@ fn clip(profile: &[[f64; 2]], plane_z: f64, agreement: &str, cutter: Cutter, uni
         .collect::<Vec<_>>()
         .join(",");
     let (t, z, r) = (0.2 * unit, plane_z * unit, 10.0 * unit);
+    let right = if let Cutter::BoundedTo(x) = cutter { x * unit } else { r };
     let cutter = match cutter {
         Cutter::Unbounded => format!("IFCHALFSPACESOLID(#11,.{agreement}.)"),
-        Cutter::Bounded => format!("IFCPOLYGONALBOUNDEDHALFSPACE(#11,.{agreement}.,#13,#14)"),
+        Cutter::Bounded | Cutter::BoundedTo(_) => format!("IFCPOLYGONALBOUNDEDHALFSPACE(#11,.{agreement}.,#13,#14)"),
         Cutter::BoundaryMissing => format!("IFCPOLYGONALBOUNDEDHALFSPACE(#11,.{agreement}.,#13,$)"),
     };
     let content = ifc_lite_testkit::step_file(
@@ -158,8 +161,8 @@ fn clip(profile: &[[f64; 2]], plane_z: f64, agreement: &str, cutter: Cutter, uni
             format!("#10=IFCCARTESIANPOINT((0.,0.,{z:?}));"),
             "#11=IFCPLANE(#12);\n#12=IFCAXIS2PLACEMENT3D(#10,#8,#6);".into(),
             "#13=IFCAXIS2PLACEMENT3D(#4,#8,#6);\n#14=IFCPOLYLINE((#15,#16,#17,#18,#15));".into(),
-            format!("#15=IFCCARTESIANPOINT(({:?},{:?}));\n#16=IFCCARTESIANPOINT(({r:?},{:?}));", -r, -r, -r),
-            format!("#17=IFCCARTESIANPOINT(({r:?},{r:?}));\n#18=IFCCARTESIANPOINT(({:?},{r:?}));", -r),
+            format!("#15=IFCCARTESIANPOINT(({:?},{:?}));\n#16=IFCCARTESIANPOINT(({right:?},{:?}));", -r, -r, -r),
+            format!("#17=IFCCARTESIANPOINT(({right:?},{r:?}));\n#18=IFCCARTESIANPOINT(({:?},{r:?}));", -r),
             format!("#19={cutter};"),
             "#20=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#9,#19);".into(),
         ],
@@ -252,6 +255,19 @@ fn a_thin_layer_above_a_bounded_cut_is_not_dropped() {
                 "the plane stood in for the bounded cut: {failures:?}",
             );
         }
+    }
+}
+
+/// The kernel's grid takes a side 2^-18 m beyond the wall's end and one as much
+/// before it for the same side, so nothing is left of the wall in either case.
+/// The second should leave a strip of 3.8 micrometres, and that is on record.
+#[test]
+fn a_wall_that_reaches_past_the_boundary_does_not_go_without_a_record() {
+    let step = 2.0_f64.powi(-18);
+    for (right, recorded) in [(4.0 + step, false), (4.0 - step, true)] {
+        let (mesh, failures) = clip(&WALL, 3.0001, "T", Cutter::BoundedTo(right), 1.0);
+        let lost = failures.iter().any(|f| f.reason == BoolFailureReason::DifferenceEmptiedHost);
+        assert_eq!((mesh.triangle_count(), lost), (0, recorded), "right side at {right}: {failures:?}");
     }
 }
 

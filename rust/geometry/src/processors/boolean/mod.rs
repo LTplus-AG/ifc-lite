@@ -11,6 +11,7 @@ use crate::diagnostics::BoolFailure;
 use ifc_lite_core::IfcSchema;
 use std::cell::RefCell;
 
+mod bounded_prism_cover;
 mod bounded_prism_mesh;
 mod bounded_prism_plan;
 pub(crate) mod brep_void_plan;

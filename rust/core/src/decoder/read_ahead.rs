@@ -28,6 +28,9 @@ impl EntityDecoder<'_> {
     /// that follows decides and reports it. `None` too without an index.
     pub fn read_ahead(&self, id: u32) -> Option<ReadAhead> {
         let (start, end) = self.entity_index.as_ref()?.lookup(id)?;
+        if let Some(entity) = super::plain_record::read(self.content, start, end) {
+            return (entity.id == id).then(|| ReadAhead(Arc::new(entity)));
+        }
         let uncounted = std::sync::Mutex::default();
         let (parsed, ifc_type, tokens) =
             Self::parse_at_bytes(self.content, &uncounted, start, end, "read_ahead").ok()?;

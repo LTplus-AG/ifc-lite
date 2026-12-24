@@ -68,6 +68,12 @@ impl EntityDecoder<'_> {
                 self.decode_parsed_at(parsed_id, ifc_type, &tokens, start, end)
             }
             Entry::Vacant(slot) => {
+                if let Some(entity) = super::plain_record::read(self.content, start, end).filter(|e| e.id == id) {
+                    if index.lookup(id) == Some((start, end)) {
+                        slot.insert(Arc::new(entity.clone()));
+                    }
+                    return Ok(entity);
+                }
                 let (parsed_id, ifc_type, tokens) =
                     Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
                 if parsed_id == id {

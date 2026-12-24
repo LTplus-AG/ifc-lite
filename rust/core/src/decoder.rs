@@ -35,8 +35,8 @@ pub use representation_context::RepresentationContextCache;
 mod fast_buffers;
 #[path = "decoder/leaf_read.rs"]
 mod leaf_read;
+mod plain_record;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "decoder/read_ahead.rs"]
 mod read_ahead;
 #[cfg(not(target_arch = "wasm32"))]
 pub use read_ahead::ReadAhead;
@@ -269,6 +269,9 @@ impl<'a> EntityDecoder<'a> {
     /// the result; for identical bytes it yields an identical [`DecodedEntity`] to
     /// `decode_at`, only without the cache side effect.
     pub fn decode_at_uncached(&self, start: usize, end: usize) -> Result<DecodedEntity> {
+        if let Some(entity) = plain_record::read(self.content, start, end) {
+            return Ok(entity);
+        }
         let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at_uncached")?;
         self.admit(id, ifc_type, &tokens).map(|(entity, _)| entity)
     }
@@ -355,6 +358,10 @@ impl<'a> EntityDecoder<'a> {
                 else {
                     return Err(Self::missing_entity_error(&self.sparse_misses, entity_id));
                 };
+                if let Some(entity) = plain_record::read(self.content, start, end).filter(|e| e.id == entity_id) {
+                    slot.insert(Arc::new(entity.clone()));
+                    return Ok(entity);
+                }
                 let (id, ifc_type, tokens) =
                     Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
                 if id != entity_id {

@@ -247,7 +247,12 @@ export class UnboundedPrototypeRegistry {
 
   private reclaimOneUnused(protectKey?: number): boolean {
     const [oldest] = this.unused;
-    const victim = oldest === protectKey ? undefined : this.map.get(oldest!);
+    return oldest !== undefined && oldest !== protectKey && this.retireUnused(oldest);
+  }
+
+  /** Reclaim this prototype unless a tile uses it. Returns whether it did. */
+  retireUnused(protoKey: number): boolean {
+    const victim = this.unused.has(protoKey) ? this.map.get(protoKey) : undefined;
     if (!victim) return false;
     this.unused.delete(victim.protoKey);
     this.map.delete(victim.protoKey);

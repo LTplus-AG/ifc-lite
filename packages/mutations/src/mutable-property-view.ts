@@ -181,8 +181,7 @@ export class MutablePropertyView extends MutableOverlayState {
       : detachSet(this.overlayContext(), entityId, 'property', psetName, options.globalId);
   }
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
-    return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId),
-      () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));
+    return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId), () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));
   }
   protected override sourceQuantitySets(id: number, view: MutablePropertyView = this): QuantitySet[] { return this.quantityExtractor?.(this.resolveBaseEntityId(id), view, id) ?? []; }
   getQuantitiesForEntity(entityId: number, baseProvider?: (baseId: number) => QuantitySet[], includeEmptyInstances = false): QuantitySet[] {

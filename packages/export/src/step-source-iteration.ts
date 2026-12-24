@@ -153,10 +153,12 @@ export function writeSourceEntityLines(
         : line;
       if (text !== null) pass.entities.push(text);
     };
+    // A merge names only what its models' edits did, and a repeated id is no edit (#14870).
+    const repeats = options.countSchema === undefined ? pass.warnings : [];
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
-    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass.warnings)) {
+    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, repeats)) {
       // Skip overlay-only entities — emitted by the overlay-created-entities
       // block back in `export()`.
       // A ref this source cannot address is skipped by the same test rather

@@ -53,7 +53,8 @@ interface MergedCase {
   unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
   models: Array<{ source: string; log: Case['log'] }>;
   expected: string[];
-  wholeWarnings?: string[];
+  /** Every warning about one of the models, sorted (#14870). */
+  warnings?: string[];
 }
 
 // NOT guarded by existsSync: a missing fixture means the pin is not enforced.
@@ -167,7 +168,7 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
         return m && !knownGuids.has(m[1]) ? l.replace(m[1], '<GUID>') : l;
       });
       expect(normalised).toEqual(c.expected);
-      expect(whole(result.stats.warnings)).toEqual(c.wholeWarnings ?? []);
+      expect(result.stats.warnings.filter((w) => /^m\d+: /.test(w)).sort()).toEqual(c.warnings ?? []);
     });
   }
 

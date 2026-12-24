@@ -63,9 +63,11 @@ export function needsBake(model: MergeModelInput): boolean {
  *
  * A georeference edit the exporter refuses (a partial position) or that
  * `targetSchema` cannot hold (IFC2X3) is left out and named in `warnings`, as
- * single-model export does; so is one it wrote only in part. A value
- * the bake wrote rounded is in `changedValues`, by model: the merge names only
- * those its finished file holds (#14819).
+ * single-model export does; so is one it wrote only in part. `warnings` also
+ * names every other edit the bake refused and every record a deletion or a
+ * retype took with it (#14870). A value the bake wrote rounded is in
+ * `changedValues`, by model: the merge names only those its finished file holds
+ * (#14819).
  */
 export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; changedValues: Map<string, ChangedValue[]> }> {
   const baked: MergeModelInput[] = [];
@@ -84,7 +86,7 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
     // target schema per entity. An IFC2X3 source cannot hold georeference edits,
     // so with edits it converts here instead, as single-model export and section
     // cropping do.
-    const bake = (schema: IfcSchemaVersion, georefMutations?: typeof georef) => ({ schema, result: new StepExporter(model.dataStore, model.mutationView).export({
+    const bake = (schema: IfcSchemaVersion, georefMutations?: typeof georef) => new StepExporter(model.dataStore, model.mutationView).export({
       schema,
       applyMutations: true,
       includeGeometry: true,
@@ -94,7 +96,7 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       freshEditedSetGlobalIds: models.length > 1,
       keepQuantityNumbers: true,
       countSchema: targetSchema,
-    }) });
+    });
     let exported: ReturnType<typeof bake> | null = null;
     if (georef) {
       try { exported = bake(sourceSchema === 'IFC2X3' ? targetSchema : sourceSchema, georef); } catch (error) {
@@ -106,11 +108,10 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       baked.push(model);
       continue;
     }
-    const { schema, result } = exported ?? bake(sourceSchema);
-    // An edit the bake refused is in neither store, so only the bake can name it (#15019).
-    // A converting bake reports its conversion warnings too: the merge loop sees an already-converted store.
-    const reported = schema !== sourceSchema ? result.stats.warnings
-      : [...result.stats.georeferencingWarnings ?? [], ...result.stats.refusedEditWarnings ?? []];
+    const result = exported ?? bake(sourceSchema);
+    // The merge reads the baked text, so only the bake can name an edit that is missing from it, or that took other
+    // records with it (#15019, #14870). A converting bake (IFC2X3 with georeference edits) names its conversion too.
+    const reported = result.stats.warnings;
     const changed = result.stats.changedValues ?? [];
     changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
     const changedMessages = new Set(changed.map(({ message }) => message));

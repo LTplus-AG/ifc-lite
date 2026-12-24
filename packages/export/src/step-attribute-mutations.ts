@@ -229,7 +229,7 @@ export function applySourceLineMutationsReported(
   return mutated;
 }
 
-/** Adds `messages` about edits that are not written to the warnings, and to those a merge passes on (#15019). */
+/** Adds `messages` about edits that are not written to `stats.warnings` and `stats.refusedEditWarnings` (#15019). */
 export function reportRefusedEdits(pass: Pick<ExportPass, 'warnings' | 'refusedEditWarnings'>, messages: readonly string[]): void {
   pass.warnings.push(...messages);
   pass.refusedEditWarnings.push(...messages);

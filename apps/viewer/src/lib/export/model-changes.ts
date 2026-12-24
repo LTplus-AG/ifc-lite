@@ -171,11 +171,11 @@ function resolveScheduleTarget(state: ChangesExportState, candidates: string[]):
   const src = state.scheduleSourceModelId;
   if (src != null) {
     const owner = candidates.includes(src) ? resolveModel(state, src) : null;
-    return isSpliceCapable(owner) && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner?.ifcDataStore) ? src : null;
+    return isSpliceCapable(owner) && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner?.ifcDataStore, state.mutationViews.get(src)) ? src : null;
   }
   // An emptied schedule without an owner deletes nothing: the tasks in a model may never have belonged to it.
   if (!state.scheduleData?.tasks.length && (state.models.size > 0
-    || !hasScheduleChanges(state.scheduleData, true, state.ifcDataStore))) return null;
+    || !hasScheduleChanges(state.scheduleData, true, state.ifcDataStore, state.mutationViews.get(LEGACY_MODEL_ID)))) return null;
 
   for (const id of candidates) {
     if (isSpliceCapable(resolveModel(state, id))) return id;
@@ -348,7 +348,7 @@ export async function buildChangedArtifacts(
           continue;
         }
         const schema = mapStepSchema(entry.schemaVersion);
-        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited);
+        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited, view);
         if (refusal) {
           scheduleRefused = translate(refusal);
           changeCount -= scheduleChangeCount(state);

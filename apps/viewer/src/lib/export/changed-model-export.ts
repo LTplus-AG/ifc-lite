@@ -46,7 +46,7 @@ export async function exportChangedModelToStep(
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exporter = new StepExporter(dataStore, viewerDrawingAnnotations(modelId, dataStore, serialized.view));
   const preserveSource = invocation.schema === dataStore.schemaVersion
-    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState, dataStore))
+    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState, dataStore, view))
     ? 'prefer' : false;
   const result = await exporter.exportAsync({
     schema: invocation.schema,
@@ -61,7 +61,7 @@ export async function exportChangedModelToStep(
 
   let exported: ExportResultLike = { content: result.content };
   if (invocation.scheduleState) {
-    exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState, invocation.schema);
+    exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState, invocation.schema, view);
   }
 
   return { ...await packagePortableIfcAsync(modelId, exported.content, serialized.resources), scheduleWritten: exported.scheduleWritten };

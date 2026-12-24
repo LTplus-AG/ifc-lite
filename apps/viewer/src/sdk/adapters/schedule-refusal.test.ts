@@ -10,7 +10,7 @@ import '@/test/setup-dom.js';
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser, extractScheduleOnDemand, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { defaultBuildArtifactsDeps, exportChangedModelToStep } from '@/lib/export/changed-model-export';
@@ -230,6 +230,17 @@ describe('schedule changes that cannot be exported', () => {
     assert.deepEqual([result.scheduleSpliced, result.scheduleRefused], [true, null]);
     const refused = await changes({ dataStore: await parse(WITH_SCHEDULE) }, deleted);
     assert.deepEqual([refused.files, refused.scheduleRefused], [[], REASON]);
+  });
+
+  it('removes tasks that a script added when the person deleted them', async () => {
+    const dataStore = await parse(step('IFC4', PROJECT));
+    const mutationView = new MutablePropertyView(null, 'm');
+    new StoreEditor(dataStore, mutationView).addEntity('IFCTASK', ['0GUID00000000000000021', null, 'Pour', null, null, 'T1', null, null, null, '.F.', null, null, '.CONSTRUCTION.']);
+    const deleted: ExportScheduleState = { scheduleData: { ...NEW_SCHEDULE, hasSchedule: false, tasks: [] }, scheduleIsEdited: true, scheduleSourceModelId: 'm' };
+    const { files } = await changes({ dataStore, mutationView }, deleted);
+    assert.doesNotMatch(asText(files[0].content), /IFCTASK/);
+    const single = await exportModelStep({ modelId: 'm', dataStore, mutationView, options: { schema: 'IFC4' }, scheduleState: deleted });
+    assert.doesNotMatch(asText(single.content), /IFCTASK/);
   });
 
   it('leaves the schedule out without a message when a script asks for no changes', async () => {

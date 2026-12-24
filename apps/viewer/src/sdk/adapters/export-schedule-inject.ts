@@ -5,6 +5,7 @@ import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } f
 import { toast } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
 import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
+import { hasRecordOf, type ExportView } from './schedule-refusal.js';
 import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
 /**
@@ -33,10 +34,10 @@ export interface InjectScheduleOptions {
   scheduleIsEdited?: boolean;
 }
 
-/** `source` is the file the schedule belongs to; without it an edit always counts. */
-export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean, source?: Pick<IfcDataStore, 'entityIndex'> | null): boolean {
-  // Without tasks an edit can only have deleted some: those of the file, or new ones that the file never had.
-  if (edited && source && !schedule?.tasks.length) return (source.entityIndex.byType.get('IFCTASK')?.length ?? 0) > 0;
+/** `source` and `view` are the model the schedule belongs to; without them an edit always counts. */
+export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean, source?: Pick<IfcDataStore, 'entityIndex'> | null, view?: ExportView): boolean {
+  // Without tasks an edit can only have deleted some: those of the model, or new ones that it never had.
+  if (edited && source && !schedule?.tasks.length) return hasRecordOf(['IFCTASK'], source, view);
   return edited || schedule?.tasks.some((task) => !task.expressId || task.expressId <= 0) === true;
 }
 

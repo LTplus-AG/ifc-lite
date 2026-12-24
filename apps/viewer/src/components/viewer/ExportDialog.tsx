@@ -242,11 +242,11 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const noRecordsNote = !isIfc5 && !changesOnly && exportScope === 'single' && !landXmlSource && selectedModel && stepSkipReason(selectedModel.ifcDataStore) === 'noRecords' ? t('exportDialog.stepRecords.noRecords', { model: selectedModel.name }) : '';
   // An export that a schedule in the file stops writes nothing, so nothing is said about its changes.
   const scheduleSources = isIfc5 || changesOnly || landXmlSource || !applyMutations ? []
-    : (exportScope === 'merged' ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore }));
+    : (exportScope === 'merged' ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore, mutationView: getMutationView(id) }));
   const scheduleState = { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size };
-  const scheduleRefusal = schema === 'IFC2X3' && scheduleSources.some(({ dataStore }) => dataStore && scheduleStopsIfc2x3(dataStore)) ? null
+  const scheduleRefusal = schema === 'IFC2X3' && scheduleSources.some(({ dataStore, mutationView }) => dataStore && scheduleStopsIfc2x3(dataStore, mutationView)) ? null
     : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
-      : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState);
+      : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView);
   const leftOutNote = [mergeSkipNote, scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)
     : exportScope === 'single' && modelAppearanceAssets.hasResources(selectedModelId) ? '.ifczip' : '.ifc';

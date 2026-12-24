@@ -32,8 +32,8 @@ export async function exportModelStep(input: {
   const schedule = options.applyMutations === false ? null : input.scheduleState;
   const portable = stepExportSource(input.dataStore, input.mutationView, modelId);
   const dataStore = portable?.dataStore ?? input.dataStore;
-  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule, dataStore);
   const view = portable ? portable.mutationView : input.mutationView;
+  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule, dataStore, view);
   const serialized = prepareAppearanceSerialization(modelId, dataStore, options.applyMutations !== false ? view : undefined);
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;
   const effectiveView = options.applyMutations === false
@@ -55,7 +55,7 @@ export async function exportModelStep(input: {
     exported = await exportSectionedStep(bytes, input.section);
   }
   const spliced = spliceSchedule
-    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema)
+    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   return {
     content: spliced.content,

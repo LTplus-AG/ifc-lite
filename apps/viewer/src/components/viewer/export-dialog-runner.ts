@@ -94,8 +94,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
     // The single-model STEP export also applies the selected model's
     // georeferencing edits, so count them (+1) when present.
     if (hasGeorefEdits(p.georefMutations.get(p.selectedModelId))) count += 1;
-    const schedule = { ...p, loadedModelCount: p.models.size }, source = p.models.get(p.selectedModelId)?.ifcDataStore;
-    if (hasScheduleChangesForModel(p.selectedModelId, schedule, source) && !pendingScheduleRefusal(p.selectedModelId, p.schema, source, schedule)) {
+    const schedule = { ...p, loadedModelCount: p.models.size }, source = p.models.get(p.selectedModelId)?.ifcDataStore, view = p.getMutationView(p.selectedModelId);
+    if (hasScheduleChangesForModel(p.selectedModelId, schedule, source, view) && !pendingScheduleRefusal(p.selectedModelId, p.schema, source, schedule, view)) {
       const generated = countGeneratedTasks(p.scheduleData);
       count += generated > 0 ? generated : 1;
     }

@@ -20,7 +20,7 @@
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast-store';
 import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
-import { scheduleRefusal, scheduleRefusalNotice, type ScheduleRefusal } from './schedule-refusal.js';
+import { scheduleRefusal, scheduleRefusalNotice, type ExportView, type ScheduleRefusal } from './schedule-refusal.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -45,13 +45,13 @@ export interface ExportResultLike {
   scheduleWritten?: boolean;
 }
 
-export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState, source: IfcDataStore | null | undefined): boolean {
+export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState, source: IfcDataStore | null | undefined, view: ExportView): boolean {
   if (state.scheduleSourceModelId !== modelId) {
     if (state.scheduleSourceModelId !== null) return false;
     // An emptied schedule without an owner must not delete the schedule of a model it may never have belonged to.
     if (!state.scheduleData?.tasks.length ? state.loadedModelCount !== 0 : (state.loadedModelCount ?? 1) > 1) return false;
   }
-  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited, source);
+  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited, source, view);
 }
 
 /** Why an export of this model will leave its pending schedule changes out, or null when there are none or they are written. */
@@ -60,20 +60,21 @@ export function pendingScheduleRefusal(
   targetSchema: string,
   source: IfcDataStore | null | undefined,
   state: ExportScheduleState,
+  view: ExportView,
 ): ScheduleRefusal | null {
-  if (!source || !hasScheduleChangesForModel(modelId, state, source)) return null;
-  return scheduleRefusal(targetSchema, source, state.scheduleIsEdited);
+  if (!source || !hasScheduleChangesForModel(modelId, state, source, view)) return null;
+  return scheduleRefusal(targetSchema, source, state.scheduleIsEdited, view);
 }
 
 /** Why a merged export of these models leaves pending schedule changes out, or null when there are none: it never writes them. */
 export function mergedScheduleRefusal(
-  models: readonly { id: string; dataStore: IfcDataStore | null | undefined }[],
+  models: readonly { id: string; dataStore: IfcDataStore | null | undefined; mutationView?: ExportView }[],
   targetSchema: string,
   state: ExportScheduleState,
 ): ScheduleRefusal | null {
-  const changed = models.find(({ id, dataStore }) => dataStore && hasScheduleChangesForModel(id, state, dataStore));
+  const changed = models.find(({ id, dataStore, mutationView }) => dataStore && hasScheduleChangesForModel(id, state, dataStore, mutationView));
   // Where an export of the model on its own cannot write them either, that is the reason to give.
-  return changed ? pendingScheduleRefusal(changed.id, targetSchema, changed.dataStore, state) ?? 'notices.export.scheduleNotInMerged' : null;
+  return changed ? pendingScheduleRefusal(changed.id, targetSchema, changed.dataStore, state, changed.mutationView) ?? 'notices.export.scheduleNotInMerged' : null;
 }
 
 /**
@@ -82,7 +83,7 @@ export function mergedScheduleRefusal(
  * Input: the raw `result.content` from `StepExporter.export()` (which
  * may be text or bytes) + the model + the current schedule state + the
  * schema the exporter was asked to write. It is not read from the header:
- * texts in there can hide it.
+ * texts in there can hide it. `view` holds the edits that the export applied.
  *
  * Output: the same `content` shape (string → string, Uint8Array →
  * Uint8Array) with the schedule either (a) left alone — no pending
@@ -103,11 +104,12 @@ export function spliceScheduleIntoExport(
   dataStore: IfcDataStore,
   state: ExportScheduleState,
   targetSchema: string,
+  view?: ExportView,
 ): ExportResultLike {
-  if (!hasScheduleChangesForModel(modelId, state, dataStore)) return result;
+  if (!hasScheduleChangesForModel(modelId, state, dataStore, view)) return result;
 
   // Before the decode: a file whose schedule stays as it is need not fit into one string.
-  const refusal = scheduleRefusal(targetSchema, dataStore, state.scheduleIsEdited === true);
+  const refusal = scheduleRefusal(targetSchema, dataStore, state.scheduleIsEdited === true, view);
   if (refusal) {
     toast.error(scheduleRefusalNotice(refusal));
     return { ...result, scheduleRefused: refusal };

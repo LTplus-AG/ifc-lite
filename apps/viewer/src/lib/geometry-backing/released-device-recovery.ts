@@ -114,10 +114,12 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     // withheld since, or one still queued means the acknowledged copy is not that set.
     if (!source?.backing?.isCurrent || !source.backing.isComplete || !tap.holdsDrawnShards(modelId)) return false;
     attested.set(modelId, tap.drawnShardRevision(modelId));
+    const frame = state.models.get(modelId)?.instanceAlignment?.frame ?? null;
     try {
+      scene.setModelInstanceFrame(modelIndex, frame);
       for await (const shard of source.backing.reader.instancedShards()) {
         if (!isCurrent()) return false;
-        scene.addInstancedShard(device, liftedShardCopy(shard, lift), modelIndex);
+        scene.addInstancedShard(device, liftedShardCopy(shard, lift, frame), modelIndex);
       }
     } catch (error) {
       // The store or the queue replaced this generation while it was read (a shard drawn meanwhile supersedes

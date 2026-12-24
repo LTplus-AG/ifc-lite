@@ -51,7 +51,10 @@ const LV95_ACROSS: MapFrame = { crs: 'EPSG:2056', east: 2_683_051, north: 1_248_
 const UTM32: MapFrame = { crs: 'EPSG:25832', east: 465_130, north: 5_247_760, axis: [0.96, 0.28] };
 const WEB: MapFrame = { crs: 'EPSG:3857', east: 950_700, north: 6_003_300 };
 
-interface Body { frame: MapFrame; /** Length of the body, metres. */ size?: number; mesh?: boolean; end?: Deferred<void>; id?: number }
+interface Body { frame: MapFrame; /** Length of the body, metres. */ size?: number; mesh?: boolean; end?: Deferred<void>; id?: number;
+  /** The ordinary wall's id, drawn as the mesh. */ wall?: number;
+  /** Where the kernel put its origin (IFC metres), as for a model from the cache. */ rtc?: Point; /** Leave out the height system. */ noHeights?: boolean }
+type Point = { x: number; y: number; z: number }
 const bodies = new Map<string, Body>();
 const state = () => useViewerStore.getState();
 
@@ -59,12 +62,13 @@ function ifc(name: string, body: Body): File {
   const creator = new IfcCreator({ Name: name });
   const storey = creator.addIfcBuildingStorey({ Name: 'Level 1', Elevation: 0 });
   body.id = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [body.size ?? 6, 0, 0], Height: 3, Thickness: 0.2 });
+  body.wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [body.size ?? 6, 0, 0], Height: 3, Thickness: 0.2 });
   bodies.set(name, body);
   const text = String(creator.toIfc().content);
   const context = /(#\d+)=IFCGEOMETRICREPRESENTATIONCONTEXT\(/.exec(text)![1];
   const { crs, east, north, axis = [1, 0] } = body.frame;
   const real = (v: number) => (Number.isInteger(v) ? `${v}.` : `${v}`);
-  const geo = `#900001=IFCPROJECTEDCRS('${crs}',$,$,'EPSG:5729',$,$,$);\n`
+  const geo = `#900001=IFCPROJECTEDCRS('${crs}',$,$,${body.noHeights ? '$' : "'EPSG:5729'"},$,$,$);\n`
     + `#900002=IFCMAPCONVERSION(${context},#900001,${real(east)},${real(north)},0.,${real(axis[0])},${real(axis[1])},1.);\n`;
   const end = text.lastIndexOf('ENDSEC;');
   return new File([text.slice(0, end) + geo + text.slice(end)], `${name}.ifc`);
@@ -85,13 +89,14 @@ async function* kernel(this: GeometryProcessor, bytes: Uint8Array): AsyncGenerat
   const [, body] = [...bodies].find(([name]) => text.includes(`'${name}'`))!;
   const size = body.size ?? 6;
   yield { type: 'start', totalEstimate: 1 };
-  yield { type: 'rtcOffset', rtcOffset: { x: 0, y: 0, z: 0 }, hasRtc: false };
+  const { rtc } = body;
+  yield { type: 'rtcOffset', rtcOffset: rtc ?? { x: 0, y: 0, z: 0 }, hasRtc: !!rtc };
   const box = { min: { x: 20, y: 0, z: -30.2 }, max: { x: 20 + size, y: 3, z: -30 } };
   const coordinateInfo: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: box, shiftedBounds: box,
-    hasLargeCoordinates: false, wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false } };
+    hasLargeCoordinates: false, wasmRtcFrame: { ...(rtc ?? { x: 0, y: 0, z: 0 }), needsShift: !!rtc }, ...(rtc ? { wasmRtcOffset: rtc } : {}) };
   const shard = encodeInstancedShard([{ positions: positions(size), ...shape, origin: [5, 0, 0] }],
     [{ templateIndex: 0, entityId: body.id!, color: [1, 1, 1, 1], transform: [1, 0, 0, AT[0] - 5, 0, 1, 0, AT[1], 0, 0, 1, AT[2], 0, 0, 0, 1] }]);
-  const meshes = body.mesh === false ? [] : [{ expressId: 1, ...meshOf(size) }];
+  const meshes = body.mesh === false ? [] : [{ expressId: body.wall!, ...meshOf(size) }];
   yield { type: 'batch', meshes, instancedShards: [shard], coordinateInfo, totalSoFar: 1 };
   await body.end?.promise;
   yield { type: 'complete', totalMeshes: meshes.length, coordinateInfo };
@@ -152,6 +157,7 @@ afterEach(async () => {
   for (const { end } of bodies.values()) end?.resolve();
   await act(async () => { root.unmount(); });
   for (const stop of stops) stop();
+  state().setIfcSharedVerticalDatum(false);
   setGlobalRendererRef(null); setRemeshClientFactory(null); discardInstancedShards();
   state().resetViewerState(); state().clearAllModels();
   mock.restoreAll();
@@ -319,4 +325,27 @@ it('leaves nothing of a model that was aligned, hidden and removed', async () =>
   assert.equal(hasPendingInstancedShards(ADDED), false);
   assert.ok(![...(await buildClashCatalog()).refs].includes(id));
   assert.deepEqual(parts(FIRST), first, 'the other model stays as it was');
+});
+
+it('keeps a model from the cache together when it becomes the reference and goes back', async () => {
+  // A cached model keeps the origin it was stored with; the first one brings another.
+  await both({ frame: LV95, rtc: { x: 1000, y: 2000, z: 0 } }, { frame: LV95_NEXT_DOOR, rtc: { x: 500, y: 700, z: 10 } });
+  assert.equal(model(ADDED).federationAlignmentStatus, 'same-crs');
+  await together(ADDED, 1e-3);
+  const there = flat(ADDED);
+  await alignTo(ADDED);
+  await together(ADDED, 1e-3);
+  await together(FIRST, 1e-3);
+  await alignTo(FIRST);
+  await together(ADDED, 1e-3);
+  assert.ok(furthest(flat(ADDED), there) < 1e-3, 'back where it was');
+});
+
+it('reprojects a large part of a model that was placed on an assumed height system', async () => {
+  state().setIfcSharedVerticalDatum(true);
+  await both({ frame: LV95, noHeights: true }, { frame: WEB, size: 400, noHeights: true });
+  assert.equal(model(ADDED).federationAlignmentStatus, 'reprojected');
+  await act(async () => { for (let i = 0; i < 40 && !state().pendingMeshEdits; i++) await settle(); });
+  const replacement = model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === globalId(ADDED));
+  assert.ok(furthest(vertices(replacement), flat(ADDED)) < 1e-4);
 });

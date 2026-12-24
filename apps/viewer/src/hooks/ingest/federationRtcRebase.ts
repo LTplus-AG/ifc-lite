@@ -18,6 +18,7 @@
 
 import { resolve as translate } from '@/i18n/registry';
 import {
+  carriesGpuInstancedGeometry,
   convergeGeometryOntoRtcAnchor,
   isOnRtcAnchor,
   rtcConvergeAction,
@@ -52,7 +53,9 @@ function hasSettledGeometry(model: FederatedModel): boolean {
  * The pre-alignment snapshot is the model's own frame that a later re-align
  * restores to. It must follow the model onto the anchor, or a restore (and a
  * model then skipped for having no georeference) drops it back into the raw
- * frame beside anchored models.
+ * frame beside anchored models. A model with GPU-instanced parts keeps the
+ * snapshot of its own frame: the records of those parts stay in it, and
+ * alignment takes both halves from there together (#14862).
  */
 function convergeSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>): boolean {
   if (isOnRtcAnchor(snapshot.coordinateInfo, anchor)) return false;
@@ -138,7 +141,8 @@ export function convergeFederationRtcFrame(): void {
   // restoring an anchor-framed snapshot onto a refused model or a point cloud
   // would mix two frames in one model.
   for (const [, model] of settled) {
-    if (model.preAlignment && isOnRtcAnchor(model.geometryResult!.coordinateInfo, anchor)) {
+    if (model.preAlignment && !instancedIds.has(model.geometryResult!) && !carriesGpuInstancedGeometry(model.geometryResult!)
+      && isOnRtcAnchor(model.geometryResult!.coordinateInfo, anchor)) {
       convergeSnapshot(model.preAlignment, anchor);
     }
   }

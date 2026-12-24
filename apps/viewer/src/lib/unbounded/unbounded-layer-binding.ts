@@ -176,7 +176,11 @@ export function bindTileLayerIndex(args: {
     if (!isActiveLayer()) return;
     const camera = renderer.getCamera();
     const p = camera.getPosition(), t = camera.getTarget();
-    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z]);
+    const up = camera.getUp();
+    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z], {
+      up: [up.x, up.y, up.z], fovY: camera.getFOV(), aspect: camera.getAspect(),
+      orthoHalfHeight: camera.getProjectionMode() === 'orthographic' ? camera.getOrthoSize() : undefined,
+    });
   });
   renderer.requestRender();
 }

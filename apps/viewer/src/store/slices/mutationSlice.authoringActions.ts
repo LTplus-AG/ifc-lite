@@ -265,8 +265,8 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
     };
     try {
       if (options?.dryRun) return generate(target.editor);
-      // All the spaces with their placements and shapes are one undo step (#14743).
-      return recordResolvedModellingCommit(api, target, generate, undefined, true);
+      // All the spaces with their placements and shapes are one undo step (#14743), or none is written (#14829).
+      return recordResolvedModellingCommit(api, target, editor => editor.runAtomic(generate), undefined, true);
     } catch (err) {
       return failedEdit(refusalFrom(err));
     }

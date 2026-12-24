@@ -25,5 +25,5 @@ export function isMeshlessLandXml(model: FederatedModel): boolean {
 
 /** The frame of the settled models that have meshes. */
 export function meshBearingFrame(models: Iterable<FederatedModel>): CoordinateInfo | null {
-  return sharedRenderFrame([...models].filter((model) => hasSettledGeometry(model) && (model.geometryResult?.meshes.length ?? 0) > 0));
+  return sharedRenderFrame([...models].filter((model) => hasSettledGeometry(model) && !!model.geometryResult?.meshes?.length));
 }

@@ -213,11 +213,20 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 }
 
 const PREFIX = 'ifc-lite:placements:v1:';
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState): void {
+/**
+ * `loading` has the headings that were restored while their models are loading. An old record may still turn out to be
+ * read differently, so nothing is written for its model before that is known: the record stays, and the edit is marked.
+ */
+export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>): void {
   const frame = placementFrameKey(state), key = PREFIX + frame;
   // A model without a place in this session was never moved, turned, locked or restored (undo and reset leave a zero
   // place). What is saved for it may not have been read yet, so it stays (#14889).
-  const placed = new Set([...state.models].flatMap(([id, model]) => state.modelPlacement.placements.has(id) ? [model.sourceContentHash] : []));
+  const placed = new Set<string | undefined>();
+  for (const [id, model] of state.models) {
+    const kept = loading?.get(id);
+    if (kept && !kept.entry.pivotOffset) kept.unsaved = true;
+    else if (state.modelPlacement.placements.has(id)) placed.add(model.sourceContentHash);
+  }
   const manifest = makePlacementManifest(new Map([...state.models].filter(([, model]) => placed.has(model.sourceContentHash))
     .map(([id, model]) => [id, standing(model, state)])), state.modelPlacement.placements, frame);
   // Keep the other sources for later restoration, but replace all records for
@@ -246,47 +255,78 @@ function standing(model: FederatedModel, state: ViewerState): PlacementSource {
     : { sourceContentHash: model.sourceContentHash, geometryResult: { coordinateInfo: placementFrameCoordinateInfo(state) ?? undefined } };
 }
 
+/** The frames that say how a record without an offset is read, as they were when it was read. */
+interface RecordFrames { workspace: CoordinateInfo | null; meshBearing: CoordinateInfo | null }
+const recordFrames = (state: ViewerState): RecordFrames =>
+  ({ workspace: placementFrameCoordinateInfo(state) ?? null, meshBearing: meshBearingFrame(state.models.values()) });
+
 /**
  * `entry` with the offset its pivot was measured from, which records of earlier viewers do not have (#14889). They were
  * saved while the model stood in the workspace's frame. Only a model that is not moved onto that frame, such as a
  * GPU-instanced one, had its pivots in a frame of its own: they are taken as they are.
  */
-function withPivotOffset(entry: PlacementManifestEntry, model: FederatedModel, state: ViewerState): PlacementManifestEntry {
+function withPivotOffset(entry: PlacementManifestEntry, model: FederatedModel, { workspace, meshBearing }: RecordFrames): PlacementManifestEntry {
   if (entry.pivotOffset || !entry.rotation?.angle) return entry;
+  const from = (coordinateInfo?: CoordinateInfo | null) =>
+    ({ ...entry, pivotOffset: pivotFrameOffset({ geometryResult: { coordinateInfo: coordinateInfo ?? undefined } }) });
   const geometry = model.geometryResult;
-  const from = (coordinateInfo: CoordinateInfo) => ({ ...entry, pivotOffset: pivotFrameOffset({ geometryResult: { coordinateInfo } }) });
+  if (!geometry) return from(workspace);
   // Takes over the other frame as a whole, with its `originShift`.
-  const adopted = isMeshlessLandXml(model) ? meshBearingFrame(state.models.values()) : null;
-  if (adopted) return from(adopted);
-  const anchor = realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: placementFrameCoordinateInfo(state) } });
-  if (geometry && anchor && !model.gaussianSplat && rtcConvergeAction(geometry, anchor, () => hasInstancedShards(model.id)) === 'move') {
-    return from({ ...geometry.coordinateInfo, wasmRtcOffset: { ...anchor } });
-  }
-  return { ...entry, pivotOffset: pivotFrameOffset(standing(model, state)) };
+  if (meshBearing && isMeshlessLandXml(model)) return from(meshBearing);
+  const anchor = realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: workspace } });
+  const moves = anchor && !model.gaussianSplat && rtcConvergeAction(geometry, anchor, () => hasInstancedShards(model.id)) === 'move';
+  return from(moves ? { ...geometry.coordinateInfo, wasmRtcOffset: { ...anchor } } : geometry.coordinateInfo);
 }
 
-/** A heading that was restored while its model is loading, and how far its pivot was moved from the saved one. */
-export interface LoadingPivot { entry: PlacementManifestEntry; shift: Translation }
+/** A heading that was restored while its model is loading: the frame the model stands in may not be known yet. */
+export interface LoadingPivot {
+  entry: PlacementManifestEntry;
+  frames: RecordFrames;
+  /** The record's pivot as it is read now, in the frame the model stands in. */
+  pivot: Translation;
+  /** Where the record's pivot and the model's pivots are measured from, as far as known. */
+  saved: Translation;
+  stands: Translation;
+  /** The model was edited, and that is saved when it has loaded ({@link saveWorkspacePlacements}). */
+  unsaved?: boolean;
+}
 
 const isLoading = (model: FederatedModel) => model.loadState === 'pending' || model.loadState === 'streaming-geometry';
-const pivotShift = (entry: PlacementManifestEntry, model: FederatedModel, state: ViewerState) =>
-  subtractTranslation(withPivotOffset(entry, model, state).pivotOffset ?? ZERO_TRANSLATION, pivotFrameOffset(standing(model, state)) ?? ZERO_TRANSLATION);
+const offsets = (entry: PlacementManifestEntry, model: FederatedModel, frames: RecordFrames, state: ViewerState) => ({
+  saved: withPivotOffset(entry, model, frames).pivotOffset ?? ZERO_TRANSLATION, stands: pivotFrameOffset(standing(model, state)) ?? ZERO_TRANSLATION });
 
 /**
- * The frame of a loading model becomes known while it loads, and with it how its saved heading is read (#14889). Returns
- * the placements with the pivots of `loading` where they belong now, history included, so that the model can be locked or
- * moved meanwhile. Has to run in the same step as the model's update: once loaded, the model may be moved right away.
+ * The frame of a loading model becomes known while it loads, and with it how an old record is read (#14889). Returns the
+ * placements with the pivots of `loading` where they belong now, history included, so that the model can be edited
+ * meanwhile: all of a model's pivots follow its frame, and only the record's own follows how that is read. Has to run
+ * in the same step as the model's update: once loaded, the model may be moved right away. `save` says that an edit was
+ * held back until now.
  */
-export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: ViewerState): PlacementState {
-  const deltas = new Map<string, Translation>();
-  for (const [id, { entry, shift }] of loading) {
+export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: ViewerState): { modelPlacement: PlacementState; save: boolean } {
+  const read = new Map<string, Translation>(), restored = new Map<string, Translation>(), framed = new Map<string, Translation>();
+  let save = false;
+  for (const [id, kept] of loading) {
     const model = state.models.get(id);
     if (!model || !state.modelPlacement.placements.has(id)) { loading.delete(id); continue; }
-    const now = pivotShift(entry, model, state);
-    if (!equalTranslation(shift, now)) deltas.set(id, subtractTranslation(shift, now));
-    if (isLoading(model)) loading.set(id, { entry, shift: now }); else loading.delete(id);
+    const { saved, stands } = offsets(kept.entry, model, kept.frames, state);
+    let { pivot } = kept;
+    if (!equalTranslation(saved, kept.saved)) {
+      const delta = subtractTranslation(kept.saved, saved);
+      read.set(id, delta); restored.set(id, pivot);
+      pivot = subtractTranslation(pivot, delta);
+    }
+    if (!equalTranslation(stands, kept.stands)) {
+      const delta = subtractTranslation(stands, kept.stands);
+      framed.set(id, delta);
+      pivot = subtractTranslation(pivot, delta);
+    }
+    if (isLoading(model)) loading.set(id, { ...kept, saved, stands, pivot });
+    else { loading.delete(id); save ||= !!kept.unsaved; }
   }
-  return deltas.size > 0 ? rebasePlacementPivots(state.modelPlacement, deltas) : state.modelPlacement;
+  let { modelPlacement } = state;
+  if (read.size > 0) modelPlacement = rebasePlacementPivots(modelPlacement, read, restored);
+  if (framed.size > 0) modelPlacement = rebasePlacementPivots(modelPlacement, framed);
+  return { modelPlacement, save };
 }
 
 /** What is saved for the workspace's frame, and the key it was saved for. */
@@ -311,19 +351,20 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): {
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>): Map<string, ModelPlacement> {
   const saved = savedManifest(storage, state);
   if (!saved) return new Map();
-  const manifest = parsePlacementManifest(saved.text);
+  const manifest = parsePlacementManifest(saved.text), frames = recordFrames(state);
   manifest.models = manifest.models.flatMap((record) => {
     const models = [...state.models].filter(([, model]) => model.sourceContentHash === record.sourceContentHash);
     if (record.sourceContentHash === null || models.length !== 1) return [];
-    const [id, model] = models[0], entry = withPivotOffset(record, model, state);
+    const [id, model] = models[0], entry = withPivotOffset(record, model, frames);
     if (state.modelPlacement.placements.has(id)) return [];
-    try { pivotFrom(entry, standing(model, state)); }
+    let pivot: Translation;
+    try { pivot = pivotFrom(entry, standing(model, state)); }
     catch (error) {
       // One damaged record must not keep the other models from their places.
       console.warn(`[Reposition] The saved place of "${model.name}" cannot be drawn:`, error);
       return [];
     }
-    if (entry.rotation?.angle && isLoading(model)) loading?.set(id, { entry: record, shift: pivotShift(record, model, state) });
+    if (entry.rotation?.angle && isLoading(model)) loading?.set(id, { entry: record, frames, pivot, ...offsets(record, model, frames, state) });
     return [entry];
   });
   return resolvePlacementManifest(manifest, new Map([...state.models].map(([id, model]) => [id, standing(model, state)])), saved.frame);

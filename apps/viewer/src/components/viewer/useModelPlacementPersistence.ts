@@ -42,7 +42,7 @@ export function useModelPlacementPersistence(): void {
       }
       const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) saveWorkspacePlacements(localStorage, state);
+        if (identityCompleted) saveWorkspacePlacements(localStorage, state, loading.current);
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
@@ -60,7 +60,7 @@ export function useModelPlacementPersistence(): void {
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState());
+      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState(), loading.current);
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
@@ -73,8 +73,8 @@ export function useModelPlacementPersistence(): void {
     if (restoring.current) return;
     // Before anything is saved, and in the same step as the load that made a model's frame known.
     let state = changed;
-    const followed = loading.current.size > 0 && state.models !== previous.models
-      ? followLoadingPivots(loading.current, state) : state.modelPlacement;
+    const { modelPlacement: followed, save: heldBack } = loading.current.size > 0 && state.models !== previous.models
+      ? followLoadingPivots(loading.current, state) : { modelPlacement: state.modelPlacement, save: false };
     if (followed !== state.modelPlacement) {
       for (const [id, placement] of automatic.current) {
         const now = followed.placements.get(id);
@@ -97,12 +97,12 @@ export function useModelPlacementPersistence(): void {
     const frame = placementFrameKey(state);
     const frameChanged = frame !== lastFrameKey.current;
     lastFrameKey.current = frame;
-    if (frameChanged
+    if (!heldBack && (frameChanged
       ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
       : state.models !== previous.models ||
         (state.modelPlacement.placements === previous.modelPlacement.placements &&
-          state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey)) return;
-    try { saveWorkspacePlacements(localStorage, state); }
+          state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
+    try { saveWorkspacePlacements(localStorage, state, loading.current); }
     catch (error) {
       console.warn('[Reposition] Placement persistence failed:', error);
       toast.error(translate('notices.placement.notSaved'));

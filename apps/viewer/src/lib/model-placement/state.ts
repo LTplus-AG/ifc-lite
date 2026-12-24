@@ -242,10 +242,13 @@ export function rotatePlacements(
  *
  * `deltas` is per model, in engineering workspace metres, and names only the
  * models that actually moved; a point moves by `-delta`, like the render-frame
- * origins the convergence shifts.
+ * origins the convergence shifts. With `only`, just the headings about the point
+ * given for a model move: that point was read differently, and no frame moved
+ * (#14889). Compared to the millimetre and without the height, because the panel
+ * shows a rounded X and Y and gives them back when only the angle is edited.
  */
 export function rebasePlacementPivots(
-  state: PlacementState, deltas: ReadonlyMap<string, Translation>,
+  state: PlacementState, deltas: ReadonlyMap<string, Translation>, only?: ReadonlyMap<string, Translation>,
 ): PlacementState {
   if (deltas.size === 0) return state;
   // Preserve the identity of placements whose pivots did not move.
@@ -254,6 +257,8 @@ export function rebasePlacementPivots(
     // A zero angle carries no meaningful pivot (`equalRotation` ignores it), so
     // moving it would only churn history.
     if (!delta || placement.rotation.angle === 0) return placement;
+    const point = only?.get(id), { pivot } = placement.rotation;
+    if (point && Math.hypot(pivot[0] - point[0], pivot[1] - point[1]) > 1e-3) return placement;
     return { ...placement, rotation: { angle: placement.rotation.angle,
       pivot: subtractTranslation(placement.rotation.pivot, delta) } };
   };

@@ -40,7 +40,7 @@ function payloadOf(tileId: number, { pieces = 0, shapes = {}, products = 0 }: Si
  * With `byAge` the oldest tiles make room and each tile gets one try per view, as before there was a ranking. The GPU
  * reports after `fails` steps that the buffer of the tile `broken` failed. Tile `i + 1` has size `sizes[i]` and stands at `at`. The view needs the tiles closest to it most.
  */
-function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => number; ticks?: () => number; frees?: () => number; preview?: Size; byAge?: boolean; broken?: number; fails?: number; unreadable?: number[] } = {}) {
+function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: (id: number) => number; ticks?: () => number; frees?: () => number; preview?: Size; byAge?: boolean; broken?: number; fails?: number; unreadable?: number[] } = {}) {
   const g = globalThis as Record<string, unknown>;
   g.GPUBufferUsage ??= { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
   g.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
@@ -87,7 +87,7 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => n
       async readCachedTile(id) {
         reads.push(id);
         if (options.unreadable?.includes(id)) throw new Error('unreadable');
-        await pause(options.wait?.() ?? 0);
+        await pause(options.wait?.(id) ?? 0);
         // Reads can also end right after one another, while an upload is not finished yet.
         for (let ticks = options.ticks?.() ?? 0; ticks > 0; ticks--) await undefined;
         return payloadOf(id, sizes[id - 1]!);
@@ -214,14 +214,24 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(await look(78), [37, 38, 39, 40]);
   });
 
-  it('remembers what kept a tile out, not what is there when the camera has moved on', async () => {
-    // Seen from 0 there is room for tiles 1 to 4 only. While tile 5 is refused, the camera jumps to the other end, and back again to look from there.
-    for (let steps = 1; steps < 40; steps++) {
-      const { look } = run(Array.from({ length: 12 }, (_, i) => ({ shapes: { [i + 1]: 2 }, at: 2 * i })), { shapes: 8 }, { wait: () => 1 });
-      await look(0, steps);
-      await look(24, steps);
-      assert.deepEqual(await look(9), [3, 4, 5, 6], `after ${steps} steps`);
-    }
+  it('tries a tile again when the one that kept it out came back to another place', async () => {
+    // Eight pages for shapes, and tile 2 lies on pages 3 and 4. Tile 4 needs four in a row. Tile 3 never fits, and is slow.
+    const sizes = [{ at: 0, shapes: { 1: 3 } }, { at: 8, shapes: { 2: 2 } }, { at: 15, shapes: { 3: 12 } }, { at: 16, shapes: { 4: 5 } }, { at: -3, shapes: { 5: 2 } }, { at: 1000, shapes: { 6: 8 } }];
+    const { look } = run(sizes, { shapes: 8 }, { wait: id => id === 3 ? 10 : 0 });
+    assert.deepEqual(await look(4), [1, 2, 5]);
+    assert.deepEqual(await look(12), [1, 2, 5], 'tile 4 matters more than tiles 1 and 5 now, but without them there are only gaps of three pages');
+    assert.deepEqual(await look(1000), [6], 'all others left');
+    // Tile 2 comes back to pages 0 and 1.
+    assert.deepEqual(await look(12), [2, 4]);
+  });
+
+  it('remembers nothing when the camera moves on while a tile waits for its room', async () => {
+    // Tiles 1 and 2 fill the nine pages. Seen from 20 tile 3 gets the room of tile 2, but the camera leaves before the GPU has freed it.
+    const { look } = run([{ at: 0, shapes: { 1: 7 } }, { at: -80, shapes: { 2: 2 } }, { at: 100, shapes: { 3: 2 } }], { shapes: 9 }, { frees: () => 40 });
+    assert.deepEqual(await look(-60), [1, 2]);
+    assert.deepEqual(await look(20, 20), [1]);
+    assert.deepEqual(await look(-60), [1, 2]);
+    assert.deepEqual(await look(20), [1, 3]);
   });
 
   it('does not count tiles that could not be read', async () => {

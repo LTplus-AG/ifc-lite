@@ -28,6 +28,11 @@ export class TileSizes {
 
   refuse(tileId: number, beside: readonly number[]): void { this.refusedBeside.set(tileId, beside); }
 
+  /** The tile came in. If it was there before, it may lie elsewhere in the memory now, and leave a longer gap. */
+  entered(tileId: number): void {
+    for (const [refused, beside] of this.refusedBeside) if (beside.includes(tileId)) this.refusedBeside.delete(refused);
+  }
+
   /**
    * Tells for the tiles of a view, asked from the most important one on, which of them are worth loading.
    *
@@ -36,7 +41,7 @@ export class TileSizes {
    * proved too large counts, not a failed read. One that is small enough starts the count again, also when it only lacks
    * room for shapes.
    *
-   * A tile that was refused stays out while the tiles that kept it out are all there and still more important, whichever
+   * A tile that was refused stays out while the tiles that kept it out all stay and are still more important, whichever
    * memory was full. More tiles beside them never make room. So a moving camera does not load it again for nothing.
    */
   inOrder(layer: Pick<UnboundedTileLayer, 'hasTile' | 'fitsBeside'>, attempted: ReadonlySet<number>): (tileId: number, products: number) => boolean {

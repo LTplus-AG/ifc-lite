@@ -300,7 +300,10 @@ export class TileDemand {
       const spare = this.lessImportant(id);
       done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
       // At once: a load that runs beside this one may need the room.
-      if (done) this.resident.add(id);
+      if (done) {
+        this.resident.add(id);
+        this.sizes.entered(id);
+      }
       for (const key of spare) {
         if (layer.hasTile(key)) continue;
         this.resident.delete(key);

@@ -103,6 +103,18 @@ describe.each(Object.entries(ways))('a room in square feet, cut with the %s', (_
     expect((await saved(s, room)).slice(0, 4)).toEqual([sqft(7.5), sqft(7.5), sqft(7.5), sqft(7.5)]);
   });
 
+  it('leaves the unit of every other quantity as it is', async () => {
+    // Areas in m² in a file in feet: one the cut writes, and one it does not.
+    const { s, room } = await roomInFeet(text => text.replace(/(IFCQUANTITYAREA\('GrossFloorArea',\$,)\$,[^,)]+/, '$1#63,12.')
+      .replace(/(=IFCELEMENTQUANTITY\('[^']+',[^,]*,'Qto_SpaceBaseQuantities',[^(]*\()/, '$1#901,')
+      .replace('ENDSEC;\nEND-ISO', "#901=IFCQUANTITYAREA('GrossWallArea',$,#63,42.,$);\nENDSEC;\nEND-ISO"));
+    const wall = (session: Session) => session.view.getQuantitiesForEntity(room).flatMap(set => set.quantities).find(({ name }) => name === 'GrossWallArea');
+    expect(wall(s)).toMatchObject({ value: 42, explicitUnitSiScale: 1 });
+    cut(s, room);
+    expect(wall(s)).toMatchObject({ value: 42, explicitUnitSiScale: 1 });
+    expect(wall(await openRooms(s.save()))).toMatchObject({ value: 42, explicitUnitSiScale: 1 });
+  });
+
   /** The planned areas of a room in the saved file, each with its unit as written: `$` or a reference. */
   const plannedIn = (text: string, value: string) => [...text.matchAll(/PlannedArea',\$,IFCREAL\(([^)]*)\),([^)]*)\)/g)]
     .filter(([, , unit]) => unit === value).map(([, area]) => Number(Number(area).toFixed(5)));

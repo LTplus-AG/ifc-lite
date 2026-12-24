@@ -79,6 +79,20 @@ describe.each(['session', 'file'] as const)('#14892 with a model from the %s', o
     expect(missingRefs(text)).toEqual([]);
   });
 
+  it('follows a place that was edited by attribute name', async () => {
+    const { s, rooms, chair, desk } = await start(origin, {});
+    const relationOf = (id: number) => Number([...s.save().matchAll(/#(\d+)=IFCREL(?:AGGREGATES|CONTAINEDINSPATIALSTRUCTURE)\(.*\);/g)].find(([line]) => line.includes(`(#${id})`))![1]);
+    s.editor.setAttribute(relationOf(rooms.inner), 'RelatingObject', `#${rooms.outer}`);
+    s.editor.setAttribute(relationOf(desk), 'RelatingStructure', `#${rooms.outer}`);
+    const moved = s.save();
+    expect([wholesOf(moved, rooms.inner), containersOf(moved, desk)]).toEqual([[rooms.outer], [rooms.outer]]);
+    expect(removeProductRecorded(s.store, s.editor, rooms.outer)).toBe(true);
+    const text = s.save();
+    expect(wholesOf(text, rooms.inner)).toEqual([STOREY]);
+    for (const id of [chair, desk]) expect(containersOf(text, id), `#${id}`).toEqual([STOREY]);
+    expect(missingRefs(text)).toEqual([]);
+  });
+
   it('one undo puts everything back', async () => {
     const { s, rooms, chair } = await start(origin, { inner: 'outer' });
     recordCompoundMutation(s.view, draft => merge(s, rooms, draft));

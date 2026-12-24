@@ -6,7 +6,7 @@ import { iterateEffectiveEntities } from '@ifc-lite/data';
 import { effectiveStoreyResolver, type IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { effectiveSpatialContext } from './effective-storey.js';
-import { readAttributes } from './placement-core.js';
+import { readRelationAttributes } from './placement-core.js';
 import { refToken } from '../copy-frame.js';
 import { asRef, refList } from '../style-entity-reader.js';
 
@@ -40,11 +40,12 @@ export function rehomeSpaceContents(dataStore: IfcDataStore, editor: StoreEditor
   if (removed.size === 0) return;
   const view = editor.getMutationView(), stays = (id: number) => !removed.has(id) && !view.isDeleted(id);
   // In the order of the file, then as created: of several places, the first one declared can matter.
+  // @raw-entity-enumeration-ok position in the file only; the records themselves come from the effective iterator below
   const offsetOf = (id: number) => view.hasNewEntity(id) ? Infinity : dataStore.entityIndex.byId.get(id)?.byteOffset ?? Infinity;
   const records = Array.from(iterateEffectiveEntities(dataStore, view, Object.keys(HOLDING)), record => ({ ...record, at: offsetOf(record.expressId) }))
     .sort((a, b) => a.at === b.at ? 0 : a.at - b.at);
   const relations: Relation[] = records.flatMap(({ expressId, type }) => {
-    const holding = type.toUpperCase() as Holding, attrs = readAttributes(dataStore, view, editor, expressId);
+    const holding = type.toUpperCase() as Holding, attrs = readRelationAttributes(dataStore, view, editor, expressId);
     const place = asRef(attrs?.[HOLDING[holding].place]);
     return attrs && place !== null && !view.isDeleted(place) ? [{ expressId, holding, place, held: refList(attrs[HOLDING[holding].held]) }] : [];
   });

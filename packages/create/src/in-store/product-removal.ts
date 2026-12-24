@@ -9,7 +9,7 @@
  * of them and redo removes them again. */
 import { effectiveReferencers, HOST_FEATURE_RELATIONS } from '@ifc-lite/export/step-records';
 import { recordCompoundMutation, StoreEditor } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis3d, composeFrame, refId } from './host-geometry-frame.js';
 import { retireProductPlacement, retireProductShape } from './product-shape-retire.js';
@@ -64,7 +64,7 @@ const featureTie = (reader: AnchorEntityReader, entity: { readonly type: string 
  * relationships that tie them to it. `removedId` is the host, or one of these relationships itself (#14854). A feature
  * another host still has through the same kind of relationship stays, as in the Rust delete (`plan/delete/unhost.rs`). So
  * does the feature of a relationship the file's schema does not declare (`IfcRelAdheresToElement` before IFC4X3), where
- * nothing says that it needs a host. */
+ * nothing says that it needs a host, and whatever a malformed relationship names that is no feature, such as a wall. */
 function hostedFeatures(reader: AnchorEntityReader, removedId: number): { features: number[]; relationships: number[] } {
   const ties = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
     const entity = reader.entity(id);
@@ -72,6 +72,7 @@ function hostedFeatures(reader: AnchorEntityReader, removedId: number): { featur
     const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];
     return [{ id, type, host: refId(slot(hostAttr)), features: new Set(refs(slot(featureAttr))) }];
   }));
+  const isFeature = (id: number) => getInheritanceChainAcrossSchemas(reader.entity(id)?.type ?? '').includes('IfcFeatureElement');
   const relationships: number[] = [];
   const gone = new Set([removedId]);
   // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
@@ -79,7 +80,7 @@ function hostedFeatures(reader: AnchorEntityReader, removedId: number): { featur
     if (tie.host !== host && tie.id !== host) continue;
     if (tie.id !== removedId) relationships.push(tie.id);
     for (const feature of tie.features) {
-      if (!ties.some(other => other.type === tie.type && other.features.has(feature) && other.id !== removedId && !gone.has(other.host ?? -1))) gone.add(feature);
+      if (isFeature(feature) && !ties.some(other => other.type === tie.type && other.features.has(feature) && other.id !== removedId && !gone.has(other.host ?? -1))) gone.add(feature);
     }
   }
   gone.delete(removedId);

@@ -354,6 +354,22 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('removing only the relation
   });
 });
 
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('a relationship that names a wall as the opening (#14854, %s)', schema => {
+  const malformed = model(schema).replace('#50=IFCRELVOIDSELEMENT(\'0000000000000000000050\',$,$,$,#20,#40);', '#50=IFCRELVOIDSELEMENT(\'0000000000000000000050\',$,$,$,#20,#90);');
+
+  it.each([['the relationship', 50], ['the host', 20]])('removing %s keeps that wall with its placement and shape', async (_, id) => {
+    expect(malformed).toContain('#20,#90);');
+    const s = await open(malformed, schema);
+    const before = s.exported();
+    const removed = s.remove(id);
+    expect(removed).toContain(50);
+    for (const kept of [90, 91, 92, 93, 94, 95, 96]) expect(s.has(kept), `#${kept} kept`).toBe(true);
+    if (id === 50) expect(removed).toEqual([50]);
+    s.undo();
+    expect(s.exported()).toBe(before);
+  });
+});
+
 describe('removing only the relationship of a projection or a surface feature (#14854)', () => {
   it('takes the projection with the surface feature on it', async () => {
     const s = await open(hostedModel({ nested: true }), 'IFC4X3');

@@ -100,8 +100,7 @@ fn assert_whole(name: &str, mesh: &Mesh, triangles: usize, expected: f64) {
     assert!((found - expected).abs() <= 1e-4 * expected, "{name}: {found}, expected {expected}");
 }
 
-/// A 10 mm bar divided so finely that an ear of its cap is 8 um high, as in the
-/// railings of the FZK house.
+/// A 10 mm bar divided so finely that an ear of its cap is 8 um high.
 #[test]
 fn a_finely_divided_bar_keeps_its_caps() {
     for n in [36, 72, 108, 180] {

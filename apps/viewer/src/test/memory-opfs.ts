@@ -95,7 +95,7 @@ export class MemoryOpfs {
     };
     const { files } = this;
     return {
-      async *entries() { for (const name of [...files.keys()]) yield [name, { kind: 'file', getFile: async () => (await this.getFileHandle(name)).getFile() }]; },
+      async *entries(this: FileSystemDirectoryHandle) { for (const name of [...files.keys()]) yield [name, { kind: 'file', getFile: async () => (await this.getFileHandle(name)).getFile() }]; },
       getDirectoryHandle: async () => this.folder(owner),
       getFileHandle: async (name: string, options?: { create?: boolean }) => {
         if (!options?.create) require(name);

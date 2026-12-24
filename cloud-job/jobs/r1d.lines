@@ -1,0 +1,4 @@
+bash ~/runner/cloud-job/r1-probe.sh 467b152127c7b23e34be5674eb1b24748e44ae50 > /dev/null
+cargo clippy -p ifc-lite-geometry --all-targets -- -D warnings
+cargo test -p ifc-lite-geometry --no-fail-fast
+cargo test -p ifc-lite-processing --no-fail-fast --test void_cut_lower_edge_step --test void_cut_long_chase --test void_cut_thin_remainder --test void_cut_touching_opening --test mesh_determinism --test placement_invariant_voids

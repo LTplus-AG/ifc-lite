@@ -86,6 +86,7 @@ export const noticesDe = {
   'notices.export.typesNotWritten': { one: '{count} Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },
   'notices.export.parametricLeftOut': { one: '{count} Bauteil ist ohne seine parametrischen Daten in der Datei: {names}', other: '{count} Bauteile sind ohne ihre parametrischen Daten in der Datei: {names}' },
   'notices.export.globalIdsLeftOut': { one: 'Die neue GlobalId von {count} Bauteil ist nicht in der Datei, die die alte behält, damit sie zur Quelle passt: {names}', other: 'Die neuen GlobalIds von {count} Bauteilen sind nicht in der Datei, die die alten behält, damit sie zur Quelle passt: {names}' },
+  'notices.export.groupMembersLeftOut': { one: 'Die Datei sagt nicht, was zu {count} Gruppe gehört, denn IFCX kennt nur die Mitglieder von Systemen: {names}', other: 'Die Datei sagt nicht, was zu {count} Gruppen gehört, denn IFCX kennt nur die Mitglieder von Systemen: {names}' },
   'notices.export.ifcx': 'IFCX exportiert. Knoten: {nodes}, Netze: {meshes}, Eigenschaften: {properties}',
   'notices.export.csv.entities': 'Entitäten als CSV exportiert',
   'notices.export.csv.properties': 'Eigenschaften als CSV exportiert',

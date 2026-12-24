@@ -150,8 +150,18 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
 
   it('a type that was not edited is not called changed', () => {
     const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
-    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [] }, false),
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [] }, false),
       ['1 type is not in the file, which holds only the elements themselves: Type W']);
+  });
+
+  it('a group that is no system is named, as IFCX cannot say what belongs to it (#14922)', async () => {
+    const records = `#70=IFCGROUP('${guid(70)}',$,'Lot 1',$,$);\n#71=IFCRELASSIGNSTOGROUP('${guid(71)}',$,$,$,(#50),$,#70);\n`
+      + `#72=IFCSYSTEM('${guid(72)}',$,'Air',$,$);\n#73=IFCRELASSIGNSTOGROUP('${guid(73)}',$,$,$,(#50),$,#72);\nENDSEC;\nEND-ISO`;
+    seed([model('A', await parseStep(new TextEncoder().encode(source(0).replace('ENDSEC;\nEND-ISO', records))), { schemaVersion: 'IFC5' })]);
+    await run();
+    assert.match(said[0], /^info: /);
+    await waitFor(() => shell().includes('The file does not say what belongs to 1 group, because IFCX can only state the members of systems: Lot 1'), 'the group is not named');
+    assert.match(await written[0].text(), /partofsystem/);
   });
 
   it('changes only: an edited GlobalId is named, as the file keeps the old one; a full export has it', async () => {

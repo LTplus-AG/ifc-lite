@@ -229,6 +229,13 @@ export interface FederatedModel extends ModelLoadReportFields {
    */
   alignmentReference?: ModelSpatialPlacement;
   /**
+   * The model's own georeference that alignment used; set and cleared together
+   * with `alignmentReference`. A georeference edit moves no mesh until a
+   * re-align either, so an element meshed again goes through this record, not
+   * through the georeference as it is edited by then (#14950).
+   */
+  alignmentSource?: ModelSpatialReference;
+  /**
    * Where the model's GPU-instanced parts are drawn after that alignment
    * (#14862). Their shard bytes stay as loaded, so this record is what moves
    * them; set and cleared together with `alignmentReference`.

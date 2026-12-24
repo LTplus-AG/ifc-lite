@@ -18,41 +18,32 @@ const georef: ModelSpatialPlacement = {
     projectedCRS: { id: 4, name: 'EPSG:2056' }, lengthUnitScale: 1,
   }),
 };
-for (const replacement of [false, true]) it(`refuses the old frame after a pending realignment loses its federation (replacement: ${replacement}, #4226)`, async () => {
-  useViewerStore.setState({ ...fixtureModels(fixtureModel('old')), modelPlacement: emptyPlacementState() });
-  const snapshot = useViewerStore.getState().models;
-  let resume!: () => void;
-  const pending = new Promise<void>((resolve) => { resume = resolve; });
-  const completion = pending.then(() => commitRealignmentFrame(snapshot, georef));
-  useViewerStore.setState({ models: replacement ? new Map([['old', fixtureModel('old')]]) : new Map(), modelPlacement: emptyPlacementState() });
-  resume();
-  assert.equal(await completion, false);
-  assert.equal(useViewerStore.getState().modelPlacement.realignedFrameKey, null, 'fresh workspace never adopts the completed old job frame');
-});
-it('accepts status updates on the same federation and preserves explicit model offsets (#4226)', () => {
+it('writes the records and the frame in one store update, and preserves explicit model offsets (#4226, #14950)', () => {
   useViewerStore.setState({ ...fixtureModels(fixtureModel('m')), modelPlacement: emptyPlacementState() });
-  const snapshot = useViewerStore.getState().models;
   const state = useViewerStore.getState();
   state.openReposition(['m']); state.previewModelTranslation([1, 2, 3]); state.applyModelTranslation();
-  useViewerStore.getState().updateModel('m', { federationAlignmentStatus: 'anchor' });
-  assert.equal(commitRealignmentFrame(snapshot, georef), true);
+  const seen: unknown[] = [];
+  const stop = useViewerStore.subscribe(({ models, modelPlacement }) => seen.push([models.get('m')?.federationAlignmentStatus, modelPlacement.realignedFrameKey !== null]));
+  commitRealignmentFrame(georef, new Map([['m', { federationAlignmentStatus: 'anchor' }]]));
+  stop();
+  assert.deepEqual(seen, [['anchor', true]]);
   assert.match(useViewerStore.getState().modelPlacement.realignedFrameKey!, /EPSG:2056/);
   assert.deepEqual(useViewerStore.getState().modelPlacement.placements.get('m')?.translation, [1, 2, 3]);
 });
 
 it('keeps the same coordinate frame across renamed or revised anchors (#4226)', () => {
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('old'), sourceFingerprint: 'old.ifc:abc' }), modelPlacement: emptyPlacementState() });
-  commitRealignmentFrame(useViewerStore.getState().models, georef);
+  commitRealignmentFrame(georef);
   const frame = useViewerStore.getState().modelPlacement.realignedFrameKey;
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('new'), sourceFingerprint: 'new.ifc:xyz' }), modelPlacement: emptyPlacementState() });
-  commitRealignmentFrame(useViewerStore.getState().models, georef);
+  commitRealignmentFrame(georef);
   assert.equal(useViewerStore.getState().modelPlacement.realignedFrameKey, frame);
-  commitRealignmentFrame(useViewerStore.getState().models, { ...georef, spatialReference: {
+  commitRealignmentFrame({ ...georef, spatialReference: {
     ...georef.spatialReference, localToProjected: { ...georef.spatialReference.localToProjected!, scaleX: 0.001 },
   } });
   assert.notEqual(useViewerStore.getState().modelPlacement.realignedFrameKey, frame);
   // An IfcMapConversionScaled factor changes the frame as much as Scale does (#4615).
-  commitRealignmentFrame(useViewerStore.getState().models, { ...georef, spatialReference: {
+  commitRealignmentFrame({ ...georef, spatialReference: {
     ...georef.spatialReference, localToProjected: { ...georef.spatialReference.localToProjected!, scaleZ: 2 },
   } });
   assert.notEqual(useViewerStore.getState().modelPlacement.realignedFrameKey, frame);

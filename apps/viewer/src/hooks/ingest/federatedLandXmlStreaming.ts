@@ -10,7 +10,8 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { useViewerStore } from '../../store/index.js';
 import { createCoordinateInfo, createEmptyBounds, type Bounds3D } from '../../utils/localParsingUtils.js';
-import { findReferenceSpatialModel, type FederationAlignmentStatus, type ModelSpatialPlacement } from './federationAlign.js';
+import { type FederationAlignmentStatus, type ModelSpatialPlacement } from './federationAlign.js';
+import { standingReference } from './realignReference.js';
 import { alignLandXmlComponent } from './federationComponentAlignment.js';
 import { boundsFitLandXmlPrecisionBatch, boundsFitRenderFrame, declaredCrsOf, deriveLandXmlRenderFrameFromMeasurement, landXmlFrameRefusal,
   meshRenderFrameBounds, renderFrameDistanceMetres, type LandXmlDeclaredCrs, type LandXmlRenderFramePlan } from './landXmlRenderFrame.js';
@@ -107,7 +108,7 @@ export class FederatedLandXmlStreamingPlan implements FederatedLandXmlStreamingF
   coordinateInfo: CoordinateInfo;
 
   constructor(private readonly options: FederatedLandXmlStreamingOptions) {
-    this.reference = findReferenceSpatialModel()?.placement ?? null;
+    this.reference = standingReference();
     this.fallbackFrame = this.reference?.coordinateInfo
       ?? sharedRenderFrame(useViewerStore.getState().models.values())
       ?? null;

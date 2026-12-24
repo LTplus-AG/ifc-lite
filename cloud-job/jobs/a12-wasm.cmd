@@ -1,0 +1,1 @@
+bash -c 'r=0; bash '"$HERE"'/meshes/wasm.sh test dd82869426ac87ca4d9652aa0661110c9d3a7d38 614ab9c7f6c58237ddb68b09f7e3188e305e915b || r=1; bash '"$HERE"'/meshes/wasm.sh size main=4ac5bb01bda6775d398ff47dfcc04359cc479e68 base=3d8214beb0e1a4e120f8a3a84999927208d9054a f14552=50cd6f1be156a065601344b6d825956ffdae2312 f14533=4180cce4c9e29d5af7c258dc100ea2e3b49f0474 || r=1; exit $r'

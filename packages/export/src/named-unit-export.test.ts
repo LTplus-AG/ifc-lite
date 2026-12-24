@@ -150,6 +150,16 @@ describe('units of a set that is written again', () => {
     expect(saved.warnings).toEqual([]);
   });
 
+  it('says that an unedited range and a renamed member lose a unit whose record was deleted', async () => {
+    const model = await open(file(["#71=IFCPROPERTYBOUNDEDVALUE('Range','kept',IFCLENGTHMEASURE(9.),IFCLENGTHMEASURE(4.),#30,$);"]).replace('(#41,', '(#71,#41,'));
+    model.view.renameProperty([BEAM], { psetName: 'Pset_Own', propName: 'Length' }, { psetName: 'Pset_Own', propName: 'Long' });
+    model.view.deleteEntity(30);
+    const { text, warnings } = await save(model);
+    expect(text).toContain("('Range','kept',IFCLENGTHMEASURE(9.),IFCLENGTHMEASURE(4.),$,$)");
+    expect(text).toContain("('Long',$,IFCLENGTHMEASURE(30.),$)");
+    for (const name of ['Range', 'Long']) expect(warnings.filter(w => w.includes('The unit "#30" ') && w.includes(`Pset_Own.${name} of`)), name).toHaveLength(1);
+  });
+
   it('writes a quantity without its unit once the edit removes it', async () => {
     const model = await open();
     model.view.setQuantity(BEAM, 'Qto_Own', 'Length', 0.03, QuantityType.Length, null);

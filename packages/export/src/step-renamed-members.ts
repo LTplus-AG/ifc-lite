@@ -112,15 +112,28 @@ export function collectRenameSources(
   return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };
 }
 
-/** A copied member record, with the values that were rounded in it and the messages about edits it refused. */
-export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: string[] }
+const UNIT_SLOTS: Readonly<Record<string, readonly number[]>> = {
+  IFCPROPERTYSINGLEVALUE: [3], IFCPROPERTYLISTVALUE: [3], IFCPROPERTYBOUNDEDVALUE: [4], IFCPROPERTYTABLEVALUE: [5, 6],
+};
 
-/** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */
+/** The slots of a property record that name a unit the session deleted; it is copied without them (#14672). */
+export function deletedUnitSlots(view: MutablePropertyView | null, type: string, slots: readonly unknown[]): number[] {
+  return (UNIT_SLOTS[type.toUpperCase()] ?? []).filter((slot) => {
+    const id = Number(String(slots[slot]).trim().replace('#', ''));
+    return id > 0 && view?.isDeleted?.(id) === true;
+  });
+}
+
+/** A copied member record, with the values that were rounded in it and the messages about edits it refused. */
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: string[]; lostUnits: string[] }
+
+/** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim, but not a deleted unit. */
 export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {
   const refused: string[] = [];
   const current = currentSetRecord(ctx, source, refused);
   const record = current && readStepSlots(current.text);
   if (!current || !record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
   const slots = [`'${escapeStepString(name)}'`, ...record.slots.slice(1)];
-  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded, refused };
+  const lostUnits = deletedUnitSlots(ctx.mutationView, record.type, slots).map((slot) => slots.splice(slot, 1, '$')[0]);
+  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded, refused, lostUnits };
 }

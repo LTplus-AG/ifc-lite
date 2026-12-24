@@ -191,12 +191,14 @@ export function generatePropertySetEntities(
       const unitOccurrence = unitOccurrences.get(prop.name) ?? 0;
       if (units) unitOccurrences.set(prop.name, unitOccurrence + 1);
       const source = rows?.[occurrence];
-      if (source && canReferenceSourceMember(source.id, source.name !== prop.name)) {
-        if (source.name === prop.name) {
+      const asIs = source?.name === prop.name && !source.losesUnit;
+      if (source && canReferenceSourceMember(source.id, !asIs)) {
+        if (asIs) {
           propertyIds.push(source.id);
         } else {
           const id = ctx.allocateExpressId();
           const copy = renamedMemberLine(ctx, source.id, id, prop.name);
+          for (const unit of copy.lostUnits) unitReference(ctx, unit, effective, { measure: undefined, subject: `${pset.name}.${prop.name}`, entityId });
           lines.push(copy.line);
           memberCopies.push(copy);
           propertyIds.push(id);

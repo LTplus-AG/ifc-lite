@@ -38,6 +38,7 @@ import {
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { deletedUnitSlots } from './step-renamed-members.js';
 import type { LiveMember } from './step-pset-live-members.js';
 import { readLeadingGuid } from './merged-guid.js';
 
@@ -191,7 +192,7 @@ export class SharedSetDetachments {
 }
 
 /** Reuse by destination name. A different source name requires a renamed copy. */
-export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
+export type SourceMember = Pick<LiveMember, 'id' | 'name'> & { readonly losesUnit?: boolean };
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
 /** True when `mut` is a rename DELETE that hides member `id` (no named ids means every member at the key). */
@@ -235,7 +236,8 @@ export function unmodifiedSourceMembers(
     const name = overlayMemberName(view, entityId, setName, member);
     const mut = view.getPropertyMutation(entityId, setName, name);
     if (mut !== undefined && !deletePassesThroughMember(mut, id)) continue;
-    const entry = reusable === false ? null : { id, name };
+    const losesUnit = deletedUnitSlots(view, member.record.type, member.record.attributes).length > 0;
+    const entry = reusable === false ? null : { id, name, losesUnit };
     const rows = found.get(name);
     if (rows) rows.push(entry);
     else found.set(name, [entry]);
@@ -380,7 +382,7 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
         occurrences.set(prop.name, index + 1);
         // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
         const row = rows[index];
-        if (row?.name === prop.name) pass.skipPropertySetIds.delete(row.id);
+        if (row?.name === prop.name && !row.losesUnit) pass.skipPropertySetIds.delete(row.id);
       }
     }
   }

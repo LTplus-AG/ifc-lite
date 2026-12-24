@@ -357,20 +357,19 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
     void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
 
-    const supersession = revalidateAgainst ? watchLoadSupersession('any') : null;
+    const supersession = watchLoadSupersession('any');
     runAfterModelSettled(
       { job: 'opfs-revalidate', modelId, store: dataStore },
       () => {
-        if (isStale()) { supersession?.stop(); return; }
+        if (isStale()) { supersession.stop(); return; }
         const identity = startLoadSourceIdentity(modelId, file, isStale);
-        if (!revalidateAgainst || !supersession) return;
         void revalidateServedCacheHit({
           file, target, modelId, identity, cacheKey: adoptedEntry.key, expectedHash: revalidateAgainst,
           supersession,
           deleteEntry: () => deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName),
         });
       },
-      () => supersession?.stop(),
+      () => supersession.stop(),
     );
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
       const release = stream.release;

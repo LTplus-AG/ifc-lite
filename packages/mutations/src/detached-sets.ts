@@ -8,6 +8,17 @@ type Kind = SetOverlaySnapshot['kind'];
 export interface DetachedSet { kind: Kind; name: string; globalId: string; expressId?: number }
 export type DetachedSets = Map<number, Map<string, DetachedSet>>;
 
+/** What `deletePropertySet` deletes: without options every set of the name, or one source set. With
+ * `besidePredefined` the name may also be that of a predefined set, which then stays (#14924). */
+export type PropertySetDeletion = { globalId?: string; besidePredefined?: undefined } | { besidePredefined: true; globalId?: undefined };
+
+export function deletesByName(options: PropertySetDeletion | undefined): boolean {
+  if (options?.besidePredefined && options.globalId !== undefined) {
+    throw new TypeError('A set deletion takes either a GlobalId or besidePredefined, not both.');
+  }
+  return options === undefined || options.besidePredefined === true;
+}
+
 export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
-import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET, propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { readFileRecord } from '../step-record-attrs.js';
 import { carryDetachedSets } from '../deleted-definitions.js';
 
@@ -54,9 +54,12 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');
   writesByEditor.set(editor, total);
   for (const target of targets) {
-    const existingProperties = new Set(view.getForEntity(target).map(set => set.name));
+    const targetSets = view.getForEntity(target), existingProperties = new Set(targetSets.map(set => set.name));
+    // The inputs of a parametric object are read-only: such a target keeps its own, whatever the source changed in a set of that name.
+    const inputs = targetSets.some(set => set.globalId === PARAMETER_VALUES_SET) ? PARAMETER_VALUES_SET : undefined;
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
     for (const set of properties) {
+      if (set.name === inputs) continue;
       if (existingProperties.has(set.name)) {
         carrySharedPropertyEdits(view, source, target, set);
         continue;
@@ -74,18 +77,19 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
     carryDetachedSets(store, editor, target, changes);
+    // The target may share a predefined set of the name, which stays (#14924).
     for (const { kind, setName, setGlobalId } of changes) {
-      if (setName === undefined || setGlobalId !== undefined) continue;
-      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
+      if (setName === undefined || setName === inputs || setGlobalId !== undefined) continue;
+      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName, { besidePredefined: true }));
       if (kind === 'qset-deleted' && !existingQuantities.has(setName)) retainDeletedSet(view, view.deleteQuantitySet(target, setName));
     }
     for (const change of changes) {
-      if (!change.deleted || change.setName === undefined) continue;
-      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName));
+      if (!change.deleted || change.setName === undefined || change.setName === inputs) continue;
+      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName, { besidePredefined: true }));
       if (change.kind === 'quantity' && !quantities.some(set => set.name === change.setName)) retainDeletedSet(view, view.deleteQuantitySet(target, change.setName));
     }
     for (const set of quantities) {
-      if (existingQuantities.has(set.name)) continue;
+      if (set.name === inputs || existingQuantities.has(set.name)) continue;
       const mutation = view.createQuantitySet(target, set.name, set.members.map(quantity => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantity.unit })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isQuantitySetDeleted(source, set.name)) retainDeletedSet(view, mutation);

@@ -50,8 +50,8 @@ export interface Mutation {
   renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
   /** Property set or quantity set name */
   psetName?: string;
-  /** Restrict a set deletion to this source GlobalId (#13829). */
-  setGlobalId?: string;
+  setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
+  besidePredefined?: true; // This set deletion keeps a predefined set of the name, also when replayed (#14924).
   setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;

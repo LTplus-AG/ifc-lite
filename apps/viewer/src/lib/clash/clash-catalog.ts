@@ -23,7 +23,7 @@ import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
-import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
+import type { GeometryOwnerScene } from '@/lib/geometry-backing/geometry-owner-residency';
 import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -45,6 +45,7 @@ import {
 import { CatalogColumnBuilder } from './clash-catalog-columns';
 import { isNonClashableTag } from './clash-non-clashable';
 import { yieldSlice, type ClashCatalog, type FlatPartRef, type PrototypeEntry } from './clash-catalog-geom';
+import { assertShapesHeld, ClashShapesReleasedError, modelsToReadBack, needsReadback } from './clash-released-shapes';
 export { yieldSlice };
 
 const SLICE_BUDGET_MS = 2;
@@ -62,21 +63,6 @@ function addOrigins(
   return [bx + delta[0], by + delta[1], bz + delta[2]];
 }
 
-/** Check whether any model in scope has released CPU geometry (flat OR instanced-only). */
-export function scopeNeedsReleasedReadback(modelIds?: ReadonlySet<string>): boolean {
-  const state = useViewerStore.getState();
-  const scene = getGlobalRenderer()?.getScene();
-  const indices = modelIndices(state.models);
-  for (const [modelId, model] of state.models) {
-    if (modelIds && !modelIds.has(modelId)) continue;
-    const ownerIdx = indices.get(modelId) ?? 0;
-    if (geometryOwnerNeedsReadback(model.geometryResult?.meshes ?? [], scene, ownerIdx)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Build the zero-materialization clash catalog, yielding every <= 2 ms. */
 export async function buildClashCatalog(
   signal?: AbortSignal,
@@ -86,10 +72,12 @@ export async function buildClashCatalog(
   const begun = useViewerStore.getState();
   const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
-  if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun), modelIds, undefined, { stored: 'skip' });
+  // Fixed before anything is read back: a model released while the others are read is not among them.
+  const readBack = modelsToReadBack(modelIds);
+  if (readBack.size > 0) {
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack), modelIds, undefined, { stored: 'skip' });
   }
-  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun);
+  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun, readBack);
 }
 
 type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
@@ -110,6 +98,7 @@ async function buildClashCatalogInner(
   releasedContext: ReleasedExportContext | undefined,
   storedModels: StoredModels,
   begun: ViewerState,
+  read: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
   assertUnchanged(begun, state);
@@ -119,6 +108,8 @@ async function buildClashCatalogInner(
   const snap = !releasedContext && scene && typeof scene.getInstancedClashSnapshot === 'function'
     ? scene.getInstancedClashSnapshot()
     : null;
+  const sceneReleased = () => (scene as GeometryOwnerScene | undefined)?.isGeometryDataReleased?.() ?? false;
+  const sceneWasReleased = sceneReleased();
   const ownerIndexMap = modelIndices(state.models);
   const singleModel = state.models.size <= 1;
   const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
@@ -149,7 +140,12 @@ async function buildClashCatalogInner(
   const dvByTpl = new Map<TemplateLike, DataView>();
   let sliceStart = performance.now();
 
+  const inScope = [...startModels.keys()].filter((id) => !modelIds || modelIds.has(id));
+  // A release in the scene empties the instances in place; one in the store can install a new models Map around the same models.
+  const releasedMeanwhile = () => (snap !== null && !sceneWasReleased && sceneReleased())
+    || (useViewerStore.getState().models !== startModels && inScope.some((id) => !read.has(id) && needsReadback(useViewerStore.getState(), id)));
   const checkFrameCurrent = () => {
+    if (releasedMeanwhile() && !signal?.aborted) throw new ClashShapesReleasedError();
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     const cur = useViewerStore.getState();
     if (cur.modelPlacement.revision !== startPlacementRev || !sameShapes(startModels, cur.models)) {
@@ -171,6 +167,7 @@ async function buildClashCatalogInner(
     const geometryResult = model.geometryResult;
     if (!store || !geometryResult) continue;
 
+    if (!read.has(modelId) && needsReadback(useViewerStore.getState(), modelId)) throw new ClashShapesReleasedError(modelId);
     const modelSlot = modelIdList.length;
     modelIdList.push(modelId);
     modelNameList.push(model.name);
@@ -207,6 +204,7 @@ async function buildClashCatalogInner(
     for (let i = 0; i < sourceMeshes.length; i += 1) {
       if ((i & 255) === 0) await maybeYield();
       const mesh = sourceMeshes[i];
+      assertShapesHeld([{ mesh }]);
       const tris = Math.floor(meshTriangleCount(mesh));
       if (tris === 0 || (mesh.compact ? compactRow(mesh.compact).vertexCount === 0 : (!mesh.positions || mesh.positions.length < 3))) continue;
 
@@ -231,6 +229,7 @@ async function buildClashCatalogInner(
       accBox[0] = Infinity; accBox[1] = Infinity; accBox[2] = Infinity;
       accBox[3] = -Infinity; accBox[4] = -Infinity; accBox[5] = -Infinity;
       let allExact = true, totalTris = 0;
+      assertShapesHeld(g.parts);
 
       for (const part of g.parts) {
         totalTris += Math.floor(meshTriangleCount(part.mesh));

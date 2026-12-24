@@ -41,6 +41,8 @@ import type { TranslationKey } from '@/i18n';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
 import { loadRtcFrame, toRenderFrame } from './render-frame';
+import { hydrateStoredModelMeshes } from '@/lib/geometry-backing/hydrate-stored-model';
+import { keepsFlatMeshesStored, ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 
 export type { RemeshCause } from './affected-set';
 type Get = () => ViewerState;
@@ -297,7 +299,20 @@ async function remeshHeld(
   if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource');
   const frame = loadRtcFrame(model);
   if (!frame) return refuse(modelId, 'noFrame');
-  const view = state.mutationViews.get(modelId) ?? null;
+  if (keepsFlatMeshesStored(model)) {
+    try { await hydrateStoredModelMeshes(modelId); } catch (error) {
+      if (error instanceof ModelShapesChangedError) return { status: 'stale' };
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof ModelShapesUnreadableError) {
+        const key = `${modelId}:stored:${message}`;
+        if (!noticed.has(key)) { noticed.add(key); toast.error(message); }
+      } else notice(modelId, 'remesh.failed', { message });
+      return { status: 'failed', message };
+    }
+  }
+  const liveState = get(), liveModel = liveState.models.get(modelId);
+  if (!liveModel || liveModel.ifcDataStore !== store) return { status: 'stale' };
+  const view = liveState.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
   const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : cause);
   if (fallbackIds) {
@@ -305,17 +320,14 @@ async function remeshHeld(
     for (const id of targets) if (!fallbackIds.has(id)) targets.delete(id);
   }
   if (targets.size === 0) return { status: 'stale' };
-  const mergedGlobalIds = colourMergedAmong(model, new Set([...targets].map((id) => toGlobalIdFromModels(state.models, modelId, id))));
-  const merged = [...targets].filter((id) => mergedGlobalIds.has(toGlobalIdFromModels(state.models, modelId, id)));
+  const mergedGlobalIds = colourMergedAmong(liveModel, new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id))));
+  const merged = [...targets].filter((id) => mergedGlobalIds.has(toGlobalIdFromModels(liveState.models, modelId, id)));
   if (merged.length > 0) {
-    // A colour-merged mesh can't be swapped on its own. An edit of it is
-    // refused whole; a new element still gets its mesh, and only the merged
-    // context it would have re-cut (a host) keeps its old one (#6232).
     if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged');
     notice(modelId, REFUSAL_NOTICES.colourMerged);
     for (const id of merged) targets.delete(id);
   }
-  const globalIds = new Set([...targets].map((id) => toGlobalIdFromModels(state.models, modelId, id)));
+  const globalIds = new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id)));
   const stamps = stamp(modelId, targets);
   const epoch = disposals;
 
@@ -325,7 +337,7 @@ async function remeshHeld(
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
     // request is posted within the commit that asked for it.
-    const pendingWorker = clientFor(configFor(state, model));
+    const pendingWorker = clientFor(configFor(liveState, liveModel));
     const worker = pendingWorker instanceof Promise ? await pendingWorker : pendingWorker;
     const pendingWire = styleWireFor(worker, store);
     const wire = pendingWire instanceof Promise ? await pendingWire : pendingWire;

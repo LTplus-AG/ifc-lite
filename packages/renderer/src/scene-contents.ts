@@ -137,7 +137,7 @@ export interface SceneContents {
   commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;
-  clearDirectSnapshot?(): void;
+  clearDirectSnapshot?(keepInstanced?: boolean): void;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];

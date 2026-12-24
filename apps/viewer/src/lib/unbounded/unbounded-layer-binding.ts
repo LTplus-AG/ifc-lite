@@ -176,8 +176,9 @@ export function bindTileLayerIndex(args: {
     if (!isActiveLayer()) return;
     const camera = renderer.getCamera();
     const p = camera.getPosition(), t = camera.getTarget();
-    const up = camera.getUp();
-    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z], {
+    const up = camera.getUp(), shift = camera.getActiveLensShift();
+    // The lens describes a picture around the view direction. A shifted one is not, so only the direction counts there.
+    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z], shift.x || shift.y ? undefined : {
       up: [up.x, up.y, up.z], fovY: camera.getFOV(), aspect: camera.getAspect(),
       orthoHalfHeight: camera.getProjectionMode() === 'orthographic' ? camera.getOrthoSize() : undefined,
     });

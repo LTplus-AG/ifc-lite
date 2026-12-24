@@ -89,6 +89,8 @@ pub(super) struct MergeRun<'r> {
     offset: u32,
     /// True once any model claimed an id (distinguishing `#0` from empty).
     placed_any: bool,
+    /// What was added to the ids of each model written, in their order (#14870).
+    pub(super) offsets: Vec<u32>,
     slot_fill: Ifc2x3SlotFill,
     checks: ConversionChecks,
     parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
@@ -117,6 +119,7 @@ impl<'r> MergeRun<'r> {
             moved_storeys: Vec::new(),
             offset: 0,
             placed_any: false,
+            offsets: Vec::new(),
             slot_fill: Ifc2x3SlotFill::new(None),
             checks,
             parents: single_parents::ParentClaims::for_schema(schema),
@@ -202,6 +205,7 @@ impl<'r> MergeRun<'r> {
 
         let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
         out.begin(offset);
+        self.offsets.push(offset);
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,

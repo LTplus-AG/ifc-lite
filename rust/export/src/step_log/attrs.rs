@@ -8,12 +8,16 @@
 //! side reads off its registries; here they come from
 //! `generated::step_log_tables`, which those same functions produced.
 
+use serde_json::Value;
+
 use crate::generated::step_log_tables::{SlotRow, NAME_LISTS, NONE, SLOT_ROWS};
 use super::lines::split_args;
 use crate::step_record_frame::{opens_record, record_frame, RecordFrame};
 use crate::step_text::quoted;
 
-use super::jsval::{format_step_real, integral_token, to_step_real};
+use super::counts::{integer_digits, whole_slot, Whole};
+use super::jsval::{format_step_real, integral_token, step_integer, to_step_real};
+use super::rounded::{note, Notes, Rounded};
 
 /// The source schema family (`dataStore.schemaVersion`): `IFC2X3`, `IFC4`,
 /// `IFC4X3` or `IFC5`, from the first `FILE_SCHEMA` identifier that names
@@ -163,7 +167,7 @@ pub(crate) fn is_step_number(s: &str) -> bool {
 }
 
 /// `serializeAttributeValue`: infer the token from the one it replaces.
-fn attribute_value(value: &str, current_token: &str) -> String {
+fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> String {
     let trimmed = value.trim();
     let current = current_token.trim();
     if current.len() >= 2 && current.starts_with('\'') && current.ends_with('\'') {
@@ -191,32 +195,44 @@ fn attribute_value(value: &str, current_token: &str) -> String {
         // A literal `f64` cannot hold (`1.E400`) is no value: `$`.
         let Some(n) = ifc_lite_core::parse_step_real(trimmed.as_bytes()) else { return "$".to_string() };
         let real_slot = current.contains('.') || current.contains(['e', 'E']);
-        return if !real_slot && n.fract() == 0.0 { integral_token(n) } else { format_step_real(n) };
+        if real_slot || n.fract() != 0.0 {
+            return format_step_real(n);
+        }
+        let token = integral_token(n);
+        // A long whole number loses digits a double cannot hold.
+        if step_integer(n).is_some() {
+            note(notes, &Value::from(value), &token);
+        }
+        return token;
     }
     quoted(value)
 }
 
 /// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
-/// that is not a number. An error is a count no whole number can be written for.
-pub(crate) fn named_attribute(upper: &str, index: usize, value: &str, current: &str, schema: &str) -> Result<Option<String>, super::values::Unwritable> {
+/// that is not a number. An error is a number no whole one can be written for.
+/// `name` is the attribute that was set: `index` can be the place of another one
+/// in `schema`, and that one is not rounded.
+pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, schema: &str, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
     if is_enum_slot(upper, index) {
         return Ok(Some(enum_token(value)));
     }
     if is_string_slot(upper, index) {
         return Ok(Some(string_slot(value)));
     }
-    if let Some(digits) = super::counts::slot_digits(upper, index, &serde_json::Value::from(value), schema)? {
-        return Ok(Some(digits));
-    }
     if is_real_slot(upper, index, schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
         }
-        let n = super::jsval::js_to_number(&serde_json::Value::String(trimmed.to_string()));
+        let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
         return Ok(to_step_real(n).ok());
     }
-    Ok(Some(attribute_value(value, current)))
+    if whole_slot(upper, index, schema) == Some(Whole::Scalar) && is_step_number(value.trim()) && attr_index(upper, name, schema) == Some(index) {
+        let digits = integer_digits(&Value::from(value.trim()))?;
+        note(notes, &Value::from(value), &digits);
+        return Ok(Some(digits));
+    }
+    Ok(Some(attribute_value(value, current, notes)))
 }
 
 /// The argument list of a record, split for by-index writes, with the frame
@@ -245,6 +261,7 @@ pub(crate) fn apply_named(
     edits: &[(String, String)],
     schema: &str,
     is_text: &dyn Fn(&str) -> bool,
+    rounded: &mut Rounded,
 ) -> Result<(String, Vec<(String, String)>), super::values::Unwritable> {
     let Some((frame, mut args)) = split_record(text) else { return Ok((text.to_string(), Vec::new())) };
     let lookup_schema = match schema {
@@ -259,9 +276,11 @@ pub(crate) fn apply_named(
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, index, value, &args[index], schema)? } {
+        let mut notes = Notes::new();
+        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, name, index, value, &args[index], schema, &mut notes)? } {
             Some(serialized) => {
                 args[index] = serialized;
+                rounded.set(index, notes);
                 changed = true;
             }
             None => rejected.push((name.clone(), value.clone())),
@@ -278,8 +297,9 @@ pub(crate) fn apply_named(
 pub(crate) fn apply_positional(
     text: &str,
     upper: &str,
-    positionals: &[(usize, serde_json::Value)],
+    positionals: &[(usize, Value)],
     schema: &str,
+    rounded: &mut Rounded,
 ) -> Result<String, super::values::Unwritable> {
     let Some((frame, mut args)) = split_record(text) else { return Ok(text.to_string()) };
     let mut changed = false;
@@ -287,7 +307,9 @@ pub(crate) fn apply_positional(
         if *index >= args.len() {
             continue;
         }
-        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], schema)?;
+        let mut notes = Notes::new();
+        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], schema, &mut notes)?;
+        rounded.set(*index, notes);
         changed = true;
     }
     if !changed {

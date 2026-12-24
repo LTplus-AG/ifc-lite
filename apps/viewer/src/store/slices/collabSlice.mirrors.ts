@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Role gates and outbound mutation-mirror helpers extracted from `collabSlice.ts`.
+ * Outbound mutation-mirror helpers extracted from `collabSlice.ts`.
  *
  * Every caller in `collabSlice.ts` resolves the room store via
  * `roomStoreFor(get(), modelId)` before invoking these helpers so the
@@ -17,21 +17,7 @@ import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } 
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
-import type { CollabRole, CollabSessionRuntime } from './collabSlice.types.js';
-
-/**
- * The single role -> edit rule. `canCollabEdit()` is its store-bound form.
- * `null` = not in a shared room, so local single-user editing rules apply.
- */
-export function roleCanEdit(role: CollabRole | null): boolean {
-  if (role === null) return true;
-  return role === 'editor' || role === 'admin';
-}
-
-export function roleCanComment(role: CollabRole | null): boolean {
-  if (role === null) return true;
-  return role === 'commenter' || role === 'editor' || role === 'admin';
-}
+import type { CollabSessionRuntime } from './collabSlice.types.js';
 
 /** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
 function normalizeIfcClass(stepType: string): string {

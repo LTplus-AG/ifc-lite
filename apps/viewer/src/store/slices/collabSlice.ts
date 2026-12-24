@@ -52,6 +52,10 @@ export type {
   StartCollabOptions,
 } from './collabSlice.types.js';
 
+/**
+ * The single role -> edit rule. `canCollabEdit()` is its store-bound form.
+ * `null` = not in a shared room, so local single-user editing rules apply.
+ */
 export const roleCanEdit = (role: CollabRole | null): boolean => role === null || role === 'editor' || role === 'admin';
 const roleCanComment = (role: CollabRole | null): boolean => role === null || role === 'commenter' || role === 'editor' || role === 'admin';
 

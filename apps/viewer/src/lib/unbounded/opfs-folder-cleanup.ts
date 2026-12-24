@@ -273,8 +273,9 @@ export async function measureFolders(env: StorageEnv, rootDir: string, kind = ST
   const space: StoredSpace = { used: 0, free: 0, inUse: 0, unchecked: 0 };
   const base = await openBase(env, rootDir);
   if (!base) return space;
+  const folders = await listFolders(base, kind, () => { space.unchecked++; });
   const held = env.locks && await heldLocks(env.locks);
-  for (const { name, bytes } of await listFolders(base, kind, () => { space.unchecked++; })) {
+  for (const { name, bytes } of folders) {
     space.used += bytes;
     if (!held) space.unchecked++;
     else if (kind.locks(name).some(lock => held.has(lock))) space.inUse++;

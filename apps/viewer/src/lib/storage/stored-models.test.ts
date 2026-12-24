@@ -13,6 +13,7 @@ import { clearCache, getCached, setCached } from '../../services/ifc-cache.js';
 import { entryDirName, OPFS_GENERATION_LOCK_PREFIX, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../../services/opfs-cache/opfs-format.js';
 import { storedModelLock, takeStoredModel } from '../../services/stored-model-lock.js';
 import { OpfsStorageClient } from '../unbounded/opfs-storage-client.js';
+import { UNBOUNDED_OPFS_ROOT_DIR } from '../unbounded/opfs-storage-host.js';
 import { clearStoredModels, measureStoredModels } from './stored-models.js';
 
 const KB = 1024;
@@ -304,6 +305,25 @@ describe('stored models (#14851)', () => {
     assert.deepEqual([listed(opfs), (await measureStoredModels()).used], [[], 6 * KB], 'the rest is still there, and no longer listed');
     assert.deepEqual(await clearStoredModels(), { freed: 6 * KB, inUse: 0, unchecked: 0, failed: 0 });
     assert.deepEqual([...opfs.copies.keys()], ['manifest.json']);
+  });
+
+  it('counts a folder created under a lock while folders are being listed as in use', async () => {
+    const opfs = new FolderOpfs(), page = opfs.env({});
+    await streamedVisit(opfs, A);
+    const idleBytes = opfs.usage(opfs.folders);
+    const releases: Array<() => void> = [];
+    opfs.onList = async path => {
+      if (releases.length || path !== `${UNBOUNDED_OPFS_ROOT_DIR}/`) return;
+      releases.push(await hold(opfs, `ifc-lite:unbounded:m_${B}`));
+      opfs.seed(B, 4 * KB, 10);
+    };
+    try {
+      const space = await measureStoredModels(page);
+      assert.equal(releases.length, 1, 'another tab locked and created the folder while listing');
+      assert.deepEqual(space, { used: idleBytes + 4 * KB, free: idleBytes, inUse: 1, unchecked: 0 });
+    } finally {
+      for (const stop of releases) stop();
+    }
   });
 });
 

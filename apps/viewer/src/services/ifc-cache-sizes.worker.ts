@@ -15,7 +15,7 @@ export interface RecordSize {
   key: string;
   createdAt: number;
   bytes: number;
-  /** The record's own data is in memory, so its size is worth remembering: nothing is added to such a record later. */
+  /** Pre-#1707 in-memory record without a scene snapshot: neither `putSceneSnapshot` nor `clearSceneSnapshot` can change its size, so remembering it by `(key, createdAt)` stays exact across tabs. */
   inMemory: boolean;
 }
 export type SizesReply = { sizes: RecordSize[] } | { error: string };
@@ -31,7 +31,7 @@ async function readSizes(keys: string[]): Promise<RecordSize[]> {
         const entry = read.result as CacheEntry | undefined;
         if (!entry) return;
         const { createdAt, buffer, sourceBuffer, sceneSnapshot } = entry;
-        sizes.push({ key, createdAt, bytes: entryBytes(buffer, sourceBuffer, sceneSnapshot), inMemory: !(buffer instanceof Blob) || sourceBuffer !== undefined });
+        sizes.push({ key, createdAt, bytes: entryBytes(buffer, sourceBuffer, sceneSnapshot), inMemory: !(buffer instanceof Blob) && sceneSnapshot === undefined });
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);

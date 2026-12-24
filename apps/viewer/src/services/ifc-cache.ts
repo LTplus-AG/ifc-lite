@@ -332,7 +332,7 @@ export async function putSceneSnapshot(key: string, write: SceneSnapshotWrite, s
   try {
     // Optional, so it never evicts another model: the entry serves without it.
     if (await availableQuotaBytes() < snapshot.size + QUOTA_HEADROOM_BYTES) return false;
-    return await updateEntryOfWrite(key, write, (entry) => ({ ...entry, sceneSnapshot: snapshot, sceneSnapshotKey: snapshotKey }));
+    return await updateEntryOfWrite(key, write, (entry) => (entry.buffer instanceof Blob ? { ...entry, sceneSnapshot: snapshot, sceneSnapshotKey: snapshotKey } : null));
   } catch (err) {
     console.warn('[IFC Cache] Scene snapshot write failed:', err);
     return false;

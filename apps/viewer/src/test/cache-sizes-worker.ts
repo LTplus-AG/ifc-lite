@@ -6,16 +6,25 @@ import { answerSizes } from '@/services/ifc-cache-sizes.worker';
 
 /**
  * Replaces the global `Worker` with one that reads the sizes of the cached models in this process, until the returned
- * function restores it. `asked` gets the keys of each run; the answer waits for what it returns.
+ * function restores it. `asked` gets the keys of each run (the answer waits for what it returns); `replied` runs once
+ * the worker has finished reading IndexedDB and strictly before `onmessage` delivers the reply to the page.
  */
-export function installCacheSizesWorker(asked: (keys: string[]) => Promise<void> | void = () => {}): () => void {
+export function installCacheSizesWorker(
+  asked: (keys: string[]) => Promise<void> | void = () => {},
+  replied: () => void = () => {},
+): () => void {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
   class InProcessSizesWorker {
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     async postMessage(keys: string[]) {
-      await asked(keys);
-      const data = await answerSizes(structuredClone(keys));
+      let data: Awaited<ReturnType<typeof answerSizes>>;
+      try {
+        await asked(keys);
+        data = await answerSizes(structuredClone(keys));
+      } finally {
+        replied();
+      }
       this.onmessage?.(new MessageEvent('message', { data }));
     }
     terminate() { this.onmessage = null; }

@@ -5,11 +5,13 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it, type TestContext } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { heldLocks } from '../lib/storage/in-use-lock.js';
 import { installCacheSizesWorker } from '../test/cache-sizes-worker.js';
 import { FolderOpfs } from '../test/folder-opfs.js';
 import { clearIfcCache, measureIfcCache } from './ifc-cache-clear.js';
 import { beginTransaction, STORE_NAME } from './ifc-cache-connection.js';
-import { clearCache, deleteCached, getCached, setCached } from './ifc-cache.js';
+import { clearCache, clearSceneSnapshot, deleteCached, getCached, putSceneSnapshot, setCached } from './ifc-cache.js';
 import { storedModelLock, takeStoredModel } from './stored-model-lock.js';
 
 const KB = 1024;
@@ -30,7 +32,10 @@ async function storeOldRecord(key: string, bytes: number, createdAt: number): Pr
 function watchReads(t: TestContext) {
   const seen = { onPage: 0, inWorker: [] as string[][] };
   let answering = false;
-  t.after(installCacheSizesWorker(keys => { seen.inWorker.push(keys); answering = true; }));
+  t.after(installCacheSizesWorker(
+    keys => { seen.inWorker.push(keys); answering = true; },
+    () => { answering = false; },
+  ));
   for (const [owner, name] of [[IDBObjectStore, 'get'], [IDBObjectStore, 'getAll'], [IDBObjectStore, 'openCursor'], [IDBIndex, 'get'], [IDBIndex, 'getAll'], [IDBIndex, 'openCursor']] as const) {
     const read = Reflect.get(owner.prototype, name) as (...args: unknown[]) => unknown;
     t.mock.method(owner.prototype as unknown as Record<string, typeof read>, name, function (this: unknown, ...args: unknown[]) {
@@ -38,7 +43,7 @@ function watchReads(t: TestContext) {
       return Reflect.apply(read, this, args);
     });
   }
-  return { seen, idle: () => { answering = false; } };
+  return seen;
 }
 
 beforeEach(async () => { await clearCache(); localStorage.clear(); });
@@ -47,16 +52,82 @@ describe('clearing the geometry cache (#14851)', () => {
   it('never reads a record on the page, and reads one that is in memory only once', async t => {
     await storeOldRecord(K1, 5 * KB, 1);
     await setCached(K2, new ArrayBuffer(2 * KB), 'new.ifc', KB);
-    const { locks } = new FolderOpfs().env({}), { seen, idle } = watchReads(t);
+    const { locks } = new FolderOpfs().env({}), seen = watchReads(t);
 
     assert.deepEqual(await measureIfcCache(locks), { used: 7 * KB, free: 0, inUse: 0, unchecked: 2 });
-    idle();
     assert.equal((await measureIfcCache(locks)).used, 7 * KB);
-    idle();
     await clearIfcCache(locks);
-    idle();
     await clearIfcCache(undefined);
     assert.deepEqual(seen, { onPage: 0, inWorker: [[K1, K2], [K2], [K2]] });
+  });
+
+  it('counts a page read that happens after the worker replies, before the operation returns', async t => {
+    const { locks } = new FolderOpfs().env({});
+    const release = await takeStoredModel(locks, K1);
+    await setCached(K1, new ArrayBuffer(2 * KB), 'a.ifc', KB);
+    release?.();
+    const seen = watchReads(t);
+    const request = locks!.request.bind(locks!);
+    let readAfterReply = false;
+    t.mock.method(locks!, 'request', async (...args: Parameters<typeof request>) => {
+      if (!readAfterReply && args[0] === storedModelLock(K1)) {
+        readAfterReply = true;
+        await getCached(K1);
+      }
+      return request(...args);
+    });
+
+    await clearIfcCache(locks);
+    assert.ok(readAfterReply);
+    assert.equal(seen.onPage, 1, 'exemption ended before onmessage, so a post-reply page read is counted');
+  });
+
+  it('counts an entry as in use when another tab takes its lock while sizes are being read', async t => {
+    const opfs = new FolderOpfs();
+    const { locks } = opfs.env({});
+    const release = await takeStoredModel(locks, K1);
+    await setCached(K1, new ArrayBuffer(2 * KB), 'a.ifc', KB);
+    release?.();
+    await setImmediate();
+    assert.equal((await heldLocks(locks!)).has(storedModelLock(K1)), false, 'entry starts idle before measuring');
+    const releases: Array<() => void> = [];
+    t.after(installCacheSizesWorker(async () => {
+      if (releases.length) return;
+      const held = await takeStoredModel(opfs.env({}).locks, K1);
+      if (held) releases.push(held);
+    }));
+
+    try {
+      assert.deepEqual(await measureIfcCache(locks), { used: 2 * KB, free: 0, inUse: 1, unchecked: 0 });
+      assert.equal(releases.length, 1);
+    } finally {
+      for (const stop of releases) stop();
+    }
+  });
+
+  it('updates measured and freed bytes when another tab attaches or clears a scene snapshot on a legacy source-backed record', async t => {
+    const { locks } = new FolderOpfs().env({});
+    const release = await takeStoredModel(locks, K1);
+    const write = (await setCached(K1, new ArrayBuffer(2 * KB), 'legacy.ifc', KB, new ArrayBuffer(KB)))!;
+    release?.();
+    await storeOldRecord(K2, 5 * KB, 1);
+    const seen = watchReads(t);
+
+    assert.deepEqual(await measureIfcCache(locks), { used: 8 * KB, free: 3 * KB, inUse: 0, unchecked: 1 });
+    // Another tab attaches a scene snapshot to the legacy Blob + sourceBuffer record (preserving createdAt).
+    assert.equal(await putSceneSnapshot(K1, write, new Blob([new Uint8Array(4 * KB)]), 'policy'), true);
+    // A pre-#1707 ArrayBuffer record cannot gain a scene snapshot, so its remembered size stays exact.
+    assert.equal(await putSceneSnapshot(K2, { createdAt: 1 }, new Blob([new Uint8Array(4 * KB)]), 'policy'), false);
+    assert.deepEqual(await measureIfcCache(locks), { used: 12 * KB, free: 7 * KB, inUse: 0, unchecked: 1 });
+
+    // Another tab clears the refused snapshot (preserving createdAt).
+    assert.equal(await clearSceneSnapshot(K1, write), true);
+    assert.deepEqual(await measureIfcCache(locks), { used: 8 * KB, free: 3 * KB, inUse: 0, unchecked: 1 });
+
+    // Another tab re-attaches the snapshot before clear: freed bytes reflect the updated record.
+    assert.equal(await putSceneSnapshot(K1, write, new Blob([new Uint8Array(4 * KB)]), 'policy'), true);
+    assert.deepEqual(await clearIfcCache(locks), { freed: 7 * KB, inUse: 0, unchecked: 1, failed: 0 });
+    assert.deepEqual(seen.inWorker, [[K2, K1], [K1], [K1], [K1]]);
   });
 
   it('reads the size again when the entry was written again', async t => {

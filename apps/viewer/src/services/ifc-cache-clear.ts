@@ -70,8 +70,9 @@ async function removeRow({ key, createdAt }: Row): Promise<boolean> {
 
 export async function measureIfcCache(locks: LockManager | undefined): Promise<StoredSpace> {
   const space: StoredSpace = { used: 0, free: 0, inUse: 0, unchecked: 0 };
+  const sizes = await listSizes();
   const held = locks && await heldLocks(locks);
-  for (const { key, createdAt, bytes } of await listSizes()) {
+  for (const { key, createdAt, bytes } of sizes) {
     space.used += bytes;
     if (held?.has(storedModelLock(key))) space.inUse++;
     else if (!held || !isLockKnown(key, createdAt)) space.unchecked++;

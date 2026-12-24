@@ -881,6 +881,10 @@ native and STEP-backed documents, use `nativeSchema` with `schema` omitted
 to select the native IFC4 revision while preserving existing STEP headers.
 Supplying both options raises an error before the document is read.
 
+### Quantity Sets on an Occurrence
+
+Editing one quantity of an element's `IfcElementQuantity` writes the whole set again. Each quantity the session did not edit keeps its source `Description` and `Formula` exactly as written. The edited quantity keeps its `Description`, but its `Formula` is written as `$`: the formula described the old value, and the new value may no longer match it. IFC2X3 quantities have no `Formula`, so nothing is written for it there. The set's own `Description` and `MethodOfMeasurement` are kept as before.
+
 ### Visible-Only Export
 
 When `visibleOnly` is enabled, the exporter:

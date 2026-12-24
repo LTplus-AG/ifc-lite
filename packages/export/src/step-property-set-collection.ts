@@ -14,7 +14,11 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
-import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
+import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName, entityLineText } from './step-property-set-readers.js';
+import { readStepSlots } from './step-argument-parser.js';
+import { currentSetLine } from './step-native-set-record.js';
+import type { SourceQuantityAtom } from './step-property-set-generators.js';
+import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -312,6 +316,8 @@ export function collectPropertyAndQuantitySetMutations(
     if (typeCopy) relevantQsets = typeCopy.qsets;
     // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
     const sourceText = new Map<string, SourceSetText>();
+    // The source quantity records each regenerated set keeps its Description and Formula from, one source set per name.
+    const sourceAtoms = new Map<string, readonly SourceQuantityAtom[]>();
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -344,7 +350,13 @@ export function collectPropertyAndQuantitySetMutations(
           if (noted === 'first') {
             const text = sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId));
             if (text) sourceText.set(qsetName, text);
-          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId)))) sourceText.delete(qsetName);
+            const atoms = sourceQuantityAtoms(ctx, relatedPsetId);
+            if (atoms) sourceAtoms.set(qsetName, atoms);
+          } else if (noted === 'conflict') {
+            // Two source sets of one name: neither one's quantity records are kept.
+            sourceAtoms.delete(qsetName);
+            if (!sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true, !pass.willBeEmitted(entityId)))) sourceText.delete(qsetName);
+          }
         }
         if (regenerated || deleted) {
           // Same copy on write as the property branch above (#5794).
@@ -383,7 +395,7 @@ export function collectPropertyAndQuantitySetMutations(
         }
       }
     }
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText });
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText, sourceAtoms });
   }
 
   // Both loops have named every shared relation they reached; only now is it
@@ -397,4 +409,36 @@ export function collectPropertyAndQuantitySetMutations(
       for (const id of source?.members ?? []) pass.skipPropertySetIds.delete(id);
     }
   }
+}
+
+/**
+ * The quantity records of the source set `setId`, in set order, read as the
+ * source wrote them so each `Description` and `Formula` is copied verbatim.
+ * Null when the set or any of its quantities cannot be read: a partial list
+ * could pair a quantity with another's text. An IFC2X3 quantity has no
+ * `Formula`, so its atoms carry none.
+ */
+function sourceQuantityAtoms(ctx: PropertySetContext, setId: number): SourceQuantityAtom[] | null {
+  let setLine: string | null;
+  try {
+    setLine = currentSetLine(ctx, setId);
+  } catch {
+    // swallow-ok: an unwritable set (#12585) has no record to copy from, so its quantities are regenerated without source text
+    return null;
+  }
+  const setRecord = setLine === null ? null : readStepSlots(setLine);
+  if (!setRecord || setRecord.type !== 'IFCELEMENTQUANTITY' || setRecord.slots.length < 6) return null;
+  const atoms: SourceQuantityAtom[] = [];
+  for (const [, quantityId] of (setRecord.slots[5] ?? '').matchAll(/#(\d+)/g)) {
+    const line = entityLineText(ctx, Number(quantityId));
+    const record = line === null ? null : readStepSlots(line);
+    const token = record?.slots[0];
+    if (!record?.type.startsWith('IFCQUANTITY') || token === undefined || !token.startsWith("'") || record.slots.length < 4) return null;
+    atoms.push({
+      name: decodeStepStringLiteral(token.slice(1, -1)),
+      description: record.slots[1] ?? '$',
+      formula: record.slots.length > 4 ? record.slots[4] : undefined,
+    });
+  }
+  return atoms;
 }

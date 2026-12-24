@@ -11,6 +11,7 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser, extractScheduleOnDemand, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { defaultBuildArtifactsDeps, exportChangedModelToStep } from '@/lib/export/changed-model-export';
@@ -241,6 +242,25 @@ describe('schedule changes that cannot be exported', () => {
     assert.doesNotMatch(asText(files[0].content), /IFCTASK/);
     const single = await exportModelStep({ modelId: 'm', dataStore, mutationView, options: { schema: 'IFC4' }, scheduleState: deleted });
     assert.doesNotMatch(asText(single.content), /IFCTASK/);
+  });
+
+  it('also refuses changes to a task that a script added to an IFC2X3 model', async () => {
+    const dataStore = await parse(step('IFC2X3', PROJECT));
+    const mutationView = new MutablePropertyView(null, 'm');
+    new StoreEditor(dataStore, mutationView).addEntity('IFCTASK', ['0GUID00000000000000021', '#2', 'Pour', null, null, 'T1', null, null, '.F.', null]);
+    const scheduleData = extractScheduleOnDemand(dataStore, { overlay: createEffectiveRecordOverlay(mutationView, dataStore) });
+    assert.deepEqual(scheduleData.tasks.map((task) => task.name), ['Pour']);
+    const deleted = { ...scheduleData, hasSchedule: false, tasks: [] };
+    scheduleData.tasks[0].name = 'Edited';
+    for (const [schema, schedule, message] of [['IFC4', scheduleData, DATES_LOST], ['IFC2X3', scheduleData, NOT_IN_IFC2X3], ['IFC2X3', deleted, NOT_IN_IFC2X3]] as const) {
+      clearMessages();
+      const { content } = await exportModelStep({
+        modelId: 'm', dataStore, mutationView, options: { schema }, scheduleState: { scheduleData: schedule, scheduleIsEdited: true, scheduleSourceModelId: 'm' },
+      });
+      assert.match(asText(content), /IFCTASK\([^;]*'Pour'/);
+      assert.doesNotMatch(asText(content), /'Edited'/);
+      assert.deepEqual(messages(), [message]);
+    }
   });
 
   it('leaves the schedule out without a message when a script asks for no changes', async () => {

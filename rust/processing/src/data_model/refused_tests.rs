@@ -97,6 +97,20 @@ fn the_row_stream_names_every_refused_record_in_one_warning_14546() {
     assert_eq!(warnings, [""; 0]);
 }
 
+/// #14738: two refused records with one number are two records. The TypeScript
+/// parser counts them by position too.
+#[test]
+fn two_refused_records_with_one_number_count_as_two_14738() {
+    let pad = ",$".repeat(256);
+    let again = format!("#11=IFCWALL('g',$,'Again',$,$,$,$,$,${pad});\nENDSEC;\nEND-");
+    let file = model(256).replace("ENDSEC;\nEND-", &again);
+    let expected = format!("{EXPECTED}; Entity #11 holds more than 256 attributes, the most one STEP record may hold; refused");
+    let (_, warnings) = refusals_warned(|| extract_data_model(&file));
+    assert_eq!(warnings, [expected.as_str()]);
+    let (_, warnings) = refusals_warned(|| build_export_model(file.as_bytes()));
+    assert_eq!(warnings, [expected.as_str()]);
+}
+
 /// #14600: records with a syntax error are named with the parser's reason, and
 /// records that are referenced and not in the file are counted once each.
 #[test]

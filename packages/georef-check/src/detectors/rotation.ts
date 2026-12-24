@@ -40,7 +40,7 @@ export function detectRotation(ctx: DiagnosisContext): GeorefFinding[] {
     const filled = Math.hypot(a ?? 1, b ?? 0);
     // The filled-in vector is still compared with TrueNorth, exactly as the
     // same turn written out in full.
-    if (Math.abs(filled - 1) <= UNIT_LENGTH_TOLERANCE) return detectTrueNorthContradiction(ctx, findings);
+    if ((a ?? 1) > 0 && Math.abs(filled - 1) <= UNIT_LENGTH_TOLERANCE) return detectTrueNorthContradiction(ctx, findings);
     findings.push({
       code: 'ROTATION_INVALID',
       severity: 'warning',

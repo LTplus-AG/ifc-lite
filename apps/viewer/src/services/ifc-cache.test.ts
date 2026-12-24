@@ -22,6 +22,8 @@ import {
   clearSceneSnapshot,
   deleteCached,
 } from './ifc-cache.js';
+import { FolderOpfs } from '../test/folder-opfs.js';
+import { storedModelLock } from './stored-model-lock.js';
 
 const KB = 1024;
 const MB = 1024 * 1024;
@@ -225,15 +227,61 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     assert.ok(await getCached('c'), 'c survives a failed eviction');
   });
 
+  /** The page's locks and another tab's, and what happens in between. */
+  function useLocks(between: { query?: () => Promise<unknown>; given?: (name: string) => Promise<unknown>; done?: (name: string) => Promise<unknown> } = {}) {
+    const opfs = new FolderOpfs(), { locks } = opfs.env({});
+    const page = {
+      async query() { const now = await locks.query(); await between.query?.(); return now; },
+      request: (name: string, options: LockOptions, work: LockGrantedCallback<unknown>) => locks.request(name, options, async lock => {
+        if (lock) await between.given?.(name);
+        const result = await work(lock);
+        if (lock) await between.done?.(name);
+        return result;
+      }),
+    };
+    Object.defineProperty(globalThis, 'navigator', { value: { locks: page }, configurable: true, writable: true });
+    const open = (key: string) => new Promise<void>(held => {
+      void opfs.env({}).locks.request(storedModelLock(key), { mode: 'shared' }, () => new Promise(() => { held(); }));
+    });
+    return { open };
+  }
+
   it('#14851 passes over the entry of a model that is open in some tab, even if it is the oldest', async () => {
     const db = await openDatabase();
-    const locks = { query: async () => ({ held: [{ name: 'ifc-lite:stored-model:a' }], pending: [] }) };
-    Object.defineProperty(globalThis, 'navigator', { value: { locks }, configurable: true, writable: true });
+    await useLocks().open('a');
     assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
     assert.ok(await getCached('a'), 'the open model keeps its entry');
     assert.equal(await getCached('b'), null);
     assert.equal(await evictToFree(db, 3 * KB, '__none__'), false, 'the open one does not count as space');
     assert.ok(await getCached('c'));
+  });
+
+  it('#14851 keeps the entry of a model that another tab opens while room is being made', async () => {
+    const db = await openDatabase();
+    let opened: Promise<void> | undefined;
+    const { open } = useLocks({ query: () => opened ??= open('a') });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.ok(await getCached('a'), 'opened after the locks were looked at');
+    assert.equal(await getCached('b'), null, 'the next oldest went instead');
+  });
+
+  it('#14851 deletes only what it has looked at, and before anybody else gets the lock', async () => {
+    const db = await openDatabase();
+    let replaced = false;
+    const stored: string[] = [];
+    useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        await setCached('a', patterned(2 * KB, 20), 'new.ifc', 2 * KB);
+      },
+      done: async name => { for (const key of ['a', 'b', 'c']) if (name === storedModelLock(key) && await getCached(key)) stored.push(key); },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept = await getCached('a');
+    assert.ok(kept && await bytesEqual(kept.buffer, patterned(2 * KB, 20)), 'the new entry stays');
+    assert.equal(await getCached('b'), null, 'the oldest is now another');
+    assert.deepEqual(stored, ['a'], 'b was gone when its lock was given back');
   });
 
   it('leaves surviving entries byte-identical (no corruption of neighbours)', async () => {

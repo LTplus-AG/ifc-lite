@@ -8,7 +8,8 @@
  * are. A released mesh (or a scalar-edited copy of one, e.g. a recolour) is
  * answered by its record in the PREVIOUS generation, read one chunk at a time,
  * with the store mesh's current scalar fields (colour, origin, ids, ...) laid
- * over the record's arrays. Memory stays one chunk plus one batch.
+ * over the record's arrays, turned to the model's current heading. Memory
+ * stays one chunk plus one batch.
  *
  * Edits that rewrite a released mesh's ARRAYS cannot be represented this way
  * (there is nothing in memory to rewrite); such edits are refused upstream
@@ -23,8 +24,14 @@ import type { ModelGeometryBacking } from './geometry-backing-registry';
 import { GeometryUnavailableError } from './geometry-readback';
 // One field list and one semantics for every readback.
 import { mergeReleased } from './store-mesh-readback';
+import { turnRecord } from './turned-records';
+import type { MeshPlace, ModelTurn } from '@/lib/model-placement/rotation-bake';
 
-export interface PreviousGeneration { meshes: readonly MeshData[] | undefined; backing: ModelGeometryBacking | undefined }
+export interface PreviousGeneration {
+  meshes: readonly MeshData[] | undefined; backing: ModelGeometryBacking | undefined;
+  /** How the model was turned when it was stored, and where a mesh stands when it is asked (#14908). */
+  turn?: ModelTurn | null; placeOf?: (mesh: MeshData) => MeshPlace;
+}
 
 /** Batches of the next generation's meshes, in store order. */
 export async function* replayStoreList(
@@ -77,7 +84,11 @@ export async function* replayStoreList(
       else {
         const at = previousIndex(mesh);
         if (at === undefined) throw new GeometryUnavailableError(`Released mesh of entity ${mesh.expressId} has no backed record to carry`);
-        batch.push(mergeReleased(mesh, await recordAt(at)));
+        const record = await recordAt(at), merged = mergeReleased(mesh, record), { turn, placeOf } = previous;
+        const member = previous.meshes![at];
+        if (turn && !turn.origins.has(member)) throw new GeometryUnavailableError(`The place of entity ${mesh.expressId} was not kept with its record`);
+        const stored = turn ? { heading: turn.heading, origin: turn.origins.get(member) } : { heading: null, origin: record.origin };
+        batch.push(placeOf ? turnRecord(merged, record, stored, placeOf(mesh)) : merged);
       }
       if (batch.length >= batchSize) { yield batch; batch = []; }
     }

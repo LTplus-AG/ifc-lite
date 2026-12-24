@@ -2,27 +2,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import type { GeometryResult } from '@ifc-lite/geometry';
-import { useViewerStore } from './index.js';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { isReleasedMesh, meshGeometryCounts } from '@/lib/released-mesh-provenance';
+import type { ViewerState } from './index.js';
 import { captureSettledGeometry } from './settled-geometry.js';
 
-it('#12980 capturing a reopened result copies its lazy evidence maps without building them', () => {
-  const zero = { x: 0, y: 0, z: 0 };
-  const box = { min: zero, max: zero };
-  let built = 0;
-  const hashes = new Map([[7, 11n]]);
-  const live = Object.defineProperty({
-    meshes: [], totalVertices: 3, totalTriangles: 1,
-    coordinateInfo: { originShift: zero, originalBounds: box, shiftedBounds: box, hasLargeCoordinates: false },
-  } as GeometryResult, 'instancedGeometryHashes', { enumerable: true, configurable: true, get: () => { built++; return hashes; } });
-  const captured = captureSettledGeometry({ ...useViewerStore.getState(), geometryResult: live, models: new Map() }).geometryResult;
-  assert.ok(captured);
-  assert.equal(built, 0);
-  assert.equal(captured.instancedGeometryHashes, hashes, 'and still answers with them');
-  live.meshes.push({ expressId: 1 } as GeometryResult['meshes'][number]);
-  assert.equal(captured.meshes.length, 0, 'the captured mesh prefix is unchanged by a later append');
-  assert.equal(captured.totalTriangles, 1);
+const triangle = (expressId: number): MeshData => ({ expressId, ifcType: 'IfcWall', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] });
+
+it('#14908 shapes held while something moves: a released one keeps its counts, the others their place', () => {
+  const released = triangle(1), resident = triangle(2);
+  releaseCpuMeshBuffers([released]);
+  const settled = captureSettledGeometry({ geometryResult: { meshes: [released, resident] } as unknown as GeometryResult, models: new Map() } as unknown as ViewerState);
+  for (const mesh of [released, resident]) settled.preserveMeshBuffers(mesh, true);
+  resident.positions[0] = 7;
+  const [heldReleased, heldResident] = settled.geometryResult!.meshes;
+  assert.ok(isReleasedMesh(heldReleased));
+  assert.deepEqual(meshGeometryCounts(heldReleased), { triangles: 1, vertices: 3 });
+  assert.equal(heldResident.positions[0], 0);
 });

@@ -92,6 +92,7 @@ function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet,
   const members: QuantitySetMember[] = [];
   let changed = false;
   const ids = getPropertyIdsInSet(ctx, setId), inFileSet = new Set(membersInFile(ctx, setId));
+  const names = new Set(ids.map(id => nameOf(quantityRecord(id, () => currentSetLine(ctx, id)))));
   for (const id of ids) {
     const record = quantityRecord(id, () => currentSetLine(ctx, id));
     const name = nameOf(record);
@@ -103,7 +104,10 @@ function membersOf(pass: ExportPass, ctx: PropertySetContext, qset: QuantitySet,
     const inFile = quantityRecord(id, () => entityLineText(ctx, id));
     // It has no row for a member the session put into the set; one of that name is about a member taken out.
     const added = !inFileSet.has(id) && !editOf(name);
-    const row = added && rows.get(name)?.[0]?.value !== valueOf(record) ? undefined : rows.get(name)?.shift() ?? rows.get(nameOf(inFile))?.shift();
+    const own = added && rows.get(name)?.[0]?.value !== valueOf(record) ? undefined : rows.get(name)?.shift();
+    // The row under its old name is this member's too, unless another one has that name now.
+    const stale = added || (own && names.has(nameOf(inFile))) ? undefined : rows.get(nameOf(inFile))?.shift();
+    const row = own ?? stale;
     // The session deleted the record itself, which such a view does not know.
     if (pass.effective.isDeleted(id)) { changed = true; continue; }
     if (!row) {

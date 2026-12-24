@@ -4,8 +4,8 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import { readLeadingGuid } from './merged-guid.js';
-import { decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
-import { entityLineText, getElementQuantityName, type PropertySetContext } from './step-property-set-readers.js';
+import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
+import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 
 /**
  * `sets` of an element under the names the session gives them (#14842).
@@ -28,37 +28,56 @@ export function withCurrentSetNames(
   sets: QuantitySet[],
 ): QuantitySet[] {
   let result = sets;
-  const setIds = new Set(relationships?.map(({ psetId }) => psetId));
-  for (const setId of setIds) {
+  const setIds = [...new Set(relationships?.map(({ psetId }) => psetId))];
+  const renamed = setIds.flatMap(setId => {
     const line = entityLineText(ctx, setId);
-    if (line === null) continue;
+    if (line === null) return [];
     // The view lists a set without a name under the empty one.
     const before = setNameOfLine(line, 'IFCELEMENTQUANTITY') ?? '';
     const name = getElementQuantityName(ctx, setId);
     const globalId = readLeadingGuid(line);
-    if (name === null || name === before || globalId === null) continue;
-    const stale = result.find(set => set.name === before && set.globalId === globalId);
-    if (!stale) continue;
+    if (name === null || name === before || globalId === null) return [];
+    const stale = sets.find(set => set.name === before && set.globalId === globalId);
+    return stale ? [{ setId, before, name, stale, owns: new Set(ownNames(ctx, setId)) }] : [];
+  });
+  for (const { setId, before, name, stale } of renamed) {
     // Such a view gives the edits under the new name to a set that has it in the file.
-    const namesakes = [...setIds].map(id => entityLineText(ctx, id))
+    const namesakes = setIds.map(id => entityLineText(ctx, id))
       .filter(text => text !== null && setNameOfLine(text, 'IFCELEMENTQUANTITY') === name).map(text => memberNames(ctx, text!));
     if (!namesakes.length && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
       result = result.filter(set => set !== stale);
       continue;
     }
+    // Otherwise to one of the sets that got the name: the first one with the quantity, or else the first one.
+    const rivals = renamed.filter(other => other.name === name);
+    const isOwner = (quantity: string) => (rivals.find(({ owns }) => owns.has(quantity)) ?? rivals[0]).setId === setId;
     // Without a GlobalId it holds the session's edits only, not another set of the file with that name.
     const edits = namesakes.length ? undefined : result.find(set => set.name === name && !set.globalId);
     const quantities = new Map(stale.quantities.map(quantity => [quantity.name, quantity]));
     // One deleted under the new name in another session is still among those of the file.
     for (const quantity of quantities.keys()) {
-      if (!namesakes.some(names => names.has(quantity)) && ctx.mutationView?.getQuantityMutation?.(entityId, name, quantity)?.operation === 'DELETE') quantities.delete(quantity);
+      if (isOwner(quantity) && !namesakes.some(names => names.has(quantity))
+        && ctx.mutationView?.getQuantityMutation?.(entityId, name, quantity)?.operation === 'DELETE') quantities.delete(quantity);
     }
-    for (const quantity of edits?.quantities ?? []) quantities.set(quantity.name, quantity);
+    for (const quantity of edits?.quantities ?? []) if (isOwner(quantity.name)) quantities.set(quantity.name, quantity);
     if (edited.has(before)) edited.add(name);
-    result = result.filter(set => set !== edits)
+    result = result.filter(set => set !== edits || rivals.at(-1)?.setId !== setId)
       .map(set => set === stale ? { ...stale, name, quantities: [...quantities.values()] } : set);
   }
   return result;
+}
+
+/** The names the quantities of a set have now. */
+function ownNames(ctx: PropertySetContext, setId: number): unknown[] {
+  try {
+    return getPropertyIdsInSet(ctx, setId).map(id => {
+      const line = currentSetLine(ctx, id);
+      return line === null ? undefined : decodeNativeSetLine(line, id).attributes[0];
+    });
+  } catch {
+    // swallow-ok: a record with an edit that cannot be written is refused where it is written (#12585)
+    return [];
+  }
 }
 
 /** The names of the quantities a set record lists, as the file has them. */

@@ -241,4 +241,44 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
     const text = save(s, schema);
     for (const line of second('Q').trim().split('\n')) expect(text).toContain(line);
   });
+
+  // Neither set has the new name in the file, so a view of the file alone names no owner.
+  describe.each(readers)('two sets renamed to one name (view of %s)', (_view, live) => {
+    const start = async () => {
+      const s = await open(model(schema, { second: 'Q2' }), live);
+      for (const id of [15, 17]) s.view.setAttribute(id, 'Name', 'R');
+      return s;
+    };
+    const secondStays = (text: string) => {
+      for (const line of second('R').trim().split('\n')) expect(text).toContain(line);
+      return setsOf(text).find(set => set.globalId === guid(15))!;
+    };
+
+    it('a deleted quantity leaves the first one only', async () => {
+      const s = await start();
+      s.view.deleteQuantity(1, 'R', 'L');
+      // Such a view does not know the name; a replayed deletion has the row all the same.
+      if (!live) s.view.importMutations(JSON.stringify({ mutations: [{ id: 'd', type: 'DELETE_QUANTITY', timestamp: 0, modelId: 'm', entityId: 1, psetName: 'R', propName: 'L' }] }));
+      expect(secondStays(save(s, schema)).members).toEqual([area, group]);
+    });
+
+    it.each([undefined, 'cm'])('an edit goes into the first one (unit %s)', async unit => {
+      const s = await start();
+      s.view.setQuantity(1, 'R', 'L', 7, QuantityType.Length, unit);
+      const { members } = secondStays(save(s, schema));
+      expect(members).toHaveLength(3);
+      expect(members[0]).toMatch(/=IFCQUANTITYLENGTH\('L',[^,]*,[^,]*,7\./);
+      expect(members.slice(1)).toEqual([area, group]);
+    });
+
+    it('an edit of a quantity only the second one has goes there', async () => {
+      const s = await open(model(schema, { second: 'Q2' }), live);
+      s.view.setAttribute(16, 'Name', 'Only');
+      for (const id of [15, 17]) s.view.setAttribute(id, 'Name', 'R');
+      s.view.setQuantity(1, 'R', 'Only', 7, QuantityType.Length);
+      const text = save(s, schema);
+      expect(text).toContain(records(schema).set.replace("'Q'", "'R'"));
+      expect(setsOf(text).find(set => set.globalId === guid(17))!.members.map(line => line.replace(/^#\d+=/, ''))).toEqual([expect.stringMatching(/^IFCQUANTITYLENGTH\('Only',[^,]*,\$,7\./)]);
+    });
+  });
 });

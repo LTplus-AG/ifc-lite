@@ -20,6 +20,7 @@ import {
   UnboundedPreAdmissionError, uploadPreviewTile,
   type AttachedSession, type BoundIndexState, type CameraPoseSnapshot, type SessionCallbacks,
 } from './unbounded-layer-binding.js';
+import { UnshownObjects } from './unbounded-unshown-objects.js';
 import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
 
 export { UnboundedPreAdmissionError };
@@ -326,13 +327,14 @@ export class UnboundedSessionCoordinator {
   }
 
   private bindActiveIndex(
-    layer: UnboundedTileLayer, { tiles, boundsMinYup, boundsMaxYup, callbacks }: BoundIndexState<SessionCallbacks>,
+    layer: UnboundedTileLayer, { tiles, boundsMinYup, boundsMaxYup, callbacks, unshown }: BoundIndexState<SessionCallbacks>,
     meshers: RecyclingMesherPool, { store, opfs }: Pick<AttachedSession<SessionCallbacks>, 'store' | 'opfs'>,
   ): void {
     bindTileLayerIndex({
       layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer, store, tiles, boundsMinYup, boundsMaxYup,
       meshers, opfs, signal: this.demand.signal, onWarning: callbacks.onWarning, indexProbe: this.indexProbe,
       onStorageLost: error => this.track(Promise.reject(error), callbacks),
+      unshown,
     });
   }
 
@@ -359,15 +361,13 @@ export class UnboundedSessionCoordinator {
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids, scanTransfers({ ids })));
     store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
-    const indexState: BoundIndexState<SessionCallbacks> = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb };
-    this.boundIndex = indexState;
+    const indexState = this.boundIndex = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb, unshown: new UnshownObjects(cb.onUnshown) };
     if (this.attachedSession) {
       this.attachedSession.boundsMinYup = boundsMinYup;
       this.attachedSession.boundsMaxYup = boundsMaxYup;
       this.attachedSession.previewBuffer = null;
     }
-    const liveLayer = this.layer;
-    const liveDevice = this.renderer.getGPUDevice();
+    const liveLayer = this.layer, liveDevice = this.renderer.getGPUDevice();
     if (liveLayer && liveDevice === this.attachedDevice && this.renderer.getExternalTileLayer() === liveLayer) {
       this.bindActiveIndex(liveLayer, indexState, meshers, { store, opfs });
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {

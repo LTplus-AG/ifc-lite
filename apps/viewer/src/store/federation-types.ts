@@ -180,6 +180,8 @@ export interface FederatedModel extends ModelLoadReportFields {
   loadState?: 'pending' | 'streaming-geometry' | 'hydrating-metadata' | 'complete' | 'error';
   /** Present only on a retained-kernel load (#7955 M2): shape-only, with every unpublished product listed. */
   retainedGeometry?: import('./retainedGeometry.js').RetainedGeometrySummary;
+  /** Of a streamed model: which objects can't be shown, wherever the camera goes (#14800). Absent until there are any. */
+  streamingUnshown?: import('@/lib/unbounded/unbounded-unshown-objects').UnshownCounts;
   /** True when opened via read-only unbounded OPFS/WebGPU streaming (#13165). */
   isUnboundedStreaming?: boolean;
   /** Geometry-first readiness for large desktop loads. */

@@ -16,6 +16,7 @@ import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { TileDemand } from './unbounded-tile-demand.js';
 import { center, completeTile } from './unbounded-tile-mesh.js';
+import type { UnshownCounts, UnshownObjects } from './unbounded-unshown-objects.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
@@ -34,6 +35,8 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
+  /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
+  onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
   onWarning: (error: Error) => void;
   onError: (error: Error) => void;
@@ -88,6 +91,7 @@ export interface BoundIndexState<TCallbacks> {
   boundsMinYup: Point3;
   boundsMaxYup: Point3;
   callbacks: TCallbacks;
+  unshown: UnshownObjects;
 }
 
 export interface CameraPoseSnapshot {
@@ -158,6 +162,7 @@ export function bindTileLayerIndex(args: {
   meshers: RecyclingMesherPool;
   opfs: OpfsStorageClient;
   signal: AbortSignal;
+  unshown?: UnshownObjects;
   onWarning: (error: Error) => void;
   /** Tiles can no longer be read. The session has to end, or parts of the model stay missing without a word. */
   onStorageLost: (error: Error) => void;
@@ -166,7 +171,7 @@ export function bindTileLayerIndex(args: {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
   const demand = new TileDemand(tiles, {
-    layer, meshers, cache: opfs, signal,
+    layer, meshers, cache: opfs, signal, unshown: args.unshown,
     onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
   });

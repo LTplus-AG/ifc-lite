@@ -88,6 +88,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     newEntityCount: 0,
     schema,
     sourceSchema,
+    countSchema: options.countSchema ?? schema,
     converting,
     sourceHeader,
     schemaToken,

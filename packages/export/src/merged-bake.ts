@@ -93,6 +93,7 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       // A kept set GlobalId would unify onto another model's set (#12616, #12648).
       freshEditedSetGlobalIds: models.length > 1,
       keepQuantityNumbers: true,
+      countSchema: targetSchema,
     }) });
     let exported: ReturnType<typeof bake> | null = null;
     if (georef) {

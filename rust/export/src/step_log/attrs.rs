@@ -158,7 +158,7 @@ fn is_ref(s: &str) -> bool {
 /// regex `/^-?\d+(?:\.\d+)?(?:E[+-]?\d+)?$/i`, which refused `.5`, `+1`,
 /// `1.E5`, `+1.` and `-0.`, so a slot already written that way was rewritten
 /// quoted (F4 M-export-a, CORE-6).
-fn is_step_number(s: &str) -> bool {
+pub(crate) fn is_step_number(s: &str) -> bool {
     ifc_lite_core::parser::step_numeric_literal_len(s.as_bytes()) == Some(s.len())
 }
 
@@ -197,23 +197,26 @@ fn attribute_value(value: &str, current_token: &str) -> String {
 }
 
 /// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
-/// that is not a number.
-pub(crate) fn named_attribute(upper: &str, index: usize, value: &str, current: &str, schema: &str) -> Option<String> {
+/// that is not a number. An error is a count no whole number can be written for.
+pub(crate) fn named_attribute(upper: &str, index: usize, value: &str, current: &str, schema: &str) -> Result<Option<String>, super::values::Unwritable> {
     if is_enum_slot(upper, index) {
-        return Some(enum_token(value));
+        return Ok(Some(enum_token(value)));
     }
     if is_string_slot(upper, index) {
-        return Some(string_slot(value));
+        return Ok(Some(string_slot(value)));
+    }
+    if let Some(digits) = super::counts::slot_digits(upper, index, &serde_json::Value::from(value), schema)? {
+        return Ok(Some(digits));
     }
     if is_real_slot(upper, index, schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            return Some("$".to_string());
+            return Ok(Some("$".to_string()));
         }
         let n = super::jsval::js_to_number(&serde_json::Value::String(trimmed.to_string()));
-        return to_step_real(n).ok();
+        return Ok(to_step_real(n).ok());
     }
-    Some(attribute_value(value, current))
+    Ok(Some(attribute_value(value, current)))
 }
 
 /// The argument list of a record, split for by-index writes, with the frame
@@ -242,8 +245,8 @@ pub(crate) fn apply_named(
     edits: &[(String, String)],
     schema: &str,
     is_text: &dyn Fn(&str) -> bool,
-) -> (String, Vec<(String, String)>) {
-    let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
+) -> Result<(String, Vec<(String, String)>), super::values::Unwritable> {
+    let Some((frame, mut args)) = split_record(text) else { return Ok((text.to_string(), Vec::new())) };
     let lookup_schema = match schema {
         "IFC2X3" | "IFC4" | "IFC4X3" => schema,
         _ => "",
@@ -256,7 +259,7 @@ pub(crate) fn apply_named(
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, index, value, &args[index], schema) } {
+        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, index, value, &args[index], schema)? } {
             Some(serialized) => {
                 args[index] = serialized;
                 changed = true;
@@ -265,9 +268,9 @@ pub(crate) fn apply_named(
         }
     }
     if !changed {
-        return (text.to_string(), rejected);
+        return Ok((text.to_string(), rejected));
     }
-    (frame.with_args(text, &args.join(",")), rejected)
+    Ok((frame.with_args(text, &args.join(",")), rejected))
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order

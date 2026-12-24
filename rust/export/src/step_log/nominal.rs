@@ -42,9 +42,8 @@ impl BaseKind {
 /// and writer of a typed value asks it.
 ///
 /// The type is IFC4's wherever IFC4 has the member, as every writer has
-/// always spelled it. Known gap: IFC4X3 declares `IfcCountMeasure` over
-/// INTEGER (IFC4: NUMBER), and a count is still written as a real there,
-/// until the follow-up on `fix/ifc4x3-count-measure`.
+/// always spelled it. `IfcCountMeasure` is the one whose type changed: a
+/// NUMBER up to IFC4, an INTEGER in IFC4X3 (#14817).
 pub(crate) fn value_member(family: SchemaFamily, measure: &str) -> Option<(&'static ValueMember, ValueType)> {
     let column = match family {
         SchemaFamily::Ifc2x3 => 0,
@@ -53,7 +52,8 @@ pub(crate) fn value_member(family: SchemaFamily, measure: &str) -> Option<(&'sta
     };
     let token = measure.to_ascii_uppercase();
     let member = &IFC_VALUE_MEMBERS[IFC_VALUE_MEMBERS.binary_search_by(|m| m.token.cmp(&token)).ok()?];
-    member.in_schemas[column].then_some((member, member.ty))
+    let ty = if column == 2 && token == super::counts::COUNT_MEASURE { ValueType::Leaf(BaseKind::Integer) } else { member.ty };
+    member.in_schemas[column].then_some((member, ty))
 }
 
 /// The base of `type_name` (any case) as an `IfcValue` leaf of `family`.
@@ -114,10 +114,14 @@ pub(crate) fn check_real_measure(family: Option<SchemaFamily>, measure: &str, va
 
 /// `literal` as STEP writes a value of `measure` in `family`: a bare integer
 /// given for a measure whose base there is REAL or NUMBER gets its decimal
-/// point (`3` -> `3.`), since STEP REAL requires one. Anything else is
-/// returned as given.
+/// point (`3` -> `3.`), since STEP REAL requires one. An IFC4X3 count loses
+/// it (`3.` -> `3`), as the same literal is right in IFC4. Anything else is returned as given.
 pub(crate) fn canonical_literal<'l>(family: Option<SchemaFamily>, measure: &str, literal: &'l str) -> Cow<'l, str> {
-    let is_real = family.and_then(|f| leaf_base(f, measure)).is_some_and(|base| matches!(base, BaseKind::Real | BaseKind::Number));
+    let base = family.and_then(|f| leaf_base(f, measure));
+    if base == Some(BaseKind::Integer) && measure.eq_ignore_ascii_case(super::counts::COUNT_MEASURE) {
+        return Cow::Borrowed(literal.strip_suffix('.').unwrap_or(literal));
+    }
+    let is_real = matches!(base, Some(BaseKind::Real | BaseKind::Number));
     let digits = literal.strip_prefix(['+', '-']).unwrap_or(literal);
     if is_real && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         Cow::Owned(format!("{literal}."))
@@ -249,7 +253,7 @@ fn declared_type(value: &Value, ty: u8, data_type: Option<&str>) -> Option<&'sta
 
 /// `Math.round`: halves go toward +Infinity. Not `(v + 0.5).floor()`, which
 /// rounds 0.49999999999999994 up because the sum itself rounds.
-fn js_round(v: f64) -> f64 {
+pub(super) fn js_round(v: f64) -> f64 {
     let floor = v.floor();
     if v - floor >= 0.5 {
         floor + 1.0

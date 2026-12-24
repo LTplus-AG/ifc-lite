@@ -112,6 +112,7 @@ export function generatePropertyAndQuantitySetEntities(
       keptGlobalIds(entityId, replaces),
       sourceText,
       sourceEnums,
+      pass.countSchema,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
@@ -133,11 +134,13 @@ export function generatePropertyAndQuantitySetEntities(
       const source = sourceSets?.[index];
       const generated = source
         ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
-        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId);
+        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId, pass.countSchema);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       pass.entities.push(...convertAppendedLines(pass, options, generated.lines));
       pass.newEntityCount += generated.count;
+      pass.warnings.push(...generated.changedValues.map(({ message }) => message));
+      pass.changedValues.push(...generated.changedValues);
       if (generated.lines.length > 0) pass.modifications.recordEmitted(entityId, 'quantity-set');
       if (typeOwned) {
         const id = 'setId' in generated ? generated.setId : generated.generatedSetIds[0];

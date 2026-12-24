@@ -57,7 +57,7 @@ export function isGivenValue(value: unknown, digits: string): boolean {
 }
 
 /** The line for a value written as another whole number, or (`digits` null) left out. */
-export function changedValueMessage(where: string, value: unknown, digits: string | null, holder: 'property' | 'attribute'): string {
+export function changedValueMessage(where: string, value: unknown, digits: string | null, holder: 'property' | 'attribute' | 'quantity'): string {
   const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
   return digits === null
     ? `${where}: ${given} cannot be written as a whole number, so the ${holder} was written without a value.`
@@ -78,7 +78,9 @@ export function changedIntegerProperty(
   token: string,
 ): ChangedValue | null {
   const value: unknown = property.value;
-  if (property.type !== PropertyValueType.Integer || value === null || value === undefined) return null;
+  // An IfcCountMeasure in IFC4X3 is whole too, whatever kind of number the property is (#14817).
+  const count = token.startsWith('IFCCOUNTMEASURE(') || (token === '$' && property.type === PropertyValueType.Real && Number.isFinite(value));
+  if ((property.type !== PropertyValueType.Integer && !count) || value === null || value === undefined) return null;
   const digits = /^\w+\(([+-]?\d+)\)$/.exec(token)?.[1];
   if (token !== '$' && (digits === undefined || isGivenValue(value, digits))) return null;
 

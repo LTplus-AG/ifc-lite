@@ -82,34 +82,43 @@ export function extractMapConversion(entity: IfcEntity): MapConversion | null {
   // [5] XAxisAbscissa (OPTIONAL IfcReal)
   // [6] XAxisOrdinate (OPTIONAL IfcReal)
   // [7] Scale (OPTIONAL IfcReal)
-  return {
-    id: entity.expressId,
-    sourceCRS: getReference(entity.attributes[0]) || 0,
-    targetCRS: getReference(entity.attributes[1]) || 0,
-    eastings: getNumber(entity.attributes[2]) || 0,
-    northings: getNumber(entity.attributes[3]) || 0,
-    orthogonalHeight: getNumber(entity.attributes[4]) || 0,
-    xAxisAbscissa: getNumber(entity.attributes[5]),
-    xAxisOrdinate: getNumber(entity.attributes[6]),
-    scale: getNumber(entity.attributes[7]),
-    ...axisFactors(entity.attributes[8], entity.attributes[9], entity.attributes[10]),
-    ...unstatedCoordinates(entity.attributes[2], entity.attributes[3], entity.attributes[4]),
-  };
+  return buildMapConversion(
+    entity.expressId,
+    getReference(entity.attributes[0]) || 0,
+    getReference(entity.attributes[1]) || 0,
+    (slot) => entity.attributes[slot],
+  );
 }
 
-/** The factors of the axes. A factor of 0 is read as none, and `zeroFactors` keeps that the file states it. */
-export function axisFactors(factorX: unknown, factorY: unknown, factorZ: unknown): Pick<MapConversion, 'factorX' | 'factorY' | 'factorZ' | 'zeroFactors'> {
-  const read = { factorX: getNumber(factorX), factorY: getNumber(factorY), factorZ: getNumber(factorZ) };
-  const zeroFactors = (['factorX', 'factorY', 'factorZ'] as const).filter(name => read[name] === 0);
+/**
+ * Build one `MapConversion` from its nine numeric values in `TRANSFORM_NUMERIC_SLOTS` order.
+ * Unset mandatory coordinates read as 0 and are listed in `unstated`; explicit 0 axis factors
+ * read as unset and are listed in `zeroFactors`.
+ */
+export function buildMapConversion(
+  id: number,
+  sourceCRS: number,
+  targetCRS: number,
+  readValue: (slot: number, name: string) => unknown,
+): MapConversion {
+  const nums = TRANSFORM_NUMERIC_SLOTS.map(([slot, name]) => getNumber(readValue(slot, name)));
+  const [eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate, scale, factorX, factorY, factorZ] = nums;
+  const unstated = (['eastings', 'northings', 'orthogonalHeight'] as const).filter((_, i) => nums[i] === undefined);
+  const zeroFactors = (['factorX', 'factorY', 'factorZ'] as const).filter((_, i) => nums[i + 6] === 0);
   return {
-    factorX: read.factorX || undefined, factorY: read.factorY || undefined, factorZ: read.factorZ || undefined,
+    id,
+    sourceCRS,
+    targetCRS,
+    eastings: eastings || 0,
+    northings: northings || 0,
+    orthogonalHeight: orthogonalHeight || 0,
+    xAxisAbscissa,
+    xAxisOrdinate,
+    scale,
+    factorX: factorX || undefined,
+    factorY: factorY || undefined,
+    factorZ: factorZ || undefined,
+    ...(unstated.length ? { unstated } : {}),
     ...(zeroFactors.length ? { zeroFactors } : {}),
   };
-}
-
-/** Which of the three mandatory coordinates have no value. Every reader reports them as 0. */
-export function unstatedCoordinates(eastings: unknown, northings: unknown, orthogonalHeight: unknown): Pick<MapConversion, 'unstated'> {
-  const values = { eastings, northings, orthogonalHeight };
-  const unstated = (['eastings', 'northings', 'orthogonalHeight'] as const).filter(name => getNumber(values[name]) === undefined);
-  return unstated.length ? { unstated } : {};
 }

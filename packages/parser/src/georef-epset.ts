@@ -28,10 +28,9 @@ import {
   projectPlaneAngleUnitToDegrees,
   readRigidTranslation,
 } from './georef-coordinate-operation.js';
-import { axisFactors, TRANSFORM_NUMERIC_SLOTS, unstatedCoordinates } from './georef-map-conversion.js';
+import { buildMapConversion, TRANSFORM_NUMERIC_SLOTS } from './georef-map-conversion.js';
 import {
   getString,
-  getNumber,
   getReference,
   isUnrepresentableNumericValue,
 } from './attribute-helpers.js';
@@ -311,20 +310,8 @@ function readEPSetGeoreference(
     ? null
     : readRigid
       ? readRigid(crs)
-      : {
-        id: pset.id,
-        sourceCRS: 0,
-        targetCRS: 0,
-        // Some writers store the offsets as strings, so coerce on read.
-        eastings: getNumber(values['Eastings']) ?? 0,
-        northings: getNumber(values['Northings']) ?? 0,
-        orthogonalHeight: getNumber(values['OrthogonalHeight']) ?? 0,
-        xAxisAbscissa: getNumber(values['XAxisAbscissa']),
-        xAxisOrdinate: getNumber(values['XAxisOrdinate']),
-        scale: getNumber(values['Scale']),
-        ...axisFactors(values['FactorX'], values['FactorY'], values['FactorZ']),
-        ...unstatedCoordinates(values['Eastings'], values['Northings'], values['OrthogonalHeight']),
-      };
+      // Some writers store the offsets as strings; `buildMapConversion` coerces via `getNumber`.
+      : buildMapConversion(pset.id, 0, 0, (_, name) => values[name]);
 
   // Reject only when there is nothing to georeference by: no CRS name AND no
   // placement off the local origin. Mirrors `has_georef()` in rust/core (a

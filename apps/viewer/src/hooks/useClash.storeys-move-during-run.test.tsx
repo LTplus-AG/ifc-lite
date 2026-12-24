@@ -631,6 +631,39 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     });
   }
 
+  const growRange = (id: string) => useViewerStore.getState().updateModel(id, { maxExpressId: useViewerStore.getState().models.get(id)!.maxExpressId + 1 });
+  // The id range decides which instances are the model's own: the ones left out before are missing from what the run has read.
+  for (const { what, worker, cachedModel, detect } of [...RUNS, { ...RUNS[2], what: 'a main-thread run over two models', cachedModel: true }]) {
+    it(`#14803 ${what} says why it ended when the id range of a model it has read grows`, async (t) => {
+      if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(worker !== null, cachedModel);
+      restoreWorker = atMidRun(worker, cachedModel);
+      const seq = useViewerStore.getState().clashRunSeq;
+      let changes = 0;
+      midRun = () => { if (!changes++) growRange('A'); };
+      await act(async () => { await detect(); });
+      const state = useViewerStore.getState();
+      assert.equal(changes, 1, 'setup: the range grew during the run, and the models were not read again');
+      assert.match(state.clashError ?? '', MODELS_CHANGED);
+      assert.equal(state.clashErrorKind, 'unavailable');
+      assert.equal(state.clashRunSeq, seq, 'nothing is published');
+      assert.equal(state.clashRunning, false);
+    });
+  }
+
+  for (const [id, ends] of [['A', true], ['C', false]] as const) {
+    it(`#14803 clash.analyze ${ends ? 'ends when the id range of its model grows' : 'goes on when the id range of another model grows'}`, async (t) => {
+      const dispatch = await analyze(t);
+      await act(async () => { addModel(); });
+      let reads = 0;
+      midRun = () => { if (!reads++) growRange(id); };
+      const out = await dispatch();
+      assert.equal(reads, 1, 'one read');
+      assert.equal(out!.isError, ends, out!.text);
+      if (ends) assert.match(out!.text, /Geometry or placement changed during clash analysis/);
+    });
+  }
+
   for (const { what, worker, detect } of RUNS) {
     // A main-thread run reads the models it started with, so one that is only added does not disturb it.
     for (const [change, apply] of [['moved', moveModel], ['edited', edit], ...(worker ? [['added', addModel] as const] : [])] as const) {

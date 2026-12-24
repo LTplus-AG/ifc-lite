@@ -72,10 +72,12 @@ it('gives a renamed property the unit of the file again after its source set was
 
 it('does not give a renamed property the unit of a predefined set with the name of its source', () => {
   const view = new MutablePropertyView(null, 'm'), late = { predefined: false };
-  view.setOnDemandExtractor(() => [
+  view.setOnDemandExtractor(() => {
+    const source = { name: 'A', globalId: 'a', properties: [{ name: 'Gap', type: Real, value: 20, unit: 'ft', unitSiScale: 0.3048 }] };
     // A rename refuses two sets of one name, so the file's predefined one shows only after it.
-    ...(late.predefined ? [{ name: 'A', predefined: true, properties: [{ name: 'Gap', type: Real, value: 7, unit: 'mm', unitSiScale: 1e-3 }] }] : []),
-    { name: 'A', globalId: 'a', properties: [{ name: 'Gap', type: Real, value: 20, unit: 'ft', unitSiScale: 0.3048 }] }]);
+    if (!late.predefined) return [source];
+    return [{ name: 'A', predefined: true, properties: [{ name: 'Gap', type: Real, value: 7, unit: 'mm', unitSiScale: 1e-3 }] }, source];
+  });
   view.renameProperty([1], { psetName: 'A', propName: 'Gap' }, { psetName: 'B', propName: 'Space' });
   late.predefined = true;
   view.setProperty(1, 'B', 'Space', 1, Real, 'm');

@@ -341,6 +341,10 @@ describe('undo and redo of an add on a storey without a placement (#14700)', () 
     assert.equal(placement(), given);
     assert.ok(collab.hasEntity(room.doc, given!));
     assert.deepEqual(await joins(room), []);
+    state().undo(MODEL);
+    assert.equal(placement(), undefined);
+    assert.equal(collab.hasEntity(room.doc, given!), false);
+    assert.deepEqual(await joins(room), []);
   });
 
   it('writes nothing in the room when the person can no longer edit', async () => {

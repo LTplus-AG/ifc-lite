@@ -10,6 +10,8 @@ import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/r
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
+import { sceneLevelY } from '@/lib/level-arrival';
+import { liftArrivals } from './lift-arrivals';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 /**
@@ -98,6 +100,9 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   const renderer = getGlobalRenderer();
   if (renderer) syncModelRotationsToRenderer(renderer, state, modelIndices(state.models), previous);
   if (moved.length === 0) return moved;
+  // The bake puts arrays back that may hold an older storey lift. Only what is drawn is lifted on its upload (#14952).
+  const level = sceneLevelY(state);
+  for (const modelId of moved) liftArrivals(state.models.get(modelId)?.geometryResult?.meshes ?? [], level);
   state.bumpGeometryContentVersion();
   const next = useViewerStore.getState();
   for (const modelId of moved) {

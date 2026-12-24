@@ -6,9 +6,8 @@
 //! its triangles are: the cleanup of slivers takes none away that leaves a
 //! hole. Thin means under the 15.3 um grid of the kernel.
 
-use std::collections::HashMap;
-
 use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, Mesh};
 
 type P = [f64; 3];
@@ -61,27 +60,12 @@ fn face_set(points: &[P], triangles: &[[usize; 3]]) -> String {
 }
 
 /// Edges, by the exact coordinates of their ends, that are not walked once in
-/// each direction.
+/// each direction. No mesh here may hold a triangle with two corners in one
+/// place: the ledger rejects it instead of skipping it, so none goes unseen.
 fn open_edges(mesh: &Mesh) -> usize {
-    let key = |i: u32| [0, 1, 2].map(|axis| (mesh.positions[i as usize * 3 + axis] + 0.0).to_bits());
-    let mut walks: HashMap<_, [usize; 2]> = HashMap::new();
-    for t in mesh.indices.chunks_exact(3) {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            let (a, b) = (key(a), key(b));
-            let (edge, way) = if a <= b { ((a, b), 0) } else { ((b, a), 1) };
-            walks.entry(edge).or_default()[way] += 1;
-        }
-    }
-    walks.values().filter(|&&ways| ways != [1, 1]).count()
-}
-
-fn volume(mesh: &Mesh) -> f64 {
-    let at = |i: u32| [0, 1, 2].map(|axis| f64::from(mesh.positions[i as usize * 3 + axis]));
-    let six = mesh.indices.chunks_exact(3).map(|t| {
-        let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
-        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
-    });
-    six.sum::<f64>() / 6.0
+    let ledger = EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::Reject);
+    assert!(!ledger.rejected(), "a triangle has two corners in one place");
+    ledger.undirected_defects() + ledger.multiplicity_defects().same_direction
 }
 
 /// The faces of a prism over `outline`, counter-clockwise from above.
@@ -96,7 +80,7 @@ fn prism(outline: &[[f64; 2]], height: f64) -> Vec<Vec<P>> {
 fn assert_whole(name: &str, mesh: &Mesh, triangles: usize, expected: f64) {
     assert_eq!(open_edges(mesh), 0, "{name} is closed");
     assert_eq!(mesh.indices.len() / 3, triangles, "{name} has every triangle");
-    let found = volume(mesh);
+    let found = signed_volume(mesh);
     assert!((found - expected).abs() <= 1e-4 * expected, "{name}: {found}, expected {expected}");
 }
 

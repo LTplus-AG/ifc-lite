@@ -5,9 +5,7 @@
 /** The backing tap's per-model state and its status rows (#10264), kept apart from the tap's ingestion logic. */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { modelIndices } from '@/lib/model-placement/model-indices';
 import type { ModelTurn } from '@/lib/model-placement/rotation-bake';
-import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/instancedShardQueue';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
@@ -121,6 +119,9 @@ export function backingStatusRow(modelId: string, tracked: Tracked, missedShards
   };
 }
 
+/** This generation backs, awaits or has lost instanced occurrences of the model. */
+export function holdsInstancing(tracked: Tracked): boolean { return tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying; }
+
 /** Instancing lost but every flat record durable: flat-only readback may answer (`flatComplete`). */
 export function flatRecordsComplete(tracked: Tracked | undefined): boolean {
   const b = tracked?.backing;
@@ -150,7 +151,7 @@ export function releaseCandidateOf(modelId: string, tracked: Tracked | undefined
  * Writes what the scene moves into the tracked models it belongs to (#14895). A flat mesh is found by the array that was
  * written, so elements made in the session, whose ids lie above the file's, count too. Repeated shapes come from the file
  * alone (every `enqueueInstancedShards` is a loader's), so the file's id range finds them; ids two models share count for both.
- * A moved instance is kept in its model's own frame, so a move in a turned model is turned back first, as the scene does (#14908).
+ * A moved instance is kept in its model's own frame: `moveShapes` takes the heading and the alignment off (#14908, #14862).
  */
 export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: () => TapState['models']): ShapeMoveListener {
   let last: Move = [0, 0, 0];
@@ -168,16 +169,15 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
       }
     },
     instancesMoved(moves) {
-      const now = models(), indices = modelIndices(now), scene = getGlobalRenderer()?.getScene();
+      const now = models();
       for (const [modelId, { placement }] of tracked) {
         const model = now.get(modelId);
         if (!model) continue;
-        const angle = scene?.getModelRotation?.(indices.get(modelId) ?? 0)?.angle ?? 0, cos = Math.cos(angle), sin = Math.sin(angle);
         const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
         for (const [id, [x, y, z]] of moves) {
           if (id < from || id > to) continue;
           const [dx, dy, dz] = placement.instanceMoves.get(id) ?? [0, 0, 0];
-          placement.instanceMoves.set(id, shared(dx + x * cos - z * sin, y + dy, dz + x * sin + z * cos));
+          placement.instanceMoves.set(id, shared(x + dx, y + dy, z + dz));
           placement.revision++;
         }
       }
@@ -185,7 +185,16 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
     // An element that has moved already stands at its lift: a later part of it joins it there.
     instancesLifted(modelId, lifts) {
       const placement = tracked.get(modelId)?.placement;
-      if (placement) for (const [id, y] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(0, y, 0)); placement.revision++; }
+      if (placement) for (const [id, [x, y, z]] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(x, y, z)); placement.revision++; }
+    },
+    instancesRemoved(ids) {
+      const now = models();
+      for (const [modelId, { placement }] of tracked) {
+        const model = now.get(modelId);
+        if (!model) continue;
+        const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
+        for (const id of ids) if (id >= from && id <= to) { placement.removedInstances.add(id); placement.revision++; }
+      }
     },
     movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
   };

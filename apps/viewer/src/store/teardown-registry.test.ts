@@ -104,11 +104,13 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'titleBlockEditorVisible', 'typeViewMode',
   'structuralViewMode', 'typeVisibility', 'undoStacks', 'visualEnhancementsEnabled', 'zoneApportionment',
   'zoneAssignmentTiming', 'zoneAssignments',
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: the next file gives the ids out again
   'analysisRunGeneration', // A1/A2: a session reset ends every in-flight analysis run
 ];
 
 /** The same, for `all-models-cleared`. */
 const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'structuralViewMode',
   'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextVisualStyle', 'siteStreetscapePlan', 'siteStreetscapeError', // site context: every context-model record goes with the models, no category stays reported loaded, a running fetch ends, and the visual style returns to its default (#10481 review)
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
@@ -173,6 +175,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
  * like this one a compile error.
  */
 const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'modelTagAssignments', // #4215 model tags: assignments die with the model, definitions survive
   'flowLastRun', 'flowLastError', 'flowLastRunWindow', // #5167 flow: the last run's outputs hold handles into the removed model
@@ -245,6 +248,7 @@ function modelRemovedFixture() {
  * `owns` list fails even when no scope emits it under an empty state.
  */
 const PINNED_OWNED_KEYS: readonly string[] = [
+  'pendingMeshTranslations', 'pendingElementMoves', 'levelOffsetsBeforePending', // #14907 moves and lifts still to be drawn: ids are given out again, and the lift record holds the closed files
   'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session

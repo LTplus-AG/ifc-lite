@@ -174,6 +174,7 @@ export const noticesDe = {
   'notices.load.storedShapeKept': 'Die parametrische Geometrie behält ihre gespeicherte Form: {reason}',
   'notices.load.storedShapesKept': 'Die parametrische Geometrie behält ihre gespeicherte Form: {reason} (+{more} weitere, siehe Browserkonsole)',
   'notices.load.partialIndex': 'Unvollständiger IFC-Index. Zu große IDs: {oversized}, Stellen mit fehlenden oder unvollständigen Datensätzen: {incomplete}.',
+  'notices.load.unreadStoreys': 'Geschosse, deren Höhe nicht gelesen werden konnte: {count}. Die IDs dieser Datei sagen zu wenig darüber, wo ein Datensatz steht.',
   'notices.load.rasterOrphans': '{files}: Dazu wurde kein gleichnamiges Bild ausgewählt.',
   // DXF
   'notices.dxf.unreadable': '„{file}“ konnte nicht gelesen werden.',
@@ -201,6 +202,10 @@ export const noticesDe = {
   'notices.federation.noModels': 'Keine Modelle geladen – nichts neu auszurichten.',
   'notices.federation.noGeoreference': 'Neu ausrichten nicht möglich: Kein Modell hat eine gültige Georeferenzierung.',
   'notices.federation.realigned': 'Föderation an „{crs}“ neu ausgerichtet: {summary}.',
+  'notices.federation.notRealigned': 'Die Föderation wurde nicht neu ausgerichtet: Während der Berechnung haben sich Modelle geändert, oder das Ankermodell wurde geschlossen. Alle Modelle bleiben, wo sie waren, mit dem bisherigen Anker.',
+  'notices.federation.lateModelNotAligned': 'Ein Modell wurde fertig geladen, während die Föderation neu ausgerichtet wurde, und konnte nicht an den anderen ausgerichtet werden. Es steht möglicherweise am falschen Ort. Für einen neuen Versuch die Föderation neu ausrichten.',
+  'notices.federation.anchorChanged': 'Die Föderation wurde nicht neu ausgerichtet: Während der Berechnung wurde ein anderer Anker gewählt. Alle Modelle bleiben, wo sie waren.',
+  'notices.federation.anchorNotGeoreferenced': 'Neu ausrichten nicht möglich: Der gewählte Anker hat keine gültige Georeferenzierung. Alle Modelle bleiben, wo sie waren, mit dem bisherigen Anker.',
   'notices.federation.count.aligned': '{number} ausgerichtet',
   'notices.federation.count.reprojected': '{number} umprojiziert',
   'notices.federation.count.skipped': '{number} übersprungen',

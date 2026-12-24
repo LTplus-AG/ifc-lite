@@ -419,6 +419,29 @@ describe('a storage worker that stops answering while a model streams (#14653)',
       assert.equal(await holders(opfs), 0);
     });
 
+    it('opens the spare folder of a load that found the usual one being removed', async t => {
+      const opfs = new FolderOpfs();
+      // Another tab removes the folder of this file and takes longer than a load waits for it.
+      let removed = () => {};
+      void opfs.env({}).locks.request(`ifc-lite:unbounded:m_${A}`, () => new Promise<void>(resolve => { removed = resolve; }));
+      const opening = streamed(t, { opfs, key: A });
+      await settled();
+      t.mock.timers.tick(5_000);
+      const { workers, client, failures, awake } = await opening;
+      removed();
+      assert.equal(await client.writeCachedTile(1, tile(1), true), true);
+      const folders = [...opfs.folders.keys()];
+      assert.match(folders.join(), /^x_[0-9a-f]{64}$/);
+      workers[0]!.stuck = true;
+      const cached = outcome(client.readCachedTile(1));
+      await awake(LIMIT + 5);
+      assert.deepEqual([workers.length, failures], [2, []]);
+      assert.deepEqual(cached, { value: tile(1) });
+      assert.deepEqual([...opfs.folders.keys()], folders);
+      assert.deepEqual((await opfs.env({}).locks.query()).held?.map(lock => lock.name), [`ifc-lite:unbounded:${folders[0]}`], 'no other tab may remove it');
+      client.dispose();
+    });
+
     it('ends the session with an error when another tab removes the folder during the change', async t => {
       const opfs = new FolderOpfs();
       const { workers, client, failures, awake } = await streamed(t, { opfs, key: A, prepare: (_, nth) => { if (nth > 1) opfs.folders.delete(`m_${A}`); } });

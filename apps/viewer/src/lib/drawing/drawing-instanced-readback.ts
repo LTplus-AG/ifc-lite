@@ -13,8 +13,10 @@
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { materializeShardOccurrences } from '@ifc-lite/renderer';
+import { instanceFrameAt } from '@/lib/geo/instance-alignment';
 import type { ReadOptions } from '@/lib/geometry-backing/backing-reader';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 
 export const DEFAULT_OCCURRENCE_GROUP_BYTES = 16 * 1024 * 1024;
 
@@ -48,14 +50,16 @@ export async function* materializeBackedOccurrences(
   options: ReadOptions & { groupBytes?: number } = {},
 ): AsyncGenerator<MeshData[]> {
   const budget = options.groupBytes ?? DEFAULT_OCCURRENCE_GROUP_BYTES;
+  const frame = instanceFrameAt(modelIndex);
   let index = 0;
   for await (const shard of backing.reader.instancedShards(options)) {
     const current = index++;
     for (const group of occurrenceGroups(shard, wanted, budget)) {
       options.signal?.throwIfAborted();
+      if (instanceFrameAt(modelIndex) !== frame) throw new ShapesMovedError(); // aligned anew meanwhile
       const members = new Set(group);
       const pieces = materializeShardOccurrences(shard, modelIndex, `drawing:${backing.generation}:${current}:`,
-        (id) => members.has(id));
+        (id) => members.has(id), undefined, frame);
       if (pieces.length > 0) yield pieces;
     }
   }

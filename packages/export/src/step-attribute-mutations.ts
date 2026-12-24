@@ -27,7 +27,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
 import { unreadableRecordEditsDroppedWarning } from './step-export-types.js';
 import type { SourceLineMutations } from './step-exporter.js';
-import { noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
+import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 
 /**
  * THE mutation pipeline for a line read out of the source buffer: retype,
@@ -149,6 +149,7 @@ export function applySourceLineMutations(
     text = applyPositionalMutations(text, positionals, workingType, sourceSchema, rounded, countSchema);
     positional = text !== beforePositionals;
   }
+  refuseUnwritable(rounded);
 
   // All three edit kinds above address this line's arguments BY INDEX, so all
   // three refuse together when the argument list does not scan into slots —
@@ -303,7 +304,7 @@ function applyAttributeMutations(
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, notANumber(value));
+      onRejected?.(attrName, notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;

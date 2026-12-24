@@ -26,8 +26,12 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { MeshLease } from './backing-reader';
+import { ShapesMovedError } from './shapes-moved';
+import { stillInPlace, type StoredHeight } from './stored-placement';
 import { type BackingSource, GeometryUnavailableError } from './geometry-readback';
+import { type GeometryOwnerScene, modelInstancesReleased } from './geometry-owner-residency';
 import { readInstancedOccurrences } from './instanced-readback';
+import { sceneGeometryReleased, sceneHoldsReleasedShapes } from './scene-released';
 
 export interface ReadbackRaycastHost {
   pick(x: number, y: number, options?: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null }):
@@ -40,6 +44,8 @@ export interface ReadbackRaycastHost {
 
 export type FeedOutcome = 'resident' | 'fed' | 'no-hit' | 'unavailable' | 'cancelled';
 
+/** The pointer meets what is on screen, not where the shape would stand if it had not been released (#14895). */
+const ON_SCREEN: { height: StoredHeight } = { height: 'drawn' };
 /** World half-size of the neighbourhood leased around a hit (snap reaches edges nearby). */
 const NEIGHBOURHOOD_METRES = 1;
 export const DEFAULT_FEED_BYTES = 64 * 1024 * 1024;
@@ -47,11 +53,6 @@ export const DEFAULT_FEED_BYTES = 64 * 1024 * 1024;
 const MAX_SEE_THROUGH_LAYERS = 8;
 /** Instanced neighbours materialized around one hit, at most. */
 const MAX_INSTANCED_NEIGHBOURS = 256;
-
-function released(scene: object): boolean {
-  return 'isGeometryDataReleased' in scene && typeof scene.isGeometryDataReleased === 'function'
-    && scene.isGeometryDataReleased() === true;
-}
 
 function place(scene: Pick<SceneContents, 'placeAppearanceSource'>, mesh: MeshData): MeshData {
   // Backed meshes are model-local store sources; scene pieces carry the model translation.
@@ -75,6 +76,13 @@ function modelOffset(scene: Pick<SceneContents, 'placeAppearanceSource'>, modelI
   return place(scene, probe).origin ?? [0, 0, 0];
 }
 
+/** The one model whose instances this entity has: the pick pass does not name it for an instanced hit. */
+function instancedModelIndex(scene: object, expressId: number): number | undefined {
+  const { getInstancedTemplatesOf } = scene as { getInstancedTemplatesOf?: (id: number) => readonly { modelIndex: number }[] };
+  const models = new Set(getInstancedTemplatesOf?.call(scene, expressId).map((template) => template.modelIndex));
+  return models.size === 1 ? [...models][0] : undefined;
+}
+
 export class ReadbackRaycastFeeder {
   private leases: MeshLease[] = [];
   private controller: AbortController | undefined;
@@ -95,7 +103,7 @@ export class ReadbackRaycastFeeder {
   async prepare(x: number, y: number, visibility: { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null } = {}):
     Promise<FeedOutcome> {
     const scene = this.host.getScene();
-    if (!released(scene)) { this.clear(); return this.finish('resident'); }
+    if (!sceneHoldsReleasedShapes(this.host)) { this.clear(); return this.finish('resident'); }
     this.controller?.abort(new DOMException('Superseded by a newer pointer position', 'AbortError'));
     const controller = new AbortController();
     this.controller = controller;
@@ -117,6 +125,13 @@ export class ReadbackRaycastFeeder {
       }
       if (view !== this.host.readbackRaycastViewKey?.()) return this.finish('cancelled'); // a miss under an older view says nothing
       if (!hit) { this.swap([], [], { x, y }); return this.finish('no-hit'); }
+      const modelIndex = hit.modelIndex ?? instancedModelIndex(scene, hit.expressId);
+      // Only the instances of some model are released, and the ray meets something else: its shapes are in memory.
+      if (!sceneGeometryReleased(this.host) && (modelIndex === undefined
+        ? !scene.getInstancedEntityBounds(hit.expressId) : !modelInstancesReleased(scene as GeometryOwnerScene, modelIndex))) {
+        this.swap([], []);
+        return this.finish('resident');
+      }
       const modelId = this.owner(hit.expressId);
       const backing = modelId ? this.source()?.backing(modelId) : undefined;
       const complete = !!backing?.isCurrent && backing.isComplete;
@@ -125,13 +140,13 @@ export class ReadbackRaycastFeeder {
       if (!modelId || !backing || !(complete || flatOnly)) {
         throw new GeometryUnavailableError(`No complete geometry backing for entity ${hit.expressId}`);
       }
-      if (placementRotated(scene, hit.modelIndex)) {
+      if (placementRotated(scene, modelIndex)) {
         throw new GeometryUnavailableError(`Model ${modelId} is rotated; readback of rotated placements is not available yet`);
       }
-      const leases: MeshLease[] = [];
+      const leases: MeshLease[] = [], inPlace = stillInPlace([backing.placement], ON_SCREEN.height);
       let instanced: MeshData[] = [];
       try {
-        const own = await backing.reader.leaseEntity(hit.expressId, { signal });
+        const own = await backing.reader.leaseEntity(hit.expressId, { signal, ...ON_SCREEN });
         leases.push(own);
         const instancedIds = new Set<number>();
         if (backing.directory.shardsOf(hit.expressId).length > 0) instancedIds.add(hit.expressId);
@@ -157,9 +172,9 @@ export class ReadbackRaycastFeeder {
             instancedIds.add(id);
           }
           // The hit is in the placed scene frame; directory bounds are model-local sources.
-          const [dx, dy, dz] = modelOffset(scene, hit.modelIndex);
+          const [dx, dy, dz] = modelOffset(scene, modelIndex);
           const lx = p.x - dx, ly = p.y - dy, lz = p.z - dz;
-          const chunks = backing.directory.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r]);
+          const chunks = backing.reader.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r], ON_SCREEN);
           // Greedy within the budget: a chunk that does not fit is skipped, never charged.
           let bytes = 0;
           const within = chunks.filter((index) => {
@@ -168,21 +183,22 @@ export class ReadbackRaycastFeeder {
             bytes += size;
             return true;
           });
-          leases.push(await backing.reader.leaseChunks(within, { signal }));
+          leases.push(await backing.reader.leaseChunks(within, { signal, ...ON_SCREEN }));
         }
         if (flatOnly && (!p || instancedIds.size > 0 || scene.getInstancedEntityBounds(hit.expressId))) {
           throw new GeometryUnavailableError(`Entity ${hit.expressId}'s neighbourhood holds instanced occurrences whose backing was lost`);
         }
         // Occurrences are materialized in their model's frame: a hit that does not say which model is refused,
         // never placed as model 0's.
-        if (instancedIds.size > 0 && hit.modelIndex === undefined) {
+        if (instancedIds.size > 0 && modelIndex === undefined) {
           throw new GeometryUnavailableError(`Instanced hit ${hit.expressId} carries no model index`);
         }
-        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, hit.modelIndex!, { signal });
+        instanced = flatOnly || instancedIds.size === 0 ? [] : await readInstancedOccurrences(backing, instancedIds, modelIndex!, { signal, ...ON_SCREEN });
         if (own.meshes.length === 0 && !instanced.some((mesh) => mesh.expressId === hit.expressId)) {
           throw new GeometryUnavailableError(`Instanced entity ${hit.expressId} has no backed opaque occurrence`);
         }
         signal.throwIfAborted();
+        if (!inPlace()) throw new ShapesMovedError();
       } catch (error) {
         for (const lease of leases) lease.release();
         throw error;
@@ -214,7 +230,7 @@ export class ReadbackRaycastFeeder {
       this.swap(leases, meshes, { x, y });
       return this.finish('fed');
     } catch (error) {
-      if (signal.aborted) return this.finish('cancelled');
+      if (signal.aborted || error instanceof ShapesMovedError) return this.finish('cancelled');
       this.swap([], []);
       this.lastError = error instanceof Error ? error : new Error(String(error));
       return this.finish('unavailable');

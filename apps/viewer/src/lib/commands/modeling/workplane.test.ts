@@ -70,7 +70,7 @@ describe('storey workplane (#6232 WP2)', () => {
     const model = s.models.get(MODEL_ID)!;
     useViewerStore.setState({ models: new Map([[MODEL_ID, { ...model, federationAlignmentStatus: 'reprojected' }]]) });
     const refused = buildStoreyWorkplane(useViewerStore.getState(), MODEL_ID, STOREY, 0);
-    assert.ok('refused' in refused && /reprojected/.test(refused.refused));
+    assert.ok('refused' in refused && /reprojected/.test(refused.refused.reason));
     assert.ok('refused' in buildStoreyWorkplane(useViewerStore.getState(), 'nope', STOREY, 0));
   });
 });

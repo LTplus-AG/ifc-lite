@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { editRefusalError } from '@/lib/edit-refusals';
 import type { Vec2 } from '@/lib/snap/types';
 export type RoofPreset = 'hip' | 'gable' | 'mono' | 'flat';
 export interface RoofGesture {
@@ -24,7 +25,7 @@ export function roofEdgeSlopes(roof: RoofGesture, outline: readonly Vec2[]): num
       const q = outline[(i + 1) % n], ex = q[0] - p[0], ey = q[1] - p[1];
       return dx * ex + dy * ey < 0 && Math.abs(dx * ey - dy * ex) < 1e-8 * Math.hypot(dx, dy) * Math.hypot(ex, ey);
     });
-    if (opposite < 0) throw new Error('A gable roof needs two opposing parallel footprint edges');
+    if (opposite < 0) throw editRefusalError('editRefusal.gableEdges');
   }
   return outline.map((_, i) => {
     const pitched = roof.preset === 'hip' || (roof.preset === 'mono' && i === 0) || (roof.preset === 'gable' && (i === 0 || i === opposite));

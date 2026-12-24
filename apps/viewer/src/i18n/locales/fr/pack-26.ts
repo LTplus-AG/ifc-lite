@@ -270,6 +270,7 @@ export const pack26Fr = {
   "modelingCommand.snap.increment": "Incrément {step} · Alt pour suspendre",
   "modelingCommand.snap.skippedGridAxes": {
     one: "{count} axe de grille de cet étage est courbe ou illisible : les points ne s’y accrochent pas",
+    many: "{count} d’axes de grille de cet étage sont courbes ou illisibles : les points ne s’y accrochent pas",
     other: "{count} axes de grille de cet étage sont courbes ou illisibles : les points ne s’y accrochent pas",
   },
   "modelingCommand.aim.holdAlt": "Maintenez {key} pour ignorer les accrochages et les surfaces : le point se place sur le plan de travail",

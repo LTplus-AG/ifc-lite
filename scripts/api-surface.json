@@ -6078,7 +6078,7 @@
     "getRecommendedScale: function",
     "getViewDirectionForPlane: function",
     "gridSymbolLayerSvg: function",
-    "gridSymbolPath: function",
+    "gridSymbolPath: const",
     "ifcTypeCriterion: function",
     "importDxf: function",
     "isCounterClockwise: function",

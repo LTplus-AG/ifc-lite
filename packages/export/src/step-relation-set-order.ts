@@ -11,6 +11,7 @@
 
 import { getCurrentQuantitySetName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 import { attributeEdit } from './step-native-set-record.js';
+import { homesInOrder } from './step-relation-homes.js';
 import type { DefinedRelation } from './step-relation-splits.js';
 
 /** A relation in the order it is written, with what it named before the merge. */
@@ -19,33 +20,76 @@ export interface MergedRelation {
   readonly groups: readonly DefinedRelation[];
 }
 
+/** Set → the relation that names it after the merge: with its own line (`part` 0) or one written beside it. */
+export type SetHomes = ReadonlyMap<number, { readonly relId: number; readonly part: number }>;
+
+/** Two sets of an element with one name: it reads `first` before `second`, and after the merge the other way round. */
+interface Swap {
+  readonly element: number;
+  readonly name: string;
+  readonly first: number;
+}
+
 const NAMED_ELEMENTS = 10;
 
 /**
- * One warning for each name that two swapped sets of an element share. `home`
- * is the relation that names a set after the merge; one that is not in it stays
- * with the relation that names it. `all` is only called when a set has moved,
- * and gives every relation written, in file order.
+ * The homes `settle` gives the sets, without swaps where the relations of the
+ * file allow it (#14834), and one warning for each name that two swapped sets of
+ * an element share. `settle` takes the relation some of the sets have to go to,
+ * none at first. Without a swap its first answer stands. `merged` are the
+ * relations that take part; a set that is in none of them stays where it is.
+ * `all` is only called when a set has moved, and gives every relation written,
+ * in file order.
  */
-export function swappedSetWarnings(
+export function settleSetOrder<T extends { readonly home: SetHomes }>(
   ctx: PropertySetContext,
   merged: readonly MergedRelation[],
-  home: ReadonlyMap<number, { readonly relId: number; readonly part: number }>,
   all: () => Iterable<MergedRelation>,
-): string[] {
+  settle: (wanted: ReadonlyMap<number, number>) => T,
+): { readonly settled: T; readonly warnings: string[] } {
+  let settled = settle(new Map());
+  let relations: readonly MergedRelation[] | undefined;
+  const nameOf = setNames(ctx);
+  const swapsOf = ({ home }: T): Swap[] => {
+    const affected = movedElements(merged, home);
+    return affected.size === 0 ? [] : swappedSets(merged, home, relations ??= [...all()], affected, nameOf);
+  };
+  let swaps = swapsOf(settled);
+  const wanted = new Map<number, number>();
+  // Moving some sets can take the relation of others, which then need one of their own.
+  for (let open = swaps; open.length > 0;) {
+    const known = wanted.size;
+    for (const [setId, relId] of homesInOrder(open, merged, relations ?? [], nameOf)) wanted.set(setId, relId);
+    if (wanted.size === known) break;
+    const next = settle(wanted);
+    open = swapsOf(next);
+    if (open.length < swaps.length) [settled, swaps] = [next, open];
+  }
+  return { settled, warnings: swapWarnings(swaps) };
+}
+
+/** The elements of the relations a set moves away from. */
+function movedElements(merged: readonly MergedRelation[], home: SetHomes): Set<number> {
   const affected = new Set<number>();
   for (const { relId, groups } of merged) {
     for (const { related, setIds } of groups) {
       if (setIds.some(id => (home.get(id)?.relId ?? relId) !== relId)) for (const id of related) affected.add(id);
     }
   }
-  if (affected.size === 0) return [];
+  return affected;
+}
 
-  const relations = [...all()];
+function swappedSets(
+  merged: readonly MergedRelation[],
+  home: SetHomes,
+  relations: readonly MergedRelation[],
+  affected: ReadonlySet<number>,
+  nameOf: (setId: number) => string | null,
+): Swap[] {
   const position = new Map(relations.map(({ relId }, i) => [relId, i]));
   const movable = new Set(merged.map(({ relId }) => relId));
   /** Element → its sets in the order they were read, each with its place after the merge. */
-  const placed = new Map<number, Map<number, readonly [relation: number, part: number]>>();
+  const placed = new Map<number, Map<number, Place>>();
   relations.forEach(({ relId, groups }, i) => groups.forEach(({ related, setIds }, part) => {
     for (const element of related) {
       if (!affected.has(element)) continue;
@@ -59,9 +103,25 @@ export function swappedSetWarnings(
       });
     }
   }));
+  const swaps: Swap[] = [];
+  for (const [element, sets] of placed) {
+    if (sets.size < 2) continue;
+    const last = new Map<string, { readonly setId: number; readonly place: Place }>();
+    for (const [setId, place] of sets) {
+      const name = nameOf(setId);
+      if (name === null) continue;
+      const previous = last.get(name);
+      if (previous && isBefore(place, previous.place)) swaps.push({ element, name, first: previous.setId });
+      last.set(name, { setId, place });
+    }
+  }
+  return swaps;
+}
 
+/** What the message calls the sets with the name of `setId`; `null` for a set without one. */
+function setNames(ctx: PropertySetContext): (setId: number) => string | null {
   const names = new Map<number, string | null>();
-  const nameOf = (setId: number): string | null => {
+  return setId => {
     let name = names.get(setId);
     if (name === undefined) {
       const property = getPropertySetName(ctx, setId);
@@ -71,32 +131,25 @@ export function swappedSetWarnings(
     }
     return name;
   };
-  const swapped = new Map<string, number[]>();
-  for (const [element, sets] of placed) {
-    if (sets.size < 2) continue;
-    const last = new Map<string, readonly [number, number]>(), reported = new Set<string>();
-    for (const [setId, place] of sets) {
-      const name = nameOf(setId);
-      if (name === null) continue;
-      const previous = last.get(name);
-      if (previous && isBefore(place, previous) && !reported.has(name)) {
-        reported.add(name);
-        const elements = swapped.get(name);
-        if (elements) elements.push(element);
-        else swapped.set(name, [element]);
-      }
-      last.set(name, place);
-    }
+}
+
+function swapWarnings(swaps: readonly Swap[]): string[] {
+  const swapped = new Map<string, Set<number>>();
+  for (const { name, element } of swaps) {
+    const elements = swapped.get(name);
+    if (elements) elements.add(element);
+    else swapped.set(name, new Set([element]));
   }
   return Array.from(swapped, ([name, elements]) => {
-    const more = elements.length - NAMED_ELEMENTS;
-    const list = elements.slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
+    const more = elements.size - NAMED_ELEMENTS;
+    const list = [...elements].slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
     return `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
   });
 }
 
-const isBefore = (a: readonly [number, number], b: readonly [number, number]): boolean =>
-  a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+type Place = readonly [relation: number, part: number];
+
+const isBefore = (a: Place, b: Place): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 
 /** The warning for relation `relId`, which is not written, when that loses a Name or Description the session gave it; else `null`. */
 export function droppedRelationEditWarning(ctx: PropertySetContext, relId: number): string | null {

@@ -888,8 +888,9 @@ file, each relation keeps its record and `GlobalId` for the first of its sets
 that no earlier one took; the `Name` and `Description` of a relation that is
 left without a set are dropped with it, with a warning if the session edited
 them. An element's sets can change places when an earlier relation takes over
-one of them. If two sets with the same name swap, an edit by that name can reach
-a different one, and `stats.warnings` names the elements and the set. In IFC4
+one of them. If they have the same name, later relations that keep their order
+take them instead, where the file has them. Otherwise an edit by that name can
+reach a different one, and `stats.warnings` names the elements and the set. In IFC4
 and IFC4X3, a relation the session created or edited (a copied, mirrored or
 split element or room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 

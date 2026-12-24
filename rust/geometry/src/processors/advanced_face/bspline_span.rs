@@ -14,6 +14,7 @@
 //! native and wasm32 agree bit for bit.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::rational_point;
 use crate::Point3;
 use nalgebra::Vector3;
 
@@ -29,6 +30,25 @@ pub(super) struct SpanBasis<const W: usize> {
     pub(super) first: usize,
     pub(super) value: [f64; W],
     pub(super) derivative: [f64; W],
+}
+
+impl<const W: usize> SpanBasis<W> {
+    fn values(&self, degree: usize) -> Vec<(usize, f64)> {
+        (self.first..).zip(self.value[..=degree].iter().copied()).collect()
+    }
+
+    fn derivatives(&self, degree: usize) -> Vec<(usize, f64)> {
+        (self.first..).zip(self.derivative[..=degree].iter().copied()).collect()
+    }
+}
+
+/// Whether a point divided by `weight_sum` is the rational surface's: the
+/// weights neither overflowed the sum nor were so small that products of
+/// theirs were lost below the `f64` range (#14225).
+fn holds(weight_sum: f64, point: &Point3<f64>) -> bool {
+    /// A product lost beside a sum this large is far below its rounding.
+    const LEAST_SUM: f64 = 1e-200;
+    weight_sum.abs() >= LEAST_SUM && point.iter().all(|c| c.is_finite())
 }
 
 /// The knot span `i` (`knots[i] <= t < knots[i + 1]`, `degree <= i < count`)
@@ -115,6 +135,8 @@ pub(super) struct Jet {
     pub(super) point: Point3<f64>,
     pub(super) su: Vector3<f64>,
     pub(super) sv: Vector3<f64>,
+    /// Whether the sum was taken a second time (`rational_point`).
+    pub(super) twice: bool,
 }
 
 impl SpanSurface<'_> {
@@ -136,6 +158,12 @@ impl SpanSurface<'_> {
         p * p + q * q + p * q
     }
 
+    /// Work units a second sum costs on top: 5 (degree 1) to 12 (degree 64)
+    /// evaluations, counted in instructions.
+    pub(super) fn second_sum_work(&self) -> u64 {
+        10 * self.evaluation_work()
+    }
+
     /// The point and partials at `(u, v)` (each inside the knot domain).
     pub(super) fn jet(&self, u: f64, v: f64) -> Jet {
         if self.narrow() {
@@ -146,8 +174,8 @@ impl SpanSurface<'_> {
     }
 
     /// The points at every `(us[i], vs[j])`, row-major in u, one basis per
-    /// row and column.
-    pub(super) fn grid(&self, us: &[f64], vs: &[f64]) -> Vec<Point3<f64>> {
+    /// row and column, and how many of them were summed twice.
+    pub(super) fn grid(&self, us: &[f64], vs: &[f64]) -> (Vec<Point3<f64>>, u64) {
         if self.narrow() {
             self.grid_with::<NARROW>(us, vs)
         } else {
@@ -155,19 +183,23 @@ impl SpanSurface<'_> {
         }
     }
 
-    fn grid_with<const W: usize>(&self, us: &[f64], vs: &[f64]) -> Vec<Point3<f64>> {
+    fn grid_with<const W: usize>(&self, us: &[f64], vs: &[f64]) -> (Vec<Point3<f64>>, u64) {
         let v_bases: Vec<SpanBasis<W>> = vs.iter().map(|&v| self.v_basis(v)).collect();
-        let mut out = Vec::with_capacity(us.len() * vs.len());
+        let (mut out, mut twice) = (Vec::with_capacity(us.len() * vs.len()), 0);
         for &u in us {
             let bu = self.u_basis(u);
-            out.extend(v_bases.iter().map(|bv| self.point_from(&bu, bv)));
+            out.extend(v_bases.iter().map(|bv| {
+                let (point, again) = self.point_from(&bu, bv);
+                twice += u64::from(again);
+                point
+            }));
         }
-        out
+        (out, twice)
     }
 
     /// The point alone from bases already built, summed as [`Self::jet_from`]
-    /// sums it.
-    fn point_from<const W: usize>(&self, bu: &SpanBasis<W>, bv: &SpanBasis<W>) -> Point3<f64> {
+    /// sums it, and whether that took a second sum.
+    fn point_from<const W: usize>(&self, bu: &SpanBasis<W>, bv: &SpanBasis<W>) -> (Point3<f64>, bool) {
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
         let mut s = [0.0; 4];
         for a in 0..=p {
@@ -187,7 +219,14 @@ impl SpanSurface<'_> {
             }
         }
         let w = if self.weights.is_some() && s[3] != 0.0 { s[3] } else { 1.0 };
-        Point3::new(s[0] / w, s[1] / w, s[2] / w)
+        let point = Point3::new(s[0] / w, s[1] / w, s[2] / w);
+        match self.weights {
+            Some(weights) if !holds(s[3], &point) => {
+                let again = rational_point((&bu.values(p), &bv.values(q)), [], self.control_points, weights);
+                (again.map_or(point, |(point, [])| point), true)
+            }
+            _ => (point, false),
+        }
     }
 
     /// The point and partials from bases already built for `(u, v)`.
@@ -221,7 +260,28 @@ impl SpanSurface<'_> {
             let dw = if self.weights.is_some() { d[3] } else { 0.0 };
             Vector3::new((d[0] - dw * point.x) / w, (d[1] - dw * point.y) / w, (d[2] - dw * point.z) / w)
         };
-        Jet { point, su: partial(su), sv: partial(sv) }
+        let mut jet = Jet { point, su: partial(su), sv: partial(sv), twice: false };
+        if let Some(weights) = self.weights {
+            let point_holds = holds(s[3], &point);
+            let finite = |d: &Vector3<f64>| d.iter().all(|c| c.is_finite());
+            if !(point_holds && finite(&jet.su) && finite(&jet.sv)) {
+                jet.twice = true;
+                let (u, v) = (bu.values(p), bv.values(q));
+                let partials = [(&bu.derivatives(p)[..], &v[..]), (&u[..], &bv.derivatives(q)[..])];
+                if let Some((point, [su, sv])) = rational_point((&u, &v), partials, self.control_points, weights) {
+                    // What holds stays; `point_from` has the same point.
+                    if !point_holds {
+                        jet = Jet { point, su, sv, twice: true };
+                    } else if !finite(&jet.su) {
+                        jet.su = su;
+                    }
+                    if !finite(&jet.sv) {
+                        jet.sv = sv;
+                    }
+                }
+            }
+        }
+        jet
     }
 }
 

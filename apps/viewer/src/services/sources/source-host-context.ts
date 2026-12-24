@@ -125,6 +125,6 @@ export function ensureBuiltInSourceProvidersInBackground(
 ): void {
   void ensureBuiltInSourceProviders(host).catch((error: unknown) => {
     console.warn(`[sources] ${context}`, error);
-    if (isChunkLoadError(error)) recoverChunkLoad();
+    if (isChunkLoadError(error)) recoverChunkLoad(error);
   });
 }

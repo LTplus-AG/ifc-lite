@@ -15,7 +15,7 @@ export function decodeGaussianInWorker(file: File, signal: AbortSignal): Promise
     createAbortError: () => new DOMException('Gaussian load cancelled.', 'AbortError'),
     createStartError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
     createTimeoutError: () => new Error('Gaussian decoding timed out.'),
-    createCrashError: () => new Error('Gaussian decoder worker failed.'),
+    createCrashError: ({ message }) => new Error(message || 'Gaussian decoder worker failed.'),
     createMessageError: () => new Error('Gaussian decoder transfer failed.'),
     createPostError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
     onMessage: (data, { resolve, reject }) => {

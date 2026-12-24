@@ -12,6 +12,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { describeMissingFile } from '@/lib/missing-file';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { subtractTerrain, type TerrainTriangle } from './terrain-replacement-geometry';
 import { uploadTerrainReplacement } from './terrain-replacement-upload';
@@ -104,8 +105,8 @@ export function anchorFootprintMask(anchorModelId: string, marginMetres = 0.25):
 export interface PadCutResult {
   /** Models of the terrains that were cut. */
   cut: string[];
-  /** Terrains that could not be cut, and why. */
-  refused: Array<{ modelId: string; reason: string }>;
+  /** Terrains that could not be cut, and why. `missingFile`: a file of the app did not load, so another radius does not help. */
+  refused: Array<{ modelId: string; reason: string; missingFile?: true }>;
   /** Terrains left alone because they, the building or the renderer changed while the cut ran. */
   skipped: string[];
 }
@@ -293,7 +294,9 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
     } catch (error) {
       if (changed()) continue;
       console.warn('[site-context] building pad not cut:', error);
-      result.refused.push({ modelId, reason: error instanceof Error ? error.message : String(error) });
+      const missing = describeMissingFile(error);
+      result.refused.push(missing !== null ? { modelId, reason: missing, missingFile: true }
+        : { modelId, reason: error instanceof Error ? error.message : String(error) });
     }
   }
   if (needsReconcile) await reconcileTerrainReplacement();

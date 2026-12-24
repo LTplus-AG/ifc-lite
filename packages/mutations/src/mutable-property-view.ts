@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, detachSet, liveJournal, type DetachContext } from './detached-sets.js';
+import { attached, detachSet, liveJournal, selectsReadOnly, type DetachContext } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -35,7 +35,7 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay,
+  restoreEntityRecord, withoutRestoredDeletions, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -183,10 +183,9 @@ export class MutablePropertyView extends MutableOverlayState {
       : detachSet(this.overlayContext(), entityId, 'property', psetName, options.globalId);
   }
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
-    const baseId = this.resolveBaseEntityId(entityId);
-    const read = (view: MutablePropertyView) => this.quantityExtractor?.(baseId, view, entityId) ?? [];
-    return attached(this.detachedSets, entityId, 'quantity', read(this), () => read(new MutablePropertyView(this.baseTable, this.modelId)));
+    return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId), () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));
   }
+  protected override sourceQuantitySets(id: number, view: MutablePropertyView = this): QuantitySet[] { return this.quantityExtractor?.(this.resolveBaseEntityId(id), view, id) ?? []; }
   getQuantitiesForEntity(entityId: number, baseProvider?: (baseId: number) => QuantitySet[], includeEmptyInstances = false): QuantitySet[] {
     return readQuantitiesForEntity(this.overlayContext(), entityId, baseProvider, includeEmptyInstances);
   }
@@ -239,7 +238,6 @@ export class MutablePropertyView extends MutableOverlayState {
     if (this.typeMutations.delete(entityId)) this.markOverlayChanged(entityId);
     this.indexAttributeOverride(entityId);
   }
-  // --- Entity Lifecycle & Queries ---
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
     if (!Array.isArray(attributes)) {
@@ -330,6 +328,7 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      detachesNothing: (id, row) => row.kind === 'property' && selectsReadOnly(row, this.sourcePropertySets(id)),
     });
   }
   clear(): void { clearAllOverlayState(this.overlayContext()); }
@@ -343,12 +342,13 @@ export class MutablePropertyView extends MutableOverlayState {
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
-        (id, kind, name, guid, record) => detachSet(draft.overlayContext(), id, kind, name, guid, record, true),
+        // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
+        (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
       );
     });
   }
   exportMutations(): string {
-    return JSON.stringify({ modelId: this.modelId, mutations: this.getMutations(), exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
+    return JSON.stringify({ modelId: this.modelId, mutations: withoutRestoredDeletions(this.getMutations(), this.tombstones), exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
   }
   importMutations(json: string): void {
     const data = JSON.parse(json, decodeNonFiniteNumbers);
@@ -375,12 +375,12 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), this, id) ?? [],
+      sourceQuantitySets: id => this.sourceQuantitySets(id),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id),
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
-      originalQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), new MutablePropertyView(this.baseTable, this.modelId), id) ?? [],
+      originalQuantitySets: id => this.sourceQuantitySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),

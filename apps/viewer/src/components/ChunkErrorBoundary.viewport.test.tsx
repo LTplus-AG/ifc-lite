@@ -7,11 +7,15 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { act, lazy, Suspense } from 'react';
 import { cleanup, click, render } from '@/test/render.js';
+import { resolve } from '@/i18n/registry';
+import { __resetStaleDeploymentForTests, reportStaleDeployment } from '@/lib/stale-deployment';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary.js';
 
 afterEach(cleanup);
 
-it('keeps the shell usable and offers reload when the 3D view chunk fails (#13687)', async t => {
+it('keeps the shell usable and offers reload when the 3D view chunk fails on an old version (#13687)', async t => {
+  t.after(__resetStaleDeploymentForTests);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
   const reload = t.mock.method(window.location, 'reload', () => {});
   let fail!: (reason: Error) => void;
   const View = lazy(() => new Promise<{ default: () => null }>((_, reject) => { fail = reject; }));
@@ -27,6 +31,9 @@ it('keeps the shell usable and offers reload when the 3D view chunk fails (#1368
   await act(async () => {
     fail(new TypeError('Failed to fetch dynamically imported module'));
   });
+  assert.equal(ui.querySelector('[role=alert] button'), null, 'no advice to reload before a newer version is known (#14702)');
+  assert.ok(ui.querySelector('[role=alert]')?.textContent?.includes(resolve('viewerShell.missingFile.message')));
+  act(() => reportStaleDeployment());
   const alert = ui.querySelector('[role=alert]');
   assert.ok(alert);
   assert.match(alert.textContent ?? '', /3D View could not be loaded/);

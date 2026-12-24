@@ -7491,6 +7491,9 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#50=IFCPROJECTEDCRS('EPSG:21781','CH1903','CH1903',$,$,$,#6);",
+    "#48=IFCPROJECTEDCRS('EPSG:2056','CH1903+','CH1903+','EPSG:5728',$,$,#6);",
+    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -7524,9 +7527,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('EPSG:2056','CH1903+','CH1903+','EPSG:5728',$,$,#6);",
-    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
-    "#50=IFCPROJECTEDCRS('EPSG:21781','CH1903','CH1903',$,$,$,#6);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7578,6 +7578,9 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#50=IFCPROJECTEDCRS('EPSG:21781','CH1903','CH1903','EPSG:5728',$,$,#6);",
+    "#48=IFCPROJECTEDCRS('EPSG:2056','CH1903+','CH1903+',$,$,$,#6);",
+    "#49=IFCMAPCONVERSION(#12,#50,2600000.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -7611,9 +7614,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('EPSG:2056','CH1903+','CH1903+',$,$,$,#6);",
-    "#49=IFCMAPCONVERSION(#12,#50,2600000.,1200000.,400.,1.,0.,1.);",
-    "#50=IFCPROJECTEDCRS('EPSG:21781','CH1903','CH1903','EPSG:5728',$,$,#6);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7654,6 +7654,8 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#48=IFCPROJECTEDCRS('EPSG:21781','CH1903+','CH1903+',$,$,$,#6);",
+    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -7687,8 +7689,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#48=IFCPROJECTEDCRS('EPSG:21781','CH1903+','CH1903+',$,$,$,#6);",
-    "#49=IFCMAPCONVERSION(#12,#48,2600000.,1200000.,400.,1.,0.,1.);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7733,6 +7733,7 @@
     "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
     "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
     "#14=IFCLOCALPLACEMENT($,#11);",
+    "#49=IFCMAPCONVERSION(#12,#50,2600001.,1200000.,400.,1.,0.,1.);",
     "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
     "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
     "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
@@ -7766,7 +7767,6 @@
     "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
     "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
-    "#49=IFCMAPCONVERSION(#12,#50,2600001.,1200000.,400.,1.,0.,1.);",
     "#51=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
     "#50=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#51);",
     "ENDSEC;",

@@ -69,10 +69,12 @@ export class Ifc5AppearanceWriter {
   /**
    * A child mesh node of `owner` with its own colour. Its path follows from the owner's, so other elements
    * do not change it (#14901), and has no slash, which layered composition would take for a child reference.
+   * The slashes are escaped, not replaced: `A/B` and `A-B` must not give the same path.
    */
   part(owner: IfcxNode, index: number, color: MeshData['color'], mesh: UsdTriangles): IfcxNode & { attributes: Record<string, unknown> } {
     const children = owner.children ??= {};
-    const path = this.uniquePath(`ifclite-mesh-${owner.path.replaceAll('/', '-')}-${index + 1}`);
+    const stem = owner.path.replaceAll('%', '%25').replaceAll('/', '%2F');
+    const path = this.uniquePath(`ifclite-mesh-${stem}-${index + 1}`);
     let name = `Appearance ${index + 1}`;
     while (Object.hasOwn(children, name)) name += '_';
     children[name] = path;

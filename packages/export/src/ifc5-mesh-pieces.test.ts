@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
-import { ATTR, parseFederatedIfcx, parseIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { ATTR, IFCX_IMAGE, parseFederatedIfcx, parseIfcx, type IfcxFile, type IfcxNode, type IfcxPixels } from '@ifc-lite/ifcx';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { Ifc5Exporter, exportIfcxToStep, type Ifc5ExportOptions } from './ifc5-exporter.js';
 import { ALL_OFFICIAL_SCHEMAS, validateValue } from './__fixtures__/ifc5-official-schemas.js';
@@ -143,6 +143,23 @@ describe('IFCX elements with several pieces (#14901)', () => {
       textured(6, 0, 20), piece(6, 0, CLEAR)]);
   });
 
+  it.each([
+    ['the image files differ in length', [1], [1, 2], 'image/png', 'image/png'],
+    ['the image files differ in one byte', [1], [2], 'image/png', 'image/png'],
+    ['only one piece has its image file', undefined, [1], 'image/png', 'image/png'],
+    ['one image file is a PNG and one a JPEG', [1], [1], 'image/png', 'image/jpeg'],
+  ] as const)('writes the same data in any order when equal pixels come from different files: %s', async (_name, a, b, mimeA, mimeB) => {
+    const from = (tail: readonly number[] | undefined, mimeType: 'image/png' | 'image/jpeg'): MeshData => {
+      const mesh = textured(5, 0, 10);
+      const magic = mimeType === 'image/png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
+      const texture: IfcxPixels = { ...mesh.texture!, ...(tail && { original: { mimeType, bytes: new Uint8Array([...magic, ...tail]) } }) };
+      return { ...mesh, texture };
+    };
+    const pieces = [from(a, mimeA), from(b, mimeB)];
+    expect((await write(pieces)).file.data.filter((node) => node.attributes?.[IFCX_IMAGE])).toHaveLength(2);
+    await expectOrderIndependent(pieces);
+  });
+
   it('does not order by ids or by the split into origin and position: a reopened piece can differ in both', async () => {
     const first = [piece(5, 0, GREY, { geometryItemId: 90 }), piece(5, 10, GREY, { geometryItemId: 80 }), piece(5, 20, RED, { geometryItemId: 70 })];
     const reopened = [piece(5, 16, RED, { origin: [4, 0, 0] }), piece(5, 10, GREY, { origin: [0, 0, 0] }), piece(5, 0, GREY, { geometryItemId: 99 })];
@@ -180,6 +197,20 @@ describe('IFCX elements with several pieces (#14901)', () => {
     expect(beside).toEqual(alone);
     expect(new Set(alone.map((part) => part.path)).size).toBe(2);
     for (const part of alone) expect(part.path).toContain(WALL);
+  });
+
+  it.each([
+    ['A/B', 'A-B'], ['A/B', 'A%2FB'], ['A%2FB', 'A%252FB'],
+  ])('keeps the part paths of an element when another one with a similar path is left out: %s and %s', async (wall, door) => {
+    const step = model((guid) => (guid === WALL ? wall : guid === DOOR ? door : guid));
+    const meshes = [piece(5, 0, GREY), piece(5, 10, RED), piece(6, 0, GREY), piece(6, 10, RED)];
+    const paths = (file: IfcxFile, owner: string) => partsOf(file, owner).map((part) => part.path);
+    const both = (await write(meshes, {}, step)).file;
+    const doorOnly = (await write(meshes, { visibleOnly: true, hiddenEntityIds: new Set([5]) }, step)).file;
+    expect(nodeAt(doorOnly, wall)).toBeUndefined();
+    expect(paths(doorOnly, door)).toHaveLength(2);
+    expect(paths(doorOnly, door)).toEqual(paths(both, door));
+    for (const path of [...paths(both, wall), ...paths(both, door)]) expect(path).not.toContain('/');
   });
 
   it.each([

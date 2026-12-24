@@ -16,6 +16,7 @@
  */
 
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import type { IfcxPixels } from '@ifc-lite/ifcx';
 import type { Ifc5AppearanceWriter } from './ifc5-appearance.js';
 import { convertIfc5MeshesToUsd } from './ifc5-mesh-geometry.js';
 import type { IfcxNodeOutput } from './ifc5-types.js';
@@ -51,6 +52,11 @@ function comparePoints(a: MeshData, b: MeshData): number {
   return 0;
 }
 
+/** The image file kept beside the pixels. It is written too, so equal pixels from two files are two images. */
+function imageFile(mesh: MeshData): ArrayLike<number> {
+  return (mesh.texture as IfcxPixels | undefined)?.original?.bytes ?? [];
+}
+
 /** Everything a textured node carries beyond its mesh and colour. */
 function compareTextures(a: MeshData, b: MeshData): number {
   const s = a.texture ?? a.textureRef, t = b.texture ?? b.textureRef;
@@ -60,7 +66,8 @@ function compareTextures(a: MeshData, b: MeshData): number {
   return Number(s.repeatS) - Number(t.repeatS) || Number(s.repeatT) - Number(t.repeatT)
     || compareArrays(a.uvs ?? [], b.uvs ?? [])
     || (a.texture?.width ?? 0) - (b.texture?.width ?? 0)
-    || (a.texture?.rgba === b.texture?.rgba ? 0 : compareArrays(a.texture?.rgba ?? [], b.texture?.rgba ?? []));
+    || (a.texture?.rgba === b.texture?.rgba ? 0 : compareArrays(a.texture?.rgba ?? [], b.texture?.rgba ?? []))
+    || compareArrays(imageFile(a), imageFile(b));
 }
 
 function comparePieces(a: MeshData, b: MeshData): number {

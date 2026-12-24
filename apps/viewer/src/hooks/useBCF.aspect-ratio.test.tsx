@@ -62,6 +62,7 @@ let duringGpuWait: (() => void) | null = null;
 
 const renderer = {
   renderWithResult: () => { renderedAspect = liveAspect; return true; },
+  pendingFrameTables: () => null,
   requestRender: () => {},
   getCamera: () => ({
     getPosition: () => ({ x: 10, y: 5, z: 20 }),

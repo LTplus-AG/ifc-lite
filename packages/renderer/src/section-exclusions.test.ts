@@ -181,3 +181,22 @@ it('binds the highlight table at binding 2 and grows it like the visibility tabl
   assert.equal(table.writeHighlight(big), true);
   table.release();
 });
+
+it('a layer draws with the shared tables but its own hide/isolate slice, renewed when a table moves (#14772)', async () => {
+  const h = scopedDevice();
+  const table = sectionExclusions(h.device); table.retain();
+  const slice = { offset: 256, size: 20 };
+  const image = new Uint32Array(128);
+  assert.equal(table.writeLayers(image), true);
+  const layers = h.writes.at(-1)!.buffer;
+  const own = table.layerBindGroup(slice);
+  assert.deepEqual((own as unknown as GPUBindGroupDescriptor & { entries: GPUBindGroupEntry[] }).entries.map((e) => e.resource),
+    [{ buffer: table.buffer }, { buffer: layers, ...slice }, { buffer: table.highlight }]);
+  const writes = h.writes.length;
+  assert.equal(table.writeLayers(image), true);
+  assert.equal(h.writes.length, writes, 'an unchanged image is not uploaded again');
+  assert.equal(table.layerBindGroup(slice), own, 'nor its group made again');
+  table.update(new Set([1, 2, 3])); // replaces the section buffer
+  assert.equal(groupBuffers(table.layerBindGroup(slice))[0], table.buffer);
+  table.release();
+});

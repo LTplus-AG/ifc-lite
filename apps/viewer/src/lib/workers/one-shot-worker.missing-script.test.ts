@@ -26,7 +26,7 @@ afterEach(async () => {
 const request: SiteContextBuildRequest = { centre: { x: 2_600_000, y: 1_200_000 }, radius: 200, categories: ['terrain'], imagery: false } as unknown as SiteContextBuildRequest;
 
 describe('#14702 the worker script is missing', () => {
-  it('Swiss surroundings: the message names the missing file, not a crash, and the site is asked for a newer version', async (t) => {
+  it('Swiss surroundings: the message says that a file could not be loaded, not that something crashed, and the site is asked for a newer version', async (t) => {
     const site = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
     const worker: SiteContextWorkerLike = { onmessage: null, onerror: null, postMessage() {}, terminate() {} };
     __setSiteContextWorkerFactoryForTest(() => worker);

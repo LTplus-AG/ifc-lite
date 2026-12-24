@@ -93,7 +93,8 @@ it.each([['an element', 20], ['a type', 60]] as const)('two edits of the kind, t
 it('an undo replayed on a file in metres is saved in the millimetres it was recorded in', async () => {
   const edit = open(await parse(new TextEncoder().encode(FILE))).view.setQuantity(20, 'Qto_Own', 'Millimetres', 3, QuantityType.Length, 'cm');
   const { view, save } = open(await parse(new TextEncoder().encode(FILE.replaceAll("('Millimetres','as built',#30,", "('Millimetres','as built',$,"))));
-  replayQuantityMutation(view, edit, 'undo', true);
+  // Recorded in this view's journal: the export writes a set only if the journal names it.
+  replayQuantityMutation(view, edit, 'undo');
   const { content, warnings } = save();
   const set = extractQuantitiesOnDemand(await parse(content), 20).find(qset => qset.name === 'Qto_Own')!;
   expect(set.quantities.find(q => q.name === 'Millimetres')).toMatchObject({ value: 30, explicitUnit: 'mm', explicitUnitSiScale: 1e-3 });

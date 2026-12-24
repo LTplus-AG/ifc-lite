@@ -284,7 +284,7 @@ impl<'s, 'a> Pass<'s, 'a> {
     /// STEP spelling exists for, which fails the TypeScript export too.
     pub(crate) fn mutate_line(&mut self, id: u32, text: &str) -> Result<(String, Delivery), super::values::Unwritable> {
         let mut warnings = Vec::new();
-        let mutated = self.mutated_line(id, text, &mut warnings);
+        let mutated = self.mutated_line(id, text, Default::default(), &mut warnings);
         self.warnings.append(&mut warnings);
         mutated
     }
@@ -295,13 +295,15 @@ impl<'s, 'a> Pass<'s, 'a> {
     }
 
     /// [`Self::mutate_line`] without the pass: its warnings go to `warnings`.
-    /// A created record's edits apply against its authored class (`nativeSetLine`).
-    pub(crate) fn mutated_line(&self, id: u32, text: &str, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
+    /// A created record's edits apply against its authored class (`nativeSetLine`),
+    /// and `authored` is what was noted when its payload was written.
+    pub(crate) fn mutated_line(&self, id: u32, text: &str, authored: super::rounded::Rounded, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
         let record_type = self.src.type_of(id).or_else(|| self.overlay.created(id).map(|e| e.entity_type.to_uppercase())).unwrap_or_default();
         let edits = RecordEdits {
             retype: self.overlay.retypes.get(&id),
             named: self.attribute_edits(id).unwrap_or(&[]),
             positionals: self.overlay.positionals(id),
+            authored,
         };
         let text_edit = |name: &str| self.text_edits.contains(&(id, name.to_string()));
         apply_record_edits(id, text, &record_type, edits, self.write_as(), &text_edit, warnings)
@@ -313,13 +315,15 @@ pub(crate) struct RecordEdits<'e> {
     pub(crate) retype: Option<&'e (String, Option<String>)>,
     pub(crate) named: &'e [(String, String)],
     pub(crate) positionals: &'e [(usize, serde_json::Value)],
+    /// What was noted when a created record's payload was written.
+    pub(crate) authored: super::rounded::Rounded,
 }
 
 /// `applySourceLineMutations` over `text`, record `id` of class `record_type`:
 /// retype, then named edits against the (new) class, then positional edits.
 /// Reports a refused named edit and an unreadable argument list the way
-/// `applySourceLineMutationsReported` does. `Err` is a positional value no
-/// STEP spelling exists for, which fails the TypeScript export too.
+/// `applySourceLineMutationsReported` does. `Err` is a value no STEP spelling
+/// exists for that no later edit replaced, which fails the TypeScript export too.
 pub(crate) fn apply_record_edits(
     id: u32,
     text: &str,
@@ -329,27 +333,29 @@ pub(crate) fn apply_record_edits(
     text_edit: &dyn Fn(&str) -> bool,
     warnings: &mut Vec<String>,
 ) -> Result<(String, Delivery), super::values::Unwritable> {
-    let RecordEdits { retype, named, positionals } = edits;
+    let RecordEdits { retype, named, positionals, authored } = edits;
     let mut out = text.to_string();
-    let mut delivery = Delivery::default();
+    let mut delivery = Delivery { rounded: authored, ..Default::default() };
     let mut working = record_type.to_string();
     if let Some((new_type, predefined)) = retype {
         let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), to.schema);
         delivery.retyped = retyped != out;
         out = retyped;
         working = new_type.to_uppercase();
+        delivery.rounded = delivery.rounded.retyped(record_type, &working, to.schema);
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded)?;
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded);
         warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.attributed = edited != out;
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded)?;
+        let edited = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
         delivery.positional = edited != out;
         out = edited;
     }
+    delivery.rounded.refuse_unwritable()?;
     let requested = retype.is_some() || !named.is_empty() || !positionals.is_empty();
     if requested && !delivery.attributed && !delivery.retyped && !delivery.positional && !super::attrs::argument_list_scans(text) {
         warnings.push(unreadable_warning(id, record_type));

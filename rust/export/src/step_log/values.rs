@@ -22,7 +22,7 @@ use super::rounded::{note, Notes};
 
 /// A value no STEP spelling exists for: a non-finite number where `$` is not a
 /// legal reading, or an INTEGER of 1e21 or more.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Unwritable(pub(crate) String);
 
 /// `resolveExpressBase` for a defined type, keyed by the written `IFC…` token:

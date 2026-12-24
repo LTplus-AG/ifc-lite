@@ -253,8 +253,8 @@ pub(crate) fn apply_named(
     to: WriteAs,
     is_text: &dyn Fn(&str) -> bool,
     rounded: &mut Rounded,
-) -> Result<(String, Vec<(String, String)>), super::values::Unwritable> {
-    let Some((frame, mut args)) = split_record(text) else { return Ok((text.to_string(), Vec::new())) };
+) -> (String, Vec<(String, String)>) {
+    let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
     let lookup_schema = match to.schema {
         "IFC2X3" | "IFC4" | "IFC4X3" => to.schema,
         _ => "",
@@ -270,20 +270,18 @@ pub(crate) fn apply_named(
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        let mut notes = Notes::new();
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, name, index, value, &args[index], to, &mut notes)? } {
+        match rounded.slot(index, |notes| if is_text(name) { Ok(Some(quoted(value))) } else { named_attribute(upper, name, index, value, &args[index], to, notes) }) {
             Some(serialized) => {
                 args[index] = serialized;
-                rounded.set(index, notes);
                 changed = true;
             }
             None => rejected.push((name.clone(), not_a_number(value))),
         }
     }
     if !changed {
-        return Ok((text.to_string(), rejected));
+        return (text.to_string(), rejected);
     }
-    Ok((frame.with_args(text, &args.join(",")), rejected))
+    (frame.with_args(text, &args.join(",")), rejected)
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
@@ -294,22 +292,22 @@ pub(crate) fn apply_positional(
     positionals: &[(usize, Value)],
     to: WriteAs,
     rounded: &mut Rounded,
-) -> Result<String, super::values::Unwritable> {
-    let Some((frame, mut args)) = split_record(text) else { return Ok(text.to_string()) };
+) -> String {
+    let Some((frame, mut args)) = split_record(text) else { return text.to_string() };
     let mut changed = false;
     for (index, value) in positionals {
         if *index >= args.len() {
             continue;
         }
-        let mut notes = Notes::new();
-        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], to, &mut notes)?;
-        rounded.set(*index, notes);
-        changed = true;
+        if let Some(token) = rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes).map(Some)) {
+            args[*index] = token;
+            changed = true;
+        }
     }
     if !changed {
-        return Ok(text.to_string());
+        return text.to_string();
     }
-    Ok(frame.with_args(text, &args.join(",")))
+    frame.with_args(text, &args.join(","))
 }
 
 #[cfg(test)]

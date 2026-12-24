@@ -13,8 +13,8 @@ use super::lines::split_args;
 use super::pass::Pass;
 use super::refilter::filter_log_line;
 use super::retype::retype_tokens;
-use super::rounded::{Notes, Rounded};
-use super::values::{attribute_slot, positional_override, Unwritable};
+use super::rounded::Rounded;
+use super::values::{positional_override, Unwritable};
 
 /// `applyOverlayEntityOverrides`.
 fn overrides(
@@ -47,20 +47,17 @@ fn overrides(
     }
     for (index, value, text) in named {
         let name = names[index];
-        let mut notes = Notes::new();
-        match if text { Some(quoted(&value)) } else { named_attribute(upper, name, index, &value, &args[index], pass.write_as(), &mut notes)? } {
-            Some(s) => {
-                args[index] = s;
-                rounded.set(index, notes);
-            }
+        let to = pass.write_as();
+        match rounded.slot(index, |notes| if text { Ok(Some(quoted(&value))) } else { named_attribute(upper, name, index, &value, &args[index], to, notes) }) {
+            Some(s) => args[index] = s,
             None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number(&value))),
         }
     }
     for (index, value) in positionals {
         if *index < args.len() {
-            let mut notes = Notes::new();
-            args[*index] = positional_override(upper, *index, value, &args[*index], pass.write_as(), &mut notes)?;
-            rounded.set(*index, notes);
+            if let Some(token) = rounded.slot(*index, |notes| positional_override(upper, *index, value, &args[*index], pass.write_as(), notes).map(Some)) {
+                args[*index] = token;
+            }
         }
     }
     Ok(args.join(","))
@@ -89,12 +86,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         let upper = effective.to_uppercase();
         let record_upper = entity.entity_type.to_uppercase();
         let mut rounded = Rounded::default();
-        let mut tokens = Vec::with_capacity(entity.attributes.len());
-        for (index, value) in entity.attributes.iter().enumerate() {
-            let mut notes = Notes::new();
-            tokens.push(attribute_slot(&record_upper, index, value, pass.write_as(), &mut notes)?);
-            rounded.set(index, notes);
-        }
+        let mut tokens = entity.authored_slots(&record_upper, pass.write_as(), &mut rounded);
         if let Some((new_type, predefined)) = &retype {
             tokens = retype_tokens(&tokens, &entity.entity_type, new_type, predefined.as_deref(), pass.schema).0;
             rounded = rounded.retyped(&record_upper, &upper, pass.schema);
@@ -111,6 +103,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         if pass.attribute_edits(id).is_some_and(|e| !e.is_empty()) || !positionals.is_empty() {
             args_text = overrides(pass, id, &args_text, &upper, &positionals, &mut rounded)?;
         }
+        rounded.refuse_unwritable()?;
         let Some(line) = super::cow::detach(pass, id, format!("#{id}={upper}({args_text});")) else { continue };
         let line = match filter_log_line(pass, line, id, &upper) {
             Ok(line) => line,

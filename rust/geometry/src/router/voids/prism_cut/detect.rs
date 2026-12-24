@@ -152,6 +152,28 @@ pub(super) fn rings_equal(a: &[V2], b: &[V2], tol: f64) -> bool {
     false
 }
 
+/// `pf` written in the basis of `to`, which differs from its own by storage
+/// noise only. A point of `pf` far from the origin moves by that noise times
+/// its distance if its coordinates are taken over as they are. `bb` is left
+/// to the caller.
+fn in_basis_of(pf: &PrismFrame, to: &PrismFrame) -> PrismFrame {
+    let mut moved = pf.clone();
+    (moved.u, moved.v, moved.d) = (to.u, to.v, to.d);
+    // One line through the stack for every plane, so they stay in order.
+    let [u, v] = pf.slab_interior[0];
+    for w in &mut moved.planes {
+        *w = dot(pf.lift(u, v, *w), to.d);
+    }
+    let slabs = moved.profiles.iter_mut().zip(&mut moved.slab_interior);
+    for (k, (ring, interior)) in slabs.enumerate() {
+        let middle = (pf.planes[k] + pf.planes[k + 1]) * 0.5;
+        for q in ring.iter_mut().chain([interior]) {
+            *q = to.to2(pf.lift(q[0], q[1], middle));
+        }
+    }
+    moved
+}
+
 /// Merge two stacks whose union is exactly one stack: identical depth axis
 /// (hence identical deterministic basis) and NUMERICALLY-COINCIDENT depth
 /// ranges (touching within `weld` plane jitter, NOT the geometric `tol`); the
@@ -173,14 +195,10 @@ pub(super) fn try_merge_prisms(a: &PrismFrame, b: &PrismFrame, tol: f64) -> Opti
         return None; // differing basis/frame ⇒ leave to the veto / exact path
     }
     // Two boxes of one slightly turned wall read their basis off their own
-    // sides, so it can differ by storage noise. Write both in the first.
+    // facets, so it can differ by storage noise. Write both in the first.
     let same_basis;
-    let b = if a.d == b.d && (a.u != b.u || a.v != b.v) {
-        let mut moved = b.clone();
-        for q in moved.profiles.iter_mut().flatten().chain(&mut moved.slab_interior) {
-            *q = a.to2(b.lift(q[0], q[1], 0.0));
-        }
-        same_basis = moved;
+    let b = if (a.u, a.v, a.d) != (b.u, b.v, b.d) {
+        same_basis = in_basis_of(b, a);
         &same_basis
     } else {
         b

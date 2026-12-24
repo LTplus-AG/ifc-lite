@@ -15,7 +15,7 @@ import { isQuotaExceededError } from './tile-cache-ring.js';
 
 export type OpfsWorkerRequest =
   | { id: number; kind: 'probeSyncAccessHandle' }
-  | { id: number; kind: 'makeRoom'; key: string; requiredBytes: number; full: boolean }
+  | { id: number; kind: 'makeRoom'; key: string; requiredBytes: number }
   | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number }
   | { id: number; kind: 'beginCold'; key: string; requiredBytes: number }
   | ({ id: number; kind: 'appendScan' } & AppendScanPayload)
@@ -49,7 +49,7 @@ export function createSerializedOpfsDispatcher(
     const { id } = msg;
     try {
       if (msg.kind === 'probeSyncAccessHandle') post({ id, ok: true, ...(await controller.probeSyncAccessHandle()) });
-      else if (msg.kind === 'makeRoom') { await controller.host.makeRoom(msg.key, msg.requiredBytes, msg.full); post({ id, ok: true }); }
+      else if (msg.kind === 'makeRoom') { await controller.host.makeRoom(msg.key, msg.requiredBytes); post({ id, ok: true }); }
       else if (msg.kind === 'checkWarm') {
         const { transfers, ...rest } = await controller.checkWarm(msg);
         post({ id, ok: true, ...rest }, transfers);
@@ -91,7 +91,7 @@ export function createSerializedOpfsDispatcher(
       // The browser's estimate was wrong. Make room now, so that loading the file again works.
       if (stopped && isQuotaExceededError(err)) {
         scanning = undefined;
-        await controller.host.makeRoom(stopped.key, stopped.requiredBytes, true).catch((error: unknown) => console.warn('[opfs-storage] no room made:', error));
+        await controller.host.makeRoomAfterScan(stopped.key, stopped.requiredBytes).catch((error: unknown) => console.warn('[opfs-storage] no room made:', error));
       }
     }
   };

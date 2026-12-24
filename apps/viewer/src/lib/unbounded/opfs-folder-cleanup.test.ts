@@ -9,7 +9,9 @@ import { setImmediate } from 'node:timers/promises';
 import type { Renderer } from '@ifc-lite/renderer';
 import { FolderOpfs } from '../../test/folder-opfs.js';
 import { indexStreamed, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
+import { checkStorageAndMakeRoom } from './opfs-admission.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { isStorageLost } from './opfs-storage-error.js';
 import type { SignOfLife } from './opfs-storage-host.js';
 import { UnboundedSessionCoordinator, type UnboundedPreAdmissionError } from './unbounded-coordinator.js';
 
@@ -52,6 +54,29 @@ async function indexNew(opfs: FolderOpfs, name = NEW): Promise<void> {
   client.dispose();
 }
 const filesOf = (opfs: FolderOpfs, name: string) => [...(opfs.folders.get(`m_${name}`) as Map<string, unknown>).keys()];
+
+const before = ['storage', 'locks'].map(name => [name, Object.getOwnPropertyDescriptor(navigator, name)] as const);
+const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+afterEach(() => {
+  for (const [name, own] of before) {
+    if (own) Object.defineProperty(navigator, name, own);
+    else Reflect.deleteProperty(navigator, name);
+  }
+  if (worker) Object.defineProperty(globalThis, 'Worker', worker);
+  else Reflect.deleteProperty(globalThis, 'Worker');
+});
+
+/** What the page sees of the browser's storage. */
+function usePage(opfs: FolderOpfs): void {
+  const page = opfs.env({});
+  for (const name of ['storage', 'locks'] as const) Object.defineProperty(navigator, name, { configurable: true, value: page[name] });
+}
+/** The storage check of a load of file `name`, which needs 512 MiB: true when it may go on, else the reason why not. */
+async function check(opfs: FolderOpfs, name: string, client = tab(opfs)): Promise<true | string> {
+  usePage(opfs);
+  const { supported, reason } = await checkStorageAndMakeRoom(client, name, 1);
+  return supported || String(reason);
+}
 
 describe('stored folders of streamed files (#14767)', () => {
   it('removes the folders opened longest ago above the limit and keeps the newest', async () => {
@@ -241,13 +266,15 @@ describe('stored folders of streamed files (#14767)', () => {
     const opfs = new FolderOpfs();
     opfs.hidesQuota = true;
     opfs.seed(A, 0.6 * GIB, 10); opfs.seed(B, 0.6 * GIB, 20); opfs.seed(C, 0.6 * GIB, 30);
-    opfs.quota = opfs.usage();
+    opfs.quota = opfs.usage() + 1;
+    assert.equal(await check(opfs, NEW), true);
     await tab(opfs).makeRoom(NEW, HALF_GIB);
     assert.deepEqual(opfs.keys(), [A, B, C].sort(), 'no write has been refused');
-    await tab(opfs).makeRoom(NEW, HALF_GIB, true);
+    opfs.quota = opfs.usage();
+    await tab(opfs).makeRoom(NEW, 2 * GIB);
+    assert.deepEqual(opfs.keys(), [A, B, C].sort(), 'not enough, so nothing goes');
+    assert.equal(await check(opfs, NEW), true);
     assert.deepEqual(opfs.keys(), [B, C].sort(), 'only as much as is missing');
-    await tab(opfs).makeRoom(NEW, 2 * GIB, true);
-    assert.deepEqual(opfs.keys(), [B, C].sort(), 'not enough, so nothing goes');
     assert.deepEqual([...opfs.root.keys()], ['ifc-lite-unbounded-v1']);
   });
 
@@ -261,12 +288,12 @@ describe('stored folders of streamed files (#14767)', () => {
       }
       opfs.quota = opfs.usage();
       const client = tab(opfs);
-      await client.makeRoom(A, HALF_GIB, hidesQuota);
+      assert.equal(await check(opfs, A, client), true);
       assert.deepEqual(opfs.keys(), [A], 'B goes, although it was opened later');
       assert.equal((await reopen(client, A)).hit, true);
       client.dispose();
       opfs.quota = opfs.usage();
-      await tab(opfs).makeRoom(A, HALF_GIB, hidesQuota);
+      assert.equal(await check(opfs, A), true);
       assert.deepEqual(opfs.keys(), [], 'the file would be refused with it');
     }
   });
@@ -344,6 +371,146 @@ describe('stored folders of streamed files (#14767)', () => {
     await indexStreamed(tab(opfs), 3, NEW);
   });
 
+  it('frees as much as the check asks for when the file has a finished index and the storage is full', async () => {
+    const opfs = new FolderOpfs();
+    await visit(opfs, A);
+    pad(opfs, A, GIB);
+    opfs.seed(B, GIB / 32, 10); opfs.seed(C, 0.6 * GIB, 20);
+    opfs.quota = opfs.usage();
+    assert.equal(await check(opfs, A), true);
+    assert.deepEqual(opfs.keys(), [A], 'its own index stays');
+    opfs.seed(B, GIB / 32, 10);
+    opfs.quota = opfs.usage();
+    const held = tab(opfs);
+    assert.equal((await reopen(held, A)).hit, true);
+    assert.equal(await check(opfs, NEW), 'insufficient-disk-quota');
+    assert.deepEqual(opfs.keys(), [A, B].sort(), 'B alone is not enough');
+  });
+
+  for (const scan of [false, true]) {
+    it(`removes one folder when two tabs find the storage full at the same time${scan ? ', during a scan' : ''}`, async () => {
+      const opfs = new FolderOpfs();
+      opfs.hidesQuota = true;
+      for (const [name, date] of [[A, 10], [B, 20], [C, 30]] as const) opfs.seed(name, 0.6 * GIB, date);
+      opfs.quota = opfs.usage() + (scan ? 10 : 0);
+      const load = scan ? (name: string) => assert.rejects(indexStreamed(tab(opfs), 3, name), { message: 'QuotaExceededError' }) : (name: string) => check(opfs, name);
+      await Promise.all([load(D), load(NEW)]);
+      await settled();
+      assert.deepEqual(opfs.keys().filter(name => name !== D && name !== NEW), [B, C].sort());
+    });
+  }
+
+  it('counts what a removal that stopped halfway has freed', async () => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, GIB, 10, ['manifest.json', 'blocks.bin', 'props.sst']); opfs.seed(B, GIB, 20);
+    opfs.quota = opfs.usage();
+    opfs.onRemove = path => { if (path.endsWith('blocks.bin')) throw new Error('not now'); };
+    assert.equal(await check(opfs, NEW), true);
+    assert.deepEqual(filesOf(opfs, A), ['blocks.bin']);
+    assert.deepEqual(opfs.keys(), [A, B].sort());
+  });
+
+  it('never uses a folder without its lock', async () => {
+    const opfs = new FolderOpfs();
+    await visit(opfs, A);
+    opfs.onLock = (name, shared) => { if (shared && name.includes(A)) throw new Error('not now'); };
+    const client = tab(opfs);
+    assert.equal((await reopen(client, A)).hit, false, 'another tab may remove it');
+    const files = filesOf(opfs, A);
+    await indexStreamed(client, 3, A);
+    assert.deepEqual(filesOf(opfs, A), files);
+    assert.equal(opfs.folders.size, 2, 'it has a folder of its own');
+    opfs.onLock = (_, shared) => { if (shared) throw new Error('not now'); };
+    await assert.rejects(indexStreamed(tab(opfs), 3, B), isStorageLost);
+    assert.equal(opfs.folders.size, 2);
+  });
+
+  it('goes on when the browser never answers a request for a lock', async t => {
+    const opfs = new FolderOpfs();
+    await visit(opfs, A);
+    opfs.silentLocks = true;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const opened = reopen(tab(opfs), A);
+    for (let i = 0; i < 2; i++) { await settled(); t.mock.timers.tick(5_000); }
+    assert.equal((await opened).hit, false);
+  });
+
+  it('decides again before each folder', async () => {
+    const opfs = new FolderOpfs();
+    for (const name of [A, B, C]) { await visit(opfs, name); pad(opfs, name, 0.3 * GIB); }
+    opfs.quota = opfs.usage();
+    let goOn = () => {};
+    opfs.onRemove = () => new Promise<void>(resolve => { goOn = resolve; });
+    const loading = check(opfs, NEW);
+    await settled();
+    const other = tab(opfs);
+    assert.equal((await reopen(other, B)).hit, true);
+    // The date of B, and that it is free again.
+    opfs.quota += GIB;
+    await settled();
+    opfs.quota -= GIB;
+    other.dispose();
+    opfs.onRemove = undefined;
+    goOn();
+    assert.equal(await loading, true);
+    assert.deepEqual(opfs.keys(), [B], 'C is the one opened longest ago now');
+  });
+
+  it('leaves a folder that was used after the clean-up had looked at it', async () => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, GIB, 10); opfs.seed(B, GIB, 20);
+    opfs.quota = opfs.usage();
+    opfs.onLock = (name, shared) => {
+      if (!shared && name.includes(A)) (opfs.folders.get(`m_${A}`) as Map<string, { date: number }>).get('props.sst')!.date = 30;
+    };
+    assert.equal(await check(opfs, NEW), true);
+    assert.deepEqual(opfs.keys(), [A]);
+  });
+
+  it('leaves a folder that another tab takes just before it', async () => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, GIB, 10); opfs.seed(B, GIB, 20);
+    opfs.quota = opfs.usage();
+    opfs.onLock = (name, shared) => {
+      if (!shared && name.includes(A)) void opfs.env({}).locks.request(name, { mode: 'shared' }, () => new Promise(() => {}));
+    };
+    assert.equal(await check(opfs, NEW), true);
+    assert.deepEqual(opfs.keys(), [A]);
+  });
+
+  it('removes nothing for a file that another tab has open or is just opening', async () => {
+    const opfs = new FolderOpfs();
+    opfs.seed(B, GIB, 10);
+    for (const start of [() => visit(opfs, A), async () => { opfs.folders.delete(`m_${A}`); }]) {
+      await start();
+      const other = tab(opfs);
+      await reopen(other, A);
+      await settled();
+      opfs.quota = opfs.usage();
+      assert.equal(await check(opfs, A), 'insufficient-disk-quota');
+      await tab(opfs).makeRoom(A, HALF_GIB);
+      assert.ok(opfs.keys().includes(B), 'the files of A are locked, so it cannot open here');
+      other.dispose();
+    }
+  });
+
+  it('removes no more folders once the load has gone on without them', async t => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, 0.3 * GIB, 10); opfs.seed(B, 0.3 * GIB, 20);
+    opfs.quota = opfs.usage();
+    let goOn = () => {};
+    opfs.onRemove = () => new Promise<void>(resolve => { goOn = resolve; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = tab(opfs).makeRoom(NEW, HALF_GIB), second = tab(opfs).makeRoom(D, HALF_GIB);
+    await settled();
+    t.mock.timers.tick(5_000);
+    await Promise.all([first, second]);
+    opfs.onRemove = undefined;
+    goOn();
+    await settled();
+    assert.deepEqual(opfs.keys(), [B], 'A was begun');
+  });
+
   it('goes on when the browser has cleared the stored files itself (#14704)', async () => {
     const opfs = new FolderOpfs();
     await visit(opfs, A);
@@ -353,7 +520,8 @@ describe('stored folders of streamed files (#14767)', () => {
     opfs.quota = HALF_GIB / 2;
     const next = tab(opfs);
     await next.makeRoom(A, HALF_GIB);
-    await next.makeRoom(A, HALF_GIB, true);
+    opfs.quota = 0;
+    await next.makeRoom(A, HALF_GIB);
     opfs.quota = 100 * GIB;
     assert.equal((await reopen(next, A)).hit, false);
     await indexStreamed(next, 3, A);
@@ -377,23 +545,11 @@ describe('stored folders of streamed files (#14767)', () => {
   });
 });
 
-const before = ['storage', 'locks'].map(name => [name, Object.getOwnPropertyDescriptor(navigator, name)] as const);
-const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
-afterEach(() => {
-  for (const [name, own] of before) {
-    if (own) Object.defineProperty(navigator, name, own);
-    else Reflect.deleteProperty(navigator, name);
-  }
-  if (worker) Object.defineProperty(globalThis, 'Worker', worker);
-  else Reflect.deleteProperty(globalThis, 'Worker');
-});
-
 describe('opening a large file with little space left (#14767)', () => {
   let storage: MemoryStorageWorker;
   /** True when the load passed the storage check, else the reason why not. */
   async function admitted(opfs: FolderOpfs, fileBytes?: number): Promise<true | string> {
-    const page = opfs.env({});
-    for (const name of ['storage', 'locks'] as const) Object.defineProperty(navigator, name, { configurable: true, value: page[name] });
+    usePage(opfs);
     Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { constructor() { return storage = new MemoryStorageWorker(opfs); } } });
     const renderer = { getGPUDevice: () => ({}), getExternalTileLayer: () => null } as unknown as Renderer;
     const file = new File(['ISO-10303-21;'], 'new.ifc');

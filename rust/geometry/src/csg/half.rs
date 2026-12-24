@@ -87,6 +87,9 @@ fn side_of([a, b, c]: [Point3<f64>; 3], plane: &Plane, eps: f64) -> Side {
 /// group is part of its surface. Otherwise the cut runs through here, both halves
 /// are open at it anyway, and each sliver goes to the side most of it is on.
 /// [`Plane::reversed`] turns every answer round, so exactly one half gets it.
+///
+/// Limit: where bodies overlap with the same faces and lie on both sides of the
+/// plane there, a sliver can go to the side its own body is not on.
 fn standing_in_front(mesh: &Mesh, triangles: &[([u32; 3], Side)], plane: &Plane) -> Vec<bool> {
     let is_standing = |n: usize| matches!(triangles[n].1, Side::Standing(_));
     let standing: Vec<usize> = (0..triangles.len()).filter(|&n| is_standing(n)).collect();
@@ -107,23 +110,38 @@ fn standing_in_front(mesh: &Mesh, triangles: &[([u32; 3], Side)], plane: &Plane)
         }
     }
 
-    let neighbours: Vec<[usize; 2]> = at_edge.iter().flat_map(|(edge, uses)| neighbours(edge, uses)).collect();
+    // Whether a triangle is in front, and whether it is behind.
+    let sides = |n: usize| match triangles[n].1 {
+        Side::Front => [true, false],
+        Side::Behind => [false, true],
+        Side::Both => [true, true],
+        Side::Standing(_) => [false, false],
+    };
+    let either = |a: [bool; 2], b: [bool; 2]| [a[0] | b[0], a[1] | b[1]];
     let mut group: Vec<usize> = (0..triangles.len()).collect();
-    for &[a, b] in neighbours.iter().filter(|pair| pair.iter().all(|&n| is_standing(n))) {
-        let (a, b) = (root(&mut group, a), root(&mut group, b));
-        group[a] = b;
+    let mut found = Vec::new();
+    for (edge, uses) in &at_edge {
+        let pairs = neighbours(edge, uses);
+        if pairs.is_empty() {
+            // Bodies overlap here, or a face is missing. What is all on one side still counts.
+            let all = uses.iter().fold([false; 2], |all, one| either(all, sides(one.triangle)));
+            if all != [true, true] {
+                found.extend(uses.iter().map(|one| (one.triangle, all)));
+            }
+        }
+        for [a, b] in pairs {
+            found.extend([(a, sides(b)), (b, sides(a))]);
+            if is_standing(a) && is_standing(b) {
+                let (a, b) = (root(&mut group, a), root(&mut group, b));
+                group[a] = b;
+            }
+        }
     }
-    // Whether a group has a neighbour in front, and one behind.
+    // The same for what is around a group.
     let mut beside = vec![[false; 2]; triangles.len()];
-    for (sliver, other) in neighbours.iter().flat_map(|&[a, b]| [(a, b), (b, a)]) {
-        let found = match triangles[other].1 {
-            Side::Front => [true, false],
-            Side::Behind => [false, true],
-            Side::Both => [true, true],
-            Side::Standing(_) => continue,
-        };
-        let n = root(&mut group, sliver);
-        beside[n] = [beside[n][0] | found[0], beside[n][1] | found[1]];
+    for (n, sides) in found {
+        let n = root(&mut group, n);
+        beside[n] = either(beside[n], sides);
     }
     let plane_faces_up = plane.normal.iter().find(|c| **c != 0.0).is_some_and(|c| *c > 0.0);
     standing

@@ -26,6 +26,7 @@ import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { analyticsDeviationOperations } from '@/lib/agent-tools/operations/analytics-deviation';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -595,4 +596,62 @@ it('#14770 a superseded or ModelShapesChangedError failure never clears a newer 
   assert.equal(state().pointCloudDeviationRevision, replacementRevision);
   assert.equal(state().pointCloudDeviationComputed, true, 'superseded post-publication check never clears the newer run');
   assert.equal(state().pointCloudColorMode, 'deviation');
+});
+
+it('#14770/#14752 deviation started during storedSceneRead waits for publish and computes full triangles (not instanced-only)', async () => {
+  await firstOpening();
+  const reopenedScene = await reopen();
+  const harness = installDeviationRenderer(reopenedScene);
+  const reopenedModel = state().models.get(MODEL)!;
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    let settled = false;
+    const pending = computeNativeDeviation(harness.renderer, 1.0).then((res) => { settled = true; return res; });
+    await advance(15);
+    assert.equal(settled, false, 'deviation waits instead of computing only the 36 drawn instanced triangles');
+    assert.equal(harness.bvhUploads, 0);
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+    });
+    endRead(true);
+
+    const out = await pending;
+    assert.equal(out.result.bvhTriangles, 72, 'computed full 72 triangles (flat + instanced) once storedSceneRead published');
+    assert.equal(state().pointCloudDeviationComputed, true);
+  } finally {
+    endRead(true);
+  }
+});
+
+it('#14770/#14752 deviation refuses without dispatching GPU work when storedSceneRead is withdrawn', async () => {
+  await firstOpening();
+  const reopenedScene = await reopen();
+  const harness = installDeviationRenderer(reopenedScene);
+  const reopenedModel = state().models.get(MODEL)!;
+
+  useViewerStore.setState({
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    const pending = computeNativeDeviation(harness.renderer, 1.0);
+    endRead(false);
+
+    await assert.rejects(pending, ModelShapesChangedError);
+    assert.equal(harness.bvhUploads, 0, 'withdrawn stored scene dispatches no partial BVH');
+    assert.equal(state().pointCloudDeviationComputed, false);
+  } finally {
+    endRead(false);
+  }
 });

@@ -72,7 +72,7 @@ class Host {
     if (this.named) this.view.replayRecord(row, direction, () => this.write(row, direction)); else this.write(row, direction);
   }
   private write(row: Mutation, direction: 'undo' | 'redo'): void {
-    const { view } = this, { entityId: id, psetName = '', propName = '', attributeName = '' } = row;
+    const { view } = this, { entityId: id, attributeName = '' } = row;
     const undo = direction === 'undo', value = undo ? row.oldValue : row.newValue;
     if (row.setOverlay) return view.restoreSetOverlay(undo ? row.setOverlay.before : row.setOverlay.after);
     switch (row.type) {

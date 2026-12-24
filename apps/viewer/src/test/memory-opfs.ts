@@ -112,6 +112,10 @@ export class MemoryOpfs {
   host(owner: object, alive?: SignOfLife): OpfsStorageHost {
     const dir = wrapBrowserDir(this.folder(owner), alive);
     return {
+      makeRoom: async () => {},
+      makeRoomAfterScan: async () => {},
+      trim: async () => {},
+      markUsed: async () => {},
       getKeyDir: async () => dir,
       probeSyncAccessHandle: async () => ({ supported: true }),
       estimateQuota: async () => ({ quotaBytes: 0, usageBytes: 0 }),
@@ -173,8 +177,8 @@ const manifestBase = (tileCount: number): Omit<UnboundedManifest, 'version' | 'g
 });
 
 /** Index a file of `tileCount` tiles, one product each: product `tileId + 1000` in tile `tileId`. */
-export async function indexStreamed(client: OpfsStorageClient, tileCount: number): Promise<void> {
-  const { key, fileSize, lastModified } = STREAMED;
+export async function indexStreamed(client: OpfsStorageClient, tileCount: number, key: string = STREAMED.key): Promise<void> {
+  const { fileSize, lastModified } = STREAMED;
   await client.checkWarm(key, fileSize, lastModified);
   await client.beginCold(key);
   const tileKeys = Uint32Array.from({ length: tileCount }, (_, i) => i + 1);

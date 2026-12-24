@@ -6,7 +6,8 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { browserStorageProbeEnv, checkUnboundedStorageSupport, requestPersistentStorage } from './opfs-quota-guard.js';
+import { checkStorageAndMakeRoom } from './opfs-admission.js';
+import { requestPersistentStorage } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -102,12 +103,11 @@ export class UnboundedSessionCoordinator {
     }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
-      const support = await checkUnboundedStorageSupport(file.size,
-        browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
-      signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
+      const support = await checkStorageAndMakeRoom(opfs, fingerprint, file.size);
+      signal.throwIfAborted();
+      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
       callbacks.onAdmitted();

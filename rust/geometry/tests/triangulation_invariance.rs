@@ -1628,6 +1628,10 @@ fn issue_4627_candidate_failures_preserve_prior_analytic_cuts() {
                 (17553, 0, 0, 12, 0),
                 (17615, 0, 0, 12, 0),
                 (25914, 0, 6, 84, 0),
+                // #14136: closed as shipped. The alternate reads 12 open, the same
+                // edges as on the wall's own shape without openings; the cut that
+                // is no longer made had hidden them.
+                (7834, 0, 57, 188, 12),
                 (26610, 0, 0, 20, 0),
                 // rvt01 wall hosts the #3977 local-frame selector must leave
                 // closed (pinned after 0e8a42175 tore #10191 open via a -Z cutter depth).

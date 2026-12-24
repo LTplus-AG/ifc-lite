@@ -25,6 +25,8 @@ const BOUNDARIES = ['IFCRELSPACEBOUNDARY', 'IFCRELSPACEBOUNDARY1STLEVEL', 'IFCRE
 const WALLS = new Set(['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE']);
 /** What only the merged rooms have is between them if it is inside the building: it can also be in an outer wall of both. */
 const PASSAGES = new Set(['IFCDOOR', 'IFCDOORSTANDARDCASE', 'IFCWINDOW', 'IFCWINDOWSTANDARDCASE', 'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVIRTUALELEMENT']);
+/** What stands between two rooms, so its surface where the edge was is enough. The face of a column can be there too. */
+const DIVIDERS = new Set([...WALLS, ...PASSAGES, 'IFCCURTAINWALL']);
 /** In metres: how far a wall axis may be from the edge of the layout made from it, and a wall face from that edge. */
 const AXIS_REACH = 0.2, FACE_REACH = 0.5;
 
@@ -122,7 +124,8 @@ export function moveSpaceBoundaries(dataStore: IfcDataStore, editor: StoreEditor
     const axis = element === null ? null : axisOf(element, area.storeyId), onAxis = axis !== null && runsAlong(axis, lost);
     const connection = asRef(attrs[GEOMETRY]), points = connection === null ? null : connectionCorners(reader, connection);
     const frame = points && frameIn(space, reader.storeyPlacementId(area.storeyId));
-    if (points && frame && (element === null || ours.length > 1 || onAxis)) {
+    const divides = element === null || (axis === null && DIVIDERS.has(reader.entity(element)?.type.toUpperCase() ?? ''));
+    if (points && frame && (divides || ours.length > 1 || onAxis)) {
       const line = lineOf(points.map(point => applyFrame(frame, point).map(value => value * scale) as Vec3));
       return line !== null && [0.1, 0.5, 0.9].map(t => between(line, t)).every(point => {
         const distance = distanceTo(lost, point);

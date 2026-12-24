@@ -343,4 +343,39 @@ describe.each([['metres', 1], ['millimetres', 1000]] as const)('#14972 surfaces 
     // This kind of surface is not moved. Where it was would now be another place.
     expect(after.get(ids.faces)!.args.slice(4, 7)).toEqual([`#${m.large}`, `#${m.walls.stub}`, '$']);
   });
+
+  it('tell it for an element that only the merged room names, if that divides rooms', async () => {
+    const ids: Record<string, number> = {};
+    const m = await start('file', model => {
+      const at: [number, number] = [20, 20], element = (type: string, id: number) => model.add(type, [`0000000000000000W0000${id}`, ...Array<null>(12).fill(null)]);
+      const face = () => surface(model, 'plane', [23.9, 20.1], [23.9, 22.9], at);
+      // None of these walls has an axis in the file.
+      const corner = element('IfcWall', 0);
+      ids.kept = model.boundary(model.small, corner, 'INTERNAL', surface(model, 'plane', [20.1, 20.1], [23.9, 20.1], at));
+      ids.wall = model.boundary(model.small, corner, 'INTERNAL', face());
+      ids.door = model.boundary(model.small, element('IfcDoor', 1), 'INTERNAL', face());
+      // It stands in the room, next to the wall that goes.
+      ids.column = model.boundary(model.small, element('IfcColumn', 2), 'INTERNAL', face());
+    }, unit);
+    const after = mergedFile(m);
+    expect(Object.keys(ids).filter(name => after.has(ids[name]))).toEqual(['kept', 'column']);
+  });
+
+  it.each(['curve', 'plane'] as const)('do not stop the merge when the %s refers to itself', async kind => {
+    let id = 0;
+    const m = await start('file', model => {
+      const { s, add, boundary, small } = model, wall = add('IfcWall', ['0000000000000000W00000', ...Array<null>(8).fill(null)]);
+      const own = surface(model, 'plane', [23.9, 20.1], [23.9, 22.9], [20, 20]);
+      if (kind === 'plane') s.editor.setPositionalAttribute(ref(own), 0, own);
+      else {
+        const loop = add('IfcCompositeCurve', [[], false]);
+        s.editor.setPositionalAttribute(loop, 0, [`#${add('IfcCompositeCurveSegment', ['.CONTINUOUS.', true, `#${loop}`])}`]);
+        s.editor.setPositionalAttribute(ref(own), 1, `#${loop}`);
+      }
+      id = boundary(small, wall, 'INTERNAL', own);
+    }, unit);
+    const { args } = mergedFile(m).get(id)!;
+    // The surface cannot be read, so the boundary stays. Only a surface on a plane can be moved, with its outline as it was.
+    expect([args[4], args[6] === '$']).toEqual([`#${m.large}`, kind === 'plane']);
+  });
 });

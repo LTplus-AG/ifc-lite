@@ -18,27 +18,41 @@ const surfaceOf = (reader: GeometryEntityReader, connection: number) => {
   return entity?.type === 'IFCCONNECTIONSURFACEGEOMETRY' ? entity : null;
 };
 
-/** The corners of a plane curve made of straight parts; null for any other. */
-function corners(reader: GeometryEntityReader, ref: unknown): Vec3[] | null {
+/** How much of an outline is read. Its curves can share parts or name themselves, so a small file can describe an endless one. */
+const MAX_OUTLINE_PARTS = 1_000;
+
+/**
+ * The corners of a plane curve made of straight parts; null for any other, and for one of more than
+ * {@link MAX_OUTLINE_PARTS} curves, segments and points. `left` is what the curves around it have not used up.
+ */
+function corners(reader: GeometryEntityReader, ref: unknown, left = { parts: MAX_OUTLINE_PARTS }): Vec3[] | null {
   const curve = typed(reader, ref);
-  if (curve?.type === 'IFCPOLYLINE') {
-    const points = refs(curve.attributes[0]).map(id => pointOf(reader, id, 'IFCCARTESIANPOINT', 2));
-    return points.length > 1 && points.every((point): point is Vec3 => point !== null) ? points : null;
+  const listed = curve?.type === 'IFCINDEXEDPOLYCURVE' ? typed(reader, curve.attributes[0]) : curve, list = listed?.attributes[0];
+  if (!curve || !Array.isArray(list) || (left.parts -= 1 + list.length) < 0) return null;
+  const points: Vec3[] = [];
+  if (curve.type === 'IFCCOMPOSITECURVE') {
+    for (const id of refs(list)) {
+      const part = corners(reader, typed(reader, id)?.attributes[2], left);
+      if (!part) return null;
+      points.push(...part);
+    }
+    return points.length > 0 ? points : null;
   }
-  if (curve?.type === 'IFCCOMPOSITECURVE') {
-    const parts = refs(curve.attributes[0]).map(id => corners(reader, typed(reader, id)?.attributes[2]));
-    return parts.length > 0 && parts.every((part): part is Vec3[] => part !== null) ? parts.flat() : null;
+  if (curve.type === 'IFCPOLYLINE') {
+    for (const id of refs(list)) {
+      const point = pointOf(reader, id, 'IFCCARTESIANPOINT', 2);
+      if (!point) return null;
+      points.push(point);
+    }
+    return points.length > 1 ? points : null;
   }
-  if (curve?.type === 'IFCINDEXEDPOLYCURVE') {
-    const list = typed(reader, curve.attributes[0]);
-    if (list?.type !== 'IFCCARTESIANPOINTLIST2D' || !Array.isArray(list.attributes[0])) return null;
-    const points = list.attributes[0].map((point): Vec3 | null => {
-      const x = Array.isArray(point) ? num(point[0]) : null, y = Array.isArray(point) ? num(point[1]) : null;
-      return x === null || y === null ? null : [x, y, 0];
-    });
-    return points.length > 1 && points.every((point): point is Vec3 => point !== null) ? points : null;
+  if (listed?.type !== 'IFCCARTESIANPOINTLIST2D') return null;
+  for (const point of list) {
+    const x = Array.isArray(point) ? num(point[0]) : null, y = Array.isArray(point) ? num(point[1]) : null;
+    if (x === null || y === null) return null;
+    points.push([x, y, 0]);
   }
-  return null;
+  return points.length > 1 ? points : null;
 }
 
 /** The corners of the surface in the frame of its space, in the unit of the file; null when it has none or they cannot be read. */
@@ -82,7 +96,8 @@ function moveSurface(reader: GeometryEntityReader, editor: StoreEditor, ref: unk
     case 'IFCSURFACEOFLINEAREXTRUSION':
       return num(a[3]) === null ? null : add('IfcSurfaceOfLinearExtrusion', 1, movePosition(reader, editor, a[1], frame), moved => [same(0), moved, same(2), num(a[3])]);
     case 'IFCCURVEBOUNDEDPLANE':
-      return add('IfcCurveBoundedPlane', 0, moveSurface(reader, editor, a[0], frame), moved => [moved, same(1), refs(a[2]).map(refToken)]);
+      // Its basis is a plane. Any other record there, itself included, is not followed.
+      return typed(reader, a[0])?.type !== 'IFCPLANE' ? null : add('IfcCurveBoundedPlane', 0, moveSurface(reader, editor, a[0], frame), moved => [moved, same(1), refs(a[2]).map(refToken)]);
     default:
       return null;
   }

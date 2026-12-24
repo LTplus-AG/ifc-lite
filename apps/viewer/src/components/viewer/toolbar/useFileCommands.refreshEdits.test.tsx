@@ -37,7 +37,6 @@ let disk: Record<string, string>;
 let onRead: () => void;
 /** The models that still had edits each time the scene was cleared. */
 let clearedWithEdits: string[][];
-let resets: number;
 const original = useViewerStore.getState();
 const edited = () => [...useViewerStore.getState().mutationViews].filter(([, view]) => view.hasPendingChanges()).map(([id]) => id);
 
@@ -75,13 +74,12 @@ beforeEach(async () => {
   disk = { 'a.ifc': 'first version of a', 'b.ifc': 'first version of b' };
   onRead = () => {};
   clearedWithEdits = [];
-  resets = 0;
   useViewerStore.setState({
     ...fixtureModels(await model('a', 1), await model('b', 2)),
     loading: false, mutationViews: new Map(), dirtyModels: new Set(), georefMutations: new Map(),
     undoStacks: new Map(), redoStacks: new Map(), scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null,
     clearAllModels: () => { clearedWithEdits.push(edited()); },
-    resetViewerState: () => { resets++; },
+    resetViewerState: () => {},
   });
   render(<Host />);
 });
@@ -228,16 +226,40 @@ describe('What Refresh says when a file does not load again (#14860)', () => {
 });
 
 describe('Refresh of a single model with unsaved edits (#14860)', () => {
-  beforeEach(() => act(() => useViewerStore.setState((s) => ({ models: new Map([['a', s.models.get('a')!]]) }))));
+  // Real contents and the real reset: a file that does not load would leave the edits alone by itself.
+  beforeEach(async () => {
+    disk['a.ifcx'] = LOADS;
+    const models = fixtureModels(await model('a', 1, 'a.ifcx'));
+    act(() => useViewerStore.setState({ ...models, clearAllModels: original.clearAllModels, resetViewerState: original.resetViewerState }));
+    editProperty('a');
+  });
+  const isOpen = () => useViewerStore.getState().models.has('a');
 
-  for (const [what, contents] of [['changed on disk', 'another version of a'], ['did not change', 'first version of a']]) {
-    it(`does not drop them without a word when the file ${what}`, async () => {
-      disk['a.ifc'] = contents;
-      editProperty('a');
-      await refresh();
-      assert.equal(resets, 0, 'the session was not reset');
-      assert.deepEqual(edited(), ['a']);
-      assert.match(document.body.textContent ?? '', /a\.ifc/);
-    });
-  }
+  it('leaves the model and its edits alone when the file did not change, and says so', async () => {
+    await refresh();
+    assert.ok(isOpen(), 'the model was not replaced');
+    assert.deepEqual(edited(), ['a']);
+    assert.match(latestToast(), /"a\.ifcx" has not changed on disk/);
+  });
+
+  it('asks when the file changed, and replaces the model only after "Discard and refresh"', async () => {
+    disk['a.ifcx'] = `${LOADS} `;
+    await refresh();
+    assert.ok(isOpen(), 'the model was not replaced');
+    assert.deepEqual(edited(), ['a']);
+    assert.match(document.body.textContent ?? '', /Changed on disk, or not comparable: "a\.ifcx"/);
+
+    await answer('Discard and refresh');
+    assert.equal(isOpen(), false);
+    assert.deepEqual([...useViewerStore.getState().models.values()].map(({ name }) => name), ['a.ifcx'], 'read again');
+    assert.deepEqual(edited(), []);
+    assert.match(latestToast(), /Refreshed "a\.ifcx"/);
+  });
+
+  it('refreshes it without a question when there are no edits', async () => {
+    act(() => { useViewerStore.getState().clearMutations('a'); useViewerStore.getState().clearMutationView('a'); });
+    await refresh();
+    assert.equal(isOpen(), false);
+    assert.match(latestToast(), /Refreshed "a\.ifcx"/);
+  });
 });

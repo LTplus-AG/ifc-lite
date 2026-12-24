@@ -73,6 +73,7 @@ import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { setCached } from '../services/cacheService.js';
 import { clearCache } from '../services/ifc-cache.js';
 import { clearIfcCache } from '../services/ifc-cache-clear.js';
+import { installCacheSizesWorker } from '@/test/cache-sizes-worker.js';
 import { FolderOpfs } from '@/test/folder-opfs.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { isUnconfirmedCacheContent } from './ingest/cacheRevalidation.js';
@@ -411,6 +412,7 @@ it('#14851 the stored entry of an open model is not cleared, and is once the mod
   t.after(() => { Reflect.deleteProperty(navigator, 'locks'); });
   await clearCache();
   await captureCacheHitPayload('cleared-while-open.ifc', 'exact', 'high');
+  t.after(installCacheSizesWorker()); // the load itself runs without workers here
   const whileOpen = await clearIfcCache(navigator.locks);
   assert.deepEqual([whileOpen.freed, whileOpen.inUse, whileOpen.unchecked], [0, 1, 0]);
   await act(async () => { useViewerStore.getState().clearAllModels(); });

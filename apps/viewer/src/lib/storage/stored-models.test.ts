@@ -4,8 +4,9 @@
 
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it, type TestContext } from 'node:test';
+import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { installCacheSizesWorker } from '../../test/cache-sizes-worker.js';
 import { FolderOpfs } from '../../test/folder-opfs.js';
 import { indexStreamed, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { clearCache, getCached, setCached } from '../../services/ifc-cache.js';
@@ -66,7 +67,9 @@ class StorageWorker {
   terminate() {}
 }
 
-beforeEach(async () => { await clearCache(); localStorage.clear(); });
+let removeWorker: () => void;
+beforeEach(async () => { await clearCache(); localStorage.clear(); removeWorker = installCacheSizesWorker(); });
+afterEach(() => removeWorker());
 
 describe('stored models (#14851)', () => {
   it('clears what nobody has open, frees the space it showed, and the files open again as if for the first time', async () => {

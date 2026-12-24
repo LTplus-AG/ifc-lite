@@ -459,6 +459,22 @@ fn coord_index_read_in_one_pass_equals_finding_the_attribute_first() {
     assert!(read > 100 && refused > 100, "both answers exercised: read {read}, refused {refused}");
 }
 
+/// The room reserved for the corners must not follow the text behind the list.
+#[test]
+fn a_long_text_behind_the_index_list_reserves_no_room() {
+    let text = "x".repeat(8 << 20);
+    for behind in [format!("/* {text} */,$"), format!(",'{text}'"), format!(",({}1)", "1,".repeat(4 << 20))] {
+        let record = format!("#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3)){behind});");
+        let indices = extract_face_indices_from_entity(record.as_bytes()).expect("one triangle");
+        assert_eq!(indices, [0, 1, 2]);
+        assert!(indices.capacity() <= 16 * 1024, "room for {} corners", indices.capacity());
+    }
+    // A list longer than the first reserve is still read whole.
+    let faces = vec!["(1,2,3)"; 20_000].join(",");
+    let record = format!("#2=IFCTRIANGULATEDFACESET(#1,$,.F.,({faces}),$);");
+    assert_eq!(extract_face_indices_from_entity(record.as_bytes()), Some([0, 1, 2].repeat(20_000)));
+}
+
 /// The direct face-set reader has no `PnIndex` remap, so a face set that has
 /// one is refused rather than meshed against the wrong points (#7689 PROC-3).
 #[test]

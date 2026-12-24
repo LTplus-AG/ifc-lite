@@ -29,6 +29,11 @@ use crate::parser::skip_step_trivia;
 /// lists) without ever naming a real vertex.
 pub const INVALID_INDEX: u32 = u32::MAX;
 
+/// The most corners the reader reserves room for before it has read any (64
+/// KiB). Its estimate is taken from the text behind the list as well, which
+/// can be a long comment or a long `PnIndex`; a longer list grows as it is read.
+const MAX_FIRST_RESERVE: usize = 16 * 1024;
+
 /// The one rule for a 1-based IFC index (`IfcPositiveInteger`): its 0-based
 /// position, or `None` for `0`, a negative value or one past `u32::MAX`.
 #[inline]
@@ -61,7 +66,7 @@ pub(super) fn read_coord_index_attribute(bytes: &[u8]) -> Option<Vec<u32>> {
 
 /// The list at the start of `bytes`, and the position after its `)`.
 fn read_faces(bytes: &[u8]) -> Option<(Vec<u32>, usize)> {
-    let mut out = Vec::with_capacity(super::estimate_int_count(bytes));
+    let mut out = Vec::with_capacity(super::estimate_int_count(bytes).min(MAX_FIRST_RESERVE));
     let mut pos = skip_step_trivia(bytes, 0)?;
     if bytes.get(pos) != Some(&b'(') {
         return None;

@@ -87,7 +87,18 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
-            if let Some(candidate) = source_boundary::build(plans, buckets) {
+            let sb = source_boundary::build(plans, buckets);
+            match &sb {
+                None => println!("ZD source boundary refused"),
+                Some(m) => {
+                    let mut by_index = m.clone(); by_index.clean_degenerate();
+                    let mut split = m.clone(); split.clean_degenerate_watertight();
+                    let open = |m: &Mesh| (super::count_open_boundary_edges_exact(m), count_open_boundary_edges_at(m, 1.0e4));
+                    println!("ZD built {} open {:?} cleaned {} open {:?} split {} open {:?} weldclosed {} needle {}", m.indices.len() / 3, open(m), by_index.indices.len() / 3, open(&by_index),
+                        split.indices.len() / 3, open(&split), super::preservation::public_weld_closed(m), supported_cells::has_uncertified_needle(m, supported));
+                }
+            }
+            if let Some(candidate) = sb {
                 let source_indices = candidate.indices.clone();
                 if let Some(candidate) = complete_conformed_candidate(candidate, true, true) {
                     // Cleanup must not erase a certified boundary or a whole

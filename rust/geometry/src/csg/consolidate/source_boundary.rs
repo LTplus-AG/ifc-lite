@@ -30,18 +30,18 @@ pub(super) fn build(plans: &[PlanBucket], buckets: &Buckets) -> Option<Mesh> {
     for plan in plans { plan_of.entry(plan.bid as usize).or_insert(plan); }
     for (bid, tris) in buckets.values().enumerate() {
         let pairwise = supported_cells::within_pair_bound(tris.len());
-        if pairwise && !supported_cells::nonoverlapping(tris) { return None; }
+        if pairwise && !supported_cells::nonoverlapping(tris) { println!("ZD refusal 1 bucket {bid} cells {}", tris.len()); return None; }
         let plan = *plan_of.get(&bid)?;
-        let source = partition(tris)?;
+        let source = partition(tris).or_else(|| { println!("ZD refusal A bucket {bid} cells {}", tris.len()); None })?;
         // Use the SAME dominant-coordinate projection as the nonoverlap proof,
         // avoiding another rotated projection's rounding of source boundaries.
         let axes = supported_cells::projection_axes(&tris.first()?.normal);
-        certify_height_span(&source, 3-axes.0-axes.1)?;
+        certify_height_span(&source, 3-axes.0-axes.1).or_else(|| { println!("ZD refusal B bucket {bid} cells {}", tris.len()); None })?;
         let xy: Vec<_> = source.points.iter().map(|p| [p[axes.0],p[axes.1]]).collect();
         let mut projected = BTreeMap::new();
         for (id, p) in source.points.iter().enumerate() {
             let key = xy[id].map(|x| if x == 0.0 { 0 } else { x.to_bits() });
-            if projected.insert(key, id).is_some() { return None; }
+            if projected.insert(key, id).is_some() { println!("ZD refusal 2 bucket {bid} cells {}", tris.len()); return None; }
             // Plane buckets may aggregate slightly noncoplanar faces. Exact
             // projected identity never authorizes an arbitrary normal movement.
             let delta = p - plan.origin;
@@ -49,17 +49,17 @@ pub(super) fn build(plans: &[PlanBucket], buckets: &Buckets) -> Option<Mesh> {
                 + plan.v_axis * delta.dot(&plan.v_axis);
             let stored = Point3::from(lifted.coords.map(|v| f64::from(v as f32)));
             if stored.iter().any(|v| !v.is_finite())
-                || (stored - p).norm_squared() > CONFORM_TOL * CONFORM_TOL { return None; }
+                || (stored - p).norm_squared() > CONFORM_TOL * CONFORM_TOL { println!("ZD refusal 3 bucket {bid} cells {}", tris.len()); return None; }
         }
         let first = source.faces.first()?;
         let winding = orientation(xy[first[0]],xy[first[1]],xy[first[2]]);
         if winding == 0 || source.faces.iter().any(|t|
-            orientation(xy[t[0]],xy[t[1]],xy[t[2]]) != winding) { return None; }
+            orientation(xy[t[0]],xy[t[1]],xy[t[2]]) != winding) { println!("ZD refusal 4 bucket {bid} cells {}", tris.len()); return None; }
         let components = source.components.iter().map(|component| rings(&source.faces, component))
             .collect::<Option<Vec<_>>>()?;
-        if !pairwise && !apart(&components, &xy) { return None; }
+        if !pairwise && !apart(&components, &xy) { println!("ZD refusal 5 bucket {bid} cells {}", tris.len()); return None; }
         for loops in components {
-            emit_component(&mut output, &source, &xy, loops, winding, plan)?;
+            emit_component(&mut output, &source, &xy, loops, winding, plan).or_else(|| { println!("ZD refusal C bucket {bid} cells {}", tris.len()); None })?;
         }
     }
     (!output.is_empty()).then_some(output)

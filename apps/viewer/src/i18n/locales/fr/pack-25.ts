@@ -283,12 +283,18 @@ export const pack25Fr = {
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les objets des projets dans une autre unité peuvent donc avoir une taille et une position incorrectes. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D affiche chaque objet dans l’unité de son propre projet. Certaines valeurs du fichier, comme les quantités, sont encore lues dans l’unité du premier projet ({first}), et la géométrie des objets des autres projets ne peut pas être modifiée.',
   'loadReportPanel.mixedAngleUnits':
-    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les arcs et les pentes des projets dans une autre unité peuvent donc être incorrects. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D affiche chaque objet dans l’unité de son propre projet. Certains angles du fichier sont encore lus dans l’unité du premier projet ({first}), et la géométrie des objets des autres projets ne peut pas être modifiée.',
   'loadReportPanel.mixedUnitsFirstUnreadable':
-    '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D utilise une seule unité pour tout le fichier ; les objets peuvent donc avoir une taille, une position ou une forme incorrecte.',
+    '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D affiche les objets de ce projet dans une unité supposée ; ils peuvent donc avoir une taille, une position ou une forme incorrecte. Certaines valeurs du fichier peuvent aussi être fausses, et la géométrie des objets des autres projets ne peut pas être modifiée.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les objets des projets dans une autre unité peuvent donc avoir une taille et une position incorrectes. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+  'loadReportPanel.streamedMixedAngleUnits':
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les arcs et les pentes des projets dans une autre unité peuvent donc être incorrects. Pour les voir correctement, ouvrez plutôt les fichiers source.',
   'loadReportPanel.unreadableUnit': 'unité illisible',
+  'loadReportPanel.laterLengthUnitRefused':
+    '« {name} » contient un projet dont l’unité de longueur est inutilisable (nulle, négative ou non numérique). Les objets de ce projet n’ont donc pas été dessinés. Leurs propriétés restent disponibles.',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',

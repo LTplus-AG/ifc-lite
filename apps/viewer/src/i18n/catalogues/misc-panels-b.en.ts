@@ -234,14 +234,21 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
-  // #14566: {units} lists each unit once, {drawn} is the one the 3D view uses. An unreadable first unit names none.
+  // #14566: {units} lists each unit once, {first} is the first project’s. An unreadable first unit names none.
   'loadReportPanel.mixedLengthUnits':
-    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in one unit ({drawn}), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',
+    '"{name}" holds projects in different length units ({units}). The 3D view shows every object in the unit of its own project. Some values taken from the file, such as quantities, are still read in the first project’s unit ({first}), and the geometry of the other projects’ objects cannot be edited.',
   'loadReportPanel.mixedAngleUnits':
-    '"{name}" holds projects in different angle units ({units}). The 3D view draws everything in one unit ({drawn}), so arcs and slopes of projects in another unit can be wrong. To see them correctly, open the source files instead.',
+    '"{name}" holds projects in different angle units ({units}). The 3D view shows every object in the unit of its own project. Some angles taken from the file are still read in the first project’s unit ({first}), and the geometry of the other projects’ objects cannot be edited.',
   'loadReportPanel.mixedUnitsFirstUnreadable':
-    '"{name}" holds projects in different units ({units}), and the first project’s unit cannot be read. The 3D view uses one unit for the whole file, so objects can have the wrong size, position or shape.',
+    '"{name}" holds projects in different units ({units}), and the first project’s unit cannot be read. The 3D view shows that project’s objects in an assumed unit, so they can have the wrong size, position or shape. Some values taken from the file can be wrong as well, and the geometry of the other projects’ objects cannot be edited.',
+  // Read-only streaming still draws the whole file in one unit, {drawn}.
+  'loadReportPanel.streamedMixedLengthUnits':
+    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in one unit ({drawn}), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',
+  'loadReportPanel.streamedMixedAngleUnits':
+    '"{name}" holds projects in different angle units ({units}). The 3D view draws everything in one unit ({drawn}), so arcs and slopes of projects in another unit can be wrong. To see them correctly, open the source files instead.',
   'loadReportPanel.unreadableUnit': 'unreadable unit',
+  'loadReportPanel.laterLengthUnitRefused':
+    '"{name}" holds a project with an unusable length unit (zero, negative or non-numeric), so the objects of that project were not drawn. Their properties are still available.',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',

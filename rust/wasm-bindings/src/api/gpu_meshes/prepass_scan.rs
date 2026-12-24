@@ -22,6 +22,8 @@ pub(super) struct ScannedPrepass {
     /// The host already holds the index (stitched shard columns) and resolves
     /// styles in its own slices: no `entity-index` and no `styles` event.
     pub(super) external_styles: bool,
+    /// Set when the file's projects differ in their units (#14634).
+    pub(super) units: Option<ProjectUnitMap>,
 }
 
 /// Resolves and reports one meta and answers with its plane-angle scale.
@@ -33,7 +35,8 @@ pub(super) type OnMeta<'f> = dyn FnMut(
     ) -> Result<f64, JsValue>
     + 'f;
 
-/// The meta over the complete index, in the units of every project. `early` is
+/// The meta over the complete index, in the units of every project, and those
+/// units when they differ. `early` is
 /// the plane-angle scale of a meta already out. That one stands unless the file's
 /// projects differ in their units: it read all of them in the first one's
 /// (#14634), and as no job is out yet, the host still takes a new one.
@@ -44,12 +47,13 @@ pub(super) fn tail_meta(
     decoder: &mut EntityDecoder<'_>,
     early: Option<f64>,
     on_meta: &mut OnMeta<'_>,
-) -> Result<f64, JsValue> {
+) -> Result<(f64, Option<ProjectUnitMap>), JsValue> {
     let units = discovery.project_units(content, decoder);
-    match early {
-        Some(scale) if units.is_none() => Ok(scale),
-        _ => on_meta(discovery, decoder, MetaMode::SmallFileSingle, units.as_ref()),
-    }
+    let plane_angle_to_radians = match early {
+        Some(scale) if units.is_none() => scale,
+        _ => on_meta(discovery, decoder, MetaMode::SmallFileSingle, units.as_ref())?,
+    };
+    Ok((plane_angle_to_radians, units))
 }
 
 #[inline(never)]
@@ -97,7 +101,7 @@ pub(super) fn scan(
             }
             let index = Arc::new(index);
             let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
-            let plane_angle_to_radians = tail_meta(content, &discovery, &mut decoder, None, on_meta)?;
+            let (plane_angle_to_radians, units) = tail_meta(content, &discovery, &mut decoder, None, on_meta)?;
             ifc_lite_core::report_scan_diagnostics(0, false);
             Ok(ScannedPrepass {
                 index,
@@ -106,6 +110,7 @@ pub(super) fn scan(
                 oversized_id_count: 0,
                 malformed_record_found: false,
                 external_styles: !sparse,
+                units,
             })
         }
         PrepassMode::Serial => scan_serial(content, disabled_types, api.emits_sparse_facts(), on_meta),
@@ -151,7 +156,7 @@ pub(super) fn scan_serial(
     }
     discovery.prepass_spans = shared.prepass_spans;
     discovery.later_project_ids = shared.later_project_ids;
-    let plane_angle_to_radians =
+    let (plane_angle_to_radians, units) =
         tail_meta(content, &discovery, &mut index.decoder(content), plane_angle, on_meta)?;
     let oversized_id_count = scanner.skipped_oversized_ids();
     let malformed_record_found = scanner.malformed_record_start().is_some();
@@ -164,5 +169,6 @@ pub(super) fn scan_serial(
         oversized_id_count,
         malformed_record_found,
         external_styles: false,
+        units,
     })
 }

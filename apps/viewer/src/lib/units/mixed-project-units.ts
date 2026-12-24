@@ -5,92 +5,61 @@
 /**
  * Tells the user when one file holds projects in different units (#14566).
  *
- * The geometry engine has one length and one angle scale per file and takes
- * both from the first `IfcProject`; read-only streaming takes them from the
- * first one it finds near the start or the end of the file. IFC allows only one
- * project, but a merge keeps models in different units apart as several, so the
- * projects in another unit are drawn at the wrong size or with the wrong arcs.
+ * IFC allows only one project, but a merge keeps models in different units
+ * apart as several. The geometry engine draws each object in the units of its
+ * own project (#14634). Read-only streaming still draws the whole file in one
+ * unit, that of the first project it finds near the start or the end, and some
+ * readers and the editing tools know the first project's only.
  */
 
-import { extractProjectUnits, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import {
+  projectUnitsInFile, sameUnit, UNDECLARED_UNITS, type DrawnUnitKind, type ProjectDrawnUnits, type ProjectUnit,
+} from '../../../../../packages/create/src/in-store/project-units-in-file.js';
 import type { TranslationKey, TranslationParameters } from '../../i18n/index.js';
 
-/** The two units the drawing depends on. */
-export type DrawnUnitKind = 'length' | 'angle';
+export type { ProjectDrawnUnits, ProjectUnit } from '../../../../../packages/create/src/in-store/project-units-in-file.js';
 
-/** A project's unit: `undefined` declares none, `null` declares one that cannot be read. */
-export type ProjectUnit = { symbol: string; siScale: number } | null | undefined;
-export type ProjectDrawnUnits = Record<DrawnUnitKind, ProjectUnit>;
+const SI = { length: 'm', angle: 'rad' } as const;
 
 export interface MixedProjectUnits {
   kind: DrawnUnitKind;
-  /** Each different unit once, in file order; `null` for one that cannot be read. */
+  /** Each different unit once, the first project's first; `null` for one that cannot be read. */
   units: (string | null)[];
-  /** The unit the whole file is drawn in; `null` when it cannot be named. */
-  drawn: string | null;
+  /** Read-only streaming: the one unit the whole file is drawn in. */
+  drawn?: string;
 }
-
-const KINDS = {
-  // Tight enough to tell a US survey foot from a foot (2e-6 apart).
-  length: { measure: 'LENGTHMEASURE', unitType: 'LENGTHUNIT', si: 'm', tolerance: 1e-6 },
-  // Files round the degree, some to 1.745E-2.
-  angle: { measure: 'PLANEANGLEMEASURE', unitType: 'PLANEANGLEUNIT', si: 'rad', tolerance: 1e-3 },
-} as const;
-
-const sameUnit = (a: ProjectUnit, b: ProjectUnit, tolerance: number): boolean =>
-  a && b ? Math.abs(a.siScale - b.siScale) <= tolerance * Math.max(a.siScale, b.siScale) : a === b;
 
 /**
  * The kinds of unit in which the projects, given in file order, differ from
- * each other. `drawnIn` is what the whole file is drawn in: by default the
- * first project's units, or metres and radians where it declares none. A
- * project that declares none says nothing about its values, so a later one
- * does not count and the first one counts as drawn.
+ * each other. `drawnIn` is what a streamed file is drawn in as a whole. A
+ * project that declares no unit says nothing about its values, so a later one
+ * does not count; the first one counts as drawn, or as metres and radians.
  */
 export function findMixedProjectUnits(
-  projects: readonly ProjectDrawnUnits[], drawnIn: ProjectDrawnUnits | undefined = projects[0],
+  projects: readonly ProjectDrawnUnits[], drawnIn?: Record<DrawnUnitKind, NonNullable<ProjectUnit>>,
 ): MixedProjectUnits[] {
   if (projects.length < 2) return [];
   return (['length', 'angle'] as const).flatMap((kind) => {
-    const { tolerance, si } = KINDS[kind];
     const declared = projects.map((project) => project[kind]);
-    const given = drawnIn?.[kind];
-    const scale = given === undefined ? { symbol: si, siScale: 1 } : given;
+    const scale = (drawnIn ?? UNDECLARED_UNITS)[kind];
     // Named as a project names it, if one of them has it.
-    const drawn = declared.find((unit) => sameUnit(unit, scale, tolerance)) ?? scale;
+    const drawn = declared.find((unit) => sameUnit(kind, unit, scale)) ?? scale;
     const distinct: ProjectUnit[] = [];
     for (const unit of [declared[0] === undefined ? drawn : declared[0], ...declared.slice(1)]) {
-      if (unit !== undefined && !distinct.some((seen) => sameUnit(seen, unit, tolerance))) distinct.push(unit);
+      if (unit !== undefined && !distinct.some((seen) => sameUnit(kind, seen, unit))) distinct.push(unit);
     }
     if (distinct.length < 2) return [];
     // A foot and a US survey foot share a symbol: only the factor tells them apart.
-    const label = (unit: ProjectUnit) => !unit ? null
-      : distinct.filter((other) => other?.symbol === unit.symbol).length > 1
-        ? `${unit.symbol} (${Number(unit.siScale.toPrecision(7))} ${si})` : unit.symbol;
-    return [{ kind, units: distinct.map(label), drawn: label(drawn) }];
+    const label = (unit: NonNullable<ProjectUnit>) => distinct.filter((other) => other?.symbol === unit.symbol).length > 1
+      ? `${unit.symbol} (${Number(unit.siScale.toPrecision(7))} ${SI[kind]})` : unit.symbol;
+    return [{ kind, units: distinct.map((unit) => unit ? label(unit) : null), ...(drawnIn && { drawn: label(drawn) }) }];
   });
-}
-
-function drawnUnit(units: ProjectUnits, kind: DrawnUnitKind): ProjectUnit {
-  const { measure, unitType } = KINDS[kind];
-  const declared = units.resolvedForUnitType(unitType);
-  if (declared) return declared;
-  // The measure falls back to SI only for an undeclared unit, never for an unreadable one.
-  return units.unitForMeasure(measure) === null ? null : undefined;
 }
 
 /** A parsed store's mixed units. Empty for one project, and for a store that kept no source to read units from. */
 export function mixedProjectUnitsOf(store: Pick<IfcDataStore, 'source' | 'entityIndex'> | null | undefined): MixedProjectUnits[] {
-  // @raw-entity-enumeration-ok the file's own IfcProjects decide which units the engine drew it in
-  const projectIds = store?.entityIndex?.byType.get('IFCPROJECT') ?? [];
-  if (!store || projectIds.length < 2 || !store.source?.length) return [];
-  // The engine takes the first project in the file, whatever order the index lists them in.
-  // @raw-entity-enumeration-ok the position of a parsed IfcProject in the file
-  const at = (id: number) => store.entityIndex.byId.get(id)?.byteOffset ?? 0;
-  return findMixedProjectUnits([...projectIds].sort((a, b) => at(a) - at(b)).map((id) => {
-    const units = extractProjectUnits(store.source, store.entityIndex, id);
-    return { length: drawnUnit(units, 'length'), angle: drawnUnit(units, 'angle') };
-  }));
+  return findMixedProjectUnits(projectUnitsInFile(store).map(({ units }) => units));
 }
 
 /** One message per kind of unit, for the load notice and the load report alike. */
@@ -102,9 +71,13 @@ export function mixedProjectUnitMessages(
   return (mixed ?? []).map(({ kind, units, drawn }) => {
     const labels = units.map((unit) => unit ?? t('loadReportPanel.unreadableUnit'));
     const params = { name, units: labels.join(', ') };
-    // The engine falls back to a unit of its own then, so no unit is named as the drawn one.
-    if (drawn === null) return t('loadReportPanel.mixedUnitsFirstUnreadable', params);
+    if (drawn !== undefined) {
+      return t(kind === 'length' ? 'loadReportPanel.streamedMixedLengthUnits' : 'loadReportPanel.streamedMixedAngleUnits',
+        { ...params, drawn });
+    }
+    // The engine assumes a unit for that project then, so there is none to name.
+    if (units[0] === null) return t('loadReportPanel.mixedUnitsFirstUnreadable', params);
     return t(kind === 'length' ? 'loadReportPanel.mixedLengthUnits' : 'loadReportPanel.mixedAngleUnits',
-      { ...params, drawn });
+      { ...params, first: labels[0]! });
   });
 }

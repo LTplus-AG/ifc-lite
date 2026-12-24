@@ -10,6 +10,8 @@ use super::diagnostics;
 use super::pass::{cancelled, PassContext, Passed};
 use super::phase_marks::{mark, Clock, Mark};
 use super::resolve::Times;
+use super::unit_lanes::{UnitLane, UnitLanes};
+use super::unit_refusals;
 use super::{instancing, ProcessingRequest, ProcessingResult, ProcessingSink};
 use crate::style::ModelFinishes;
 use crate::types::mesh::MeshData;
@@ -106,17 +108,22 @@ pub(super) fn finish(
         spent: _spent,
     } = passed;
     let PassContext {
-        diag, raw_instance_collector, mapped_item_cache, item_dedup_cache, brep_signature_cache,
-        entity_index, unit_scale, rtc_offset, worker_point_caches, worker_decoder_caches,
+        diag, raw_instance_collector, lanes, entity_index, rtc_offset,
         run, geometry_style_index, skipped_entity_ids, material_layers: ctx_material_layers,
         instancing_plan, indexed_colour_split_ids, ..
     } = ctx;
+    // Only a file of one lane collects don't-bake occurrences (`PassContext::new`).
+    let UnitLanes { first, others: other_lanes, projects } = lanes;
+    let UnitLane {
+        unit_scale, mapped_item_cache, item_dedup_cache, brep_signature_cache,
+        worker_point_caches, worker_decoder_caches, ..
+    } = first;
 
     let csg_failures = diag.csg_failures.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
     let (total_csg_failures, products_with_failures) = (csg_failures.total(), csg_failures.products());
     let backstop_dropped = diag.backstop.into_inner();
     let refused_prepass_records =
-        diagnostics::distinct_refusals(&decoder, deferred_style_refusals, &facts.unit_scales);
+        unit_refusals::distinct_refusals(&decoder, deferred_style_refusals, &facts.unit_scales, projects.as_ref());
     // #3421/#3752: refused, not wrapped; surfaced below via GeometryDiagnostics.
     let oversized_ref_drops = diag.oversized_ref_drops.into_inner();
     let point_cache_hits = diag.point_cache_hits.into_inner();
@@ -171,11 +178,11 @@ pub(super) fn finish(
         "Geometry processing complete"
     );
 
-    let unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
+    let unit_meta = unit_refusals::unit_metadata(&facts.unit_scales, unit_scale);
     let bag = DisposeBag {
         decoder, item_dedup_cache, mapped_item_cache, brep_signature_cache,
         worker_point_caches, worker_decoder_caches, spent: _spent,
-        ctx_heavy: (run, geometry_style_index, skipped_entity_ids, ctx_material_layers, instancing_plan, indexed_colour_split_ids),
+        ctx_heavy: (run, geometry_style_index, skipped_entity_ids, ctx_material_layers, instancing_plan, indexed_colour_split_ids, other_lanes, projects),
     };
     let FinalizedFacts {
         schema_version, total_entities, geometry_entity_count, refused_unit_jobs,

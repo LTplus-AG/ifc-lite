@@ -32,6 +32,7 @@ import { readWallJoinRels, readWallJoinTarget, type WallJoinRead, type WallJoinR
 import { computeWallJoin, reshapeWallAxis, type PlanPoint, type WallJoinWall } from './wall-join.js';
 import { assertWallOpeningsFit } from './wall-opening-fit.js';
 import { wallAxisIntersection, wallAtIntersection } from './wall-join-intersection.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 /** What a join write needs from the model: the authoring anchor plus the context an `Axis` representation lives in. */
 export function resolveWallJoinAnchor(store: IfcDataStore, view?: Parameters<typeof resolveAuthoringAnchor>[1], guidRandom?: JoinAnchor['guidRandom']): JoinAnchor {
@@ -43,6 +44,7 @@ export function resolveWallJoinAnchor(store: IfcDataStore, view?: Parameters<typ
 }
 
 function mustRead(store: IfcDataStore, editor: StoreEditor, wallId: number, scale: number, op: string): WallJoinRead {
+  assertFirstProjectUnits(store, editor.getMutationView(), [wallId]);
   const read = readWallJoinTarget(store, editor.getMutationView(), wallId, scale);
   if (!read) throw new Error(`${op}: #${wallId} is not a straight wall with a body this editor can rewrite`);
   return read;

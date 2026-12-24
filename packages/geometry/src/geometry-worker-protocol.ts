@@ -29,6 +29,7 @@ import type {
   GeometryWorkerWarmupInlineMessage,
 } from './worker-prefix-scout.js';
 import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
+import type { GeometryWorkerSetProjectUnitsMessage } from './project-units.js';
 
 export interface GeometryWorkerInitMessage {
   type: 'init';
@@ -220,6 +221,7 @@ export type GeometryWorkerRequest =
   | GeometryWorkerSetEntityIndexMessage
   | GeometryWorkerSetPrepassColumnsMessage
   | GeometryWorkerAddKeyPlanMessage
+  | GeometryWorkerSetProjectUnitsMessage
   | GeometryWorkerSetMergeLayersMessage
   | GeometryWorkerSetInstancingMessage
   | GeometryWorkerSetComputeGeometryHashesMessage

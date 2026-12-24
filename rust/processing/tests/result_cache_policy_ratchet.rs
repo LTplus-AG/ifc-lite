@@ -168,7 +168,7 @@ fn access_site_counting_sees_aliases_and_built_names() {
 /// ignores the process-global fallback the key records. No router on the
 /// cached `process()` path may set one: every one is built from
 /// `RouterConfig::default()` plus keyed request fields (`jobs.rs` job_router,
-/// `diagnostics.rs` unit_router). Appearance authoring sets it explicitly, but
+/// `unit_admission.rs` for_units). Appearance authoring sets it explicitly, but
 /// `ResultCache::process` never reaches it. A new explicit frame policy in
 /// these files fails here until it is keyed through `ProcessingRequest`.
 #[test]

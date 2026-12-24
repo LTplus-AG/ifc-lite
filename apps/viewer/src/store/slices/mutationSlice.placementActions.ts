@@ -9,7 +9,7 @@
  * when the store has no STEP placement chain (a recipient's IFCX store).
  */
 
-import { refused, refusal } from '@/lib/refusal';
+import { refused, refusal, type Refusal } from '@/lib/refusal';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
@@ -24,16 +24,26 @@ import {
 } from '@/lib/placement-edit.js';
 import { pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
+import { otherUnitsRefusal } from '@/lib/other-units-refusal';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
 type PlacementActions = Pick<MutationSlice,
   'translateEntity' | 'setEntityPosition' | 'rotateEntity' | 'readEntityRotation' | 'readEntityPosition'>;
 
+/** Why the element cannot be moved or turned: the model, its streamed mesh, or the units of its project. */
+function placementRefusal(get: MutationGet, modelId: string, expressId: number): Refusal | null {
+  const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+  const dataStore = get().models.get(modelId)?.ifcDataStore;
+  if (denial || !dataStore) return denial;
+  const reason = otherUnitsRefusal(dataStore, get().mutationViews.get(modelId), [expressId]);
+  return reason === null ? null : { reason };
+}
+
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementRefusal(get, modelId, expressId);
     if (denial) return refused(denial);
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -110,7 +120,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementRefusal(get, modelId, expressId);
     if (denial) return refused(denial);
     const view = writeView(get, modelId);
     if (!view) return refused(modelUnavailable(modelId));
@@ -172,7 +182,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementRefusal(get, modelId, expressId);
     if (denial) return refused(denial);
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {

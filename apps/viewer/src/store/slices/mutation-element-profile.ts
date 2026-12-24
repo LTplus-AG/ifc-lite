@@ -32,6 +32,7 @@ import { emitProfileSection, toNativeLength, validateProfileSection, type Profil
 import type { ViewerState } from '../index.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveLinearElementChain } from '@/lib/linear-element-edit.js';
+import { otherUnitsRefusal } from '@/lib/other-units-refusal.js';
 import { modelEditTarget, type ModelEditTarget } from './mutation-modelling-records.js';
 
 export type ElementProfileOutcome =
@@ -78,6 +79,8 @@ export function setElementProfile(get: () => ViewerState, modelId: string, expre
 export function writeElementProfile(target: ModelEditTarget, expressId: number, section: ProfileSection,
   write: (updates: Array<{ entityId: number; index: number; value: number | string }>) => void,
 ): ElementProfileOutcome {
+  const units = otherUnitsRefusal(target.dataStore, target.view, [expressId]);
+  if (units) return { ok: false, reason: units };
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);
   if (!chain) return refused(editRefusal('editRefusal.profileNotEditable'));

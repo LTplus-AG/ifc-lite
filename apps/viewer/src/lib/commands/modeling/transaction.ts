@@ -30,6 +30,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { mutationsSince, newMutationBatchId, undoStackLengths } from '@/store/slices/mutation-batch-tags';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import type { RemeshCause } from '@/lib/remesh/affected-set';
+import { assertFirstProjectUnits } from '@/lib/other-units-refusal';
 import { applyAuthoredDefaults } from './authored-defaults.js';
 import { registerTransactionRunner } from './transaction-runner.js';
 import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';
@@ -90,6 +91,10 @@ export function runTransaction(
       result = { ...result, remesh: [...new Set([...result.remesh, ...defaults.remesh])] };
       follow = defaults.follow;
     }
+    // The last check of what a command wrote with the first project's units (#14634); the write itself refuses first.
+    const written = result.modelId ?? modelId;
+    const dataStore = get().models.get(written)?.ifcDataStore;
+    if (dataStore) assertFirstProjectUnits(dataStore, get().mutationViews.get(written), [...result.created, ...result.remesh]);
   } catch (error) {
     rollBack(store, before, redoBefore);
     dropOverlayEntitiesSince(get(), overlayBefore);

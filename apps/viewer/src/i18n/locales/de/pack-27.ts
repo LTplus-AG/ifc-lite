@@ -272,12 +272,18 @@ export const pack27De = {
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Objekte aus Projekten mit einer anderen Einheit können daher die falsche Größe und Lage haben. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
+    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeigt jedes Objekt in der Einheit seines eigenen Projekts. Einige Werte aus der Datei, etwa Mengen, werden noch in der Einheit des ersten Projekts ({first}) gelesen, und die Geometrie der Objekte der anderen Projekte lässt sich nicht bearbeiten.',
   'loadReportPanel.mixedAngleUnits':
-    '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Bögen und Neigungen aus Projekten mit einer anderen Einheit können daher falsch sein. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
+    '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeigt jedes Objekt in der Einheit seines eigenen Projekts. Einige Winkel aus der Datei werden noch in der Einheit des ersten Projekts ({first}) gelesen, und die Geometrie der Objekte der anderen Projekte lässt sich nicht bearbeiten.',
   'loadReportPanel.mixedUnitsFirstUnreadable':
-    '„{name}“ enthält Projekte mit verschiedenen Einheiten ({units}), und die Einheit des ersten Projekts ist nicht lesbar. Die 3D-Ansicht verwendet eine einzige Einheit für die ganze Datei. Objekte können daher die falsche Größe, Lage oder Form haben.',
+    '„{name}“ enthält Projekte mit verschiedenen Einheiten ({units}), und die Einheit des ersten Projekts ist nicht lesbar. Die 3D-Ansicht zeigt die Objekte dieses Projekts in einer angenommenen Einheit, daher können sie die falsche Größe, Lage oder Form haben. Auch einige Werte aus der Datei können falsch sein, und die Geometrie der Objekte der anderen Projekte lässt sich nicht bearbeiten.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Längeneinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Objekte aus Projekten mit einer anderen Einheit können daher die falsche Größe und Lage haben. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
+  'loadReportPanel.streamedMixedAngleUnits':
+    '„{name}“ enthält Projekte mit verschiedenen Winkeleinheiten ({units}). Die 3D-Ansicht zeichnet alles in einer Einheit ({drawn}). Bögen und Neigungen aus Projekten mit einer anderen Einheit können daher falsch sein. Einzeln geöffnet werden die Quelldateien richtig dargestellt.',
   'loadReportPanel.unreadableUnit': 'nicht lesbare Einheit',
+  'loadReportPanel.laterLengthUnitRefused':
+    '„{name}“ enthält ein Projekt mit einer unbrauchbaren Längeneinheit (null, negativ oder keine Zahl). Die Objekte dieses Projekts wurden deshalb nicht gezeichnet. Die Eigenschaften dieser Objekte sind weiterhin verfügbar.',
   'geometryModeBanner.detailPinRemoved': 'Detail-Fixierung entfernt',
   'geometryModeBanner.fastEnabled': 'Schnelle Geometrie aktiviert',
   'geometryModeBanner.exactEnabled': 'Exakte Geometrie aktiviert',

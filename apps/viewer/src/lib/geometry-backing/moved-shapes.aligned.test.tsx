@@ -210,3 +210,27 @@ it('two far parts of a moved element are read back where the file has them, also
   const places = [[10, 0, 0], [1011.02, 0, 0]]; // the file has them at 10 and 1010
   assert.deepEqual(await found(loaded), { exported: places, drawing: places }, 'after the release');
 });
+
+it('an ordinary and a repeated shape that are settled together both keep the move once the model is released', async (t) => {
+  const loaded = await loadAt(t, 0), { model, scene } = loaded, [start] = drawn(scene);
+  model.geometryResult!.meshes.push(triangle(INSTANCED));
+  const both = async () => (await found(loaded)).exported.sort();
+  await act(async () => {
+    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 2, 3]);
+    settleQueuedMoves(model.id);
+  });
+  const before = await both();
+  assert.ok(before.some((place) => String(place) === String(plus(start, [1, 2, 3]))), `setup: ${before}`);
+  await assert.doesNotReject(loaded.release(), 'the stored copy still holds the repeated shape');
+  assert.deepEqual(await both(), before, 'after the release');
+});
+
+it('a shape of an aligned model that is turned and then moved stands in one place before and after the release', async (t) => {
+  const loaded = await loadAt(t, 0, turned), { scene } = loaded, [x, y, z] = turned(1, 3, -2);
+  scene.setModelRotation(indexOf(loaded), Math.PI / 2, [0, 0, 0]);
+  await move([[INSTANCED, [1, 0, 0]]]);
+  const place = [z + 1, y, -x]; // the alignment, then a quarter turn, then the move as it shows
+  assert.deepEqual(drawn(scene), [place], 'in the scene');
+  await loaded.release();
+  assert.deepEqual(await found(loaded), { exported: [place], drawing: [place] }, 'after the release');
+});

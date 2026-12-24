@@ -87,6 +87,11 @@ impl ElementUnits {
         *self.read_in.entry(record).or_insert(group) != group
     }
 
+    /// Whether elements `a` and `b` are read in different units.
+    pub(crate) fn differ(&self, a: u32, b: u32) -> bool {
+        self.group_of(a) != self.group_of(b)
+    }
+
     /// What the file leaves open about its units.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<String> {
         std::mem::take(&mut self.diagnostics)

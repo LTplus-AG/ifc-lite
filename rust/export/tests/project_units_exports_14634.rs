@@ -74,6 +74,39 @@ fn a_quantity_set_that_two_projects_share_is_reported() {
     assert_eq!(shared([MILLIMETRE_DEGREE, MILLIMETRE_DEGREE]), 0, "in equal units nothing is in doubt");
 }
 
+/// A type that objects of both projects use holds one set of numbers, too.
+#[test]
+fn a_type_that_two_projects_share_is_reported() {
+    let relation = |element: u32| {
+        format!("#5001=IFCRELDEFINESBYTYPE('0sharedtyperelation___',$,$,$,(#{},#{}),#5000);", id(0, element), id(1, element))
+    };
+    let about = |line: &&String| line.contains("projects in different units");
+    let quantities = |units: [Units; 2]| {
+        let records = format!(
+            "#5000=IFCWALLTYPE('0sharedwalltype_______',$,'T',$,$,(#5002),$,$,$,.STANDARD.);\n\
+             #5002=IFCELEMENTQUANTITY('0sharedtypequantities_',$,'Qto_Type',$,$,(#5003));\n\
+             #5003=IFCQUANTITYLENGTH('Width',$,$,1.,$);\n{}",
+            relation(WALL)
+        );
+        let result = analyze_authored_quantities(with_record(&drawn(units), &records).as_bytes(), None);
+        assert_eq!(result.products[&id(1, WALL)].authored.len(), 2, "premise: the type's quantity reaches the wall");
+        result.diagnostics.iter().filter(about).count()
+    };
+    let bars = |units: [Units; 2]| {
+        let records = format!(
+            "#5000=IFCREINFORCINGBARTYPE('0sharedbartype________',$,'T',$,$,$,$,$,$,.MAIN.,1.,$,1.,$,$,$);\n{}",
+            relation(BAR)
+        );
+        let file = with_record(&drawn(units), &records);
+        let schedule =
+            build_rebar_schedule(file.as_bytes(), None, &SweptDiskCheckOptions::default()).expect("a schedule");
+        [0, 1].map(|project| schedule.rows[&id(project, BAR)].diagnostics.iter().filter(about).count())
+    };
+    let (mixed, equal) = ([METRE, MILLIMETRE_DEGREE], [MILLIMETRE_DEGREE, MILLIMETRE_DEGREE]);
+    assert_eq!((quantities(mixed), bars(mixed)), (1, [0, 1]));
+    assert_eq!((quantities(equal), bars(equal)), (0, [0, 0]), "in equal units nothing is in doubt");
+}
+
 #[test]
 fn bars_are_scheduled_in_the_units_of_their_project() {
     for units in PAIRS {

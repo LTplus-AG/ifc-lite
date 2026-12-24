@@ -18,6 +18,7 @@ use crate::step_api::{StepOptions, StepStats};
 use super::attrs::schema_family;
 use super::base::BaseSets;
 use super::collect::{collect, retain_shared_atoms};
+use super::finished::{Changed, Finished};
 use super::generate::generate;
 use super::created::write_created;
 use super::replay::replay;
@@ -103,7 +104,7 @@ pub fn export_step_with_log(
     opts: &StepOptions,
     log: &MutationLog,
 ) -> io::Result<(String, LogExportStats)> {
-    bake(content, opts, log, false, None)
+    bake(content, opts, log, false, None).map(|(text, stats, _)| (text, stats))
 }
 
 /// [`export_step_with_log`]; `fresh_sets` gives every regenerated set a new
@@ -111,13 +112,15 @@ pub fn export_step_with_log(
 /// `merge_target`: the schema of the merge this bake is for. The merge leaves out the
 /// `IfcQuantityNumber`s its target lacks (#14882), and that target decides whether a
 /// count keeps a fraction (#14817).
-pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, merge_target: Option<&str>) -> io::Result<(String, LogExportStats)> {
+/// Third in the result are the changes behind the `warnings` for a value rounded, or left
+/// out, where only whole numbers can stand: a merge can still drop such a value (#14870).
+pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, merge_target: Option<&str>) -> io::Result<(String, LogExportStats, Vec<Changed>)> {
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buf = Vec::with_capacity(content.len());
-    let stats = emit(content, opts, explicit_schema, log, fresh_sets, merge_target, &mut buf)?;
+    let (stats, changed) = emit(content, opts, explicit_schema, log, fresh_sets, merge_target, &mut buf)?;
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
-    Ok((out, stats))
+    Ok((out, stats, changed))
 }
 
 /// [`export_step_with_log`], writing as it goes. The source is read, never
@@ -133,7 +136,7 @@ pub fn export_step_with_log_to_writer<W: Write>(
     validate_log_options(opts)?;
     let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, explicit_schema, log, false, None, &mut buffered)?;
+    let (stats, _) = emit(content, opts, explicit_schema, log, false, None, &mut buffered)?;
     buffered.flush()?;
     Ok(stats)
 }
@@ -216,6 +219,17 @@ fn retyped_numbers(pass: &Pass<'_, '_>, target: &str) -> Vec<u32> {
     }).collect()
 }
 
+/// Names what was rounded in the edited records of the file, those this export writes (#14870).
+fn report_edited(pass: &mut Pass<'_, '_>) {
+    let mut rounded: Vec<_> = pass.mutated_lines.iter_mut().filter(|(_, (line, _))| line.is_ok())
+        .map(|(&id, (_, delivery))| (id, std::mem::take(&mut delivery.rounded))).collect();
+    rounded.sort_unstable_by_key(|(id, _)| *id);
+    for (id, rounded) in rounded {
+        let upper = pass.type_of(id).unwrap_or_default();
+        rounded.report(pass, id, &upper);
+    }
+}
+
 fn emit<W: Write>(
     content: &[u8],
     opts: &StepOptions,
@@ -224,7 +238,7 @@ fn emit<W: Write>(
     fresh_sets: bool,
     merge_target: Option<&str>,
     out: &mut W,
-) -> io::Result<LogExportStats> {
+) -> io::Result<(LogExportStats, Vec<Changed>)> {
     let mut src = Source::index(content);
     check_created_ids(&src, log)?;
     let family = schema_family(content);
@@ -256,9 +270,12 @@ fn emit<W: Write>(
 
     // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
     prepare::prepare_edited_lines(&mut pass, &src)?;
+    report_edited(&mut pass);
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
-    super::counts::note_records(&mut pass);
+    // A conversion can drop an attribute or a record, so there the finished file decides which rounded value is named.
+    let rounded = std::mem::take(&mut pass.rounded);
+    let mut out = Finished::new(out, if converting { rounded.iter().map(|c| c.record).collect() } else { HashSet::new() });
 
     let typed_properties = src.preserve_latin1 || (crate::schema_typed_properties::applies(&source_label, &target)
         && (!pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()));
@@ -290,8 +307,8 @@ fn emit<W: Write>(
     let delay_header = defer_varying || may_prune_upgrade.is_some() || may_drop_assignment;
     let modified_count = pass.ledger.modified_count();
     let header = |mut out: &mut dyn Write, created| write_header(&mut out, opts, content, converting, &target, modified_count + created);
-    if !delay_header { header(out, new_entities)?; }
-    let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(&mut *out, target_is_ifc2x3, defer_varying || temporal_buffer || typed_properties || may_drop_assignment, may_prune_upgrade);
+    if !delay_header { header(&mut out, new_entities)?; }
+    let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(&mut out, target_is_ifc2x3, defer_varying || temporal_buffer || typed_properties || may_drop_assignment, may_prune_upgrade);
     for &id in pass.left_out.iter().chain(&pass.withheld_created) { body.note_omitted(id); }
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref().ok()?)))
         .chain(pass.generated.iter().chain(&pass.rewritten_lines).chain(&pass.georef_lines).chain(&pass.created_lines).map(|(id, l)| (*id, l.as_str()))));
@@ -320,7 +337,10 @@ fn emit<W: Write>(
     written = written.checked_add_signed(delta).unwrap_or(written);
     out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
 
-    Ok(prepare::build_export_stats(
+    let mut changed = std::mem::take(&mut pass.changed);
+    changed.extend(if converting { out.keep(rounded, &target) } else { rounded });
+    pass.warnings.extend(changed.iter().map(|c| c.message.clone()));
+    let stats = prepare::build_export_stats(
         written,
         &src,
         new_entities + deferred_entities,
@@ -328,5 +348,6 @@ fn emit<W: Write>(
         std::mem::take(&mut pass.warnings),
         &slot_fill,
         &checks,
-    ))
+    );
+    Ok((stats, changed))
 }

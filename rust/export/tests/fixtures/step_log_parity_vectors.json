@@ -6,7 +6,8 @@
   "Run by rust/export/tests/step_log_parity.rs and packages/export/src/step-log.parity.test.ts. Regenerate `expected` from the TypeScript exporter when its output changes on purpose; never by hand.",
   "`mergedCases` run MergedExporter.exportAsync over models with mutation views (each baked through StepExporter first) against export_merged_models_with_logs; `expected` is the DATA section, GlobalIds not present in any source replaced by <GUID>.",
   "`refusedCases` are logs the Rust writer refuses where the TypeScript replay writes a file WITHOUT one record (`skipped` is that record's index): the TypeScript half pins that skip, the Rust half and the wasm contract pin the refusal (`error` is a substring of the message).",
-  "`refusedByBothCases` are logs BOTH writers refuse: the Rust writer errs and the TypeScript StepExporter throws, each with a message containing `error`, and neither writes a file."
+  "`refusedByBothCases` are logs BOTH writers refuse: the Rust writer errs and the TypeScript StepExporter throws, each with a message containing `error`, and neither writes a file.",
+  "`wholeWarnings` lists the warnings for values rounded, or left out, where only whole numbers can stand (#14870); a case without it has none. The Rust merge names a model `Model \"<id>\"`, the TypeScript one by its name."
  ],
  "timeStamp": "2020-01-01T00:00:00",
  "sources": {
@@ -1236,6 +1237,47 @@
    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
    "#15=IFCREPRESENTATIONMAP(#14,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "whole-numbers": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+   "#2=IFCORGANIZATION($,'Org',$,$,$);",
+   "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+   "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+   "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+   "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+   "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+   "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+   "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+   "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+   "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+   "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+   "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+   "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+   "#24=IFCMATERIAL('Brick',$,$);",
+   "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+   "#26=IFCMATERIALLAYERSET((#25),$,$);",
+   "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+   "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+   "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+   "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
    "ENDSEC;",
    "END-ISO-10303-21;"
   ]
@@ -2777,6 +2819,9 @@
     "#62=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#61);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Count' in 'Custom' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 2.7 was written as 3, because this property holds whole numbers only."
    ]
   },
   {
@@ -7362,6 +7407,12 @@
     "#54=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#53);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'IntText' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): \"abc\" cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntHuge' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 1e+21 cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntInfinity' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): Infinity cannot be written as a whole number, so the property was written without a value.",
+    "Property 'IntOk' in 'Pset_WallCommon' of #21 (3nZ2y9nY9FExK3Wg9nLvXz): 41.5 was written as 42, because this property holds whole numbers only."
    ]
   },
   {
@@ -10766,6 +10817,9 @@
     "#52=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#51);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Quantity 'Fraction' in 'Qto_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpA): 2.5 was written as 3, because this quantity holds whole numbers only."
    ]
   },
   {
@@ -10930,6 +10984,9 @@
     "#48=IFCPROPERTYSINGLEVALUE('Link',$,IFCURIREFERENCE('http://a'),$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute NominalValue of #32 (IfcPropertySingleValue): 2.5 was written as 3, because this attribute holds whole numbers only."
    ]
   },
   {
@@ -11026,6 +11083,653 @@
     "#51=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#50);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-number-attributes-are-rounded-and-listed",
+   "why": "#14870: a fraction set in an INTEGER slot, by position or by name, alone or in a list, is rounded, and each one has a warning (`wholeWarnings`).",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": [
+       47.4,
+       22.6,
+       3
+      ]
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": [
+       8,
+       "32.5",
+       0
+      ]
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfRisers",
+      "newValue": "12.5",
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": "9007199254740993"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 28,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IfcInteger",
+        "value": 6.5
+       }
+      }
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "@6",
+      "oldValue": null,
+      "newValue": 49.5
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),(8,33,0),$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,13,9007199254740993,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(7),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "Attribute RefLongitude of #15 (IfcSite): \"32.5\" was written as 33, because this attribute holds whole numbers only.",
+    "Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only.",
+    "Attribute Priority of #25 (IfcMaterialLayer): 49.5 was written as 50, because this attribute holds whole numbers only.",
+    "Attribute NominalValue of #28 (IfcPropertySingleValue): 6.5 was written as 7, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-number-properties-are-rounded-and-listed",
+   "why": "#14870: a fraction in an INTEGER property is rounded and a value from 1e21 up is left out; both have a warning, a whole value has none.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Custom",
+      "propName": "Layers",
+      "oldValue": null,
+      "newValue": 2.5,
+      "valueType": 2
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Down",
+      "oldValue": null,
+      "newValue": -2.5,
+      "valueType": 2
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Whole",
+      "oldValue": null,
+      "newValue": 3,
+      "valueType": 2
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Huge",
+      "oldValue": null,
+      "newValue": 1e+21,
+      "valueType": 2
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Exact",
+      "oldValue": null,
+      "newValue": "9007199254740993",
+      "valueType": 2
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Text",
+      "oldValue": null,
+      "newValue": "1.00000000000000001",
+      "valueType": 2
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Real",
+      "oldValue": null,
+      "newValue": 2.5,
+      "valueType": 1
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_PROPERTY",
+      "entityId": 22,
+      "psetName": "Pset_New",
+      "propName": "Declared",
+      "oldValue": null,
+      "newValue": 7.5,
+      "valueType": 2,
+      "dataType": "IfcInteger"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 13 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#31=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(3),$);",
+    "#32=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#31));",
+    "#33=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#32);",
+    "#34=IFCPROPERTYSINGLEVALUE('Down',$,IFCINTEGER(-2),$);",
+    "#35=IFCPROPERTYSINGLEVALUE('Whole',$,IFCINTEGER(3),$);",
+    "#36=IFCPROPERTYSINGLEVALUE('Huge',$,$,$);",
+    "#37=IFCPROPERTYSINGLEVALUE('Exact',$,IFCINTEGER(9007199254740993),$);",
+    "#38=IFCPROPERTYSINGLEVALUE('Text',$,IFCINTEGER(1),$);",
+    "#39=IFCPROPERTYSINGLEVALUE('Real',$,IFCREAL(2.5),$);",
+    "#40=IFCPROPERTYSINGLEVALUE('Declared',$,IFCINTEGER(8),$);",
+    "#41=IFCPROPERTYSET('<GUID>',#5,'Pset_New',$,(#34,#35,#36,#37,#38,#39,#40));",
+    "#42=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#22),#41);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Layers' in 'Custom' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 2.5 was written as 3, because this property holds whole numbers only.",
+    "Property 'Down' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): -2.5 was written as -2, because this property holds whole numbers only.",
+    "Property 'Huge' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 1e+21 cannot be written as a whole number, so the property was written without a value.",
+    "Property 'Text' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): \"1.00000000000000001\" was written as 1, because this property holds whole numbers only.",
+    "Property 'Declared' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 7.5 was written as 8, because this property holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-numbers-of-created-records-are-listed",
+   "why": "#14870: created records are listed like edited ones; a retype moves the value to the slot of its name or drops it with its warning, and an edit replaces the warning of what it overwrites.",
+   "source": "whole-numbers",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcCartesianPointList3D"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 32,
+      "attributeName": "IfcTriangulatedFaceSet"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 33,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 34,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 35,
+      "attributeName": "IfcStairFlight"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "NumberOfRisers",
+      "newValue": "14",
+      "oldValue": null
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ENTITY_TYPE",
+      "entityId": 34,
+      "attributeName": "IfcWall",
+      "newValue": "IfcWall",
+      "oldValue": "IfcStairFlight"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 35,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": 7.5
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 31,
+      "type": "IfcCartesianPointList3D",
+      "attributes": [
+       [
+        [
+         0,
+         0,
+         0
+        ],
+        [
+         1000,
+         0,
+         0
+        ],
+        [
+         0,
+         1000,
+         0
+        ]
+       ]
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcTriangulatedFaceSet",
+      "attributes": [
+       "#31",
+       null,
+       null,
+       [
+        [
+         1,
+         2.4,
+         2.6
+        ]
+       ],
+       null
+      ]
+     },
+     {
+      "expressId": 33,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg1",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14.5,
+       13.5,
+       0.17,
+       0.28,
+       null
+      ]
+     },
+     {
+      "expressId": 34,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg2",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14.5,
+       13.5,
+       0.17,
+       0.28,
+       null
+      ]
+     },
+     {
+      "expressId": 35,
+      "type": "IfcStairFlight",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg3",
+       "#5",
+       "New flight",
+       null,
+       null,
+       null,
+       null,
+       null,
+       14,
+       13,
+       0.17,
+       0.28,
+       null
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,22,3,0),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1000.,0.,0.),(0.,1000.,0.)));",
+    "#32=IFCTRIANGULATEDFACESET(#31,$,$,((1,2,3)),$);",
+    "#33=IFCSTAIRFLIGHT('<GUID>',#5,'New flight',$,$,$,$,$,14,14,0.17,0.28,$);",
+    "#34=IFCWALL('<GUID>',#5,'New flight',$,$,$,$,$,$);",
+    "#35=IFCSTAIRFLIGHT('<GUID>',#5,'New flight',$,$,$,$,$,14,8,0.17,0.28,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute CoordIndex of #32 (IfcTriangulatedFaceSet): 2.4 was written as 2, because this attribute holds whole numbers only.",
+    "Attribute CoordIndex of #32 (IfcTriangulatedFaceSet): 2.6 was written as 3, because this attribute holds whole numbers only.",
+    "Attribute NumberOfTreads of #33 (IfcStairFlight): 13.5 was written as 14, because this attribute holds whole numbers only.",
+    "Attribute NumberOfTreads of #35 (IfcStairFlight): 7.5 was written as 8, because this attribute holds whole numbers only."
+   ]
+  },
+  {
+   "name": "whole-numbers-a-conversion-drops-are-not-listed",
+   "why": "#14870: IFC2X3 has no Priority on IfcMaterialLayer, so its rounded value is not in the file and has no warning; the riser count stays under its other name.",
+   "source": "whole-numbers",
+   "schema": "IFC2X3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": [
+       47.4,
+       22.6,
+       3
+      ]
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 15,
+      "attributeName": "@10",
+      "oldValue": null,
+      "newValue": [
+       8,
+       "32.5",
+       0
+      ]
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "NumberOfRisers",
+      "newValue": "12.5",
+      "oldValue": null
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 21,
+      "attributeName": "@9",
+      "oldValue": null,
+      "newValue": "9007199254740993"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 25,
+      "attributeName": "@6",
+      "oldValue": null,
+      "newValue": 49.5
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),(8,33,0),$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,13,9007199254740993,0.17,0.28);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick');",
+    "#25=IFCMATERIALLAYER(#24,200.,$);",
+    "#26=IFCMATERIALLAYERSET((#25),$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "Attribute RefLongitude of #15 (IfcSite): \"32.5\" was written as 33, because this attribute holds whole numbers only.",
+    "Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only."
    ]
   }
  ],
@@ -11671,6 +12375,152 @@
     "#60=IFCSTYLEDITEM(#52,(#59),$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-whole-numbers-in-the-finished-file-are-listed",
+   "why": "#14870: both models are rounded. The second site joins the first and is not written, so only its other values are listed.",
+   "models": [
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         47.4,
+         22.6,
+         3
+        ]
+       }
+      ],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "whole-numbers",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+        "entityId": 15,
+        "attributeName": "@9",
+        "oldValue": null,
+        "newValue": [
+         47.4,
+         22.6,
+         3
+        ]
+       },
+       {
+        "id": "m2",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_ATTRIBUTE",
+        "entityId": 21,
+        "attributeName": "NumberOfRisers",
+        "newValue": "12.5",
+        "oldValue": null
+       },
+       {
+        "id": "m3",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_PROPERTY",
+        "entityId": 22,
+        "psetName": "Pset_New",
+        "propName": "Down",
+        "oldValue": null,
+        "newValue": 2.5,
+        "valueType": 2
+       },
+       {
+        "id": "m4",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "CREATE_PROPERTY",
+        "entityId": 22,
+        "psetName": "Pset_New",
+        "propName": "Huge",
+        "oldValue": null,
+        "newValue": 1e+21,
+        "valueType": 2
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,(47,23,3),$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCSTAIRFLIGHT('3nZ2y9nY9FExK3Wg9nLvXa',#5,'Flight',$,$,$,$,$,12,11,0.17,0.28,$);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpB',#5,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#23=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Y',#5,$,$,(#21,#22),#17);",
+    "#24=IFCMATERIAL('Brick',$,$);",
+    "#25=IFCMATERIALLAYER(#24,200.,$,$,$,$,50);",
+    "#26=IFCMATERIALLAYERSET((#25),$,$);",
+    "#27=IFCRELASSOCIATESMATERIAL('1wT3m2S5v0Nw1LqG8Y3y2Q',#5,$,$,(#22),#26);",
+    "#28=IFCPROPERTYSINGLEVALUE('Layers',$,IFCINTEGER(4),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Custom',$,(#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#22),#29);",
+    "#31=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#32=IFCORGANIZATION($,'Org',$,$,$);",
+    "#33=IFCPERSONANDORGANIZATION(#31,#32,$);",
+    "#35=IFCOWNERHISTORY(#33,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#37=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#38=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#51=IFCSTAIRFLIGHT('<GUID>',#35,'Flight',$,$,$,$,$,13,11,0.17,0.28,$);",
+    "#53=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',#35,$,$,(#51),#17);",
+    "#54=IFCMATERIAL('Brick',$,$);",
+    "#55=IFCMATERIALLAYER(#54,200.,$,$,$,$,50);",
+    "#56=IFCMATERIALLAYERSET((#55),$,$);",
+    "#57=IFCRELASSOCIATESMATERIAL('<GUID>',#35,$,$,(#22),#56);",
+    "#60=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#29);",
+    "#61=IFCPROPERTYSINGLEVALUE('Down',$,IFCINTEGER(3),$);",
+    "#62=IFCPROPERTYSINGLEVALUE('Huge',$,$,$);",
+    "#63=IFCPROPERTYSET('<GUID>',#35,'Pset_New',$,(#61,#62));",
+    "#64=IFCRELDEFINESBYPROPERTIES('<GUID>',#35,$,$,(#22),#63);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "m0: Attribute RefLatitude of #15 (IfcSite): 47.4 was written as 47, because this attribute holds whole numbers only.",
+    "m0: Attribute RefLatitude of #15 (IfcSite): 22.6 was written as 23, because this attribute holds whole numbers only.",
+    "m1: Property 'Down' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 2.5 was written as 3, because this property holds whole numbers only.",
+    "m1: Property 'Huge' in 'Pset_New' of #22 (0uK8j9R5T5E8Gf7Ybq5ZpB): 1e+21 cannot be written as a whole number, so the property was written without a value.",
+    "m1: Attribute NumberOfRisers of #21 (IfcStairFlight): \"12.5\" was written as 13, because this attribute holds whole numbers only."
    ]
   }
  ],

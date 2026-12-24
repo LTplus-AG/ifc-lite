@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::slot;
 
+use super::finished::Changed;
 use super::ledger::{Delivery, Ledger, Nominees};
 use super::overlay::Overlay;
 use super::source::Source;
@@ -63,6 +64,10 @@ pub(crate) struct Pass<'s, 'a> {
     /// Source lines the log rewrites, with what each carries.
     pub(crate) mutated_lines: HashMap<u32, (Result<String, String>, Delivery)>,
     pub(crate) warnings: Vec<String>,
+    /// Values of regenerated properties and quantities, and of created and edited
+    /// records, that are not written as given (#14870).
+    pub(crate) changed: Vec<Changed>,
+    pub(crate) rounded: Vec<Changed>,
     pub(super) ids: crate::step_ids::IdAllocator,
     owner_history_of: HashMap<u32, Option<u32>>,
     owner_history_fallback: Option<Option<u32>>,
@@ -98,6 +103,8 @@ impl<'s, 'a> Pass<'s, 'a> {
             new_entity_count: 0,
             mutated_lines: HashMap::new(),
             warnings: Vec::new(),
+            changed: Vec::new(),
+            rounded: Vec::new(),
             ids: crate::step_ids::IdAllocator::after(src.max_id.max(next_allocated)),
             owner_history_of: HashMap::new(),
             owner_history_fallback: None,
@@ -328,7 +335,7 @@ pub(crate) fn apply_record_edits(
         working = new_type.to_uppercase();
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit)?;
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit, &mut delivery.rounded)?;
         for (attr, value) in rejected {
             warnings.push(format!(
                 "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
@@ -339,7 +346,7 @@ pub(crate) fn apply_record_edits(
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, schema)?;
+        let edited = super::attrs::apply_positional(&out, &working, positionals, schema, &mut delivery.rounded)?;
         delivery.positional = edited != out;
         out = edited;
     }

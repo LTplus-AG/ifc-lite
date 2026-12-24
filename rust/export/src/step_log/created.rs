@@ -13,6 +13,7 @@ use super::lines::split_args;
 use super::pass::Pass;
 use super::refilter::filter_log_line;
 use super::retype::retype_tokens;
+use super::rounded::{Notes, Rounded};
 use super::values::{attribute_slot, positional_override, Unwritable};
 
 /// `applyOverlayEntityOverrides`.
@@ -22,6 +23,7 @@ fn overrides(
     args_text: &str,
     upper: &str,
     positionals: &[(usize, Value)],
+    rounded: &mut Rounded,
 ) -> Result<String, Unwritable> {
     let mut args = split_args(args_text)
         .ok_or_else(|| Unwritable("Cannot apply an overlay override to an invalid STEP argument list.".to_string()))?;
@@ -40,18 +42,24 @@ fn overrides(
         }
     }
     for (index, value, text) in named {
-        match if text { Some(quoted(&value)) } else { named_attribute(upper, index, &value, &args[index], pass.schema)? } {
-            Some(s) => args[index] = s,
+        let name = names[index];
+        let mut notes = Notes::new();
+        match if text { Some(quoted(&value)) } else { named_attribute(upper, name, index, &value, &args[index], pass.schema, &mut notes)? } {
+            Some(s) => {
+                args[index] = s;
+                rounded.set(index, notes);
+            }
             None => pass.warnings.push(format!(
-                "entity #{id}: attribute {} not written - {} is not a number and the slot is REAL-typed",
-                names.get(index).copied().unwrap_or(""),
+                "entity #{id}: attribute {name} not written - {} is not a number and the slot is REAL-typed",
                 Value::String(value)
             )),
         }
     }
     for (index, value) in positionals {
         if *index < args.len() {
-            args[*index] = positional_override(upper, *index, value, &args[*index], pass.schema)?;
+            let mut notes = Notes::new();
+            args[*index] = positional_override(upper, *index, value, &args[*index], pass.schema, &mut notes)?;
+            rounded.set(*index, notes);
         }
     }
     Ok(args.join(","))
@@ -79,27 +87,18 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         let effective = retype.as_ref().map_or(entity.entity_type.clone(), |(t, _)| t.clone());
         let upper = effective.to_uppercase();
         let record_upper = entity.entity_type.to_uppercase();
-        let mut args_text = match &retype {
-            Some((new_type, predefined)) => {
-                let tokens: Result<Vec<String>, Unwritable> = entity
-                    .attributes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| attribute_slot(&record_upper, i, v, pass.schema))
-                    .collect();
-                let (tokens, _) = retype_tokens(&tokens?, &entity.entity_type, new_type, predefined.as_deref(), pass.schema);
-                tokens.join(",")
-            }
-            None => {
-                let tokens: Result<Vec<String>, Unwritable> = entity
-                    .attributes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| attribute_slot(&record_upper, i, v, pass.schema))
-                    .collect();
-                tokens?.join(",")
-            }
-        };
+        let mut rounded = Rounded::default();
+        let mut tokens = Vec::with_capacity(entity.attributes.len());
+        for (index, value) in entity.attributes.iter().enumerate() {
+            let mut notes = Notes::new();
+            tokens.push(attribute_slot(&record_upper, index, value, pass.schema, &mut notes)?);
+            rounded.set(index, notes);
+        }
+        if let Some((new_type, predefined)) = &retype {
+            tokens = retype_tokens(&tokens, &entity.entity_type, new_type, predefined.as_deref(), pass.schema).0;
+            rounded = rounded.retyped(&record_upper, &upper, pass.schema);
+        }
+        let mut args_text = tokens.join(",");
         let mut positionals = pass.overlay.positionals(id).to_vec();
         if let Some(value) = pass.overlay_type_owned.iter().find(|(e, _)| *e == id).map(|(_, v)| v.clone()) {
             let pset_slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -109,7 +108,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
             }
         }
         if pass.attribute_edits(id).is_some_and(|e| !e.is_empty()) || !positionals.is_empty() {
-            args_text = overrides(pass, id, &args_text, &upper, &positionals)?;
+            args_text = overrides(pass, id, &args_text, &upper, &positionals, &mut rounded)?;
         }
         let Some(line) = super::cow::detach(pass, id, format!("#{id}={upper}({args_text});")) else { continue };
         let line = match filter_log_line(pass, line, id, &upper) {
@@ -120,6 +119,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
                 continue;
             }
         };
+        rounded.report(pass, id, &upper);
         pass.created_lines.push((id, line));
         pass.new_entity_count += 1;
     }

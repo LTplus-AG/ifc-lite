@@ -66,6 +66,7 @@ export function trySourceSave(
       warnings: changedValues.map(({ message }) => message),
       georeferencingWarnings: [],
       changedValues,
+      unitWarnings: [],
     },
   };
 }

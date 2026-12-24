@@ -5,17 +5,26 @@
 
 use serde_json::Value;
 
+use super::counts::WriteAs;
 use super::overlay::Overlay;
-use super::values::{attribute_slot, Unwritable};
+use super::rounded::Rounded;
+use super::values::attribute_slot;
 use super::wire::LogNewEntity;
 
 impl LogNewEntity {
-    /// The authored line before any later edits, shared by replay and export.
-    pub(crate) fn authored_line(&self, schema: &str) -> Result<String, Unwritable> {
+    /// The authored line before any later edits, shared by replay and export,
+    /// and what was noted in its slots.
+    pub(crate) fn authored_line(&self, to: WriteAs) -> (String, Rounded) {
         let upper = self.entity_type.to_uppercase();
-        let args = self.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, schema, &mut Vec::new()));
-        let args = args.collect::<Result<Vec<_>, _>>()?;
-        Ok(format!("#{}={upper}({});", self.express_id, args.join(",")))
+        let mut rounded = Rounded::default();
+        let args = self.authored_slots(&upper, to, &mut rounded);
+        (format!("#{}={upper}({});", self.express_id, args.join(",")), rounded)
+    }
+
+    /// The payload, slot by slot, as class `upper`.
+    pub(crate) fn authored_slots(&self, upper: &str, to: WriteAs, rounded: &mut Rounded) -> Vec<String> {
+        let slots = self.attributes.iter().enumerate();
+        slots.filter_map(|(index, value)| rounded.slot(index, |notes| attribute_slot(upper, index, value, to, notes).map(Some))).collect()
     }
 }
 

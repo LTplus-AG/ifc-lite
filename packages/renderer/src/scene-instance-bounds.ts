@@ -37,3 +37,15 @@ export function unionInstancedWorldAabb(
   } else boundingBoxes.set(eid, { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } });
   return { minX, minY, minZ, maxX, maxY, maxZ };
 }
+
+/** Template-local AABB, used to derive per-occurrence world AABBs cheaply. */
+export function templateLocalBox(positions: Float32Array): { min: [number, number, number]; max: [number, number, number] } {
+  let lmnx = Infinity, lmny = Infinity, lmnz = Infinity;
+  let lmxx = -Infinity, lmxy = -Infinity, lmxz = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+    if (x < lmnx) lmnx = x; if (y < lmny) lmny = y; if (z < lmnz) lmnz = z;
+    if (x > lmxx) lmxx = x; if (y > lmxy) lmxy = y; if (z > lmxz) lmxz = z;
+  }
+  return { min: [lmnx, lmny, lmnz], max: [lmxx, lmxy, lmxz] };
+}

@@ -173,6 +173,7 @@ export const noticesEn = {
   'notices.load.storedShapeKept': 'Parametric geometry kept its stored shape: {reason}',
   'notices.load.storedShapesKept': 'Parametric geometry kept its stored shape: {reason} (+{more} more, see console)',
   'notices.load.partialIndex': 'Partial IFC index. Oversized IDs: {oversized}, places with missing or incomplete records: {incomplete}.',
+  'notices.load.unreadStoreys': 'Storeys whose height could not be read: {count}. The IDs of this file say too little about where a record is.',
   'notices.load.rasterOrphans': '{files}: no image of the same name was selected beside it.',
   // DXF
   'notices.dxf.unreadable': "Couldn't read \"{file}\".",
@@ -200,6 +201,10 @@ export const noticesEn = {
   'notices.federation.noModels': 'No models loaded — nothing to re-align.',
   'notices.federation.noGeoreference': 'Cannot re-align: no model with valid georeferencing.',
   'notices.federation.realigned': 'Federation re-aligned against "{crs}": {summary}.',
+  'notices.federation.notRealigned': 'The federation was not re-aligned: models changed while the alignment was being calculated, or the anchor model was closed. All models stay where they were, with the previous anchor.',
+  'notices.federation.lateModelNotAligned': 'A model finished loading while the federation was being re-aligned and could not be aligned with the others. It may stand in the wrong place. Re-align the federation to try again.',
+  'notices.federation.anchorChanged': 'The federation was not re-aligned: another anchor was chosen while the alignment was being calculated. All models stay where they were.',
+  'notices.federation.anchorNotGeoreferenced': 'Cannot re-align: the chosen anchor has no valid georeferencing. All models stay where they were, with the previous anchor.',
   'notices.federation.count.aligned': '{number} aligned',
   'notices.federation.count.reprojected': '{number} reprojected',
   'notices.federation.count.skipped': '{number} skipped',

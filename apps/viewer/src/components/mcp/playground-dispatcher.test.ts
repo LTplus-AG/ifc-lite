@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises';
 import { GeometryProcessor, type GeometryResult } from '@ifc-lite/geometry';
 import { ToolErrorCode } from '@ifc-lite/mcp/browser';
 import { countStepEntities } from '@ifc-lite/export';
+import { PropertyValueType } from '@ifc-lite/data';
 import type { Clash } from '@ifc-lite/clash';
 import { dispatch, parsePlaygroundModel, topClashRows, type LoadedPlaygroundModel } from './playground-dispatcher.js';
 import { playgroundFiles } from './playground-files.js';
@@ -374,5 +375,26 @@ describe('playground export_ifc with global_ids that match nothing (#4738)', () 
     assert.match(zero.text, /No entity matches any of the 1 requested global_ids/);
     // Nothing reached the Downloads panel, so the user cannot save it either.
     assert.equal(playgroundFiles.list().length, stagedBefore);
+  });
+});
+
+describe('playground exports report a value saved without its unit (#14672)', () => {
+  for (const tool of ['export_ifc', 'model_save']) it(tool, async () => {
+    const bytes = new Uint8Array(await readFile(new URL('../../../public/samples/hello-wall.ifc', import.meta.url)));
+    const model = await parsePlaygroundModel(bytes.buffer as ArrayBuffer, 'hello-wall.ifc');
+    const wall = model.store.entityIndex.byType.get('IFCWALL')?.[0] ?? model.store.entityIndex.byType.get('IFCWALLSTANDARDCASE')?.[0];
+    assert.ok(wall);
+    const clean = await dispatch(model, tool, {});
+    assert.equal(clean.isError, false);
+    assert.doesNotMatch(clean.text, /Warning/);
+
+    model.bim.mutate.setProperty({ modelId: model.id, expressId: wall }, 'Pset_New', 'B', 'text');
+    const view = model.backend.getMutationView();
+    assert.ok(view);
+    view.setProperty(wall, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const saved = await dispatch(model, tool, {});
+    assert.equal(saved.isError, false, 'the file is still written');
+    assert.match(saved.text, /\nWarning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
+    assert.equal((saved.structured as { warnings?: string[] }).warnings?.length, 1);
   });
 });

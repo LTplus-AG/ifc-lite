@@ -20,7 +20,7 @@ import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { applyFederationOffsetToShard } from '@/components/viewer/instancedFederationOffset';
 import { addMeshAreas } from './released-mesh-areas';
-import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRecordsComplete, releaseCandidateOf, supersede, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
+import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRecordsComplete, holdsInstancing, releaseCandidateOf, supersede, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
@@ -38,8 +38,7 @@ export class StoreGeometryBackingTap {
   private readonly tracked = new Map<string, Tracked>();
   private readonly contentChange: ReturnType<typeof contentWatch>;
   private readonly stops: Array<() => void> = [];
-  // Shard enqueue events seen per model since start, compared with the queue's revision.
-  private readonly shardEvents = new Map<string, number>(); private readonly preTap = new PreTapSupply(); // `pre-tap-supply.ts`
+  private readonly preTap = new PreTapSupply(); // the shards this tap never saw: `pre-tap-supply.ts`
   private readonly acknowledged = new Map<string, Tracked>(); // per model, the last generation acknowledged complete: the only replay source
   private stopped = false; private sequence = 0;
   private readonly unbacked = new WeakSet<PendingInstancedShard>(); // ingested, never backed: not membership
@@ -48,6 +47,9 @@ export class StoreGeometryBackingTap {
   /** Once the app released the models, completes each copy that replaces one of theirs (#14908). */
   readonly replacements = new ReplacementFinisher(this.tracked, (modelId) => this.seal(modelId));
   private bump(modelId: string): number { const r = (this.revisions.get(modelId) ?? 0) + 1; this.revisions.set(modelId, r); return r; }
+  /** The scene draws no shard of the model any more (its stored scene was withdrawn, #14711): what it supplies next is its whole set, and stands where the file has it. */
+  private restart(modelId: string, tracked = this.tracked.get(modelId)): void { if (!tracked || tracked.stale) return; tracked.placement.instanceMoves.clear(); tracked.placement.revision++;
+    if (holdsInstancing(tracked)) { this.bump(modelId); this.regenerate(modelId, tracked.meshes, 'none'); } }
 
   private constructor(
     private readonly registry: GeometryBackingRegistry,
@@ -76,10 +78,11 @@ export class StoreGeometryBackingTap {
       }
       if (event.kind === 'unattested') { for (const id of event.modelIds) tap.abandon(id, supplyPoint(id)); return; } // drawn, never attested
       if ((event.kind !== 'enqueued' && event.kind !== 'adopted') || !event.shards) return;
-      for (const modelId of event.modelIds) tap.shardEvents.set(modelId, (tap.shardEvents.get(modelId) ?? 0) + 1);
+      for (const modelId of event.modelIds) tap.preTap.seen(modelId);
       for (const shard of event.shards) tap.ingestShard(shard);
     }));
     tap.stops.push(subscribeShapeMoves(trackShapeMoves(tap.tracked, () => store.getState().models)));
+    tap.stops.push(tap.preTap.followWithdrawals((modelId) => tap.restart(modelId)));
     tap.sync(store.getState());
     // Only a complete, current generation answers; anything else is unavailable.
     setReleasedGeometryMetadata({ bounds: (modelId, id) => tap.completeBacking(modelId)?.reader.entityBounds(id),
@@ -143,8 +146,7 @@ export class StoreGeometryBackingTap {
       if (versionChanged || meshes !== tracked.meshes || (meshes && meshes.length < tracked.consumed)) {
         // Released members are replayed from the acknowledged generation, which stays
         // durable until the replacement commits (`regenerate`).
-        const hadShards = tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying;
-        this.regenerate(modelId, meshes, !hadShards ? 'none' : versionChanged && !onlyTurned ? 'lost' : 'carry');
+        this.regenerate(modelId, meshes, !holdsInstancing(tracked) ? 'none' : versionChanged && !onlyTurned ? 'lost' : 'carry');
         continue;
       }
       if (meshes && meshes.length > tracked.consumed) {
@@ -177,7 +179,7 @@ export class StoreGeometryBackingTap {
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,
       ...(shards === 'carry' && { resupply: previous?.resupply, supplied: previous?.supplied }), carrying: shards === 'carry' || shards === 'withhold' };
-    if (shards === 'lost') next.placement = { ...next.placement, instanceMoves: new Map() }; // the moves were those of the lost shards
+    if (shards === 'lost') next.placement = { ...next.placement, instanceMoves: new Map(), removedInstances: new Set() }; // both were about the lost shards
     const preTap = this.preTap.lost(modelId); if (preTap && !next.instancedLost) { next.instancedLost = true; next.lostAt = preTap; } // drawn before the tap
     const begun = (previous?.chain ?? Promise.resolve()).then(async () => {
       next.backing = await this.registry.begin(key, this.options);
@@ -377,7 +379,7 @@ export class StoreGeometryBackingTap {
 
   /** The current generation lost only its instancing and every flat record is sealed and durable (`BackingSource.flatComplete`). */
   flatComplete(modelId: string): boolean { return flatRecordsComplete(this.tracked.get(modelId)); }
-  /** Shards were enqueued for this model that the tap never saw. */ private missedShards(modelId: string): boolean { return this.preTap.missed(modelId, this.shardEvents.get(modelId) ?? 0); }
+  private missedShards(modelId: string): boolean { return this.preTap.missed(modelId); } // drawn, never seen here
 
   status(): ModelBackingStatus[] {
     return [...this.tracked].map(([modelId, tracked]) => backingStatusRow(modelId, tracked, this.missedShards(modelId)));

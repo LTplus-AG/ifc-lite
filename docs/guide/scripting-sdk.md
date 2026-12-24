@@ -404,6 +404,11 @@ Without it, the headless SDK prints each message with `console.warn`.
 shows a notice and prints each message to the browser console. `ifc-lite export`
 prints them to stderr.
 
+The messages also name a value that was saved without its unit. A sandboxed script
+finds them in its log at level `warn`. Another host of the sandbox can receive them
+through `onExportWarnings` in the sandbox configuration. The MCP tools that write a
+file return them as `warnings`.
+
 ### Textured IFC exports in the web viewer
 
 The viewer's `bim.export.ifc(refs, options)` returns IFCZIP `Uint8Array` bytes

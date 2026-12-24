@@ -178,6 +178,7 @@ export const noticesRu = {
   'notices.load.storedShapeKept': 'Параметрическая геометрия сохранила прежнюю форму: {reason}',
   'notices.load.storedShapesKept': 'Параметрическая геометрия сохранила прежнюю форму: {reason} (ещё {more}, см. консоль)',
   'notices.load.partialIndex': 'Неполный индекс IFC. Слишком больших идентификаторов: {oversized}, мест с отсутствующими или неполными записями: {incomplete}.',
+  'notices.load.unreadStoreys': 'Этажи, высоту которых не удалось прочитать: {count}. Идентификаторы в этом файле слишком мало говорят о месте записи.',
   'notices.load.rasterOrphans': '{files}: изображение с таким же именем не выбрано.',
   // DXF
   'notices.dxf.unreadable': 'Не удалось прочитать «{file}».',
@@ -205,6 +206,10 @@ export const noticesRu = {
   'notices.federation.noModels': 'Модели не загружены — совмещать нечего.',
   'notices.federation.noGeoreference': 'Повторное совмещение невозможно: нет модели с корректной геопривязкой.',
   'notices.federation.realigned': 'Федерация повторно совмещена по «{crs}»: {summary}.',
+  'notices.federation.notRealigned': 'Федерация не была совмещена повторно: во время расчёта модели изменились или опорная модель была закрыта. Все модели остались на своих местах с прежней опорной моделью.',
+  'notices.federation.lateModelNotAligned': 'Модель загрузилась во время повторного совмещения федерации, и её не удалось совместить с остальными. Возможно, она стоит не на своём месте. Совместите федерацию повторно, чтобы попробовать ещё раз.',
+  'notices.federation.anchorChanged': 'Федерация не была совмещена повторно: во время расчёта была выбрана другая опорная модель. Все модели остались на своих местах.',
+  'notices.federation.anchorNotGeoreferenced': 'Повторное совмещение невозможно: у выбранной опорной модели нет корректной геопривязки. Все модели остались на своих местах с прежней опорной моделью.',
   'notices.federation.count.aligned': 'совмещено: {number}',
   'notices.federation.count.reprojected': 'перепроецировано: {number}',
   'notices.federation.count.skipped': 'пропущено: {number}',

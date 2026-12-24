@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { linearDeterminant, normalMap, type LinearMap } from '@ifc-lite/geometry/linear-map';
 import type { GLTFNode } from './glb-types.js';
 /** Column-major 4x4 (glTF node-transform convention). */
 export type Mat4 = number[];
@@ -52,14 +53,14 @@ export function linearIsIdentity(m: Mat4): boolean {
   );
 }
 
-
-/** Inverse transpose for normals, including nonuniform scale. */
-export function normalMatrix(m: Mat4): number[] {
-  const a=m[0], b=m[4], c=m[8], d=m[1], e=m[5], f=m[9], g=m[2], h=m[6], i=m[10];
-  const det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
-  if (!Number.isFinite(det) || Math.abs(det) < 1e-15) throw new Error('GLB: singular node scale cannot preserve surface normals');
-  return [(e*i-f*h)/det,(c*h-b*i)/det,(b*f-c*e)/det,(f*g-d*i)/det,(a*i-c*g)/det,(c*d-a*f)/det,(d*h-e*g)/det,(b*g-a*h)/det,(a*e-b*d)/det];
+/** The upper-left 3x3 of a 4x4. */
+export function linearOf(m: Mat4): LinearMap {
+  return [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
 }
-export function mirrored(m: Mat4): boolean {
-  return m[0]*(m[5]*m[10]-m[9]*m[6])-m[4]*(m[1]*m[10]-m[9]*m[2])+m[8]*(m[1]*m[6]-m[5]*m[2]) < 0;
+
+/** The map for normals of a node, refusing one that flattens the mesh. */
+export function nodeNormalMap(linear: LinearMap): LinearMap {
+  const det = linearDeterminant(linear);
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-15) throw new Error('GLB: singular node scale cannot preserve surface normals');
+  return normalMap(linear);
 }

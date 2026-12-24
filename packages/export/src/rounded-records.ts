@@ -14,8 +14,8 @@
  */
 
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
-import { getAttributeNamesAcrossSchemas, getAttributeNamesForSchema } from '@ifc-lite/parser';
 import { changedValueMessage, isGivenValue, type ChangedValue } from './changed-integer-values.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
@@ -43,14 +43,9 @@ export function noteSlot<T extends string | null>(rounded: RoundedSlots | undefi
 /** The one whole-number attribute with another name in IFC2X3: `IfcStairFlight.NumberOfRiser`. */
 const sameName = (name: string): string => (name === 'NumberOfRiser' ? 'NumberOfRisers' : name);
 
-function attributeNames(type: string, schema: IfcSchemaVersion): string[] {
-  const names = getAttributeNamesForSchema(type, schema);
-  return names.length > 0 ? names : getAttributeNamesAcrossSchemas(type);
-}
-
 /** `rounded` in the slots a retype moves its attributes to; one the new class lacks is dropped. */
 export function retypeRoundedSlots(rounded: RoundedSlots, from: string, to: string, schema: IfcSchemaVersion): RoundedSlots {
-  const [before, after] = [attributeNames(from, schema), attributeNames(to, schema)];
+  const [before, after] = [schemaAttributeNames(from, schema), schemaAttributeNames(to, schema)];
   return new Map([...rounded].flatMap(([index, values]) => {
     const target = after.indexOf(before[index]);
     return target < 0 ? [] : [[target, values] as const];
@@ -60,7 +55,7 @@ export function retypeRoundedSlots(rounded: RoundedSlots, from: string, to: stri
 /** Notes the rounded values of a record this export writes. `type` is its class as written, in the source schema. */
 export function noteRoundedRecord(pass: ExportPass, id: number, type: string, rounded: RoundedSlots | undefined): void {
   if (!rounded?.size) return;
-  const names = attributeNames(type, pass.sourceSchema);
+  const names = schemaAttributeNames(type, pass.sourceSchema);
   for (const [index, values] of rounded) {
     const attribute = names[index] ?? String(index);
     const where = `Attribute ${attribute} of #${id} (${IFC_ENTITY_NAMES[type.toUpperCase()] ?? type})`;
@@ -82,7 +77,7 @@ export function changesInFile<T extends ChangedValue>(changes: readonly T[], lin
     const id = stepRecordId(line);
     if (id === null || !wanted.has(id)) continue;
     const record = readStepSlots(line);
-    if (record) slots.set(id, new Map(attributeNames(record.type, schema).map((name, index) => [sameName(name), record.slots[index] ?? ''])));
+    if (record) slots.set(id, new Map(schemaAttributeNames(record.type, schema).map((name, index) => [sameName(name), record.slots[index] ?? ''])));
   }
   const held = new Map<string, Map<string, number>>();
   return changes.filter((change) => {

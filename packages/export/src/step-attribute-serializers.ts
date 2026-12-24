@@ -25,8 +25,8 @@ import {
 } from './step-serialization.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
-/** Told of an attribute edit that was not written, and why. `refused` is its value if the value is the reason, not the name. */
-export type OnRejected = (attrName: string, reason: string, refused?: string) => void;
+/** Told of an attribute edit that was not written, and why. The reason starts with the value. */
+export type OnRejected = (attrName: string, reason: string) => void;
 
 /** The reason for a value {@link serializeNamedAttribute} refuses. */
 export function notANumber(value: string): string {
@@ -34,8 +34,8 @@ export function notANumber(value: string): string {
 }
 
 /** The reason for a name the class does not have in the schema of the file (#14967). */
-export function noSuchAttribute(entityType: string, schemaVersion: IfcSchemaVersion): string {
-  return `${IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType} has no such attribute in ${schemaVersion}`;
+export function noSuchAttribute(value: string, entityType: string, schemaVersion: IfcSchemaVersion): string {
+  return `${JSON.stringify(value)} has no place, because ${IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType} has no such attribute in ${schemaVersion}`;
 }
 
 /**

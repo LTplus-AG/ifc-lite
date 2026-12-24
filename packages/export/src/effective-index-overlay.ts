@@ -7,12 +7,12 @@
  * mutations (creates, tombstones, or retypes) are queued in a view.
  */
 
-import { getAttributeNamesForSchema } from '@ifc-lite/parser';
 import {
   OVERLAY_BYTE_OFFSET,
   type IfcAttributeValue,
   type MutablePropertyView,
 } from '@ifc-lite/mutations';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { registerCreatedRows, type CreatedRows } from './effective-index-created-rows.js';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -161,13 +161,14 @@ export class OverlayIndex implements EffectiveEntityIndex {
 
       const effective: Array<IfcAttributeValue | string | undefined> = entity.attributes.slice();
 
-      if (typeof this.view.getAttributeMutationsForEntity === 'function') {
+      const named = typeof this.view.getAttributeMutationsForEntity === 'function' ? this.view.getAttributeMutationsForEntity(id) : [];
+      if (named.length > 0) {
         const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
         // In the schema of the model, as the writer resolves it: another slot
         // would leave `refGroupsOf` answering from the value before the edit
         // (#2637 follow-up, #14967).
-        const names = getAttributeNamesForSchema(effectiveType, this.schema);
-        for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
+        const names = schemaAttributeNames(effectiveType, this.schema);
+        for (const { name, value } of named) {
           const index = names.indexOf(name);
           if (index >= 0) effective[index] = value;
         }

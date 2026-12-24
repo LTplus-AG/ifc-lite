@@ -1,0 +1,41 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* On paper and in a PDF: the plain document, whatever is on the screen. The picture's styles are for screens only, see
+   main.css. What its scripts have written onto the elements themselves is taken back here, for the paper alone. */
+
+@page { margin: 14mm; }
+
+/* Dark ink on white, also for those who read in the dark. */
+:root:root:root {
+  color-scheme: light;
+  --ifl-paper: #fff; --ifl-paper-2: #f2f1ec; --ifl-ink: #111110; --ifl-ink-2: #45443f; --ifl-ink-3: #6b6b64;
+  --ifl-line: #dcdbd4; --ifl-line-strong: #86857b;
+}
+
+/* ScrollDriver stretches the track over seven rounds and puts each sheet at its place there. Sheets holds it still. */
+#track, .stop, .hold { position: static !important; height: auto !important; transform: none !important; }
+/* Closed depths wait for find-in-page. */
+.depth[hidden] { content-visibility: visible; }
+
+:is(.btn, .link, .copy, .acts, .skip, .note .title, [data-needs-js], .links a:not(.brand)) { display: none !important; }
+.demo:not(:has(.out > *)) { display: none; }
+.gave-up body { padding-bottom: 0; }
+.block, .index { max-width: none; padding-inline: 0; }
+
+.stop { max-width: none; padding: 0 0 40px; }
+/* One shape for all ten, also where the browser has taken the upright still. */
+.stop .plate { aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 16px; print-color-adjust: exact; }
+.stop :is(picture, .plate, .say), .depth h3, .index h3 { break-inside: avoid; break-after: avoid; }
+:is(.code, .plan, .bars tr, .rows > div, .nums > div, .register li, .results tr, .credits dl > div) { break-inside: avoid; }
+.code pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bars i { print-color-adjust: exact; }
+
+/* The index lies closed in the page. Whoever prints while it is open wants it alone. */
+dialog.sheet-index { display: block; position: static; width: auto; height: auto; overflow: visible; }
+.sheet-index .index-head { position: static; }
+.index-foot { break-before: avoid; margin-top: 20px; }
+body:has(dialog.sheet-index[open]) :is(#track, .block) { display: none; }
+.scroll { overflow: visible; }
+.results tbody th { white-space: normal; overflow-wrap: anywhere; }

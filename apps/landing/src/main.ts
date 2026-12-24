@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { World, WorldState } from './world/api.js';
+import type { World } from './world/api.js';
 import { STOPS } from './world/journey.js';
+import { Address } from './ui/address.js';
 import { Callout, spoken } from './ui/callout.js';
 import { setUpCopying } from './ui/copy.js';
 import { get, isWorld, setWorld } from './ui/dom.js';
@@ -24,9 +25,14 @@ const PATIENCE = 15_000;
 
 setUpTheme();
 setUpCopying();
+// Paper shows all ten stills. Most of them wait until their sheet comes into view, which on paper never happens.
+addEventListener('beforeprint', () => {
+  for (const still of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')) still.loading = 'eager';
+});
 
 const root = document.documentElement;
-const sheets = new Sheets();
+let address: Address | undefined;
+const sheets = new Sheets(() => address?.changed());
 let world: World | undefined;
 const ownFile = setUpDemo(() => (isWorld() ? world : undefined));
 const release = new Release();
@@ -34,11 +40,14 @@ const release = new Release();
 const lost = new Set<number>();
 /** The stop a key press is on its way to, so that three quick presses go three stops. */
 let heading: number | undefined;
+/** Flights that have not ended. A new one ends the one before a moment later. */
+let flights = 0;
 let patience: Patience | undefined;
 
 const index = new IndexSheet((covered) => {
   world?.setCovered(covered);
   patience?.hold('index', covered);
+  if (!covered && isWorld()) address?.uncovered();
 });
 
 function plain(reason: string): void {
@@ -76,8 +85,11 @@ function goTo(place: Place): void {
 
 async function fly(stop: number, way: 'near' | 'deeper' | 'back' = 'near'): Promise<void> {
   heading = stop;
+  flights += 1;
   const arrived = await world?.flyTo(stop, { way });
+  flights -= 1;
   if (arrived && heading === stop) heading = undefined;
+  address?.changed();
 }
 
 function travel(steps: number): void {
@@ -122,24 +134,6 @@ function listen(): void {
   });
 }
 
-/** The address follows the sheet, so a copied link leads back to it. Browsers limit how often it may change. */
-function followAddress(): (state: Readonly<WorldState>) => void {
-  let shown = -1;
-  let timer = 0;
-  return ({ stop }) => {
-    if (stop === shown) return;
-    const first = shown < 0;
-    shown = stop;
-    if (first) return;
-    clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      const place = placeOf(location.hash);
-      if (index.isOpen || (place && 'stop' in place && place.stop === stop)) return;
-      history.replaceState(null, '', stop === 0 ? location.pathname : `#${STOPS[stop].id}`);
-    }, 400);
-  };
-}
-
 async function open(): Promise<void> {
   const block = new TitleBlock(travel);
   const ruler = new Ruler();
@@ -147,13 +141,13 @@ async function open(): Promise<void> {
   const callout = new Callout();
   const canvas = get<HTMLCanvasElement>('#world');
   const nameIt = get('#name-it');
-  const address = followAddress();
   const place = placeOf(location.hash);
   const start = place && 'stop' in place ? place.stop : 0;
   const waiting = (patience = new Patience(PATIENCE, () => world?.state.progress ?? 0, () => plain('the picture took too long')));
 
   sheets.close();
   if (place && 'stop' in place && place.depth) sheets.open(place.depth);
+  address = new Address(start, (stop) => sheets.addressOf(stop), () => !isWorld() || index.isOpen || flights > 0);
   index.lift();
   // The instruments read true from the first second, before there is a picture.
   const read = (state: Reading): void => {
@@ -176,7 +170,7 @@ async function open(): Promise<void> {
       setWorld('live');
       read(state);
       sheets.frame(state);
-      address(state);
+      address?.at(state.stop);
       if (lost.has(state.stop)) void meet(state.stop);
     },
     onLost: (stop) => void lost.add(stop),

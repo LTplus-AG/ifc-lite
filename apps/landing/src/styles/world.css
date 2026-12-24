@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/* The endless picture, with one sheet of text over it at a time. */
+/* The endless picture, with one sheet of text over it at a time. For screens only, see main.css: paper gets the plain document. */
 
 .world { --ink: #fcfcfa; scrollbar-width: none; }
 .world[data-ink='dark'] { --ink: #111110; }
@@ -182,4 +182,3 @@
 @media (prefers-reduced-motion: reduce) {
   .world.live .stop .plate, .world .say, .world .note, .world .bar, .odo .d { transition: none; }
 }
-@media print { .world .block, .ruler, .bar, .gave-up .again { display: none; } }

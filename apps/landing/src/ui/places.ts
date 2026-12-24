@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { STOPS } from '../world/journey.js';
-import { DEPTHS, type Depth } from './stops.js';
+
+/** What stands behind the three buttons of a stop. */
+export const DEPTHS = ['what', 'how', 'proof'] as const;
+export type Depth = (typeof DEPTHS)[number];
 
 export type Place = { stop: number; depth?: Depth } | { index: 'index' | 'results' | 'credits' };
 

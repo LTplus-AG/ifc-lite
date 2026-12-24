@@ -6,7 +6,8 @@
 @import '../../../../packages/brand/tokens.css';
 @import './base.css';
 @import './document.css';
-@import './block.css';
-@import './world.css';
+@import './block.css' screen;
+@import './world.css' screen;
 @import './index-sheet.css';
-@import './touch.css';
+@import './touch.css' screen;
+@import './print.css' print;

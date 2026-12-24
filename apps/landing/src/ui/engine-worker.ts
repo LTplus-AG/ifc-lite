@@ -2,10 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Reply, Request } from './parse-worker.js';
+import type { Answer, Reply, Request } from './parse-worker.js';
+import { Patience, type Page } from './patience.js';
 
 /** The engine holds a whole file in memory. Above this many bytes the page does not offer it. */
 export const MESHABLE = 50e6;
+/** Without any word from the worker for this long it is taken for stuck, whatever the file. Time in a hidden tab does not count. */
+export const SILENCE = 60_000;
 
 /** What this needs of a worker. */
 export interface Port {
@@ -15,17 +18,23 @@ export interface Port {
   addEventListener(type: 'error', listener: (event: { message?: string }) => void): void;
 }
 
-/** The engine in its worker. After a failure the worker is ended, and the next request starts a new one. */
+/** The engine in its worker. After a failure, or a minute without a word, the worker is ended, and the next request starts a new one. */
 export class EngineWorker {
   private worker: Port | undefined;
-  private answer: (reply: Reply) => void = () => {};
+  private answer: (reply: Answer) => void = () => {};
+  private patience: Patience | undefined;
 
-  constructor(private readonly make: () => Port) {}
+  constructor(private readonly make: () => Port, private readonly page?: Page) {}
 
-  ask(request: Request, answer: (reply: Reply) => void): void {
+  ask(request: Request, answer: (reply: Answer) => void): void {
     this.answer = answer;
-    this.worker ??= this.start();
-    this.worker.postMessage(request);
+    const worker = (this.worker ??= this.start());
+    this.patience?.end();
+    this.patience = new Patience(SILENCE, () => 0, () => {
+      this.drop(worker);
+      this.answer({ kind: 'failed', reason: 'the engine has said nothing for a minute. You can try again.' });
+    }, this.page);
+    worker.postMessage(request);
   }
 
   private start(): Port {
@@ -33,7 +42,9 @@ export class EngineWorker {
     worker.addEventListener('message', ({ data }) => {
       if (this.worker !== worker) return;
       if (data.kind === 'failed') this.drop(worker);
-      this.answer(data);
+      else if (data.kind === 'done') this.patience?.end();
+      else this.patience?.renew();
+      if (data.kind !== 'alive') this.answer(data);
     });
     worker.addEventListener('error', ({ message }) => {
       if (this.worker !== worker) return;
@@ -44,6 +55,7 @@ export class EngineWorker {
   }
 
   private drop(worker: Port): void {
+    this.patience?.end();
     worker.terminate();
     this.worker = undefined;
   }

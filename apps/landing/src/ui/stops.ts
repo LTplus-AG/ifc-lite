@@ -5,9 +5,7 @@
 import type { WorldState } from '../world/api.js';
 import { STOPS } from '../world/journey.js';
 import { get, make } from './dom.js';
-
-export const DEPTHS = ['what', 'how', 'proof'] as const;
-export type Depth = (typeof DEPTHS)[number];
+import { DEPTHS, type Depth } from './places.js';
 
 /** How far from its rest, in t, a stop's text stays. It is there on the plateau only, never in flight. */
 const PLATEAU = 0.11;
@@ -105,7 +103,8 @@ export class Sheets {
   /** On phones the scale bar stands on the note, whatever its height. */
   private readonly heights = new ResizeObserver(() => this.measure());
 
-  constructor() {
+  /** `onDepth` hears of every depth that opens or closes, however it came to that. */
+  constructor(private readonly onDepth: () => void) {
     for (const { note } of this.all) this.heights.observe(note);
   }
 
@@ -146,6 +145,7 @@ export class Sheets {
   private show(depth: Depth | null): void {
     this.depth = depth;
     for (const sheet of this.all) sheet.show(depth);
+    this.onDepth();
   }
 
   /** One lap on, one depth further. Not while the keyboard is in the text. */

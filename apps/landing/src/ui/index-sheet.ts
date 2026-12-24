@@ -14,10 +14,7 @@ export class IndexSheet {
     this.dialog.className = 'sheet-index';
     this.dialog.setAttribute('aria-labelledby', 'index-h');
     this.closer.addEventListener('click', () => this.dialog.close());
-    this.dialog.addEventListener('close', () => {
-      this.onCover(false);
-      if (['#index', '#results', '#credits'].includes(location.hash)) history.replaceState(null, '', location.pathname);
-    });
+    this.dialog.addEventListener('close', () => this.onCover(false));
   }
 
   lift(): void {

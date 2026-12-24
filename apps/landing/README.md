@@ -17,6 +17,7 @@ again. Vite, TypeScript, three.js. No framework. The deployed site also carries 
 - `src/content/bench-rows.html`: the results table, written by `pnpm docs:generate` from `bench-data.json`.
 - `src/ui/`: title block, ruler, notes, index, callout, live demo, reload after a release. Tests: `pnpm test`. `src/main.ts` connects them to the world.
 - `src/styles/`: `document.css` is the plain page, `block.css` and `world.css` the page over the picture.
+  Those two and `touch.css` are for screens only. Paper gets the plain page, and `print.css` what it needs besides.
 - `src/world/`: the picture. Its contract with the page is `src/world/api.ts`.
 - `public/world/`: models, textures and stills. The build names each folder after its content (`city-1a2b3c4d`), so browsers
   keep the files for good and a release never mixes old and new files of one stop.
@@ -39,7 +40,8 @@ again. Vite, TypeScript, three.js. No framework. The deployed site also carries 
 - Sizes come from `src/world/journey.ts` through `src/ui/margin.ts`. Never type one.
 - All three depths of all ten sheets are in the HTML. Without JavaScript or WebGL the page is a normal document.
 
-A sheet has three addresses, such as `#storey`, `#storey-how` and `#storey-proof`. Anchors of the page before this
+Every sheet has an address, such as `#storey`, and so has each of its depths, such as `#storey-how`. The address bar
+follows what is open: `src/ui/address.ts`. Anchors of the page before this
 one still work: `src/ui/places.ts`.
 
 ## Work on it

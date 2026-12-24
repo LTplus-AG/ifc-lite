@@ -27,33 +27,43 @@ export interface Engine {
   clearPrePassCache(): void;
 }
 
-/** Reads a file and makes its triangles. Whatever happens, the engine gets its memory back. */
-export function measure(api: Engine, bytes: Uint8Array, name: string): Measured {
+/** Building elements the engine makes in one go, and numbers it wants for each. Between two parts it can say that it goes on. */
+const PART = 500;
+const JOB = 3;
+
+/** Reads a file and makes its triangles, `onPart` after each part of the work. Whatever happens, the engine gets its memory back. */
+export function measure(api: Engine, bytes: Uint8Array, name: string, onPart: () => void = () => {}): Measured {
   const start = performance.now();
   const entities = api.scanEntitiesFastBytes(bytes).length;
   const scanned = performance.now();
+  onPart();
   let triangles = 0;
   const elements = new Set<number>();
   try {
     const pre = api.buildPrePassOnce(bytes);
     const [x, y, z] = pre.rtcOffset ?? [0, 0, 0];
-    const meshes = api.processGeometryBatch(
-      bytes, pre.jobs, pre.unitScale, x, y, z, pre.needsShift,
-      pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
-    );
-    try {
-      for (let i = 0; i < meshes.length; i += 1) {
-        const mesh = meshes.takeMesh(i);
-        if (!mesh) continue;
-        try {
-          triangles += mesh.indices.length / 3;
-          elements.add(mesh.expressId);
-        } finally {
-          mesh.free();
+    const jobs: Uint32Array = pre.jobs;
+    onPart();
+    for (let from = 0; from < jobs.length; from += PART * JOB) {
+      const meshes = api.processGeometryBatch(
+        bytes, jobs.subarray(from, from + PART * JOB), pre.unitScale, x, y, z, pre.needsShift,
+        pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
+      );
+      try {
+        for (let i = 0; i < meshes.length; i += 1) {
+          const mesh = meshes.takeMesh(i);
+          if (!mesh) continue;
+          try {
+            triangles += mesh.indices.length / 3;
+            elements.add(mesh.expressId);
+          } finally {
+            mesh.free();
+          }
         }
+      } finally {
+        meshes.free();
       }
-    } finally {
-      meshes.free();
+      onPart();
     }
   } finally {
     api.clearPrePassCache();

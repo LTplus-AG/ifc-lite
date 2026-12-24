@@ -27,7 +27,10 @@ const TourHost = lazyChunk(() =>
   import('@/components/tours/TourHost').then((m) => ({ default: m.TourHost })),
 );
 const SearchModal = lazyChunk(() =>
-  import('./SearchModal').then((m) => ({ default: m.SearchModal })),
+  import('./SearchModal').then((m) => ({
+    // Part of the chunk: what stands in for a missing one must not take the shortcuts over (#14702).
+    default: ({ onMounted }: { onMounted: () => void }) => <><m.SearchModal /><NotifyMounted onMounted={onMounted} /></>,
+  })),
 );
 const ModelToolRail = lazyChunk(() =>
   Promise.all([import('./model/ModelToolRail'), loadBuiltinCommands()]).then(([m]) => ({ default: m.ModelToolRail })),
@@ -139,8 +142,7 @@ export function SearchModalHost() {
   return (
     <ChunkHost chunk={SearchModal} open={isOpen} close={closeSearchModal}>
       <Suspense fallback={null}>
-        <SearchModal />
-        <NotifyMounted onMounted={markReady} />
+        <SearchModal onMounted={markReady} />
       </Suspense>
     </ChunkHost>
   );

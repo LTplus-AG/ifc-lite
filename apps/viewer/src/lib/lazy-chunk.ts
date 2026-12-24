@@ -24,6 +24,7 @@ export const ChunkBoundaryContext = createContext(false);
 /**
  * The menu or dialog `chunk` is, for a host that stays mounted after it is closed. Without it the placeholder of
  * a missing chunk could not tell that the user opened it again. Chunks further inside have their own ways to open.
+ * A dialog that is told by the usual `open` and `onOpenChange` needs no host.
  */
 export const ChunkHostContext = createContext<{ chunk: unknown; open: boolean; close: () => void } | null>(null);
 
@@ -42,22 +43,24 @@ export function captureUnavailableChunk(error: unknown, label?: string): void {
   });
 }
 
-function unavailable(err: unknown, chunk: () => unknown): () => null {
+function unavailable(err: unknown, chunk: () => unknown): (props: { open?: unknown; onOpenChange?: (open: boolean) => void }) => null {
   let reported = false;
   let mounted = false;
-  return function ChunkUnavailable() {
+  return function ChunkUnavailable({ open: ownOpen, onOpenChange }: { open?: unknown; onOpenChange?: (open: boolean) => void }) {
     const hasBoundary = useContext(ChunkBoundaryContext);
     const nearest = useContext(ChunkHostContext);
     const host = nearest?.chunk === chunk() ? nearest : null;
-    const open = host?.open ?? true;
+    const open = host?.open ?? ownOpen !== false;
     const close = host?.close;
     useEffect(() => {
       // React keeps the failed import, so opening this again loads nothing: say so again.
       if (open && mounted) recoverChunkLoad(err);
       mounted = true;
       // Nothing is there to be closed, and the next request has to count as an opening.
-      if (open) close?.();
-    }, [open, close]);
+      if (!open) return;
+      if (close) close();
+      else onOpenChange?.(false);
+    }, [open, close, onOpenChange]);
     useEffect(() => {
       if (reported || hasBoundary) return;
       reported = true;
@@ -77,7 +80,7 @@ export function lazyChunk<T extends ComponentType<any>>(
       if (!isChunkLoadError(err)) throw err;
       recoverChunkLoad(err);
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
-      // The placeholder ignores its props, so it can stand in for any component type T.
+      // The placeholder reads no prop but a dialog's `open`, so it can stand in for any component type T.
       return { default: unavailable(err, () => chunk) as unknown as T };
     }),
   );

@@ -152,7 +152,8 @@ function splitGlobalIds(taken: () => Iterable<string | null>): (original: string
  * {@link splitGlobalIds} beside the GlobalId of every rooted record of the
  * model (#14648) and those this export already minted. A record this export
  * withholds counts too: the set or relation that replaces it can keep its
- * GlobalId. Reading them waits for the first relation a split adds.
+ * GlobalId. So does a GlobalId the session gave a record, beside the one it
+ * had. Reading them waits for the first relation a split adds.
  */
 export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (relId: number, part: DefinedRelation) => string {
   const globalIdOf = (id: number): string | null => {
@@ -161,8 +162,17 @@ export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (re
     const text = entityLineText(ctx, id);
     return text === null ? null : readLeadingGuid(text);
   };
+  const editedGlobalIds = function* (id: number): Generator<string> {
+    if (!pass.effective.isOverlayCreated(id) && pass.effective.hasSourceMutation?.(id) === false) return;
+    const positional = ctx.mutationView?.getPositionalMutationsForEntity?.(id)?.get(0);
+    const named = ctx.mutationView?.getAttributeMutationsForEntity?.(id)?.find(({ name }) => name === 'GlobalId')?.value;
+    for (const value of [positional, named]) if (typeof value === 'string') yield value;
+  };
   const mint = splitGlobalIds(function* () {
-    for (const [type, ids] of pass.effective.byType) if (isRootedType(type)) for (const id of ids) yield globalIdOf(id);
+    for (const [type, ids] of pass.effective.byType) if (isRootedType(type)) for (const id of ids) {
+      yield globalIdOf(id);
+      yield* editedGlobalIds(id);
+    }
     for (const { parts } of pass.relationSplits.values()) for (const { globalId } of parts) yield globalId;
   });
   return (relId, part) => mint(globalIdOf(relId) ?? `#${relId}`, part);

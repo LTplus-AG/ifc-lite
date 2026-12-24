@@ -224,8 +224,15 @@ async function reopenFromOpfs(): Promise<void> {
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
-    preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: (g) => { geometry = g; }, updateModel() {},
-    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result, false); },
+    preflightReplacement: () => true,
+    beginLoad() {
+      useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null, loadState: 'streaming-geometry' }));
+    },
+    setProgress() {}, setGeometryResult: (g) => { geometry = g; }, updateModel() {},
+    finalizeModel: async (store, result, _schema, finish) => {
+      assert.ok(store && result && finish?.publishWith && finish.publishIf?.());
+      finish.publishWith(() => publish(store, result, false));
+    },
     settleLoadUi() {}, revalidateServedCacheHit: async () => {},
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
@@ -420,9 +427,15 @@ it('#14770/#14752 room tools started while stored scene data is still being read
   if (!ensureRoomWasm(t)) return;
   await ensureSpaceWasm();
   await openFirstTime();
+  setRemeshClientFactory(async () => ({
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async () => ({ meshes: allWalls(), csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+  }));
   const firstRoom = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
-  const firstCorners = corners(firstRoom.preview.faces[0].inner);
+  const firstCorners = corners(firstRoom.result.candidates[0].inner);
   firstRoom.dispose();
+  setRemeshClientFactory(null);
 
   await reopenFromOpfs();
   const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
@@ -456,8 +469,8 @@ it('#14770/#14752 room tools started while stored scene data is still being read
 
     const prepared = await pending;
     try {
-      assert.equal(prepared.preview.faces.length, 1);
-      assert.deepEqual(corners(prepared.preview.faces[0].inner), firstCorners);
+      assert.equal(prepared.result.candidates.length, 1);
+      assert.deepEqual(corners(prepared.result.candidates[0].inner), firstCorners);
     } finally {
       prepared.dispose();
     }

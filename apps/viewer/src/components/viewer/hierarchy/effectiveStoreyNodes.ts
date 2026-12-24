@@ -16,9 +16,10 @@
 
 import { derivedState } from '@/lib/derived-state';
 import { parsedSpatialNodes, sessionSpatialStructure } from '@/lib/effective-spatial-children';
-import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
+import { effectiveSpatialMembers, effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
+import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, RelationshipType, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
@@ -39,24 +40,29 @@ function rebuildSpatialProject(
 ): SpatialNode {
   const inventory = readStoreyInventory(store, view);
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
-  // Direct containment, live, element by element: a parsed element stays listed unless a
-  // containment relationship now places it on another storey or it was deleted (a partial or
-  // native source may list contents with no relationship behind them), and whatever live
-  // containment places on the storey is added.
-  const containerOf = new Map<number, number>();
-  for (const rel of inventory.relationships) {
-    if (rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') for (const child of rel.children) containerOf.set(child, rel.parent);
-  }
-  const contained = (storeyId: number, parsed: readonly number[] = []): number[] => [...new Set([
-    ...parsed.filter((id) => (containerOf.get(id) ?? storeyId) === storeyId && !view.isDeleted(id)),
-    ...(inventory.outgoing.get(storeyId) ?? []).filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children),
-  ])];
+  // Direct members, live, element by element, by the rule of the eye, isolation and
+  // basket. A partial or native source may list contents with no relationship behind
+  // them: such an element stays until one places it somewhere or it is deleted. One the
+  // file did relate leaves with its relationship (#14614).
+  const membersOf = effectiveSpatialMembersReader(store, view);
+  const related = ownedAggregationRelationships(store, view);
+  const owns = entityOwnership(store, view);
+  const placedBy = [RelationshipType.ContainsElements, RelationshipType.Aggregates];
+  const unplaced = (id: number) => owns(id) && placedBy.every((type) =>
+    store.relationships.inverse.getEdges(id, type).length === 0 && !related?.getRelated(id, type, 'inverse').length);
+  const members = (containerId: number, parsed: readonly number[] = []): number[] => {
+    const live = new Set(membersOf(containerId));
+    const listed = new Set(parsed.filter((id) => live.has(id) || unplaced(id)));
+    // An entity parsed as a container keeps its own row when it is retyped.
+    for (const id of live) if (!parsedNodes.has(id)) listed.add(id);
+    return [...listed];
+  };
 
   /** A container created this session, which the parsed tree cannot hold. */
   const created = (expressId: number): SpatialNode => ({
     expressId, type: IfcTypeEnumFromString(effectiveContextType(store, view, expressId)),
     name: live.get(expressId)?.Name ?? effectiveTreeEntityName(store, view, expressId, ''),
-    children: [], elements: effectiveSpatialMembers(store, view, expressId),
+    children: [], elements: membersOf(expressId),
   });
 
   // A retyped container shows its new class if that is a Site, Building, storey
@@ -87,12 +93,11 @@ function rebuildSpatialProject(
       if (next !== child) changed = true;
       if (next) children.push(next);
     }
-    if (!storey && !changed) return node;
-    if (!storey) return { ...node, children };
-    const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
-    // Live direct containment: an element moved here (or away) this session is listed where it now is.
-    const elements = contained(node.expressId, node.elements);
+    // An element moved here (or away) this session is listed where it now is.
+    const elements = members(node.expressId, node.elements);
     const sameElements = elements.length === node.elements.length && elements.every((id, i) => id === node.elements[i]);
+    if (!storey) return changed || !sameElements ? { ...node, children, elements } : node;
+    const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
     const elevation = record?.elevation ?? node.elevation;
     if (!changed && sameElements && name === node.name && elevation === node.elevation) return node;
     return { ...node, children, name, elevation, elements };
@@ -128,7 +133,7 @@ export function effectiveStoreyRows(
 /**
  * Storeys added this session to a source with no project tree (#9013): the
  * parsed `byStorey` rows cannot list them, so they come from the overlay,
- * with their live direct containment.
+ * with their live direct members.
  */
 export function addedStoreyRows(
   store: IfcDataStore, view: MutablePropertyView | null | undefined, hierarchy: SpatialHierarchy,
@@ -137,8 +142,7 @@ export function addedStoreyRows(
   const inventory = readStoreyInventory(store, view);
   return inventory.storeys
     .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
-    .map((storey) => [storey.expressId, [...new Set((inventory.outgoing.get(storey.expressId) ?? [])
-      .filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children))], undefined]);
+    .map((storey) => [storey.expressId, effectiveSpatialMembers(store, view, storey.expressId), undefined]);
 }
 
 export interface LiveStoreyRow {

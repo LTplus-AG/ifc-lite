@@ -127,3 +127,17 @@ fn a_refused_container_is_read_as_far_as_that_is_safe_14718() {
     // Cut between the two quotes that stand for one: not the end of the name.
     assert_eq!(read(&format!("'g',$,'{name}n'',$,'")), (some("g"), None));
 }
+
+/// A container with a syntax error has no row and so no class: it is neither a
+/// node nor an element of the container that aggregates it.
+#[test]
+fn an_unreadable_container_is_not_listed_as_an_element_14614() {
+    let file = model("IFCBUILDING", "'guid',$,'B'", "").replace("ENDSEC;\nEND-", "\
+        #3=IFCBUILDINGSTOREY('s',!,'S',$,$,$,$,$,.ELEMENT.,$);\n\
+        #11=IFCWALL('w',$,'Aggregated',$,$,$,$,$,$);\n\
+        #22=IFCRELAGGREGATES('x',$,$,$,#2,(#3,#11));\nENDSEC;\nEND-");
+    let (extracted, _) = refusals_warned(|| extract_data_model(&file));
+    let nodes = tree(&extracted);
+    assert_eq!(nodes.iter().map(|node| node.0).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!((&nodes[1].4, &nodes[1].5), (&vec![], &vec![10, 11]));
+}

@@ -8,7 +8,7 @@
 
 import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../../store/index.js';
-import { atLoadedHeight, copyLiftedPositions } from '../../lib/held-lift.js';
+import { atLoadedHeight, copyLiftedPositions, replacePositions } from '../../lib/held-lift.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { buildCrossCrsPointMap, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import {
@@ -103,7 +103,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
   const restoreSourceFrame = () => {
     restoreInlineClouds(geometry.pointClouds, originalClouds);
     for (let index = 0; index < geometry.meshes.length; index++) {
-      geometry.meshes[index].positions = originalPositions[index];
+      replacePositions(geometry.meshes[index], originalPositions[index]);
       geometry.meshes[index].origin = originalOrigins[index];
       const aabb = originalAabbs[index];
       if (aabb) geometry.meshes[index].geometryAabb = structuredClone(aabb);
@@ -237,7 +237,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
     for (const [index, mesh] of geometry.meshes.entries()) {
       const staged = stagedMeshes[index];
       if (!staged) continue;
-      mesh.positions = staged.positions;
+      replacePositions(mesh, staged.positions);
       mesh.origin = staged.origin;
     }
     commitInlineClouds(stagedClouds);

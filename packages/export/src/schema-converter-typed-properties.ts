@@ -4,7 +4,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { IFC2X3_TYPED_PROPERTIES } from './generated/ifc2x3-typed-properties.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { slotRef, slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
-import { getMaxExpressId, writtenSourceRecords, type CompleteEntityIndex } from './entity-iteration.js';
+import { getMaxExpressId, type CompleteEntityIndex } from './entity-iteration.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { decodeRange } from './source-ref-bounds.js';
 import { MAX_SOURCE_STEP_ID, isStepValue, parseStepNumber, skipStepTrivia } from './step-slot-grammar.js';
@@ -72,7 +72,7 @@ function nextAfterProperties(next: number, groupSizes: readonly number[], maxId 
   return size - 1 <= maxId - next ? next + size : undefined;
 }
 
-/** Allocate over the records, and in the order, the default full STEP export writes them in: the file's. */
+/** Allocate in the order the default full STEP export writes the candidates in: that of the file (#14624). */
 export function previewTypedPropertyNames(
   records: SourceRecords,
   index: CompleteEntityIndex,
@@ -82,9 +82,11 @@ export function previewTypedPropertyNames(
   const retained = new Map<number, ReadonlySet<string>>();
   if (!byId.size) return retained;
   let next = getMaxExpressId(index) + 1;
-  for (const [id] of writtenSourceRecords(index, () => false, [])) {
-    const candidate = byId.get(id);
-    if (!candidate) continue;
+  const placed = [...byId].flatMap(([id, candidate]) => {
+    const offset = records.offset(id);
+    return offset === undefined ? [] : [{ id, candidate, offset }];
+  });
+  for (const { id, candidate } of placed.sort((a, b) => a.offset - b.offset)) {
     const slots = records.slots(id);
     const row = rowFor(candidate.type);
     if (!slots || !row || slots.length !== row[1]) continue;

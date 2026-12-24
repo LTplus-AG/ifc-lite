@@ -276,7 +276,13 @@ export function prepareInstancedRender(shard: DecodedInstancedShard): InstancedR
     // Every occurrence starts unselected; the flags carry only its finish (#5984).
     u32[o + 21] = packInstanceFinish(inst.metallic, inst.roughness);
     prepared.entityIds[i] = inst.entityId;
-    writeInstanceAnchor(prepared.canonicalAnchors, i * 3, inst.transform, prepared.origin);
+    const anchors = prepared.canonicalAnchors;
+    writeInstanceAnchor(anchors, i * 3, inst.transform, prepared.origin);
+    if (inst.offset) {
+      const [x, y, z] = inst.offset; // IFC Z-up to Y-up, as in the anchor
+      anchors[i * 3] += x; anchors[i * 3 + 1] += z; anchors[i * 3 + 2] -= y;
+      f32[o + 12] += x; f32[o + 13] += z; f32[o + 14] -= y;
+    }
     prepared.canonicalMatrixTranslations[i * 3] = f32[o + 12];
     prepared.canonicalMatrixTranslations[i * 3 + 1] = f32[o + 13];
     prepared.canonicalMatrixTranslations[i * 3 + 2] = f32[o + 14];

@@ -21,6 +21,7 @@ import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { createClashDetection } from '../lib/clash/clash-native-detection.js';
 import { createNativeClashRuntime } from '../lib/clash/clash-native-runtime.js';
 import { runRequestOf } from '../lib/clash/run-request.js';
+import { gatherReleasedElements } from '../lib/clash/clash-released-shapes.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
@@ -53,7 +54,7 @@ it('#14760 clash detection gets the same shapes, and #14759 the total the same t
   assert.deepEqual(await clashInput(), expected);
 });
 
-const gatheredRefs = async () => (await gatherClashElements()).elements.map(({ ref }) => ref).sort();
+const gatheredRefs = async () => (await gatherReleasedElements()).elements.map(({ ref }) => ref).sort();
 
 it('#14752 clash detection asked for between the drawn scene and its data has every shape', async () => {
   await firstOpening();

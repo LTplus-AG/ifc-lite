@@ -12,9 +12,8 @@
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { yieldToTask } from '@ifc-lite/data';
 import { sceneSnapshotPolicyCompatible, type SceneSnapshot } from '@ifc-lite/renderer/core';
-import { detectFormat, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { detectFormat, type IfcDataStore } from '@ifc-lite/parser';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
-import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
@@ -53,7 +52,7 @@ import {
   type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
-import { backOpfsAnalysis, decodeOpfsSections, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
+import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
 
 const OPFS_MIN_BYTES = 4096;
@@ -82,10 +81,6 @@ function policyNeedsQuantized(storedPolicy: string): boolean {
 function viewerHoldsModel(): boolean {
   const { models, ifcDataStore, geometryResult } = useViewerStore.getState();
   return models.size > 0 || ifcDataStore !== null || geometryResult !== null;
-}
-
-function needsWorldView({ dataStore }: OpfsSections): boolean {
-  return offersCesium(extractGeoreferencingOnDemand(dataStore));
 }
 
 function exceedsBufferLimit({ batches, compactPages }: SceneSnapshot, limit: number): boolean {
@@ -188,7 +183,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     // alone and decodes the rest after its first frame. Everything else validates every section before it replaces what is open.
     const drawFirst = entry.worldView === false && !viewerHoldsModel();
     const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
-    const metadata = Promise.all([trace.span('cache.read', () => stream.meta), stream.source]);
+    let unreadable = false; // then the file is read anew, which need not wait for the 3D view
+    const needed = async (part: Promise<ArrayBuffer | null>) => { const buffer = await part; unreadable ||= !buffer; return buffer; };
+    const metadata = Promise.all([needed(trace.span('cache.read', () => stream.meta)), needed(stream.source)]);
     metadata.catch(() => { /* swallow-ok: awaited by decodeMetadata, or dropped with the read on a miss */ });
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
@@ -204,12 +201,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return metaBuf && sourceBuf && !isStale() ? decodeOpfsSections(metaBuf, sourceBuf, file.name, trace) : null;
     };
 
-    const [gpuBuf, renderer] = await Promise.all([trace.span('cache.snapshotRead', () => stream.gpu), waitRendererReady(isStale)]);
+    const [gpuBuf, renderer] = await Promise.all([needed(trace.span('cache.snapshotRead', () => stream.gpu)), waitRendererReady(() => unreadable || isStale(), trace)]);
     if (isStale()) return 'stale';
     const device = renderer?.getGPUDevice();
     const pipeline = renderer?.getPipeline();
-    if (!gpuBuf || !renderer || !device || !pipeline) {
-      await cleanupOnMiss(!gpuBuf);
+    if (!gpuBuf || unreadable || !renderer || !device || !pipeline) {
+      await cleanupOnMiss(unreadable);
       return 'miss';
     }
 

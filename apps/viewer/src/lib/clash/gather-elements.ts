@@ -2,25 +2,29 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
-import { translatedMesh } from '@/lib/model-placement/placed-geometry';
+import { assertNoShapeHidden } from './clash-previewed-shapes';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
+import { assertUnchanged, ClashRunInterruptedError } from './one-storey-height';
+import { withAppliedLift, withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 
-/** Canonical live geometry collection shared by panel orchestration and agent analysis. */
-export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
+/**
+ * Canonical live geometry collection shared by panel orchestration and agent analysis. `begun`: the state before
+ * `prepared` was read back. Its instanced shapes stand where the models were then and the flat ones are placed here, so
+ * a move in between would put the two kinds at different places in one run (#14850).
+ */
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepared?: ReleasedExportContext, begun?: ViewerState): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
-    const unread = context ? undefined : storedSceneRead(); // whoever has a context has waited (#14752)
-    if (unread) await unread;
-    const state = useViewerStore.getState();
+    const state = useViewerStore.getState(), context = withAppliedLift(prepared, state);
+    if (begun) assertUnchanged(begun, state);
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();
     const federationIdentity = new Map<string, unknown>();
@@ -34,15 +38,11 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       const flat = await readStoredFlatMeshes(model);
       const current = useViewerStore.getState();
       const live = current.models.get(modelId);
-      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store
+      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store || live.maxExpressId !== model.maxExpressId
         || current.modelPlacement.revision !== state.modelPlacement.revision || current.mutationVersion !== state.mutationVersion) {
-        throw new Error('Model geometry or placement changed while preparing clash detection.');
+        throw new ClashRunInterruptedError('modelsChanged');
       }
-      const pending = current.pendingMeshTranslations;
-      const resident = pending?.size ? geometryResult.meshes.map(mesh => {
-        const delta = pending.get(mesh.expressId);
-        return delta ? translatedMesh(mesh, delta) : mesh;
-      }) : geometryResult.meshes;
+      const resident = withPendingMoves(geometryResult.meshes, current.pendingMeshTranslations);
       const flatMeshes = flat ? mergeStoredFlatMeshes(state, modelId, flat, resident) : resident;
       // Every entity whose geometry went fully GPU-instanced (8+ repeats,
       // `INSTANCE_MIN_OCCURRENCES` in the wasm mesher) is ABSENT from
@@ -66,11 +66,12 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       // instanced for this model), so this is a no-op for every case this bug
       // did not touch.
       const geometry = flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes };
-      const meshes = withInstancedMeshes(geometry, {
+      const meshes = withPendingInstanceMoves(withInstancedMeshes(geometry, {
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
-      }, context).meshes;
+      }, context).meshes, flatMeshes.length, current.pendingMeshTranslations);
       assertModelShapesComplete(state, model, meshes, flatMeshes.length);
+      assertNoShapeHidden(state, model);
       if (meshes.length === 0) continue;
       // `useIfcLoader` shifts every `mesh.expressId` into the GLOBAL id space by
       // this model's `idOffset` while `ifcDataStore` stays LOCAL, so the adapter

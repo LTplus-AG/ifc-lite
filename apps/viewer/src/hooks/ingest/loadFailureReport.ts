@@ -15,7 +15,8 @@ import { useViewerStore } from '@/store';
 import { showLoadError as reportLoadError } from '@/lib/analytics';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
-import { isStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { surfaceStaleDeployment } from '@/lib/missing-file';
+import { isStaleDeploymentLoadFailure, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { instancedShardRevision, instancedShardsSince } from '@/store/instancedShardModels';
 
 /**
@@ -32,11 +33,14 @@ export function loadFailureReporter(
   activity: { fail(message: string): string },
   retryThisLoad: (() => void) | null,
   onLoadError: ((message: string) => void) | undefined,
+  /** Surroundings report in their own panel: the card would say the model failed while it is open (#14702). */
+  surroundings = false,
 ): LoadFailureReporter {
   return (message, code, retry = retryThisLoad) => {
     const rawSimd = code !== 'wasm_simd_unsupported' && classifyLoadError(message) === 'wasm_simd_unsupported';
     const noSimd = rawSimd || code === 'wasm_simd_unsupported';
     const shown = activity.fail(rawSimd ? formatLoadError(message) : message);
+    if (surroundings) { onLoadError?.(shown); return; }
     reportLoadFailure(shown, noSimd ? 'wasm_simd_unsupported' : code, noSimd ? null : retry, onLoadError, file);
   };
 }
@@ -52,6 +56,21 @@ export function reportLoadFailure(
   onLoadError?.(message);
   const { setError, setLastLoadRetry } = useViewerStore.getState();
   reportLoadError(setError, setLastLoadRetry, message, code, retry, file);
+}
+
+/**
+ * End a failed load with the reload notice when one applies, and with `showCard` otherwise.
+ * `resumable` is the file to reopen after that reload; a composition has none and gets the card.
+ * False when the load was replaced during the check (#14702): it has nothing more to report.
+ */
+export async function announceOrShowFailure(
+  err: unknown, resumable: File | undefined, isStale: () => boolean, showCard: () => void,
+): Promise<boolean> {
+  const announced = await surfaceStaleDeployment(err);
+  if (isStale()) return false;
+  if (announced && resumable) noteStaleDeploymentLoadFailure(resumable);
+  else showCard();
+  return true;
 }
 
 /** Wait out a kernel refusal (already on the error card) and hand its message, if any, to `onLoadError`. */

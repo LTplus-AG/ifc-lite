@@ -11,6 +11,8 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, before, test } from 'node:test';
 import { act } from 'react';
 import { configureCrsLoaders } from '@ifc-lite/geo';
@@ -19,6 +21,8 @@ import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { resolve } from '@/i18n/registry';
+import { installWasmVersionSkewRecovery } from '@/lib/wasm-version-skew';
+import { installChunkVersionSkewRecovery } from '@/lib/chunk-version-skew';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
 import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from '@/lib/site-context/worldwide-context-plan';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -620,6 +624,73 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.equal(loader.calls.length, 0);
 });
 
+// Before any test that cuts a pad: the context engine is loaded once per process, and then no file can be missing.
+test('#14702 the context engine is missing from the site: the pad says so each time, nothing reloads, all layers stay', async (t) => {
+  const reload = t.mock.method(window.location, 'reload', () => {});
+  // The tab's own version is the live one, as on the site that lacked the file.
+  const entry = document.createElement('script');
+  entry.setAttribute('type', 'module');
+  entry.setAttribute('src', '/assets/main-aaaa.js');
+  const viewer = document.createElement('meta');
+  viewer.setAttribute('name', 'ifclite-viewer');
+  document.head.append(viewer, entry);
+  t.after(() => { viewer.remove(); entry.remove(); });
+  t.mock.method(globalThis, 'fetch', async () => new Response(document.head.innerHTML));
+  // Node reads the engine from disk where a browser fetches it. This is what the engine says for a 404,
+  // and Vite, which wraps its lazy import and start together, announces it before the caller hears of it.
+  const readFile = fs.promises.readFile;
+  t.mock.method(fs.promises, 'readFile', (async (path: Parameters<typeof readFile>[0], ...rest: unknown[]) => {
+    if (String(path).endsWith('ifc_lite_context_bg.wasm')) {
+      const missing = new Error("failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'");
+      window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: missing }));
+      throw missing;
+    }
+    return Reflect.apply(readFile, fs.promises, [path, ...rest]);
+  }) as typeof readFile);
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  installWasmVersionSkewRecovery();
+  installChunkVersionSkewRecovery();
+
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const terrain = [...state().siteContextModels].find(([, record]) => record.kind === 'terrain')?.[0];
+  assert.ok(terrain);
+  const ground = () => ({
+    meshes: [{
+      expressId: 1, color: [1, 1, 1, 1] as [number, number, number, number], indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      positions: new Float32Array([-50, 3, -50, 50, 3, -50, 50, 3, 50, -50, 3, 50]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    }],
+    totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES,
+  });
+  state().updateModel(terrain, { name: 'Valley.glb', geometryResult: ground() });
+  const before = scene();
+  for (const click_ of ['first', 'second']) {
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the pad can be cut');
+    click(button(root, 'siteContext.worldwide.cutPad')!);
+    await waitFor(() => alerts(root).includes(resolve('viewerShell.missingFile.message')), `the ${click_} click is answered`);
+    await settle();
+    assert.equal(reload.mock.callCount(), 0);
+    assert.deepEqual(alerts(root), [resolve('viewerShell.missingFile.message')], 'no advice about the radius (#14742)');
+    assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
+    assert.deepEqual(scene(), before);
+  }
+
+  // With several terrains the message stays the same, and the ones without the pad are named (#14746).
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', { ...fixtureModel('second'), name: 'Hill.glb', geometryResult: ground() }]]),
+    siteContextModels: new Map([...s.siteContextModels, ['second', s.siteContextModels.get(terrain)!]]),
+  })));
+  click(button(root, 'siteContext.worldwide.cutPad')!);
+  await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false && issuesListed(root).length > 0, 'the cut is over');
+  await settle();
+  assert.deepEqual(alerts(root), [resolve('viewerShell.missingFile.message')]);
+  assert.match(issuesListed(root).join(), /Valley\.glb.*Hill\.glb/s);
+  assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
+  assert.equal(reload.mock.callCount(), 0);
+});
+
 test('the panel says when the pad was not cut into every terrain, and names the ones left out (#14746)', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
@@ -658,6 +729,11 @@ test('the panel says when the pad was not cut into every terrain, and names the 
   show(first, 'Hill.glb', true);
   await cutPad();
   assert.deepEqual(alerts(root), leftOut('Hill.glb (2)'));
+  // Another model is really called that: its name is not given to the terrain.
+  const { name } = state().models.get('project')!;
+  act(() => state().updateModel('project', { name: 'Hill.glb (2)' }));
+  assert.deepEqual(alerts(root), leftOut('Hill.glb (3)'));
+  act(() => state().updateModel('project', { name }));
 
   // The message follows the model list, and goes with the terrain it is about.
   act(() => state().updateModel('second', { name: 'Ridge.glb' }));

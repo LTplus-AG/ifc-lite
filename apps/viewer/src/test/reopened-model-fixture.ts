@@ -76,7 +76,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve() };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** Stored copies a reopen asked to delete. */ deleted: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -84,6 +84,7 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'deleteEntry') disk.deleted++;
     if (request.kind === 'readFiles') {
       const serve = (metadata: boolean) => {
         for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
@@ -115,7 +116,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
   useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 7, geometryResult }));
 }
 
-let file: File;
+export let file: File;
 /** Open the model the first time and store its copy, as the writer lays it out. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
@@ -267,6 +268,11 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
     readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
+}
+
+/** Upload instanced shapes of another model, in global ids, as the drain of a streamed load does. */
+export function addOccurrences(scene: Pick<Scene, 'addInstancedShard'>, occurrences: [number, number, number?][], modelIndex: number): void {
+  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), modelIndex);
 }
 
 /** Give the model a view of edits, as the panels and a shared session do before the first one. */

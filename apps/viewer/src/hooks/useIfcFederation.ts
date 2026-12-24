@@ -23,6 +23,7 @@ import { IfcQuery } from '@ifc-lite/query';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { realignFederationModels } from './ingest/federationRealign.js';
 import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
+import { liftStoreToScene } from '../components/viewer/lift-arrivals.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { toast } from '../components/ui/toast.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
@@ -182,7 +183,8 @@ export function useIfcFederation(
       // The caller learns why THIS add failed even when a newer add owns the shared error state.
       options?.onError?.(message);
       if (isCurrent) {
-        reportFederationError(message, 'federated_add_failed',
+        // Surroundings say so in their own panel; the card would say the open model failed (#14702).
+        if (!options?.siteContextArrival) reportFederationError(message, 'federated_add_failed',
           options?.retryOperation === undefined ? () => { void addSource(source, options); } : options.retryOperation);
         setLoading(false);
       }
@@ -249,7 +251,7 @@ export function useIfcFederation(
       ),
       updateModel: state.updateModel,
       isCurrent: () => realignSession === realignSessionRef.current,
-    }));
+    })).finally(liftStoreToScene);
     if (stale || realignSession !== realignSessionRef.current) return; // Stale rollback must not publish frame/index/scan work.
     // Manual offsets remain explicit workspace vectors after re-alignment.
     // Picked anchors were cancelled above; exchange files must name the new frame.

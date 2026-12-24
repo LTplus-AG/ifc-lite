@@ -144,8 +144,7 @@ export function unpackShardResultMessage(msg: Record<string, unknown>): {
     // Absent on an older wasm build: "does not report", which is not the
     // same claim as zero, but zero is all a host with no offsets can say.
     oversizedIdStarts: (msg.oversizedIdStarts as Uint32Array | undefined) ?? new Uint32Array(0),
-    // Absent = "no stop reported". TODO(#3699): no wasm build sets it yet.
-    malformedStart: msg.malformedStart as number | undefined,
+    malformedStarts: msg.malformedStarts as Uint32Array | undefined, // absent: an older wasm build does not say
     typeIndices: msg.typeIndices as Uint16Array | undefined,
     typeStrings: msg.typeStrings as string[] | undefined,
   };

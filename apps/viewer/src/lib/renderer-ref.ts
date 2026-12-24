@@ -8,6 +8,8 @@ import { objectIdentity } from '../utils/objectIdentity.js';
 
 let globalRendererRef: RefObject<Renderer | null> | null = null;
 const unconfiguredRenderers = new WeakSet<Renderer>();
+/** Renderers whose start failed for good, and why. */
+const failedRenderers = new WeakMap<Renderer, string>();
 const rendererRefListeners = new Set<() => void>();
 export function subscribeGlobalRenderer(listener: () => void): () => void {
   rendererRefListeners.add(listener);
@@ -32,7 +34,22 @@ export function setGlobalRendererRef(
 /** Signal that scene policy configuration (chunking/LOD) has finished for `renderer`. */
 export function markGlobalRendererConfigured(renderer: Renderer): void {
   unconfiguredRenderers.delete(renderer);
+  failedRenderers.delete(renderer);
   for (const listener of rendererRefListeners) listener();
+}
+
+/**
+ * Signal that `renderer` could not start and nothing replaces it. `whenReady()` stays pending after a failed `init()`,
+ * so without this a load that waits for the renderer would wait out its whole limit (#14639).
+ */
+export function markGlobalRendererFailed(renderer: Renderer, reason: string): void {
+  failedRenderers.set(renderer, reason);
+  for (const listener of rendererRefListeners) listener();
+}
+
+/** Why `renderer` could not start; undefined while it is starting or once it runs. */
+export function globalRendererFailure(renderer: Renderer): string | undefined {
+  return failedRenderers.get(renderer);
 }
 
 /** True once `renderer` has completed Viewport policy setup (or did not opt into deferred setup). */

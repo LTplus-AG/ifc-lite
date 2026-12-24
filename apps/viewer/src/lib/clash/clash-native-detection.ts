@@ -1,7 +1,6 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
 import { carryDetectedLift } from '@/lib/clash/level-shift';
@@ -9,7 +8,7 @@ import { atOneStoreyHeight, ClashRunInterruptedError } from '@/lib/clash/one-sto
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import type { ClashPreset } from '@/store/slices/clashSlice';
 import type { PrecomputedClashProjection } from '@/store/slices/clash-result-projection';
 import {
@@ -21,7 +20,7 @@ import {
   type ClashResult,
   type ClashRule,
 } from '@ifc-lite/clash';
-import { gatherClashElements } from '@/lib/clash/gather-elements';
+import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { ClashSetFilterRefusal, withResolvedClashSetFilters } from '@/lib/clash/set-filter-resolve';
 import { rememberFederationIdentity, type ClashFederationIdentity } from '@/lib/clash/federation-identity';
 import { federationIsCurrent } from '@/lib/federation/federation-identity';
@@ -148,6 +147,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
     presets: ClashRunHostContext['presets'] = [],
+    /** The state the rules were made from, by default the one the run starts reading: a run on other models could miss clashes. */
+    rulesFrom?: ViewerState,
   ): Promise<void> => {
     const {
       runEpoch: myEpoch,
@@ -163,7 +164,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     try {
       const unread = storedSceneRead();
       if (unread) await unread; // a reopened model's data (#14752); what changes until then does not outdate the result
-      const stamp = captureAnalysisStamp(true);
+      const stamp = captureAnalysisStamp(true), since = rulesFrom ?? useViewerStore.getState();
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       if (refusedShapeOnly()) return;
@@ -178,7 +179,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
               onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
             });
             return { workerOut, precomputed: workerOut ? await prepareReport(workerOut.result, { signal }) : undefined };
-          });
+          }, undefined, since);
           if (!owns()) return;
           if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
           guard.track(workerOut.federationIdentity);
@@ -196,7 +197,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
 
       const out = await atOneStoreyHeight(abortController.signal, async (signal) => {
-        const gathered = await gatherClashElements();
+        const gathered = await gatherReleasedElements();
         if (!owns()) return null;
         const { elements, exclusions } = gathered;
         if (elements.length === 0) return 'empty';
@@ -210,7 +211,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           },
         });
         return { ...gathered, rules, res };
-      });
+      }, undefined, since);
       if (!out || !owns()) return;
       if (out === 'empty') {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -262,12 +263,12 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     const myEpoch = prepared.runEpoch;
     state.setClashError(null);
     state.setClashRunning(true);
-    let resolved: ClashRule[], tagInputs: ClashModelTagInputs | null;
+    let resolved: ClashRule[], tagInputs: ClashModelTagInputs | null, now: ViewerState;
     try {
       const unread = storedSceneRead();
       if (unread) await unread; // a set filter finds nothing in a model without data (#14752)
       if (!stillWanted(myEpoch)) return;
-      const now = useViewerStore.getState();
+      now = useViewerStore.getState();
       tagInputs = captureModelTagInputs(presets, now.modelTagAssignments);
       resolved = await withResolvedClashSetFilters(rules, presets, evaluatorModelsFromState(now), now.toGlobalId, {
         definedModelTagIds: definedModelTagIdsOf(now),
@@ -280,7 +281,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       return;
     }
     if (!stillWanted(myEpoch)) return;
-    return run(resolved, tagInputs, request, prepared, presetSnapshot);
+    return run(resolved, tagInputs, request, prepared, presetSnapshot, now);
   };
   const runMatrix = (): Promise<void> => {
     const enabled = useViewerStore.getState().clashPresets.filter((p) => p.enabled);
@@ -344,7 +345,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (workerOut === 'empty') return state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
           if (workerOut === 'incomplete') return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           guard.track(workerOut.federationIdentity);
-          if (workerOut.geometryRevision !== releasedGeometryMetadataVersion()) return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           const hostInputs = buildWorkerHostInputs(workerOut, null, []);
           if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
           elementsByIdentity.current = new Map();
@@ -359,7 +359,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
       // The scan itself does not wait, so gathering is all that can be disturbed.
-      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, () => gatherClashElements());
+      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, () => gatherReleasedElements());
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');

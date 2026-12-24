@@ -18,7 +18,7 @@ type EndRead = (published: boolean) => void;
 /** The stored scene of model `id` is drawn. Call the result when the reopen ends; only the first call counts. */
 export function storedSceneDrawn({ id, name }: { id: string; name: string }): EndRead {
   let end!: EndRead;
-  const read = new Promise<void>((resolve, reject) => { end = (published) => (published ? resolve() : reject(new ModelShapesChangedError({ name }))); });
+  const read = new Promise<void>((resolve, reject) => { end = (published) => (published ? resolve() : reject(new ModelShapesChangedError({ id, name }))); });
   read.catch(() => { /* swallow-ok: whoever waits gets it from storedSceneRead */ });
   reads.set(id, read);
   return (published) => {

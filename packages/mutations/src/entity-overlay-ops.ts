@@ -226,10 +226,8 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   ctx.indexAttributeOverride(expressId);
 }
 
-/**
- * Put an added record into the overlay. One that this overlay deleted returns to
- * its old position with its edits (#14449); any other record goes to the end.
- */
+/** Put an added record into the overlay. One that this overlay deleted returns to its
+ * old position with its edits (#14449); any other record goes to the end. */
 export function restoreEntityRecord(ctx: EntityOverlayStateRefs, entity: NewEntity): void {
   const { expressId } = entity;
   if (!ctx.newEntities.has(expressId) && !ctx.forgottenCreatedEntities.has(expressId) && !isAfterEveryRecord(ctx, expressId)) {
@@ -351,6 +349,11 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     entityId: expressId,
   });
   return true;
+}
+
+/** Leaves out the deletion of a restored element: a replay would delete it again (#14584). */
+export function withoutRestoredDeletions(rows: Mutation[], tombstones: ReadonlySet<number>): Mutation[] {
+  return rows.filter(row => row.type !== 'DELETE_ENTITY' || tombstones.has(row.entityId));
 }
 
 /** Read current attribute overrides for one entity. */

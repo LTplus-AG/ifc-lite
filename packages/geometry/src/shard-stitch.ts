@@ -31,28 +31,18 @@ export interface ShardColumns {
    */
   oversizedIdStarts: Uint32Array;
   /**
-   * Global start byte of the record this shard's scanner stopped at because a
-   * quoted string or a block comment opened and never closed (#3790), or
-   * `undefined` when the shard reported none.
+   * Global start bytes of the records this shard's scan dropped as malformed
+   * (#3790), increasing; empty when it dropped none, `undefined` from a wasm
+   * build that does not report them.
    *
-   * An offset rather than a flag, for the same reason `oversizedIdStarts`
-   * carries offsets: a shard begins at an arbitrary byte, so one starting
-   * inside a quoted value runs off the end of a string the file closes
-   * perfectly well. Only `stitchShards` — which knows where this shard's
-   * retained region begins — can tell that artefact from a real stop.
-   *
-   * Distinguishing it from a clean end matters because BOTH arrive as
-   * `handoff === -1`: the merge loop breaks either way, dropping every later
-   * shard's records, and before this field there was no way to say which
-   * happened.
-   *
-   * TODO(#3699): no producer sets this yet. `scan_shard_classified_with_refusals`
-   * (rust/processing/src/shard_classes.rs) has no malformed-stop offset to
-   * return until #3699 lands, so on `main` today it is always `undefined` and
-   * the stitch reports 0 — which is "nothing reported", not proof of a clean
-   * scan.
+   * Offsets rather than a flag, for the reason `oversizedIdStarts` carries
+   * them: a shard begins at an arbitrary byte, so one starting inside a quoted
+   * value drops "records" the file does not have. All of them rather than the
+   * first, because such an artefact can come before a real one. Only
+   * `stitchShards`, which knows where this shard's retained region begins, can
+   * tell the two apart.
    */
-  malformedStart?: number;
+  malformedStarts?: Uint32Array;
   /** Optional scan-time interned STEP type indices aligned with `ids`. */
   typeIndices?: Uint16Array;
   /** Optional UPPERCASE type-name table indexed by `typeIndices`. */
@@ -86,24 +76,10 @@ export interface StitchedShards {
    */
   oversizedIdCount: number;
   /**
-   * `1` when the stitched scan stopped at a malformed record rather than at
-   * the end of the entities (#3790), `undefined` when no shard reported a
-   * stop. Never a density: a scan that stops has no reliable place to resume,
-   * so every record after it is missing from these columns too — the same
-   * contract `EntityScanResult.malformedRecordCount` states.
-   *
-   * `undefined` rather than `0` because a shard has no way to SAY it ran
-   * clean. `ShardColumns.malformedStart` can only report a stop; its absence
-   * is a producer that reported nothing, which is not the claim `0` makes.
-   * Flattening it here would make "nothing reported" and "scanned clean"
-   * identical for every consumer downstream, which is the shape of the bug
-   * this issue is about. A real `0` becomes possible when #3699 gives a shard
-   * a way to say it reached the end without stopping.
-   *
-   * Attributed, not OR-ed across shards, for the reason spelled out on
-   * `ShardColumns.malformedStart`: a shard that starts inside a quoted value
-   * reports a stop the file does not contain, and OR-ing would warn that a
-   * clean file loaded short.
+   * `1` when the file has a damaged record (#3790), `0` when every shard says
+   * there is none, `undefined` when a shard's wasm build does not say: that
+   * must not read as a clean scan. Attributed, not OR-ed across shards, for the
+   * reason on `ShardColumns.malformedStarts`.
    */
   malformedRecordCount: number | undefined;
 }
@@ -135,9 +111,9 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
   // Shard 0 started at the header-skip boundary, so every refusal it made is
   // one a serial scan makes too. Later shards are attributed in the loop.
   let oversizedIdCount = shards[0].oversizedIdStarts.length;
-  // Same authority argument as the refusals above: shard 0 starts at the
-  // header-skip boundary, so a stop it reports is one a serial scan makes too.
-  let malformedStopped = shards[0].malformedStart !== undefined;
+  // Same authority argument as the refusals above, so no lower bound.
+  let malformedFound = (shards[0].malformedStarts?.length ?? 0) > 0;
+  let malformedKnown = shards[0].malformedStarts !== undefined;
   let expectedStart = shards[0].handoff; // -1 => no more real entities
   for (let i = 1; i < n; i++) {
     // -1 means the previous shard hit EOF: every later shard is speculative
@@ -169,11 +145,13 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
     for (let k = 0; k < refusals.length; k++) {
       if (refusals[k] >= expectedStart) oversizedIdCount++;
     }
-    // Cut at the SAME boundary, for the same reason: a stop below
-    // `expectedStart` was produced by the speculative prefix just dropped, so
-    // it describes bytes this stitch is not taking from this shard.
-    const stop = shards[i].malformedStart;
-    if (stop !== undefined && stop >= expectedStart) malformedStopped = true;
+    // Cut at the SAME boundary, for the same reason: a record below
+    // `expectedStart` was dropped in the speculative prefix, so it describes
+    // bytes this stitch is not taking from this shard.
+    const retainedFrom = expectedStart;
+    const malformed = shards[i].malformedStarts;
+    malformedFound ||= malformed?.some((start) => start >= retainedFrom) ?? false;
+    malformedKnown &&= malformed !== undefined;
     expectedStart = shards[i].handoff;
     used = i + 1;
   }
@@ -255,6 +233,6 @@ export function stitchShards(shards: ShardColumns[]): StitchedShards | null {
     classes: outClasses,
     ...(outTypeIndices && unifiedTypeStrings ? { typeIndices: outTypeIndices, typeStrings: unifiedTypeStrings } : {}),
     oversizedIdCount,
-    malformedRecordCount: malformedStopped ? 1 : undefined,
+    malformedRecordCount: malformedFound ? 1 : malformedKnown ? 0 : undefined,
   };
 }

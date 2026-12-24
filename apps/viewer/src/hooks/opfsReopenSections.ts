@@ -9,9 +9,10 @@
  */
 
 import type { GeometryResult } from '@ifc-lite/geometry';
-import type { IfcDataStore, IfcStoreData } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
+import { offersCesium } from '../lib/geo/effective-georef.js';
 import { seedSharedMeshedIds } from '../lib/object-count.js';
 import { overlayRtcContextForFrame } from '../lib/overlay-parse/rtc-context.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
@@ -44,6 +45,11 @@ export function decodeOpfsSections(metaBuf: ArrayBuffer, sourceBuf: ArrayBuffer,
     return null;
   }
   return { ...decoded, analysis: decoded.analysis };
+}
+
+/** Whether the model offers the World View, which needs CPU meshes. */
+export function needsWorldView({ dataStore }: OpfsSections): boolean {
+  return offersCesium(extractGeoreferencingOnDemand(dataStore));
 }
 
 /** The GPU-only geometry result: no meshes, with the stored totals, evidence and drawn ids. */

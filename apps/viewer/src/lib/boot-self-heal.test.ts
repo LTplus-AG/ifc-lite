@@ -25,17 +25,24 @@ function bootScript(): string {
   return script;
 }
 
-function harness(initialChildren: number): BootHarness {
+/** What the browser does with the retry count. Both stores work unless a test says otherwise. */
+interface Stores {
+  session?: 'throws' | 'drops' | { stuckAt: string };
+  cookie?: 'dropped';
+}
+
+function harness(initialChildren: number, stores: Stores = {}): BootHarness {
   const root = { childElementCount: initialChildren };
   const listeners = new Map<string, Listener[]>();
   const timers: Array<() => void> = [];
   let reloadCount = 0;
   let cookie = '';
   const storage = new Map<string, string>();
+  const { session } = stores;
   const document = {
     readyState: 'complete',
     get cookie() { return cookie; },
-    set cookie(value: string) { cookie = value; },
+    set cookie(value: string) { if (stores.cookie !== 'dropped') cookie = value; },
     getElementById: (id: string) => id === 'root' ? root : null,
     querySelector: () => null,
     addEventListener: (type: string, listener: Listener) => {
@@ -53,8 +60,14 @@ function harness(initialChildren: number): BootHarness {
     location: { hostname: 'localhost', reload: () => { reloadCount += 1; } },
     MutationObserver: class { observe() {} disconnect() {} },
     sessionStorage: {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => { storage.set(key, value); },
+      getItem: (key: string) => {
+        if (session === 'throws') throw new Error('SecurityError');
+        return typeof session === 'object' ? session.stuckAt : storage.get(key) ?? null;
+      },
+      setItem: (key: string, value: string) => {
+        if (session === 'throws' || typeof session === 'object') throw new Error('QuotaExceededError');
+        if (session !== 'drops') storage.set(key, value);
+      },
     },
     setTimeout: (callback: () => void) => { timers.push(callback); return timers.length; },
     window,
@@ -81,5 +94,27 @@ describe('inline boot self-heal', () => {
     page.fireLoad();
     page.runTimers();
     assert.equal(page.reloads(), 1);
+  });
+
+  const neverMounted = (stores: Stores) => {
+    const page = harness(0, stores);
+    page.fireLoad();
+    page.runTimers();
+    return page.reloads();
+  };
+
+  it('does not reload when the browser keeps the retry count nowhere: it would reload forever (#14900)', () => {
+    assert.equal(neverMounted({ session: 'throws', cookie: 'dropped' }), 0);
+    assert.equal(neverMounted({ session: 'drops', cookie: 'dropped' }), 0);
+  });
+
+  it('does not reload when an old count that cannot be overwritten hides the cookie (#14900)', () => {
+    assert.equal(neverMounted({ session: { stuckAt: '0' } }), 0);
+  });
+
+  it('still reloads when one of the two stores keeps the count (#14900)', () => {
+    assert.equal(neverMounted({ cookie: 'dropped' }), 1);
+    assert.equal(neverMounted({ session: 'throws' }), 1);
+    assert.equal(neverMounted({ session: 'drops' }), 1);
   });
 });

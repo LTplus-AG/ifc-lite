@@ -24,6 +24,8 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) schema: &'static str,
     /// The finished file holds counts as whole numbers only (#14817): its schema decides, in a merge the merged file's.
     pub(crate) whole_counts: bool,
+    /// The finished file has no `IfcQuantityNumber`, so one is left out (#14882).
+    pub(crate) omits_numbers: bool,
     pub(crate) overlay: Overlay,
     pub(crate) ledger: Ledger,
     pub(crate) nominees: Nominees,
@@ -80,6 +82,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             src,
             schema,
             whole_counts: super::counts::are_whole(schema),
+            omits_numbers: crate::schema_quantity_number::omits("IFCQUANTITYNUMBER", schema),
             overlay,
             ledger: Ledger::default(),
             nominees: Nominees::default(),

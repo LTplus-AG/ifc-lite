@@ -44,8 +44,9 @@ pub(crate) struct QuantMut {
     pub(crate) op: Op,
     pub(crate) value: Option<f64>,
     pub(crate) quantity_type: Option<u8>,
-    /// The edit names a unit, so the record of the file does not say it (#14673).
-    pub(crate) names_unit: bool,
+    /// The unit the edit names; without one the record's own unit stays (#14673).
+    pub(crate) unit: Option<String>,
+    pub(crate) unit_removed: bool,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the
@@ -298,7 +299,7 @@ impl Overlay {
             let ty = m.get("type").and_then(json_number).map_or(pvt::STRING, |n| n as u8);
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
-            properties.push(Prop { name, ty, value, unit, data_type });
+            properties.push(Prop { name, ty, value, unit, unit_si_scale: None, data_type });
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: properties.clone() });
         for p in properties {

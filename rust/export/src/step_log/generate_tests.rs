@@ -31,7 +31,7 @@ fn enum_source(tokens: &[(&str, &str)], declared_data_type: Option<Option<&str>>
 }
 
 fn prop(ty: u8, value: &str, data_type: Option<&str>) -> Prop {
-    Prop { name: "Status".to_string(), ty, value: Value::String(value.to_string()), unit: None, data_type: data_type.map(str::to_string) }
+    Prop { name: "Status".to_string(), ty, value: Value::String(value.to_string()), unit: None, unit_si_scale: None, data_type: data_type.map(str::to_string) }
 }
 
 #[test]

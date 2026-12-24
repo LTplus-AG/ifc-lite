@@ -258,7 +258,9 @@ fn emit<W: Write>(
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
-    pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(merge_target.unwrap_or(&target)));
+    let finished = crate::schema_convert::canon(merge_target.unwrap_or(&target));
+    pass.whole_counts = super::counts::are_whole(finished);
+    pass.omits_numbers = crate::schema_quantity_number::omits("IFCQUANTITYNUMBER", finished);
     // Of a deleted id no record is written, not even the last.
     let repeats: Vec<String> = src.duplicates.iter().filter(|&&id| !pass.is_deleted(id))
         .map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)).collect();

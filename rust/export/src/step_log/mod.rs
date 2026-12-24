@@ -24,6 +24,8 @@
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
+//! - `unit_records` / `unit_writer` / `quantity_units`: the unit a record states, the unit records a value names or
+//!   needs (`step-unit-reference.ts`), and what a quantity edit says about its unit;
 //! - `ledger`: the header's modification count;
 //! - `write`: the driver.
 
@@ -42,6 +44,7 @@ pub(crate) use retype::predefined_type_members;
 mod extract;
 mod finished;
 mod generate;
+mod generate_quantities;
 mod georef;
 mod jsval;
 pub(crate) use jsval::format_step_real;
@@ -54,6 +57,7 @@ mod overlay;
 mod pass;
 mod property_value;
 mod quantity_sources;
+mod quantity_units;
 mod readers;
 mod record;
 mod refilter;
@@ -64,6 +68,8 @@ mod retype;
 mod replay;
 mod rounded;
 mod source;
+mod unit_records;
+mod unit_writer;
 mod units;
 mod values;
 pub mod wire;

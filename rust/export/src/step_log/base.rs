@@ -25,7 +25,9 @@ use super::jsval::JsVal;
 use super::live_members::LiveMember;
 use super::overlay::Overlay;
 use super::property_value::parse_property_value;
+use super::quantity_units::{own_unit, OwnUnit};
 use super::source::Source;
+use super::unit_records::property_unit;
 
 /// `IfcPropertySet.HasProperties`.
 pub(crate) const HAS_PROPERTIES_SLOT: usize = slot::IfcPropertySet::HAS_PROPERTIES.index();
@@ -62,6 +64,8 @@ pub(crate) struct Prop {
     /// `PropertyValue`: string, number, boolean, null or a list of those.
     pub(crate) value: Value,
     pub(crate) unit: Option<String>,
+    /// The size of `unit`, while it is the one the record states.
+    pub(crate) unit_si_scale: Option<f64>,
     pub(crate) data_type: Option<String>,
 }
 
@@ -79,6 +83,10 @@ pub(crate) struct Quantity {
     pub(crate) name: String,
     pub(crate) ty: u8,
     pub(crate) value: f64,
+    /// The unit an edit names.
+    pub(crate) unit: Option<String>,
+    /// The unit its record states.
+    pub(crate) own: Option<OwnUnit>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,26 +227,26 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// export writes it and under its Name. A complex member's parts come from
     /// set `set`'s source listing where the source set lists it, else the
     /// budget marker.
-    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+    pub(crate) fn member_rows(&self, o: &Overlay, set: u32, members: &[LiveMember]) -> Vec<Prop> {
         let first_index = self.source_member_indices(set);
         members
             .iter()
             .map(|m| {
                 let index = first_index.get(&m.id).copied().unwrap_or(usize::MAX);
-                self.row(set, index, &m.ty, &m.attrs, &m.name)
+                self.row(o, set, index, &m.ty, &m.attrs, &m.name)
             })
             .collect()
     }
 
     /// One property row of set `set`, its member at `index` read under `name`.
-    fn row(&self, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
+    fn row(&self, o: &Overlay, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
         let (ty, value, data_type) = if pty == "IFCCOMPLEXPROPERTY" {
             self.complex_values().get(&(set, index)).cloned().unwrap_or_else(complex::budget_spent)
         } else {
             self.property_value(pty, pattrs)
         };
-        let unit = explicit_unit(self.src, pty, pattrs);
-        Prop { name: name.to_string(), ty, value, unit, data_type }
+        let (unit, unit_si_scale) = property_unit(&|id| self.live(o, id), pty, pattrs, data_type.as_deref());
+        Prop { name: name.to_string(), ty, value, unit, unit_si_scale, data_type }
     }
 
     /// `parsePropertyValueWithComplex` for a non-complex property: an
@@ -291,7 +299,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                     continue;
                 }
                 let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
-                quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
+                let ty = quantity_type_of(&qty_type);
+                let own = own_unit(&|id| self.src.entity(id), ty, &qattrs);
+                quantities.push(Quantity { name: qname.to_string(), ty, value, unit: None, own });
             }
         }
         (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
@@ -337,31 +347,6 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
             })
             .collect(),
         _ => Vec::new(),
-    }
-}
-
-/// The unit symbol `resolvePropertyUnit` reports for an explicit `Unit`.
-///
-/// Only its ability to name a project LENGTH unit reaches the file (the
-/// regenerated line writes `findUnitId(symbol)` or `$`), and no SI, derived or
-/// monetary symbol normalises to a length-unit NAME. A conversion-based unit's
-/// symbol can: an uncommon name passes through `conversionUnitSymbol`
-/// unchanged. So SI and derived units report a symbol that cannot match, and
-/// conversion-based ones report their name's symbol.
-fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> {
-    let slot = match ty {
-        "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
-        "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
-        "IFCPROPERTYLISTVALUE" => slot::IfcPropertyListValue::UNIT.index(),
-        _ => return None,
-    };
-    let unit_ref = attrs.get(slot)?.as_num()? as u32;
-    match src.entity(unit_ref) {
-        Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
-            let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
-            Some(super::units::conversion_unit_symbol(name))
-        }
-        _ => Some(format!("#{unit_ref}")),
     }
 }
 

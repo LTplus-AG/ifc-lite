@@ -43,15 +43,15 @@ export function runStepLogContracts(api, test) {
     }
   });
 
-  test('exportStepWithWarnings returns the same file and names each rounded value (#14870)', () => {
-    const cases = fixture.cases.filter((c) => c.wholeWarnings);
+  test('exportStepWithWarnings returns the same file and names each rounded value (#14870) and lost unit (#14673)', () => {
+    const cases = fixture.cases.filter((c) => c.wholeWarnings || c.unitWarnings);
     assert.ok(cases.length > 0);
     for (const c of cases) {
       const args = [encoder.encode(`${fixture.sources[c.source].join('\n')}\n`), c.schema ?? '', undefined, JSON.stringify(c.log)];
       const { content, warnings } = api.exportStepWithWarnings(...args);
       const lines = (bytes) => decoder.decode(bytes).split('\n').filter((line) => !line.startsWith('FILE_NAME('));
       assert.deepEqual(lines(content), lines(api.exportStep(...args)), c.name);
-      for (const warning of c.wholeWarnings) assert.ok(warnings.includes(warning), `${c.name}: ${warning}`);
+      for (const warning of [...(c.wholeWarnings ?? []), ...(c.unitWarnings ?? [])]) assert.ok(warnings.includes(warning), `${c.name}: ${warning}`);
     }
   });
 

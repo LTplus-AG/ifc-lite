@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use crate::decoder::EntityDecoder;
 use crate::slot;
 pub use self::{measure::{measure_unit, MeasureUnit}, scales::UnitScales};
-use symbols::{compose_derived, conversion_unit_symbol, si_unit_symbol_and_scale};
+use symbols::{compose_derived, conversion_unit_symbol, currency_symbol, si_unit_symbol_and_scale};
 
 /// A resolved display unit: the symbol to render plus the factor that converts a
 /// value expressed in this unit to its canonical SI base (`mm` -> `1e-3`,
@@ -381,19 +381,6 @@ fn conversion_factor_scale(
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.
 fn str_token(s: &str) -> String {
     s.trim().trim_matches('.').to_ascii_uppercase()
-}
-
-/// Friendly currency symbol for a common ISO-4217 code; falls back to the code.
-fn currency_symbol(code: &str) -> String {
-    let c = code.trim().trim_matches('\'').trim_matches('.').trim();
-    match c.to_ascii_uppercase().as_str() {
-        "EUR" => "\u{20AC}".to_string(),
-        "USD" => "$".to_string(),
-        "GBP" => "\u{00A3}".to_string(),
-        "JPY" | "CNY" | "RMB" => "\u{00A5}".to_string(),
-        "" => "".to_string(),
-        _ => c.to_string(),
-    }
 }
 
 #[cfg(test)]

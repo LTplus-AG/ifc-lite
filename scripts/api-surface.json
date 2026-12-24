@@ -7374,6 +7374,7 @@
     "LinearMap: type",
     "linearDeterminant: function",
     "normalMap: function",
+    "reverseTriangles: function",
     "transformNormals: function"
   ],
   "@ifc-lite/geometry/remesh": [

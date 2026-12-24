@@ -47,7 +47,7 @@ export function instancedShard(): DecodedInstancedShard {
       { templateIndex: 0, entityId: 502, color: [0.4, 0.5, 0.6, 0.5],
         transform: Float32Array.from([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 8, 9, 10, 1]), metallic: 0, roughness: 0.3 },
     ],
-    carriesItemIds: true, carriesFinishes: true,
+    carriesItemIds: true, carriesFinishes: true, ownOrder: true,
   };
 }
 

@@ -7,7 +7,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { Renderer } from '@ifc-lite/renderer';
+import { materializeShardOccurrences, Renderer } from '@ifc-lite/renderer';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { startGeometryBacking, stopGeometryBacking } from '@/lib/geometry-backing/active-backing';
@@ -281,4 +281,35 @@ END-ISO-10303-21;`);
 
 it('rejects an aborted collection', async () => {
   await assert.rejects(collectSources([], AbortSignal.abort()), { name: 'AbortError' });
+});
+
+it('a mirrored copy of a roof faces up, with and without usable normals', async t => {
+  // A slab face looking up in the engine's Z-up frame, placed plain and mirrored.
+  const place = (x: number) => Float32Array.from([x, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1]);
+  const model = { ...fixtureModel('mirrored'), maxExpressId: 9, ifcDataStore: null, geometryResult: null };
+  useViewerStore.setState({ ...fixtureModels(model), modelPlacement: emptyPlacementState(), pendingMeshTranslations: new Map() });
+  const owner = modelIndices(useViewerStore.getState().models).get(model.id) ?? 0;
+  const renderer = new Renderer(document.createElement('canvas'));
+  const scene = renderer.getScene();
+  setGlobalRendererRef({ current: renderer });
+  try {
+    for (const up of [1, 0]) {
+      const roofs = materializeShardOccurrences({
+        carriesItemIds: false, ownOrder: true,
+        templates: [{ positions: Float32Array.from([0, 0, 0, 2, 0, 0, 0, 2, 0]), normals: Float32Array.from([0, 0, up, 0, 0, up, 0, 0, up]), indices: Uint32Array.from([0, 1, 2]), origin: [0, 0, 0] }],
+        instances: [1, -1].map((x, i) => ({ templateIndex: 0, entityId: i + 1, color: [1, 1, 1, 1], transform: place(x) })),
+      }, owner, 'roof:');
+      t.mock.method(scene, 'getInstancedEntityIds', () => [1, 2].values());
+      t.mock.method(scene, 'getInstancedMeshDataPieces', (id: number) => roofs.filter(roof => roof.expressId === id));
+      const sources = await collectSources([1, 2], new AbortController().signal);
+      assert.deepEqual(sources.map(source => source.id), [1, 2]);
+      for (const { id, triangles: p } of sources) {
+        // Y of (b - a) x (c - a), the side the solar grid takes for the outside.
+        const y = (p[5] - p[2]) * (p[6] - p[0]) - (p[3] - p[0]) * (p[8] - p[2]);
+        assert.ok(y > 0, `roof #${id} with normals of length ${up} looks ${y > 0 ? 'up' : 'down'}`);
+      }
+    }
+  } finally {
+    setGlobalRendererRef({ current: null });
+  }
 });

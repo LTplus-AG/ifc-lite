@@ -68,6 +68,8 @@ export interface InstancedTemplateCpu {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  /** Whether `indices` are in the order of the shape itself (`DecodedInstancedShard.ownOrder`). */
+  ownOrder?: boolean;
   instanceData: ArrayBuffer; // packed INSTANCE_STRIDE_BYTES records (mat4 at +0)
   /** Canonical f64 occurrence anchors (xyz per record): the source of truth
    *  for bounds and the GPU delta stream. Shared with the GPU template. */

@@ -1743,11 +1743,9 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except for units and
-`IfcRelDefinesByProperties`. Units: the Rust writer resolves only the project's
-length units by IFC name (`METRE`) and writes a regenerated quantity without its
-unit (#14673). When one `IfcRelDefinesByProperties` names several sets, only
-`StepExporter` splits it when an edit reaches one of its sets, and writes the list as
+Rust writer derives instead of drawing at random, and except for
+`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
+splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
 relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
 own, also when nobody edited it, while the Rust writer leaves the relation without
@@ -1765,6 +1763,9 @@ created entities, whose payloads travel in the log's `newEntities` member
 const log = { ...JSON.parse(view.exportMutations()), newEntities: view.getNewEntities() };
 const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(log));
 ```
+
+Units differ as well: the Rust writer resolves only the project's length units by
+IFC name (`METRE`) and writes a regenerated quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,

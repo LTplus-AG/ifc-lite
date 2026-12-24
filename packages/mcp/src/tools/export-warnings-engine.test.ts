@@ -3,9 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The tools that hand the model's IFC bytes to the geometry engine write pending edits
- * first, and say what that could not write (#14672). Only the engine is replaced here:
- * the edits, the IFC export and the tools are real, so this runs without the wasm build.
+ * The tools that hand the model's IFC bytes to the geometry engine say what writing the
+ * pending edits lost (#14672). Only the engine is a mock, so this runs without wasm.
  */
 
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -88,8 +87,9 @@ describe('a unit that could not be written into the IFC bytes for the engine', (
   it.each(TOOLS)('is reported by %s %j', async (name, input, own) => {
     expect((await call(name, input)).warnings, 'without edits').toEqual(own);
 
-    ctx.registry.get('m')!.backend.getMutationView() ?? ctx.registry.get('m')!.backend.mutate.setProperty({ modelId: 'm', expressId: 41 }, 'Pset_New', 'B', 'text');
-    ctx.registry.get('m')!.backend.getMutationView()!.setProperty(41, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const { backend } = ctx.registry.get('m')!;
+    backend.mutate.setProperty({ modelId: 'm', expressId: 41 }, 'Pset_New', 'B', 'text');
+    backend.getMutationView()!.setProperty(41, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
     const { text, warnings } = await call(name, input);
     expect(warnings).toEqual([expect.stringContaining(LOST), ...own]);
     expect(text).toContain(LOST);

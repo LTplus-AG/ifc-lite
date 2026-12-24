@@ -21,6 +21,7 @@ mod degenerate_check;
 mod group_cut;
 mod half;
 mod normals;
+mod operand_unit_retry;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
 mod union;
@@ -355,7 +356,10 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
+        let raw_ref = (!opening && changed && self.length_unit_scale > 0.0 && self.length_unit_scale < 1.0 - 1.0e-9)
+            .then(|| operand_unit_retry::RawReference::capture(&raw, self.length_unit_scale));
         let result = if opening { self.consolidate(raw) } else { self.consolidate_operand(raw) };
+        let result = self.retry_operand_in_metres_if_torn(host_mesh, opening_mesh, raw_ref, result);
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
             return GroupCut::Rejected(GroupReject::InvalidOutput);

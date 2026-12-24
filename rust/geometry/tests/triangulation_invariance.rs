@@ -2699,17 +2699,32 @@ fn issue_8051_office_thin_patch_retention_preserves_existing_hosts() {
         let stats = edge_stats(&mesh);
         let exact = edge_stats_exact(&mesh);
         let triangles = mesh.indices.len() / 3;
-        eprintln!("office #{id}: open={} strict={} triangles={triangles}; exact open={} strict={}",
+        let volume = mesh.indices.chunks_exact(3).map(|t| {
+            let p = |i: u32| {
+                let b = i as usize * 3;
+                [mesh.positions[b] as f64, mesh.positions[b + 1] as f64, mesh.positions[b + 2] as f64]
+            };
+            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+            (a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+        }).sum::<f64>().abs();
+        eprintln!("office #{id}: open={} strict={} triangles={triangles} vol={volume:.6}; exact open={} strict={}",
             stats.open, stats.strict, exact.open, exact.strict);
-        (id, stats, triangles)
+        (id, stats, exact, triangles, volume)
     });
-    let (_, ref torn, triangles) = rows[0];
-    // This host was already torn; lower edge counts alone cannot justify
-    // deleting more of its surface (the committed census's existing rule).
-    assert!(torn.open <= 9 && torn.strict <= 10 && triangles >= 67,
-        "office #92642 lost geometry or worsened its existing boundary: open={}, strict={}, triangles={triangles}",
-        torn.open, torn.strict);
-    let (_, ref closed, triangles) = rows[1];
+    let (_, ref host_92642, ref exact_92642, triangles, volume) = rows[0];
+    // #14671 closed #92642 by retrying the torn millimetre step-3 cut in metres,
+    // eliminating the 54 um razor wedge (68 -> 24 tris at step 3, 44 tris final)
+    // while retaining the full solid (~0.117 m3).
+    assert_eq!((host_92642.open, host_92642.strict), (0, 0),
+        "office #92642 must be closed after #14671: open={}, strict={}, triangles={triangles}",
+        host_92642.open, host_92642.strict);
+    assert_eq!((exact_92642.open, exact_92642.strict), (0, 0),
+        "office #92642 must be strictly closed after #14671");
+    assert!(triangles >= 44 && volume > 0.11,
+        "office #92642 lost geometry: triangles={triangles}, volume={volume:.6}");
+    let (_, ref closed, _, triangles, _) = rows[1];
     assert!(triangles > 0, "office #94664 must retain its solid");
     assert_eq!((closed.open, closed.strict), (0, 0),
         "office #94664 must retain its previously paired boundary");

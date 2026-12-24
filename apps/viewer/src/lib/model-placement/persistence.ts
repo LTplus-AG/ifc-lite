@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { rtcConvergeAction } from '@ifc-lite/geometry/rtc-rebase';
+import { carriesGpuInstancedGeometry, rtcConvergeAction } from '@ifc-lite/geometry/rtc-rebase';
 import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import { isMeshlessLandXml, meshBearingFrame } from '@/lib/render-frame/meshlessLandXml';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
@@ -232,6 +232,13 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
   if (previous) {
     try {
       const old = parsePlacementManifest(previous);
+      // A record that can be from either of two frames stays as it is, whatever else is changed (#14889). Once it was
+      // replaced by a new rotation and that is undone, it is written again.
+      const unknown = new Set([...state.models].flatMap(([id, model]) => state.modelPlacement.placements.get(id)?.frameUnknown ? [model.sourceContentHash] : []));
+      for (const entry of old.models) {
+        if (entry.rotation?.angle && !entry.pivotOffset && unknown.has(entry.sourceContentHash ?? undefined)) incoming.delete(entry.sourceContentHash);
+      }
+      manifest.models = manifest.models.filter((entry) => incoming.has(entry.sourceContentHash));
       const kept = old.models.filter((entry) => !incoming.has(entry.sourceContentHash));
       const loaded = new Set([...state.models.values()].map((model) => model.sourceContentHash));
       // Loaded sources first: one that has not been read yet must not fall to the limit below.
@@ -274,6 +281,15 @@ function withPivotOffset(entry: PlacementManifestEntry, model: FederatedModel, {
   return from(moves ? { ...geometry.coordinateInfo, wasmRtcOffset: { ...anchor } } : geometry.coordinateInfo);
 }
 
+/**
+ * Whether `entry` can be from either of two frames: an earlier viewer drew a model that cannot be moved in the workspace's
+ * frame when it was opened after the model that gives that frame, and in its own when it was opened before.
+ */
+function frameUnknown(entry: PlacementManifestEntry, model: FederatedModel, { workspace }: RecordFrames): boolean {
+  if (entry.pivotOffset || !entry.rotation?.angle || !realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: workspace } })) return false;
+  return hasInstancedShards(model.id) || (!!model.geometryResult && carriesGpuInstancedGeometry(model.geometryResult));
+}
+
 /** A heading that was restored while its model is loading: the frame the model stands in may not be known yet. */
 export interface LoadingPivot {
   entry: PlacementManifestEntry;
@@ -295,7 +311,7 @@ const pivotShift = (entry: PlacementManifestEntry, model: FederatedModel, frames
  * state says. `save` says that a record was read for good in another frame than it was found in, which has none yet.
  */
 export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: ViewerState, ended?: string): { modelPlacement: PlacementState; save: boolean } {
-  const deltas = new Map<string, Translation>(), read = new Map<string, ModelPlacement['unread']>();
+  const deltas = new Map<string, Translation>(), read = new Map<string, ModelPlacement['unread']>(), unknown = new Set<string>();
   let save = false;
   for (const [id, kept] of loading) {
     const model = state.models.get(id), placement = state.modelPlacement.placements.get(id);
@@ -307,6 +323,7 @@ export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: V
     if (!placement.unread) continue;
     const failed = isLoading(model) || model.loadState === 'error';
     read.set(id, failed ? 'failed' : undefined);
+    if (!failed && frameUnknown(kept.entry, model, kept.frames)) unknown.add(id);
     save ||= !failed && kept.key !== placementFrameKey(state);
   }
   let modelPlacement = rebasePlacementPivots(state.modelPlacement, deltas);
@@ -314,7 +331,7 @@ export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: V
     const placements = new Map(modelPlacement.placements);
     for (const [id, unread] of read) {
       const { unread: _guess, ...placement } = placementFor(modelPlacement, id);
-      placements.set(id, unread ? { ...placement, unread } : placement);
+      placements.set(id, unread ? { ...placement, unread } : unknown.has(id) ? { ...placement, frameUnknown: true } : placement);
     }
     modelPlacement = { ...modelPlacement, placements, revision: modelPlacement.revision + 1 };
   }
@@ -343,7 +360,7 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): {
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>): Map<string, ModelPlacement> {
   const saved = savedManifest(storage, state);
   if (!saved) return new Map();
-  const manifest = parsePlacementManifest(saved.text), frames = recordFrames(state), unread = new Set<string>();
+  const manifest = parsePlacementManifest(saved.text), frames = recordFrames(state), unread = new Set<string>(), unknown = new Set<string>();
   manifest.models = manifest.models.flatMap((record) => {
     const models = [...state.models].filter(([, model]) => model.sourceContentHash === record.sourceContentHash);
     if (record.sourceContentHash === null || models.length !== 1) return [];
@@ -358,10 +375,11 @@ export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, st
     if (loading && entry.rotation?.angle && isLoading(model)) {
       loading.set(id, { entry: record, frames, key: placementFrameKey(state), shift: pivotShift(record, model, frames, state) });
       if (!record.pivotOffset) unread.add(id);
-    }
+    } else if (frameUnknown(record, model, frames)) unknown.add(id);
     return [entry];
   });
   const restored = resolvePlacementManifest(manifest, new Map([...state.models].map(([id, model]) => [id, standing(model, state)])), saved.frame);
+  for (const id of unknown) { const placement = restored.get(id); if (placement) restored.set(id, { ...placement, frameUnknown: true }); }
   for (const id of unread) { const placement = restored.get(id); if (placement) restored.set(id, { ...placement, unread: 'loading' }); }
   return restored;
 }

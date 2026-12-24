@@ -16,6 +16,14 @@ export interface ModelPlacement {
    * guess (#14889). While `loading`, the model's place cannot be changed (`loading-refusal.ts`). If the load `failed`, it
    * can, for this session. Nothing is saved for either, so the record stays. */
   unread?: 'loading' | 'failed';
+  /** Read from a record that does not say where its pivot was measured from, and that can be from either of two frames,
+   * because the model cannot be moved onto the shared one (#14889). The record stays as it is until a new rotation is set or it is reset. */
+  frameUnknown?: true;
+}
+
+/** `placement` with a rotation given now, whose pivot is measured from the frame the model stands in. */
+export function turnedPlacement({ frameUnknown: _old, ...placement }: ModelPlacement, translation: Translation, rotation: ModelRotation): ModelPlacement {
+  return { ...placement, translation, rotation };
 }
 
 function samePlacement(a: ModelPlacement, b: ModelPlacement): boolean {
@@ -169,7 +177,7 @@ export function resetPlacements(state: PlacementState, ids: readonly string[]): 
     const placement = placementFor(state, id);
     if (placement.locked) throw new Error('Unlock the selected models before resetting placement.');
     before.set(id, placement);
-    after.set(id, { ...placement, translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION });
+    after.set(id, turnedPlacement(placement, ZERO_TRANSLATION, ZERO_ROTATION));
   }
   return commitPlacements(state, before, after);
 }
@@ -226,7 +234,7 @@ export function rotatePlacements(
     if (rotating.has(id)) assertRenderableTranslation(pivotInModelFrame(normalized.pivot, translation));
     before.set(id, placement);
     after.set(id, rotating.has(id)
-      ? { ...placement, translation, rotation: { angle: normalized.angle, pivot: pivotInModelFrame(normalized.pivot, translation) } }
+      ? turnedPlacement(placement, translation, { angle: normalized.angle, pivot: pivotInModelFrame(normalized.pivot, translation) })
       : { ...placement, translation });
   }
   // The preview's own `before` map is superseded by the one built here.

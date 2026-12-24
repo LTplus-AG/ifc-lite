@@ -18,7 +18,8 @@ export interface PlacementManifestEntry {
   /**
    * Where the pivot is measured from: the offset of the render frame the model stood in ({@link pivotFrameOffset}).
    * The same source can stand in another frame the next time it is opened, by the order of opening and by what it holds
-   * (#14889). Written with a rotation only. Absent in every record of an earlier viewer, and such a viewer ignores it.
+   * (#14889). Written with a rotation only, and not when it is not known (`ModelPlacement.frameUnknown`). Absent in every
+   * record of an earlier viewer, and such a viewer ignores it.
    */
   pivotOffset?: Translation;
   locked: boolean;
@@ -95,7 +96,7 @@ export function makePlacementManifest(
       // Written only when there is a heading to write, so an unrotated
       // workspace produces byte-identical manifests to before this existed.
       rotation: placements.get(instanceId)?.rotation?.angle ? placements.get(instanceId)?.rotation : undefined,
-      pivotOffset: placements.get(instanceId)?.rotation?.angle ? pivotFrameOffset(model) : undefined,
+      pivotOffset: placements.get(instanceId)?.rotation?.angle && !placements.get(instanceId)?.frameUnknown ? pivotFrameOffset(model) : undefined,
       locked: placements.get(instanceId)?.locked ?? false })) };
 }
 

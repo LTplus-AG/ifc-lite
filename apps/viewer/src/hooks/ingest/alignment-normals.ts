@@ -25,3 +25,16 @@ export function alignNormals(normals: Float32Array | number[], transform: Affine
     normals[i + 2] = rz / len;
   }
 }
+
+type PointMap = (x: number, y: number, z: number) => readonly [number, number, number] | null;
+
+/** The linear part of `map` around one point, over a metre along each axis. A reprojection bends far less than a normal can show over a mesh. */
+export function linearMapAt(map: PointMap, x: number, y: number, z: number): AffineTransform3D | null {
+  const at = map(x, y, z), dx = map(x + 1, y, z), dy = map(x, y + 1, z), dz = map(x, y, z + 1);
+  if (!at || !dx || !dy || !dz) return null;
+  return {
+    m00: dx[0] - at[0], m01: dy[0] - at[0], m02: dz[0] - at[0], tx: 0,
+    m10: dx[1] - at[1], m11: dy[1] - at[1], m12: dz[1] - at[1], ty: 0,
+    m20: dx[2] - at[2], m21: dy[2] - at[2], m22: dz[2] - at[2], tz: 0,
+  };
+}

@@ -18,7 +18,7 @@ import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { buildClashCatalog } from '@/lib/clash/clash-catalog';
 import { gatherClashElements } from '@/lib/clash/gather-elements';
-import { runWithReadback, setMeasureReadbackFeedForTest, measureReadbacksIdle } from '@/components/viewer/measureReadbackGate';
+import { hoverWithReadback, runWithReadback, setMeasureReadbackFeedForTest, measureReadbacksIdle } from '@/components/viewer/measureReadbackGate';
 import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useViewerStore } from '@/store';
@@ -29,6 +29,7 @@ import { geometryReleased, withInstancedMeshes, withReleasedExportGeometry } fro
 import { activeGeometryBackingTap, geometryBackingCommand } from './backing-debug-hook';
 import { geometryOwnerNeedsReadback } from './geometry-owner-residency';
 import { GeometryUnavailableError } from './geometry-readback';
+import { readbackFeeder } from './readback-measure';
 import { ReadbackRaycastFeeder, type ReadbackRaycastHost } from './readback-raycast-feeder';
 import type { TapState } from './store-backing-tap';
 
@@ -159,4 +160,81 @@ it('with a stored copy, a clash run and an export have the shapes of both models
   hit = 101;
   assert.equal(await feeder.prepare(0, 0), 'resident');
   assert.equal(fed.at(-1), undefined);
+});
+
+it('real gate accepts resident clicks and hovers in a mixed scene while still fencing stale results', async () => {
+  releaseThenAddB();
+  const bWallId = model('B').geometryResult!.meshes[0].expressId;
+  let pickCalls = 0;
+  const renderer = {
+    pick: async () => {
+      pickCalls++;
+      return { expressId: bWallId, modelIndex: indexOf('B'), worldXYZ: { x: 0, y: 0, z: 0 } };
+    },
+    getScene: () => scene,
+    getPickGeometryRevision: () => 0,
+    readbackRaycastViewKey: () => 'v1',
+    setReadbackRaycastMeshes: () => {},
+  } as unknown as Renderer;
+
+  // Placement click on resident model B through the real gate must succeed on the first pick.
+  let placed = false;
+  let skipped = false;
+  assert.equal(
+    runWithReadback(renderer, 10, 10, {}, () => { placed = true; }, () => true, 'placement', () => { skipped = true; }),
+    true,
+  );
+  await measureReadbacksIdle();
+  assert.equal(placed, true, 'mixed-scene click on resident model B must place');
+  assert.equal(skipped, false, 'mixed-scene click on resident model B must not discard');
+  assert.equal(pickCalls, 1, 'valid resident answer must not loop through retries');
+
+  // Hover on resident model B through the real gate must refresh preview without clearing.
+  let hoverRan = false;
+  let hoverCleared = false;
+  hoverWithReadback(renderer, 10, 10, {}, () => { hoverRan = true; }, () => true, () => { hoverCleared = true; });
+  for (let i = 0; i < 40 && !hoverRan; i++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(hoverRan, true, 'mixed-scene hover on resident model B must run');
+  assert.equal(hoverCleared, false, 'mixed-scene hover on resident model B must not clear');
+
+  // Stale-result protection: invalidating the feeder right after prepare() resolves 'resident' forces a re-pick.
+  const feeder = readbackFeeder(renderer);
+  const origPrepare = feeder.prepare.bind(feeder);
+  let clearOnce = true;
+  feeder.prepare = (...args) => {
+    const p = origPrepare(...args);
+    if (clearOnce) {
+      clearOnce = false;
+      void p.then((outcome) => {
+        if (outcome === 'resident') {
+          useViewerStore.setState((s) => ({ geometryContentVersion: s.geometryContentVersion + 1 }));
+        }
+      });
+    }
+    return p;
+  };
+  try {
+    pickCalls = 0;
+    let retriedPlaced = false;
+    let retriedSkipped = false;
+    runWithReadback(renderer, 10, 10, {}, () => { retriedPlaced = true; }, () => true, 'placement', () => { retriedSkipped = true; });
+    await measureReadbacksIdle();
+    assert.equal(retriedPlaced, true, 'stale resident answer retries and places');
+    assert.equal(retriedSkipped, false);
+    assert.equal(pickCalls, 2, 'invalidated resident answer must re-pick before acting');
+
+    clearOnce = true;
+    pickCalls = 0;
+    let retriedHover = false;
+    hoverWithReadback(renderer, 10, 10, {}, () => { retriedHover = true; }, () => true, () => {});
+    for (let i = 0; i < 40 && !retriedHover; i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(retriedHover, true, 'stale resident hover retries and runs');
+    assert.equal(pickCalls, 2, 'invalidated resident hover must re-pick before running');
+  } finally {
+    feeder.prepare = origPrepare;
+  }
 });

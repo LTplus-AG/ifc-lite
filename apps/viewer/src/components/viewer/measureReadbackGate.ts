@@ -39,8 +39,9 @@ export function setMeasureReadbackFeedForTest(next: Feed | null): void { feed = 
 /** Synchronously verify that a resolved feed outcome has not been cleared before acting. */
 function stillCurrent(renderer: Renderer, outcome: string): boolean {
   if (feed !== realFeed) return true;
-  if (outcome === 'fed') return readbackModule?.readbackStillCurrent(renderer) === true;
-  if (outcome === 'resident') return !sceneNeedsMeasureReadback(renderer);
+  if (outcome === 'fed' || outcome === 'resident') {
+    return readbackModule?.readbackStillCurrent(renderer, outcome) === true;
+  }
   return true;
 }
 

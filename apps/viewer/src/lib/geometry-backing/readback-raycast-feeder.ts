@@ -86,7 +86,8 @@ function instancedModelIndex(scene: object, expressId: number): number | undefin
 export class ReadbackRaycastFeeder {
   private leases: MeshLease[] = [];
   private controller: AbortController | undefined;
-  private installed = false;
+  private currentOutcome: 'fed' | 'resident' | null = null;
+  private currentView: string | undefined;
   lastOutcome: FeedOutcome = 'resident';
   lastError: Error | undefined;
 
@@ -131,6 +132,8 @@ export class ReadbackRaycastFeeder {
       if (!sceneGeometryReleased(this.host) && (modelIndex === undefined
         ? !scene.getInstancedEntityBounds(hit.expressId) : !modelInstancesReleased(scene as GeometryOwnerScene, modelIndex))) {
         this.swap([], []);
+        this.currentOutcome = 'resident';
+        this.currentView = view;
         return this.finish('resident');
       }
       const modelId = this.owner(hit.expressId);
@@ -229,7 +232,8 @@ export class ReadbackRaycastFeeder {
         return this.finish('cancelled');
       }
       this.swap(leases, meshes, { x, y });
-      this.installed = true;
+      this.currentOutcome = 'fed';
+      this.currentView = view;
       return this.finish('fed');
     } catch (error) {
       if (signal.aborted || error instanceof ShapesMovedError) return this.finish('cancelled');
@@ -248,15 +252,18 @@ export class ReadbackRaycastFeeder {
   }
 
   private swap(leases: MeshLease[], meshes: MeshData[], at?: { x: number; y: number }): void {
-    this.installed = false;
+    this.currentOutcome = null;
+    this.currentView = undefined;
     this.host.setReadbackRaycastMeshes(meshes.length > 0 ? meshes : null, at);
     for (const lease of this.leases) lease.release();
     this.leases = leases;
   }
 
-  /** Whether `'fed'` readback meshes are still installed on the renderer (not cleared since). */
-  isInstalled(): boolean {
-    return this.installed;
+  /** Whether a resolved `'fed'` or `'resident'` outcome is still current (not cleared or superseded). */
+  isCurrent(outcome: 'fed' | 'resident'): boolean {
+    if (this.currentOutcome !== outcome) return false;
+    if (outcome === 'resident' && sceneGeometryReleased(this.host)) return false;
+    return this.currentView === this.host.readbackRaycastViewKey?.();
   }
 
   /** Drop readback pieces and leases (tool closed, model changed). */

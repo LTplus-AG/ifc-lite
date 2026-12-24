@@ -13,8 +13,9 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useViewerStore } from '@/store';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { ReadbackRaycastFeeder, type FeedOutcome } from './readback-raycast-feeder';
-import { sceneHoldsReleasedShapes } from './scene-released';
+import { hasVisibleStoredFlatModels, sceneHoldsReleasedShapes } from './scene-released';
 import { feedStoredMeasureReadback, storedMeasureFeeder } from './stored-measure-readback';
+import { storedSceneRead } from './stored-scene-read';
 
 const feeders = new WeakMap<Renderer, ReadbackRaycastFeeder>();
 
@@ -58,8 +59,10 @@ export function feedReadbackAt(renderer: Renderer, x: number, y: number,
   return feedStoredMeasureReadback(renderer);
 }
 
-/** Whether a `'fed'` readback is still installed on `renderer` (not cleared before the caller acted). */
-export function readbackStillCurrent(renderer: Renderer): boolean {
-  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).isInstalled();
+/** Whether a resolved `'fed'` or `'resident'` readback is still current on `renderer` before acting. */
+export function readbackStillCurrent(renderer: Renderer, outcome: 'fed' | 'resident'): boolean {
+  if (storedSceneRead()) return false;
+  if (sceneHoldsReleasedShapes(renderer)) return readbackFeeder(renderer).isCurrent(outcome);
+  if (outcome === 'resident') return !hasVisibleStoredFlatModels();
   return storedMeasureFeeder(renderer).isInstalled();
 }

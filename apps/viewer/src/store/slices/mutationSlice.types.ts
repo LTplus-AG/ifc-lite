@@ -16,6 +16,7 @@ import type { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { AuthoredElement } from './authoredElement.js';
 import type { CostUndoMethods } from './mutation-cost-undo.js';
+import type { RemoteChange } from './mutation-history-gone.js';
 import type { RemovedMeshStash } from './mutation-mesh-stash.js';
 import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
 
@@ -260,7 +261,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   canUndo: (modelId: string) => boolean;
   /** Check if redo is available */
   canRedo: (modelId: string) => boolean;
-  /** Clears history for a peer-edited entity (#5223). */ invalidateHistoryForEntity: (modelId: string, entityId: number) => void;
+  /** Takes out the steps that would overwrite what a peer changed on an entity (#5223): `change`, or anything on it. */
+  invalidateHistoryForEntity: (modelId: string, entityId: number, change?: RemoteChange) => void;
 
   // Actions - Change Sets
   /** Create a new change set */

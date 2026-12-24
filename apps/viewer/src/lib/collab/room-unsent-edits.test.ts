@@ -194,17 +194,18 @@ describe('what a rebuild carries over (#14866)', () => {
   it('never undoes something else in place of a step that is gone', async (t) => {
     const room = await join(t);
     state().setQuantity(room.modelId, room.id(WALL), 'Qto', 'Length', 12.5, QuantityType.Length);
-    // Newer, and sent: a rebuild takes its undo step.
+    // Newer, and sent. Someone else then changes the same value, so its step goes (#14874).
     state().setProperty(room.modelId, room.id(OTHER), 'Pset_Own', 'Status', 'Sent', PropertyValueType.Label);
-    await room.rebuild();
-    state().undo(room.modelId);
-    assert.equal(quantity(room), 12.5, 'the older quantity is not undone in its place');
+    await room.rebuild((doc) => collab.setPropertyValue(doc, room.path(OTHER), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Theirs' }));
     // A step made since is undone, and only that one.
     state().setQuantity(room.modelId, room.id(WALL), 'Qto', 'Length', 13, QuantityType.Length);
     state().undo(room.modelId);
     assert.equal(quantity(room), 12.5);
     state().undo(room.modelId);
-    assert.equal(quantity(room), 12.5);
+    assert.equal(quantity(room), 12.5, 'the older quantity is not undone in its place');
+    assert.match(room.said.at(-1)!, /cannot be undone: someone else has changed the same value/);
+    state().undo(room.modelId);
+    assert.equal(quantity(room), undefined, 'the next undo is meant for it');
   });
 
   it('drops an edit whose element someone else removed, says so, and keeps the others', async (t) => {

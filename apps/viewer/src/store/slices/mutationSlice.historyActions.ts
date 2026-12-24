@@ -8,10 +8,8 @@
  * export badge reads, and the reset actions.
  */
 
-import type { Mutation } from '@ifc-lite/mutations';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { movedEntityOf } from './mutation-room-history.js';
-import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
+import { historyWithoutTheirs, sayWhyNot } from './mutation-history-gone.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
@@ -27,9 +25,9 @@ type HistoryActions = Pick<MutationSlice,
 
 export const createHistoryActions = (set: MutationSet, get: MutationGet, api: MutationApi): HistoryActions => ({
   // Undo/Redo
-  undo: (modelId) => replayHistory(get, set, api, modelId, 'undo'),
+  undo: (modelId) => { if (!sayWhyNot(get(), modelId, 'undo')) replayHistory(get, set, api, modelId, 'undo'); },
 
-  redo: (modelId) => replayHistory(get, set, api, modelId, 'redo'),
+  redo: (modelId) => { if (!sayWhyNot(get(), modelId, 'redo')) replayHistory(get, set, api, modelId, 'redo'); },
 
   canUndo: (modelId) => {
     const stack = get().undoStacks.get(modelId);
@@ -41,23 +39,8 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     return stack ? stack.length > 0 : false;
   },
 
-  invalidateHistoryForEntity: (modelId, entityId) => set((s) => {
-    // A move's mutation is its placement point's, so a recorded move of this entity goes too, with the rest of its
-    // batch: an undo of half a move would revert its regenerated rooms or refits and leave the element moved (#10810).
-    // So does a batch that adds or deletes records: undoing what is left of an add would take the placement and shape
-    // out from under the element the peer changed (#14700). Any other batch keeps the members the peer did not touch.
-    const hit = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
-    const stacks = [...(s.undoStacks.get(modelId) ?? []), ...(s.redoStacks.get(modelId) ?? [])];
-    const isWhole = (m: Mutation) => movedEntityOf(m) !== undefined || m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY';
-    const whole = new Set(stacks.filter(isWhole).map((m) => s.mutationBatchTags.get(m.id)));
-    const batches = new Set(stacks.filter(hit).map((m) => s.mutationBatchTags.get(m.id)).filter((tag) => tag !== undefined && whole.has(tag)));
-    const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
-      (m) => hit(m) || batches.has(s.mutationBatchTags.get(m.id) ?? ''));
-    // Whatever the patch removed from this model's undo stack also leaves its change sets.
-    if (!patch.undoStacks) return patch;
-    const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));
-    return { ...patch, ...dropFromChangeSets(s, (s.undoStacks.get(modelId) ?? []).filter((m) => !kept.has(m.id))) };
-  }),
+  invalidateHistoryForEntity: (modelId, entityId, change) => set(historyWithoutTheirs(get(), modelId, entityId, change)),
+
   // Change Sets (#6232 D4). Edits are filed by `recordHistory`.
   createChangeSet: (name) => {
     const changeSet = newChangeSet(name);

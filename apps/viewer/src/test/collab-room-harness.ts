@@ -72,7 +72,7 @@ export function fakeSession(doc: RoomDoc): CollabSession {
 /** The owner's real seed, one slot per model, phases recorded. */
 export async function ownerShare(
   doc: RoomDoc,
-  blobStore: collab.MemoryBlobStore,
+  blobStore: collab.BlobStore,
   models: CollabSeedModel[],
   roomModels: ReadonlyMap<string, ModelSlotRef>,
 ) {

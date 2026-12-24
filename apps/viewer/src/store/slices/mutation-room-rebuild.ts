@@ -7,8 +7,8 @@
  *
  * The rebuilt model comes from the document, so the edit view of the old one has to go. The edits the document lacks are
  * applied again to the new view, each on the same element: found by its place in the room, and so are the records a
- * value refers to. A record the room never got is made again, under a new number. Their undo and redo steps come along;
- * those of edits the document holds go, as before.
+ * value refers to. A record the room never got is made again, under a new number. Their undo and redo steps come along,
+ * and so do those of the edits the document holds (`StepCarrier`).
  */
 
 import type { MutablePropertyView, Mutation, IfcAttributeValue } from '@ifc-lite/mutations';
@@ -17,13 +17,20 @@ import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
+import { editedAttribute, editsToCarry, noteOrigin, samePlace, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
+import { hasAppearanceHistoryEntry } from '@/lib/appearance/history.js';
+import { keepOperationOrder } from '@/lib/model-placement/operation-order.js';
 import type { ViewerState } from '../index.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
+import { StepCarrier } from './mutation-history-carry.js';
+import { goneNotice, moveGoneNote, withoutGone, type Direction, type WhyGone } from './mutation-history-gone.js';
+import { isGeorefMutation } from './mutation-history-prune.js';
+import { refile } from './mutation-history-record.js';
+import { noteUnrecorded } from './mutation-replay-log.js';
 import { modelEditTarget, type ModelEditTarget } from './mutation-modelling-records.js';
 import { revertedMutationIds } from './mutation-inverse-registry.js';
 
-type History = Pick<ViewerState, 'undoStacks' | 'redoStacks' | 'changeSets' | 'activeChangeSetId' | 'mutationBatchTags'>;
+type History = Pick<ViewerState, 'undoStacks' | 'redoStacks' | 'changeSets' | 'mutationBatchTags' | 'mutationMeshTranslations'>;
 
 /** Says where a record of the old model is in the new one; null when it is gone, or the room never had it. */
 class Renumbering {
@@ -130,55 +137,78 @@ function createRecords(target: ModelEditTarget, edits: readonly CarriedEdit[], o
   return records;
 }
 
-/**
- * The steps of a stack that can still be offered: those above the last one that is gone, and never part of one user
- * action. A step below it would be undone in its place, and take back something else than the user means.
- */
-function offered(stack: readonly Mutation[], stays: (mutation: Mutation) => boolean, tags: ReadonlyMap<string, string>): Mutation[] {
-  let gone = stack.length - 1;
-  while (gone >= 0 && stays(stack[gone])) gone--;
-  const batch = gone < 0 ? undefined : tags.get(stack[gone].id);
-  return stack.slice(gone + 1).filter(({ id }) => batch === undefined || tags.get(id) !== batch);
-}
-
 /** Undo's counterpart of `applyEdits`: what the undone edits are on the new view, which stays as it is. */
-function redoSteps(view: MutablePropertyView, redo: readonly Mutation[], ids: Renumbering, unsent: (mutation: Mutation) => boolean, tags: ReadonlyMap<string, string>): Mutation[] {
-  const steps = offered(redo, unsent, tags);
-  if (steps.length === 0 || steps.some(({ type }) => type === 'CREATE_ENTITY' || type === 'DELETE_ENTITY')) return [];
+function redoSteps(view: MutablePropertyView, redo: readonly Mutation[], ids: Renumbering): Map<string, Mutation> {
+  const steps = redo.filter((step) => !isRecordStep(step));
+  if (steps.length === 0) return new Map();
   // The last of the stack is redone first.
   const order = steps.map((mutation) => ({ mutation })).reverse();
-  const records = view.prepareAtomic((draft) => structuredClone([...applyEdits(draft, order, ids)])).result;
-  const byId = new Map(records);
-  return steps.flatMap(({ id }) => byId.get(id) ?? []);
+  return new Map(view.prepareAtomic((draft) => structuredClone([...applyEdits(draft, order, ids)])).result);
 }
 
-/** Put the carried steps back where they were among those that stayed. */
-function restoreHistory(before: History, now: ViewerState, modelId: string, records: ReadonlyMap<string, Mutation>, redo: Mutation[]): Partial<ViewerState> {
-  const merge = (old: readonly Mutation[], kept: readonly Mutation[]): Mutation[] => {
-    const stayed = new Map(kept.map((mutation) => [mutation.id, mutation]));
-    return old.flatMap((mutation) => records.get(mutation.id) ?? stayed.get(mutation.id) ?? []);
+/** What each step of both stacks is on the rebuilt model, or why it is gone. */
+type NextStep = (step: Mutation, direction: Direction) => Mutation | WhyGone;
+
+/** Put the steps back in their order. Those that are gone are told to `withoutGone`, and never part of one user action. */
+function restoreHistory(before: History, now: ViewerState, modelId: string, nextOf: NextStep, unsaved: boolean, isSent: (step: Mutation) => boolean): Partial<ViewerState> {
+  const tags = new Map(now.mutationBatchTags), moves = new Map(now.mutationMeshTranslations), undone = new Map<string, Mutation>();
+  let unsaid: WhyGone | undefined;
+  const restore = (old: readonly Mutation[], direction: Direction): Mutation[] => {
+    const next = new Map(old.map((step) => [step, nextOf(step, direction)] as const)), broken = new Map<string, WhyGone>();
+    for (const [step, result] of next) {
+      const batch = before.mutationBatchTags.get(step.id);
+      if (typeof result === 'string' && batch !== undefined) broken.set(batch, result);
+    }
+    const left = withoutGone(old, (step) => {
+      const result = next.get(step);
+      return typeof result === 'string' ? result : broken.get(before.mutationBatchTags.get(step.id) ?? '');
+    }, before.mutationBatchTags, direction);
+    unsaid ??= left.unsaid;
+    return left.stack.map((step) => {
+      const own = next.get(step) as Mutation, batch = before.mutationBatchTags.get(step.id), move = before.mutationMeshTranslations.get(step.id);
+      if (own !== step) { moveGoneNote(step, own); refile(step, own); keepOperationOrder(step, own); }
+      if (batch !== undefined) tags.set(own.id, batch);
+      if (move && isSent(step)) moves.set(own.id, move);
+      if (direction === 'undo') undone.set(step.id, own);
+      return own;
+    });
   };
-  const stack = before.undoStacks.get(modelId) ?? [], stayed = now.undoStacks.get(modelId) ?? [];
-  const staying = new Set(stayed.map(({ id }) => id));
-  const steps = new Set(offered(stack, ({ id }) => records.has(id) || staying.has(id), before.mutationBatchTags));
-  const undo = merge(stack.filter((mutation) => steps.has(mutation) || staying.has(mutation.id)), stayed);
-  const tags = new Map(now.mutationBatchTags);
-  for (const [old, { id }] of records) {
-    const batch = before.mutationBatchTags.get(old);
-    if (batch !== undefined) tags.set(id, batch);
-  }
+  const undo = restore(before.undoStacks.get(modelId) ?? [], 'undo'), redo = restore(before.redoStacks.get(modelId) ?? [], 'redo');
   const changeSets = new Map(now.changeSets);
   for (const [id, set] of before.changeSets) {
-    const current = changeSets.get(id);
-    if (current && set.mutations.some((mutation) => records.has(mutation.id))) {
-      changeSets.set(id, { ...current, mutations: merge(set.mutations, current.mutations) });
+    const current = changeSets.get(id), stayed = new Map(current?.mutations.map((mutation) => [mutation.id, mutation]));
+    if (current && set.mutations.some((mutation) => undone.has(mutation.id))) {
+      changeSets.set(id, { ...current, mutations: set.mutations.flatMap((mutation) => undone.get(mutation.id) ?? stayed.get(mutation.id) ?? []) });
     }
   }
   return {
-    undoStacks: new Map(now.undoStacks).set(modelId, undo),
-    redoStacks: redo.length > 0 ? new Map(now.redoStacks).set(modelId, [...now.redoStacks.get(modelId) ?? [], ...redo]) : now.redoStacks,
-    mutationBatchTags: tags, changeSets, dirtyModels: new Set(now.dirtyModels).add(modelId), mutationVersion: now.mutationVersion + 1,
+    undoStacks: new Map(now.undoStacks).set(modelId, undo), redoStacks: new Map(now.redoStacks).set(modelId, redo),
+    mutationBatchTags: tags, mutationMeshTranslations: moves, changeSets, mutationVersion: now.mutationVersion + 1,
+    ...(unsaved ? { dirtyModels: new Set(now.dirtyModels).add(modelId) } : {}),
+    ...(unsaid ? { collabGeometryNotice: goneNotice(unsaid) } : {}),
   };
+}
+
+/** An add or a delete. */
+const isRecordStep = ({ type }: Mutation): boolean => type === 'CREATE_ENTITY' || type === 'DELETE_ENTITY';
+
+/** Whether a later step of `undo` that the room took wrote over a step: the rebuilt model has that later value. */
+function overwrites(undo: readonly Mutation[], view: MutablePropertyView, store: IfcDataStore): (step: Mutation) => boolean {
+  const order = new Map(undo.map((step, index) => [step, index])), sent = new Map<number, Mutation[]>();
+  for (const step of undo) if (wasSent(view, step.id)) sent.set(step.entityId, [...sent.get(step.entityId) ?? [], step]);
+  return (step) => (sent.get(step.entityId) ?? []).some((each) => order.get(each)! > (order.get(step) ?? Infinity) && samePlace(each, step, view, store));
+}
+
+/** `edits` with those that were undone, came over a rebuild that way, and were redone: the view has no record of them. */
+function withRedone(edits: readonly CarriedEdit[], undo: readonly Mutation[], view: MutablePropertyView, overwritten: (step: Mutation) => boolean): CarriedEdit[] {
+  const logged = new Set(view.getMutations().map(({ id }) => id)), order = new Map(undo.map(({ id }, index) => [id, index])), all = [...edits];
+  for (const mutation of undo) {
+    if (logged.has(mutation.id) || wasSent(view, mutation.id) || isRecordStep(mutation) || isGeorefMutation(mutation)
+      || mutation.type === 'SESSION_EDIT' || overwritten(mutation)) continue;
+    const after = all.findIndex((each) => (order.get(each.mutation.id) ?? -1) > order.get(mutation.id)!);
+    all.splice(after < 0 ? all.length : after, 0, { mutation });
+  }
+  return all;
 }
 
 /** An edit as its author knows it: the element's name, and what was changed on it. */
@@ -196,13 +226,19 @@ function describeEdit(mutation: Mutation, view: MutablePropertyView, store: IfcD
 export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string, install: () => void): string[] {
   const get = api.getState, before = get(), old = before.getMutationView(modelId), from = before.models.get(modelId)?.ifcDataStore;
   const reverted = revertedMutationIds(api, modelId);
-  const edits = old && from ? editsToCarry(old, from, reverted) : [];
+  const undo = before.undoStacks.get(modelId) ?? [], redo = before.redoStacks.get(modelId) ?? [];
+  const overwritten = old && from ? overwrites(undo, old, from) : () => false;
+  const edits = old && from ? withRedone(editsToCarry(old, from, reverted), undo, old, overwritten) : [];
   const unsentIds = new Set(edits.filter(({ origin }) => origin === undefined).map(({ mutation }) => mutation.id));
-  const undone = (before.redoStacks.get(modelId) ?? []).filter(({ id }) => reverted.has(id));
+  // An add or a delete that is not among the edits to carry is one the room took, whatever its record was noted as.
+  const isSent = (step: Mutation): boolean => !!old && !unsentIds.has(step.id) && (wasSent(old, step.id) || isRecordStep(step));
+  // These replay on their own, on the view or the state they were made in.
+  const bound = new Set([...undo, ...redo].filter(({ id, type }) => type === 'SESSION_EDIT' || hasAppearanceHistoryEntry(api, id)));
   // Georeference edits stay with the model whatever its elements are numbered.
   before.clearMutationView(modelId, { keepGeoref: true });
   install();
-  const target = edits.length > 0 || undone.length > 0 ? modelEditTarget(get(), modelId) : null;
+  const steps = [...undo, ...redo].some((step) => !isGeorefMutation(step));
+  const target = edits.length > 0 || steps ? modelEditTarget(get(), modelId) : null;
   const lost = (kept: ReadonlyMap<string, Mutation>): string[] => old && from ? [...new Set(edits
     .filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id))
     .map(({ mutation }) => describeEdit(mutation, old, from)))] : [];
@@ -210,9 +246,30 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   const ids = new Renumbering(from, target.dataStore, old);
   const records = createRecords(target, edits, old, ids);
   for (const [id, record] of applyEdits(target.view, edits.filter(({ mutation }) => mutation.type !== 'CREATE_ENTITY'), ids)) records.set(id, record);
-  const redo = redoSteps(target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
-  for (const id of [...records.keys()]) if (!unsentIds.has(id)) records.delete(id);
-  for (const { type, entityId } of records.values()) if (type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);
-  if (records.size > 0 || redo.length > 0) api.setState((now) => restoreHistory(before, now, modelId, records, redo));
+  for (const [id, { type, entityId }] of records) if (unsentIds.has(id) && type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);
+  const again = redoSteps(target.view, redo.filter((step) => !isGeorefMutation(step) && !bound.has(step)), ids);
+  const carrier = new StepCarrier(before, old, from, target.view, target.dataStore);
+  const nextOf: NextStep = (step, direction) => {
+    if (isGeorefMutation(step)) return step;
+    if (bound.has(step)) return 'Lost';
+    if (isSent(step)) {
+      const next = carrier.carry(step, records.get(step.id)?.id);
+      if (typeof next === 'string') return next;
+      noteOrigin(target.view, [next.id], 'sent');
+      noteUnrecorded(next);
+      return next;
+    }
+    // Its record in the new view would go back to the later value that was sent.
+    if (direction === 'undo' && overwritten(step)) return 'Lost';
+    const next = (direction === 'undo' ? records : again).get(step.id);
+    if (!next) return ids.idOf(step.entityId) === null ? 'Removed' : 'Lost';
+    if (direction === 'redo') noteUnrecorded(next);
+    return next;
+  };
+  const unsaved = [...unsentIds].some((id) => records.has(id)) || redo.some((step) => !isSent(step) && again.has(step.id));
+  const now = get(), { modelPlacement, referenceRedo } = now;
+  api.setState(restoreHistory(before, now, modelId, nextOf, unsaved, isSent));
+  // Steps that come back are no new edit, which would end the redo of the moves of whole models.
+  api.setState({ modelPlacement, ...(referenceRedo ? { referenceRedo } : {}) });
   return lost(records);
 }

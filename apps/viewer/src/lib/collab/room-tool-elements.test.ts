@@ -378,6 +378,9 @@ describe('someone else edits part of an add (#14700)', () => {
     const wall = added(add(state(), ELEMENTS[0]));
     const after = records(room, 'added');
     peerRenames(wall);
+    // The first undo says that this step is gone (#14874).
+    state().undo(MODEL);
+    assert.deepEqual(records(room, 'added'), after);
     state().undo(MODEL);
     // The next undo is the column before it: the wall and all its parts are still there.
     const left = records(room, 'added');
@@ -395,7 +398,7 @@ describe('someone else edits part of an add (#14700)', () => {
     const shape = refersTo(room.doc, pathForEntity(room.store, copy)!, 'Representation')!;
     const published = records(room, 'added');
     peerRenames(copy);
-    state().undo(MODEL);
+    for (let step = 0; step < 2; step++) state().undo(MODEL); // The first one says that the copy's step is gone.
     const view = state().mutationViews.get(MODEL)!;
     assert.equal(view.getNewEntity(wall), null);
     assert.ok(view.getNewEntity(copy));
@@ -492,7 +495,7 @@ describe('an undo that cannot go through (#14700)', () => {
     state().mutationViews.get(MODEL)!.setAttribute(group, 'Name', 'Theirs');
     state().invalidateHistoryForEntity(MODEL, group);
     const before = picture(room);
-    state().undo(MODEL);
+    for (let step = 0; step < 2; step++) state().undo(MODEL); // The first one says that the group's step is gone.
     await settleRemesh();
     assert.deepEqual(picture(room), before);
     assert.match(said(messages).join(), /still uses the element.*Nothing was changed/);

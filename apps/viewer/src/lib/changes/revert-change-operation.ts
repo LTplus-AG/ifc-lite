@@ -8,6 +8,7 @@ import type { ViewerState } from '@/store';
 import { hasAppearanceHistoryEntry } from '@/lib/appearance/history';
 import { applyRedoToView, applyUndoToView } from '@/store/slices/mutation-history-apply';
 import { leavesPartialPosition } from '@/lib/geo/complete-position';
+import { undoTopStep } from '@/store/slices/mutation-history-gone';
 import { leavesRecordInUse } from '@/store/slices/mutation-parts-in-use';
 import { georefPatch } from '@/store/slices/mutation-history-replay';
 import { inverseMutationTargets, markReverted } from '@/store/slices/mutation-inverse-registry';
@@ -103,7 +104,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
     const ids = new Set(live.mutations.map(mutation => mutation.id));
     for (const modelId of live.modelIds) {
       const current = store.getState();
-      if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
+      if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) undoTopStep(store, modelId);
       // Refused, since something else still uses what it would remove; the undo has said so.
       if (ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '')) return { ok: false, reason: 'newer-conflict' };
     }

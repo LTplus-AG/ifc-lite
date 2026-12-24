@@ -13,6 +13,13 @@ import { attributeUndoPrior } from '@/lib/actions/model-change-values';
 import { getModelForRef } from './model-compat.js';
 import { mutationViewBaseStore } from '@/utils/configureMutationView';
 
+/** Runs an undo or redo. Whether a step was taken: it can refuse, or only say that the step it would take is gone (#14874). */
+function replayed(store: StoreApi, stack: 'undoStacks' | 'redoStacks', modelId: string, replay: () => void): boolean {
+  const steps = () => store.getState()[stack].get(modelId)?.length ?? 0, before = steps();
+  if (before > 0) replay();
+  return steps() < before;
+}
+
 export function createMutateAdapter(store: StoreApi): MutateBackendMethods {
   const assertCanEdit = (operation: string, modelId: string): void => {
     const denial = mutationDenial(store.getState(), modelId);
@@ -65,21 +72,13 @@ export function createMutateAdapter(store: StoreApi): MutateBackendMethods {
       assertCanEdit('undo', modelId);
       const state = store.getState();
       const normalizedModelId = normalizeMutationModelId(state, modelId);
-      if (state.canUndo?.(normalizedModelId)) {
-        state.undo?.(normalizedModelId);
-        return true;
-      }
-      return false;
+      return replayed(store, 'undoStacks', normalizedModelId, () => state.undo?.(normalizedModelId));
     },
     redo(modelId: string) {
       assertCanEdit('redo', modelId);
       const state = store.getState();
       const normalizedModelId = normalizeMutationModelId(state, modelId);
-      if (state.canRedo?.(normalizedModelId)) {
-        state.redo?.(normalizedModelId);
-        return true;
-      }
-      return false;
+      return replayed(store, 'redoStacks', normalizedModelId, () => state.redo?.(normalizedModelId));
     },
     batchBegin(label: string) {
       openBatches.push({ label, capture: openBackendWriteCapture() });

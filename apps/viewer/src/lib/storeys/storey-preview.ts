@@ -29,6 +29,7 @@ import { planStoreyLevelEdit, readStoreyInventory, type StoreyLevelEdit, type St
 import type { TransactionStore } from '@/lib/commands/modeling/transaction';
 import type { ViewerState } from '@/store';
 import { denialRefusal, transientMutationDenialReason } from '@/store/mutation-permission';
+import { undoTopStep } from '@/store/slices/mutation-history-gone';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { commitStoreyOp, type StoreyOpOutcome } from '@/store/slices/mutation-storey';
 
@@ -125,7 +126,7 @@ export function revertStoreyPreview(store: TransactionStore): StoreyOpOutcome | 
     joinBatches(store, modelId, restoredBatches);
     return null;
   }
-  state.undo(modelId);
+  undoTopStep(store, modelId);
   setRedo(store, modelId, redoBefore);
   return null;
 }

@@ -11,11 +11,11 @@
  */
 
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { noteSlot, type RoundedSlots } from './rounded-records.js';
-import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
+import { noSuchAttribute, notANumber, serializeNamedAttribute, serializePositionalOverride, type OnRejected } from './step-attribute-serializers.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 /**
@@ -45,7 +45,7 @@ export function applyOverlayEntityOverrides(
   attributeOverrides: Map<string, string> | null,
   positionalOverrides: Map<number, IfcAttributeValue> | null,
   schemaVersion: IfcSchemaVersion,
-  onRejected?: (attrName: string, value: string) => void,
+  onRejected?: OnRejected,
   rounded?: RoundedSlots,
 ): string {
   const parsed = splitTopLevelStepArguments(argsText);
@@ -56,12 +56,14 @@ export function applyOverlayEntityOverrides(
     );
   }
   const args = parsed;
-  const attrNames = getAttributeNamesAcrossSchemas(entityType);
+  // By the schema of the file: IFC2X3 orders some classes differently (#14967).
+  const attrNames = getAttributeNamesForSchema(entityType, schemaVersion);
 
   const named: Array<[number, string]> = [];
   for (const [attrName, value] of attributeOverrides ?? []) {
     const index = attrNames.indexOf(attrName);
     if (index >= 0) named.push([index, value]);
+    else onRejected?.(attrName, noSuchAttribute(entityType, schemaVersion));
   }
 
   // Grow to the class's FULL declared arity as soon as any override names a
@@ -91,12 +93,12 @@ export function applyOverlayEntityOverrides(
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
   for (const [index, value] of named) {
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, attrNames[index]));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note));
     // Overlay-created entities take the same rejection: a non-numeric REAL is
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index] ?? `#${index}`, value);
+      onRejected?.(attrNames[index], notANumber(value), value);
       continue;
     }
     args[index] = serialized;

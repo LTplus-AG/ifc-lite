@@ -6,7 +6,7 @@
  * Authored and source-backed reference resolution helpers for {@link EffectiveEntityIndex}.
  */
 
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 
@@ -93,6 +93,7 @@ export function sourceBackedRefGroups(
   retypes: ReadonlyMap<number, { newType: string }>,
   id: number,
   sourceGroups: ReadonlyArray<number | readonly number[] | undefined> | undefined,
+  schema: string | undefined,
 ): ReadonlyArray<number | readonly number[]> | undefined {
   if (!sourceGroups) return undefined;
   const positional = typeof view.getPositionalMutationsForEntity === 'function'
@@ -107,7 +108,7 @@ export function sourceBackedRefGroups(
   const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
   if (attributeMutations.length > 0 && record) {
     const effectiveType = retypes.get(id)?.newType ?? record.type;
-    const names = getAttributeNamesAcrossSchemas(effectiveType);
+    const names = getAttributeNamesForSchema(effectiveType, schema);
     for (const { name, value } of attributeMutations) {
       const index = names.indexOf(name);
       if (index >= 0) effective[index] = groupFromAttributeValue(value);
@@ -128,9 +129,10 @@ function authoredAttribute(
   id: number,
   type: string,
   attrName: string,
-  created?: readonly IfcAttributeValue[],
+  created: readonly IfcAttributeValue[] | undefined,
+  schema: string | undefined,
 ): { value: IfcAttributeValue | string | undefined } | undefined {
-  const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
+  const slot = getAttributeNamesForSchema(type, schema).indexOf(attrName);
   if (slot < 0) return { value: undefined };
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.has(slot)) return { value: positional.get(slot) };
@@ -148,9 +150,10 @@ export function effectiveSingleRef(
   attrName: string,
   sourceRef?: number,
   created?: readonly IfcAttributeValue[],
+  schema?: string,
 ): number | undefined {
   if (!type) return undefined;
-  const authored = authoredAttribute(view, id, type, attrName, created);
+  const authored = authoredAttribute(view, id, type, attrName, created, schema);
   return authored ? authoredSingleRef(authored.value) : sourceRef;
 }
 
@@ -163,9 +166,10 @@ export function effectiveListRefs(
   attrName: string,
   sourceRefs: readonly number[] = [],
   created?: readonly IfcAttributeValue[],
+  schema?: string,
 ): readonly number[] {
   if (!type) return [];
-  const authored = authoredAttribute(view, id, type, attrName, created);
+  const authored = authoredAttribute(view, id, type, attrName, created, schema);
   if (!authored) return sourceRefs;
   return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
 }

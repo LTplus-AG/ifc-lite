@@ -46,7 +46,7 @@
 import { ifcSharedVerticalDatumApplied, modelUnknownVerticalPolicy } from './ifcGeorefAssumptions.js';
 import type { FederatedModel, PreAlignmentSnapshot } from '../../store/index.js';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
-import { InstanceAlignmentPass, measureLoadedInstances } from '../../lib/geo/instance-alignment.js';
+import { InstanceAlignmentPass, type MeasureInstances } from '../../lib/geo/instance-alignment.js';
 import type { GeorefMutationDataLike } from '../../lib/geo/effective-georef.js';
 import { alignGeometryToReference, alignmentReferenceRecord, type ModelSpatialPlacement } from './federationAlign.js';
 import {
@@ -264,6 +264,8 @@ async function stageFederation<M extends RealignableModel>(
   edits: ReadonlyMap<string, GeorefMutationDataLike>,
 ): Promise<{ anchorGeoref: ModelSpatialPlacement; staged: StagedModel[] }> {
   const { anchorModelId, resolveGeoref } = params;
+  // Loaded before anything is staged: without it no model may move, and nothing after the staging waits for it.
+  const { measureLoadedInstances } = await import('../../lib/geo/instance-measure.js');
   // The anchor FIRST, and restored rather than skipped (#2007).
   const anchor = stageAnchor(anchorModelId, anchorModel);
   // Extracted from the RESTORED anchor. Replacing just `coordinateInfo` is not
@@ -278,7 +280,7 @@ async function stageFederation<M extends RealignableModel>(
   const anchorGeoref = canonicalRendererPlacement(rawAnchorGeoref);
   const staged = [anchor];
   for (const [modelId, model] of models) {
-    if (modelId !== anchorModelId) staged.push(await stageModel(params, modelId, model, anchorGeoref, edits.get(modelId)));
+    if (modelId !== anchorModelId) staged.push(await stageModel(params, modelId, model, anchorGeoref, edits.get(modelId), (map) => measureLoadedInstances(modelId, map)));
   }
   return { anchorGeoref, staged };
 }
@@ -304,7 +306,7 @@ function stageAnchor(modelId: string, model: RealignableModel): StagedModel {
 
 async function stageModel<M extends RealignableModel>(
   params: RealignFederationParams<M>, modelId: string, model: M, anchorGeoref: ModelSpatialPlacement,
-  edits: GeorefMutationDataLike | undefined,
+  edits: GeorefMutationDataLike | undefined, measure: MeasureInstances,
 ): Promise<StagedModel> {
   const live = model.geometryResult;
   // Say so, rather than leaving the badge from the PREVIOUS anchor. A model
@@ -337,7 +339,7 @@ async function stageModel<M extends RealignableModel>(
 
   const assumeIfc = !document && params.assumeIfcSharedVerticalDatum === true;
   const unknownVertical = modelUnknownVerticalPolicy(model, georef.spatialReference, anchorGeoref.spatialReference, assumeIfc);
-  const instances = new InstanceAlignmentPass((map) => measureLoadedInstances(modelId, map));
+  const instances = new InstanceAlignmentPass(measure);
   const status = await alignGeometryToReference(staged, georef, anchorGeoref, {
     allowEmptyGeometry: document !== undefined,
     unknownVertical,

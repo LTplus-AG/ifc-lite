@@ -359,13 +359,16 @@ it('never gives parts from before and after a re-alignment in one read', async (
   for (const instance of shard.instances) instance.entityId = globalId(ADDED);
   const again = () => useViewerStore.setState(({ models }) => ({ models: new Map([...models].map(([id, m]) => [id,
     m.instanceAlignment ? { ...m, instanceAlignment: { ...m.instanceAlignment, frame: { map: (x: number, y: number, z: number): [number, number, number] => [x + 5, y, z] } } } : m])) }));
-  const backing = (between: () => void) => ({ modelId: `${ADDED}\u00011`, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0, 1] },
-    reader: { async *instancedShards() { yield shard; between(); yield shard; } } } as unknown as ModelGeometryBacking);
-  const drawing = async (between: () => void) => { let count = 0; for await (const group of materializeBackedOccurrences(backing(between), index, () => true)) count += group.length; return count; };
+  const backing = (between: () => void, closing: () => void = () => undefined) => ({ modelId: `${ADDED}\u00011`, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0, 1] },
+    reader: { async *instancedShards() { try { yield shard; between(); yield shard; } finally { await Promise.resolve(); closing(); } } } } as unknown as ModelGeometryBacking);
+  const drawing = async (between: () => void, closing?: () => void) => { let count = 0; for await (const group of materializeBackedOccurrences(backing(between, closing), index, () => true)) count += group.length; return count; };
   assert.equal((await readInstancedOccurrences(backing(() => undefined), new Set([globalId(ADDED)]), index)).length, 2);
   assert.equal(await drawing(() => undefined), 2);
   await assert.rejects(readInstancedOccurrences(backing(again), new Set([globalId(ADDED)]), index), ShapesMovedError);
   await assert.rejects(drawing(again), ShapesMovedError);
+  // Both have all parts by then, and only the reader is still closing.
+  await assert.rejects(readInstancedOccurrences(backing(() => undefined, again), new Set([globalId(ADDED)]), index), ShapesMovedError);
+  await assert.rejects(drawing(() => undefined, again), ShapesMovedError);
 });
 
 // In their own files both parts lie in the same place, so only the alignment tells the two cases apart.

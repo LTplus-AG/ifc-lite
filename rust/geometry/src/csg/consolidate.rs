@@ -7,6 +7,7 @@ use nalgebra::{Point3, Vector3};
 mod buckets;
 mod candidates;
 mod conform;
+mod exact_boundary;
 mod plans;
 mod plan;
 mod recovery;
@@ -24,6 +25,7 @@ use super::ClippingProcessor;
 use conform::{count_open_boundary_edges_at, open_edge_endpoints_at};
 #[cfg(test)]
 use conform::{build_seam_map, conform_plans, PlanBucket};
+use exact_boundary::count_open_boundary_edges_exact;
 use ring_ops::floor_pow2;
 #[cfg(test)]
 use ring_ops::{ring_is_noise, weld_near_coincident_2d};
@@ -365,33 +367,6 @@ fn complete_conformed_candidate(
     candidate.indices = original;
     candidate.clean_degenerate_watertight();
     closed(&candidate).then_some(candidate)
-}
-
-fn count_open_boundary_edges_exact(mesh: &Mesh) -> usize {
-    let mut vertices: rustc_hash::FxHashMap<[u32; 3], u32> = Default::default();
-    let mut id_of = |index: usize| -> u32 {
-        let base = index * 3;
-        let key = [
-            mesh.positions[base].to_bits(),
-            mesh.positions[base + 1].to_bits(),
-            mesh.positions[base + 2].to_bits(),
-        ];
-        let next = vertices.len() as u32;
-        *vertices.entry(key).or_insert(next)
-    };
-    let mut balance: rustc_hash::FxHashMap<(u32, u32), i32> = Default::default();
-    for triangle in mesh.indices.chunks_exact(3) {
-        let ids = [
-            id_of(triangle[0] as usize),
-            id_of(triangle[1] as usize),
-            id_of(triangle[2] as usize),
-        ];
-        for (a, b) in [(ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])] {
-            let (edge, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
-            *balance.entry(edge).or_default() += sign;
-        }
-    }
-    balance.values().filter(|&&value| value != 0).count()
 }
 
 #[cfg(test)]

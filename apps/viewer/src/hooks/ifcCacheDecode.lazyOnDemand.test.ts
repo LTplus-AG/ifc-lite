@@ -105,7 +105,7 @@ describe('cache hit on-demand maps', () => {
     assert.deepEqual(dataStore.onDemandQuantityMap?.get(10), [33, 31]);
     const values = (store: { getProperties(id: number): Array<{ properties: Array<{ value: unknown }> }> }) => store.getProperties(10).map((set) => set.properties[0]?.value);
     assert.deepEqual(values(dataStore), values(fresh));
-    assert.deepEqual(values(dataStore), ['v25', 'v21', 'v23']);
+    assert.deepEqual(values(dataStore), ['v24', 'v20', 'v22'], 'the values of #25, #21 and #23');
   });
 
   it('an assignment replaces a map as a plain field', async () => {

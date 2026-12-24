@@ -234,6 +234,7 @@ fn emit<W: Write>(
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
+    pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(&target));
     pass.warnings.extend(src.duplicates.iter().map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)));
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
@@ -247,6 +248,7 @@ fn emit<W: Write>(
     prepare::prepare_edited_lines(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
+    super::counts::note_records(&mut pass);
 
     let typed_properties = src.preserve_latin1 || (crate::schema_typed_properties::applies(&source_label, &target)
         && (!pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()));

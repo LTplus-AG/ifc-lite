@@ -6,6 +6,7 @@ import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
 import { serializeNominalValue } from './declared-property-type.js';
+import { wholeCountMeasure } from './quantity-count-value.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
@@ -63,7 +64,7 @@ export function patchSourceProperty(
   const properties = sets.length === 1 ? sets[0].properties.filter((property) => property.name === name) : [];
   if (properties.length !== 1) return undefined;
   const [property] = properties;
-  const replacement = serializeNominalValue(property.value, property.type, property.dataType);
+  const replacement = wholeCountMeasure(serializeNominalValue(property.value, property.type, property.dataType), store.schemaVersion);
   if (replacement.startsWith('(')) return undefined;
 
   const index = getCompleteEntityIndex(store);

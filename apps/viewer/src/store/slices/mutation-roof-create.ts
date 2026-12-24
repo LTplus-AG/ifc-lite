@@ -28,6 +28,6 @@ export function createRoofIn(store: ModellingStore, modelId: string, storeyExpre
   } catch (error) {
     return failedEdit(refusalFrom(error));
   }
-  store.getState().recordAuthoredElement(modelId, storeyExpressId, entityId, element, { historyRecorded: true });
+  store.getState().recordAuthoredElement(modelId, storeyExpressId, entityId, element);
   return { expressId: entityId };
 }

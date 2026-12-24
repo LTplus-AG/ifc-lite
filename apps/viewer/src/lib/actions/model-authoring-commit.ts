@@ -165,7 +165,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
     case 'element.split': {
       const scopes = [...tx.store.models].map(([id, model]) => ({ dataStore: model.ifcDataStore, view: tx.store.mutationViews.get(id) }));
       const result = recordModellingCommit(tx.api, modelId, (editor, store) => writeNativeSplit(batch, op, store, editor, resolved.target!, { globalIdScopes: scopes }), tx.batchId);
-      tx.api.getState().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element, { historyRecorded: true });
+      tx.api.getState().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element);
       written.created.push(result.addedId); written.remesh.push(result.sourceId, result.addedId);
       return [{ ...base, globalId: op.target.globalId, field: 'Split', before: JSON.stringify(before.split),
         after: JSON.stringify({ addedGlobalId: result.element.params.GlobalId, leftId: result.leftId, rightId: result.rightId, openings: result.openings }) }];

@@ -11,7 +11,8 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
+import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation, type NewEntity } from '@ifc-lite/mutations';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
@@ -76,6 +77,17 @@ function reportUnreplayable(
 ): void {
   console.warn(`${direction}: ${type} on #${entityId} carries no set snapshot; the view was left unchanged`);
   toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
+}
+
+/**
+ * Whether an added point, placement, profile or shape is still used by a record
+ * outside the undone step. The step's own records are gone by then: undo takes
+ * back the newest first (#14743). An element or relationship always goes.
+ */
+function isUsedHelper(view: MutablePropertyView, { expressId, type }: NewEntity): boolean {
+  if (getAttributeNamesAcrossSchemas(type)[0] === 'GlobalId') return false;
+  for (const user of view.getNewEntitiesReferencing(expressId)) if (user.expressId !== expressId) return true;
+  return view.getAttributeOverrideReferenceCandidates(expressId).some(id => id !== expressId && !view.isDeleted(id));
 }
 
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). */
@@ -163,6 +175,7 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // can restore it. Without this, redo finds an empty stash and becomes
     // a no-op for the create-then-undo-then-redo path.
     const overlay = view.getNewEntity(mutation.entityId);
+    if (overlay && isUsedHelper(view, overlay)) return;
     if (overlay) {
       set((s) => {
         const next = new Map(s.removedNewEntities);
@@ -261,6 +274,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;
+    if (view.hasNewEntity(mutation.entityId)) return; // The undo kept it, because something used it.
     const stashed = get().removedNewEntities.get(stashKey);
     if (stashed) {
       view.restoreNewEntity(stashed);

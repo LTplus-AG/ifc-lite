@@ -100,7 +100,9 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
     if (moved.length === 0) return;
     const run = moved.splice(0);
     set((s) => moveTop(s, direction, modelId, run));
-    markReverted(api, modelId, run, direction === 'undo');
+    // An added record that something still uses stays, and stays a change (#14743).
+    const view = direction === 'undo' ? get().getMutationView(modelId) : null;
+    markReverted(api, modelId, view ? run.filter(({ type, entityId }) => type !== 'CREATE_ENTITY' || !view.hasNewEntity(entityId)) : run, direction === 'undo');
     // Undoing a Revert puts the reverted edit back into effect.
     const targets = inverseMutationTargets(api);
     markReverted(api, modelId, run.flatMap((mutation) => targets.get(mutation.id) ?? []), direction === 'redo');

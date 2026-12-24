@@ -100,3 +100,22 @@ describe.each(Object.entries(KINDS))('%s', (_, kind) => {
     await expect((await replayed(kind, named(kind, 'SPAN', 0.2286))).save()).rejects.toThrow('it would have another size in this file');
   });
 });
+
+it('#15109: StepExporter refuses a bare view loaded before connecting an incompatible file, and keeps the view usable for the matching file', async () => {
+  const source = await open(file(KINDS.Length, named(KINDS.Length, 'FOOT', 0.3)));
+  const target = await open(file(KINDS.Length, siUnit(KINDS.Length, '.CENTI.')));
+  source.view.setQuantity(WALL, 'Qto_Own', 'Size', VALUE, QuantityType.Length);
+
+  const bare = new MutablePropertyView(null, 'm');
+  bare.importMutations(source.view.exportMutations());
+
+  expect(() => new StepExporter(target.store, bare).export({ schema: 'IFC4', applyMutations: true }))
+    .toThrow('the recorded "ft" is 0.3 in SI units');
+  expect(bare.hasQuantityBase()).toBe(false);
+
+  // After the failed export on file B, exporting the same bare view against the matching file A still succeeds.
+  const { content } = new StepExporter(source.store, bare).export({ schema: 'IFC4', applyMutations: true });
+  const saved = (await open(content)).size();
+  expect(saved.value).toBe(VALUE);
+  expect(saved.explicitUnitSiScale).toBeCloseTo(0.3, 6);
+});

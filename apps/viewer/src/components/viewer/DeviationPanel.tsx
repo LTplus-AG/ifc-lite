@@ -26,7 +26,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { computeNativeDeviation, NativeDeviationError, NativeDeviationReadError } from '@/lib/point-cloud/compute-native-deviation';
-import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { DEVIATION_RAMP_CSS_GRADIENT } from '@/lib/point-cloud/deviation-ramp';
 import { countDeviationWithinTolerance, withToleranceShare } from '@/lib/point-cloud/deviation-run-statistics';
 import { captureAnalysisStamp, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
@@ -194,6 +194,7 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
     }
   }, [computed, distances, statistics, running, t, tolerance]);
 
+  const computeTokenRef = useRef(0);
   const handleCompute = useCallback(async () => {
     if (running || exportRef.current) return;
     const renderer = getGlobalRenderer();
@@ -201,6 +202,9 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
       setError(t('deviationPanel.rendererNotReadyError'));
       return;
     }
+    const runToken = ++computeTokenRef.current;
+    const startingRevision = useViewerStore.getState().pointCloudDeviationRevision;
+    let publishedRevision: number | null = null;
     autoComputedRef.current = true;
     setError(null);
     setReadback(null);
@@ -209,18 +213,26 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
     runStampRef.current = captureAnalysisStamp(true);
     try {
       const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs }) => {
+        if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
+        publishedRevision = readRevision;
         setStats({ triangles: result.bvhTriangles, points: result.pointsProcessed, durationMs });
         readRevisionRef.current = readRevision;
       });
+      if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
       setReadback({ revision: readRevision, distances: read });
     } catch (err) {
+      if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
       // A COPC LOD re-run that landed during this readback superseded it
       // (#6880): the refresh below reads the new run, so this is not an error.
       if (err instanceof NativeDeviationReadError && useViewerStore.getState().pointCloudDeviationRevision !== err.revision) return;
-      if (err instanceof ModelShapesUnreadableError) useViewerStore.getState().setPointCloudDeviationComputed(false);
+      const currentState = useViewerStore.getState();
+      const ownsCurrentRun = currentState.pointCloudDeviationRevision === (publishedRevision ?? startingRevision);
+      if (ownsCurrentRun && err instanceof ModelShapesUnreadableError && !(err instanceof ModelShapesChangedError)) {
+        currentState.setPointCloudDeviationComputed(false);
+      }
       setError(err instanceof NativeDeviationError ? t(err.key) : err instanceof Error ? err.message : String(err));
     } finally {
-      setRunning(false);
+      if (runToken === computeTokenRef.current) setRunning(false);
     }
   }, [running, setStatistics, t]);
 

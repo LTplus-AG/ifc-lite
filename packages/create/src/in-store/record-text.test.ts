@@ -71,8 +71,9 @@ describe('copies', () => {
     const store = await parse(source), view = new MutablePropertyView(null, 'm');
     return { source, store, view, editor: new StoreEditor(store, view), schema: 'IFC4' as const };
   };
+  // A function as replacement: in a string, `$'` stands for the rest of the file.
   const named = (text: string) => (source: string) =>
-    source.replace(`,$,'Wall',$,$,#1235,#1230,$,$);`, `,$,'${text}','${text}',$,#1235,#1230,'${text}',.NOTDEFINED.);`);
+    source.replace(`,$,'Wall',$,$,#1235,#1230,$,$);`, () => `,$,'${text}','${text}',$,#1235,#1230,'${text}',.NOTDEFINED.);`);
 
   it.each(SPECIAL)('a copy of a saved wall named %s keeps the text, and its enumeration stays one', async text => {
     const s = await session(named(text));
@@ -98,7 +99,7 @@ describe('copies', () => {
   });
 
   it('an own shape keeps text that names one of the copied records', async () => {
-    const s = await session(source => source.replace('IFCPRODUCTDEFINITIONSHAPE($,$,(#1251,#1261))', `IFCPRODUCTDEFINITIONSHAPE('$','#1251',(#1251,#1261))`));
+    const s = await session(source => source.replace('IFCPRODUCTDEFINITIONSHAPE($,$,(#1251,#1261))', () => `IFCPRODUCTDEFINITIONSHAPE('$','#1251',(#1251,#1261))`));
     expect(s.source).not.toBe(hello);
     const { copyId } = copyProductInStore(createCopyContext(s.store, s.editor), WALL, { offset: [0, 3, 0] }, { shape: 'own' });
     const file = exportText(s);

@@ -20,6 +20,10 @@ finish() {
     grep -aE '^ *not ok |^ *(FAIL|×|✖) ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -6
   } | head -c 1800 > "$W/summary.txt"
   grep -aE -A14 '^error|^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
+  # Rust: first every failed test, grouped by module, then the messages.
+  if [ "$MODE" = rust ]; then
+    { echo "FAILED TESTS by module"; sed -E 's/^ +//' "$W/cmd.txt" | grep -E '^(FAIL|SIGABRT|SIGKILL|SIGSEGV|TIMEOUT) +\[' | sed -E 's/^[A-Z]+ +\[[^]]*\] +(\([^)]*\) +)?//' | sort -u \
+      | awk '{n=$NF; b=$(NF-1); k=split(n,q,"::"); m=b; for(i=1;i<k;i++) m=m"::"q[i]; if(!(m in g)){o[++c]=m}; g[m]=g[m]" "q[k]} END{for(i=1;i<=c;i++) print o[i]":"g[o[i]]}'; cat "$W/fail.txt"; } > "$W/fail2.txt"; mv "$W/fail2.txt" "$W/fail.txt"; fi
   for i in 1 2 3; do tail -c +$(((i-1)*1700+1)) "$W/fail.txt" | head -c 1700 > "$W/detail-$i.txt"; done
   touch "$W/done"
 }

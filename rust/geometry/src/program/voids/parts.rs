@@ -17,6 +17,11 @@ use crate::router::voids::hygiene::clean_void_output;
 use crate::router::voids::VoidContext;
 use crate::{GeometryRouter, Mesh, Result, styled_parts::CutQueue};
 
+pub(super) struct RebasedState {
+    slot: Option<RebasedSlot>,
+    pending_placed: Option<(Option<Mesh>, Option<Mesh>)>,
+}
+
 pub(super) enum RebasedSlot {
     Raw(Mesh),
     Placed { reached: Option<Mesh>, untouched: Option<Mesh> },
@@ -29,8 +34,9 @@ pub(super) enum Parts {
         parts: Vec<Mesh>,
         next: usize,
         placement: Option<ObjectPlacement>,
-        rebased: Option<RebasedSlot>,
-        pending_placed: Option<(Option<Mesh>, Option<Mesh>)>,
+        /// Boxed so ordinary hosts without RTC-rebased items pay 0 heap
+        /// allocations and keep `VoidControl` under the 4 KiB inline ceiling.
+        rebased: Option<Box<RebasedState>>,
         host_bounds: Option<Option<([f64; 3], [f64; 3])>>,
         single_part_host: bool,
     },
@@ -56,27 +62,13 @@ impl Parts {
             ProductOutput::Retained(..) => return Err(protocol("retained opening requires J2")),
             ProductOutput::Parts(parts) => {
                 let single_part_host = parts.iter().filter(|m| !m.indices.is_empty()).count() <= 1;
-                Self::Merged {
-                    parts,
-                    next: 0,
-                    placement: None,
-                    rebased: None,
-                    pending_placed: None,
-                    host_bounds: None,
-                    single_part_host,
-                }
+                Self::Merged { parts, next: 0, placement: None, rebased: None, host_bounds: None, single_part_host }
             }
             // INHERIT the discriminator rather than assuming rep-item ids: a
             // layered producer must never relabel material ids as items (#3199).
             ProductOutput::Styled(sub_meshes) => {
-                let single_part_host =
-                    sub_meshes.parts.iter().filter(|p| !p.sub.mesh.indices.is_empty()).count() <= 1;
-                Self::Styled {
-                    queue: CutQueue::new(sub_meshes),
-                    placement: None,
-                    host_bounds: None,
-                    single_part_host,
-                }
+                let single_part_host = sub_meshes.parts.iter().filter(|p| !p.sub.mesh.indices.is_empty()).count() <= 1;
+                Self::Styled { queue: CutQueue::new(sub_meshes), placement: None, host_bounds: None, single_part_host }
             }
             ProductOutput::Unfinished(raw) => match raw.sink {
                 Sink::Merged(merged) => {
@@ -97,18 +89,18 @@ impl Parts {
                         }
                         parts.push(part);
                     }
+                    let rebased_non_empty = !rb.indices.is_empty();
                     let rebased = (!rb.positions.is_empty()).then(|| {
                         rb.local_bounds = rb_bounds;
-                        RebasedSlot::Raw(rb)
+                        Box::new(RebasedState { slot: Some(RebasedSlot::Raw(rb)), pending_placed: None })
                     });
                     let non_empty = parts.iter().filter(|m| !m.indices.is_empty()).count()
-                        + usize::from(matches!(&rebased, Some(RebasedSlot::Raw(m)) if !m.indices.is_empty()));
+                        + usize::from(rebased_non_empty);
                     Self::Merged {
                         parts,
                         next: 0,
                         placement: Some(raw.placement),
                         rebased,
-                        pending_placed: None,
                         host_bounds: None,
                         single_part_host: non_empty <= 1,
                     }
@@ -131,27 +123,24 @@ impl Parts {
     /// The next part to cut, and its geometry id.
     pub(super) fn take_part(&mut self) -> Result<Option<(u32, Mesh)>> {
         match self {
-            Self::Merged { parts, next, rebased, pending_placed, .. } => {
+            Self::Merged { parts, next, rebased, .. } => {
                 if let Some(part) = parts.get_mut(*next) {
                     return Ok(Some((0, std::mem::take(part))));
                 }
-                match rebased.take() {
-                    Some(RebasedSlot::Raw(rb)) => {
-                        if crate::resource::is_active() {
-                            crate::resource::reserve_headers(parts, 1)?.retain();
-                        }
-                        parts.push(Mesh::new());
-                        Ok(Some((0, rb)))
-                    }
-                    Some(RebasedSlot::Placed { reached, untouched }) => {
-                        if crate::resource::is_active() {
-                            crate::resource::reserve_headers(parts, 1)?.retain();
-                        }
-                        *pending_placed = Some((reached, untouched));
-                        parts.push(Mesh::new());
+                let Some(state) = rebased.as_deref_mut() else {
+                    return Ok(None);
+                };
+                let Some(taken) = state.slot.take() else { return Ok(None) };
+                if crate::resource::is_active() {
+                    crate::resource::reserve_headers(parts, 1)?.retain();
+                }
+                parts.push(Mesh::new());
+                match taken {
+                    RebasedSlot::Raw(rb) => Ok(Some((0, rb))),
+                    RebasedSlot::Placed { reached, untouched } => {
+                        state.pending_placed = Some((reached, untouched));
                         Ok(Some((0, Mesh::new())))
                     }
-                    None => Ok(None),
                 }
             }
             Self::Styled { queue, .. } => Ok(queue.take()),
@@ -190,8 +179,9 @@ impl Parts {
     ) -> Result<PartOutcome> {
         let whole_bounds = self.ensure_host_bounds(&mesh, router);
         let (placement, rebased, pending_placed, single_part_host) = match self {
-            Self::Merged { placement, rebased, pending_placed, single_part_host, .. } => {
-                (placement.as_ref(), Some(rebased), pending_placed.take(), *single_part_host)
+            Self::Merged { placement, rebased, single_part_host, .. } => {
+                let pending = rebased.as_deref_mut().and_then(|s| s.pending_placed.take());
+                (placement.as_ref(), rebased.as_deref_mut().map(|s| &mut s.slot), pending, *single_part_host)
             }
             Self::Styled { placement, single_part_host, .. } => (placement.as_ref(), None, None, *single_part_host),
         };
@@ -280,7 +270,7 @@ impl Parts {
                 for m in parts.iter().skip(*next + 1) {
                     acc = acc.and_then(|a| mesh_bounds(m, p).map(|b| union_aabb(a, b)));
                 }
-                if let Some(RebasedSlot::Raw(rb)) = rebased.as_ref() {
+                if let Some(RebasedSlot::Raw(rb)) = rebased.as_deref().and_then(|s| s.slot.as_ref()) {
                     acc = acc.and_then(|a| mesh_bounds(rb, p).map(|b| union_aabb(a, b)));
                 }
                 acc

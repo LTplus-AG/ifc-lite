@@ -45,9 +45,8 @@ enum Phase<'a> {
     /// is one allocation per voided host, after its walk completed.
     Openings { control: Box<OpeningControl<'a>>, poll: Option<OpeningPoll>, hosts: ProductOutput },
     /// `id` is the current part's geometry id (styled only).
-    /// Both context and parts are boxed so `VoidControl` stays well under the
-    /// 4 KiB inline program ceiling.
-    Cuts { context: Box<VoidContext>, parts: Box<Parts>, id: u32, step: Cutting },
+    /// The context is boxed with the control: it would otherwise size every program.
+    Cuts { context: Box<VoidContext>, parts: Parts, id: u32, step: Cutting },
     Complete(Result<ProductOutput>),
     Taken,
 }
@@ -55,7 +54,7 @@ enum Phase<'a> {
 pub(super) enum VoidReply {
     Host(ProductReply),
     Opening(OpeningReply),
-    Cut(Result<Box<(NumericalOutcome, Option<Mesh>, bool)>>),
+    Cut(Result<(NumericalOutcome, Option<Box<Mesh>>, bool)>),
     Cleaned(Result<Mesh>),
 }
 
@@ -140,7 +139,7 @@ impl<'a> VoidControl<'a> {
                 Cutting::Cut(mesh) => match parts.execute_part(mesh, &self.frame, context, id, router) {
                     Ok(ran) => {
                         self.part_bounds = ran.outer_bounds;
-                        Ok(VoidReply::Cut(Ok(Box::new((ran.outcome, ran.untouched, ran.was_cut)))))
+                        Ok(VoidReply::Cut(Ok((ran.outcome, ran.untouched.map(Box::new), ran.was_cut))))
                     }
                     Err(error) => Ok(VoidReply::Cut(Err(error))),
                 },
@@ -178,8 +177,7 @@ impl<'a> VoidControl<'a> {
             }
             // Accept the geometry and publish its diagnostics once; a stop
             // keeps only the reached kernel failures, an unwind resumes.
-            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(Ok(cut_out))) => {
-                let (outcome, untouched, was_cut) = *cut_out;
+            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(Ok((outcome, untouched, was_cut)))) => {
                 match outcome.accept(router, host_id) {
                     Ok(mut mesh) => {
                         if let Some((bounds, recorded)) = restate {
@@ -190,7 +188,7 @@ impl<'a> VoidControl<'a> {
                                 context,
                                 parts,
                                 id,
-                                step: Cutting::Clean { cut: mesh, untouched: untouched.map(Box::new) },
+                                step: Cutting::Clean { cut: mesh, untouched },
                             }
                         } else {
                             if !self.styled {
@@ -376,18 +374,18 @@ fn context_ready<'a>(output: Result<OpeningOutput>, hosts: ProductOutput) -> Pha
         Err(error) => return Phase::Complete(Err(error)),
     };
     match Parts::from_hosts(hosts) {
-        Ok(parts) => advance(context, Box::new(parts)),
+        Ok(parts) => advance(context, parts),
         Err(error) => Phase::Complete(Err(error)),
     }
 }
 
 /// Keep a cleaned part, then cut the next one or complete.
-fn next_cut<'a>(context: Box<VoidContext>, mut parts: Box<Parts>, id: u32, mesh: Mesh) -> Phase<'a> {
+fn next_cut<'a>(context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh) -> Phase<'a> {
     parts.keep_cut(id, mesh);
     advance(context, parts)
 }
 
-fn advance<'a>(context: Box<VoidContext>, mut parts: Box<Parts>) -> Phase<'a> {
+fn advance<'a>(context: Box<VoidContext>, mut parts: Parts) -> Phase<'a> {
     match parts.take_part() {
         Ok(Some((id, mesh))) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },
         Ok(None) => Phase::Complete(Ok(parts.into_output())),

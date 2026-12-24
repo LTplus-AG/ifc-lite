@@ -280,22 +280,22 @@ fn opening_without_authored_depth_marks_whole_host_reached() {
 
 #[test]
 fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
-    let vertices: [[f32; 3]; 12] = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 0.05, 0.0],
-        [0.5, 0.3, 1.0],
-        [1.0, 0.0, 1.25],
-        [1.0, 0.0, 2.0],
-        [1.0, 1.0, 1.25],
-        [0.49996, 0.3, 1.00004],
-        [-3.0, 0.0, 0.0],
-        [-2.0, 0.0, 0.0],
-        [-3.0, 0.05, 0.0],
-        [-2.5, 0.3, 1.0],
-    ];
     let tet = |base: u32| [base, base + 2, base + 1, base, base + 1, base + 3, base, base + 3, base + 2, base + 1, base + 2, base + 3];
-    let make = |order: [u32; 3]| {
+    let make = |c_verts: [[f32; 3]; 4], order: [u32; 3]| {
+        let vertices: [[f32; 3]; 12] = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.05, 0.0],
+            [0.5, 0.3, 1.0],
+            [1.0, 0.0, 1.25],
+            [1.0, 0.0, 2.0],
+            [1.0, 1.0, 1.25],
+            [0.49996, 0.3, 1.00004],
+            c_verts[0],
+            c_verts[1],
+            c_verts[2],
+            c_verts[3],
+        ];
         let mut m = Mesh::new();
         for p in vertices {
             m.positions.extend_from_slice(&p);
@@ -306,18 +306,34 @@ fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
         m
     };
     let ctx = rect_context([1.00005, 0.1, 0.9], [1.2, 0.2, 1.1], Some(Vector3::z()));
-    let Partition::Split { reached: r1, untouched: u1 } = partition_single_item(make([0, 4, 8]), &ctx) else {
-        panic!("expected Split for order A,B,C");
+
+    // Shape 1 (C aligned to Y in [0, 0.3]): Rule 1 allows split, and extracted
+    // vertex order + cut-vertex canonicalization stay identical across swaps.
+    let c_aligned = [[-3.0, 0.0, 0.0], [-2.0, 0.0, 0.0], [-3.0, 0.05, 0.0], [-2.5, 0.3, 1.0]];
+    let Partition::Split { reached: r1, untouched: u1 } = partition_single_item(make(c_aligned, [0, 4, 8]), &ctx) else {
+        panic!("expected Split for aligned order A,B,C");
     };
-    let Partition::Split { reached: r2, untouched: u2 } = partition_single_item(make([4, 0, 8]), &ctx) else {
-        panic!("expected Split for order B,A,C");
+    let Partition::Split { reached: r2, untouched: u2 } = partition_single_item(make(c_aligned, [4, 0, 8]), &ctx) else {
+        panic!("expected Split for aligned order B,A,C");
     };
     assert_eq!(r1.positions, r2.positions, "vertex storage order must stay independent of triangle order");
     assert_eq!(u1.positions, u2.positions);
-    // Running cut-vertex canonicalization on both extracted meshes gives identical vertex buffers.
     let c1 = crate::facet_weld::canonicalize_cut_vertices(&r1, None).unwrap_or(r1);
     let c2 = crate::facet_weld::canonicalize_cut_vertices(&r2, None).unwrap_or(r2);
     assert_eq!(c1.positions, c2.positions, "canonicalized vertices must not drift on triangle swap");
+
+    // Shape 2 (C offset to Y in [-3, -2.7]): removing C would shrink min_span
+    // from 2.0 to 1.0, so Rule 1 declines the split in EVERY triangle order and
+    // returns the original mesh unchanged (bit-identical to main's path).
+    let c_offset = [[-3.0, -3.0, 0.0], [-2.0, -3.0, 0.0], [-3.0, -2.95, 0.0], [-2.5, -2.7, 1.0]];
+    for order in [[0, 4, 8], [4, 0, 8], [8, 4, 0]] {
+        let orig = make(c_offset, order);
+        let Partition::AllReached(out) = partition_single_item(orig.clone(), &ctx) else {
+            panic!("expected Rule 1 to decline split for offset C in order {order:?}");
+        };
+        assert_eq!(out.positions, orig.positions, "declined split must keep original positions");
+        assert_eq!(out.indices, orig.indices, "declined split must keep original indices");
+    }
 }
 
 #[test]

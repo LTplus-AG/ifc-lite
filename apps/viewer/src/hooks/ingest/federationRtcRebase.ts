@@ -26,8 +26,8 @@ import {
   rebaseOriginByRtcDelta,
   rtcRebaseDeltaFor,
 } from '@ifc-lite/geometry/rtc-rebase';
-import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
-import type { Vec3 } from '@ifc-lite/geometry';
+import { chooseSharedRtcOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import type { CoordinateInfo, Vec3 } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
@@ -36,6 +36,7 @@ import { invalidateSpatialIndex } from '../../utils/loadingUtils.js';
 import { hasInstancedShards } from '../../store/instancedShardModels.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { isLandXmlSchema } from './landXmlSemantics.js';
+import { shiftLandXmlRenderedLines } from './landXmlSpatialLines.js';
 
 /**
  * A model whose geometry is final. A model still streaming keeps receiving
@@ -65,6 +66,29 @@ function convergeSnapshot(snapshot: PreAlignmentSnapshot, anchor: Readonly<Vec3>
     : { ...cloud, origin: rebaseOriginByRtcDelta(cloud.origin, delta) }));
   snapshot.coordinateInfo = rebaseCoordinateInfoOntoRtcAnchor(snapshot.coordinateInfo, anchor);
   return true;
+}
+
+function sameOrigin(a: CoordinateInfo, b: CoordinateInfo): boolean {
+  const p = totalYupOffset(a), q = totalYupOffset(b);
+  return p.x === q.x && p.y === q.y && p.z === q.z;
+}
+
+/**
+ * The reference an aligned model stands in moves with the model, or whatever
+ * is placed beside its meshes later (an element meshed again, the selected
+ * curve, the site context) lands where they stood before (#14950). A new
+ * record, so that work begun with the old one is seen to be out of date. The
+ * lines of a LandXML are stored in that frame too. A document without meshes
+ * has `adopted` a whole frame, which need not differ in the RTC offset.
+ */
+function followFrame(model: FederatedModel, former: CoordinateInfo, adopted: boolean): Pick<FederatedModel, 'alignmentReference'> {
+  const { alignmentReference: reference, landXmlDocument } = model, now = model.geometryResult!.coordinateInfo;
+  const from = reference?.coordinateInfo ?? former;
+  if (sameOrigin(from, now)) return {};
+  if (landXmlDocument) shiftLandXmlRenderedLines(landXmlDocument, from, now);
+  if (!reference) return {};
+  return { alignmentReference: { ...reference, coordinateInfo: adopted || !now.wasmRtcOffset ? structuredClone(now)
+    : rebaseCoordinateInfoOntoRtcAnchor(from, now.wasmRtcOffset) } };
 }
 
 let lastRefusalKey = '';
@@ -107,10 +131,12 @@ export function convergeFederationRtcFrame(): void {
   const settled = [...models].filter(
     (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
   );
-  const adoptedIds = adoptMeshlessLandXmlFrame(settled);
+  const former = new Map(settled.map(([modelId, model]) => [modelId, model.geometryResult!.coordinateInfo]));
+  const publish = (modelId: string, model: FederatedModel) => useViewerStore.getState().updateModel(modelId, followFrame(model, former.get(modelId)!, adoptedIds.includes(modelId)));
+  const adoptedIds = adoptMeshlessLandXmlFrame(settled), adopted = settled.filter(([modelId]) => adoptedIds.includes(modelId));
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {
-    for (const modelId of adoptedIds) useViewerStore.getState().updateModel(modelId, {});
+    for (const [modelId, model] of adopted) publish(modelId, model);
     return;
   }
 
@@ -156,7 +182,7 @@ export function convergeFederationRtcFrame(): void {
     lastRefusalKey = key;
   }
   if (moved.length === 0) {
-    for (const modelId of adoptedIds) useViewerStore.getState().updateModel(modelId, {});
+    for (const [modelId, model] of adopted) publish(modelId, model);
     return;
   }
 
@@ -182,6 +208,6 @@ export function convergeFederationRtcFrame(): void {
   for (const [modelId, model] of settled) {
     if (!moved.includes(model.geometryResult!) && !adoptedIds.includes(modelId)) continue;
     // Re-wrap the entry so subscribers keyed on `models` see the change.
-    useViewerStore.getState().updateModel(modelId, {});
+    publish(modelId, model);
   }
 }

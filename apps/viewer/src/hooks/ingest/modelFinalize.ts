@@ -30,7 +30,9 @@ import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import { getMaxExpressId } from './viewerModelIngest.js';
 import { applyFederationOffsetToMesh, offsetInstanceKeys } from './federationOffset.js';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming.js';
-import { extractModelSpatialPlacement, findReferenceSpatialModel } from './federationAlign.js';
+import { extractModelSpatialPlacement } from './federationAlign.js';
+import { realignLateModel } from './realignLoadedFederation.js';
+import { sameFrame, standingReference } from './realignReference.js';
 import { finalizeFederatedSpatialPlacement } from './federatedSpatialFinalize.js';
 import { computePointCloudAlignment, hasRegisteredPointCloudAlignment } from './pointCloudAlignment.js';
 import { realignPointCloudsToAnchor } from './pointCloudAlignmentRealign.js';
@@ -168,8 +170,9 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         isCurrent: () => isCurrent(), setProgress,
       });
       if (!spatialFinalize) return;
-      const { preAlignment, federationAlignmentStatus, alignmentReference, instanceAlignment, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
+      const { preAlignment, federationAlignmentStatus, alignmentReference, alignmentSource, instanceAlignment, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
+      const late = spatialFinalize.alignedTo !== undefined && !sameFrame(spatialFinalize.alignedTo, standingReference());
       if (refusedBesideStreamed()) return; // no await from here to `addModel`, so nothing can start streaming in between
       // Federation registry: transform expressIds to globally-unique ids.
       const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
@@ -224,7 +227,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         maxExpressId,
         pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
         ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-        preAlignment, ...(alignmentReference ? { alignmentReference } : {}), ...(instanceAlignment ? { instanceAlignment } : {}),
+        preAlignment, ...(alignmentReference ? { alignmentReference, alignmentSource } : {}), ...(instanceAlignment ? { instanceAlignment } : {}),
         federationAlignmentStatus, ifcSharedVerticalDatumAssumed, ...(landXmlAssumptionsApplied ? { landXmlAssumptionsApplied } : {}),
         ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
       };
@@ -239,7 +242,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       // transaction restores every prior GPU transform, while this valid
       // IFC model remains loaded and the user gets an actionable warning.
       try {
-        realignPointCloudsToAnchor(getGlobalRenderer(), findReferenceSpatialModel()?.placement ?? null);
+        realignPointCloudsToAnchor(getGlobalRenderer(), standingReference());
         useViewerStore.getState().setPointCloudAlignmentAvailable(hasRegisteredPointCloudAlignment());
       } catch (error) {
         console.error('[useIfc] point-cloud anchor realignment failed:', error);
@@ -253,6 +256,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       if (instancedShards.length > 0) enqueueInstancedShards(modelId, instancedShards, live.shardGeneration);
       if (gpuParametricBlobs.length > 0) enqueueGpuParametricBlobs(modelId, gpuParametricBlobs, live.gpuParamGen, live.gpuParamModelGen);
       completeInstancedShardSupply(modelId, instancedShards.length, live.shardGeneration); // the whole set, zero included
+      if (late) realignLateModel(); // a streamed LandXML keeps the reference it began with (#14950)
       return;
     }
 

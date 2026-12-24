@@ -21,7 +21,7 @@ import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor, type Coo
 import type { RemeshRequest, RemeshResult } from '@ifc-lite/geometry/remesh';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
-import { discardInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { discardInstancedShards, hasPendingInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { deferred, type Deferred } from '@/test/race.js';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -32,7 +32,6 @@ import { buildClashCatalog } from '@/lib/clash/clash-catalog';
 import { gatherClashElements } from '@/lib/clash/gather-elements';
 import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { pruneRemovedInstancedModels } from '@/components/viewer/geometry-rebuild';
-import { pendingInstancedShardBytes } from '@/store/instancedShardQueue';
 import { materializeBackedOccurrences } from '@/lib/drawing/drawing-instanced-readback';
 import { readInstancedOccurrences } from '@/lib/geometry-backing/instanced-readback';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
@@ -129,7 +128,7 @@ beforeEach(async () => {
   const { scene } = native;
   renderer = { getScene: () => scene, getGPUDevice: () => native.device, requestRender() {}, isReady: () => false, isGpuTessellationEnabled: () => false,
     setModelTranslation: scene.setModelTranslation.bind(scene), setModelRotation: scene.setModelRotation.bind(scene),
-    setModelInstanceFrame: scene.setModelInstanceFrame.bind(scene) } as unknown as Renderer;
+    setModelInstanceFrame: scene.setModelInstanceFrame?.bind(scene) } as unknown as Renderer;
   setGlobalRendererRef({ current: renderer });
   stops = [subscribeModelRotationSync(), subscribeInstancedShards((event) => {
     if (event.kind === 'enqueued') for (const { modelId, bytes } of event.shards ?? []) handedOver.set(modelId, { live: bytes, then: new Uint8Array(bytes.slice(0)) });
@@ -317,7 +316,7 @@ it('leaves nothing of a model that was aligned, hidden and removed', async () =>
   assert.equal(scene.getInstancedMeshDataPieces(id)?.length ?? 0, 0);
   assert.equal(scene.getInstancedEntityBounds(id) ?? null, null);
   assert.ok(![...scene.getInstancedEntityIds()].includes(id));
-  assert.equal(pendingInstancedShardBytes(ADDED).length, 0);
+  assert.equal(hasPendingInstancedShards(ADDED), false);
   assert.ok(![...(await buildClashCatalog()).refs].includes(id));
   assert.deepEqual(parts(FIRST), first, 'the other model stays as it was');
 });

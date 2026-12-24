@@ -156,7 +156,7 @@ function mergeNodesForPath(
 ): PreComposedNode {
   const result: PreComposedNode = {
     path,
-    children: {},
+    children: Object.create(null), // `__proto__` is a name like any other
     inherits: {},
     attributes: {},
     attributeSources: new Map(),

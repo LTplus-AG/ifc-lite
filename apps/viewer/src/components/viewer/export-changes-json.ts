@@ -45,11 +45,14 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // Retain its raw record; only stack-tracked records have a known replay state.
   const reverted = revertedMutationIds(store, modelId), isVoid = voidDeletions(modelId, state);
   // The view marks what it saw undone (#14640). For tracked records the stacks decide.
+  // An added record can outlast the undo or Revert of its edit, because something else uses it by then (#14743).
+  const view = state.getMutationView(modelId);
+  const isKept = ({ type, entityId }: Mutation) => type === 'CREATE_ENTITY' && view?.hasNewEntity(entityId) === true;
   const inEffect = new Map(recordsInEffect(raw).map(mutation => [mutation.id, mutation]));
   const records = raw.flatMap((mutation): Mutation[] => {
     if (isVoid(mutation)) return [];
     const { undone: _, ...record } = mutation;
-    if (visible.has(mutation.id)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
+    if (visible.has(mutation.id) || isKept(mutation)) return recordsInEffect([record]); // Without the rows a rename keeps for Undo.
     const direct = inEffect.get(mutation.id);
     return direct && !tracked.has(mutation.id) && !reverted.has(mutation.id) ? [direct] : [];
   });

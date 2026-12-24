@@ -18,7 +18,9 @@ import { PropertyValueType } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { ViewerState } from '../index.js';
+import { encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 
 interface ValueTypes { type: PropertyValueType; dataType?: string }
 type Session = NonNullable<ViewerState['collabSession']>;
@@ -35,6 +37,8 @@ interface PublishedEdit {
   attributePrior?: string | null;
   /** A move's element and IFC-frame delta (metres), which an undo publishes reversed and a redo again. */
   placement?: { entityId: number; delta: readonly [number, number, number] };
+  /** A slot of an existing record that now points at records the same step added. */
+  reference?: true;
 }
 
 const published = new WeakMap<Mutation, PublishedEdit>();
@@ -84,6 +88,32 @@ export function publishMove(state: ViewerState, modelId: string, mutation: Mutat
   rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]] } });
 }
 
+/** Record the slots of existing records that a published step pointed at the records it added, such as the placement
+ * made for a storey that had none. Undo removes the added records from the room, so it must restore those slots too. */
+export function rememberPublishedReferences(state: ViewerState, modelId: string, written: readonly Mutation[]): void {
+  const session = mirroredSession(state, modelId);
+  if (!session) return;
+  const added = new Set(written.filter(mutation => mutation.type === 'CREATE_ENTITY').map(mutation => mutation.entityId));
+  for (const mutation of written) {
+    if (mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || added.has(mutation.entityId)) continue;
+    if ([...referencedExpressIds(mutation.newValue, true)].some(id => added.has(id))) rememberPublishedEdit(mutation, session, { reference: true });
+  }
+}
+
+/** Publish the value that a slot has now: the session's, or else the file's. */
+function publishSlot(state: ViewerState, modelId: string, { entityId, attributeName }: Mutation): boolean {
+  const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore, view = state.getMutationView(modelId);
+  const record = view?.getNewEntity(entityId) ?? store?.getEntity?.(entityId);
+  const index = Number(attributeName?.slice(1));
+  const name = store && record ? attributeNamesForStore(store, record.type)[index] : undefined;
+  if (!store || !record || !name) return false;
+  const edited = view?.getPositionalMutationsForEntity(entityId);
+  const value: unknown = (edited?.has(index) ? edited.get(index) : record.attributes[index]) ?? null;
+  state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`,
+    encodeRoomAttributeValue(store, value, referenceAttributeSlotsForStore(store, record.type)[index] ?? false));
+  return true;
+}
+
 /** Send what an undo or redo step left, if it left anything; false when the room cannot be given the prior value. */
 function publishStep(state: ViewerState, modelId: string, mutation: Mutation, edit: PublishedEdit, direction: 'undo' | 'redo'): boolean {
   const { entityId, psetName, propName, attributeName } = mutation;
@@ -93,6 +123,7 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     state.mirrorPlacementEdit(modelId, edit.placement.entityId, [sign * x, sign * y, sign * z]);
     return true;
   }
+  if (edit.reference) return publishSlot(state, modelId, mutation);
   if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (!attributeName) return true;
     if (direction === 'redo') {

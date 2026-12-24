@@ -65,11 +65,12 @@ export function mirrorStoreOverlayDelta(
   if (created.length > 0 && !ensureSourceRoomEntities(store, modelId, editor, created, dataStore, undefined, afterCreate)) {
     throw new Error(`bim.store: the new ${label} entities could not be published to the room`);
   }
+  const isCreated = new Set(created);
   for (const id of view.getTombstones()) {
     if (!before.deleted.has(id)) state.mirrorEntityRemove(modelId, id);
   }
   for (const id of new Set(view.getMutations().map(mutation => mutation.entityId))) {
-    if (created.includes(id) || view.isDeleted(id)) continue;
+    if (isCreated.has(id) || view.isDeleted(id)) continue;
     const positions = view.getPositionalMutationsForEntity(id);
     if (!positions || JSON.stringify([...positions]) === before.positional.get(id)) continue;
     const type = view.getNewEntity(id)?.type ?? dataStore.getEntity?.(id)?.type ?? dataStore.entities.getTypeName(id);

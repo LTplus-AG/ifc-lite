@@ -118,6 +118,7 @@ impl EdgeAdjacency {
                     if (packed & PAYLOAD_MASK) == hi {
                         let existing = links[ci];
                         if existing == NONMANIFOLD {
+                            links[slot] = NONMANIFOLD;
                             return;
                         }
                         if existing == UNPAIRED {
@@ -129,6 +130,7 @@ impl EdgeAdjacency {
                             let paired = (existing & PAYLOAD_MASK) as usize;
                             links[ci] = NONMANIFOLD;
                             links[paired] = NONMANIFOLD;
+                            links[slot] = NONMANIFOLD;
                         }
                         return;
                     }
@@ -176,6 +178,27 @@ impl EdgeAdjacency {
                 }
                 (inc.count() == 2, neighbors)
             }
+        }
+    }
+
+    /// Stage-2 cold helper: `Some(true)` for boundary (`count == 1`),
+    /// `Some(false)` for paired interior (`count == 2`), `None` for non-manifold.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn edge_is_boundary(&self, edge: Edge, slot: usize) -> Option<bool> {
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        let _ = edge;
+        match &self.storage {
+            Storage::Dense { links, .. } => match links[slot] {
+                UNPAIRED => Some(true),
+                NONMANIFOLD => None,
+                _ => Some(false),
+            },
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            Storage::Wide(edges) => match edges[&edge].count() {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
         }
     }
 

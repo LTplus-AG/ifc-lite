@@ -12,30 +12,31 @@
  * until the conversion knows the element's own units.
  */
 
-import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
+import { OWNERSHIP_LINKS, type IfcDataStore } from '@ifc-lite/parser';
 import { projectsInOtherUnits } from '../project-units-in-file.js';
 import { effectiveStoreyId } from './effective-storey.js';
 
-/** What an element without a place of its own hangs on, in the engine's order (`per_project.rs`). */
-const HOSTS = [
-  RelationshipType.VoidsElement, RelationshipType.ProjectsElement, RelationshipType.CoversBldgElements,
-  RelationshipType.CoversSpaces, RelationshipType.AdheresToElement, RelationshipType.FillsElement,
-];
-
-/** The project whose units `id` is drawn in: where it stands, else its host's. */
-function owningProject(store: IfcDataStore, id: number): number | undefined {
-  const visited = new Set<number>();
-  let current: number | undefined = id;
-  while (current !== undefined && !visited.has(current)) {
-    visited.add(current);
-    const project = resolveOwningIfcProjectId(store.entityIndex, store.relationships, current);
-    if (project !== undefined) return project;
-    const from: number = current;
-    current = HOSTS.flatMap((relation) => store.relationships.getRelated(from, relation, 'inverse'))[0];
+/**
+ * The projects `id` may be drawn in the units of: up the strongest links of
+ * each object, as the engine walks. Among equal ones, such as the wall and the
+ * room of one covering, the engine takes the first in the file. The graph no
+ * longer knows that order, so all of them count.
+ */
+function owningProjects(store: IfcDataStore, id: number): number[] {
+  // @raw-entity-enumeration-ok the file's own IfcProjects decide which units the engine drew it in
+  const projects = new Set(store.entityIndex.byType.get('IFCPROJECT'));
+  // A set visits what is added while it is walked, and each id once.
+  const reached = new Set([id]);
+  for (const current of reached) {
+    if (projects.has(current)) continue;
+    for (const equals of OWNERSHIP_LINKS) {
+      const owners = equals.flatMap(([type, direction]) => store.relationships.getRelated(current, type, direction));
+      for (const owner of owners) reached.add(owner);
+      if (owners.length > 0) break;
+    }
   }
-  return undefined;
+  return [...reached].filter((owner) => projects.has(owner));
 }
 
 /** Why the geometry of one of `ids` (elements or storeys) cannot be edited, or null. Null at once for a file in one set of units. */
@@ -44,10 +45,10 @@ export function otherUnitsRefusal(store: IfcDataStore, view: MutablePropertyView
   if (others.size === 0) return null;
   for (const id of ids) {
     // As the file has it, and where this session put it: an element created or moved here has the storey's project.
-    const projects = [owningProject(store, id)];
+    const projects = owningProjects(store, id);
     const storey = effectiveStoreyId(store, view, id);
-    if (storey !== undefined) projects.push(owningProject(store, storey));
-    if (projects.some((project) => project !== undefined && others.has(project))) {
+    if (storey !== undefined) projects.push(...owningProjects(store, storey));
+    if (projects.some((project) => others.has(project))) {
       return `#${id} belongs to a project in other units than the file's first project, so its geometry cannot be edited`;
     }
   }

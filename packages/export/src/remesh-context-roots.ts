@@ -20,7 +20,8 @@
  * Cost is O(targets + their relationship edges): the parsed relationship
  * graph answers the source relationships by CSR lookup, and the overlay's
  * reference buckets answer the created ones. Nothing here enumerates the
- * model or the session (#8452).
+ * model or the session (#8452), except once an edited file has several
+ * projects: the way up then looks through all relationships for the edited ones.
  *
  * Known gap: a SOURCE relationship retargeted onto a target by a queued
  * attribute mutation is invisible to the parsed graph, which still names the
@@ -28,10 +29,11 @@
  * creates new relationships instead, and those are found below.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { effectiveRelationshipEdges, OWNERSHIP_LINKS, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { RelationshipType, type Edge } from '@ifc-lite/data';
+import { RelationshipType, relationshipTypeName, type Edge } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
+import { effectiveRelationshipOverlay } from './effective-relationship-overlay.js';
 
 const VOIDS = 'IFCRELVOIDSELEMENT';
 const FILLS = 'IFCRELFILLSELEMENT';
@@ -116,28 +118,40 @@ export function contextRootsFor(
 
   if (view) addOverlayRelationships(index, view, live, openings, out);
   // Last: the hosts of the targets are in by now, and an opening is drawn in its host's units.
-  if ([...out].filter((id) => index.typeOf(id) === 'IFCPROJECT').length > 1) addOwningProjects(store, index, [...live, ...out], follow);
+  if ([...out].filter((id) => index.typeOf(id) === 'IFCPROJECT').length > 1) addOwningProjects(store, index, view, [...live, ...out], follow);
   return out;
 }
 
 /**
  * A file with several projects may hold them in different units, and the
  * mesher draws each element in those of the project it belongs to (#14634).
- * So such an element brings its way up to the project: container, storey,
- * building, site. The serializer narrows each relationship's list to what the
- * subgraph holds, so no sibling comes along.
+ * So such an element brings every link the engine may follow to its project:
+ * container, storey, building and site, or its host, or a declaration, in the
+ * file and in this session's edits. The serializer narrows each relationship's
+ * list to what the subgraph holds, so no sibling comes along.
  */
 function addOwningProjects(
   store: IfcDataStore,
   index: EffectiveEntityIndex,
+  view: MutablePropertyView | null,
   from: readonly number[],
   follow: (edges: readonly Edge[], into?: Set<number>) => void,
 ): void {
+  const overlay = view?.hasPendingChanges() ? effectiveRelationshipOverlay(store, view, index) : null;
   // A set visits what is added while it is walked, and each id once.
   const reached = new Set(from.filter((id) => !index.typeOf(id)?.startsWith('IFCREL')));
   for (const id of reached) {
-    follow(store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements), reached);
-    follow(store.relationships.inverse.getEdges(id, RelationshipType.Aggregates), reached);
+    const edited = overlay ? effectiveRelationshipEdges(overlay, (other) => !index.has(other), id) : [];
+    for (const [type, direction] of OWNERSHIP_LINKS.flat()) {
+      const name = relationshipTypeName(type);
+      const edges: Edge[] = [
+        ...store.relationships[direction].getEdges(id, type),
+        ...edited.filter((edge) => edge.direction === direction && edge.relationshipType === name)
+          .map(({ targetId, relationshipId }) => ({ target: targetId, type, relationshipId })),
+      ];
+      // A type belongs where the first object it defines belongs: the others stay out.
+      follow(direction === 'inverse' ? edges : edges.filter((edge) => index.has(edge.target)).slice(0, 1), reached);
+    }
   }
 }
 

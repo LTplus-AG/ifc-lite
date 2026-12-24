@@ -55,7 +55,7 @@ it('measures a moved and turned instance while its tile is being loaded (#14750)
   const demand = new TileDemand(
     [{ tileId: 1, min: [-2, 0, -60], max: [110, 2, 10], productCount: 2, sampleProductId: 100, rgba8: 0 }],
     {
-      cache: { readCachedTile: async () => null, readTileProducts: async () => Uint32Array.of(100, 101), writeCachedTile: async () => {} },
+      cache: { readCachedTile: async () => null, readTileProducts: async () => Uint32Array.of(100, 101), writeCachedTile: async () => true },
       meshers: {
         async mesh(task: TileTask) {
           tasks.push([...task.productIds]);

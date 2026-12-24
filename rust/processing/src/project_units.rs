@@ -40,15 +40,20 @@ pub fn units_of_file(content: &[u8], decoder: &mut EntityDecoder) -> Option<Proj
     ProjectUnitMap::resolve(content, &ifc_lite_core::find_project_ids(content), decoder)
 }
 
-/// Tell the shapes of a unit group from the first project's (#14634). A mapped
-/// shape is identified by its `IfcRepresentationMap` alone, a number below
-/// 2^32, but elements of two projects draw one map at two sizes. The group goes
-/// above that number. A direct solid's identity (bit 127) is a hash of its
-/// finished mesh and already tells the sizes apart.
+/// Set in the identity of a direct solid, a hash of its finished mesh, which
+/// already tells two sizes apart.
+const DIRECT_SOLID: u128 = 1 << 127;
+/// Where the identity of a mapped shape names the unit group. The id of its
+/// `IfcRepresentationMap` fills the lowest 32 bits, and the 32 above it are
+/// left to what else tells copies of one map apart, such as their side (#14582).
+const GROUP_SHIFT: u32 = 64;
+
+/// Tell the shapes of a unit group from the first project's (#14634): elements
+/// of two projects draw one `IfcRepresentationMap` at two sizes.
 pub fn separate_shapes<'m>(meshes: impl Iterator<Item = &'m mut MeshData>, group: usize) {
     for shape in meshes.filter_map(|mesh| mesh.instance.as_mut()) {
-        if u32::try_from(shape.rep_identity).is_ok() {
-            shape.rep_identity |= (group as u128 + 1) << 32;
+        if shape.rep_identity & DIRECT_SOLID == 0 {
+            shape.rep_identity |= (group as u128 + 1) << GROUP_SHIFT;
         }
     }
 }

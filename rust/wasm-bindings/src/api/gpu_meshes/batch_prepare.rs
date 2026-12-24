@@ -123,13 +123,10 @@ impl IfcAPI {
             caches, layers.clone(), instance_plan.as_ref(), indexed_colour.split_guard_ids.as_ref(),
         );
         let router = router_in(unit_scale, caches);
-        let units = project_units.map(|table| super::project_units::BatchUnits {
-            lanes: table.groups.iter().map(|group| (
-                self.batch_decoder(content, group.unit_scale, Some(group.plane_angle_to_radians)),
-                router_in(group.unit_scale, group.router_caches()),
-            )).collect(),
-            table,
-        });
+        let units = project_units.map(|table| super::project_units::BatchUnits::new(table, jobs_flat, |group| (
+            self.batch_decoder(content, group.unit_scale, Some(group.plane_angle_to_radians)),
+            router_in(group.unit_scale, group.router_caches()),
+        )));
 
         // The canonical styled-item index the shared producer consumes — built
         // once per worker alongside `geometry_styles` above (#1097).

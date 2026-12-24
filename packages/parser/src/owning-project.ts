@@ -20,6 +20,34 @@ export interface RelatedLookup {
   getRelated(entityId: number, relType: RelationshipType, direction: 'forward' | 'inverse'): number[];
 }
 
+/** A relationship kind and the direction it leads to the owner in. */
+export type OwnershipLink = readonly [type: RelationshipType, direction: 'forward' | 'inverse'];
+
+/**
+ * The links from an object to what it belongs to, those of equal rank together
+ * and the strongest first: its place, the whole it is a part of, its host, the
+ * opening it fills, the objects a type defines, and the declaration in a
+ * project. The geometry engine picks the project whose units it draws an
+ * element in by the same ranks, and among equals takes the first relationship
+ * in the file (`rust/core/src/project_units/per_project.rs`). `IfcRelNests` is
+ * recorded under `Aggregates` too, but an edited relationship goes by its own name.
+ */
+export const OWNERSHIP_LINKS: readonly (readonly OwnershipLink[])[] = [
+  [[RelationshipType.ContainsElements, 'inverse']],
+  [[RelationshipType.Aggregates, 'inverse']],
+  [[RelationshipType.Nests, 'inverse']],
+  [
+    [RelationshipType.VoidsElement, 'inverse'],
+    [RelationshipType.ProjectsElement, 'inverse'],
+    [RelationshipType.CoversBldgElements, 'inverse'],
+    [RelationshipType.CoversSpaces, 'inverse'],
+    [RelationshipType.AdheresToElement, 'inverse'],
+  ],
+  [[RelationshipType.FillsElement, 'inverse']],
+  [[RelationshipType.DefinesByType, 'forward']],
+  [[RelationshipType.Declares, 'inverse']],
+];
+
 /**
  * Resolve the express id of the `IFCPROJECT` that owns `expressId`, for files
  * that legitimately contain more than one `IFCPROJECT` — the shape

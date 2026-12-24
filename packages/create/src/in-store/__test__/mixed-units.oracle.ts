@@ -18,6 +18,9 @@ export const SURFACE_FEATURE = 42;
 export const PROJECTION = 44;
 export const ROOM = 46;
 export const ROOM_COVERING = 48;
+/** Placed nowhere: the project only declares the assembly, and the part hangs on that. */
+export const DECLARED_ASSEMBLY = 50;
+export const DECLARED_PART = 51;
 
 /**
  * One wall of 4 x 0.3 x 3 m with an opening and a door in it, per project, in that project's units. The coverings,
@@ -57,7 +60,11 @@ ${id(45)}=IFCRELPROJECTSELEMENT(${guid(45)},$,$,$,${id(WALL)},${id(PROJECTION)})
 ${id(ROOM)}=IFCSPACE(${guid(ROOM)},$,'R',$,$,#14,$,$,.ELEMENT.,.INTERNAL.,$);
 ${id(47)}=IFCRELAGGREGATES(${guid(47)},$,$,$,${id(STOREY)},(${id(ROOM)}));
 ${id(ROOM_COVERING)}=IFCCOVERING(${guid(ROOM_COVERING)},$,'C',$,$,${id(11)},$,$,$);
-${id(49)}=IFCRELCOVERSSPACES(${guid(49)},$,$,$,${id(ROOM)},(${id(ROOM_COVERING)}));`;
+${id(49)}=IFCRELCOVERSSPACES(${guid(49)},$,$,$,${id(ROOM)},(${id(ROOM_COVERING)}));
+${id(DECLARED_ASSEMBLY)}=IFCELEMENTASSEMBLY(${guid(DECLARED_ASSEMBLY)},$,'A',$,$,${id(11)},$,$,$,$);
+${id(DECLARED_PART)}=IFCBEAM(${guid(DECLARED_PART)},$,'P',$,$,${id(11)},$,$,$);
+${id(52)}=IFCRELDECLARES(${guid(52)},$,$,$,${id(PROJECT)},(${id(DECLARED_ASSEMBLY)}));
+${id(53)}=IFCRELAGGREGATES(${guid(53)},$,$,$,${id(DECLARED_ASSEMBLY)},(${id(DECLARED_PART)}));`;
   });
   return `ISO-10303-21;
 HEADER;
@@ -78,8 +85,21 @@ END-ISO-10303-21;
 export const METRE = '$';
 export const MILLIMETRE = '.MILLI.';
 
-export async function mixedUnitsStore(prefixes: readonly string[]): Promise<{ store: IfcDataStore; view: MutablePropertyView; editor: StoreEditor }> {
-  const bytes = new TextEncoder().encode(mixedUnitsFile(prefixes));
+/** `file` with the length unit of project `project`, a metre so far, as one of `metres` metres. */
+export function withLengthUnit(file: string, project: number, metres: string): string {
+  const id = (offset: number) => `#${idIn(project, offset)}`;
+  return file.replace(`${id(4)}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`, `${id(4)}=IFCCONVERSIONBASEDUNIT(${id(90)},.LENGTHUNIT.,'OWN',${id(91)});
+${id(90)}=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+${id(91)}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${metres}),${id(92)});
+${id(92)}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`);
+}
+
+export function mixedUnitsStore(prefixes: readonly string[]): Promise<{ store: IfcDataStore; view: MutablePropertyView; editor: StoreEditor }> {
+  return openMixed(mixedUnitsFile(prefixes));
+}
+
+export async function openMixed(file: string): Promise<{ store: IfcDataStore; view: MutablePropertyView; editor: StoreEditor }> {
+  const bytes = new TextEncoder().encode(file);
   const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(store.properties || null, 'mixed');
   return { store, view, editor: new StoreEditor(store, view) };

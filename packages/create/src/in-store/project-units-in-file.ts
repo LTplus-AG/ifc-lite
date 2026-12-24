@@ -33,8 +33,13 @@ const KINDS = {
   angle: { measure: 'PLANEANGLEMEASURE', unitType: 'PLANEANGLEUNIT', tolerance: 1e-3 },
 } as const;
 
-export function sameUnit(kind: DrawnUnitKind, a: ProjectUnit, b: ProjectUnit): boolean {
-  return a && b ? Math.abs(a.siScale - b.siScale) <= KINDS[kind].tolerance * Math.max(a.siScale, b.siScale) : a === b;
+/** What an edit may convert with the other unit: 0.01 mm in a kilometre, so only a differently rounded factor.
+ * The engine draws at the exact factors, so the tolerances of the notice would write a visible error. */
+const EDIT_TOLERANCE = 1e-8;
+
+/** Whether a reader would call the two units one. */
+export function sameUnit(kind: DrawnUnitKind, a: ProjectUnit, b: ProjectUnit, tolerance: number = KINDS[kind].tolerance): boolean {
+  return a && b ? Math.abs(a.siScale - b.siScale) <= tolerance * Math.max(a.siScale, b.siScale) : a === b;
 }
 
 function drawnUnit(units: ProjectUnits, kind: DrawnUnitKind): ProjectUnit {
@@ -64,15 +69,17 @@ export function projectUnitsInFile(store: UnitStore | null | undefined): { id: n
 const cache = new WeakMap<UnitStore, ReadonlySet<number>>();
 
 /**
- * The projects with a length or angle unit other than the first project's. A
- * project that declares none says nothing about its values, so it is left out.
+ * The projects whose lengths or angles an edit must not convert with the first
+ * project's units, which may be closer than {@link sameUnit} tells apart, such
+ * as a degree rounded to 1.745E-2 beside an exact one. A project that declares
+ * none says nothing about its values, so it is left out.
  */
 export function projectsInOtherUnits(store: UnitStore): ReadonlySet<number> {
   let others = cache.get(store);
   if (!others) {
     const [first, ...later] = projectUnitsInFile(store);
     const differs = (units: ProjectDrawnUnits, kind: DrawnUnitKind) => units[kind] !== undefined
-      && !sameUnit(kind, first!.units[kind] === undefined ? UNDECLARED_UNITS[kind] : first!.units[kind], units[kind]);
+      && !sameUnit(kind, first!.units[kind] === undefined ? UNDECLARED_UNITS[kind] : first!.units[kind], units[kind], EDIT_TOLERANCE);
     others = new Set(later.filter(({ units }) => differs(units, 'length') || differs(units, 'angle')).map(({ id }) => id));
     cache.set(store, others);
   }

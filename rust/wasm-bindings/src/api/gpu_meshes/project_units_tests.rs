@@ -12,8 +12,10 @@ mod mixed_units;
 use super::batch_output::ElementMeshOutput;
 use super::batch_wire::BatchWire;
 use super::prepass_once::PrepassOnceData;
-use super::project_units::ProjectUnitColumns;
+use super::project_units::{BatchUnits, ProjectUnitColumns};
 use crate::api::IfcAPI;
+use ifc_lite_core::EntityDecoder;
+use ifc_lite_geometry::GeometryRouter;
 use mixed_units::{assert_true_sizes, collect, id, model, Units, BEAM, METRE, METRE_DEGREE, MILLIMETRE_DEGREE, WALL};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -96,6 +98,28 @@ fn a_shape_drawn_in_two_units_has_two_identities() {
         shapes.map(|shape| shape.rep_identity).collect::<BTreeSet<u128>>()
     });
     assert!(first.is_disjoint(&second), "{first:?} and {second:?}");
+}
+
+/// A file may hold thousands of projects: a batch pays for those it draws.
+#[test]
+fn a_batch_prepares_only_the_units_its_elements_have() {
+    let api = IfcAPI::new();
+    let columns = ProjectUnitColumns {
+        ids: vec![1, 2, 3],
+        groups: vec![2, 1, 0],
+        unit_scales: vec![0.1, 0.01, 0.001],
+        plane_angles: vec![1.0; 3],
+    };
+    api.install_project_units(columns).expect("the columns fit together");
+    let mut prepared = Vec::new();
+    // Element 9 is the first project's.
+    let jobs = [3, 0, 0, 9, 0, 0, 1, 0, 0, 3, 0, 0];
+    let units = BatchUnits::new(api.project_units().expect("installed above"), &jobs, |group| {
+        prepared.push(group.unit_scale);
+        (EntityDecoder::new(""), GeometryRouter::new())
+    });
+    assert_eq!(units.lanes.len(), 2);
+    assert_eq!(prepared, [0.1, 0.001]);
 }
 
 /// The walls' records are equal but for their numbers' unit, so a plan that

@@ -16,8 +16,9 @@
 use std::sync::Mutex;
 
 use ifc_lite_geometry::local_frame_set_enabled_override;
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_processing::{process, ProcessingRequest};
-use ifc_lite_testkit::mesh::{open_edges, signed_volume, Key};
+use ifc_lite_testkit::mesh::signed_volume;
 use ifc_lite_testkit::step::step_file;
 
 const WALL: u32 = 20;
@@ -222,6 +223,15 @@ fn surface(positions: &[f32], indices: &[u32]) -> f64 {
         .sum()
 }
 
+/// Edges that are not used as often one way as the other. An opening on the
+/// low part that starts at the raised edge leaves two parts of the wall that
+/// touch along one line: four faces meet there and the wall is still closed.
+fn open_edges(positions: &[f32], indices: &[u32], cells_per_metre: f64) -> usize {
+    EdgeLedger::build_raw(positions, indices, VertexKey::GridMul(cells_per_metre), Degenerate::SkipEdge)
+        .unbalanced()
+        .count()
+}
+
 /// What is wrong with the cut wall, if anything.
 fn fault(case: &Case) -> Option<String> {
     let result = process(model(case).as_bytes(), &ProcessingRequest::full_pass(), &mut ());
@@ -230,7 +240,7 @@ fn fault(case: &Case) -> Option<String> {
     let (positions, indices) = (&wall[0].positions, &wall[0].indices);
     let (volume, area) = case.expected();
     let got = (signed_volume(positions, indices), surface(positions, indices));
-    let open = open_edges(positions, indices, Key::Grid(1.0e-5));
+    let open = open_edges(positions, indices, 1.0e5);
     // The kernel grid is 15 um, over 45 m2 of wall surface.
     ((got.0 - volume).abs() > 1.0e-3 || (got.1 - area).abs() > 1.0e-3 || open > 0).then(|| {
         format!(
@@ -330,7 +340,7 @@ fn the_wall_of_issue_098_has_its_exact_surface_14573() {
             let line = format!(
                 "local frame {local}, #{}: volume {volume:.4} m3, surface {area:.4} m2, {} open edges",
                 mesh.express_id,
-                open_edges(&mesh.positions, &mesh.indices, Key::Grid(1.0e-4))
+                open_edges(&mesh.positions, &mesh.indices, 1.0e4)
             );
             println!("[#14573 wall_W] {line}");
             if mesh.express_id == 928204 && ((volume - 32.4191).abs() > 0.01 || (area - 169.107).abs() > 0.02) {

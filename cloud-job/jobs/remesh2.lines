@@ -1,0 +1,76 @@
+node --import tsx scripts/generate-ifc2x3-typed-properties.mjs --check
+node --test scripts/examples-current.test.mjs
+node --test tools/ifc-history/*.test.mjs
+node scripts/ai-eval/check-ai-eval-invariants.mjs
+node scripts/ai-eval/check-ai-eval-manifest.mjs
+node scripts/check-api-surface.mjs
+node scripts/check-asset-usage.mjs
+node scripts/check-changesets.mjs
+node scripts/check-ci-aggregate-coverage.mjs
+node scripts/check-ci-path-coverage.mjs
+node scripts/check-clash-degenerate-reason-parity.mjs
+node scripts/check-collab-placement-sweep.mjs
+node scripts/check-collab-room-model-target.mjs
+node scripts/check-css-vars.mjs
+node scripts/check-csv-escaper-copies.mjs
+node scripts/check-export-event-calls.mjs
+node scripts/check-federation-id-math.mjs
+node scripts/check-float-sort-comparators.mjs
+node scripts/check-i18n-literals.mjs
+node scripts/check-icon-button-adoption.mjs
+node scripts/check-ifcx-param-pin.mjs
+node scripts/check-isolate-expansion-routing.mjs
+node scripts/check-leaf-reader-copies.mjs
+node scripts/check-lint-ran.mjs
+node scripts/check-lint-ratchets.mjs
+node scripts/check-loader-hook-specifier-match.mjs
+node scripts/check-main-entry-guards.mjs
+node scripts/check-module-size.mjs
+node scripts/check-native-adapter-triggers.mjs
+node scripts/check-operation-refusals.mjs
+node scripts/check-overlay-palette.mjs
+node scripts/check-path-case-collisions.mjs
+node scripts/check-perf-flags.mjs
+node scripts/check-pset-name-find.mjs
+node scripts/check-raw-entity-enumeration.mjs
+node scripts/check-refwalk-guards.mjs
+node scripts/check-rtc-frame-copies.mjs
+node scripts/check-rust-api-surface.mjs
+node scripts/check-rust-major-offset.mjs
+node scripts/check-rust-source-text-assertions.mjs
+node scripts/check-sdk-canary-coverage.mjs
+node scripts/check-server-bin-targets.mjs
+node scripts/check-server-browser-type-parity.mjs
+node scripts/check-single-load-path.mjs
+node scripts/check-source-text-assertions.mjs
+node scripts/check-step-escaper-copies.mjs
+node scripts/check-swallowed-push.mjs
+node scripts/check-test-glob-coverage.mjs
+node scripts/check-test-teardown-order.mjs
+node scripts/check-test-wiring.mjs
+node scripts/check-ts-escape-hatches.mjs
+node scripts/check-type-scale.mjs
+node scripts/check-ui-drift.mjs
+node scripts/check-unbounded-frame-wait.mjs
+node scripts/check-unused-locals.mjs
+node scripts/check-wasm-disposal.mjs
+node scripts/check-workflow-report-paths.mjs
+node scripts/check-yield-copies.mjs
+node scripts/docs/check-doc-samples.mjs
+node scripts/docs/check-package-readmes.mjs
+node scripts/docs/generate-docs-sections.mjs --check
+node scripts/generate-bim-globals.mjs --check
+node scripts/generate-coverage-ledger.mjs --check
+node scripts/generate-enum-reconciliation.mjs --check
+node scripts/generate-ifc2x3-required-slots.mjs --check
+node scripts/generate-ifc4-express-corrections.mjs --check
+node scripts/generate-ifc4-required-slots.mjs --check
+node scripts/generate-step-log-tables.mjs --check
+node scripts/generate-structural-coverage-ledger.mjs --check
+node scripts/generate-value-forms.mjs --check
+node scripts/retained-notices.mjs --check
+pnpm --filter=@ifc-lite/viewer --fail-if-no-match check:templates
+pnpm check:store-import-cycles
+pnpm run check:codegen-sync
+pnpm run check:vitest-timeout-audit
+pnpm lint

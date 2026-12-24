@@ -1,0 +1,5 @@
+pnpm --filter @ifc-lite/viewer typecheck
+pnpm --filter @ifc-lite/export typecheck
+pnpm --filter @ifc-lite/export exec vitest run
+TEST_PATTERN='(lib/remesh|lib/commands/modeling|lib/element-transform|lib/appearance|lib/model-placement|lib/clash|store/slices|sdk/adapters|hooks/ingest|hooks/opfsReopen|PdfViewExport|useCesiumModel)' pnpm --filter @ifc-lite/viewer test
+node scripts/test-wasm-contract.mjs

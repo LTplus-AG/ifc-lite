@@ -32,7 +32,7 @@ import {
   type WriteBackRefusal,
   type ZoneSet,
 } from '@/lib/zones';
-import { computeZoneApportionmentNow, gatherProvedVolumes, type ProvedVolumes } from './useZoneApportionment.js';
+import { computeZoneApportionmentAsync, computeZoneApportionmentNow, gatherProvedVolumes, type ProvedVolumes } from './useZoneApportionment.js';
 
 /** Per-model things the loop would otherwise re-derive per element. */
 export interface ModelContext {
@@ -233,6 +233,11 @@ export interface ZoneFactsRow {
 
 export function ensureZoneApportionment(zoneSet: ZoneSet) {
   return validEntry(useViewerStore.getState().zoneApportionment, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
+}
+
+/** Async sibling of {@link ensureZoneApportionment} that reads OPFS-stored meshes first (#14770). */
+export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet) {
+  return validEntry(useViewerStore.getState().zoneApportionment, zoneSet) ?? computeZoneApportionmentAsync(zoneSet);
 }
 
 /**

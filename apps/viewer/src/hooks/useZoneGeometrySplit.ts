@@ -39,8 +39,8 @@ import { recordZoneGeometryExport } from '@/lib/zones/export-activity';
 import * as IfcWasm from '@ifc-lite/wasm';
 import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from './useBCF.js';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
+import { readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { type SplitMeshByZonesFn } from '@/lib/zones/split.js';
 import {
@@ -148,12 +148,7 @@ function aabbInsideZone(pieces: readonly MeshData[], zone: Zone): boolean {
 }
 
 /** World-space `MeshData` pieces for one element, or `null`. */
-function meshPiecesFor(globalId: number): MeshData[] | null {
-  const scene = getGlobalRenderer()?.getScene();
-  if (!scene) return null;
-  const pieces = scene.getMeshDataPieces(globalId) ?? scene.getInstancedMeshDataPieces?.(globalId);
-  return pieces && pieces.length > 0 ? pieces : null;
-}
+const meshPiecesFor = (globalId: number): MeshData[] | null => resolveZoneMeshPieces(globalId, null);
 
 /**
  * The three things this reaches outside itself for, injectable so the ROUTING
@@ -191,6 +186,7 @@ export async function exportZoneGeometry(
   // of an older wasm bundle and the one branch a `??` fallback would make
   // untestable by silently reaching for the real one.
   const split = 'split' in deps ? deps.split : splitFn;
+  const customPieces = 'meshPieces' in deps && deps.meshPieces !== undefined;
   const meshPieces = deps.meshPieces ?? meshPiecesFor;
   const emit = deps.emit ?? ((bytes: Uint8Array, filename: string) =>
     downloadFile(bytes, filename, 'model/gltf-binary'));
@@ -202,7 +198,7 @@ export async function exportZoneGeometry(
   exportInFlight = true;
   try {
     return await recordZoneGeometryExport(`${zoneSet.name} — ${zone.name}`, (progress) =>
-      runExport(zoneSet, zone, zoneIndex, { meshPieces, emit, batch, onProgress: (done, total) => {
+      runExport(zoneSet, zone, zoneIndex, { customPieces, meshPieces, emit, batch, onProgress: (done, total) => {
         progress(done, total);
         deps.onProgress?.(done, total);
       } }));
@@ -214,6 +210,7 @@ export async function exportZoneGeometry(
 }
 
 interface ResolvedDeps {
+  customPieces: boolean;
   meshPieces: (globalId: number) => MeshData[] | null;
   emit: (bytes: Uint8Array, filename: string) => void;
   batch: ZoneSplitBatchFn;
@@ -224,11 +221,17 @@ async function runExport(
   zoneSet: ZoneSet,
   zone: Zone,
   zoneIndex: number,
-  { meshPieces, emit, batch, onProgress }: ResolvedDeps,
+  { customPieces, meshPieces, emit, batch, onProgress }: ResolvedDeps,
 ): Promise<ZoneGeometryExportResult> {
 
   const t0 = performance.now();
   const state = useViewerStore.getState();
+  const touchedIds: number[] = [];
+  for (const [globalId, record] of state.zoneAssignments) {
+    if (record[zoneSet.id]?.touchedZoneIds.includes(zone.id)) touchedIds.push(globalId);
+  }
+  const stored = customPieces ? null : await readZoneStoredPieces(touchedIds);
+  const resolvePieces = customPieces ? meshPieces : (globalId: number) => resolveZoneMeshPieces(globalId, stored);
   const proved = gatherProvedVolumes();
   const meshes: MeshData[] = [];
   let whole = 0;
@@ -245,7 +248,7 @@ async function runExport(
   for (const [globalId, record] of state.zoneAssignments) {
     const assignment = record[zoneSet.id];
     if (!assignment || !assignment.touchedZoneIds.includes(zone.id)) continue;
-    const pieces = meshPieces(globalId);
+    const pieces = resolvePieces(globalId);
     if (!pieces) {
       noGeometry++;
       continue;
@@ -340,6 +343,7 @@ async function runExport(
     if (volumeM3 !== null) volumeM3 += piece.volumeM3;
   }
 
+  if (stored) verifyZoneStoredPieces(stored);
   if (meshes.length === 0) return { ok: false, reason: 'no-geometry' };
 
   const glb = buildMergedGLB(meshes);

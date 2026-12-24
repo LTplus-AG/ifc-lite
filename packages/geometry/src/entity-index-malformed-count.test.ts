@@ -84,7 +84,12 @@ function installWorkers(
 }
 
 describe('entity-index handoff and the #3790 malformed-record stop', () => {
-  it('forwards the serial pre-pass’s malformedRecordCount to onEntityIndex', async () => {
+  // The event as the engine sends it (`prepass_emit.rs`): a flag, not a count.
+  it.each([
+    { event: { malformedRecordFound: true }, delivered: 1 },
+    { event: { malformedRecordFound: false }, delivered: 0 },
+    { event: {}, delivered: undefined }, // an older engine: not reported, which is not "none"
+  ])('forwards what the serial pre-pass says of damage: $event', async ({ event, delivered }) => {
     const seen: (number | undefined)[] = [];
     // One pool worker keeps the sharded branch off (it needs >= 2), so this
     // exercises the pre-pass `entity-index` event and nothing else.
@@ -112,7 +117,7 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
                 starts: STARTS,
                 lengths: LENGTHS,
                 oversizedIdCount: 0,
-                malformedRecordCount: 1,
+                ...event,
               },
             },
           });
@@ -131,7 +136,7 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
     });
     await drainOrTimeout(gen, 2_000);
 
-    expect(seen).toEqual([1]);
+    expect(seen).toEqual([delivered]);
   });
 
   /**

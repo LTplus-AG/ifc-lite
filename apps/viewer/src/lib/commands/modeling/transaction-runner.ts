@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { refused } from '@/lib/refusal';
 import type { CommandContext, ModelingCommand } from './types.js';
 import type { TransactionOutcome, TransactionStore } from './transaction.js';
 
@@ -25,7 +26,7 @@ export function invokeTransactionRunner(
   ctx: CommandContext,
 ): TransactionOutcome {
   if (!registeredRunner) {
-    return { ok: false, reason: 'Authoring transaction runtime is not loaded yet.' };
+    return refused({ reason: 'Authoring transaction runtime is not loaded yet.', message: { labelKey: 'notices.edit.toolsLoading' } });
   }
   return registeredRunner(store, cmd, g, ctx);
 }

@@ -23,14 +23,17 @@ A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
 the file for changes. If it detects a change, it rebuilds the index.
 
-Use a regular browser window with WebGPU and allow persistent storage for
-the viewer site. The viewer checks the estimated quota and tests synchronous
-file access in the browser's origin private file system (OPFS) before
-replacing the current model. It also requires the browser to grant persistent
-storage for files at or above the threshold. A browser can deny this even in
-a regular window. If that happens, check site permissions or use the native
-CLI. If space is low, clear unneeded cached models and free disk space.
-Quota estimates cannot guarantee that later writes will succeed.
+Use a regular browser window with WebGPU. The viewer checks the estimated
+quota and tests synchronous file access in the browser's origin private file
+system (OPFS) before replacing the current model. For files of 2 GiB or larger
+it also asks the browser to keep the site's storage permanently, but it opens
+the file whatever the answer. Without that promise the browser may delete the
+cached index and tiles when space gets short or you clear the site data. A
+closed model is then indexed again the next time you open it. If it happens
+while the model is open, the viewer says so and offers **Retry**. A private
+window may keep these files in memory or allow much less storage. If space is
+low, clear unneeded cached models and free disk space. Quota estimates cannot
+guarantee that later writes will succeed.
 
 The **read-only streaming** banner identifies this mode. You can navigate,
 pick elements, inspect properties on demand, hide or isolate elements, and
@@ -631,7 +634,7 @@ occurrence inherits through the edge named after its class (`valveType` for
 `IfcValve`), a classless node that another classless node inherits through a
 `*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
 no `*Type` edge. An element whose class has no type class in IFC stays an
-element. This holds for files without `ifcxparam::` keys too. Occurrences still
+element. A `StandardCase` class has the type class of its base. This holds for files without `ifcxparam::` keys too. Occurrences still
 draw the geometry they inherit, also when only their type lists them. A type node
 that carries a derived record or baked children is `invalid`.
 

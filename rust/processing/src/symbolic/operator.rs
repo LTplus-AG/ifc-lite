@@ -20,7 +20,7 @@ pub(in super::super) fn resolve_mapping_target(
         Ok(None) => Transform2D::unresolved(),
         Err(Error::ProgramStopped(stop)) => Transform2D::stopped(stop),
         Err(Error::CoreError(
-            CoreError::MalformedRecord(_) | CoreError::UnrepresentableReal(_),
+            CoreError::MalformedRecord(_) | CoreError::UnrepresentableReal(_) | CoreError::RecordTooWide { .. },
         )) => Transform2D::refused(),
         Err(_) => Transform2D::unresolved(),
     }

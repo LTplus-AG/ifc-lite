@@ -97,11 +97,9 @@ impl BooleanMachine {
     }
 
     /// The plane clip. Reads no source.
-    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan,
-        recorder: &BooleanClippingProcessor) -> Result<()> {
+    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan) -> Result<()> {
         let clipped = plan.clip(&host)?;
-        let kept = self.clip_result(host, clipped, plan.point, plan.normal, recorder);
-        self.applied(steps, (kept, false))
+        self.applied(steps, (clipped, false))
     }
 
     /// A host that never reaches the removed side loses nothing; otherwise
@@ -138,34 +136,27 @@ impl BooleanMachine {
         prism: Option<BoundedPrismPlan>, length_unit_scale: f64, recorder: &BooleanClippingProcessor)
         -> Result<()> {
         let (point, normal, agreement) = plane;
-        let (mut bounded, mut emptied) = (false, false);
+        let (mut bounded, mut covered) = (false, false);
         if let Some(Ok(bound)) = prism.map(|prism| prism.build_mesh(&host, plane)) {
             bounded = true;
             // `single_cutter_gate.rs`: the #3919/#3923 gate and `solo_step`.
             match recorder.resolve_single_cutter_subtract(&host, &bound, steps.solo_step, length_unit_scale) {
-                SingleCutterSubtract::Clipped(clipped) => {
-                    let kept = self.clip_result(host, clipped, point, normal, recorder);
-                    return self.applied(steps, (kept, false));
-                }
+                SingleCutterSubtract::Clipped(clipped) => return self.applied(steps, (clipped, false)),
                 SingleCutterSubtract::KeepUncut => return self.applied(steps, (host, false)),
-                SingleCutterSubtract::Emptied => emptied = true,
-                SingleCutterSubtract::FallThrough => {}
+                SingleCutterSubtract::FallThrough { emptied } => covered = emptied,
             }
         }
-        let unbounded = HalfSpacePlan::new(point, normal, agreement);
+        let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
+        // A host that only reaches up to the plane is left as a flat sheet.
+        let all_removed = clipped.is_empty() || host_stays_on_kept_side(&host, point, normal, !agreement);
+        if covered && all_removed {
+            // The bounded cut and the plane agree that nothing is left.
+            return self.applied(steps, (Mesh::new(), false));
+        }
         // The bounded prism subtract (or its build) failed. Taking more off the
         // hole of a cutter cuts more from the item than the file does: that
-        // host stays whole (#14734), unless both clips leave nothing of it.
+        // host stays whole (#14734).
         if self.cuts_a_hole() {
-            if emptied {
-                let mark = recorder.failure_mark();
-                let clipped = unbounded.clip(&host)?;
-                let kept = recorder.guard_against_full_host_removal(host.clone(), clipped, point, normal);
-                if kept.is_empty() {
-                    return self.applied(steps, (kept, false));
-                }
-                recorder.rewind_to(mark);
-            }
             let kind = IfcType::IfcPolygonalBoundedHalfSpace.to_string();
             recorder.record_failure(BoolOp::Difference, BoolFailureReason::UnsupportedOperand(kind));
             return self.applied(steps, (host, false));
@@ -174,12 +165,14 @@ impl BooleanMachine {
         // superset of the bounded cut: the polygonal boundary is silently
         // dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
-        let clipped = unbounded.clip(&host)?;
-        // A boundary that was read says the clip may take too much: then a
-        // host it empties comes back in a cutter too, as on the item itself.
-        let kept = match bounded {
-            true => recorder.guard_against_full_host_removal(host, clipped, point, normal),
-            false => self.clip_result(host, clipped, point, normal, recorder),
+        let kept = match all_removed {
+            false => clipped,
+            // Nothing says how much of a cutter the unread boundary covers:
+            // leaving the cutter out never cuts too much (#14734).
+            true if !bounded && self.trims_a_cutter() => Mesh::new(),
+            // Without a bounded result nothing says the cut covers the whole
+            // host, so the stand-in may trim it but not delete it (#821).
+            true => host,
         };
         // One that leaves nothing is on record with the fallback.
         self.applied(steps, (kept, true))

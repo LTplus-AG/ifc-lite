@@ -234,8 +234,8 @@ fn issue_14734_an_unbounded_clip_does_not_shrink_a_hole() {
 }
 
 /// A clip that empties a cutter leaves nothing to cut with. A plane 2 mm below
-/// the foot of A counts as on its face, and the guard that takes such a clip
-/// back brought A back, where the file cuts nothing.
+/// the foot of A counted as on its face, and A came back, where the file cuts
+/// nothing.
 #[test]
 fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
     for z in ["-1.002", "-2."] {
@@ -252,21 +252,25 @@ fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
     }
 }
 
-/// The item itself, and the hole of a cutter, still come back from such a clip.
+/// The same clip off the item itself, or off the hole of a cutter, is exact
+/// too: nothing is left of the item, and a cutter without its hole cuts whole.
 #[test]
-fn issue_14734_a_clip_that_empties_the_item_or_a_hole_is_still_taken_back() {
+fn issue_14734_a_clip_that_empties_the_item_or_a_hole_is_exact() {
     let clip = |z: &str| {
         format!("#31=IFCCARTESIANPOINT((0.,0.,{z}));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
 #30=IFCHALFSPACESOLID(#33,.F.);\n")
     };
     let item = format!("{}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#30);\n", clip("-0.002"));
-    assert_eq!(assert_one_loss(&item, 16.0, "the item"), BoolFailureReason::DifferenceEmptiedHost);
     let hole = format!(
         "{}#39=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#30);\n#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n\
 #50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n",
         clip("-1.002")
     );
-    assert_eq!(assert_one_loss(&hole, 13.0, "a hole"), BoolFailureReason::DifferenceEmptiedHost);
+    for (what, tail, expected) in [("the item", item, 0.0), ("a hole", hole, 12.0)] {
+        let (volume, failures) = mesh(&tail, 50);
+        let volume = volume.expect("meshes");
+        assert!((volume - expected).abs() < 1e-3, "{what}: volume {volume}, expected {expected}; {failures:?}");
+    }
 }
 
 /// A half-space with a boundary that covers only part of a cutter: the four
@@ -298,7 +302,10 @@ fn issue_14734_a_cutter_comes_back_where_its_bounded_clip_is_refused() {
         let (volume, failures) = mesh(&format!("{tail}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#{host},#40);\n"), 50);
         let volume = volume.expect("meshes");
         assert!((volume - expected).abs() < 1e-3, "host #{host}: volume {volume}, expected {expected}; {failures:?}");
-        assert!(failures.contains(&BoolFailureReason::DifferenceEmptiedHost), "host #{host}: {failures:?}");
+        assert!(
+            failures.contains(&BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
+            "host #{host}: {failures:?}"
+        );
     }
 }
 

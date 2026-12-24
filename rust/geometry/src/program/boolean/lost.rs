@@ -7,7 +7,7 @@
 use super::state::Steps;
 use super::{BooleanMachine, Frame, Value};
 use crate::processors::BooleanClippingProcessor;
-use crate::{BoolFailureReason, BoolOp, Error, Mesh, Point3, Result, Vector3};
+use crate::{BoolFailureReason, BoolOp, Error, Mesh, Result};
 use ifc_lite_core::DecodedEntity;
 
 /// Something a loss can empty: an operand being read, or what the spine around
@@ -164,15 +164,10 @@ impl BooleanMachine {
         self.retained.is_none() && around > 0 && around % 2 != 1
     }
 
-    /// What a plane clip leaves of `host`. A clip that empties it by a plane
-    /// on one of its faces is taken back (`guard_against_full_host_removal`),
-    /// but not off a cutter: that would then cut what the file does not.
-    pub(super) fn clip_result(&self, host: Mesh, clipped: Mesh, point: Point3<f64>, normal: Vector3<f64>,
-        recorder: &BooleanClippingProcessor) -> Mesh {
-        if self.retained.is_none() && differences(&self.pending(None)) % 2 == 1 {
-            return clipped;
-        }
-        recorder.guard_against_full_host_removal(host, clipped, point, normal)
+    /// Whether a step takes something off a cutter: taking too much off that
+    /// only makes it cut less.
+    pub(super) fn trims_a_cutter(&self) -> bool {
+        self.retained.is_none() && differences(&self.pending(None)) % 2 == 1
     }
 }
 

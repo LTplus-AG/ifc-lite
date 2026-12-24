@@ -26,14 +26,22 @@ const metresPerLongitude = (south: number, north: number) =>
 
 const degrees = (value: number) => Number(value.toFixed(4));
 
+/** Where a WGS84 box ends at the latest. */
+const LIMITS: Readonly<RequestBox> = [-180, -80, 180, 84];
+
 /** The WGS84 grid cell the site lies in, at least 100 m wide in both directions between 80° S and 84° N. */
 export function requestCell(lon: number, lat: number): RequestBox {
   const south = degrees(Math.min(Math.floor(lat / LAT_STEP) * LAT_STEP, 84 - LAT_STEP));
   const north = degrees(south + LAT_STEP);
   // The same for the whole row of cells, and never for the radius: a step of its own per radius would cut the cell.
   const lonStep = Math.ceil((MIN_CELL_METRES / metresPerLongitude(south, north)) * 10_000) / 10_000;
-  const west = degrees(Math.max(-180, Math.min(Math.floor(lon / lonStep) * lonStep, 180 - lonStep)));
-  return [west, south, degrees(west + lonStep), north];
+  // The cells next to ±180° take in the strip that is too narrow for one of its own.
+  const last = Math.floor(180 / lonStep) - 1;
+  const column = Math.max(-last - 1, Math.min(Math.floor(lon / lonStep), last));
+  return [
+    column === -last - 1 ? -180 : degrees(column * lonStep), south,
+    column === last ? 180 : degrees((column + 1) * lonStep), north,
+  ];
 }
 
 /** The cell widened by whole cells, so that it holds the radius around every point of the cell. */
@@ -43,10 +51,13 @@ export function geographicBox([west, south, east, north]: RequestBox, radius: nu
   const lonStep = east - west;
   const lonReach = Math.ceil(radius / (lonStep * metresPerLongitude(bottom, top))) * lonStep;
   return [
-    Math.max(-180, degrees(west - lonReach)), Math.max(-80, degrees(bottom)),
-    Math.min(180, degrees(east + lonReach)), Math.min(84, degrees(top)),
+    Math.max(LIMITS[0], degrees(west - lonReach)), Math.max(LIMITS[1], degrees(bottom)),
+    Math.min(LIMITS[2], degrees(east + lonReach)), Math.min(LIMITS[3], degrees(top)),
   ];
 }
+
+/** Whether `geographicBox` had to end at ±180° or at the northern or southern limit, short of the radius. */
+export const endsAtLimit = (box: Readonly<RequestBox>): boolean => box.some((value, side) => value === LIMITS[side]);
 
 /** The same in the metres of `crs`: the box around the projected cell, widened by the radius to whole metres. */
 export async function projectedBox([west, south, east, north]: RequestBox, radius: number, crs: string): Promise<RequestBox> {

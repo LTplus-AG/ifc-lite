@@ -17,8 +17,8 @@ impl BComponents<'_> {
     /// test, but the triangles tested come from a BVH instead of a full scan.
     ///
     /// Verdict-identical by construction:
-    /// - an exact crossing means the segment meets the triangle at a point inside
-    ///   the triangle's (exact) AABB, so the triangle passes the BVH's slab tests
+    /// - an exact crossing means the segment meets the triangle or its edge at a
+    ///   point inside the triangle's (exact) AABB, so the triangle passes the BVH's slab tests
     ///   unless rounding in those tests exceeds the pad;
     /// - the pad is at least `PAD_REL * reach`, where `reach` bounds every
     ///   coordinate of the tree and of the query segment. `operand_extent` is at
@@ -31,7 +31,7 @@ impl BComponents<'_> {
     /// - each triangle is one BVH leaf and a tree visits a leaf at most once, so
     ///   the candidates hold every exactly-crossed triangle exactly once and the
     ///   crossing count, hence its parity, equals the full scan's;
-    /// - the exact test uses explicit `orient3d` only, so no escalation is counted
+    /// - the exact test uses explicit predicates only, so no escalation is counted
     ///   on either path and the #1109 budget trips at the same points.
     pub(super) fn component_inside(&self, k: usize, comp: &[Tri], p: [f64; 3]) -> bool {
         const PAD_REL: f64 = 1.0 / 1_073_741_824.0; // 2^-30

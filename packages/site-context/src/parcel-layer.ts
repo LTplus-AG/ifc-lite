@@ -27,8 +27,11 @@ export interface ParcelLayerInput {
 
 /** Ring centroid by area; the vertex mean for a degenerate ring. */
 export function footprintCentroid(footprint: MapPoint[][]): MapPoint {
-  const ring = footprint[0] ?? [];
-  if (ring.length === 0) throw new RangeError('subject.footprint has no vertices');
+  const outer = footprint[0] ?? [];
+  if (outer.length === 0) throw new RangeError('subject.footprint has no vertices');
+  // From the first corner: on full map coordinates the sums below lose metres once a ring has many corners.
+  const o = outer[0];
+  const ring = outer.map((p) => ({ x: p.x - o.x, y: p.y - o.y }));
   let a = 0;
   let cx = 0;
   let cy = 0;
@@ -41,9 +44,9 @@ export function footprintCentroid(footprint: MapPoint[][]): MapPoint {
     cy += (p.y + q.y) * cross;
   }
   if (Math.abs(a) < 1e-9) {
-    return { x: ring.reduce((s, p) => s + p.x, 0) / ring.length, y: ring.reduce((s, p) => s + p.y, 0) / ring.length };
+    return { x: o.x + ring.reduce((s, p) => s + p.x, 0) / ring.length, y: o.y + ring.reduce((s, p) => s + p.y, 0) / ring.length };
   }
-  return { x: cx / (3 * a), y: cy / (3 * a) };
+  return { x: o.x + cx / (3 * a), y: o.y + cy / (3 * a) };
 }
 
 function mergeAttribution(into: Attribution[], more: readonly Attribution[]): void {

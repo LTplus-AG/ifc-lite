@@ -16,18 +16,22 @@ impl BooleanClippingProcessor {
         base: &Mesh,
         cutter: &Mesh,
     ) -> Option<Mesh> {
-        Self::subtract_or_empty(clipper, base, cutter).filter(|mesh| !mesh.is_empty())
+        Self::subtract_or_empty(clipper, base, cutter).filter(|m| !m.is_empty())
     }
 
-    /// [`Self::subtract_checked`], but a cut that the kernel accepted and that
-    /// leaves nothing of `base` is an empty mesh, not `None`.
-    pub(super) fn subtract_or_empty(clipper: &ClippingProcessor, base: &Mesh, cutter: &Mesh) -> Option<Mesh> {
+    /// [`Self::subtract_checked`], but a cut that leaves nothing of `base` is
+    /// an empty mesh, so the caller can tell it from a cut that failed.
+    pub(super) fn subtract_or_empty(
+        clipper: &ClippingProcessor,
+        base: &Mesh,
+        cutter: &Mesh,
+    ) -> Option<Mesh> {
         let m = match clipper.subtract_operand(base, cutter) {
             GroupCut::Rejected(GroupReject::GateRejected) => return None,
             outcome => outcome.into_mesh(),
         };
         let checked = m.as_ref().unwrap_or(base);
-        (checked.is_empty() || !ClippingProcessor::difference_result_looks_degenerate(base, checked))
+        (!ClippingProcessor::difference_result_looks_degenerate(base, checked))
             .then(|| m.unwrap_or_else(|| base.clone()))
     }
 }

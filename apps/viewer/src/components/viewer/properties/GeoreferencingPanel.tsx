@@ -44,7 +44,7 @@ import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
 import { VisualPlacement } from './VisualPlacement';
-import { beginGeorefEdit, epsgFields } from './georef-authoring';
+import { beginGeorefEdit, declareVerticalDatum, epsgFields, isVerticalDatumTarget, saveGeorefField } from './georef-authoring';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
@@ -71,9 +71,11 @@ export interface GeoreferencingPanelProps {
   /** IfcBuildingStorey elevations (express id → metres, viewer-Y aligned).
    *  Used to anchor the model's ground floor to terrain. */
   storeyElevations?: Map<number, number>;
+  /** False where site context and the runoff check have their own tab. */
+  showSurroundings?: boolean;
 }
 
-export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVersion, coordinateInfo, geometryResult, lengthUnitScale, storeyElevations }: GeoreferencingPanelProps) {
+export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVersion, coordinateInfo, geometryResult, lengthUnitScale, storeyElevations, showSurroundings = true }: GeoreferencingPanelProps) {
   const { t, locale } = useTranslation();
   const georefMutations = useViewerStore(s => s.georefMutations);
   const setGeorefField = useViewerStore(s => s.setGeorefField);
@@ -81,6 +83,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
   const cesiumSourceModelId = useViewerStore(s => s.cesiumSourceModelId);
   const models = useViewerStore(s => s.models);
+  const siteContextModels = useViewerStore(s => s.siteContextModels);
   const loading = useViewerStore(s => s.loading);
   const { addModel } = useIfc();
   // This model's global-id bracket, scoping `LocationMap`'s KMZ export
@@ -191,11 +194,11 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [addModel, locale, t]);
 
   const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
-    if (!modelId || !setGeorefField || !beginGeorefEdit(modelId, t)) return;
+    if (!modelId || !setGeorefField) return;
     const oldValue = entity === 'projectedCRS'
       ? mergedCRS?.[field as keyof ProjectedCRS]
       : mergedConversion?.[field as keyof MapConversion];
-    setGeorefField(modelId, entity, field, value, oldValue as string | number | undefined);
+    if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
     posthog.capture('georeference_set', { method: 'crs_field', entity, field });
     requestAlignmentReload();
   }, [t, modelId, setGeorefField, mergedCRS, mergedConversion, requestAlignmentReload]);
@@ -266,10 +269,14 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const hasData = mergedCRS || mergedConversion;
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
+  const canConfirmVerticalDatum = !!mergedCRS && editable && !!modelId && isVerticalDatumTarget(modelId, siteContextModels);
+  const handleConfirmVerticalDatum = canConfirmVerticalDatum
+    ? (verticalCrs: string) => { declareVerticalDatum(modelId, t, verticalCrs, mergedCRS.verticalDatum); }
+    : undefined;
 
   // No georeferencing: the add row (or why it cannot be added) and the sections that need it (#10603).
   if (!hasData && !georef?.hasGeoreference) {
-    return <GeorefEmptyState key={modelId} storeyElevations={storeyElevations} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onPlaced={requestAlignmentReload} georef={georef} modelId={modelId} editable={editable === true} schemaNotice={!canUseStandardGeoreferencing} />;
+    return <GeorefEmptyState key={modelId} storeyElevations={storeyElevations} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onPlaced={requestAlignmentReload} georef={georef} modelId={modelId} editable={editable === true} schemaNotice={!canUseStandardGeoreferencing} showSurroundings={showSurroundings} />;
   }
 
   return (
@@ -318,7 +325,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         instancedModelRange={instancedModelRange}
         modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
         onApplyPosition={editable ? handleApplyPosition : undefined} />
-      {modelId && <SiteContextSection modelId={modelId} editable={editable === true} />}
+      {showSurroundings && modelId && <SiteContextSection modelId={modelId} editable={editable === true} onConfirmVerticalDatum={handleConfirmVerticalDatum} />}
       {modelId && <GeorefDiagnosis modelId={modelId} editable={editable} mapUnitScale={mergedCRS?.mapUnitScale} shownInPanel={{ doubleGeoref: !!doubleGeoref, scaleMismatch: !!scaleMismatch }} />}
 
       {/* Doubly-georeferenced model (#2526). Informational, not a warning, and
@@ -374,7 +381,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         />
       )}
 
-      {modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
+      {showSurroundings && modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
     </div>
   );
 }

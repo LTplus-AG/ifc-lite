@@ -70,9 +70,9 @@ describe('STEP-only paths refuse a tabular store whatever its schema label', () 
   it('takes no wall joins, hosted openings, stairs or railings', () => {
     install();
     const state = useViewerStore.getState();
-    assert.match(wallJoinRefusal(state, MODEL_ID) ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
-    assert.match(hostedFillRefusal(state, MODEL_ID) ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
-    assert.match(stairRailingRefusal(state, MODEL_ID) ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
+    assert.match(wallJoinRefusal(state, MODEL_ID)?.reason ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
+    assert.match(hostedFillRefusal(state, MODEL_ID)?.reason ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
+    assert.match(stairRailingRefusal(state, MODEL_ID)?.reason ?? '', /IFC2X3, IFC4 and IFC4X3 models only/);
   });
 
   it('is not regenerated through the STEP exporter for an energy export', () => {

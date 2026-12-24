@@ -105,9 +105,10 @@ const api = new IfcAPI();
 
 In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
 `evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
-ifcx-param 0.4.0. Pass stored input values as a JSON object with quantities in
-SI units. The profile is an array of representation names. The evaluator
-includes `Body` automatically.
+ifcx-param 0.5.0, and ifc-lite's kernel computes its `difference` and `union`
+solids. Pass stored input values as a JSON object with quantities in SI units.
+The profile is an array of representation names. The evaluator includes `Body`
+automatically.
 
 An `ok` result includes the source hash, evaluation records and baked children.
 Each child has a name, node path, output digest, flat `Float64Array` positions
@@ -252,6 +253,9 @@ finalizePrepassStylesFromSource(
   planeAngleToRadians: number, definesByTypeSpans?: Uint32Array,
 ): any;
 ```
+
+`definesByTypeSpans` lists the `IfcRelDefinesByType` records as `[id, start, length]` triples; without it, an
+element whose material is assigned only to its type keeps the default colour.
 
 Call `setSourceBytes` before these methods and `setEntityIndex` before resolving
 or finalizing styles. They use the same scanner and style processing as the
@@ -457,7 +461,10 @@ The global instance plan is opt-in; nothing changes until it is installed.
 
 `getPipelineDiagnostics()` returns a plain object with `schemaVersion: 3`.
 In version 3, `totalCsgFailures` counts a failed boolean item once for every
-product that uses it, and `productsWithFailures` counts those products. Since version 2, `silentNoOps` counts clean rectangular cuts whose area and
+product that uses it, and `productsWithFailures` counts those products. Two
+cases differ: a product placed from an `IfcMappedItem` source or instanced
+template that another product meshed does not repeat the failures inside it, and
+a failed boolean inside an `IfcCsgSolid` raises the totals only. Since version 2, `silentNoOps` counts clean rectangular cuts whose area and
 volume stayed within 0.1% of the original. Version 1 used equal triangle counts.
 Its additive fields `refusedInputElements` count attempted jobs that refused
 input (a retry counts again), while `refusedPrepassRecords` counts distinct

@@ -95,6 +95,9 @@ export interface SceneRecoveryHost extends OccurrenceColorWriter {
   rebuildGpuInstancePool?(device: GPUDevice, radiiBySlot: ReadonlyMap<number, Float32Array>): void; dropGpuInstancePool?(): void;
 }
 
+/** The recovery host without the texture, appearance and colour re-uploads: all a cold restore needs. */
+export type SceneBucketRecoveryHost = Omit<SceneRecoveryHost, 'bindAppearanceAccess' | 'createTexturedMesh' | 'releaseColorOverrideGpu' | 'releaseTexturedMeshTexture' | 'setColorOverrides'>;
+
 export type SceneDeviceRecoveryPreparation =
   | { ok: true }
   | { ok: false; reason: 'cpu-geometry-released' | 'scene-not-settled' | 'unsupported-authored-meshes' | 'cold-restore-failed' };
@@ -169,7 +172,7 @@ const bucketVertexBytes = (parts: readonly MeshData[]) => parts.reduce(
   0,
 );
 
-function nextRecoveryBucketKey(host: SceneRecoveryHost, base: string): string {
+function nextRecoveryBucketKey(host: SceneBucketRecoveryHost, base: string): string {
   let key: string;
   do key = `${base}#${host.nextSplitId++}`;
   while (host.buckets.has(key));
@@ -179,7 +182,7 @@ function nextRecoveryBucketKey(host: SceneRecoveryHost, base: string): string {
 /** Split a newly hydrated cold bucket against the replacement adapter limit
  * before any GPU upload. Each returned shell can then restore independently. */
 export function repartitionHydratedRecoveryBucket(
-  host: SceneRecoveryHost, key: string, bucket: RecoveryBucket, shell: BatchedMesh,
+  host: SceneBucketRecoveryHost, key: string, bucket: RecoveryBucket, shell: BatchedMesh,
 ): string[] {
   const chunks = splitMeshDataForBufferLimit(bucket.meshData, host.cachedMaxBufferSize);
   if (chunks.length <= 1) return [key];

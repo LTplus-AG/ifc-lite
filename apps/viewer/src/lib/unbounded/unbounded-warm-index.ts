@@ -11,7 +11,9 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
-/** Bump the key namespace if inverse-edge semantics or cached mesh layout change.
+/** The key names the storage directory. Keep `local-ifc-v1`: nothing removes old directories, so another key would
+ * leave up to 1.5 GiB per file behind. An entry is retired in place by its manifest: raise `GEOMETRY_OUTPUT_REVISION`
+ * when meshes change, `UNBOUNDED_MANIFEST_VERSION` when a stored layout or the inverse-edge semantics change.
  * Background stripe verification also samples the interior of large files. */
 export async function streamingFileKey(file: File): Promise<string> {
   const size = file.size;

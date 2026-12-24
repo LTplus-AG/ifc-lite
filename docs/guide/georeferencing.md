@@ -23,6 +23,10 @@ Open the model’s **Information** panel and choose **Location & context**. For 
 4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
 5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
 
+For an already positioned model, open **Site** from the View tab and choose **Layers**. If the model names no height reference, you can declare one, but only if it matches the model's existing heights: this does not convert elevations. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
+
+If a source building overlaps the project, select it and choose **Hide context building** in Properties. **Restore hidden context buildings** in the Buildings layer brings back only those you hid this way.
+
 ## Show
 
 ```bash
@@ -125,6 +129,7 @@ What each finding means and what to do. Codes are stable; `--json` carries them 
 | `LV03_LV95_MIX` | error | LV95 declared with LV03 numbers (or the reverse). `fix` declares the grid the numbers are in once you restate the CRS fields that belonged to the other grid; shifting the numbers instead is for review (the grids also differ locally by up to 1.6 m). |
 | `OUTSIDE_CRS_AREA` | error | The map position is outside where the EPSG code is used. Check the code, the unit and the order of Eastings and Northings; `fix` offers a swap or a rescale when one lands inside. |
 | `CRS_NOT_RESOLVABLE` | warning / info | The CRS Name is not an EPSG code. Write it as `EPSG:<code>`. |
+| `CRS_CODE_NOT_LISTED` | warning | The CRS Name is an EPSG code missing from the bundled copy of the register: mistyped, withdrawn or very new. Check it, and correct it with `--value ProjectedCRS.Name=EPSG:…`. |
 | `OPERATION_WITHOUT_CRS` | error | A map conversion onto a CRS with no name. Supply `ProjectedCRS.Name`. |
 | `MAP_UNIT_MISSING` | warning / info | No MapUnit; readers disagree on the unit. `fix` sets it when the CRS unit is known. |
 | `VERTICAL_DATUM_MISSING` | info | No height system. Supply `ProjectedCRS.VerticalDatum` (an EPSG vertical CRS code). |

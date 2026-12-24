@@ -11,6 +11,7 @@
  * with undo (`ReceiptSummary`).
  */
 
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, Crosshair, Hammer } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -54,7 +55,7 @@ function Row({ row, batch, checked, onToggle }: { row: AuthoringRow; batch: Mode
       <p className="break-words"><span className="line-through text-muted-foreground">{summary.before}</span>
         {' → '}<span className="font-medium">{summary.after}</span></p>
       {summary.previewNote && <p className="text-muted-foreground break-words">{summary.previewNote}</p>}
-      {row.issue && <p className={row.status === 'denied' || row.status === 'blocked' ? 'text-muted-foreground break-words' : 'text-warn break-words'}>{row.issue}</p>}
+      {row.issue && <p className={row.status === 'denied' || row.status === 'blocked' ? 'text-muted-foreground break-words' : 'text-warn break-words'}>{shownRefusal({ reason: row.issue, message: row.issueMessage }, t)}</p>}
     </div>
     <div className="flex flex-col items-end gap-1">
       <span className={cn('rounded px-1.5 py-0.5 text-2xs font-medium', status.tone)}>{t(status.key)}</span>
@@ -82,7 +83,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
     [batch, mutationVersion, editEnabled, models, modelPlacement, preparedVersion]);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [receipt, setReceipt] = useState<ModelChangeReceipt | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [ghosts, setGhosts] = useState(false);
   const counts = authoringCounts(preview.rows);
   const chosen = writableRows(preview, new Set(preview.rows.filter((row) => !excluded.has(row.index)).map((row) => row.index)));
@@ -104,14 +105,14 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       await prepareReviewedAlignments(useViewerStore.getState, batch, controller.signal);
       if (!controller.signal.aborted) { setError(null); setPreparedVersion(v => v + 1); }
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      if (!controller.signal.aborted) setError(refusalFrom(failure));
     } finally { if (preparation.current === controller) { preparation.current = null; setPreparing(false); } }
   };
   const apply = () => {
     // As for reviewed changes: the loaded check's counts first, so Re-run validation can show what the apply changed.
     const validation = captureValidationBefore(useViewerStore.getState());
     const outcome = commitModelAuthoring(useViewerStore, preview, approved, origin);
-    if (!outcome.ok) { setError(outcome.detail ?? t(`modelChanges.refused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(outcome.detail === undefined ? refusal(`modelChanges.refused.${outcome.reason}`) : { reason: outcome.detail, message: outcome.message }); return; }
     setError(null);
     setGhosts(false);
     const applied = validation ? { ...outcome.receipt, validation } : outcome.receipt;
@@ -158,7 +159,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       {!receipt && batch.operations.some(op => op.op === 'element.copy' || op.op === 'element.array') &&
         <p className="text-muted-foreground">{t('modelAuthoring.copyPreviewHint')}</p>}
       {receipt && <ReceiptSummary receipt={receipt} />}
-      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{error}</p>}
+      {error && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">{shownRefusal(error, t)}</p>}
     </div>
   </section>;
 }

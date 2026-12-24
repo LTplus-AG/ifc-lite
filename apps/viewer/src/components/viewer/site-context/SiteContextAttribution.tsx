@@ -18,6 +18,7 @@ import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
+import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 
 /** The distinct attribution texts of the visible context models, in first-seen order. */
 export function siteContextAttributionTexts(
@@ -35,6 +36,37 @@ export function siteContextAttributionTexts(
 
 const CC_BY_4 = 'CC BY 4.0';
 
+/**
+ * Tell messages how high the credits reach, so that they stay above them: the credits must be
+ * readable for as long as the data shows. Measured from the viewport's bottom edge for `Toaster`,
+ * and from the window's for `ErrorReportHost`; a panel docked below the viewport is the difference.
+ */
+function keepMessagesAbove(credits: HTMLParagraphElement): () => void {
+  const root = document.documentElement;
+  let region: HTMLElement | null = null;
+  const update = () => {
+    if (!region) {
+      region = credits.closest<HTMLElement>('[data-hud-region]');
+      if (!region) return; // Not placed yet; its first size reports again.
+      // Once only: observing again restarts the observation, which reports again.
+      observer.observe(region, { box: 'border-box' });
+      // The whole viewport: a docked panel moves the credits without resizing them.
+      if (region.parentElement) observer.observe(region.parentElement);
+    }
+    const { top } = credits.getBoundingClientRect();
+    const reach = (bottom: number) => `${Math.ceil(bottom - top)}px`;
+    root.style.setProperty('--viewport-credits-height', reach(region.getBoundingClientRect().bottom));
+    root.style.setProperty('--window-credits-height', reach(window.innerHeight));
+  };
+  const observer = new ResizeObserver(update);
+  observer.observe(credits);
+  return () => {
+    observer.disconnect();
+    root.style.removeProperty('--viewport-credits-height');
+    root.style.removeProperty('--window-credits-height');
+  };
+}
+
 export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
@@ -43,24 +75,28 @@ export function SiteContextAttribution() {
   if (texts.length === 0) return null;
   // Wraps rather than truncates: attribution is a licence condition, so no source may be cut off
   // behind an ellipsis on a narrow viewport (#10481 review).
+  // The last item of the stack the hints are in, so no hint can cover it.
   return (
-    <p
-      aria-label={t('siteContext.attribution.label')}
-      data-testid="site-context-attribution"
-      className="pointer-events-none absolute bottom-1 right-2 max-w-[60%] whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"
-    >
-      {texts.map((entry, index) => (
-        <Fragment key={entry}>
-          {index > 0 && ' · '}
-          {entry.startsWith('© 3DBAG by tudelft3d and 3DGI') ? (
-            <>
-              <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
-              {' · '}
-              <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
-            </>
-          ) : entry}
-        </Fragment>
-      ))}
-    </p>
+    <HudItem region="bottom-center" order={100}>
+      <p
+        ref={keepMessagesAbove}
+        aria-label={t('siteContext.attribution.label')}
+        data-testid="site-context-attribution"
+        className="pointer-events-none whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"
+      >
+        {texts.map((entry, index) => (
+          <Fragment key={entry}>
+            {index > 0 && ' · '}
+            {entry.startsWith('© 3DBAG by tudelft3d and 3DGI') ? (
+              <>
+                <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
+                {' · '}
+                <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
+              </>
+            ) : entry}
+          </Fragment>
+        ))}
+      </p>
+    </HudItem>
   );
 }

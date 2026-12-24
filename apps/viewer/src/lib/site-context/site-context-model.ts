@@ -28,7 +28,6 @@
 import {
   EntityTableBuilder,
   PropertyTableBuilder,
-  PropertyValueType,
   QuantityTableBuilder,
   RelationshipGraphBuilder,
   RelationshipType,
@@ -36,13 +35,14 @@ import {
 } from '@ifc-lite/data';
 import { uuidFromSeed, uuidToIfcGuid } from '@ifc-lite/encoding';
 import type { MeshData, ModelSpatialReference } from '@ifc-lite/geometry';
-import type { ContextSnapshot, JsonValue, SiteContextFeature, SiteContextLayer, SiteContextLayerKind } from '@ifc-lite/site-context';
+import type { ContextSnapshot, SiteContextFeature, SiteContextLayer, SiteContextLayerKind } from '@ifc-lite/site-context';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { buildTabularDataStore } from '@ifc-lite/parser';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
 import { rebuildSpatialHierarchy } from '@/utils/spatialHierarchy';
 import type { ViewerContextFrame } from './site-context-snapshot';
 import { partMaterial, surfaceColour } from './context-materials';
+import { propertySink, RAW_GEOMETRY, type PropertySink } from './context-properties';
 import { parcelCasing, parcelDisplayWidth, widenParcelRibbon } from './parcel-outline';
 import {
   buildingLuminanceScale,
@@ -244,14 +244,7 @@ export function terrainPlanBox(layer: SiteContextLayer): [number, number, number
   return minE < maxE && minN < maxN ? [minE, minN, maxE, maxN] : null;
 }
 
-function propertyType(value: JsonValue): { type: PropertyValueType; value: string | number | boolean } {
-  if (typeof value === 'number') return { type: PropertyValueType.Real, value };
-  if (typeof value === 'boolean') return { type: PropertyValueType.Boolean, value };
-  if (typeof value === 'string') return { type: PropertyValueType.Label, value };
-  return { type: PropertyValueType.Text, value: JSON.stringify(value) };
-}
-
-type PropertySink = (expressId: number, pset: string, name: string, value: JsonValue) => void;
+const UUID = /^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i;
 
 function addAttributes(expressId: number, attributes: SiteContextFeature['attributes'], add: PropertySink): void {
   for (const [key, value] of Object.entries(attributes)) {
@@ -262,7 +255,7 @@ function addAttributes(expressId: number, attributes: SiteContextFeature['attrib
         if (inner === null) continue;
         if (prop === 'Attributes' && typeof inner === 'object' && !Array.isArray(inner)) {
           for (const [attrKey, attrVal] of Object.entries(inner)) {
-            if (attrVal === null) continue;
+            if (attrVal === null || RAW_GEOMETRY.has(attrKey)) continue;
             add(expressId, key, Object.hasOwn(value, attrKey) ? `Attribute.${attrKey}` : attrKey, attrVal);
           }
         } else {
@@ -286,21 +279,19 @@ function buildTables(layer: SiteContextLayer, modelName: string, snapshot?: Cont
   const entities = new EntityTableBuilder(featureCount + 2, strings);
   const properties = new PropertyTableBuilder(strings);
   const relationships = new RelationshipGraphBuilder();
-  const add: PropertySink = (entityId, psetName, propName, raw) => {
-    const { type, value } = propertyType(raw);
-    properties.add({ entityId, psetName, psetGlobalId: '', propName, propType: type, value });
-  };
+  const add = propertySink(properties);
 
   const snapshotLayer = snapshot?.layers.find((entry) => entry === layer);
   layer.features.forEach((feature, index) => {
     const expressId = expressIdOf(index);
     const sourceFeature = snapshotLayer?.features[index];
     const hasGeometry = feature.mesh !== null && feature.mesh.indices.length > 0;
-    entities.add(expressId, feature.ifcType, uuidToIfcGuid(uuidFromSeed(sourceFeature ? `context-snapshot:${JSON.stringify([sourceFeature.sourceId, sourceFeature.sourceObjectId])}` : `site-context:${feature.id}`)), feature.name, '', '', hasGeometry);
+    entities.add(expressId, feature.ifcType, uuidToIfcGuid(uuidFromSeed(sourceFeature ? `context-snapshot:${JSON.stringify([sourceFeature.sourceId, sourceFeature.sourceObjectId])}` : `site-context:${feature.id}`)), UUID.test(feature.name) ? '' : feature.name, '', '', hasGeometry);
     add(expressId, SITE_CONTEXT_PSET, 'Id', feature.id);
     addAttributes(expressId, feature.attributes, add);
     for (const [key, value] of Object.entries(feature.provenance)) {
-      if (value !== null) add(expressId, SITE_CONTEXT_PROVENANCE_PSET, key, value);
+      // `surfaces` is the source's table of every face, not something to read; the layer's own file keeps it.
+      if (key !== 'surfaces') add(expressId, SITE_CONTEXT_PROVENANCE_PSET, key, value);
     }
     if (sourceFeature) {
       add(expressId, SITE_CONTEXT_PROVENANCE_PSET, 'SourceId', sourceFeature.sourceId);

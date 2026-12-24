@@ -9,7 +9,7 @@ export const sitePlanDe = {
   "siteContext.plan.coverage": "Abdeckungsdetails",
   "siteContext.plan.description": "Planlage ohne gemessene Höhen und ohne Schattenwurf.",
   "siteContext.plan.label": "{layer} · {count}",
-  "siteContext.plan.load": "Lageplan laden",
+  "siteContext.plan.load": "Lageplan",
   "siteContext.plan.loadFailed": "Der Lageplan konnte nicht geladen werden.",
   "siteContext.plan.partial": "{layer} · {count} · Teilweise Abdeckung",
   "siteContext.plan.road": "Straßen",

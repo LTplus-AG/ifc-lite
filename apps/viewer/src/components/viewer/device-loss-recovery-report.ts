@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { formatLocaleList } from '@/i18n/intlFormat';
+import { getLocale, resolve as translate } from '@/i18n/registry';
 import { notifyDeviceHealth } from './device-loss-notification.js';
 import type { DeviceRecoveryResult } from '@ifc-lite/renderer';
 import type { DeviceLossContext } from './device-loss-context.js';
@@ -65,12 +67,12 @@ export function reportDeviceRecovery(
     console.warn('[Viewport] device-loss recovery telemetry failed:', error);
   }
   if (result.ok) {
-    const detail = result.omissions.length > 0
-      ? ` Some transient layers were cleared: ${result.omissions.join(', ')}.`
-      : '';
-    notifyDeviceHealth('success', `Graphics device restored; the 3D view is restarting.${detail}`);
+    const layers = result.omissions.map((omitted) => translate(`notices.gpu.omitted.${omitted}`));
+    notifyDeviceHealth('success', layers.length > 0
+      ? translate('notices.gpu.restoredWithout', { layers: formatLocaleList(getLocale(), layers) })
+      : translate('notices.gpu.restored'));
   } else {
-    notifyDeviceHealth('error', 'The 3D view could not recover automatically. Reload the page to restore rendering.');
+    notifyDeviceHealth('error', translate('notices.gpu.notRecovered'));
   }
 }
 
@@ -81,5 +83,5 @@ export function reportRecoveryBudgetExhausted(): void {
   } catch (error) {
     console.warn('[Viewport] device-loss recovery telemetry failed:', error);
   }
-  notifyDeviceHealth('error', 'The graphics device keeps failing, so automatic recovery has stopped. Reload the page to restore rendering.');
+  notifyDeviceHealth('error', translate('notices.gpu.recoveryStopped'));
 }

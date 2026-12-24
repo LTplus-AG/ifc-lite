@@ -2063,6 +2063,10 @@
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   },
+  "siteContext.coverage.region.london": {
+    "value": "London (England)",
+    "reason": "siteContext.coverage.region.london: place names, spelled the same in German; the data covers England, not all of Great Britain."
+  },
   "siteContext.style.topo": {
     "value": "Topo",
     "reason": "Short cartography label shared with the English interface."
@@ -2074,5 +2078,13 @@
   "siteContext.world3d.osm": {
     "value": "OSM 3D",
     "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "properties.address.region": {
+    "value": "Region",
+    "reason": "The German word for this address part is spelled the same as in English."
+  },
+  "editRefusal.element": {
+    "value": "{id}: {reason}",
+    "reason": "Only punctuation between two parameters; German uses the same colon."
   }
 }

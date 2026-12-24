@@ -11,6 +11,8 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
+import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
@@ -19,7 +21,7 @@ import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from '.
  * dispatches into. Declared structurally (rather than importing the class)
  * so this module has no circular dependency on `mutable-property-view.ts`.
  */
-export interface MutationApplyTarget {
+export interface MutationApplyTarget extends SetReplayTarget {
   setProperty(
     entityId: number,
     psetName: string,
@@ -47,7 +49,7 @@ export interface MutationApplyTarget {
   createQuantitySet(
     entityId: number,
     qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+    quantities: QuantityRow[],
   ): unknown;
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue): unknown;
   setEntityType(
@@ -60,7 +62,8 @@ export interface MutationApplyTarget {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+    properties: PropertyRow[],
+    besidePredefined?: boolean,
   ): unknown;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
@@ -211,7 +214,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName);
+          const { entityId, psetName } = mutation;
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => target.deletePropertySet(entityId, psetName));
         }
         break;
 
@@ -267,11 +271,9 @@ export function applyMutationsBatch(
           // the "unhandled mutation type" warning either — so a freshly
           // created quantity set silently vanished on
           // exportMutations()/importMutations() round trip.
-          target.createQuantitySet(
-            mutation.entityId,
-            mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
-          );
+          const { entityId, psetName, newValue } = mutation;
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'quantity'),
+            () => target.createQuantitySet(entityId, psetName, quantityRows(newValue, psetName)));
         }
         break;
 
@@ -317,11 +319,12 @@ export function applyMutationsBatch(
         if (mutation.psetName && Array.isArray(mutation.newValue)) {
           // newValue is the original properties array (see createPropertySet,
           // where newValue = properties: Array<{ name; value; type?; unit? }>).
-          target.createPropertySet(
-            mutation.entityId,
-            mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-          );
+          // A record that left no created set only edited the ordinary set of
+          // this name, which may stand beside a predefined one (#14584).
+          const { entityId, psetName, newValue } = mutation;
+          const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
+          replaySetOverlay(target, mutation, recorded,
+            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
         }
         break;
 

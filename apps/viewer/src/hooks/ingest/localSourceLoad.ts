@@ -44,9 +44,10 @@ import { loadGaussianCapture } from './gaussianLoad.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
-import type { FinalizeModel, LiveLoadFacts, LoadBranchContext } from './modelFinalize.js';
+import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
+import { waitForPrimaryIds } from './pendingPrimarySession.js';
 import { detectPointCloudFormat } from './pointCloudFormat.js';
 import type { LoadSourceIdentity } from './serverLoadComplete.js';
 import { FORMAT_HEAD_BYTES, headIsZip, NO_ARCHIVE_IMAGES, sourceArrayBuffer } from './sourceBuffers.js';
@@ -85,6 +86,7 @@ export interface LocalLoadContext {
   trace: LoadTrace;
   isStale(): boolean;
   isCurrent(): boolean;
+  refusedBesideStreamed: ModelFinalizerContext['refusedBesideStreamed'];
   describeSession(): string;
   isResourceRetryLoad: boolean;
   metadataAbort: AbortController;
@@ -108,6 +110,8 @@ export interface LocalLoadContext {
   tryServer(source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean>;
   tryResourceRetry: ReturnType<typeof createResourceRetry>;
   finalizeModel: FinalizeModel;
+  /** Set for a primary (`pendingPrimarySession`). */
+  announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   showLoadError: LoadFailureReporter;
   settleLoadUi(progress?: typeof LOAD_COMPLETE | null): void;
   revalidateServedCacheHit(hit: ServedCacheHit): Promise<void>;
@@ -185,13 +189,15 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = b.format === 'landxml';
   const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
   b.oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
+    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, allowStreaming: true,
   }), metadataAbort.signal);
   const streamingFileOoc = b.oocSession.active;
   let fileReadStart = performance.now();
   const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
   earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
   beginLoad();
+  // Only IFC and LandXML decide an RTC offset: a model added beside anything else need not wait for one.
+  if (contextFormat || pointCloudFormat || headFormat === 'ifcx' || headFormat === 'glb' || headFormat === '3dm') ctx.announceFrame?.();
 
   if (landXmlCandidate && !pointCloudFormat) {
     // A .xml file is handed to the authoritative LandXML parser, which
@@ -204,12 +210,16 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     identity.modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
     identity.placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
     if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: identity.modelSourceIdentity });
+    // Asked before each step: an add stops as soon as a streamed model is there, with what it drew taken back (#14695).
+    const mayGoOn = () => isCurrent() && !ctx.refusedBesideStreamed();
+    // A federated LandXML fixes its id range and frame before it streams, not at finalize.
+    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || !mayGoOn())) return;
     await landXml.loadLandXmlModel({ file, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace,
       assumedLinearUnit: options?.assumedLinearUnit, landXmlAssumptions: options?.landXmlAssumptions ?? useViewerStore.getState().landXmlGeorefAssumptionSettings,
-      isCurrent: () => isCurrent(), setProgress, settleLoadUi,
+      isCurrent: mayGoOn, setProgress, settleLoadUi,
       openProvisional: target.kind === 'primary' ? (preflight) => landXml.openPrimaryLandXmlProvisional(modelId, preflight) : undefined,
       openFederatedStreamingPlan: target.kind === 'federated'
-        ? (preflight, sourceCoordinateInfo, spatialReference, declaredCrs, assumptions) => landXml.openFederatedLandXmlStreamingPlan(modelId, preflight, sourceCoordinateInfo, spatialReference, declaredCrs, () => isCurrent(), assumptions)
+        ? (preflight, sourceCoordinateInfo, spatialReference, declaredCrs, assumptions) => landXml.openFederatedLandXmlStreamingPlan(modelId, preflight, sourceCoordinateInfo, spatialReference, declaredCrs, mayGoOn, assumptions)
         : undefined,
       onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel,
       onError: (message, error) => {

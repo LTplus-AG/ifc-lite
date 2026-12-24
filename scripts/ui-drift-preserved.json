@@ -8,7 +8,7 @@
     "apps/viewer/src/components/viewer/ClashGroupStorage.tsx": 1,
     "apps/viewer/src/components/viewer/ClashPanel.tsx": 2,
     "apps/viewer/src/components/viewer/DxfUnderlayPanel.tsx": 2,
-    "apps/viewer/src/components/viewer/EnvironmentPanel.tsx": 2,
+    "apps/viewer/src/components/viewer/EnvironmentPanel.tsx": 1,
     "apps/viewer/src/components/viewer/GeometryEditCard.tsx": 1,
     "apps/viewer/src/components/viewer/IDSCorrectionDialog.tsx": 1,
     "apps/viewer/src/components/viewer/IDSPanel.tsx": 1,

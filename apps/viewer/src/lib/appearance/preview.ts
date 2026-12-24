@@ -11,6 +11,7 @@ import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { useViewerStore } from '@/store';
 import { toPreparedOverlayGlobalId } from '@/store/federation-overlay-publication';
 import type { AppearancePlan } from './planner-types.js';
+import { noteAppearancePreviewEnd } from './preview-end';
 import { bindCompanionPreview, companionHiddenNow } from './companion-preview';
 import { bindMaskedConversionParts, maskedSplit, partitionHistoryParts } from './preview-partition';
 
@@ -194,6 +195,7 @@ export class AppearancePreviewSession {
       catch (error) { failure ??= error; console.error('Could not cancel an appearance preview owner', error); }
     }
     this.renderer.requestRender();
+    if (tokens.length) noteAppearancePreviewEnd();
     if (failure) throw failure;
   }
 

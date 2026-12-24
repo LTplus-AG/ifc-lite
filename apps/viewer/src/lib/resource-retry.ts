@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import type { LoadErrorKind } from './load-errors.js';
 
@@ -83,6 +84,6 @@ export function resolveResourceRetryTier(
 /** Report the existing lower-detail retry without delaying the load. */
 export function notifyResourceRetry(fileName: string): void {
   void import('@/components/ui/toast')
-    .then(({ toast }) => toast.info(`"${fileName}" was too detailed for this device — retrying at lower detail…`))
+    .then(({ toast }) => toast.info(translate('notices.load.lowerDetail', { file: fileName })))
     .catch((error: unknown) => console.warn('[resource-retry] retry notice unavailable:', error));
 }

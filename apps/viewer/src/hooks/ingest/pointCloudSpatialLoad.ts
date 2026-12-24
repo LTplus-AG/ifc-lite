@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 import {
   extractWktSpatialMetadata,
@@ -78,7 +79,7 @@ export async function preparePointCloudSpatialLoad(
       ) ?? undefined
       : undefined;
   if (isCurrent() && reference && !sameFrame && (format === 'las' || format === 'laz' || format === 'e57')) {
-    toast.info(`${format.toUpperCase()} CRS is missing or differs from the federation anchor; automatic placement was refused.`);
+    toast.info(translate('notices.scan.crsRefused', { format: format.toUpperCase() }));
   }
   return { sourceSpatialReference, alignment };
 }

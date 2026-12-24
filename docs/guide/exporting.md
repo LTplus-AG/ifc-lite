@@ -815,6 +815,11 @@ Inspect warnings before sending the result to another service. Synchronous
 export rejects this option. Ordinary exports preserve their existing coordinate
 structure and bytes.
 
+An `IfcRelDefinesByProperties` that names several sets becomes one relation per
+set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. In IFC4 and IFC4X3, a
+relation the session created or edited (a copied, mirrored or split element or
+room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
+
 When downgrading IFC4 or IFC4X3 to IFC2X3, MEP occurrences that have a
 native IFC2X3 base use that base: for example, `IfcDuctSegment` becomes
 `IfcFlowSegment`. The conversion retains the product’s GlobalId, placement,
@@ -1181,6 +1186,69 @@ complete current `IfcRelAggregates`, `IfcRelNests`, and
 relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
+
+### IFCX with parametric products to IFC4 or IFC4.3
+
+`exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
+[ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
+IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
+the geometry is the one the file stores.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+import type { IfcxFile } from '@ifc-lite/ifcx';
+
+const layer: IfcxFile = JSON.parse(await file.text());
+// The layers of one model, the weakest first.
+const { content, issues } = await exportParametricIfcx([layer], { schema: 'IFC4X3' });
+for (const { effect, path, message } of issues) console.warn(effect, path, message);
+```
+
+- Product types become `IfcSanitaryTerminalType` and the like, linked to their
+  occurrences. Occurrences that show the same geometry share the representation
+  maps of the type. A mirrored occurrence gets its own geometry.
+- Clearance envelopes become a `Clearance` representation with one
+  `IfcShapeAspect` each.
+- A missing site, building or storey is added.
+- Two exports of a model have the same GlobalIds, in both schemas.
+- IFC attributes come from `ifcxparam::ifc` alone, and only those that
+  ifcx-param lists as settable.
+- A class or enumeration value that IFC4.3 deprecates is written as the one its
+  documentation names instead, and reported: `IfcElectricDistributionBoard` as
+  `IfcDistributionBoard`, a cable carrier `TEE` as `JUNCTION`. Without such a
+  replacement the node is dropped when the validation service of buildingSMART
+  refuses the value, and written as it is when only the documentation deprecates it.
+- An `IfcSpace` and a node without a class are not written. What stands below
+  them goes into the storey around them, at the same place.
+
+`issues` names every node that is not in the output (`dropped`), everything a
+written node lost or has as something else (`loss`), and what a reader should
+know about a node that is all there (`notice`). Edges that lead nowhere are in it
+too. It leaves out what says how the file was made and nothing about the
+building: embedded definitions, bake settings, stamps, the formulas of
+`ifcxparam::bind` and `usd::usdgeom::visibility`. Nor does it name a `StandardCase`
+class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
+
+- An instance is dropped when its values changed after its geometry was stored,
+  and when its class is not that of its type. Its error does not stop the export.
+- When the name of an edge to a type does not fit the class of the occurrence, such as
+  `wallType` on an `IfcValve`, the export still counts the inputs that come through that
+  edge. It can then drop an instance that is current, or write one whose stored geometry
+  is out of date. `issues` names the edge in both cases, so check such an occurrence.
+- A stored mesh that does not match its digest, or whose indices are not
+  triangles of its points, is left out, and the other meshes of the element stay.
+- A type that pins no definition is not written, and its occurrences are written
+  without a type.
+- A mesh without a bake is part of the `Body`, unless its name is that of another
+  representation: `Clearance.service` is a clearance, and a `Void` is reported.
+
+The promise rejects when the file has no `IfcProject`, when IFC does not allow the
+nesting of its spatial nodes, when a spatial node is mirrored or scaled, and when two
+nodes have one GlobalId: a path that is a GlobalId is kept, and can be that of a UUID path.
+
+Properties, catalogue entries, ports, materials, classifications, colours,
+georeferencing and openings are not written yet, and are reported. Unlike
+`exportIfcxToStep`, the output does not embed the IFCX document.
 
 ## OpenUSD (.usda) Export
 
@@ -1588,7 +1656,14 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random. The shared parity fixture
+Rust writer derives instead of drawing at random, and except an
+`IfcRelDefinesByProperties` that names several sets: only `StepExporter` splits
+such a relation when an edit reaches one of its sets, writes the list as
+`IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
+relation, and gives each set its own relation in IFC2X3. `StepExporter` also keeps
+every `IfcRelDefinesByProperties` in file order, where the Rust writer sorts them
+by number: in a file whose relations are not in ascending order, that writer can
+change which of two sets with one name comes first. The shared parity fixture
 `rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
 sides. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with

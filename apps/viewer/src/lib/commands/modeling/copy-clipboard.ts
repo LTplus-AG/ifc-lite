@@ -10,6 +10,7 @@
  * the elements as they are then, and refuses one deleted in between.
  */
 
+import { refusal, refusalFrom, refused } from '@/lib/refusal';
 import { createCopyContext, productStoreyOrigin } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
@@ -35,15 +36,15 @@ export function copySelectionToClipboard(s: ViewerState, modelId: string, select
   })();
   if (!ids || ids.length === 0) return { ok: false, reason: null };
   const sources = copySources(s, modelId, ids);
-  if ('refusal' in sources) return { ok: false, reason: sources.refusal };
+  if ('refusal' in sources) return refused(sources.refusal);
   const target = modelEditTarget(s, modelId);
   let origin: ReturnType<typeof productStoreyOrigin> = null;
   try {
     origin = target ? productStoreyOrigin(createCopyContext(target.dataStore, target.editor), sources.ids[0]) : null;
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
-  if (!origin) return { ok: false, reason: 'The selected element has no placement to copy from' };
+  if (!origin) return refused(refusal('notices.edit.noPlacementToCopy'));
   writeCopyClipboard({ modelId, ids: sources.ids, base: origin.origin });
   return { ok: true, count: sources.ids.length };
 }

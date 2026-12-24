@@ -5,7 +5,9 @@
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
+import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
+import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import type { EpsgResult } from './epsg-lookup-results';
 
@@ -26,6 +28,40 @@ export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTransla
   const result = mutationPermission(useViewerStore.getState(), modelId);
   if (!result.allowed) toast.error(t(mutationDenialKey(result.reason)));
   return result.allowed;
+}
+
+export function isVerticalDatumTarget(modelId: string, siteContextModels = useViewerStore.getState().siteContextModels): boolean {
+  const state = useViewerStore.getState();
+  // Loaded surroundings have a height reference of their own; they must not stand in for the project's.
+  const hosts = new Map([...state.models].filter(([id]) => !siteContextModels.has(id)));
+  const referenceModelId = findReferenceSpatialModel({ ...state, models: hosts })?.modelId;
+  if (referenceModelId) return referenceModelId === modelId;
+  return hosts.size === 1 && hosts.has(modelId);
+}
+
+export function saveGeorefField(
+  modelId: string,
+  t: ReturnType<typeof useTranslation>["t"],
+  entity: "projectedCRS" | "mapConversion",
+  field: string,
+  value: string | number,
+  oldValue: string | number | undefined,
+): boolean {
+  if (!beginGeorefEdit(modelId, t)) return false;
+  const setGeorefField = useViewerStore.getState().setGeorefField;
+  if (!setGeorefField) return false;
+  setGeorefField(modelId, entity, field, value, oldValue);
+  return true;
+}
+
+/** One-click height declaration for surroundings. The write needs the Model workspace, but it is no request to start modelling. */
+export function declareVerticalDatum(
+  modelId: string, t: ReturnType<typeof useTranslation>['t'], verticalCrs: string, oldValue: string | undefined,
+): void {
+  const wasEditing = useViewerStore.getState().editEnabled;
+  if (!saveGeorefField(modelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, oldValue)) return;
+  posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
+  if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
 }
 
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {

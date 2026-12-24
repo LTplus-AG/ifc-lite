@@ -20,6 +20,7 @@
  * rather than placed on a guess.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { LandXmlTinSurface } from './landXmlSemantics.js';
 
 /** The frame one rendered mesh's positions are expressed in. */
@@ -118,8 +119,7 @@ export class SurfaceSnapper {
       if (!point) {
         return {
           ok: false,
-          reason: `A rendered vertex of surface '${this.surface.name}' matches no TIN point of that surface within `
-            + `${SNAP_TOLERANCE_M * 100} cm, so the terrain's source frame cannot be recovered to place the image on it.`,
+          reason: translate('terrainImagery.failure.vertexUnmatched', { surface: this.surface.name, tolerance: SNAP_TOLERANCE_M * 100 }),
         };
       }
       plan[vertex * 2] = point.easting;

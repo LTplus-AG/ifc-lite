@@ -23,6 +23,7 @@ import { usePersistentDisclosure } from './usePersistentDisclosure';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { propertyDisplayValue } from './propertyDisplayValue';
 import { cn } from '@/lib/utils';
+import { memberKey } from './memberKey';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
 
 export interface PropertySetCardProps {
@@ -33,7 +34,7 @@ export interface PropertySetCardProps {
   /** Whether this property set is inherited from the type entity */
   isTypeProperty?: boolean;
   typeEditScope?: PropertyEditScope;
-  /** `"PsetName:PropName"` of a row to transiently highlight + scroll to
+  /** The entity id and `memberKey` of a row to transiently highlight + scroll to
    *  (the bSDD "jump to added property" flow, issue #1107). */
   focusedPropKey?: string | null;
   /** The file's declared units, for rendering a unit suffix next to measure
@@ -58,7 +59,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
   // Row identity for the bSDD focus flow (issue #1107). The entityId is part of
   // the key so an occurrence pset and an inherited type pset of the SAME name
   // don't collide — only the card the property was actually added to matches.
-  const keyFor = (propName: string) => `${entityId ?? ''}:${pset.name}:${propName}`;
+  const keyFor = (propName: string) => `${entityId ?? ''}:${memberKey(pset.name, propName)}`;
   const containsFocused = focusedPropKey != null && pset.properties.some(p => keyFor(p.name) === focusedPropKey);
 
   // Focus and search only override the rendered state. Neither gesture changes

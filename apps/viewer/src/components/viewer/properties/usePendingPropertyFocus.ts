@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
+import { memberKey } from './memberKey';
 
 /**
  * One-shot "jump to the property I just added in bSDD" focus (issue #1107).
@@ -38,7 +39,7 @@ export function usePendingPropertyFocus(
   } else if (matchingFocus && matchingFocus !== consumedFocus) {
     setConsumedFocus(matchingFocus);
     if (find !== '') setFind('');
-    const key = `${matchingFocus.entityId}:${matchingFocus.psetName}:${matchingFocus.propName}`;
+    const key = `${matchingFocus.entityId}:${memberKey(matchingFocus.psetName, matchingFocus.propName)}`;
     if (focusedPropKey !== key) setFocusedPropKey(key);
   } else if (!pendingPropertyFocus && consumedFocus !== null) {
     setConsumedFocus(null);

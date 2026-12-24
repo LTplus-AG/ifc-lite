@@ -10,7 +10,7 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, declaredProjectUnits, extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, declaredProjectUnits, extractLengthUnitScale, extractProjectUnits, extractQuantitiesOnDemand, quantitySiScale, type IfcDataStore } from '@ifc-lite/parser';
 import type { CollabSeedModel } from './owner-seed.js';
 import { createRoomSpatialContext } from './room-spatial-context.js';
 import { roomStepExportSource } from './room-step-export.js';
@@ -123,6 +123,16 @@ describe('the units of a shared file', () => {
     assert.equal(area(owner)?.siScale, 0.09290304);
     for (const file of [{}, { portableStepSource: new TextEncoder().encode(text), portableStepSourceFormat: 'step' as const }]) {
       assert.deepEqual(area((await join(await room(seed('a', owner, file))))[0]!), area(owner));
+    }
+  });
+
+  it('writes lengths in the unit of the file, with and without the file in the room, and in an older room that holds it (#14943)', async () => {
+    const text = ifc(FEET, '10.'), file = { portableStepSource: new TextEncoder().encode(text), portableStepSourceFormat: 'step' as const };
+    const plain = await room(seed('a', await parse(text))), held = await room(seed('a', await parse(text), file)), older = await room(seed('a', await parse(text), file));
+    for (const field of ['units', 'spatialContext']) without(older.doc, 'm0', field);
+    for (const shared of [plain, held, older]) {
+      const [store] = await join(shared);
+      assert.equal(extractLengthUnitScale(store!.source, store!.entityIndex), 0.3048);
     }
   });
 

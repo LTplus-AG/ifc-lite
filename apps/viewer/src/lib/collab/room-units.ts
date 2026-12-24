@@ -5,7 +5,7 @@
 /** The file's units on their way through a shared room (#14923): read when sharing, declared for the rebuilt model. */
 import type { ModelSlot, SlotUnits } from '@ifc-lite/collab';
 import {
-  declareProjectUnits, declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits,
+  declareLengthUnitScale, declareProjectUnits, declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits,
 } from '@ifc-lite/parser';
 import type { Quantity } from '@ifc-lite/data';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display';
@@ -67,6 +67,7 @@ export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, unit
 /**
  * Give a rebuilt model its file's units. A room that does not name them may still hold the file; otherwise they are
  * not known, and its numbers are shown without a unit. A model that was IFCX to begin with is SI and stays so.
+ * The length scale the store was given is stated too: the rebuilt records are IFCX, and would say metres (#14943).
  */
 export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
   const file = roomSymbolicSource(store)?.dataStore;
@@ -74,4 +75,5 @@ export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
   if (!units && slot.schemaVersion === 'IFC5') return;
   if (slot.units) seededInFileUnits.add(store);
   declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));
+  if (store.lengthUnitScale) declareLengthUnitScale(store.entityIndex, store.lengthUnitScale, units?.LENGTHUNIT ? 'declared' : 'default');
 }

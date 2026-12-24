@@ -25,6 +25,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { parseUrlParams, assertFetchableUrl } from '../bridge/urlParams.js';
 import { initBridge, destroyBridge, emitEvent } from '../bridge/handler.js';
 import { aroundDestructiveLoad } from '../bridge/cameraIntent.js';
+import { loadAndCount } from '../bridge/loadReply.js';
 import { mountBridgeLifecycle, unmountBridgeLifecycle } from '../bridge/lifecycle.js';
 import { useEmbedBridgeEvents } from './useEmbedBridgeEvents.js';
 import { useEmbedPostLoad } from './useEmbedPostLoad.js';
@@ -108,25 +109,11 @@ export function EmbedViewer() {
           const buffer = await response.arrayBuffer();
           const filename = url.split('/').pop() || 'model.ifc';
           const file = new File([buffer], filename);
-          await loadFile(file);
-          const state = useViewerStore.getState();
-          const gr = state.geometryResult;
-          return {
-            entities: state.ifcDataStore?.entities?.count ?? 0,
-            triangles: gr?.totalTriangles ?? 0,
-            vertices: gr?.totalVertices ?? 0,
-          };
+          return loadAndCount(loadFile, useViewerStore.getState, file);
         },
         loadModelFromBuffer: async (buffer: ArrayBuffer, name?: string) => {
           const file = new File([buffer], name || 'model.ifc');
-          await loadFile(file);
-          const state = useViewerStore.getState();
-          const gr = state.geometryResult;
-          return {
-            entities: state.ifcDataStore?.entities?.count ?? 0,
-            triangles: gr?.totalTriangles ?? 0,
-            vertices: gr?.totalVertices ?? 0,
-          };
+          return loadAndCount(loadFile, useViewerStore.getState, file);
         },
         addModelFromUrl: async (url: string, name?: string) => {
           // Federation-aware add: routes through useIfcFederation's addModel,

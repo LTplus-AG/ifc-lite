@@ -347,7 +347,7 @@ it('colour reset preserves release ownership of retained viewport copies (#6584)
   startLoad('b'); append('b', [mesh()]);
   act(() => useViewerStore.getState().setActiveModel('a'));
   const retained = seen!.merged.find(mesh => mesh.modelIndex === seen!.indices.get('a'))!;
-  act(() => useViewerStore.getState().updateMeshColors(useViewerStore.getState().activeModelId, new Map([[retained.expressId, [0, 1, 0, 1]]]), { override: true }));
+  act(() => useViewerStore.getState().overrideMeshColors(new Map([[retained.expressId, [0, 1, 0, 1]]])));
   act(() => useViewerStore.getState().resetMeshColors());
   act(() => { useViewerStore.setState({ boundedGeometryMode: true }); useViewerStore.getState().releaseGeometryMemory(); });
   assert.equal(retained.positions.length, 0);

@@ -64,14 +64,14 @@ All options except `container`, `origin`, `token` and `timeout` go into the ifra
 
 | Method | Effect |
 |---|---|
-| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. A fetch failure rejects. A file that fails to parse can still resolve, so check the counts. |
+| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. A fetch failure rejects. A file that fails to parse can still resolve, so check the counts. Rejects when another load replaces it before it has finished. |
 | `loadModelBuffer(buffer)` | Same, from an `ArrayBuffer`. The buffer is transferred, not copied. The viewer refuses buffers over 500 MB. |
 | `addModel(url, name?)` | Adds a model next to the loaded ones. Resolves to the stats plus `modelId`. |
 | `removeModel(modelId)` | Removes a model. Rejects with `NOT_FOUND` for an unknown id. |
 | `select(ids)`, `clearSelection()` | Sets or clears the selection. An empty `ids` clears it. |
 | `selectByGuid(guids)` | Selects by IFC `GlobalId` across all loaded models. Resolves to `{ resolved }`, the viewer ids it found. Unknown GUIDs are skipped, so `resolved` can be empty; then the selection is left unchanged. |
 | `isolate(ids)`, `hide(ids)`, `show(ids)`, `showAll()` | Visibility. An assembly id is expanded to its parts. |
-| `setColors(map)`, `resetColors()` | Colour overrides, keyed by entity id, as `[r, g, b, a]`. `resetColors()` restores the colours that `setColors()` replaced. |
+| `setColors(map)`, `resetColors()` | Colour overrides, keyed by entity id, as `[r, g, b, a]`. `resetColors()` restores the colours that `setColors()` replaced, in every loaded model. |
 | `fitToView(ids?)` | Frames `ids` (and selects them), or the whole scene. |
 | `setCamera(azimuth, elevation)` | Rotates the camera around its current target. It does not reframe. |
 | `setView(preset)` | Preset view. |

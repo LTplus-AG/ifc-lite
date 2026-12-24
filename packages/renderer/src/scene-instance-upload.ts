@@ -35,6 +35,8 @@ export interface InstanceUploadHost {
   instancedSelected: Set<number>;
   instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   boundingBoxes: Map<number, BoundingBox>;
+  meshDataMap?: ReadonlyMap<number, unknown>;
+  flatBoundsUnfolded?: Set<number>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
   bumpPickGeometryRevision?(): void;
@@ -210,6 +212,7 @@ export function registerInstancedOccurrences(
     }
     if (host.instancedOverrideColors?.has(eid)) late.overridden.add(eid);
     if (haveBox) {
+      if (!host.boundingBoxes.has(eid) && host.meshDataMap?.has(eid)) host.flatBoundsUnfolded?.add(eid);
       const w = unionInstancedWorldAabb(host.boundingBoxes, eid, cdv, byteOffset, t.canonicalAnchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
       // Fold the occurrence's world box into the template's cull metadata
       // (union bounds + largest occurrence bounding-sphere radius) for the

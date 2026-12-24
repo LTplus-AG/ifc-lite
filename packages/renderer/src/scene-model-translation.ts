@@ -37,6 +37,7 @@ interface TranslationScene {
   unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: Triple, max: Triple) => {
     minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number;
   };
+  clearUnfolded?: (id: number) => void;
 }
 
 export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number]): boolean {
@@ -59,13 +60,14 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
   for (const [id, pieces] of scene.pieces) {
     if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
     scene.bounds.delete(id);
+    scene.clearUnfolded?.(id);
     scene.evictHighlight(id);
     for (const piece of pieces) {
       if (seen.has(piece)) continue;
       seen.add(piece);
       scene.translations.placeMesh(piece);
     }
-    const flat = worldAabbFromPieces(pieces);
+    const flat = worldAabbFromPieces(pieces, id);
     if (flat) scene.bounds.set(id, flat);
   }
   for (const mesh of scene.meshes) scene.translations.placeAuthoredMesh(mesh);
@@ -107,7 +109,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
   // only after all its matrices have moved (a multi-template entity must not lose pieces).
   for (const [id, occurrences] of scene.occurrences) {
     if (!occurrences.some((occ) => scene.templates[occ.templateIndex]?.modelIndex === modelIndex)) continue;
-    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!) : scene.translations.releasedEntityBounds(id);
+    const flat = scene.pieces.has(id) ? worldAabbFromPieces(scene.pieces.get(id)!, id) : scene.translations.releasedEntityBounds(id);
     if (flat) scene.bounds.set(id, flat); else scene.bounds.delete(id);
     scene.evictHighlight(id);
     for (const occ of occurrences) {
@@ -116,6 +118,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
       const world = scene.unionBounds(id, new DataView(cpu.instanceData), occ.byteOffset, cpu.canonicalAnchors, cpu.localMin, cpu.localMax);
       if (gpu.modelIndex === modelIndex) foldOccurrenceWorldBox(gpu, world);
     }
+    scene.clearUnfolded?.(id);
   }
 }
 

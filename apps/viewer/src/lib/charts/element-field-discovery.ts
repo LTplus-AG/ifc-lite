@@ -15,7 +15,7 @@
 import type { ElementFieldBinding, ElementFieldValueKind } from '@ifc-lite/charts';
 import { normalizeElementFieldValue } from '@ifc-lite/charts';
 import { measureUnit } from '@ifc-lite/parser';
-import type { Property } from '@ifc-lite/data';
+import { roundedPropertyValue, type Property } from '@ifc-lite/data';
 
 export interface ElementFieldOption {
   binding: ElementFieldBinding;
@@ -140,7 +140,8 @@ export function observeProperty(observed: ObservedKind, property: Property): voi
     if (typeof property.value === 'string' && property.value.trim()) observed.text = true;
     return;
   }
-  const normalized = normalizeElementFieldValue(property.value, typeof property.value === 'number' ? 'number' : typeof property.value === 'boolean' ? 'boolean' : 'category');
+  const value = roundedPropertyValue(property);
+  const normalized = normalizeElementFieldValue(value, typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'category');
   if (normalized.status !== 'value') return;
   if (typeof normalized.value === 'number') observed.number = true;
   else if (typeof normalized.value === 'boolean') observed.boolean = true;

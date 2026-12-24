@@ -26,6 +26,7 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
+import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
 
@@ -158,7 +159,8 @@ export function buildStepSeedSource(
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));
-          const value = Array.isArray(prop.value) ? JSON.stringify(prop.value) : prop.value;
+          const exact = unroundedPropertyValue(store, null, expressId, pset.name, prop);
+          const value = Array.isArray(exact) ? JSON.stringify(exact) : exact;
           values[prop.name] = {
             type: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
             value,

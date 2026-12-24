@@ -94,7 +94,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     const orthogonalHeight = height ?? (terrainHeight === null ? 0 : computeOrthogonalHeightForBaseAltitude({
       coordinateInfo, storeyElevations, projectedCRS: crs, mapConversion: conversion, lengthUnitScale, targetBaseAltitude: terrainHeight,
     }));
-    if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t)) return;
+    if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t, fields)) return;
     const batch = newMutationBatchId();
     const { setGeorefFields } = useViewerStore.getState();
     // Position first so store completion never invents an intermediate zero origin. The CRS write then fills in the Scale.

@@ -11,6 +11,8 @@
 import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, inferMapUnitScale } from './effective-georef';
 import { mapUnitName } from './epsg-map-unit';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
+import type { ViewerState } from '@/store';
 
 export type PositionField = 'eastings' | 'northings' | 'orthogonalHeight';
 const POSITION: readonly PositionField[] = ['eastings', 'northings', 'orthogonalHeight'];
@@ -100,8 +102,8 @@ export function georefCompletion(
 
 /** Whether this model's pending edit has no complete position (what taking one change back out of order can leave). */
 export function leavesPartialPosition(
-  state: { georefMutations: ReadonlyMap<string, PendingGeoref>; models: ReadonlyMap<string, { ifcDataStore?: IfcDataStore | null }>; mutationViews?: ReadonlyMap<string, { isDeleted(id: number): boolean }> },
+  state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'getMutationView'> & { georefMutations: ReadonlyMap<string, PendingGeoref> },
   modelId: string,
 ): boolean {
-  return positionCompletion(state.models.get(modelId)?.ifcDataStore, state.georefMutations.get(modelId), state.mutationViews?.get(modelId)).length > 0;
+  return positionCompletion(getModelForRef(state, modelId)?.ifcDataStore, state.georefMutations.get(modelId), state.getMutationView(modelId) ?? undefined).length > 0;
 }

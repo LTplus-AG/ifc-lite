@@ -48,6 +48,8 @@ export const georeferencingDe = {
   'properties.georef.showFullWellKnownText': 'Vollständige WKT-Definition anzeigen',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenziert durch eine IFC4X3-IfcRigidOperation oder eine IfcWellKnownText-KBS-Definition. Diese Ansicht ist schreibgeschützt.',
   'properties.georef.geographicCrsReadOnly': 'Dieses Modell liegt auf einem IfcGeographicCRS (Länge und Breite). Änderungen am KBS oder am Höhenbezug lassen sich nicht in der IFC-Datei speichern. Die Position kann weiterhin bearbeitet werden.',
+  'properties.georef.unknownInFile': 'Die Georeferenzierung in der Datei dieses Modells konnte nicht gelesen werden, daher könnte eine Änderung ihre Koordinaten überschreiben. Zum Bearbeiten die IFC-Datei selbst öffnen.',
+  'properties.georef.unknownMapUnit': 'Die Karteneinheit „{unit}“ lässt sich nicht in eine IFC-Datei schreiben. Eine andere Einheit wählen.',
   'properties.georef.noProjectedCrs': 'Kein projiziertes KBS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Dieses Modell ist doppelt georeferenziert. IFClite hat es korrigiert.',

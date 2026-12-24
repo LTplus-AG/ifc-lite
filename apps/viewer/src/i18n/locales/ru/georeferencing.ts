@@ -48,6 +48,8 @@ export const georeferencingRu = {
   "properties.georef.showFullWellKnownText": "Показать полное определение WKT",
   "properties.georef.coordinateOperationReadOnlyNotice": "Геопривязка задана через IfcRigidOperation или определение CRS IfcWellKnownText (IFC4X3). Этот вид доступен только для чтения.",
   "properties.georef.geographicCrsReadOnly": "Модель размещена в IfcGeographicCRS (долгота и широта). Изменения CRS или системы высот нельзя сохранить в файле IFC. Положение по-прежнему можно редактировать.",
+  'properties.georef.unknownInFile': 'Не удалось прочитать геопривязку в файле этой модели, поэтому правка может перезаписать её координаты. Для редактирования откройте сам файл IFC.',
+  'properties.georef.unknownMapUnit': 'Единицу карты «{unit}» нельзя записать в файл IFC. Выберите другую единицу.',
   "properties.georef.noProjectedCrs": "Нет проекционной CRS",
   "properties.georef.epsgButton": "EPSG",
   "properties.georef.doubleGeorefHeading": "Данная модель имеет двойную географическую привязку. IFClite исправил это.",

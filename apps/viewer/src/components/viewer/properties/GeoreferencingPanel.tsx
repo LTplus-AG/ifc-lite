@@ -256,8 +256,8 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
 
   const handleEpsgSelect = useCallback((result: EpsgResult) => {
-    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
     const fieldUpdates = epsgFields(result, mergedCRS);
+    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t, fieldUpdates)) return;
     // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
     const batch = newMutationBatchId();
     setGeorefFields(modelId, 'projectedCRS', fieldUpdates, batch, { keepPlace: true });

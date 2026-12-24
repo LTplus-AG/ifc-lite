@@ -6,7 +6,7 @@ import { it } from 'node:test';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { positionCompletion } from '@/lib/geo/complete-position';
 import assert from 'node:assert/strict';
-import { IfcParser, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, IfcParser, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { useViewerStore } from './index.js';
 import { changeOperations } from '@/lib/changes/change-operations';
@@ -220,4 +220,52 @@ it('a received CRS-only source preserves sender absence on the same native recei
   const replacement = receivedGeorefMutations(sent, receiver, view);
   assert.deepEqual(replacement.mapConversion, { eastings: 0, northings: 0, orthogonalHeight: 0 });
   assert.deepEqual((await exported(receiver, replacement, view))?.mapConversion?.eastings, 0);
+});
+
+const PLACED = CRS_ONLY.replace('ENDSEC;\nEND-ISO', "#41=IFCMAPCONVERSION(#20,#40,2600000.,1200000.,430.,0.,1.,$);\nENDSEC;\nEND-ISO");
+const EPSET_PLACED = CRS_ONLY.replace(/#40=.*\n/, `#50=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#51=IFCPROPERTYSET('0Xg1sVn1v0Ju$yKqXb0AAA',$,'ePSet_ProjectedCRS',$,(#50));
+#52=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#53=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#54=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(430.),$);
+#55=IFCPROPERTYSET('0Xg1sVn1v0Ju$yKqXb0AAB',$,'ePSet_MapConversion',$,(#52,#53,#54));
+`);
+
+it('#14848 a store without a model row keeps the northings and height its file states', async () => {
+  const dataStore = await parse(EPSET_PLACED);
+  assert.equal(extractGeoreferencingOnDemand(dataStore)?.mapConversion?.northings, 1200000, 'the fixture states them');
+  const before = useViewerStore.getState();
+  useViewerStore.setState({ models: new Map(), ifcDataStore: dataStore, editEnabled: true, georefMutations: new Map(), undoStacks: new Map(), redoStacks: new Map() });
+  try {
+    assert.equal(useViewerStore.getState().setGeorefFields('__legacy__', 'mapConversion', [{ field: 'eastings', value: 2600100 }]), null);
+    const stored = useViewerStore.getState().georefMutations.get('__legacy__')?.mapConversion;
+    assert.deepEqual([stored?.eastings, stored?.northings, stored?.orthogonalHeight], [2600100, 1200000, 430]);
+  } finally {
+    useViewerStore.setState({ models: before.models, ifcDataStore: before.ifcDataStore, editEnabled: before.editEnabled, georefMutations: before.georefMutations, undoStacks: before.undoStacks, redoStacks: before.redoStacks });
+  }
+});
+
+it('#14848 an edit is refused, and nothing recorded, when the file\'s own georeferencing is not known', async () => {
+  await withModel(async (dataStore) => {
+    // What a server-processed model leaves in the viewer: no source to read, and nothing said about its georeferencing.
+    const sourceless = { ...dataStore, source: EMPTY_SOURCE_BYTES, georeferencing: undefined };
+    useViewerStore.setState({ models: new Map([['m', { id: 'm', ifcDataStore: sourceless }]]) as never });
+    const refused = useViewerStore.getState().setGeorefField('m', 'mapConversion', 'eastings', 2600100);
+    assert.equal(refused?.message?.labelKey, 'properties.georef.unknownInFile');
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+    assert.equal(useViewerStore.getState().undoStacks.get('m'), undefined);
+    // Known to have none is an answer: the edit goes through.
+    useViewerStore.setState({ models: new Map([['m', { id: 'm', ifcDataStore: { ...sourceless, georeferencing: null } }]]) as never });
+    assert.equal(useViewerStore.getState().setGeorefField('m', 'mapConversion', 'eastings', 2600100), null);
+    assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.northings, 0);
+  }, PLACED);
+});
+
+it('a map unit the export cannot write is refused, and an empty one clears the attribute', async () => {
+  await withModel(async () => {
+    const set = (value: string) => useViewerStore.getState().setGeorefField('m', 'projectedCRS', 'mapUnit', value);
+    assert.equal(set('CUBIT')?.message?.labelKey, 'properties.georef.unknownMapUnit');
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+    for (const unit of ['METRE', 'MILLIMETRE', 'US SURVEY FOOT', "CLARKE'S LINK", '']) assert.equal(set(unit), null, unit);
+  });
 });

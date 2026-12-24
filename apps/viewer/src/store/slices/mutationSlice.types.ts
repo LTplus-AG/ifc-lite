@@ -18,6 +18,7 @@ import type { AuthoredElement } from './authoredElement.js';
 import type { CostUndoMethods } from './mutation-cost-undo.js';
 import type { RemovedMeshStash } from './mutation-mesh-stash.js';
 import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
+import type { Refusal } from '@/lib/refusal';
 
 /** Tracks georeferencing field mutations per model */
 export interface GeorefMutationData {
@@ -95,8 +96,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     field: string,
     value: string | number,
     oldValue?: string | number
-  ) => void;
-  /** Set multiple georeferencing field values atomically */
+  ) => Refusal | null;
+  /** Set multiple georeferencing field values atomically. Returns why nothing was written, or null once it was. */
   setGeorefFields: (
     modelId: string,
     entity: 'projectedCRS' | 'mapConversion',
@@ -105,7 +106,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     batch?: string,
     /** `keepPlace`: a CRS edit in another map unit converts the position and Scale, so the model stays where it is. */
     options?: { keepPlace?: boolean },
-  ) => void;
+  ) => Refusal | null;
   /** Get merged georef mutations for a model */
   getGeorefMutations: (modelId: string) => GeorefMutationData | undefined;
 

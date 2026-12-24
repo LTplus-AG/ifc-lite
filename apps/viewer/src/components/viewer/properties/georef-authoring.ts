@@ -10,16 +10,25 @@ import { useViewerStore } from '@/store';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { epsgMapUnit } from '@/lib/geo/epsg-map-unit';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
+import { shownRefusal } from '@/lib/refusal';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { EpsgResult } from './epsg-lookup-results';
 import { isGeographicCrsRecord } from './georef-notices';
 
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
-export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+/** `crsFields`: CRS values the edit will write, refused here before anything is, when they cannot be saved. */
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], crsFields?: ReadonlyArray<{ field: string; value: string | number }>) {
   const state = useViewerStore.getState();
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
+    return false;
+  }
+  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore, crsFields);
+  if (refused) {
+    toast.error(shownRefusal(refused, t));
     return false;
   }
   if (!state.editEnabled && state.enterModelWorkspace({ modelId, startIn3D: true })) {
@@ -54,11 +63,10 @@ export function saveGeorefField(
     toast.error(t('properties.georef.geographicCrsReadOnly'));
     return false;
   }
-  if (!beginGeorefEdit(modelId, t)) return false;
+  if (!beginGeorefEdit(modelId, t, [{ field, value }])) return false;
   const setGeorefField = useViewerStore.getState().setGeorefField;
   if (!setGeorefField) return false;
-  setGeorefField(modelId, entity, field, value, oldValue);
-  return true;
+  return setGeorefField(modelId, entity, field, value, oldValue) === null;
 }
 
 /** One-click height declaration for surroundings. The write needs the Model workspace, but it is no request to start modelling. */

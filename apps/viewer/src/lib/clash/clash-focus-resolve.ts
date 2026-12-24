@@ -3,12 +3,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Resolve one occurrence or compact mesh without caching the entire model. */
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import {
+  keepsFlatMeshesStored,
+  mergeStoredFlatMeshes,
+  ModelShapesChangedError,
+  ModelShapesUnreadableError,
+  readStoredFlatMeshes,
+  shapeEdits,
+  shapesEditedSince,
+  type ShapeEdits,
+} from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
+import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { decodeFlatElementGeometry, type FlatPartRef } from './clash-catalog-geom';
 import { readOccurrenceOrigin } from './clash-interval-bounds';
 
@@ -18,7 +32,122 @@ export interface ResolvedFocusGeometry {
   readonly indices: Uint32Array;
 }
 
+interface GuardedClashModel {
+  readonly model: FederatedModel;
+  readonly meshes: readonly MeshData[] | undefined;
+  readonly meshCount: number;
+  readonly frame: CoordinateInfo | undefined;
+  readonly edits: ShapeEdits;
+  readonly place: ReturnType<typeof placementSnapshot>;
+  readonly stored: boolean;
+}
+
+/** Snapshot of both operands' models (resident or stored) verified through contact-line and solid publication. */
+export interface ClashPairGuard {
+  readonly models: readonly GuardedClashModel[];
+  readonly geometryContentVersion: number;
+  readonly appliedEntityLevelOffsets: ViewerState['appliedEntityLevelOffsets'];
+}
+
 const INST_SUFFIX_RE = /:(\d+:inst:(\d+):(\d+))$/;
+const MAX_CONCURRENT_STORED_READS = 1;
+const inFlightStoredReads = new WeakMap<object, Promise<MeshData[] | null>>();
+let activeStoredReads = 0;
+interface QueuedRead {
+  readonly isStillCurrent: () => boolean;
+  readonly resolve: (acquired: boolean) => void;
+}
+const readQueue: QueuedRead[] = [];
+
+function drainReadQueue(): void {
+  while (activeStoredReads < MAX_CONCURRENT_STORED_READS && readQueue.length > 0) {
+    const next = readQueue.shift()!;
+    if (!next.isStillCurrent()) {
+      next.resolve(false);
+      continue;
+    }
+    activeStoredReads++;
+    next.resolve(true);
+  }
+}
+
+function acquireReadSlot(isStillCurrent: () => boolean): Promise<boolean> {
+  if (!isStillCurrent()) return Promise.resolve(false);
+  if (activeStoredReads < MAX_CONCURRENT_STORED_READS) {
+    activeStoredReads++;
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    readQueue.push({ isStillCurrent, resolve });
+  });
+}
+
+function releaseReadSlot(): void {
+  activeStoredReads = Math.max(0, activeStoredReads - 1);
+  drainReadQueue();
+}
+
+function readModelFlatMeshesCoalesced(
+  model: FederatedModel,
+  isStillCurrent: () => boolean,
+): Promise<MeshData[] | null | undefined> {
+  const backing = model.ifcDataStore ? getOpfsAnalysisBacking(model.ifcDataStore) : undefined;
+  const key: object | null = backing ?? model.ifcDataStore ?? null;
+  const existing = key ? inFlightStoredReads.get(key) : undefined;
+  if (existing) return existing;
+
+  const startRead = (): Promise<MeshData[] | null> => {
+    const read = readStoredFlatMeshes(model);
+    if (key) inFlightStoredReads.set(key, read);
+    const cleanup = () => {
+      if (key && inFlightStoredReads.get(key) === read) inFlightStoredReads.delete(key);
+      releaseReadSlot();
+    };
+    read.then(cleanup, cleanup);
+    return read;
+  };
+
+  if (!isStillCurrent()) return Promise.resolve(undefined);
+  if (activeStoredReads < MAX_CONCURRENT_STORED_READS) {
+    activeStoredReads++;
+    return startRead();
+  }
+  return acquireReadSlot(isStillCurrent).then((acquired) => {
+    if (!acquired) return undefined;
+    const raced = key ? inFlightStoredReads.get(key) : undefined;
+    if (raced) {
+      releaseReadSlot();
+      return raced;
+    }
+    return startRead();
+  });
+}
+
+function resolveFlatElementFromMeshes(
+  state: ViewerState,
+  ref: ClashElementRef,
+  meshes: readonly MeshData[],
+  requiredOccKey: string | undefined,
+): ResolvedFocusGeometry | null {
+  if (meshes.length === 0) return null;
+  const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
+  const dt = hasPlacement ? toRenderTranslation(displayedTranslation(state.modelPlacement, ref.model)) : null;
+  const parts: FlatPartRef[] = [];
+  for (const mesh of meshes) {
+    if (mesh.expressId !== ref.ref) continue;
+    if (requiredOccKey ? mesh.occurrenceKey !== requiredOccKey : (mesh.occurrenceKey && !ref.key.endsWith(`:${mesh.occurrenceKey}`))) continue;
+    const [x, y, z] = mesh.origin ?? [0, 0, 0];
+    parts.push({ mesh, placedOrigin: dt ? [x + dt[0], y + dt[1], z + dt[2]] : [x, y, z] });
+  }
+  if (parts.length === 0) return null;
+  if (parts.length === 1 && parts[0].mesh.compact) {
+    const cRef = parts[0].mesh.compact;
+    const dec = decodeCompactPositionsIndices(cRef, cRef.origin ?? [0, 0, 0], parts[0].placedOrigin);
+    return { key: ref.key, positions: dec.positions, indices: dec.indices };
+  }
+  const geom = decodeFlatElementGeometry(parts);
+  return { key: ref.key, positions: geom.positions, indices: geom.indices };
+}
 
 /**
  * Resolve ONLY the single focused clash operand into transient world-frame
@@ -63,21 +192,144 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
   // Local and shifted ranges can overlap, so mesh values cannot identify an ID space.
   const meshes = model.geometryResult?.meshes;
   if (!meshes || meshes.length === 0) return null;
-  const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
-  const dt = hasPlacement ? toRenderTranslation(displayedTranslation(state.modelPlacement, ref.model)) : null;
-  const parts: FlatPartRef[] = [];
-  for (const mesh of meshes) {
-    if (mesh.expressId !== ref.ref) continue;
-    if (requiredOccKey ? mesh.occurrenceKey !== requiredOccKey : (mesh.occurrenceKey && !ref.key.endsWith(`:${mesh.occurrenceKey}`))) continue;
-    const [x, y, z] = mesh.origin ?? [0, 0, 0];
-    parts.push({ mesh, placedOrigin: dt ? [x + dt[0], y + dt[1], z + dt[2]] : [x, y, z] });
+  return resolveFlatElementFromMeshes(state, ref, meshes, requiredOccKey);
+}
+
+/** Capture identity, mesh list, shape revision, and placement frame for BOTH operands' models. */
+export function captureClashPairGuard(refA: ClashElementRef, refB: ClashElementRef): ClashPairGuard {
+  const state = useViewerStore.getState();
+  const seen = new Set<string>();
+  const models: GuardedClashModel[] = [];
+  for (const modelId of [refA.model, refB.model]) {
+    if (seen.has(modelId)) continue;
+    seen.add(modelId);
+    const model = state.models.get(modelId);
+    if (!model) continue;
+    const meshes = model.geometryResult?.meshes;
+    models.push({
+      model,
+      meshes,
+      meshCount: meshes?.length ?? 0,
+      frame: model.geometryResult?.coordinateInfo,
+      edits: shapeEdits(state, modelId),
+      place: placementSnapshot(state, [modelId], false),
+      stored: keepsFlatMeshesStored(model),
+    });
   }
-  if (parts.length === 0) return null;
-  if (parts.length === 1 && parts[0].mesh.compact) {
-    const cRef = parts[0].mesh.compact;
-    const dec = decodeCompactPositionsIndices(cRef, cRef.origin ?? [0, 0, 0], parts[0].placedOrigin);
-    return { key: ref.key, positions: dec.positions, indices: dec.indices };
+  return {
+    models,
+    geometryContentVersion: state.geometryContentVersion,
+    appliedEntityLevelOffsets: state.appliedEntityLevelOffsets,
+  };
+}
+
+/** Throw when either operand's model changed, was edited/remeshed, moved, turned, or unloaded. */
+export function assertClashPairCurrent(guard: ClashPairGuard): void {
+  const state = useViewerStore.getState();
+  for (const entry of guard.models) {
+    const now = state.models.get(entry.model.id);
+    if (!now || now.ifcDataStore !== entry.model.ifcDataStore) throw new ModelShapesChangedError(entry.model);
+    if (entry.stored && storedShapesDisplaced(state, entry.model)) {
+      throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
+    }
+    const meshes = now.geometryResult?.meshes;
+    if (meshes !== entry.meshes || (meshes?.length ?? 0) !== entry.meshCount) throw new ModelShapesChangedError(entry.model);
+    if (now.geometryResult?.coordinateInfo !== entry.frame || !placementSnapshotIsCurrent(entry.place, state)) {
+      throw new ModelShapesChangedError(entry.model);
+    }
+    if (shapesEditedSince(entry.edits, state, entry.model.id)) throw new ModelShapesChangedError(entry.model);
   }
-  const geom = decodeFlatElementGeometry(parts);
-  return { key: ref.key, positions: geom.positions, indices: geom.indices };
+  if (
+    guard.models.length > 0
+    && (state.geometryContentVersion !== guard.geometryContentVersion
+      || state.appliedEntityLevelOffsets !== guard.appliedEntityLevelOffsets)
+  ) {
+    throw new ModelShapesChangedError(guard.models[0].model);
+  }
+}
+
+function needsStoredOperand(
+  state: Pick<ViewerState, 'models'>,
+  ref: ClashElementRef,
+  sync: ResolvedFocusGeometry | null,
+): boolean {
+  if (sync && sync.positions.length > 0 && sync.indices.length > 0) return false;
+  if (INST_SUFFIX_RE.test(ref.key)) return false;
+  const model = state.models.get(ref.model);
+  return Boolean(model && keepsFlatMeshesStored(model));
+}
+
+/** Whether either missing operand belongs to a model keeping flat meshes in OPFS. */
+export function needsStoredFocusRead(
+  state: Pick<ViewerState, 'models'>,
+  refA: ClashElementRef,
+  refB: ClashElementRef,
+  syncA: ResolvedFocusGeometry | null,
+  syncB: ResolvedFocusGeometry | null,
+): boolean {
+  return needsStoredOperand(state, refA, syncA) || needsStoredOperand(state, refB, syncB);
+}
+
+/**
+ * When a focused clash operand is absent from memory because its model was reopened
+ * from OPFS (#14770), read only the needed stored model(s) via the canonical PR #14831
+ * path without retaining the flat meshes in memory. Coalesces in-flight reads per model
+ * generation, bounds concurrent reads, drops superseded work before merging, and validates
+ * both operands' models (resident and stored) before returning.
+ */
+export function resolveClashPairWithStoredShapes(
+  refA: ClashElementRef,
+  refB: ClashElementRef,
+  syncA: ResolvedFocusGeometry | null,
+  syncB: ResolvedFocusGeometry | null,
+  guard: ClashPairGuard,
+  isStillCurrent: () => boolean,
+): Promise<[ResolvedFocusGeometry, ResolvedFocusGeometry] | null> | null {
+  const initialState = useViewerStore.getState();
+  const neededModels: FederatedModel[] = [];
+  const seen = new Set<string>();
+  for (const [ref, sync] of [[refA, syncA], [refB, syncB]] as const) {
+    if (!needsStoredOperand(initialState, ref, sync) || seen.has(ref.model)) continue;
+    const model = initialState.models.get(ref.model);
+    if (model) {
+      seen.add(ref.model);
+      neededModels.push(model);
+    }
+  }
+  if (neededModels.length === 0) return null;
+
+  return (async () => {
+    if (!isStillCurrent()) return null;
+    assertClashPairCurrent(guard);
+    const flatByModel = new Map<string, readonly MeshData[]>();
+    for (const model of neededModels) {
+      if (!isStillCurrent()) return null;
+      assertClashPairCurrent(guard);
+      const flat = await readModelFlatMeshesCoalesced(model, isStillCurrent);
+      // Stop superseded focus work before merging any meshes or starting another read.
+      if (!isStillCurrent() || flat === undefined) return null;
+      assertClashPairCurrent(guard);
+      if (flat) flatByModel.set(model.id, flat);
+    }
+    if (!isStillCurrent()) return null;
+    assertClashPairCurrent(guard);
+
+    const state = useViewerStore.getState();
+    const mergedByModel = new Map<string, MeshData[]>();
+    for (const [modelId, flat] of flatByModel) {
+      const resident = state.models.get(modelId)?.geometryResult?.meshes ?? [];
+      mergedByModel.set(modelId, mergeStoredFlatMeshes(state, modelId, flat, resident));
+    }
+    const resolveOperand = (ref: ClashElementRef, sync: ResolvedFocusGeometry | null): ResolvedFocusGeometry | null => {
+      if (sync && sync.positions.length > 0 && sync.indices.length > 0) return sync;
+      const merged = mergedByModel.get(ref.model);
+      if (!merged) return resolveClashElementOnDemand(ref);
+      return resolveFlatElementFromMeshes(state, ref, merged, INST_SUFFIX_RE.exec(ref.key)?.[1]);
+    };
+    const elA = resolveOperand(refA, syncA);
+    const elB = resolveOperand(refB, syncB);
+    return elA && elB && elA.positions.length > 0 && elA.indices.length > 0 && elB.positions.length > 0 && elB.indices.length > 0
+      ? [elA, elB]
+      : null;
+  })();
 }

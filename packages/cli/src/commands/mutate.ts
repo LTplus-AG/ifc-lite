@@ -280,6 +280,18 @@ export async function mutateCommand(args: string[]): Promise<void> {
     }
   }
 
+  // Refuse renaming a set record that has pending edits before exporting or writing output (#15089).
+  const setRenames = attributeMutations
+    .filter(m => m.propName === 'Name')
+    .map(m => ({ entityId: m.entity.ref.expressId, attr: 'Name' as const, value: m.value }));
+  if (setRenames.length > 0) {
+    try {
+      mutationView.validateSetRenames(setRenames);
+    } catch (error) {
+      fatal(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   // Export with mutations applied via StepExporter
   const schema = store.schemaVersion ?? 'IFC4';
   const exporter = new StepExporter(store, mutationView);

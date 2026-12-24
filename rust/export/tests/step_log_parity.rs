@@ -28,6 +28,8 @@ struct Case {
     expected: Vec<String>,
     #[serde(default, rename = "wholeWarnings")]
     whole_warnings: Vec<String>,
+    #[serde(default, rename = "renameWarnings")]
+    rename_warnings: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +144,10 @@ fn rust_writer_matches_typescript_step_exporter() {
         };
         let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
         assert_eq!(whole(&stats.warnings), whole(&case.whole_warnings), "{}", case.name);
+        if let Some(expected_rename) = &case.rename_warnings {
+            let got_rename: Vec<String> = stats.warnings.iter().filter(|w| w.starts_with("Renamed set ")).cloned().collect();
+            assert_eq!(&got_rename, expected_rename, "{}", case.name);
+        }
         let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));
@@ -456,4 +462,58 @@ ENDSEC;\nEND-ISO-10303-21;\n";
             .expect_err(&format!("set #{bad_set_id} @4 unwritable edit on conflicting deleted+recreated set must refuse export"));
         assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
     }
+}
+
+/// #15089 Step 1: Rust rename warnings match TS `computeSetClaims`, type-object
+/// `HasPropertySets`-before-`rels_of` order, and skip tombstoned sibling sets.
+#[test]
+fn set_rename_warning_same_name_type_order_and_tombstone_15089() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Dup',$,(#30));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+#35=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);\n\
+#36=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Dup',$,(#35));\n\
+#37=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#8),#36);\n\
+#40=IFCPROPERTYSINGLEVALUE('Own',$,IFCLABEL('o'),$);\n\
+#41=IFCPROPERTYSET('1typeOwnSetGuid0000001',$,'Pset_TypeDup',$,(#40));\n\
+#42=IFCWALLTYPE('1typeObjGlobalId000001',$,'WallType',$,$,(#41),$,$,$,.STANDARD.);\n\
+#43=IFCPROPERTYSINGLEVALUE('Rel',$,IFCLABEL('r'),$);\n\
+#44=IFCPROPERTYSET('1typeRelSetGuid0000001',$,'Pset_TypeDup',$,(#43));\n\
+#45=IFCRELDEFINESBYPROPERTIES('1typeRelLinkId00000001',$,$,$,(#42),#44);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    let rename_warnings = |log_json: &str| -> Vec<String> {
+        let log = MutationLog::from_json(log_json).expect("log parses");
+        let (_, stats) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+        stats.warnings.into_iter().filter(|w| w.starts_with("Renamed set ")).collect()
+    };
+
+    // 1. Type object: `HasPropertySets` (#41) precedes `rels_of` (#44), so a new unclaimed property
+    // `Extra` belongs to #41: renaming #44 emits 0 warnings, renaming #41 emits 1 warning.
+    assert_eq!(
+        rename_warnings(r#"{"mutations":[
+            {"type":"CREATE_PROPERTY","entityId":42,"psetName":"Pset_TypeDup","propName":"Extra","newValue":"x","valueType":0},
+            {"type":"UPDATE_ATTRIBUTE","entityId":44,"attributeName":"Name","newValue":"Pset_TypeRelRenamed"}
+        ]}"#),
+        Vec::<String>::new(),
+    );
+    assert_eq!(
+        rename_warnings(r#"{"mutations":[
+            {"type":"CREATE_PROPERTY","entityId":42,"psetName":"Pset_TypeDup","propName":"Extra","newValue":"x","valueType":0},
+            {"type":"UPDATE_ATTRIBUTE","entityId":41,"attributeName":"Name","newValue":"Pset_TypeOwnRenamed"}
+        ]}"#),
+        vec!["Renamed set \"Pset_TypeDup\" (#41) to \"Pset_TypeOwnRenamed\", leaving pending edits (Extra) on #42 under \"Pset_TypeDup\"."],
+    );
+
+    // 2. Tombstoned sibling (#33) is skipped so live #36 becomes first_id and owns new property `Extra`.
+    assert_eq!(
+        rename_warnings(r#"{"mutations":[
+            {"type":"DELETE_ENTITY","entityId":33},
+            {"type":"CREATE_PROPERTY","entityId":8,"psetName":"Pset_Dup","propName":"Extra","newValue":"x","valueType":0},
+            {"type":"UPDATE_ATTRIBUTE","entityId":36,"attributeName":"Name","newValue":"Pset_LiveRenamed"}
+        ]}"#),
+        vec!["Renamed set \"Pset_Dup\" (#36) to \"Pset_LiveRenamed\", leaving pending edits (Extra) on #8 under \"Pset_Dup\"."],
+    );
 }

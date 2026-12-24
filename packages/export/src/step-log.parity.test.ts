@@ -44,6 +44,7 @@ interface Case {
   log: { mutations: unknown[]; newEntities?: NewEntity[]; georefMutations?: StepExportOptions['georefMutations'] };
   expected: string[];
   wholeWarnings?: string[];
+  renameWarnings?: string[];
 }
 
 interface MergedCase {
@@ -133,6 +134,9 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       const sourceGuids = new Set(source.flatMap((l) => [...l.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map((m) => m[1])));
       expect(normalise(lines, maxId, sourceGuids)).toEqual(c.expected);
       expect(whole(result.stats.warnings)).toEqual(c.wholeWarnings ?? []);
+      if (c.renameWarnings) {
+        expect(result.stats.warnings.filter(w => w.startsWith('Renamed set '))).toEqual(c.renameWarnings);
+      }
     });
   }
 

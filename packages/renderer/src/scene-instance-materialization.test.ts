@@ -93,6 +93,24 @@ describe('materializeShardOccurrences', () => {
     }
   });
 
+  it('keeps normals square to the face, outward and of length 1 under an uneven stretch (#14962)', () => {
+    // A 45 degree face between x and y, outside (1,1,0). The point matrix is off by 36.9 and 82.4 degrees here.
+    const h = Math.SQRT1_2;
+    for (const [sx, sy, sz] of [[2, 1, 1], [3, 0.2, 1]]) {
+      const [piece] = materializeShardOccurrences({ carriesItemIds: false,
+        templates: [{ positions: Float32Array.from([0, 0, 0, 1, -1, 0, 0, 0, -1]), normals: Float32Array.from([h, h, 0, h, h, 0, h, h, 0]),
+          indices: Uint32Array.from([0, 1, 2]), origin: [0, 0, 0] }],
+        instances: [{ templateIndex: 0, entityId: 11, color: [1, 1, 1, 1], transform: Float32Array.from([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1]) }] }, 0, 'k');
+      const p = piece.positions, u = [p[3] - p[0], p[4] - p[1], p[5] - p[2]], v = [p[6] - p[0], p[7] - p[1], p[8] - p[2]];
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], length = Math.hypot(...face);
+      for (let i = 0; i < 9; i += 3) {
+        const n = piece.normals.subarray(i, i + 3), cosine = (n[0] * face[0] + n[1] * face[1] + n[2] * face[2]) / length;
+        assert.ok(Math.abs(Math.hypot(...n) - 1) < 1e-6, `${sx} x ${sy} x ${sz}: length ${Math.hypot(...n)}`);
+        assert.ok(cosine > 1 - 1e-6, `${sx} x ${sy} x ${sz}: off by ${(Math.acos(cosine) * 180 / Math.PI).toFixed(1)} degrees`);
+      }
+    }
+  });
+
   it('limits work to the wanted entities', () => {
     assert.deepEqual(materializeShardOccurrences(shard(), 0, 'k', (id) => id === 12).map((m) => m.expressId), [12]);
   });

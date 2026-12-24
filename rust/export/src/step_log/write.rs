@@ -259,7 +259,10 @@ fn emit<W: Write>(
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
     pass.whole_counts = super::counts::are_whole(crate::schema_convert::canon(merge_target.unwrap_or(&target)));
-    pass.warnings.extend(src.duplicates.iter().map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)));
+    // Of a deleted id no record is written, not even the last.
+    let repeats: Vec<String> = src.duplicates.iter().filter(|&&id| !pass.is_deleted(id))
+        .map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)).collect();
+    pass.warnings.extend(repeats);
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {

@@ -386,7 +386,7 @@ function* lastRecordPerId<T>(entries: Iterable<[number, T]>, warnings: string[])
     if (held !== undefined) {
       if (held[0] === entry[0]) {
         warnings.push(
-          `Entity #${held[0]} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
+          `Entity #${held[0]} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`,
         );
       } else {
         yield held;

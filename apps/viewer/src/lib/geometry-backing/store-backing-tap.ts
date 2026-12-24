@@ -105,7 +105,7 @@ export class StoreGeometryBackingTap {
 
   /** The last acknowledged generation and its store members: what released meshes are replayed from. */
   replaySource(modelId: string): PreviousGeneration | undefined {
-    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing, heading: ack.heading, headingNow: () => modelRotationBaker.headingOf(modelId) };
+    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing, turn: ack.turn, placeOf: (mesh) => modelRotationBaker.placeOf(modelId, mesh) };
   }
 
   private sync(state: TapState): void {
@@ -176,7 +176,7 @@ export class StoreGeometryBackingTap {
     this.supersede(previous);
     if (this.acknowledged.get(modelId) !== previous) this.supersede(this.acknowledged.get(modelId));
     const key = `${modelId}\u0001${++this.sequence}`;
-    const next: Tracked = { heading: modelRotationBaker.headingOf(modelId), ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
+    const next: Tracked = { turn: modelRotationBaker.turnOf(modelId), ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
       // Lost instancing is sticky: no later edit may fall back to pre-loss (stale) occurrences.
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,

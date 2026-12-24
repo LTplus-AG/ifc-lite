@@ -6,7 +6,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import type { ModelHeading } from '@/lib/model-placement/rotation-geometry';
+import type { ModelTurn } from '@/lib/model-placement/rotation-bake';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/instancedShardQueue';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
@@ -58,8 +58,8 @@ export interface Tracked extends ResupplyState {
   occurrences: number;
   /** The store list changed after a CPU release: this generation is kept durable but no longer answers. */
   stale?: Error;
-  /** The heading its flat records hold: they are stored as they stand in memory (#14908). */
-  heading?: ModelHeading | null;
+  /** The turn its flat records hold: they are stored as they stand in memory (#14908). */
+  turn?: ModelTurn | null;
   areas: MeshAreas; // per-entity mesh area of this generation, summed as one pass over the whole list would
   flatSealed?: boolean; // instancing lost, every flat record flushed by a seal and nothing written since (`flatComplete`)
   /** Replaced (or removed) before its generation began: superseded as soon as it does (#10876). */

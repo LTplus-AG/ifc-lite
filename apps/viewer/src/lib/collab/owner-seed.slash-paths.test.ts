@@ -11,6 +11,7 @@ import { parseIfcxViewerModel } from '@/hooks/ingest/viewerModelIngest.js';
 import { pathForEntity } from './entity-paths.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { runOwnerSeed } from './owner-seed.js';
+import { roomPathOf } from './owner-seed-paths.js';
 
 const text = JSON.stringify({
   header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
@@ -46,4 +47,25 @@ describe('owner seed of an IFCX file whose paths start with a slash (#14937)', (
       }
     });
   }
+});
+
+describe('the paths of one room slot are spelled one way (#14937)', () => {
+  const slot = roomSlotRef(0);
+  const files = [['/wall', '//wall'], ['wall', '/wall', '//wall', 'a/wall'], ['/project', '/wall'], ['wall', 'door']];
+  const now = (path: string): string => collab.prefixPathForSlot(slot, path);
+  const before = (path: string): string => (path.startsWith('/') ? `/m0${path}` : `/m0/${path}`);
+  for (const paths of files) for (const [room, spell] of [['new', now], ['old', before]] as const) {
+    it(`${room} room: ${paths.join(' and ')}`, () => {
+      const inRoom = roomPathOf(new Set(paths.map(spell)), slot, paths, collab.prefixPathForSlot);
+      assert.deepEqual(paths.map(inRoom), paths.map(spell));
+    });
+  }
+
+  it('a room that lost an element keeps its spelling, and no two elements share a path', () => {
+    const paths = ['/project', '/wall', '//wall'];
+    for (const spell of [now, before]) for (const gone of paths) {
+      const inRoom = roomPathOf(new Set(paths.filter((path) => path !== gone).map(spell)), slot, paths, collab.prefixPathForSlot);
+      assert.deepEqual(paths.map(inRoom), paths.map(spell), gone);
+    }
+  });
 });

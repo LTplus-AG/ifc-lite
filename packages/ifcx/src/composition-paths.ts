@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { parsePath } from './path-resolver.js';
 
-export interface ChildSource {
+interface ChildSource {
   children: Record<string, string | null>;
   inherits: Record<string, string | null>;
 }
@@ -42,13 +42,6 @@ function updateLinks(nodes: ReadonlyMap<string, ChildSource>, field: 'inherits' 
   return changed;
 }
 
-type Nodes = Pick<ReadonlyMap<string, ChildSource>, 'has' | 'get'>;
-
-/** The node that a path of child names leads to, or `null`. A node at the path itself is not looked at. */
-export function childByNames(nodes: Nodes, path: string, depth: number): string | null {
-  return compositionTarget(nodes, path, new Map(), depth);
-}
-
 export function resolveChildPaths(nodes: ReadonlyMap<string, ChildSource>, depth: number) {
   updateLinks(nodes, 'children', aliases(nodes, 'children'), depth);
 }
@@ -76,7 +69,7 @@ export function reconcileInheritance<T>(nodes: ReadonlyMap<string, ChildSource>,
   throw new RangeError('IFCX inheritance alias reconciliation limit exceeded');
 }
 
-function compositionTarget(nodes: Nodes, target: string, cache: Map<string, string | null>, maxDepth: number) {
+function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string, cache: Map<string, string | null>, maxDepth: number) {
   // Cache successful inherited steps within this target. An authored path
   // can repeat the same step arbitrarily often without expanding it again.
   const steps = new Map<string, Map<string, string>>();

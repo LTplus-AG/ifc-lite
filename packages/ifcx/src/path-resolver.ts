@@ -57,10 +57,12 @@ export class PathIndex {
    */
   buildIndex(layers: IfcxLayer[]): void {
     this.clear();
+    this.longestPath = 0;
 
     // First pass: collect all direct path definitions
     for (const layer of layers) {
       for (const [path, nodes] of layer.nodesByPath) {
+        this.longestPath = Math.max(this.longestPath, path.length);
         let entry = this.byUuid.get(path);
         if (!entry) {
           entry = {
@@ -97,6 +99,8 @@ export class PathIndex {
   }
 
   private hierarchicalTruncated = false;
+  /** Length of the longest path of a node. */
+  private longestPath = 0;
 
   // Cache aliases only as an optimization. Bound both edge attempts (including
   // cycles) and path storage across all roots. resolvePath can still walk
@@ -178,7 +182,17 @@ export class PathIndex {
     }
 
     // Try parsing and walking
-    return walkChildPath(path, (parent, name) => this.childNameIndex.get(parent)?.get(name));
+    const child = (parent: string, name: string) => this.childNameIndex.get(parent)?.get(name);
+    const { root, segments } = parsePath(path);
+    const found = walkChildPath(root, segments, child);
+    if (found) return found;
+    // The node the names start at can have a slash in its own path, such as `/wall` in `/wall/Window`.
+    for (let end = path.lastIndexOf('/', this.longestPath); end > 0; end = path.lastIndexOf('/', end - 1)) {
+      const node = path.slice(0, end);
+      const below = node.includes('/') && this.byUuid.has(node) && walkChildPath(node, childNames(path.slice(end)), child);
+      if (below) return below;
+    }
+    return null;
   }
 
   /**
@@ -243,8 +257,7 @@ export class PathIndex {
 }
 
 // Follow only the authored segments. This bounds the walk even for cyclic child graphs.
-function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
-  const { root, segments } = parsePath(path);
+function walkChildPath(root: string, segments: string[], child: (parent: string, name: string) => string | null | undefined): string | null {
   if (!segments.length) return null;
   let current = root;
   for (const segment of segments) {
@@ -254,6 +267,8 @@ function walkChildPath(path: string, child: (parent: string, name: string) => st
   }
   return current;
 }
+
+const childNames = (path: string): string[] => path.split('/').filter((name) => name.length > 0);
 
 /**
  * Parse an IFCX path into components.
@@ -266,9 +281,9 @@ function walkChildPath(path: string, child: (parent: string, name: string) => st
  *     -> { root: "93791d5d-...", segments: ["My_Wall", "Window"], isUuid: true }
  */
 export function parsePath(path: string): ParsedPath {
-  const parts = path.split('/');
-  const root = parts[0];
-  const segments = parts.slice(1).filter((s) => s.length > 0);
+  const slash = path.indexOf('/');
+  const root = slash < 0 ? path : path.slice(0, slash);
+  const segments = slash < 0 ? [] : childNames(path.slice(slash));
 
   // UUID pattern (simplified - 8-4-4-4-12 hex)
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(root);

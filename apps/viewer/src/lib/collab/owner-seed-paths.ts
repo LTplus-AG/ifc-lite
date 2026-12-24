@@ -26,3 +26,20 @@ export function registerLiveSeedStore(
   }
   registerEntityMaps(liveStore, idToPath, pathToId);
 }
+
+/**
+ * How `slot` spells the paths of its IFCX file. A room seeded before #14937 holds `/wall` as `/m0/wall`, a newer one as
+ * `/m0//wall`. Decided once for all paths, by those only one of the two spellings gives: path by path, `/wall` and
+ * `//wall` of an older room would both be `/m0//wall`.
+ */
+export function roomPathOf(
+  held: ReadonlySet<string>, slot: ModelSlotRef, filePaths: readonly string[], now: (slot: ModelSlotRef, path: string) => string,
+): (path: string) => string {
+  const before = (path: string): string => (path.startsWith('/') ? `${slot.pathPrefix}${path}` : now(slot, path));
+  const newer = new Set(filePaths.map((path) => now(slot, path)));
+  const older = new Set(filePaths.map(before));
+  // Held paths speak for a spelling, missing ones against it.
+  const fit = (paths: ReadonlySet<string>, others: ReadonlySet<string>): number =>
+    [...paths].reduce((sum, path) => (others.has(path) ? sum : sum + (held.has(path) ? 1 : -1)), 0);
+  return fit(older, newer) > fit(newer, older) ? before : (path) => now(slot, path);
+}

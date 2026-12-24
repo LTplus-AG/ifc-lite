@@ -2,41 +2,77 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { ATTR } from './types.js';
-import { childByNames, type ChildSource } from './composition-paths.js';
+/**
+ * What a layer says of a node by the names that lead to it, such as `wall/Window`
+ * where the child `Window` of `wall` is the node `win` (#14937).
+ *
+ * Layers are composed by the path of a node, so such an entry would become a node
+ * of its own and take the place of `win` wherever `wall/Window` is a reference. It
+ * is left out instead. Applying it to `win` would change every other holder of
+ * that child as well. A path is a node where its names lead nowhere, to itself or
+ * in a circle, or where a layer gives it a class.
+ */
 
-interface AuthoredNode extends ChildSource { attributes: Record<string, unknown> }
+import { ATTR } from './types.js';
+import { parsePath } from './path-resolver.js';
+
+type Children = Readonly<Record<string, string | null>>;
+type Nodes = ReadonlyMap<string, { children: Children }>;
 
 const leftOut = new WeakMap<object, ReadonlySet<string>>();
 
-/**
- * Take out what a layer says of a node by the names that lead to it, such as
- * `wall/Window` where the child `Window` of `wall` is the node `win` (#14937).
- * Layers are composed by the path of a node, so this would become a node of its
- * own and take the place of `win` wherever `wall/Window` is a reference. A path
- * whose names lead nowhere, or to itself, is a node, and so is one with a class.
- * Applying it to `win` would change every other holder of that child as well.
- */
-export function leaveOutNamedOverrides(nodes: Map<string, AuthoredNode>, composed: object, maxDepth: number): void {
-  // The short paths first: the names of a longer one may lead through them.
-  const open = new Set([...nodes].filter(([path, { attributes }]) => path.includes('/') && attributes[ATTR.CLASS] == null)
-    .map(([path]) => path).sort((a, b) => a.length - b.length));
-  const settled = {
-    has: (path: string) => nodes.has(path) && !open.has(path),
-    get: (path: string) => (open.has(path) ? undefined : nodes.get(path)),
-  };
-  const named = new Set<string>();
-  for (const path of open) {
-    const child = childByNames(settled, path, maxDepth);
-    if (child !== null && settled.has(child)) named.add(path);
-    else open.delete(path);
+/** The paths that may be made of child names: those with a slash that no layer gives a class. */
+export const possibleNames = (nodes: ReadonlyMap<string, { attributes: Record<string, unknown> }>): Set<string> =>
+  new Set([...nodes].filter(([path, { attributes }]) => path.includes('/') && attributes[ATTR.CLASS] == null).map(([path]) => path));
+
+/** Those of `candidates` whose names lead to another node. `nodes` holds the children inherited as well. */
+export function namedOverrides(nodes: Nodes, candidates: ReadonlySet<string>): Set<string> {
+  // The node each candidate and each reference by names stands for. Every one is followed once.
+  const settled = new Map<string, string | null>();
+  const known = (ref: string): boolean => settled.has(ref) || !ref.includes('/') || (nodes.has(ref) && !candidates.has(ref));
+  const nodeAt = (ref: string): string | null => (settled.has(ref) ? settled.get(ref)! : nodes.has(ref) ? ref : null);
+
+  for (const candidate of candidates) {
+    if (settled.has(candidate)) continue;
+    const start = (path: string) => ({ path, at: parsePath(path).root as string | null, names: parsePath(path).segments, next: 0, circular: false });
+    const walks = [start(candidate)];
+    const active = new Map([[candidate, 0]]);
+    while (walks.length) {
+      const walk = walks[walks.length - 1];
+      if (walk.at !== null && !known(walk.at)) {
+        const since = active.get(walk.at);
+        if (since === undefined) {
+          active.set(walk.at, walks.length);
+          walks.push(start(walk.at));
+          continue;
+        }
+        // All that is being followed since then is on the circle.
+        for (const open of walks.slice(since)) open.circular = true;
+        walk.at = null;
+      }
+      const node = walk.at === null ? null : nodeAt(walk.at);
+      if (node !== null && walk.next < walk.names.length) {
+        const children = nodes.get(node)?.children ?? {};
+        const name = walk.names[walk.next++];
+        walk.at = Object.hasOwn(children, name) ? children[name] : null;
+        continue;
+      }
+      const found = walk.names.length && !walk.circular ? node : null;
+      settled.set(walk.path, found ?? (candidates.has(walk.path) ? walk.path : null));
+      active.delete(walk.path);
+      walks.pop();
+    }
   }
-  if (!named.size) return;
-  for (const path of named) nodes.delete(path);
-  leftOut.set(composed, named);
-  const [first] = named;
-  console.warn(`[ifcx] ${named.size} node(s) of the layers are left out, since their path is made of child names, for example ${first}. Use the path of the child itself`);
+  return new Set([...candidates].filter((path) => settled.get(path) !== path));
 }
 
-/** The paths {@link leaveOutNamedOverrides} took out of a composition. */
+/** Note what a composition was made without, and say so. */
+export function reportNamedOverrides(composed: object, paths: ReadonlySet<string>): void {
+  if (!paths.size) return;
+  leftOut.set(composed, paths);
+  const [first] = paths;
+  console.warn(`[ifcx] ${paths.size} node(s) of the layers are left out, since their path is made of child names, for example ${first}. Use the path of the child itself`);
+}
+
+/** The paths a composition was made without. */
 export const namedOverridesOf = (composed: object): ReadonlySet<string> => leftOut.get(composed) ?? new Set();

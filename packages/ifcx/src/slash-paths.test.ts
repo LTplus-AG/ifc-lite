@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { RelationshipType } from '@ifc-lite/data';
-import { addIfcxOverlay, parseFederatedIfcx, parseIfcx } from './index.js';
+import { composeFederated, type ComposeOptions } from './federated-composition.js';
+import { addIfcxOverlay, createLayerStack, parseFederatedIfcx, parseIfcx } from './index.js';
 import type { IfcxNode, IfcxParseResult } from './index.js';
 import { readExportScene } from './param/export-scene.js';
 
@@ -110,11 +111,96 @@ describe('a layer that names a child by the names that lead to it (#14937)', () 
     });
   }
 
+  /** The composed paths, where each child edge leads, and which nodes the export reports as left out. */
+  async function composition(layers: IfcxNode[][], options: ComposeOptions = {}) {
+    const files = layers.map((data) => JSON.parse(new TextDecoder().decode(buffer(data))));
+    const stack = createLayerStack();
+    files.forEach((file, i) => stack.addLayer(file, buffer(layers[i]), `layer-${i}`, { type: 'file', filename: `layer-${i}` }));
+    const { composed } = composeFederated(stack, options);
+    return {
+      paths: [...composed.keys()].sort(),
+      edges: [...composed.values()].flatMap((from) => [...from.children].map(([name, to]) => `${from.path} ${name} ${to.path}`)).sort(),
+      leftOut: [...new Set(readExportScene(files).issues.filter(({ message }) => message.includes('not by child names')).map(({ path }) => path))].sort(),
+    };
+  }
+  const house = [project, node('storey', 'IfcBuildingStorey', { wall: 'wall' })];
+  const mesh = node('w', 'IfcWall').attributes!['usd::usdgeom::mesh'];
+
   it('a longer path through such a child is one too', async (t) => {
     t.mock.method(console, 'warn', () => {});
-    const source = [project, node('storey', 'IfcBuildingStorey', { wall: 'wall' }), node('wall', 'IfcWall', { Window: 'win' }), { ...win, children: { Frame: 'frame' } }, node('frame', 'IfcMember')];
-    const expected = (await load(source))[0][1];
-    for (const [way, found] of await load(source, [...edit('wall/Window/Frame'), ...edit('wall/Window')])) assert.deepEqual(found, expected, way);
+    const source = [...house, node('wall', 'IfcWall', { Window: 'win' }), { ...win, children: { Frame: 'frame' } }, node('frame', 'IfcMember')];
+    const expected = await composition([source, []]);
+    assert.deepEqual(expected.leftOut, []);
+    for (const edits of [['wall/Window/Frame', 'wall/Window'], ['wall/Window', 'wall/Window/Frame'], ['wall/Window/Frame']]) {
+      assert.deepEqual(await composition([source, edits.flatMap(edit)]), { ...expected, leftOut: [...edits].sort() });
+    }
+  });
+
+  it('what is left out removes nothing', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const source = [...house, node('wall', 'IfcWall', { Window: 'win' }), win, node('other', 'IfcWall'), { path: 'wall/Window', children: { Part: 'other' } }];
+    const { paths, leftOut } = await composition([source, [{ path: 'wall/Window', children: { Part: null } }]]);
+    assert.deepEqual(paths, ['other', 'project', 'storey', 'wall', 'win']);
+    assert.deepEqual(leftOut, ['wall/Window']);
+  });
+
+  for (const target of ['geometry/body-123', 'g/b', 'geometry/b']) {
+    it(`the child it names may have a path with a slash and no class: ${target}`, async (t) => {
+      t.mock.method(console, 'warn', () => {});
+      const parts = [{ path: target, attributes: { 'usd::usdgeom::mesh': mesh } }, ...edit('wall/Body')];
+      for (const order of [parts, [...parts].reverse()]) {
+        const { paths, edges, leftOut } = await composition([[...house, node('wall', 'IfcWall', { Body: target }), node('holder', 'IfcWall', { Body: 'wall/Body' }), ...order], []]);
+        assert.deepEqual(paths, [target, 'holder', 'project', 'storey', 'wall'].sort());
+        assert.ok(edges.includes(`holder Body ${target}`), String(edges));
+        assert.deepEqual(leftOut, ['wall/Body']);
+      }
+    });
+  }
+
+  it('a child below a node that its own parent holds at that path', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const { paths } = await composition([[...house, node('wall', 'IfcWall', { Body: 'wall/Body' }), { path: 'wall/Body', children: { Part: 'part' } }, node('part', 'IfcMember'), ...edit('wall/Body/Part')], []]);
+    assert.deepEqual(paths, ['part', 'project', 'storey', 'wall', 'wall/Body']);
+  });
+
+  it('names that lead in a circle are nodes, in any order', async () => {
+    const circle = [...edit('a/X'), ...edit('b/Y')];
+    for (const order of [circle, [...circle].reverse()]) {
+      const { edges, leftOut } = await composition([[project, node('a', 'IfcWall', { X: 'b/Y' }), node('b', 'IfcWall', { Y: 'a/X' }), ...order], []]);
+      assert.deepEqual([edges, leftOut], [['a X b/Y', 'b Y a/X'], []]);
+    }
+  });
+
+  it('the children count as inheritance leaves them, at any depth limit', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const chain = [1, 2, 3].map((i): IfcxNode => ({ path: `type${i}`, inherits: { type: `type${i + 1}` } }));
+    const nodes = [project, { ...node('wall', 'IfcWall'), inherits: { type: 'type1' } }, ...chain, node('type4', 'IfcWallType', { Window: 'win' }), win, node('holder', 'IfcWall', { Window: 'wall/Window' })];
+    for (const order of [nodes, [...nodes].reverse()]) for (let maxInheritDepth = 0; maxInheritDepth < 5; maxInheritDepth++) {
+      const { edges } = await composition([order], { maxInheritDepth });
+      const named = await composition([order, edit('wall/Window')], { maxInheritDepth });
+      const found = edges.includes('wall Window win');
+      assert.equal(named.paths.includes('wall/Window'), !found, `depth ${maxInheritDepth}`);
+      if (found) assert.deepEqual(named.edges, edges);
+    }
+  });
+
+  it('a type that a left-out entry would replace', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const source = [...house, { ...node('wall', 'IfcWall'), inherits: { type: 'lib/Type' } }, { path: 'lib', children: { Type: 'type' } }, node('type', 'IfcWallType', { Window: 'win' }), win];
+    const { edges, paths } = await composition([source, [{ path: 'lib/Type', children: { Window: 'nothing' } }, ...edit('wall/Window')]]);
+    assert.ok(edges.includes('wall Window win'), String(edges));
+    assert.ok(!paths.some((path) => path.includes('/')), String(paths));
+  });
+
+  it('many shapes below one element that inherits a lot are read, and quickly', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const roles = Object.fromEntries(Array.from({ length: 65_537 }, (_, i) => [`role${i}`, 'empty']));
+    const shapes = Array.from({ length: 20_000 }, (_, i): IfcxNode => ({ path: `root/shape${i}`, attributes: { 'usd::usdgeom::mesh': mesh } }));
+    const started = performance.now();
+    const stack = createLayerStack();
+    stack.addLayer({ data: [{ path: 'root', inherits: roles }, { path: 'empty' }, ...shapes] } as never, new ArrayBuffer(0), 'l', { type: 'file', filename: 'l' });
+    assert.equal(composeFederated(stack).composed.size, 20_002);
+    assert.ok(performance.now() - started < 5_000);
   });
 
   it('a node without a class at the path its own parent gives it is a node, and is drawn', async () => {
@@ -128,5 +214,21 @@ describe('a layer that names a child by the names that lead to it (#14937)', () 
   it('a deleted node with a slash is not named as left out', () => {
     const files = [[project, node('/wall', 'IfcWall')], [{ path: '/wall', attributes: { 'ifclite::deleted': true } }]].map((data) => JSON.parse(new TextDecoder().decode(buffer(data))));
     assert.deepEqual(readExportScene(files).issues.filter(({ message }) => message.includes('left out')), []);
+    assert.deepEqual(readExportScene(files).elements, []);
+    assert.deepEqual(readExportScene([files[0]]).issues.filter(({ path }) => path === '/wall').length > 0, true);
   });
+});
+
+it('the path index follows names below a path with a slash, also when its prepared part is full (#14937)', () => {
+  const children = Object.fromEntries(Array.from({ length: 70_000 }, (_, i) => [`c${i}`, `n${i}`]));
+  for (const wall of ['/wall', 'site/wall', '/m0//wall']) for (const full of [false, true]) {
+    const stack = createLayerStack();
+    stack.addLayer({ data: [...(full ? [{ path: 'big', children }] : []), { path: wall, children: { Window: 'win' } }, { path: 'win', children: { Frame: 'frame' } }, { path: 'frame' },
+      ...(full ? Object.values(children).map((path) => ({ path })) : [])] } as never, new ArrayBuffer(0), 'l', { type: 'file', filename: 'l' });
+    const { pathIndex } = composeFederated(stack);
+    assert.equal(pathIndex.getStats().hierarchicalTruncated ?? false, full);
+    assert.equal(pathIndex.resolvePath(`${wall}/Window`), 'win', wall);
+    assert.equal(pathIndex.resolvePath(`${wall}/Window/Frame`), 'frame', wall);
+    assert.equal(pathIndex.resolvePath(`${wall}/Door`), null, wall);
+  }
 });

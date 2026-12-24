@@ -46,7 +46,7 @@ import { pathForEntity, registerEntityMaps } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
-import { registerLiveSeedStore } from './owner-seed-paths';
+import { registerLiveSeedStore, roomPathOf } from './owner-seed-paths';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -265,11 +265,9 @@ async function seedModel(
     const pathToId = new Map<string, number>();
     if (parsed.idToPath) {
       const held = new Set(Array.from(collab.iterEntities(doc), ([path]) => path));
+      const inRoom = roomPathOf(held, slot, [...parsed.idToPath.values()], collab.prefixPathForSlot);
       for (const [id, path] of parsed.idToPath) {
-        // A room seeded before #14937 holds `/wall` as `/m0/wall`.
-        const before = path.startsWith('/') ? `${slot.pathPrefix}${path}` : '';
-        const now = collab.prefixPathForSlot(slot, path);
-        const qualified = !held.has(now) && held.has(before) ? before : now;
+        const qualified = inRoom(path);
         idToPath.set(id, qualified);
         pathToId.set(qualified, id);
       }

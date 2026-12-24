@@ -45,8 +45,8 @@ async function readIfcx(text: string): Promise<IfcDataStore> {
   const buffer = bytesOf(text);
   return buildIfcxDataStore(await parseIfcx(buffer), buffer);
 }
-async function fromStep(options: Ifc5ExportOptions): Promise<Source> {
-  const store = await new IfcParser().parseColumnar(bytesOf(STEP), { disableWorkerScan: true });
+async function fromStep(options: Ifc5ExportOptions, step = STEP): Promise<Source> {
+  const store = await new IfcParser().parseColumnar(bytesOf(step), { disableWorkerScan: true });
   return { store, text: new Ifc5Exporter(store).export(options).content };
 }
 async function fromIfcx(options: Ifc5ExportOptions): Promise<Source> {
@@ -223,6 +223,43 @@ describe('a changes-only file over its source gives the tree of a full export (#
       const { data } = JSON.parse(session.changesOnly().content) as { data: { path: string; children?: object }[] };
       expect(data.filter(({ children }) => children)).toEqual([]); // the source lists the door there already
     });
+  });
+
+  describe('an element goes below the closest parent that the file or its source has', () => {
+    // Wall `moved` > opening `outer` > opening `inner` > door. A full export holds no openings and lists the door at the wall.
+    const OPENINGS = STEP.replace('ENDSEC;\nEND-ISO', `#40=IFCOPENINGELEMENT('${guid(40)}',$,'outer',$,$,$,$,$,$);
+#41=IFCOPENINGELEMENT('${guid(41)}',$,'inner',$,$,$,$,$,$);
+#42=IFCDOOR('${guid(42)}',$,'door',$,$,$,$,$,$,$,$,$,$);
+#43=IFCRELAGGREGATES('${guid(43)}',$,$,$,#20,(#40));
+#44=IFCRELAGGREGATES('${guid(44)}',$,$,$,#40,(#41));
+#45=IFCRELAGGREGATES('${guid(45)}',$,$,$,#41,(#42));
+ENDSEC;\nEND-ISO`);
+    it.each([
+      ['the door', [42], ['IfcDoor door in moved']],
+      ['the door and the inner wall', [42, 41], ['IfcDoor door in inner', 'IfcWall inner in moved']],
+      ['the door and the outer wall', [42, 40], ['IfcDoor door in outer', 'IfcWall outer in moved']],
+      ['all three', [42, 41, 40], ['IfcDoor door in inner', 'IfcWall inner in outer', 'IfcWall outer in moved']],
+    ] as const)('STEP: openings turned into walls, with %s selected', async (_, selected, expected) => {
+      const { store, text } = await fromStep({}, OPENINGS);
+      expect(await laidOver(text, text)).toContain('IfcDoor door in moved');
+      const session = new Session(store);
+      for (const id of [40, 41]) session.view.setEntityType(id, 'IfcWall');
+      const { content } = session.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set(selected) });
+      expect((await laidOver(text, content)).filter((line) => /^\S+ (door|inner|outer) /.test(line))).toEqual(expected);
+    });
+
+    for (const [from, open] of Object.entries({ STEP: fromStep, IFCX: fromIfcx })) {
+      it(`${from}: a new wall in a new site that is not selected`, async () => {
+        const { store, text } = await open({});
+        const session = new Session(store);
+        const site = session.add('IFCSITE', 95, 'new site');
+        session.put(site, session.id(guid(1)));
+        const wall = session.add('IFCWALL', 96, 'new');
+        session.put(wall, site);
+        const { content } = session.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wall]) });
+        expect(await laidOver(text, content)).toContain('IfcWall new in Project');
+      });
+    }
   });
 
   describe('a move is in the file only when the selection names it', () => {

@@ -13,7 +13,8 @@ import { checkStorageAndMakeRoom } from './opfs-admission.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import type { SignOfLife } from './opfs-storage-host.js';
-import { UnboundedSessionCoordinator, type UnboundedPreAdmissionError } from './unbounded-coordinator.js';
+import { UnboundedSessionCoordinator } from './unbounded-coordinator.js';
+import type { UnboundedPreAdmissionError } from './unbounded-layer-binding.js';
 
 const GIB = 1024 ** 3, HALF_GIB = GIB / 2;
 const key = (name: string) => Buffer.from(name).toString('hex').padEnd(64, '0');

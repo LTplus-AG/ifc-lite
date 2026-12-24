@@ -9,6 +9,7 @@ import { siteLayersRu } from './ru/site-layers';
 import { noticesRu } from './ru/notices';
 import { editRefusalsRu } from './ru/edit-refusals';
 import { featureRefusalsRu } from './ru/feature-refusals';
+import { storageRefusalsRu } from './ru/storage-refusals';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -129,4 +130,5 @@ export default {
   ...noticesRu,
   ...editRefusalsRu,
   ...featureRefusalsRu,
+  ...storageRefusalsRu,
 } satisfies Catalogue;

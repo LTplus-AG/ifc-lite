@@ -8,6 +8,7 @@ import { renderPanelMessageParameters } from './render-panel-catalogue-shape';
 import { paramDefinitionMessageParameters } from './param-definition-catalogue-shape';
 import { editRefusalMessageParameters } from './edit-refusals-catalogue-shape';
 import { featureRefusalMessageParameters } from './feature-refusals-catalogue-shape';
+import { storageRefusalMessageParameters } from './storage-refusals-catalogue-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
@@ -365,6 +366,9 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   }
   if (key.startsWith('featureRefusal.')) {
     return featureRefusalMessageParameters(key.slice('featureRefusal.'.length));
+  }
+  if (key.startsWith('storageRefusal.')) {
+    return storageRefusalMessageParameters(key.slice('storageRefusal.'.length));
   }
   if (key.startsWith('flowReview.')) {
     const tail = key.slice('flowReview.'.length);

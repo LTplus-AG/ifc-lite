@@ -9,6 +9,7 @@ import { siteLayersIt } from './it/site-layers';
 import { noticesIt } from './it/notices';
 import { editRefusalsIt } from './it/edit-refusals';
 import { featureRefusalsIt } from './it/feature-refusals';
+import { storageRefusalsIt } from './it/storage-refusals';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -133,4 +134,5 @@ export default {
   ...noticesIt,
   ...editRefusalsIt,
   ...featureRefusalsIt,
+  ...storageRefusalsIt,
 } satisfies Catalogue;

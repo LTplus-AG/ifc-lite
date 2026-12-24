@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Guard: the English of the editing and feature refusals loads with the code
+ * Guard: the English of the editing, feature and storage refusals loads with the code
  * that raises them, never at viewer startup (#14777). Startup code has its own
  * small catalogue, `src/i18n/catalogues/startup-refusals.en.ts`; one static
  * import of `src/lib/feature-refusals.ts` from there would bring in the rest.
@@ -20,7 +20,7 @@ import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { checkLazyOnly } from './startup-chunks.mjs';
 
 const VIEWER = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CATALOGUES = ['edit-refusals', 'feature-refusals'];
+const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals'];
 
 const REMEDY = 'Code of the first load takes its refusals from src/lib/startup-refusals.ts: '
   + 'find the static import that pulls the lazy catalogue into the startup graph.';

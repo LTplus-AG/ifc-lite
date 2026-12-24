@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { browserStorageRefusalError } from '../storage/storage-refusals.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
@@ -279,7 +280,7 @@ export class TileDemand {
     if (done) this.placedInVain = 0;
     // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
     if (left) this.retryBelow(id);
-    if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+    if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(browserStorageRefusalError('storageRefusal.tileRefused', { tile: id }));
     return done;
   }
 
@@ -339,16 +340,16 @@ export class TileDemand {
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
-        const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
-          ' missing references, ' + result.missingProducts.length + ' missing products, ' +
-          result.failedProducts.length + ' failed products)';
+        const incomplete = browserStorageRefusalError('storageRefusal.incompleteTile', {
+          tile: id, references: result.missingDependencies, missing: result.missingProducts.length, failed: result.failedProducts.length,
+        });
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
         if (!payload.flatTriangles && !payload.instanceCount) {
           this.markPermanentFailure(id);
-          onWarning(new Error(message));
+          onWarning(incomplete);
           return;
         }
-        onWarning(new Error(message));
+        onWarning(incomplete);
       }
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));

@@ -74,9 +74,12 @@ const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
   'services/error-reports/', 'components/error-report/', 'hooks/useWebGPU', 'components/viewer/Viewport\\.',
   // Schedule, lens and CSV import (#14777)
   'components/viewer/schedule/(import/|useScheduleFileImport)', 'components/viewer/(lens-import|data-connector-helpers|import-csv-draft|DataConnector\\.|useTableSuggestion)',
+  // Saving in the browser (#14777)
+  'lib/storage/(save-result|local-library-source)', 'lib/clash/(persistence|revision-baseline)', 'lib/(lens|lists|scripts)/persistence',
+  'lib/scripts/import-script', 'lib/unbounded/unbounded-(coordinator|layer-binding|tile-demand)', 'store/slices/clashSlice',
 ].join('|')})`);
 /** Code whose thrown errors the interface shows as they are. */
-const THROWN_RE = /^apps\/viewer\/src\/components\/viewer\/model-inspector\//;
+const THROWN_RE = /^apps\/viewer\/src\/(components\/viewer\/model-inspector\/|lib\/scripts\/import-script)/;
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;
 

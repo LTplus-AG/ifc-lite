@@ -82,5 +82,5 @@ export async function importLensFile(
     return { ok: false, refusal: featureRefusal('lens.captured') };
   }
   const result = importLenses(entries);
-  return result.ok ? { ok: true } : { ok: false, refusal: { reason: result.message } };
+  return result.ok ? { ok: true } : { ok: false, refusal: { reason: result.message, message: result.shown } };
 }

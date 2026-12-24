@@ -222,6 +222,11 @@ it('#14777 a CSV or lens file that cannot be read says so in the chosen language
   const lens = await importLensFile(new File(['{'], 'lenses.json'), () => ({ ok: true }));
   assert.ok(!lens.ok);
   assert.equal(shownRefusal(lens.refusal), 'Die Datei enthält keine lesbaren Linsen.');
+  const { saveFailureOf } = await import('@/lib/storage/save-result');
+  const unsaved = await importLensFile(new File(['[]'], 'lenses.json'), () => saveFailureOf('quota', 'notices.save.full', 'lenses'));
+  assert.ok(!unsaved.ok);
+  assert.match(unsaved.refusal.reason, /lens changes/);
+  assert.notEqual(shownRefusal(unsaved.refusal), unsaved.refusal.reason, 'a file the browser could not store says so in the language too');
 });
 
 it('#14777 a stored BCF queue entry follows the language, the record keeps English and the server keeps its words', async () => {

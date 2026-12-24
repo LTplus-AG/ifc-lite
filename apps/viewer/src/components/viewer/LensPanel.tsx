@@ -27,6 +27,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from '@/components/ui/toast';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
+import { shownSaveFailure } from '@/lib/storage/save-result';
 import { useViewerStore } from '@/store';
 import { useLensDiscovery } from '@/hooks/useLensDiscovery';
 import { LensEditor } from './LensEditor';
@@ -166,7 +167,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
   const handleDuplicateLens = useCallback((id: string) => {
     const result = duplicateLens(id);
     if (!result.ok) {
-      toast.error(result.message);
+      toast.error(shownSaveFailure(result));
       return;
     }
     const copy = result.lens;
@@ -185,7 +186,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
       // The store rejected the edit because it could not be persisted. Keep the
       // editor open so the user's work is still there to retry or export,
       // rather than closing over a lens that was never saved.
-      toast.error(result.message);
+      toast.error(shownSaveFailure(result));
       return;
     }
     setEditingLens(null);
@@ -204,7 +205,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
     // the list (merely deactivated, which is not persisted state anyway) so it
     // cannot reappear out of nowhere on the next reload.
     const result = deleteLens(id);
-    if (!result.ok) toast.error(result.message);
+    if (!result.ok) toast.error(shownSaveFailure(result));
   }, [activeLensId, setActiveLens, deleteLens, releaseRuleIsolation]);
 
   const handleExport = useCallback(() => {

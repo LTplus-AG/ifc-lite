@@ -57,7 +57,7 @@ pub(crate) use operand::{boolean_operator, OperandPath, MAX_OPERAND_VISITS};
 pub(crate) use bounded_prism_plan::BoundedPrismPlan;
 pub(crate) use half_space_plan::HalfSpacePlan;
 pub(crate) use polygonal_group_execution::GroupExecution;
-pub(crate) use polygonal_prism::host_stays_on_kept_side;
+pub(crate) use polygonal_prism::{half_space_covers_host, host_stays_on_kept_side};
 pub(crate) use single_cutter_gate::SingleCutterSubtract;
 
 /// BooleanResult processor

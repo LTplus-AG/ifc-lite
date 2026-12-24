@@ -229,6 +229,7 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
       const ownsCurrentRun = currentState.pointCloudDeviationRevision === (publishedRevision ?? startingRevision);
       if (ownsCurrentRun && err instanceof ModelShapesUnreadableError && !(err instanceof ModelShapesChangedError)) {
         currentState.setPointCloudDeviationComputed(false);
+        if (currentState.pointCloudColorMode === 'deviation') currentState.setPointCloudColorMode('rgb');
       }
       setError(err instanceof NativeDeviationError ? t(err.key) : err instanceof Error ? err.message : String(err));
     } finally {

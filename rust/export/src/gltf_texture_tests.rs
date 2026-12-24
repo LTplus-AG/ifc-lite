@@ -14,9 +14,10 @@
 //! used by a primitive; the option
 //! leaves untextured exports byte-identical; anything the assembler cannot
 //! carry is refused with a typed error.
+use super::route::tests::glb_of;
 use super::tests::parse_glb;
 use super::*;
-use ifc_lite_processing::MeshTextureData;
+use ifc_lite_processing::{process, MeshTextureData, ProcessingRequest, ProcessingResult};
 
 const ANNEX_E: &str = "buildingsmart/annex_e/tessellated-shape-with-style";
 
@@ -195,7 +196,6 @@ fn issue_7955_j5_textures_are_refused_where_they_cannot_be_carried() {
     let code = |r: Result<(), ExportError>| r.unwrap_err().code();
     let quantized = GltfOptions::default().with_textures(true).with_quantize(true);
     assert_eq!(code(try_export_glb(&bytes, &quantized).map(drop)), "UNSUPPORTED_OPTION");
-    assert_eq!(code(try_export_glb_streaming_bounded(&bytes, &opts).map(drop)), "UNSUPPORTED_OPTION");
     assert_eq!(code(export_gltf_streaming(&bytes, &opts, 1 << 20, |_| {}).map(drop)), "UNSUPPORTED_OPTION");
 }
 
@@ -215,7 +215,7 @@ fn issue_7955_j5_incomplete_appearance_is_refused_not_exported_as_solid_colour()
         let mut result = meshes(&bytes);
         let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
         corrupt(mesh);
-        let err = try_export_glb_from_result(result, &textured_opts(), &[]).map(drop).unwrap_err();
+        let err = glb_of(result, &textured_opts()).map(drop).unwrap_err();
         assert_eq!(err.code(), "INCOMPLETE_APPEARANCE", "{what}: {err}");
     }
 }
@@ -227,14 +227,14 @@ fn issue_7955_j5_absolute_image_reference_is_refused_not_exported_as_a_scheme() 
         let mut result = meshes(&bytes);
         let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
         mesh.texture.as_mut().unwrap().url = Some(url.into());
-        let err = try_export_glb_from_result(result, &textured_opts(), &[]).map(drop).unwrap_err();
+        let err = glb_of(result, &textured_opts()).map(drop).unwrap_err();
         assert_eq!(err.code(), "INCOMPLETE_APPEARANCE", "{url}: {err}");
     }
     // A Windows-relative reference is still exported, as a relative URI.
     let mut result = meshes(&bytes);
     let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
     mesh.texture.as_mut().unwrap().url = Some("textures\\x 1.png".into());
-    let (json, _) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+    let (json, _) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
     assert_eq!(json["images"][0]["uri"], "textures/x%201.png");
 }
 
@@ -248,7 +248,7 @@ fn issue_7955_j5_translucent_tint_scales_the_mask_cutoff_to_the_viewer_discard()
     for mesh in result.meshes.iter_mut().filter(|m| m.texture.is_some()) {
         mesh.color[3] = 0.5;
     }
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+    let (json, bin) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
     let primitives = textured_primitives(&json, &bin);
     assert!(!primitives.is_empty());
     for (_, _, _, material, _) in primitives {
@@ -268,7 +268,7 @@ fn issue_7955_j5_a_tint_the_viewer_hides_is_hidden_in_gltf_too() {
         for mesh in result.meshes.iter_mut().filter(|m| m.texture.is_some()) {
             mesh.color[3] = alpha;
         }
-        let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+        let (json, bin) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
         let primitives = textured_primitives(&json, &bin);
         assert!(!primitives.is_empty());
         for (_, _, _, material, _) in primitives {
@@ -292,7 +292,7 @@ fn issue_7955_j5_tints_either_side_of_the_hide_threshold_never_share_a_material(
     let textured = result.meshes.iter().position(|m| m.texture.is_some()).unwrap();
     result.meshes[textured].color[3] = 0.014;
     result.meshes.push(second);
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+    let (json, bin) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
     let mut cutoffs: Vec<f64> = textured_primitives(&json, &bin)
         .into_iter()
         .map(|(_, _, _, material, _)| material["alphaCutoff"].as_f64().unwrap())
@@ -301,37 +301,6 @@ fn issue_7955_j5_tints_either_side_of_the_hide_threshold_never_share_a_material(
     cutoffs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     assert_eq!(cutoffs.len(), 2, "two materials, one per side of the hide threshold: {cutoffs:?}");
     assert!((cutoffs[0] - 0.004 * 0.014).abs() <= 1e-7 && (cutoffs[1] - 1.0).abs() <= 1e-9, "{cutoffs:?}");
-}
-
-#[test]
-fn issue_7955_j5_review3_distinct_embedded_images_start_on_four_byte_boundaries() {
-    // Find an actual encoded PNG with an odd length; PNG size depends on the
-    // compressor, so a fixed RGBA sample would be a brittle reproducer.
-    let first = (0..=255)
-        .map(|v| vec![v, 17, 31, 255])
-        .find(|rgba| !texture::encode_png(rgba, 1, 1).unwrap().len().is_multiple_of(4))
-        .expect("a one-pixel PNG with non-four-byte length");
-    let textures = [
-        MeshTextureData { texture_id: 1, rgba: Some(Arc::new(first)), width: 1, height: 1, url: None, repeat_s: true, repeat_t: true },
-        MeshTextureData { texture_id: 2, rgba: Some(Arc::new(vec![5, 7, 11, 255])), width: 1, height: 1, url: None, repeat_s: true, repeat_t: true },
-    ];
-    let uvs = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
-    let mut table = TextureTable::prepare(textures.iter().enumerate().map(|(i, t)| {
-        (i as u32 + 1, 9, ViewTexture { uvs: &uvs, texture: t })
-    })).unwrap();
-    let mut ch = Chunker::new(12, usize::MAX, None);
-    ch.flush();
-    table.embed_images(&mut ch);
-    assert_eq!(ch.buffer_views.len(), 2);
-    for view in &ch.buffer_views {
-        assert_eq!(view.byte_offset % 4, 0, "embedded image starts aligned");
-    }
-    let first_len = ch.buffer_views[0].byte_length as usize;
-    assert_ne!(first_len % 4, 0, "the first PNG exercises inter-image padding");
-    let second_offset = ch.buffer_views[1].byte_offset as usize;
-    assert_eq!(second_offset, first_len.next_multiple_of(4));
-    assert!(ch.img[first_len..second_offset].iter().all(|&b| b == 0));
-    assert_eq!(ch.buffer_views[1].byte_length as usize, ch.img.len() - second_offset);
 }
 
 #[test]
@@ -353,7 +322,7 @@ fn issue_7955_j5_review3_two_texture_glb_keeps_png_views_separate() {
     second.texture.as_mut().unwrap().width = 1;
     second.texture.as_mut().unwrap().height = 1;
     result.meshes = vec![first, second];
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+    let (json, bin) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
     let images = json["images"].as_array().unwrap();
     assert_eq!(images.len(), 2);
     for (image, rgba) in images.iter().zip([first_rgba, vec![5, 7, 11, 255]]) {
@@ -372,7 +341,7 @@ fn issue_7955_j5_review3_decoded_pixels_take_precedence_over_relative_url() {
     let mesh = result.meshes.iter_mut().find(|m| m.texture.is_some()).unwrap();
     let expected = mesh.texture.as_ref().unwrap().clone();
     mesh.texture.as_mut().unwrap().url = Some("textures/unused.png".into());
-    let (json, bin) = parse_glb(&try_export_glb_from_result(result, &textured_opts(), &[]).unwrap().0);
+    let (json, bin) = parse_glb(&glb_of(result, &textured_opts()).unwrap().0);
     let image = &json["images"][0];
     assert!(image.get("uri").is_none());
     let (rgba, width, height) = decode_embedded_png(&json, &bin, image);

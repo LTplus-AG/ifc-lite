@@ -5,7 +5,7 @@
 //! with a hole are one cut, or none when their class is excluded.
 
 use ifc_lite_export::{
-    build_entity_index, export_gltf_streaming, export_obj, try_export_glb, try_export_glb_streaming_bounded,
+    build_entity_index, export_gltf_streaming, export_obj, project_glb_size, try_export_glb,
     try_export_glb_with_stats_with_index, ExportError, GltfOptions, ObjOptions,
 };
 use ifc_lite_geometry::{cut_cache_set_enabled_override, take_cut_cache_stats};
@@ -51,11 +51,14 @@ fn model() -> Vec<u8> {
 fn no_route_meshes_an_excluded_product() {
     type Route = fn(&[u8], &GltfOptions) -> Result<Vec<u8>, ExportError>;
     let routes: [(&str, Route); 4] = [
-        ("in memory", |bytes, opts| try_export_glb(bytes, opts)),
-        ("in memory, shared index", |bytes, opts| {
+        ("GLB", |bytes, opts| try_export_glb(bytes, opts)),
+        ("GLB, shared index", |bytes, opts| {
             try_export_glb_with_stats_with_index(bytes, opts, Arc::new(build_entity_index(bytes))).map(|(glb, _)| glb)
         }),
-        ("bounded", |bytes, opts| try_export_glb_streaming_bounded(bytes, opts).map(|(glb, _)| glb)),
+        ("projected size", |bytes, opts| match project_glb_size(bytes, opts).stats.meshes {
+            0 => Err(ExportError::NoRenderGeometry),
+            _ => Ok(Vec::new()),
+        }),
         ("multi-buffer", |bytes, opts| export_gltf_streaming(bytes, opts, 1 << 20, |_| {})),
     ];
     let bytes = model();

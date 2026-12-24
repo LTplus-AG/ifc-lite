@@ -13,6 +13,7 @@ use crate::material_key::MaterialKey;
 use ifc_lite_geometry::math::mat4;
 use ifc_lite_processing::{MeshCoordinateSpace, MeshTextureData};
 
+use super::blocks::Blocks;
 use super::element_nodes::SceneNodes;
 use super::material::{make_material, node_extras, push_occurrence_node};
 use super::nodes::{bounds_midpoint, scene_root};
@@ -35,7 +36,6 @@ pub(super) enum At {
     /// The shape's axes, moved to this origin.
     Origin([f64; 3]),
     /// Row-major, from the coordinates the shape was modelled in.
-    #[cfg_attr(not(test), expect(dead_code))] // until the from-bytes routes use it
     Matrix(Box<[f64; 16]>),
 }
 
@@ -51,9 +51,20 @@ pub(super) struct Placed {
     pub(super) texture: Option<Box<MeshTextureData>>,
 }
 
+/// A stored shape: its bytes went into the runs, this is where they start.
+struct Stored {
+    shape: Packed,
+    vertices: u64,
+    indices: u64,
+    uvs: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Scene {
-    shapes: Vec<Packed>,
+    shapes: Vec<Stored>,
+    vertices: Blocks,
+    indices: Blocks,
+    uvs: Blocks,
     by_content: FxHashMap<u128, u32>,
     placed: Vec<Placed>,
 }
@@ -61,7 +72,9 @@ pub(super) struct Scene {
 /// The finished document; [`super::container`] writes it.
 pub(super) struct Document {
     pub(super) json: Vec<u8>,
-    pub(super) shapes: Vec<Packed>,
+    pub(super) vertices: Blocks,
+    pub(super) indices: Blocks,
+    pub(super) uvs: Blocks,
     /// Embedded images, already padded, after the shapes.
     pub(super) images: Vec<Vec<u8>>,
     pub(super) bin_len: u64,
@@ -71,8 +84,17 @@ pub(super) struct Document {
 pub(super) type Frame<'a> = (MeshCoordinateSpace, [f64; 3], Option<&'a [f64]>);
 
 impl Scene {
-    pub(super) fn add_shape(&mut self, shape: Packed) -> u32 {
-        self.shapes.push(shape);
+    /// A scene that only finds out how big its file would be.
+    pub(super) fn measuring() -> Self {
+        Self { vertices: Blocks::counting(), indices: Blocks::counting(), uvs: Blocks::counting(), ..Self::default() }
+    }
+
+    pub(super) fn add_shape(&mut self, mut shape: Packed) -> u32 {
+        let vertices = self.vertices.push(&std::mem::take(&mut shape.vertex));
+        let indices = self.indices.push(&std::mem::take(&mut shape.index));
+        // The texture table still checks the coordinates at the end.
+        let uvs = self.uvs.push(bytemuck::cast_slice(&shape.uv));
+        self.shapes.push(Stored { shape, vertices, indices, uvs });
         self.shapes.len() as u32 - 1
     }
 
@@ -96,7 +118,7 @@ impl Scene {
     fn center(&self) -> [f64; 3] {
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for item in &self.placed {
-            let shape = &self.shapes[item.shape as usize];
+            let shape = &self.shapes[item.shape as usize].shape;
             for corner in 0..8 {
                 let end = |k: usize| if corner >> k & 1 == 0 { shape.min[k] } else { shape.max[k] };
                 let p = match &item.at {
@@ -118,27 +140,26 @@ impl Scene {
         crate::error::require_render_geometry(self.placed.len())?;
         let center = self.center();
         let mut textures = self.textures()?;
-        let layout = Layout::new(&self.shapes);
-        let (images, bin_len) = pad_images(textures.take_pngs(), layout.end());
-        if bin_len > super::chunker::buffer_limit() {
-            return Err(ExportError::TooLarge { bytes: bin_len });
-        }
-        let mut views = layout.views(opts.quantize);
-        let mut at = layout.end();
+        let runs = [self.vertices.len(), self.indices.len().next_multiple_of(4), self.uvs.len()];
+        let mut at: u64 = runs.iter().sum();
+        // Past 32 bits the document only tells its size; `container` refuses it.
+        let (images, bin_len) = pad_images(textures.take_pngs(), at);
+        let mut views = views(runs, opts.quantize);
         for (image, bytes, padded) in images.iter().map(|(i, b, n)| (*i, b, *n)) {
             textures.set_image_view(image, views.len() as u32);
             views.push(view(at, padded as u64, None, None));
             at += bytes.len() as u64;
         }
 
-        let mut out = Parts { layout: &layout, opts, accessors: Vec::new(), meshes: Vec::new(),
+        let mut out = Parts { opts, accessors: Vec::new(), meshes: Vec::new(),
             materials: Vec::new(), by_material: FxHashMap::default(), stats: GltfStats::default(),
             of_shape: vec![None; self.shapes.len()], by_look: FxHashMap::default() };
         let mut nodes: Vec<Node<'_>> = Vec::with_capacity(self.placed.len() + 1);
         let mut top = SceneNodes::new(opts.name_by_global_id);
         for item in &self.placed {
-            let shape = &self.shapes[item.shape as usize];
-            let mesh = out.mesh(item, shape, &mut textures);
+            let stored = &self.shapes[item.shape as usize];
+            let shape = &stored.shape;
+            let mesh = out.mesh(item, stored, &mut textures);
             let extras = node_extras(opts.include_metadata, item.express_id, item.ifc_type.as_str(),
                 item.global_id.as_deref(), opts.model_id.as_deref());
             let node = push_node(&mut nodes, mesh, item, shape, center, extras);
@@ -163,14 +184,15 @@ impl Scene {
         let json = super::json_text::document(&gltf);
         drop(gltf);
         let images = images.into_iter().map(|(_, bytes, _)| bytes).collect();
-        Ok(Document { json, shapes: self.shapes, images, bin_len, stats })
+        let Self { vertices, indices, uvs, .. } = self;
+        Ok(Document { json, vertices, indices, uvs, images, bin_len, stats })
     }
 
     fn textures(&self) -> Result<TextureTable, ExportError> {
-        let uvs = |item: &Placed| self.shapes[item.shape as usize].uv.as_slice();
+        let uvs = |item: &Placed| self.shapes[item.shape as usize].shape.uv.as_slice();
         TextureTable::prepare(self.placed.iter().filter_map(|item| {
             let texture = item.texture.as_deref()?;
-            let vertices = self.shapes[item.shape as usize].vertices();
+            let vertices = self.shapes[item.shape as usize].shape.vertices();
             Some((item.express_id, vertices * 3, ViewTexture { uvs: uvs(item), texture }))
         }))
     }
@@ -219,46 +241,17 @@ fn only_moves(m: &[f64; 16]) -> bool {
     (0..3).all(|r| (0..3).all(|c| m[r * 4 + c] == if r == c { 1.0 } else { 0.0 }))
 }
 
-/// Offsets of every shape in the three runs: vertices, indices, texture coordinates.
-struct Layout {
-    vertex: Vec<u64>,
-    index: Vec<u64>,
-    uv: Vec<u64>,
-    ends: [u64; 3],
-}
-
-impl Layout {
-    fn new(shapes: &[Packed]) -> Self {
-        let run = |len: &dyn Fn(&Packed) -> usize| {
-            let mut at = 0u64;
-            let starts = shapes
-                .iter()
-                .map(|s| std::mem::replace(&mut at, at + len(s) as u64))
-                .collect::<Vec<_>>();
-            (starts, at)
-        };
-        let (vertex, v) = run(&|s| s.vertex.len());
-        let (index, i) = run(&|s| s.index.len());
-        let (uv, u) = run(&|s| s.uv.len() * 4);
-        Self { vertex, index, uv, ends: [v, i.next_multiple_of(4), u] }
+fn views([vertices, indices, uvs]: [u64; 3], quantized: bool) -> Vec<BufferView> {
+    let mut out =
+        vec![view(0, vertices, Some(stride(quantized)), Some(34962)), view(vertices, indices, None, Some(34963))];
+    if uvs > 0 {
+        out.push(view(vertices + indices, uvs, Some(8), Some(34962)));
     }
-
-    fn end(&self) -> u64 {
-        self.ends.iter().sum()
-    }
-
-    fn views(&self, quantized: bool) -> Vec<BufferView> {
-        let [v, i, u] = self.ends;
-        let mut out = vec![view(0, v, Some(stride(quantized)), Some(34962)), view(v, i, None, Some(34963))];
-        if u > 0 {
-            out.push(view(v + i, u, Some(8), Some(34962)));
-        }
-        out
-    }
+    out
 }
 
 fn view(offset: u64, length: u64, stride: Option<u32>, target: Option<u32>) -> BufferView {
-    // `finish` has already refused a binary part past 32 bits.
+    // `container` refuses a binary part past 32 bits.
     BufferView { buffer: 0, byte_offset: offset as u32, byte_length: length as u32, byte_stride: stride, target }
 }
 
@@ -278,7 +271,6 @@ fn pad_images(pngs: Vec<(usize, Vec<u8>)>, start: u64) -> (Vec<(usize, Vec<u8>, 
 
 /// First accessor of each primitive of a shape: position, normal, index, uv.
 struct Parts<'s> {
-    layout: &'s Layout,
     opts: &'s GltfOptions,
     accessors: Vec<Accessor>,
     meshes: Vec<Mesh>,
@@ -292,7 +284,8 @@ struct Parts<'s> {
 }
 
 impl Parts<'_> {
-    fn mesh(&mut self, item: &Placed, shape: &Packed, textures: &mut TextureTable) -> u32 {
+    fn mesh(&mut self, item: &Placed, stored: &Stored, textures: &mut TextureTable) -> u32 {
+        let shape = &stored.shape;
         let look = (self.opts.lit, self.opts.emissive);
         let material = item
             .texture
@@ -309,7 +302,7 @@ impl Parts<'_> {
         }
         let first = match self.of_shape[item.shape as usize] {
             Some(first) => first,
-            None => self.describe(item.shape as usize, shape),
+            None => self.describe(item.shape as usize, stored),
         };
         let per_part = if shape.uv.is_empty() { 3 } else { 4 };
         let primitives = (0..shape.parts.len() as u32).map(|p| {
@@ -333,14 +326,14 @@ impl Parts<'_> {
     }
 
     /// The accessors of a shape's primitives, once however many use them.
-    fn describe(&mut self, index: usize, shape: &Packed) -> u32 {
+    fn describe(&mut self, index: usize, stored: &Stored) -> u32 {
         let first = self.accessors.len() as u32;
         let quantized = self.opts.quantize;
         let step = stride(quantized) as u64;
         let number = if quantized { SHORT } else { FLOAT };
         let normalized = quantized.then_some(true);
-        let (mut vertex, mut indices, mut uv) =
-            (self.layout.vertex[index], self.layout.index[index], self.layout.uv[index]);
+        let shape = &stored.shape;
+        let (mut vertex, mut indices, mut uv) = (stored.vertices, stored.indices, stored.uvs);
         let accessor = |view: u32, offset: u64, component_type: u32, count: u32, ty: &'static str| Accessor {
             buffer_view: view, byte_offset: offset as u32, component_type, count, ty,
             normalized: None, min: None, max: None,
@@ -368,4 +361,4 @@ impl Parts<'_> {
 
 #[cfg(test)]
 #[path = "scene_tests.rs"]
-mod tests;
+pub(super) mod tests;

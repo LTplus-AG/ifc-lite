@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-//! Multi-buffer streaming glTF exporter and shared streaming/GLB container sizing helpers.
+//! Multi-buffer streaming glTF exporter.
 
 use std::sync::Arc;
 
@@ -13,7 +13,6 @@ use ifc_lite_core::EntityIndex;
 use ifc_lite_processing::style::SpecularMaterial;
 use ifc_lite_processing::{process, MeshData, OnBatch, ProcessingRequest, ProcessingResult};
 
-use super::build::{view_ok, MeshView};
 use super::chunker::Chunker;
 use super::element_nodes::SceneNodes;
 use super::emit_mesh::{push_mesh, push_mesh_quantized};
@@ -23,6 +22,7 @@ use super::nodes::{bounds_midpoint, scene_root, site_restore};
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
 use super::schema::{assemble_gltf_document, Accessor, Material, Mesh, Node};
 use super::texture::GltfTextures;
+use super::view::{geometry_ok, MeshView};
 
 /// One finished external buffer of a multi-buffer glTF export.
 pub struct GltfBuffer {
@@ -138,13 +138,7 @@ impl<'a> StreamedAccumulator<'a> {
             materials: Vec::new(),
             material_map: FxHashMap::default(),
             scene_parts: SceneNodes::new(opts.name_by_global_id),
-            stats: GltfStats {
-                meshes: 0,
-                vertices: 0,
-                triangles: 0,
-                materials: 0,
-                unverified_instance_groups: 0,
-            },
+            stats: GltfStats::default(),
             ch,
         }
     }
@@ -158,19 +152,13 @@ impl<'a> StreamedAccumulator<'a> {
         scene_center: [f64; 3],
     ) {
         let view = MeshView {
-            express_id: m.express_id,
-            ifc_type: &m.ifc_type,
-            global_id: m.global_id.as_deref(),
             positions: &y.positions,
             normals: &y.normals,
             indices: &y.indices,
             color: m.color,
             finish,
-            origin: y.origin,
-            instance: None,
-            appearance: None,
         };
-        if !view_ok(&view) {
+        if !geometry_ok(view.positions, view.normals, view.indices) {
             return;
         }
         let placement = [
@@ -253,9 +241,6 @@ fn export_gltf_streaming_impl(
     // Instancing/content-dedup is skipped: this path pushes every mesh with no
     // cache. World geometry is identical either way (instancing is only a dedup
     // of repeated placements), so what it costs is size, not correctness.
-    // `plan_bounded_glb` -- the single-GLB bounded path -- does both; the
-    // decision needs a plan rather than co-resident vertices, and that path
-    // keeps one. This one does not.
     // A shared `index` (when present) is injected into BOTH passes' request so
     // neither re-scans `content` for its entity index (#1516).
     let stream_request = || streamed_request(opts, &index);
@@ -267,7 +252,7 @@ fn export_gltf_streaming_impl(
         compute_streamed_scene_center(content, &stream_request, &filter, &mut yscratch);
 
     let mut adapt = |name: String, bytes: Vec<u8>| sink(GltfBuffer { name, bytes });
-    let ch = Chunker::new(if opts.quantize { 8 } else { 12 }, chunk_cap, Some(&mut adapt));
+    let ch = Chunker::new(if opts.quantize { 8 } else { 12 }, chunk_cap, &mut adapt);
     let mut acc = StreamedAccumulator::new(opts, ch);
 
     process(
@@ -286,7 +271,7 @@ fn export_gltf_streaming_impl(
     );
     acc.stats.materials = acc.materials.len();
     // Decided before the final flush, so a refused export hands `sink` nothing.
-    super::refuse_empty(&acc.stats)?;
+    crate::error::require_render_geometry(acc.stats.meshes)?;
 
     // Single root node carries the model-wide centre and parents every element node.
     let (root_translation, site_rotation) = {
@@ -317,10 +302,10 @@ fn export_gltf_streaming_impl(
     Ok(super::json_text::document(&gltf))
 }
 
-/// The request each streamed pass of the bounded assemblers makes: batches are
+/// The request of each of the two passes: batches are
 /// consumed as they arrive and never retained, over the caller's shared entity
 /// index when there is one (#1516).
-pub(super) fn streamed_request(
+fn streamed_request(
     opts: &GltfOptions,
     index: &Option<Arc<EntityIndex>>,
 ) -> ProcessingRequest {
@@ -329,36 +314,4 @@ pub(super) fn streamed_request(
         Some(index) => request.index(index.clone()),
         None => request,
     }
-}
-
-/// Input-size threshold (bytes) above which `try_export_glb_with_stats` uses the
-/// bounded streaming assembler instead of the in-memory instanced one.
-/// `IFC_LITE_GLB_STREAM_THRESHOLD_MB` overrides on native (`0` disables
-/// streaming entirely); wasm has no environment, so the default always applies
-/// there — which is the point: the wasm path must never build the whole model
-/// in memory for large inputs.
-pub(super) fn glb_stream_threshold_bytes() -> usize {
-    // 64 MB: 2x under the smallest input reported to trap the wasm heap (131 MB).
-    // The streaming path used to lose rep-identity dedup, which was a second
-    // reason to keep mid-size models in memory; it no longer does.
-    const DEFAULT_MB: usize = 64;
-    let mb = std::env::var("IFC_LITE_GLB_STREAM_THRESHOLD_MB")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_MB);
-    if mb == 0 {
-        return usize::MAX;
-    }
-    mb.saturating_mul(1024 * 1024)
-}
-
-/// GLB container size in bytes: the 12-byte file header + the JSON chunk (8-byte
-/// chunk header + 4-aligned payload) + the BIN chunk (8-byte chunk header +
-/// 4-aligned payload). Computed in u64 so an oversize model never truncates on
-/// wasm32 (32-bit `usize`) — the projected size has to stay a reliable > 4 GiB
-/// signal (#1516). Matches the layout `write_bounded_glb`/`pack_glb` emit.
-pub(super) fn glb_container_size(json_len: u64, bin_total: u64) -> u64 {
-    let json_pad = (4 - (json_len % 4)) % 4;
-    let bin_pad = (4 - (bin_total % 4)) % 4;
-    12 + 8 + (json_len + json_pad) + 8 + (bin_total + bin_pad)
 }

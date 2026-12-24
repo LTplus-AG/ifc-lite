@@ -9,9 +9,9 @@
 
 use ifc_lite_geometry::math::frame::zup_to_yup;
 
-use super::build::geometry_ok;
 use super::index16::{for_each_part, Part};
 use super::material::Dequant;
+use super::view::geometry_ok;
 
 /// Origins that a shape gets from its box lie on this grid (1/8 m): exact in
 /// f64, and a node translation prints as a few digits instead of seventeen.
@@ -223,7 +223,8 @@ fn bounds(positions: &[f32], axes: impl Fn([f64; 3]) -> [f64; 3]) -> ([f64; 3], 
 ///
 /// A shape already near its origin keeps it, and its positions stay bit for bit.
 /// One far from it (native meshes come with origin zero and positions in the
-/// building's frame) gets the grid point next to its centre.
+/// building's frame) moves by whole grid steps to its centre. The step depends
+/// on the positions alone, so equal meshes stay equal wherever they stand.
 fn own_origin(origin: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max);
     let mid: [f64; 3] = std::array::from_fn(|k| lo[k] * 0.5 + hi[k] * 0.5);
@@ -231,8 +232,8 @@ fn own_origin(origin: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 
     if near || !mid.iter().chain(&origin).all(|c| c.is_finite()) {
         return (origin, [0.0; 3]);
     }
-    let own = on_grid(add(origin, mid));
-    (own, std::array::from_fn(|k| origin[k] - own[k]))
+    let step = on_grid(mid);
+    (add(origin, step), step.map(|c| -c))
 }
 
 /// Box centre and half extent; an axis without extent gets 1.

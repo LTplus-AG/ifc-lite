@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Binary buffer chunking and encoding (f32 and `KHR_mesh_quantization`).
+//! Buffers of the multi-buffer glTF: chunking and encoding (f32 and `KHR_mesh_quantization`).
 //!
 //! `Chunker` is the single owner of binary runs, chunk flushing, 4-byte alignment, and
 //! index-width selection; accessor assembly in [`super::emit_mesh`] consumes the written
@@ -7,8 +7,8 @@
 
 use crate::error::ExportError;
 
-use super::build::MeshView;
 use super::schema::{Buffer, BufferView};
+use super::view::MeshView;
 
 /// The largest buffer glTF can describe: `buffer.byteLength` and every
 /// offset into it are 32-bit.
@@ -49,27 +49,19 @@ pub(super) struct WrittenMeshQuantized {
     pub(super) small_indices: bool,
 }
 
-/// Streams geometry into one or more glTF buffers. Each buffer holds three bufferViews
-/// (positions | normals | indices, plus optional UVs and embedded images); a buffer is
-/// flushed when adding the next mesh would push it over `cap`.
+/// Streams geometry into the external buffers of a multi-buffer glTF. Each buffer holds
+/// three bufferViews (positions | normals | indices) and goes to `sink` when adding the
+/// next mesh would push it over `cap`.
 pub(super) struct Chunker<'s> {
     pos: Vec<u8>,
     norm: Vec<u8>,
     idx: Vec<u8>,
-    uv: Vec<u8>,
-    #[cfg(test)]
-    pub(super) img: Vec<u8>,
-    #[cfg(not(test))]
-    img: Vec<u8>,
-    #[cfg(test)]
-    pub(super) buffer_views: Vec<BufferView>,
-    #[cfg(not(test))]
     buffer_views: Vec<BufferView>,
     buffers: Vec<Buffer>,
     vec3_stride: u32, // 8 quantized SHORT (6 tight + 2 pad), 12 f32
     cap: usize,
     next_buffer: u32,
-    sink: Option<&'s mut dyn FnMut(String, Vec<u8>)>,
+    sink: &'s mut dyn FnMut(String, Vec<u8>),
     /// [`buffer_limit`] when this chunker was made.
     limit: u64,
     /// The largest buffer that passed `limit`, recorded instead of panicking;
@@ -78,17 +70,11 @@ pub(super) struct Chunker<'s> {
 }
 
 impl<'s> Chunker<'s> {
-    pub(super) fn new(
-        vec3_stride: u32,
-        cap: usize,
-        sink: Option<&'s mut dyn FnMut(String, Vec<u8>)>,
-    ) -> Self {
+    pub(super) fn new(vec3_stride: u32, cap: usize, sink: &'s mut dyn FnMut(String, Vec<u8>)) -> Self {
         Self {
             pos: Vec::new(),
             norm: Vec::new(),
             idx: Vec::new(),
-            uv: Vec::new(),
-            img: Vec::new(),
             buffer_views: Vec::new(),
             buffers: Vec::new(),
             vec3_stride,
@@ -110,8 +96,8 @@ impl<'s> Chunker<'s> {
     }
 
     /// [`ExportError::TooLarge`] if any buffer passed the glTF 32-bit limit,
-    /// carrying the largest BIN size (a lower bound on the GLB container).
-    /// Every caller checks this before it packs or serializes (#14048).
+    /// carrying the largest buffer's size. The caller checks this before it
+    /// serializes (#14048).
     pub(super) fn refuse_oversize(&self) -> Result<(), ExportError> {
         match self.oversize {
             Some(bytes) => Err(ExportError::TooLarge { bytes }),
@@ -124,7 +110,7 @@ impl<'s> Chunker<'s> {
     }
 
     fn maybe_flush(&mut self, next_bytes: usize) {
-        let used = self.pos.len() + self.norm.len() + self.idx.len() + self.uv.len();
+        let used = self.pos.len() + self.norm.len() + self.idx.len();
         if used > 0 && used.saturating_add(next_bytes) > self.cap {
             self.flush();
         }
@@ -132,26 +118,21 @@ impl<'s> Chunker<'s> {
 
     pub(super) fn flush(&mut self) {
         if self.pos.is_empty() {
-            if self.sink.is_none() && self.next_buffer == 0 {
-                self.buffers.push(Buffer { byte_length: 0, uri: None });
-                self.next_buffer += 1;
-            }
             return;
         }
-        let (pl, nl, il, ul) = (self.pos.len(), self.norm.len(), self.idx.len(), self.uv.len());
-        // Summed in u64: four runs can pass `usize` on wasm32.
-        if self.note_oversize([pl, nl, il, ul].iter().map(|&n| n as u64).sum()) {
+        let (pl, nl, il) = (self.pos.len(), self.norm.len(), self.idx.len());
+        // Summed in u64: three runs can pass `usize` on wasm32.
+        if self.note_oversize([pl, nl, il].iter().map(|&n| n as u64).sum()) {
             // The export is refused, so drop the runs rather than describe
             // them; a zero-length placeholder keeps one buffer per flush.
             self.pos.clear();
             self.norm.clear();
             self.idx.clear();
-            self.uv.clear();
             self.buffers.push(Buffer { byte_length: 0, uri: None });
             self.next_buffer += 1;
             return;
         }
-        let total = pl + nl + il + ul;
+        let total = pl + nl + il;
         let buf = self.next_buffer;
         self.buffer_views.push(BufferView {
             buffer: buf,
@@ -174,77 +155,17 @@ impl<'s> Chunker<'s> {
             byte_stride: None,
             target: Some(34963),
         });
-        if ul > 0 {
-            self.buffer_views.push(BufferView {
-                buffer: buf,
-                byte_offset: (pl + nl + il) as u32,
-                byte_length: ul as u32,
-                byte_stride: Some(8),
-                target: Some(34962),
-            });
-        }
-        match self.sink.as_mut() {
-            Some(sink) => {
-                let mut bin = Vec::with_capacity(total);
-                bin.extend_from_slice(&self.pos);
-                bin.extend_from_slice(&self.norm);
-                bin.extend_from_slice(&self.idx);
-                bin.extend_from_slice(&self.uv);
-                self.pos.clear();
-                self.norm.clear();
-                self.idx.clear();
-                self.uv.clear();
-                let name = format!("buffer{buf}.bin");
-                self.buffers.push(Buffer { byte_length: total as u32, uri: Some(name.clone()) });
-                sink(name, bin);
-            }
-            None => {
-                debug_assert!(
-                    self.next_buffer == 0,
-                    "single-buffer GLB path must flush exactly once (cap == usize::MAX)",
-                );
-                self.buffers.push(Buffer { byte_length: total as u32, uri: None });
-            }
-        }
+        let mut bin = Vec::with_capacity(total);
+        bin.extend_from_slice(&self.pos);
+        bin.extend_from_slice(&self.norm);
+        bin.extend_from_slice(&self.idx);
+        self.pos.clear();
+        self.norm.clear();
+        self.idx.clear();
+        let name = format!("buffer{buf}.bin");
+        self.buffers.push(Buffer { byte_length: total as u32, uri: Some(name.clone()) });
+        (self.sink)(name, bin);
         self.next_buffer += 1;
-    }
-
-    /// Embed one encoded image in the single GLB buffer after its flushed runs (#7955 J5).
-    pub(super) fn embed_image(&mut self, bytes: &[u8]) -> u32 {
-        debug_assert!(
-            self.sink.is_none() && self.buffers.len() == 1,
-            "embedded images need the single GLB buffer",
-        );
-        let runs = self.pos.len() + self.norm.len() + self.idx.len() + self.uv.len();
-        let padding = (4 - (runs + self.img.len()) % 4) % 4;
-        self.img.resize(self.img.len() + padding, 0);
-        let offset = runs + self.img.len();
-        self.img.extend_from_slice(bytes);
-        let total = runs + self.img.len();
-        // Past the limit the offsets below truncate; the recorded oversize
-        // refuses the export before any of them is written out.
-        self.note_oversize(runs as u64 + self.img.len() as u64);
-        self.buffers[0].byte_length = total as u32;
-        self.buffer_views.push(BufferView {
-            buffer: 0,
-            byte_offset: offset as u32,
-            byte_length: bytes.len() as u32,
-            byte_stride: None,
-            target: None,
-        });
-        self.buffer_views.len() as u32 - 1
-    }
-
-    /// Write `TEXCOORD_0` UVs for the mesh just emitted, returning `(buffer_view, byte_offset)`.
-    pub(super) fn write_uvs(&mut self, uvs: &[f32]) -> (u32, u32) {
-        let uv_off = self.uv.len() as u32;
-        self.uv.extend_from_slice(bytemuck::cast_slice::<f32, u8>(uvs));
-        (self.bv_base() + 3, uv_off)
-    }
-
-    /// Borrow the five contiguous binary runs for single-buffer GLB packing.
-    pub(super) fn runs(&self) -> [&[u8]; 5] {
-        [&self.pos, &self.norm, &self.idx, &self.uv, &self.img]
     }
 
     /// Take the accumulated bufferViews and buffers after the final flush.

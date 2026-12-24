@@ -146,10 +146,11 @@ pub use gltf::{
     export_gltf_streaming, export_gltf_streaming_with_index,
     project_glb_size, project_glb_size_with_index, try_export_glb, try_export_glb_from_meshes,
     try_export_glb_from_meshes_with_finishes,
-    try_export_glb_streaming_bounded, try_export_glb_streaming_bounded_with_index,
-    try_export_glb_with_stats, try_export_glb_with_stats_with_index, GlbSizeProjection,
+    try_export_glb_with_stats, try_export_glb_with_stats_with_index, write_glb, GlbSizeProjection,
     GltfBuffer, GltfOptions, GltfStats,
 };
+#[allow(deprecated)]
+pub use gltf::{try_export_glb_streaming_bounded, try_export_glb_streaming_bounded_with_index};
 pub use hbjson::Model;
 // Re-exported so a caller can `build_entity_index` once and share it across the
 // geometry (`try_export_glb_with_stats_with_index`) and attribute

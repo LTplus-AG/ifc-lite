@@ -25,7 +25,8 @@
 //! gets cutoff 1.0, which no fragment (alpha at most 0.01) reaches, so it is
 //! hidden in glTF as well. With tint alpha 0 the scaled cutoff would be 0 and
 //! keep every fragment.
-use super::Material;
+use super::material::make_material;
+use super::schema::Material;
 use crate::ExportError;
 use ifc_lite_processing::MeshTextureData;
 use rustc_hash::FxHashMap;
@@ -215,7 +216,7 @@ impl TextureTable {
         let index = *self.by_texture_id.get(&texture.texture_id)?;
         let key = (index, color[3] <= HIDE_ALPHA, material_key);
         Some(*self.materials.entry(key).or_insert_with(|| {
-            let mut material = super::make_material(color, material_key, lit, emissive);
+            let mut material = make_material(color, material_key, lit, emissive);
             material.pbr.base_color_texture = Some(TextureInfo { index });
             material.alpha_mode = Some("MASK");
             let tint = material.pbr.base_color_factor[3];
@@ -223,14 +224,6 @@ impl TextureTable {
             materials.push(material);
             materials.len() as u32 - 1
         }))
-    }
-
-    /// Move the encoded PNGs into the single GLB buffer, after its flushed
-    /// runs, and point each image at its bufferView.
-    pub(super) fn embed_images(&mut self, ch: &mut super::Chunker) {
-        for (image, png) in std::mem::take(&mut self.pngs) {
-            self.images[image].buffer_view = Some(ch.embed_image(&png));
-        }
     }
 
     /// The encoded PNGs, each with the image it belongs to; the caller stores

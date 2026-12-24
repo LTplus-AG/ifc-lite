@@ -422,33 +422,3 @@ fn from_meshes_export_is_structurally_conformant() {
     .expect("valid mesh arrays export");
     assert_gltf_conformant(&glb.0, "from_meshes");
 }
-
-/// The quantized x bounded cell the matrix lacked (export review finding H4):
-/// it is the only one carrying both the closed-form quantized accessor
-/// min/max and the bounded index padding, and since the bounded path now
-/// instances under `quantize`, the nested dequant nodes too.
-#[test]
-fn streaming_bounded_quantized_export_is_structurally_conformant() {
-    let content = fixture_or_skip!("ara3d/duplex.ifc");
-    let opts = GltfOptions { quantize: true, ..Default::default() };
-    let (glb, stats) = try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
-    assert!(stats.meshes > 0, "the bounded assembler produced no meshes to check");
-    assert_gltf_conformant(&glb, "streaming_bounded_quantized");
-}
-
-#[test]
-fn streaming_bounded_export_is_structurally_conformant() {
-    // The bounded/streaming assembler writes the same buffers under a
-    // different control flow (two mesh passes, a size ceiling). It has no wasm
-    // binding either.
-    // Called directly rather than reached by lowering
-    // `IFC_LITE_GLB_STREAM_THRESHOLD_MB`: that knob treats 0 as "disabled"
-    // (`usize::MAX`), so the obvious spelling silently tests the in-memory
-    // path instead — which is exactly what a mutation of the bounded
-    // assembler's bufferView offsets revealed while this file was written.
-    let content = fixture_or_skip!("ara3d/duplex.ifc");
-    let (glb, stats) =
-        try_export_glb_streaming_bounded(&content, &GltfOptions::default()).expect("has geometry");
-    assert!(stats.meshes > 0, "the bounded assembler produced no meshes to check");
-    assert_gltf_conformant(&glb, "streaming_bounded");
-}

@@ -25,7 +25,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::Node;
+use super::schema::Node;
 
 /// Part nodes in emission order, and the element each one belongs to.
 pub(super) enum SceneNodes {

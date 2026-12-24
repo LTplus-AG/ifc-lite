@@ -32,7 +32,7 @@ fn file(scene: Scene, opts: &GltfOptions) -> Vec<u8> {
     super::super::container::to_vec(scene.finish(opts, FRAME).unwrap()).unwrap()
 }
 
-fn json(glb: &[u8]) -> (Value, &[u8]) {
+pub(in crate::gltf) fn json(glb: &[u8]) -> (Value, &[u8]) {
     let word = |at: usize| u32::from_le_bytes(glb[at..at + 4].try_into().unwrap()) as usize;
     assert_eq!((&glb[..4], word(4), word(8)), (&b"glTF"[..], 2, glb.len()));
     let end = 20 + word(12);
@@ -45,8 +45,9 @@ fn numbers<const L: usize>(v: &Value) -> Option<[f64; L]> {
     list.try_into().ok()
 }
 
-/// (express id, corner in the world) in file order.
-fn read(glb: &[u8]) -> Vec<(u64, [f64; 3])> {
+/// (express id, corner in the world) in file order; a node that mirrors turns
+/// its triangles over, as readers do.
+pub(in crate::gltf) fn read(glb: &[u8]) -> Vec<(u64, [f64; 3])> {
     let (doc, bin) = json(glb);
     let mut out = Vec::new();
     for top in doc["scenes"][0]["nodes"].as_array().unwrap() {
@@ -57,13 +58,16 @@ fn read(glb: &[u8]) -> Vec<(u64, [f64; 3])> {
 
 fn walk(doc: &Value, bin: &[u8], node: usize, parent: [f64; 16], out: &mut Vec<(u64, [f64; 3])>) {
     let node = &doc["nodes"][node];
-    assert!(node["rotation"].is_null());
     let own = match numbers::<16>(&node["matrix"]) {
         Some(m) => mat4::transpose(&m),
         None => {
             let [x, y, z] = numbers::<3>(&node["scale"]).unwrap_or([1.0; 3]);
             let mut m = mat4::translation(numbers::<3>(&node["translation"]).unwrap_or([0.0; 3]));
-            (m[0], m[5], m[10]) = (x, y, z);
+            let turn = numbers::<4>(&node["rotation"]).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            for (axis, size) in [x, y, z].into_iter().enumerate() {
+                let along = turned(turn, std::array::from_fn(|k| if k == axis { size } else { 0.0 }));
+                (0..3).for_each(|r| m[r * 4 + axis] = along[r]);
+            }
             m
         }
     };
@@ -83,8 +87,13 @@ fn walk(doc: &Value, bin: &[u8], node: usize, parent: [f64; 16], out: &mut Vec<(
         };
         let position = &primitive["attributes"]["POSITION"];
         let kind = &doc["accessors"][position.as_u64().unwrap() as usize]["componentType"];
+        let column = |c: usize| mat4::transform_vector(&world, std::array::from_fn(|k| if k == c { 1.0 } else { 0.0 }));
+        let (a, b, c) = (column(0), column(1), column(2));
+        let volume = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        let order = if volume < 0.0 { [0, 2, 1] } else { [0, 1, 2] };
         for i in 0..doc["accessors"][primitive["indices"].as_u64().unwrap() as usize]["count"].as_u64().unwrap() {
-            let k = at(&primitive["indices"], i, 2);
+            let k = at(&primitive["indices"], i / 3 * 3 + order[i as usize % 3], 2);
             let v = u16::from_le_bytes([bin[k], bin[k + 1]]) as u64;
             let p: [f64; 3] = if kind == SHORT {
                 let b = at(position, v, 8);
@@ -96,6 +105,20 @@ fn walk(doc: &Value, bin: &[u8], node: usize, parent: [f64; 16], out: &mut Vec<(
             out.push((id, mat4::transform_point(&world, p)));
         }
     }
+}
+
+/// `v` turned by a unit quaternion (x, y, z, w).
+fn turned([x, y, z, w]: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let half = cross([x, y, z], v);
+    let rest = cross([x, y, z], half);
+    std::array::from_fn(|k| v[k] + 2.0 * (w * half[k] + rest[k]))
+}
+
+fn flipped(corners: Vec<(u64, [f64; 3])>) -> Vec<(u64, [f64; 3])> {
+    corners.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect()
 }
 
 fn want(size: f64, id: u64, place: impl Fn([f64; 3]) -> [f64; 3]) -> Vec<(u64, [f64; 3])> {
@@ -132,7 +155,7 @@ fn mixed_world() -> Vec<(u64, [f64; 3])> {
     [
         want(1.0, 10, modelled),
         want(2.0, 11, |p| [p[0] + 5.0, p[1] + 6.0, p[2] + 7.0]),
-        want(1.0, 12, |p| mat4::transform_point(&TURNED, modelled(p))),
+        flipped(want(1.0, 12, |p| mat4::transform_point(&TURNED, modelled(p)))),
     ]
     .concat()
 }

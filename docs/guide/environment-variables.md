@@ -107,7 +107,7 @@ The other `CLOUD_*` variables are in the [gateway deployment instructions](https
 
 ## Rust geometry and export switches
 
-These are read by the Rust crates. The geometry switches are read once per process; `IFC_LITE_GLB_STREAM_THRESHOLD_MB` is read on each GLB export. A WebAssembly build has no process environment, so the defaults always apply there. They are for diagnosing geometry and tuning native runs.
+These are read by the Rust crates. They are read once per process. A WebAssembly build has no process environment, so the defaults always apply there. They are for diagnosing geometry and tuning native runs.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -120,7 +120,7 @@ These are read by the Rust crates. The geometry switches are read once per proce
 | `IFC_LITE_RECT_PARAM` | on | `0` turns off the parametric rectangular-opening path. `IFC_LITE_RECT_FAST=0` turns off this path as well. |
 | `IFC_LITE_HALFSPACE_CAP_OFF` | unset | Any value stops closing the cut face of an unbounded `IfcHalfSpaceSolid` difference. |
 | `IFC_LITE_DEDUP_EXTRA` | off | `1` extends geometry content de-duplication to more item types. |
-| `IFC_LITE_GLB_STREAM_THRESHOLD_MB` | `64` | Input size above which GLB export uses the streaming assembler. `0` never streams. |
+| `IFC_LITE_GLB_STREAM_THRESHOLD_MB` | unused | No effect any more. Every GLB export meshes the model once and holds the geometry only as the bytes of the file. |
 
 Each `0` switch turns off one fast path, and its cases go to the general path instead. Leave them unset for production. [Mesh Determinism](../architecture/mesh-determinism.md) describes `IFC_LITE_RECT_FAST`, `IFC_LITE_LOCAL_FRAME` and `IFC_LITE_DISABLE_DEGENERATE_BACKSTOP`.
 

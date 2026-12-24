@@ -1443,7 +1443,7 @@ Domain-format exporters. Every exporter takes IFC bytes (or already-produced mes
 ```rust
 pub use csv::{export_csv, CsvMode, CsvOptions};
 pub use gltf::{export_gltf_streaming, try_export_glb, try_export_glb_from_meshes,
-               try_export_glb_with_stats, GltfOptions, GltfStats /* ... */};
+               try_export_glb_with_stats, write_glb, GltfOptions, GltfStats /* ... */};
 // Every GLB entry point is `try_`: an empty visible set is
 // `ExportError::NoRenderGeometry`, never a zero-mesh GLB (which is not valid glTF),
 // and from-meshes counts that run past their buffers are
@@ -1459,14 +1459,16 @@ pub use gltf::{export_gltf_streaming, try_export_glb, try_export_glb_from_meshes
 // a decoded texture, the authored `URLReference` (relative only; an absolute
 // path, a scheme or a `..` above the export is `IncompleteAppearance`) for an
 // `IfcImageTexture`, and `MASK` materials matching the viewer's texel-alpha
-// discard and its hiding of a tint alpha <= 0.01. Only the in-memory GLB
-// assembler carries them; `quantize`, the bounded GLB and multi-buffer glTF
-// refuse with `ExportError::UnsupportedOption`, and a textured mesh whose
-// appearance is incomplete is `ExportError::IncompleteAppearance`, never solid colour.
+// discard and its hiding of a tint alpha <= 0.01. GLB carries them; `quantize`
+// and multi-buffer glTF refuse with `ExportError::UnsupportedOption`, and a
+// textured mesh whose appearance is incomplete is `ExportError::IncompleteAppearance`, never solid colour.
 // `GltfOptions::with_name_by_global_id(true)` (default off, #9011) makes each IFC
 // element one node under the scene, named by its `GlobalId`, holding its part
 // nodes, with a copy of the root's translation and site rotation, so poses,
-// geometry and materials are unchanged. All three from-bytes assemblers apply it.
+// geometry and materials are unchanged. GLB and multi-buffer glTF apply it.
+// Every GLB export meshes the model once, at any size, and holds the geometry only
+// as the bytes of the file. `write_glb` writes those to a file or stream without a
+// second copy.
 pub use ifc_lite_processing::TessellationQuality;
 pub use hbjson::Model;
 pub use ifc5::{export_ifc5, Ifc5Options};

@@ -5,8 +5,7 @@
 //! #9011: `GltfOptions::with_name_by_global_id` makes each IFC element one node
 //! under the scene, named by its `GlobalId`, holding its part nodes.
 //!
-//! Checked on every from-bytes assembler (in-memory GLB, bounded GLB,
-//! multi-buffer glTF), against the same export without the option:
+//! Checked on every from-bytes assembler (GLB and multi-buffer glTF), against the same export without the option:
 //!
 //! * the binary payload, accessors, meshes and materials are identical, and so
 //!   are the part nodes themselves;
@@ -25,8 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifc_lite_export::{
-    export_gltf_streaming, project_glb_size, try_export_glb_streaming_bounded,
-    try_export_glb_with_stats, GltfOptions,
+    export_gltf_streaming, project_glb_size, try_export_glb_with_stats, GltfOptions,
 };
 use serde_json::Value;
 
@@ -224,22 +222,14 @@ fn pair(label: &str, export: Assembler, bytes: &[u8], quantize: bool) -> (Export
     (on, elements)
 }
 
-fn has_matrix_nodes(json: &Value) -> bool {
-    json["nodes"].as_array().unwrap().iter().any(|n| n.get("matrix").is_some())
-}
-
 /// One export: (JSON, binary buffers).
 type Exported = (Value, Vec<Vec<u8>>);
 type Assembler = fn(&[u8], &GltfOptions) -> Exported;
 
-/// The three from-bytes assemblers.
+/// The two from-bytes assemblers.
 fn assemblers() -> Vec<(&'static str, Assembler)> {
-    fn in_memory(b: &[u8], o: &GltfOptions) -> Exported {
-        let (json, bin) = parse_glb(&try_export_glb_with_stats(b, o).expect("in-memory GLB").0);
-        (json, vec![bin])
-    }
-    fn bounded(b: &[u8], o: &GltfOptions) -> Exported {
-        let (json, bin) = parse_glb(&try_export_glb_streaming_bounded(b, o).expect("bounded GLB").0);
+    fn glb(b: &[u8], o: &GltfOptions) -> Exported {
+        let (json, bin) = parse_glb(&try_export_glb_with_stats(b, o).expect("GLB").0);
         (json, vec![bin])
     }
     fn multi_buffer(b: &[u8], o: &GltfOptions) -> Exported {
@@ -248,7 +238,7 @@ fn assemblers() -> Vec<(&'static str, Assembler)> {
         let json = export_gltf_streaming(b, o, 4096, |buf| bufs.push(buf.bytes)).expect("glTF");
         (serde_json::from_slice(&json).expect("glTF JSON"), bufs)
     }
-    vec![("in-memory", in_memory), ("bounded", bounded), ("multi-buffer", multi_buffer)]
+    vec![("GLB", glb), ("multi-buffer", multi_buffer)]
 }
 
 /// Check one export pair; returns each element node's (name, part count).
@@ -328,18 +318,18 @@ fn issue_9011_every_assembler_names_element_nodes_by_global_id() {
 
 #[test]
 fn issue_9011_instanced_occurrences_group_under_their_elements() {
-    // Mapped items: the in-memory assembler places these through instanced
-    // occurrence nodes, the bounded one through its own instancing plan.
-    // Quantized, an occurrence is a dequant mesh node under a matrix parent,
-    // and the parent is what the element node holds.
+    // Mapped items: the GLB places one mesh through four nodes. Quantized, a
+    // turned one is a dequant mesh node under a matrix parent, and the parent
+    // is what the element node holds.
     let bytes = include_bytes!("../../geometry/tests/fixtures/mapped_instances_site_rotated.ifc");
     for ((label, export), quantize) in assemblers().into_iter().flat_map(|a| [(a, false), (a, true)]) {
         let ((json, _), elements) = pair(label, export, bytes, quantize);
         assert_eq!(elements.len(), 4, "{label}: four proxies, {elements:?}");
         assert!(elements.iter().all(|(name, _)| name.is_some()), "{label}: every proxy has a GlobalId");
-        // The point of this fixture: both GLB assemblers really instance it
-        // (the multi-buffer one never instances).
-        assert_eq!(has_matrix_nodes(&json), label != "multi-buffer", "{label}, quantize = {quantize}: instancing");
+        // The point of this fixture: the GLB really shares the shape (the
+        // multi-buffer glTF never does).
+        let shared = json["meshes"].as_array().unwrap().len() < elements.len();
+        assert_eq!(shared, label == "GLB", "{label}, quantize = {quantize}: sharing");
     }
 }
 
@@ -409,15 +399,15 @@ fn issue_9011_off_is_the_default_output() {
 
 #[test]
 fn issue_9011_size_projection_counts_the_element_nodes() {
-    // The bounded path decides single GLB vs fallback from a projected size;
+    // Callers decide single GLB vs fallback from a projected size;
     // the extra nodes and names must be in it.
     let bytes = model().into_bytes();
     let size = |on: bool| {
         let projected = project_glb_size(&bytes, &opts(on, false)).total_bytes;
-        let glb = try_export_glb_streaming_bounded(&bytes, &opts(on, false)).unwrap().0;
+        let glb = try_export_glb_with_stats(&bytes, &opts(on, false)).unwrap().0;
         assert_eq!(projected, glb.len() as u64, "name_by_global_id = {on}");
         projected
     };
-    // Four element nodes, two of them named, cost JSON bytes the plan must see.
+    // Four element nodes, two of them named, cost JSON bytes the projection must see.
     assert!(size(true) > size(false), "the projection includes the element nodes");
 }

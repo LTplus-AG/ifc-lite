@@ -15,7 +15,9 @@ use super::place::{is_copy, Placement, Triangles};
 
 pub(super) struct SharedShape {
     source: Arc<Mesh>,
-    finished: OnceLock<Mesh>,
+    /// `None` inside: finishing changed nothing, the source is the shape. Most
+    /// shapes are like that, and a model of unique ones must not keep two.
+    finished: OnceLock<Option<Mesh>>,
     packed: PackOnce,
 }
 
@@ -42,7 +44,7 @@ impl SharedShape {
     /// The shape as every copy carries it, in its own coordinates. Whoever
     /// comes first makes it; the source is the same for all, so is the result.
     pub(super) fn mesh(&self) -> &Mesh {
-        self.finished.get_or_init(|| finish(&self.source))
+        self.finished.get_or_init(|| finish(&self.source)).as_ref().unwrap_or(&self.source)
     }
 
     /// Whether `placed` can be drawn as this shape at `at`.
@@ -96,14 +98,15 @@ impl PackOnce {
 /// The steps between the cache and a placed copy, in the pipeline's order:
 /// `router::transforms::place_mesh`, then `presentation_source::submeshes`,
 /// then `element_degenerate::clean`.
-fn finish(source: &Mesh) -> Mesh {
+fn finish(source: &Mesh) -> Option<Mesh> {
     let mut mesh = source.clone();
     mesh_weld::weld(&mut mesh, None);
     if orient_mesh_outward_verdict(&mut mesh).flipped {
         calculate_normals(&mut mesh);
     }
     mesh.drop_degenerate_triangles_unless_closed();
-    mesh
+    let same = mesh.indices == source.indices && mesh.positions == source.positions && mesh.normals == source.normals;
+    (!same).then_some(mesh)
 }
 
 #[cfg(test)]

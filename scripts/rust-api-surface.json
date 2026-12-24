@@ -384,6 +384,7 @@
     "CoordinateInfo": "struct { is_geo_referenced: bool; origin_shift: [f64; 3] }",
     "DirectrixMetrics": "struct (non_exhaustive)",
     "DirectrixSegmentMetrics": "struct (non_exhaustive)",
+    "ElementFilter": "struct {  }",
     "ExportedElement": "struct { color: [f32; 4]; faces: Vec<[u32; 3]>; global_id: Option<String>; ifc_type: String; name: Option<String>; vertices: Vec<[f64; 3]> }",
     "ExtrusionDefinition": "struct { key: AnalyticSourceKey; nominal_quantities: Option<ExtrusionNominalQuantities>; source: AnalyticExtrusion }",
     "ExtrusionDefinitions": "struct { coordinate_space: &'static str; diagnostics: Vec<String>; instances: BTreeMap<u32, Vec<ExtrusionInstance>>; length_unit_scale: f64; model_sha256: String; schema: Option<String>; source_units: &'static str; sources: Vec<ExtrusionDefinition>; up_axis: &'static str; world_units: &'static str }",
@@ -397,6 +398,9 @@
     "IFCZIP_MAX_MODEL_BYTES": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "IfcZipError": "enum (non_exhaustive)",
     "InstanceRecord": "struct { color: [f32; 4]; express_id: u32; geometry_item_id: Option<u32>; global_id: Option<String>; ifc_type: String; name: Option<String>; presentation_layer: Option<String>; rep_identity: u128; template_express_id: u32; transform: [f32; 16] }",
+    "JobConverter": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "JobMesh": "struct (non_exhaustive)",
+    "JobOutput": "struct (non_exhaustive)",
     "MeshCoordinateSpace": "enum { ModelRtc; RawIfc; SiteLocal }",
     "MeshData": "struct { color: [f32; 4]; express_id: u32; geometry_class: u8; geometry_item_id: Option<u32>; global_id: Option<String>; ifc_type: String; indices: Vec<u32>; instance: Option<InstanceMeta>; local_bounds: Option<[f32; 6]>; local_to_world: Option<[f64; 16]>; material_id: Option<u32>; material_name: Option<String>; name: Option<String>; normals: Vec<f32>; origin: [f64; 3]; positions: Vec<f32>; presentation: Option<Box<super::presentation::MeshPresentationProvenance>>; presentation_layer: Option<String>; properties: Option<BTreeMap<String, String>>; texture: Option<MeshTextureData>; uvs: Option<Vec<f32>> }",
     "MeshFrame": "enum { ModelRtc { anchor: (f64, f64, f64) }; RawIfc; SiteLocal { placement: [f64; 16] } }",
@@ -801,7 +805,8 @@
     "try_export_glb_with_stats_with_index": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "try_export_kmz_collada_from_meshes": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "try_export_landxml_terrain": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
-    "try_export_merged": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)"
+    "try_export_merged": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "write_glb": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)"
   },
   "ifc-lite-ffi": {
     "ifc_lite_free": "fn",

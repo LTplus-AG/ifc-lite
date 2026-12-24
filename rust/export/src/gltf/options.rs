@@ -45,15 +45,16 @@ pub struct GltfOptions {
     pub tessellation_quality: TessellationQuality,
     /// Opt into material-layer wall slicing; default false.
     pub layer_slicing: bool,
-    /// Bytes the bounded single-GLB assembler may spend keeping the distinct
-    /// shapes of its first pass so pass 2 writes them from memory. Default `0`.
+    /// Without effect: every GLB export meshes the model once.
+    #[deprecated(note = "every GLB export meshes the model once; this has no effect")]
     pub single_pass_budget_bytes: u64,
-    /// Export IFC surface textures (#7955 J5). Supported by the in-memory GLB assembler only.
+    /// Export IFC surface textures (#7955 J5). GLB only, and not with `quantize`.
     pub textures: bool,
     /// Group each element's part nodes under one node per IFC element named by `GlobalId` (#9011).
     pub name_by_global_id: bool,
 }
 
+#[allow(deprecated)] // `single_pass_budget_bytes`
 impl Default for GltfOptions {
     fn default() -> Self {
         Self {
@@ -82,7 +83,9 @@ impl GltfOptions {
         self
     }
 
-    /// See [`GltfOptions::single_pass_budget_bytes`].
+    /// Without effect: every GLB export meshes the model once.
+    #[deprecated(note = "every GLB export meshes the model once; this has no effect")]
+    #[allow(deprecated)]
     #[must_use]
     pub fn with_single_pass_budget_bytes(mut self, bytes: u64) -> Self {
         self.single_pass_budget_bytes = bytes;
@@ -180,7 +183,7 @@ impl GltfOptions {
             .element_filter((!filter.keeps_everything()).then(|| Arc::new(filter)))
     }
 
-    /// The assemblers other than the in-memory GLB one cannot carry textures.
+    /// For the assemblers that cannot carry textures.
     pub(super) fn refuse_textures(&self, assembler: &'static str) -> Result<(), ExportError> {
         match self.textures {
             true => Err(ExportError::UnsupportedOption { option: "textures", detail: assembler }),
@@ -190,14 +193,16 @@ impl GltfOptions {
 }
 
 /// Coverage stats for a GLB export.
+#[allow(deprecated)] // the derives read `unverified_instance_groups`
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GltfStats {
     pub meshes: usize,
     pub vertices: usize,
     pub triangles: usize,
     pub materials: usize,
-    /// Rep-identity groups that were instanced WITHOUT the #3666 reconstruction
-    /// check (non-zero only from [`super::try_export_glb_streaming_bounded`]).
+    /// Always 0: a copy that was meshed is compared with its shape, and one that
+    /// was not is drawn from it.
+    #[deprecated(note = "always 0")]
     pub unverified_instance_groups: usize,
 }
 
@@ -213,11 +218,16 @@ impl VisibilityFilter {
         Self { ids: opts.element_filter() }
     }
 
+    /// The options' choice of products alone.
+    pub(super) fn keeps(&self, express_id: u32, ifc_type: &str) -> bool {
+        self.ids.keeps(express_id, ifc_type)
+    }
+
     pub(super) fn visible(&self, mesh: &MeshData) -> bool {
         if mesh.geometry_class == crate::mesh_input::GEOM_CLASS_INSTANCED_TYPE {
             return false; // instanced type library duplicates occurrence geometry
         }
-        if !self.ids.keeps(mesh.express_id, &mesh.ifc_type) {
+        if !self.keeps(mesh.express_id, &mesh.ifc_type) {
             return false;
         }
         // Geometry sanity: matching, non-empty, triangulated.

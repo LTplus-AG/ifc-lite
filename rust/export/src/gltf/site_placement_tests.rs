@@ -23,23 +23,29 @@ fn glb_json(glb: &[u8]) -> Vec<u8> {
     glb[20..20 + len].to_vec()
 }
 
-/// Every export path has to put the model in the same place.
+/// Every export path has to put the model in the same place. Each centres it
+/// its own way, so what must agree is the world, not the root's translation.
 #[test]
 fn every_export_path_agrees_where_the_model_is() {
     let opts = GltfOptions::default();
     let bytes = ROTATED_SITE.as_bytes();
 
-    let plain = root_trs(&glb_json(&try_export_glb(bytes, &opts).expect("has geometry")));
-    let bounded = root_trs(&glb_json(
-        &try_export_glb_streaming_bounded(bytes, &opts).expect("has geometry").0,
-    ));
-    let streaming = root_trs(
-        &export_gltf_streaming(bytes, &opts, usize::MAX, |_| {})
-            .expect("the fixture has render geometry"),
-    );
+    let glb = try_export_glb(bytes, &opts).expect("has geometry");
+    let plain = root_trs(&glb_json(&glb));
+    let mut buffers = Vec::new();
+    let streamed = export_gltf_streaming(bytes, &opts, usize::MAX, |b| buffers.push(b.bytes))
+        .expect("the fixture has render geometry");
+    let streaming = root_trs(&streamed);
 
-    assert_eq!(plain, bounded, "bounded disagrees with plain");
-    assert_eq!(plain, streaming, "streaming disagrees with plain");
+    assert_eq!(plain.1, streaming.1, "streaming disagrees about the rotation");
+    let (json, bin) = super::tests::parse_glb(&glb);
+    let runs: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
+    let streamed = serde_json::from_slice(&streamed).expect("glTF JSON");
+    let (a, b) = (super::tests::world_aabb(&json, &[&bin]), super::tests::world_aabb(&streamed, &runs));
+    for k in 0..3 {
+        let off = (a.0[k] - b.0[k]).abs().max((a.1[k] - b.1[k]).abs());
+        assert!(off < 1e-4, "axis {k}: {a:?} against {b:?}");
+    }
 
     let (t, r) = plain;
     let t = t.expect("the root carries the site translation");
@@ -52,24 +58,13 @@ fn every_export_path_agrees_where_the_model_is() {
     assert!(r[0].abs() < 1e-6 && r[2].abs() < 1e-6, "rotation {r:?}");
 }
 
-/// Bounded (single-pass retained vs forced two-pass), quantized, and streaming
-/// glTF paths must remain byte-deterministic across repeated invocations.
+/// The GLB, plain and quantized, and the multi-buffer glTF have the same bytes
+/// on every run.
 #[test]
-fn bounded_quantized_and_streaming_paths_are_byte_deterministic() {
+fn every_export_path_is_byte_deterministic() {
     let bytes = ROTATED_SITE.as_bytes();
-
-    let single_pass = GltfOptions::default().with_single_pass_budget_bytes(u64::MAX);
-    let two_pass = GltfOptions {
-        single_pass_budget_bytes: 0,
-        ..GltfOptions::default()
-    };
-    let (glb_retained, stats_retained) =
-        try_export_glb_streaming_bounded(bytes, &single_pass).expect("retained bounded GLB");
-    let (glb_twopass, stats_twopass) =
-        try_export_glb_streaming_bounded(bytes, &two_pass).expect("two-pass bounded GLB");
-    assert_eq!(glb_retained, glb_twopass, "retained vs two-pass bounded GLB bytes diverged");
-    assert_eq!(stats_retained.meshes, stats_twopass.meshes);
-    assert_eq!(stats_retained.triangles, stats_twopass.triangles);
+    let plain = || try_export_glb(bytes, &GltfOptions::default()).expect("GLB");
+    assert!(plain() == plain(), "GLB bytes must be deterministic");
 
     let quant_opts = GltfOptions {
         quantize: true,

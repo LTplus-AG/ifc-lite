@@ -22,11 +22,38 @@ fn kmz_altitude_mode(mode: Option<String>) -> ifc_lite_export::AltitudeMode {
     }
 }
 
-/// The one GLB export behind [`IfcAPI::export_glb`] and
+/// A `Uint8Array` as the file being written. The geometry leaves WebAssembly
+/// memory in blocks, so no second copy of it has to fit in there.
+struct JsFile {
+    bytes: js_sys::Uint8Array,
+    at: u32,
+}
+
+impl std::io::Write for JsFile {
+    fn write(&mut self, block: &[u8]) -> std::io::Result<usize> {
+        let end = self.at + block.len() as u32;
+        self.bytes.subarray(self.at, end).copy_from(block);
+        self.at = end;
+        Ok(block.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn js_error(e: ifc_lite_export::ExportError) -> JsValue {
+    JsValue::from(js_sys::Error::new(&e.to_string()))
+}
+
+fn js_file(content: &[u8], opts: &ifc_lite_export::GltfOptions) -> Result<js_sys::Uint8Array, JsValue> {
+    let open = |size| Ok(JsFile { bytes: js_sys::Uint8Array::new_with_length(size), at: 0 });
+    ifc_lite_export::write_glb(content, opts, None, open).map(|(file, _)| file.bytes).map_err(js_error)
+}
+
+/// The options of [`IfcAPI::export_glb`] and
 /// [`IfcAPI::export_glb_named_by_global_id`].
-#[allow(clippy::too_many_arguments)]
-fn glb(
-    content: &[u8],
+fn glb_options(
     include_metadata: bool,
     hidden: &[u32],
     isolated: Option<Vec<u32>>,
@@ -34,13 +61,13 @@ fn glb(
     lit: Option<bool>,
     emissive: Option<bool>,
     name_by_global_id: bool,
-) -> Result<Vec<u8>, JsValue> {
+) -> ifc_lite_export::GltfOptions {
     let hidden_types = hidden_types_csv
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let opts = ifc_lite_export::GltfOptions::default()
+    ifc_lite_export::GltfOptions::default()
         .with_include_metadata(include_metadata)
         .with_hidden(hidden.to_vec())
         .with_isolated(isolated)
@@ -59,9 +86,7 @@ fn glb(
         // export keeps emitting exactly what it emitted before. Whether an
         // export should follow the density the viewer is displaying at is a
         // separate question from whether a caller can name one.
-        .with_tessellation_quality(ifc_lite_export::TessellationQuality::Medium);
-    ifc_lite_export::try_export_glb(content, &opts)
-        .map_err(|e| JsValue::from(js_sys::Error::new(&e.to_string())))
+        .with_tessellation_quality(ifc_lite_export::TessellationQuality::Medium)
 }
 
 #[wasm_bindgen]
@@ -96,7 +121,7 @@ impl IfcAPI {
     /// direct callers inherit it too (the TS guards stay as defense-in-depth).
     #[wasm_bindgen(js_name = exportGlb)]
     #[allow(clippy::too_many_arguments)]
-    pub fn export_glb(
+    pub fn export_glb_file(
         &self,
         content: &[u8],
         include_metadata: bool,
@@ -105,11 +130,11 @@ impl IfcAPI {
         hidden_types_csv: String,
         lit: Option<bool>,
         emissive: Option<bool>,
-    ) -> Result<Vec<u8>, JsValue> {
-        glb(content, include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, false)
+    ) -> Result<js_sys::Uint8Array, JsValue> {
+        js_file(content, &glb_options(include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, false))
     }
 
-    /// [`IfcAPI::export_glb`], with each IFC element as one node directly under
+    /// `exportGlb`, with each IFC element as one node directly under
     /// the scene, named by its `GlobalId` and holding that element's part
     /// nodes (#9011): for tools that identify objects by node name. Each
     /// element node carries a copy of the scene root's translation and site
@@ -123,7 +148,7 @@ impl IfcAPI {
     /// Rust caller of `export_glb`.
     #[wasm_bindgen(js_name = exportGlbNamedByGlobalId)]
     #[allow(clippy::too_many_arguments)]
-    pub fn export_glb_named_by_global_id(
+    pub fn export_glb_file_named_by_global_id(
         &self,
         content: &[u8],
         include_metadata: bool,
@@ -132,8 +157,8 @@ impl IfcAPI {
         hidden_types_csv: String,
         lit: Option<bool>,
         emissive: Option<bool>,
-    ) -> Result<Vec<u8>, JsValue> {
-        glb(content, include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, true)
+    ) -> Result<js_sys::Uint8Array, JsValue> {
+        js_file(content, &glb_options(include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, true))
     }
 
     /// Assemble a **GLB** from already-produced meshes (the viewer's `MeshData`, flattened)
@@ -259,8 +284,40 @@ impl IfcAPI {
     }
 }
 
-// Keep the published Rust method callable with its original argument list.
+// Keep the published Rust methods callable with their original signatures.
 impl IfcAPI {
+    /// [`Self::export_glb_file`] for Rust callers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_glb(
+        &self,
+        content: &[u8],
+        include_metadata: bool,
+        hidden: &[u32],
+        isolated: Option<Vec<u32>>,
+        hidden_types_csv: String,
+        lit: Option<bool>,
+        emissive: Option<bool>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let opts = glb_options(include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, false);
+        ifc_lite_export::try_export_glb(content, &opts).map_err(js_error)
+    }
+
+    /// [`Self::export_glb_file_named_by_global_id`] for Rust callers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_glb_named_by_global_id(
+        &self,
+        content: &[u8],
+        include_metadata: bool,
+        hidden: &[u32],
+        isolated: Option<Vec<u32>>,
+        hidden_types_csv: String,
+        lit: Option<bool>,
+        emissive: Option<bool>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let opts = glb_options(include_metadata, hidden, isolated, hidden_types_csv, lit, emissive, true);
+        ifc_lite_export::try_export_glb(content, &opts).map_err(js_error)
+    }
+
     /// Export a GLB from loaded meshes using the default material finish.
     #[allow(clippy::too_many_arguments)]
     pub fn export_glb_from_meshes(

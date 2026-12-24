@@ -127,9 +127,4 @@ fn a_yawed_site_still_shares_its_repeated_box_end_to_end() {
         "the yawed export must ship the same vertex count as the unrotated \
          one — that count IS the saving this issue measured"
     );
-    assert_eq!(
-        yawed.unverified_instance_groups, 0,
-        "the in-memory assembler verifies every group it instances; a non-zero \
-         count here means a group was shipped without the reconstruction check"
-    );
 }

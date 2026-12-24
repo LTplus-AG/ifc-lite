@@ -10,8 +10,6 @@
 //! vertices with indices strictly in `0..=65_534`. Triangle order and winding
 //! are preserved; callers handle 4-byte buffer padding and vertex copying.
 
-#![cfg_attr(not(test), expect(dead_code))]
-
 /// Maximum vertices in one `UNSIGNED_SHORT` glTF primitive (`0..=65_534`).
 pub(super) const MAX_U16_VERTS: usize = u16::MAX as usize;
 

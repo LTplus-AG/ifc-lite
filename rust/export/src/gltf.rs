@@ -4,7 +4,11 @@
 //! Source: the unified Rust mesh pipeline of `ifc_lite_processing`. One material per
 //! colour and finish, one node per placed item. A shape is stored once, relative to
 //! its own origin, and nodes place it, so georef-scale models keep their f32 precision.
+//!
+//! There is one way to a GLB: the model is meshed once, whatever its size, and each
+//! shape turns into file bytes on the thread that made it (`route`, `scene`).
 
+use std::io::{self, Write};
 use std::sync::Arc;
 
 // The exporter's own maps are all `FxHashMap`.
@@ -24,75 +28,44 @@ const _: () = assert!(
 use crate::error::ExportError;
 use ifc_lite_core::EntityIndex;
 #[cfg(test)]
-use ifc_lite_geometry::InstanceMeta;
-use ifc_lite_processing::{
-    build_entity_index_parallel, process, MeshCoordinateSpace, ProcessingRequest, ProcessingResult,
-};
-#[cfg(test)]
 use ifc_lite_processing::MeshData;
 #[cfg(all(test, feature = "gltf-textures"))]
 use ifc_lite_processing::TessellationQuality;
 #[cfg(test)]
 use serde_json::Value;
 
-// Child modules, so they reach this module's private assembler internals via `super`.
-// `scene` is the one writer; the routes move to it one by one.
-mod container;
-mod pack;
-#[cfg_attr(not(test), expect(dead_code))]
-mod place;
-mod scene;
-#[cfg_attr(not(test), expect(dead_code))]
-mod shared;
-mod bounded_emit;
-mod bounded_plan;
-mod bounded_write;
-mod build;
-mod build_emit;
+// Child modules reach each other and the errors below via `super`.
+// `route` and `from_meshes` fill a `scene`, `container` writes it. `streaming`
+// (multi-buffer glTF) still has an assembler of its own.
+mod blocks;
 mod chunker;
-#[cfg(test)]
-use build::build_gltf;
-use build::build_gltf_with;
-pub use build::MeshView;
+mod container;
 mod element_nodes;
 mod emit_mesh;
-use chunker::Chunker;
-use emit_mesh::pack_glb;
+mod finish;
 mod from_meshes;
 mod index16;
 mod json_text;
-mod matrix;
-mod finish;
-use finish::CollectFinishes;
-use ifc_lite_processing::style::SpecularMaterial;
 mod material;
+mod matrix;
 mod nodes;
 mod options;
-pub(super) use nodes::frame_parts;
-use nodes::site_restore;
+mod pack;
+mod place;
+mod route;
+mod scene;
 mod schema;
+mod shared;
 mod streaming;
 mod texture;
-pub use bounded_plan::{project_glb_size, project_glb_size_with_index, GlbSizeProjection};
-use bounded_plan::plan_bounded_glb;
-use bounded_write::write_bounded_glb;
-#[cfg(test)]
-use bounded_write::{Retention, StreamedMeshMeta};
-use material::make_material;
-#[cfg(test)]
-use material::geom_color_key;
+mod view;
+
+pub(crate) use nodes::frame_parts;
 #[cfg(test)]
 use options::mesh_visible;
 pub use options::{GltfOptions, GltfStats};
-use options::VisibilityFilter;
-use schema::{Material, Node};
+use scene::Scene;
 pub use streaming::{export_gltf_streaming, export_gltf_streaming_with_index, GltfBuffer};
-use streaming::glb_stream_threshold_bytes;
-#[cfg(test)]
-use streaming::glb_container_size;
-use texture::TextureTable;
-#[cfg(feature = "gltf-textures")]
-use texture::ViewTexture;
 
 // The infallible assembler is crate-private (#7675); only its tests name it.
 #[cfg(test)]
@@ -112,141 +85,145 @@ pub fn try_export_glb(content: &[u8], opts: &GltfOptions) -> Result<Vec<u8>, Exp
     try_export_glb_with_stats(content, opts).map(|(glb, _)| glb)
 }
 
-/// Like [`try_export_glb`] but also returns coverage stats. Meshes the model from bytes.
+/// Like [`try_export_glb`] but also returns coverage stats.
 ///
-/// Inputs at or above the streaming threshold (default 64 MB, native override
-/// `IFC_LITE_GLB_STREAM_THRESHOLD_MB`, `0` disables) route to the bounded
-/// two-pass assembler ([`try_export_glb_streaming_bounded`]) so a large model
-/// never materializes all of its `MeshData` at once (the wasm-OOM fix). Small
-/// models keep the in-memory instanced assembler.
+/// The model is meshed once at every size, and no more than one batch of meshes
+/// is held: a finished shape waits as the bytes the file will carry. Peak memory
+/// is about one GLB on top of what meshing itself needs; [`write_glb`] saves the
+/// output buffer's address space as well.
 ///
-/// Beyond the [`ExportError::NoRenderGeometry`] guard, a large input that would
-/// exceed the glTF 4 GiB single-GLB limit returns [`ExportError::TooLarge`]
-/// instead of panicking: the bounded path fails fast after pass 1, so a caller
-/// can fall back to [`export_gltf_streaming`] without catching a panic (#1516).
+/// Beyond the [`ExportError::NoRenderGeometry`] guard, a GLB past glTF's 4 GiB
+/// returns [`ExportError::TooLarge`] with its size, so a caller can fall back to
+/// [`export_gltf_streaming`] (#1516).
 ///
-/// A SUB-THRESHOLD input (default < 64 MB) keeps the in-memory instanced
-/// assembler. It returns the same [`ExportError::TooLarge`] for a BIN or a
-/// container past 4 GiB, but only after meshing the whole model; the bounded
-/// path decides it from pass 1.
-///
-/// Every path refuses a document that would carry a non-finite number (an
-/// accessor bound or node transform past the f32 range, from placements about
-/// 1e39 m apart): JSON writes it as `null`, so it is
-/// [`ExportError::Serialization`], not a GLB the glTF schema rejects.
+/// A document that would carry a non-finite number (an accessor bound or node
+/// transform past the f32 range, from placements about 1e39 m apart) is refused:
+/// JSON writes it as `null`, so it is [`ExportError::Serialization`], not a GLB
+/// the glTF schema rejects.
 pub fn try_export_glb_with_stats(
     content: &[u8],
     opts: &GltfOptions,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    if content.len() >= glb_stream_threshold_bytes() {
-        return try_export_glb_streaming_bounded(content, opts);
-    }
-    export_glb_in_memory(content, opts, None)
+    glb(content, opts, None)
 }
 
 /// Like [`try_export_glb_with_stats`] but reuses a pre-built entity index — for a
 /// caller that also runs the attribute pass ([`crate::stream_export_model_with_index`])
 /// over the same bytes, `build_entity_index` once and share it across both. `index`
 /// MUST be built from the same `content`; output is byte-identical to
-/// `try_export_glb_with_stats` below the streaming threshold. NOTE: this path always
-/// uses the in-memory assembler (the bounded two-pass path rebuilds its own index per
-/// pass and cannot reuse this one); a native caller that needs bounded memory on a
-/// large model should call [`try_export_glb_streaming_bounded_with_index`] directly.
+/// [`try_export_glb_with_stats`].
 pub fn try_export_glb_with_stats_with_index(
     content: &[u8],
     opts: &GltfOptions,
     index: Arc<EntityIndex>,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    export_glb_in_memory(content, opts, Some(index))
+    glb(content, opts, Some(index))
 }
 
-fn export_glb_in_memory(
+fn glb(
     content: &[u8],
     opts: &GltfOptions,
     index: Option<Arc<EntityIndex>>,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    let req = opts.request(ProcessingRequest::full_pass());
-    let req = match index {
-        Some(index) => req.index(index),
-        None => req,
-    };
-    let mut finishes = CollectFinishes::default();
-    let features = req.features.finishes(true);
-    let result = process(content, &req.features(features), &mut finishes);
-    try_export_glb_from_result(result, opts, &finishes.0)
+    let document = route::document(content, opts, index, Scene::default())?;
+    let stats = document.stats;
+    Ok((container::to_vec(document)?, stats))
 }
 
-/// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over
-/// them. Shared by the GLB (`try_export_glb_from_result`) and multi-buffer
-/// (`export_gltf_streaming_from_result`) paths; the views borrow scratch that lives only
-/// for `f`'s duration.
-fn with_result_views<R>(
-    mut result: ProcessingResult,
-    finishes: &[Option<SpecularMaterial>],
+/// Write the GLB of `content` to a file or stream, with the bytes
+/// [`try_export_glb_with_stats`] returns.
+///
+/// `open` is called once, with the file's size, after everything that can refuse
+/// the export; it returns where to write. The geometry is given back while it is
+/// written, so no second copy of it ever exists. Give a writer that takes whole
+/// blocks: the calls are few and large. `index`: see
+/// [`try_export_glb_with_stats_with_index`].
+pub fn write_glb<W: Write>(
+    content: &[u8],
     opts: &GltfOptions,
-    f: impl FnOnce(&[MeshView], MeshCoordinateSpace, [f64; 3], Option<&[f64]>) -> R,
-) -> R {
-    // `process_geometry` emits the producer-native IFC **Z-up** frame (the Z-up→Y-up
-    // swap normally happens at the wasm FFI, which this path never crosses). glTF
-    // mandates +Y-up, so convert each visible mesh to Y-up — positions/normals
-    // rotated, winding preserved, origin rotated — matching the viewer/legacy output.
-    //
-    // The visible indices are collected first so the immutable visibility borrow ends
-    // before the in-place mutation; then each visible mesh is converted to Y-up IN PLACE
-    // (no allocation of a full second copy of the model's geometry — the old `Vec<YUpMesh>`
-    // held +1× the whole model resident for the entire assembly). `result` is owned and
-    // dropped after `f`, so the mutation is invisible to any other consumer.
-    let filter = VisibilityFilter::new(opts);
-    let vis_idx: Vec<usize> = result
-        .meshes
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| filter.visible(m))
-        .map(|(i, _)| i)
-        .collect();
-    for &i in &vis_idx {
-        let m = &mut result.meshes[i];
-        crate::frame::to_yup_in_place(&mut m.positions, &mut m.normals, &mut m.indices, &mut m.origin);
-    }
-    let views: Vec<MeshView> = vis_idx
-        .iter()
-        .map(|&i| {
-            let m = &result.meshes[i];
-            MeshView {
-                express_id: m.express_id,
-                ifc_type: &m.ifc_type,
-                global_id: m.global_id.as_deref(),
-                positions: &m.positions,
-                normals: &m.normals,
-                indices: &m.indices,
-                color: m.color,
-                finish: finishes.get(i).copied().flatten(),
-                origin: m.origin,
-                // Z-up instancing side-channel; rep-identity grouping is frame- and
-                // bake-invariant (the assembler conjugates the transform into Y-up). Left
-                // untouched by the in-place swap above, exactly as before.
-                instance: m.instance.as_ref(),
-                #[cfg(feature = "gltf-textures")]
-                appearance: m.texture.as_ref().filter(|_| opts.textures).map(|texture| ViewTexture {
-                    uvs: m.uvs.as_deref().unwrap_or_default(),
-                    texture,
-                }),
-                #[cfg(not(feature = "gltf-textures"))]
-                appearance: None,
-            }
-        })
-        .collect();
-    // RTC / site-local offset the baker subtracted (Z-up); the instancing path needs
-    // it to place occurrences in the same POST-RTC frame the baked geometry lives in.
-    let (space, rtc_zup, site_zup) = site_restore(&result);
-    f(&views, space, rtc_zup, site_zup.as_deref())
+    index: Option<Arc<EntityIndex>>,
+    open: impl FnOnce(u32) -> io::Result<W>,
+) -> Result<(W, GltfStats), ExportError> {
+    let document = route::document(content, opts, index, Scene::default())?;
+    let (size, stats) = (container::file_size(&document)?, document.stats);
+    let failed = |e: io::Error| ExportError::Serialization { stage: "GLB file", detail: e.to_string() };
+    let mut out = open(size).map_err(failed)?;
+    container::write(document, size, &mut out).map_err(failed)?;
+    out.flush().map_err(failed)?;
+    Ok((out, stats))
 }
 
-/// Every glTF assembler (both GLB paths and the multi-buffer glTF) refuses
-/// on the crate's one empty-export rule: a build with no mesh is not a valid
-/// glTF (see [`try_export_glb`]), so it is an error rather than an artifact.
-pub(super) fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
-    crate::error::require_render_geometry(stats.meshes)
+/// The same as [`try_export_glb_with_stats`], which has bounded memory itself.
+#[deprecated(note = "every GLB export has bounded memory now: use `try_export_glb_with_stats`")]
+pub fn try_export_glb_streaming_bounded(
+    content: &[u8],
+    opts: &GltfOptions,
+) -> Result<(Vec<u8>, GltfStats), ExportError> {
+    glb(content, opts, None)
+}
+
+/// The same as [`try_export_glb_with_stats_with_index`], which has bounded
+/// memory itself.
+#[deprecated(note = "every GLB export has bounded memory now: use `try_export_glb_with_stats_with_index`")]
+pub fn try_export_glb_streaming_bounded_with_index(
+    content: &[u8],
+    opts: &GltfOptions,
+    index: Arc<EntityIndex>,
+) -> Result<(Vec<u8>, GltfStats), ExportError> {
+    glb(content, opts, Some(index))
+}
+
+/// Projected size of the single-GLB export of a model: what
+/// [`try_export_glb_with_stats`] would write, without holding the geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct GlbSizeProjection {
+    /// Projected total GLB container size in bytes (header + JSON + BIN, incl.
+    /// chunk headers). Exact when it fits; a lower bound once oversize (the
+    /// truncated buffer numbers in the discarded JSON make it marginally short).
+    /// 0 for a model whose export is refused for another reason than its size.
+    pub total_bytes: u64,
+    /// Projected BIN payload (positions + normals + indices), the value checked
+    /// against the glTF 4 GiB per-buffer limit. Always exact (u64, no truncation).
+    pub bin_bytes: u64,
+    /// `false` when the projected GLB would exceed the glTF 32-bit (4 GiB) limit
+    /// — route to [`export_gltf_streaming`] (multi-buffer) instead.
+    pub fits_single_glb: bool,
+    /// Coverage of the projected export (post content-dedup mesh/vertex/tri counts).
+    pub stats: GltfStats,
+}
+
+/// Project the single-GLB size for `content` without holding its geometry or
+/// allocating the output (#1516). Lets a caller pick single GLB vs multi-buffer
+/// glTF up front. Meshes the model once (the price of an exact size).
+pub fn project_glb_size(content: &[u8], opts: &GltfOptions) -> GlbSizeProjection {
+    projection(content, opts, None)
+}
+
+/// Shared-index [`project_glb_size`] (see [`try_export_glb_with_stats_with_index`]).
+pub fn project_glb_size_with_index(
+    content: &[u8],
+    opts: &GltfOptions,
+    index: Arc<EntityIndex>,
+) -> GlbSizeProjection {
+    projection(content, opts, Some(index))
+}
+
+fn projection(content: &[u8], opts: &GltfOptions, index: Option<Arc<EntityIndex>>) -> GlbSizeProjection {
+    match route::document(content, opts, index, Scene::measuring()) {
+        Ok(document) => GlbSizeProjection {
+            total_bytes: container::projected_size(&document),
+            bin_bytes: document.bin_len,
+            fits_single_glb: container::file_size(&document).is_ok(),
+            stats: document.stats,
+        },
+        // Nothing to export, or refused; size is not what stands in the way.
+        Err(_) => GlbSizeProjection {
+            total_bytes: 0,
+            bin_bytes: 0,
+            fits_single_glb: true,
+            stats: GltfStats::default(),
+        },
+    }
 }
 
 /// The error every from-bytes assembler returns for a document whose `part`
@@ -264,122 +241,6 @@ fn non_finite_error(part: &'static str) -> ExportError {
 /// [`non_finite_error`] if `gltf` carries a non-finite number.
 fn refuse_non_finite(gltf: &schema::Gltf<'_>) -> Result<(), ExportError> {
     schema::non_finite_part(gltf).map_or(Ok(()), |part| Err(non_finite_error(part)))
-}
-
-/// The in-memory assembler behind both `try_export_glb_with_stats*` entry points.
-/// The empty-set refusal is decided on the build's own stats, before packing.
-fn try_export_glb_from_result(
-    result: ProcessingResult,
-    opts: &GltfOptions,
-    finishes: &[Option<SpecularMaterial>],
-) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    #[cfg(not(feature = "gltf-textures"))]
-    opts.refuse_textures("glTF texture support is disabled in this build")?;
-    if opts.quantize {
-        opts.refuse_textures("quantize")?;
-    }
-    with_result_views(result, finishes, opts, |views, space, rtc_zup, site_zup| {
-        let textured = views.iter().filter_map(|v| v.appearance.map(|a| (v.express_id, v.positions.len(), a)));
-        let textures = TextureTable::prepare(textured)?;
-        let mut ch = Chunker::new(if opts.quantize { 8 } else { 12 }, usize::MAX, None);
-        let (gltf, stats) = build_gltf_with(
-            views, opts.include_metadata, opts.model_id.as_deref(), (opts.lit, opts.emissive),
-            (space, rtc_zup, site_zup), opts.quantize, &mut ch, textures, opts.name_by_global_id,
-        );
-        refuse_empty(&stats)?;
-        ch.refuse_oversize()?;
-        refuse_non_finite(&gltf)?;
-        let json = json_text::document(&gltf);
-        Ok((pack_glb(&json, &ch.runs())?, stats))
-    })
-}
-
-/// Bounded-memory single-**GLB** export: two passes over the deterministic mesh
-/// stream (`retain_emitted_meshes: false`, peak input = one batch).
-///
-/// Pass 1 ([`plan_bounded_glb`]) records per-mesh METADATA only (counts, local
-/// bbox, colour, ids, content-hash) plus the world AABB; the complete glTF JSON
-/// is then built and the final GLB `Vec` is preallocated at its exact container
-/// size. Pass 2 ([`write_bounded_glb`]) re-streams the same meshes and bakes
-/// their bytes straight into the output at precomputed offsets. Peak memory = the
-/// final artifact + one batch + metadata — never the whole model's `MeshData`,
-/// never a growing three-run scratch, and never a second full copy from a final
-/// concatenation. With [`GltfOptions::single_pass_budget_bytes`] set, pass 1
-/// also keeps each distinct shape it meshes, up to that budget; if every shape
-/// fits, pass 2 writes from them instead of meshing again, and peak memory adds
-/// the kept shapes.
-///
-/// Fail-closed on both ends, decided after pass 1 so neither costs the second
-/// meshing pass or the output allocation: an empty visible set returns
-/// [`ExportError::NoRenderGeometry`] (see [`try_export_glb`] for why a zero-mesh
-/// GLB is not a valid artifact, #4685), and a projected GLB over the glTF 4 GiB
-/// limit returns [`ExportError::TooLarge`] carrying the projected byte size
-/// (#1516). [`project_glb_size`] decides the size question up front.
-///
-/// Tradeoffs vs the in-memory assembler (`build_gltf`):
-/// - rep-identity instancing is done here too, under the same policy
-///   `collate_refs` applies. The vertex data needs every occurrence
-///   co-resident; the grouping decision does not, so it is made from the plan.
-///   Quantized, the dequant rides a child node under the placement node, as in
-///   `build_gltf`.
-/// - content-hash dedup is kept (the hash is computed batch-locally on pass 1).
-/// - the model is meshed twice (the price of bounded memory), or once when its
-///   distinct shapes fit [`GltfOptions::single_pass_budget_bytes`].
-/// - **the #3666 reconstruction check does not run here.** The in-memory
-///   assembler reconstructs each exact-tier occurrence from its template and
-///   relative transform and compares it against that occurrence's own baked
-///   vertices, so a `rep_identity` COLLISION between unrelated geometry falls
-///   back to flat. This path holds a plan, not geometry, so it has no
-///   occurrence vertices to compare; its guard remains vertex/index counts,
-///   which a same-shaped colliding pair passes. The returned
-///   [`GltfStats::unverified_instance_groups`] counts the groups shipped on
-///   that weaker guard (always 0 from the in-memory path).
-///
-/// Supports both the f32 and the `KHR_mesh_quantization` layouts; the quantized
-/// accessor min/max come from the local bbox in closed form (the quantize map is
-/// monotone per axis). Caveat: a NaN vertex coordinate quantizes to 0 in the
-/// byte stream on both paths, but only the in-memory fold lets that 0 into the
-/// accessor min/max hint; clean meshes are byte-identical.
-pub fn try_export_glb_streaming_bounded(
-    content: &[u8],
-    opts: &GltfOptions,
-) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    try_export_glb_streaming_bounded_impl(content, opts, None)
-}
-
-/// Like [`try_export_glb_streaming_bounded`] but reuses a pre-built entity index
-/// instead of scanning `content` again on EACH of the two passes — for a caller
-/// that already built it (e.g. to share with [`crate::stream_export_model_with_index`]),
-/// removing the redundant SIMD scans on the large models this path targets
-/// (#1516). `index` MUST come from [`build_entity_index`](crate::build_entity_index)
-/// over the same `content`; output is byte-identical.
-pub fn try_export_glb_streaming_bounded_with_index(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Arc<EntityIndex>,
-) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    try_export_glb_streaming_bounded_impl(content, opts, Some(index))
-}
-
-fn try_export_glb_streaming_bounded_impl(
-    content: &[u8],
-    opts: &GltfOptions,
-    index: Option<Arc<EntityIndex>>,
-) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    opts.refuse_textures("bounded GLB")?;
-    // Build the index ONCE in parallel and share it across plan + write. This is
-    // the fail-closed large-model path, exactly where the parallel scan pays off;
-    // with `index=None` it otherwise paid two internal serial scans.
-    let index = index.or_else(|| Some(Arc::new(build_entity_index_parallel(content))));
-    let plan = plan_bounded_glb(content, opts, index.clone(), opts.single_pass_budget_bytes);
-    refuse_empty(&plan.stats)?;
-    if let Some(part) = plan.non_finite {
-        return Err(non_finite_error(part));
-    }
-    if plan.bin_total > u32::MAX as u64 || plan.total > u32::MAX as u64 {
-        return Err(ExportError::TooLarge { bytes: plan.total });
-    }
-    Ok(write_bounded_glb(content, opts, index, plan))
 }
 
 #[cfg(test)]

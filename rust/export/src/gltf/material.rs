@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! glTF material construction, content-dedup hashing, texture attachment, and node metadata helpers.
+//! glTF material construction and node helpers.
 
 use std::borrow::Cow;
 
-use crate::color_space::{material_key as color_key, srgba_to_linear};
+use crate::color_space::srgba_to_linear;
 use crate::material_key::MaterialKey;
 
-use super::chunker::Chunker;
-use super::schema::{Accessor, EmptyObj, Extensions, Material, Mesh, Node, NodeExtras, Pbr};
-use super::texture::{TextureTable, ViewTexture};
-
-pub(super) type FlatKey = (u128, [u32; 2]);
+use super::schema::{EmptyObj, Extensions, Material, Node, NodeExtras, Pbr};
 
 /// A quantized mesh's dequantization frame: local-bbox (center, half extent).
 pub(super) type Dequant = ([f64; 3], [f64; 3]);
@@ -49,24 +45,6 @@ pub(super) fn make_material(
         alpha_cutoff: None,
         double_sided: true,
     }
-}
-
-/// 128-bit content key for the flat-remainder dedup: LOCAL geometry (positions /
-/// normals / indices as raw LE bit patterns) folded with colour.
-pub(super) fn geom_color_key(
-    positions: &[f32],
-    normals: &[f32],
-    indices: &[u32],
-    color: [f32; 4],
-) -> u128 {
-    let (r, g, b, a) = color_key(color);
-    let mut h = ifc_lite_core::hash::ContentHash::new();
-    h.write_f32s(positions).write_f32s(normals).write_u32s(indices);
-    h.write(&r.to_le_bytes())
-        .write(&g.to_le_bytes())
-        .write(&b.to_le_bytes())
-        .write(&a.to_le_bytes());
-    h.finish()
 }
 
 /// Per-node `extras` (`expressId` / `ifcType`, plus `GlobalId` / `modelId` when
@@ -122,40 +100,4 @@ pub(super) fn push_occurrence_node<'a>(
         extras: None,
     });
     mesh_node + 1
-}
-
-/// Give the mesh [`super::emit_mesh::push_mesh`] just wrote its `TEXCOORD_0` and textured
-/// material (#7955 J5). Runs immediately after it, before any flush.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn attach_texture(
-    ch: &mut Chunker,
-    accessors: &mut Vec<Accessor>,
-    mesh: &mut Mesh,
-    materials: &mut Vec<Material>,
-    textures: &mut TextureTable,
-    appearance: ViewTexture<'_>,
-    color: [f32; 4],
-    key: MaterialKey,
-    (lit, emissive): (bool, bool),
-) {
-    let Some(material) = textures.material(materials, appearance.texture, color, key, (lit, emissive))
-    else {
-        debug_assert!(false, "texture {} was not prepared", appearance.texture.texture_id);
-        return;
-    };
-    let (uv_bv, uv_off) = ch.write_uvs(appearance.uvs);
-    let uv_acc = accessors.len() as u32;
-    accessors.push(Accessor {
-        buffer_view: uv_bv,
-        byte_offset: uv_off,
-        component_type: 5126, // FLOAT
-        count: (appearance.uvs.len() / 2) as u32,
-        ty: "VEC2",
-        normalized: None,
-        min: None,
-        max: None,
-    });
-    let primitive = &mut mesh.primitives[0];
-    primitive.attributes.texcoord_0 = Some(uv_acc);
-    primitive.material = Some(material);
 }

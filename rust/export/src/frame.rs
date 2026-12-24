@@ -82,7 +82,7 @@ fn is_rigid(m: &[f64]) -> bool {
         && dot(cross, z) > 0.0
 }
 
-/// Reusable owned buffers for the streaming Y-up conversion. The streaming/bounded
+/// Reusable owned buffers for the streaming Y-up conversion. The multi-buffer
 /// export passes convert one mesh at a time and drop it; reusing a single scratch across
 /// meshes (clear + refill, capacity persists) avoids the 3 fresh heap allocations per
 /// mesh that allocating fresh buffers would incur — on a million-submesh model, per pass.
@@ -121,19 +121,6 @@ pub(crate) fn to_yup_into(
     scratch.indices.clear();
     scratch.indices.extend_from_slice(indices);
     scratch.origin = zup_to_yup(origin);
-}
-
-/// In-place variant of [`to_yup_into`], without allocating new buffers.
-/// The determinant +1 frame rotation preserves triangle indices and winding.
-pub(crate) fn to_yup_in_place(
-    positions: &mut [f32],
-    normals: &mut [f32],
-    _indices: &mut [u32],
-    origin: &mut [f64; 3],
-) {
-    frame::zup_to_yup_in_place(positions);
-    frame::zup_to_yup_in_place(normals);
-    *origin = zup_to_yup(*origin);
 }
 
 #[cfg(test)]

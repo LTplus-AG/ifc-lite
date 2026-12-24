@@ -61,6 +61,27 @@ fn equal_shapes_at_different_places_have_the_same_content() {
 }
 
 #[test]
+fn equal_meshes_stay_equal_wherever_their_origins_lie() {
+    // Five metres from its own origin, and that off any grid.
+    let off: Vec<f32> = TRI.chunks(3).flat_map(|c| [c[0] + 5.3, c[1], c[2]]).collect();
+    let pack = |x: f64| Packed::new(source(&off, &UP, &[0, 1, 2], [x, 0.0, 0.0]), false).unwrap();
+    let (a, b) = (pack(0.0), pack(2_600_000.1));
+    assert_eq!(a.content_key(), b.content_key());
+    assert!((b.origin[0] - a.origin[0] - 2_600_000.1).abs() < 1e-9);
+}
+
+#[test]
+fn any_changed_bit_changes_the_content() {
+    let key = |p: &[f32; 9], n: &[f32; 9]| Packed::new(source(p, n, &[0, 1, 2], [0.0; 3]), false).unwrap().content_key();
+    let (mut moved, mut turned) = (TRI, UP);
+    moved[7] = f32::from_bits(moved[7].to_bits() ^ 1);
+    turned[5] = -1.0;
+    let base = key(&TRI, &UP);
+    assert_eq!(base, key(&TRI.clone(), &UP.clone()));
+    assert!(base != key(&moved, &UP) && base != key(&TRI, &turned));
+}
+
+#[test]
 fn more_than_65535_vertices_become_several_primitives() {
     // A strip of separate triangles, each with its own three vertices.
     let count = 30_000usize;

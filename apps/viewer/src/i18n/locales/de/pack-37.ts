@@ -312,7 +312,7 @@ export const pack37De = {
   "settings.privacy.analyticsOptOutHint": "Stoppt Nutzungs- und Fehlerereignisse sowie die Zählung von Seitenaufrufen aus diesem Browser sofort. Ab dem nächsten Laden der Seite werden die Analyse-Skripte gar nicht mehr geladen.",
   "settings.privacy.learnMore": "Datenschutzleitfaden lesen",
   "settings.storedModels.title": "Gespeicherte Modelle",
-  "settings.storedModels.intro": "Der Viewer speichert aufbereitete Daten der geöffneten Modelle, damit sie beim nächsten Mal schneller öffnen. Die IFC-Dateien selbst gehören nicht dazu.",
+  "settings.storedModels.intro": "Der Viewer speichert aufbereitete Daten der geöffneten Modelle, bei einigen auch eine Kopie des Dateiinhalts, damit sie beim nächsten Mal schneller öffnen. Alles bleibt in diesem Browser. Die eigenen IFC-Dateien werden weder geändert noch gelöscht.",
   "settings.storedModels.measuring": "Belegter Speicher wird ermittelt …",
   "settings.storedModels.unreadable": "Der belegte Speicher ließ sich nicht ermitteln.",
   "settings.storedModels.space": "{used} belegt, davon {free} löschbar",
@@ -325,8 +325,8 @@ export const pack37De = {
     "other": "{countDisplay} Einträge bleiben, weil die Modelle geöffnet sind, hier oder in einem anderen Tab.",
   },
   "settings.storedModels.unchecked": {
-    "one": "{countDisplay} Eintrag bleibt, weil sich nicht prüfen ließ, ob ein anderer Tab ihn nutzt. Er kann von einer älteren Viewer-Version stammen.",
-    "other": "{countDisplay} Einträge bleiben, weil sich nicht prüfen ließ, ob ein anderer Tab sie nutzt. Sie können von einer älteren Viewer-Version stammen.",
+    "one": "{countDisplay} Eintrag bleibt, weil sich nicht prüfen ließ, ob ein anderer Tab ihn nutzt. Möglicherweise stammt er von einer älteren Viewer-Version.",
+    "other": "{countDisplay} Einträge bleiben, weil sich nicht prüfen ließ, ob ein anderer Tab sie nutzt. Möglicherweise stammen sie von einer älteren Viewer-Version.",
   },
   "settings.storedModels.failed": {
     "one": "{countDisplay} Eintrag konnte nicht gelöscht werden. Bitte andere Tabs mit dem Viewer schließen und erneut versuchen.",

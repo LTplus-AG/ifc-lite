@@ -4,7 +4,7 @@
 
 import { heldLocks, whenUnused } from '../lib/storage/in-use-lock.js';
 import { STORE_NAME } from './ifc-cache-connection.js';
-import { storedModelLock } from './stored-model-lock.js';
+import { forgetLockedUse, storedModelLock } from './stored-model-lock.js';
 
 export interface CacheEntry {
   key: string;
@@ -156,7 +156,10 @@ function deleteVictims(db: IDBDatabase, victims: readonly Victim[], targetBytes:
         deleted = true;
       };
     }
-    tx.oncomplete = () => resolve(deleted);
+    tx.oncomplete = () => {
+      if (deleted) for (const { key } of victims) forgetLockedUse(key);
+      resolve(deleted);
+    };
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });

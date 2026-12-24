@@ -45,6 +45,7 @@ let pending: { adoption: object; fit: SnapshotCameraFit | null; requeueShards: (
 let finalFitBounds: Bounds | null = null;
 let modelArrivalPending = false;
 let directSnapshotOwner: DirectSnapshotOwner | null = null;
+let directHydrationFit: { modelId: string; fit: SnapshotCameraFit } | null = null;
 
 /**
  * What a snapshot's bytes depend on: the renderer's policy. Its batches hold
@@ -172,6 +173,7 @@ export function registerDirectSnapshotOwner(params: {
   typeToken: object;
 }): void {
   clearDirectSnapshotOwner({ keepGpu: true });
+  directHydrationFit = null;
   const initialState = useViewerStore.getState();
   const existingModel = initialState.models.get(params.modelId);
   const registeredInStore = existingModel !== undefined;
@@ -228,21 +230,25 @@ export function registerDirectSnapshotOwner(params: {
 }
 
 /** Release direct OPFS snapshot ownership, clearing its `typeToken` and (unless `keepGpu`) GPU batches. */
-export function clearDirectSnapshotOwner(options?: { modelId?: string; adoption?: object; keepGpu?: boolean }): void {
+export function clearDirectSnapshotOwner(options?: { modelId?: string; adoption?: object; keepGpu?: boolean; keepInstanced?: boolean; preserveCamera?: boolean }): void {
   const owner = directSnapshotOwner;
-  if (!owner) return;
+  if (!owner) {
+    if (!options?.preserveCamera) directHydrationFit = null;
+    return;
+  }
   if (options?.modelId !== undefined && owner.modelId !== options.modelId) return;
   if (options?.adoption !== undefined && owner.adoption !== options.adoption) return;
   directSnapshotOwner = null;
+  directHydrationFit = options?.preserveCamera ? { modelId: owner.modelId, fit: owner.fit } : null;
   modelArrivalPending = false;
-  if (finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;
+  if (!options?.preserveCamera && finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;
   owner.unsubscribe();
   owner.unsubRenderer();
   clearSnapshotTypeIndex(owner.typeToken);
   if (!options?.keepGpu) {
     const renderer = getGlobalRenderer();
     if (renderer?.getScene().hasDirectSnapshot?.()) {
-      renderer.getScene().clearDirectSnapshot?.();
+      renderer.getScene().clearDirectSnapshot?.(options?.keepInstanced);
       renderer.requestRender();
     }
   }
@@ -279,6 +285,14 @@ export function resetFitForNewGeometry(
   renderer: Pick<Renderer, 'getCamera'>,
   refs: Pick<OwnershipRefs, 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'cameraSnapshotRef' | 'geometryBoundsRef'>,
 ): void {
+  const hydrated = directHydrationFit;
+  directHydrationFit = null;
+  if (hydrated && useViewerStore.getState().models.has(hydrated.modelId)) {
+    refs.cameraFittedRef.current = true;
+    refs.finalBoundsRefittedRef.current = true;
+    refs.geometryBoundsRef.current = hydrated.fit.fitBounds;
+    return;
+  }
   refs.cameraFittedRef.current = false;
   refs.finalBoundsRefittedRef.current = false;
   refs.cameraSnapshotRef.current = null;

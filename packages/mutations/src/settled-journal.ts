@@ -83,7 +83,7 @@ function setState(masked: boolean, created: { properties: { name: string }[] } |
   return set([masked, members && members.map(member => member.name)]);
 }
 
-/** A whole-set edit writes every row of its set, also those it leaves as they are. */
+/** A whole-set edit writes every row of its set, also those it leaves as they are, but none of `Q:Extra` when it is an edit of `Q`. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
@@ -101,7 +101,9 @@ function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['se
     ? side.entries.map(([key, row]) => [key, propertyState(row)])
     : side.entries.map(([key, row]) => [key, quantityState(row)]));
   const old = rows(before), next = rows(after);
+  const others = new Set([...before.otherSets ?? [], ...after.otherSets ?? []].map(([key]) => key));
   for (const key of new Set([...old.keys(), ...next.keys()])) {
+    if (others.has(key)) continue;
     writes.push({
       slot: memberSlot(overlay, kind, entityId, setName, key.slice(maskKey.length + 1)),
       before: old.get(key) ?? NONE, after: next.get(key) ?? NONE,

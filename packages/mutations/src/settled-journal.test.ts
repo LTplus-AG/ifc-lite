@@ -137,6 +137,9 @@ const KINDS: Record<string, [Edit, Edit]> = {
   'added quantity': [v => v.setQuantity(WALL, QSET, 'More', 5, Length), v => v.setQuantity(WALL, 'Qto_New', 'A', 6, Area)],
   'deleted quantity': [v => v.deleteQuantity(WALL, QSET, 'Long'), v => v.deleteQuantity(WALL, QSET, 'Wide')],
   'quantity set': [v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 3, quantityType: Length }]), v => v.deleteQuantitySet(WALL, 'Qto_New')],
+  'quantity set beside one with a longer name': [
+    v => { v.setQuantity(WALL, 'Qto_New:X', 'A', 3, Length); },
+    v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 4, quantityType: Length }])],
   'quantity set of the file': [v => v.deleteQuantitySet(WALL, QSET), v => v.setQuantity(OTHER, QSET, 'Long', 9, Length)],
   'attribute': [v => v.setAttribute(WALL, 'Name', 'new', 'file'), v => v.setAttribute(WALL, 'Name', 'newer', 'new')],
   'attribute without its old value': [v => v.setAttribute(WALL, 'Name', 'new'), v => v.setAttribute(WALL, 'Tag', 'new')],
@@ -222,6 +225,40 @@ describe('exported journal after undo and redo (#14640)', () => {
     const fresh = open();
     fresh.applyMutations(view.getMutations());
     expect(fresh.hasChanges()).toBe(false);
+  });
+
+  it.each(['undo', 'redo'] as const)('knows the %s of a quantity set after an edit of the set with a longer name', direction => {
+    const { view } = new Host();
+    view.setQuantity(WALL, 'Qto_New:X', 'A', 3, Length);
+    const { setOverlay } = view.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 4, quantityType: Length }]);
+    if (direction === 'redo') view.restoreSetOverlay(setOverlay!.before);
+    view.setQuantity(WALL, 'Qto_New:X', 'A', 5, Length);
+    view.restoreSetOverlay(direction === 'undo' ? setOverlay!.before : setOverlay!.after);
+    expect(journal(view).map(row => row.psetName)).toEqual(direction === 'undo' ? ['Qto_New:X', 'Qto_New:X'] : ['Qto_New:X', 'Qto_New', 'Qto_New:X']);
+    expect(shown(replay(view))).toEqual(shown(view));
+  });
+
+  it('follows the undo and redo of a deletion that keeps the predefined set of the same name', () => {
+    const PANEL = 'Panel';
+    const withPredefined = () => {
+      const view = open();
+      view.setOnDemandExtractor(id => id !== WALL ? [] : [
+        { name: PANEL, globalId: 'a', properties: [{ name: 'Note', type: Label, value: 'good' }] },
+        { name: PANEL, globalId: 'b', predefined: true, properties: [{ name: 'PanelWidth', type: Real, value: 1 }] }]);
+      return view;
+    };
+    const names = (view: MutablePropertyView) => view.getForEntity(WALL).flatMap(set => set.properties.map(p => p.name));
+    const again = (view: MutablePropertyView) => { const fresh = withPredefined(); fresh.importMutations(view.exportMutations()); return fresh; };
+    const view = withPredefined();
+    const { setOverlay } = view.deletePropertySet(WALL, PANEL, { besidePredefined: true });
+    expect(names(view)).toEqual(['PanelWidth']);
+    expect(names(again(view))).toEqual(['PanelWidth']);
+    view.restoreSetOverlay(setOverlay!.before);
+    expect(journal(view)).toEqual([]);
+    expect(names(again(view))).toEqual(['Note', 'PanelWidth']);
+    view.restoreSetOverlay(setOverlay!.after);
+    expect(journal(view)).toMatchObject([{ besidePredefined: true }]);
+    expect(names(again(view))).toEqual(['PanelWidth']);
   });
 
   it('follows the example of the issue', () => {

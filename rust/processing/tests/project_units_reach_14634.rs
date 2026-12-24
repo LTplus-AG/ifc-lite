@@ -133,6 +133,19 @@ fn a_project_record_inside_a_string_is_no_project() {
     assert_origin(&noted, FAR, "a decoy before the projects");
 }
 
+/// The same with the number of the second project: read as a record, it would
+/// make millimetres the units of the walls that belong to no project.
+#[test]
+fn a_string_that_names_the_second_project_does_not_make_it_the_first() {
+    let (walls, _) = products("IFCWALL", 1000, 40, 104);
+    let file = model(METRES_FIRST, FAR, &walls);
+    assert_origin(&file, FAR, "premise: walls without a project");
+    for note in ["'a;#2=IFCPROJECT ('", "'a;#2=IFCPROJECT('"] {
+        let noted = file.replacen("DATA;\n", &format!("DATA;\n#5=IFCPERSON($,{note},$,$,$,$,$,$);\n"), 1);
+        assert_origin(&noted, FAR, note);
+    }
+}
+
 /// Elements with an axis curve only cast no vote, so the placements and the far
 /// points of the curves decide.
 #[test]
@@ -162,4 +175,26 @@ fn the_placements_decide_in_the_units_of_their_project() {
         "#201=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'CUBIT',#209);",
     );
     assert_origin(&refused, 3_000.0, "project two in a unit without a size");
+}
+
+/// One wall per project on the one placement #104, 5000 units out: 5 m for the
+/// millimetre project and 5 km for the other, whichever the file writes first.
+#[test]
+fn a_shared_placement_counts_in_the_units_of_each_project() {
+    let shared = "#120=IFCCARTESIANPOINT((0.,0.,0.));\n#121=IFCCARTESIANPOINT((1.,0.,0.));\n#122=IFCPOLYLINE((#120,#121));\n\
+                  #123=IFCSHAPEREPRESENTATION($,'Axis','Curve3D',(#122));\n#124=IFCPRODUCTDEFINITIONSHAPE($,$,(#123));\n";
+    let wall = |project: usize| {
+        format!(
+            "#{project}25=IFCWALL('0AxIsAxIsAxIsAxIsAxI{project}',$,'A',$,$,#104,#124,$,$);\n\
+             #{project}26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0CoNtAiNsCoNtAiNsCoN{project}',$,$,$,(#{project}25),#{project}10);\n"
+        )
+    };
+    for prefixes in [METRES_FIRST, MILLIMETRES_FIRST] {
+        // Placement #104 is written in the first project's units.
+        let x = if prefixes == METRES_FIRST { 5_000.0 } else { 5.0 };
+        for [first, second] in [[1, 2], [2, 1]] {
+            let file = model(prefixes, x, &format!("{shared}{}{}", wall(first), wall(second)));
+            assert_origin(&file, 2_502.5, &format!("{prefixes:?}, wall of project {first} first"));
+        }
+    }
 }

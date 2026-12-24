@@ -106,6 +106,23 @@ describe('stored folders of streamed files (#14767)', () => {
     assert.deepEqual(opfs.keys(), [A, B, C, D, NEW].sort(), 'a load that fails costs nobody their data');
   });
 
+  it('starts an index without asking a second time how much room there is (#14797)', async () => {
+    const opfs = new FolderOpfs(), env = opfs.env.bind(opfs);
+    let silent = false;
+    opfs.env = owner => {
+      const { storage, locks } = env(owner);
+      return { storage: Object.assign(storage, { estimate: silent ? () => new Promise<never>(() => {}) : storage.estimate }), locks };
+    };
+    assert.equal(await check(opfs, NEW), true);
+    silent = true;
+    const client = tab(opfs);
+    let begun = false;
+    void client.beginCold(NEW).then(() => { begun = true; });
+    await settled();
+    client.dispose();
+    assert.equal(begun, true);
+  });
+
   it('removes nothing for the limit when the open files alone are above it', async () => {
     const opfs = new FolderOpfs();
     await visit(opfs, A);
@@ -224,7 +241,7 @@ describe('stored folders of streamed files (#14767)', () => {
     await settled();
     assert.deepEqual(opfs.keys(), [NEW], 'the other tab has finished removing it');
     assert.deepEqual(await client.readCachedTile(1), tile(5), 'the open model has lost nothing');
-    assert.deepEqual((await client.lookupGuid(1, 1)), []);
+    assert.deepEqual((await client.lookupGuid(1, 1)), [1001]);
     client.dispose();
     remover.dispose();
     t.mock.timers.reset();

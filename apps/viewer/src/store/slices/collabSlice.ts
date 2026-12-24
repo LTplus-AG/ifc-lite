@@ -190,16 +190,18 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
-        const view = roomMutationViewFor(get(), modelId);
+        const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view) return;
-        view.setProperty(entityId, pset, prop, value, type, undefined, false, dataType);
+        if (store) rt.applyRemoteProperty(view, store, entityId, pset, prop, value, type, dataType);
+        else view.setProperty(entityId, pset, prop, value, type, undefined, false, dataType);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPropertyDelete: (modelId, entityId, pset, prop) => {
-        const view = roomMutationViewFor(get(), modelId);
+        const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view) return;
-        view.deleteProperty(entityId, pset, prop);
+        if (store) rt.applyRemotePropertyDelete(view, store, entityId, pset, prop);
+        else view.deleteProperty(entityId, pset, prop);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },

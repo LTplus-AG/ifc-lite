@@ -17,7 +17,7 @@ use super::effective::{psets_for, qsets_for};
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
-use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
+use super::live_members::{current_line, current_name, current_set_name, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
@@ -184,7 +184,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         // related quantity set, so no GlobalId is kept for one here either.
         let keeps_global_ids = !pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
-            let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
+            let Some(name) = current_name(pass, set, readers::element_quantity_name) else { continue };
             let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
             let replaced = regenerated.contains(&name);
             if !name.is_empty() && (replaced || deleted) {

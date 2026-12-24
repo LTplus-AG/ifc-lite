@@ -13,6 +13,8 @@ export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
   applyRemoteAttribute,
+  applyRemoteProperty,
+  applyRemotePropertyDelete,
   mirrorAttribute,
   mirrorEntityDelete,
   mirrorPlacement,

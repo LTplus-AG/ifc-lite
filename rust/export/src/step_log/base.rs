@@ -69,6 +69,8 @@ pub(crate) struct Prop {
 pub(crate) struct PSet {
     pub(crate) name: String,
     pub(crate) global_id: String,
+    /// Source record id (`None` for a set created in the session).
+    pub(crate) source: Option<u32>,
     pub(crate) properties: Vec<Prop>,
 }
 
@@ -82,6 +84,8 @@ pub(crate) struct Quantity {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QSet {
     pub(crate) name: String,
+    /// Source record id (`None` for a set created in the session).
+    pub(crate) source: Option<u32>,
     pub(crate) quantities: Vec<Quantity>,
 }
 
@@ -281,7 +285,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
             }
         }
-        (!quantities.is_empty()).then_some(QSet { name, quantities })
+        (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
 }
 

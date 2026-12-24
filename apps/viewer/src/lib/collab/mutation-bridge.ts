@@ -24,13 +24,15 @@ export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { runWithoutRenameRefusal, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore } from './schema-attribute-names';
 import { decodeRoomAttributeValue, encodeRoomAttributeEdit } from './entity-reference-wire';
 import { guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { recordRemoteSetName } from './remote-set-rename';
+export { applyRemoteProperty, applyRemotePropertyDelete } from './remote-set-rename';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -205,15 +207,16 @@ export function applyRemoteAttribute(
     ? sourceType
     : view.getNewEntity(entityId)?.type ?? sourceType;
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
+  if (plainName === 'Name' || index === 2) recordRemoteSetName(view, store, entityId);
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
     if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      runWithoutRenameRefusal(view, () => view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]));
       return null;
     }
     return decoded.reason;
   }
-  if (value !== null && value !== undefined) view.setAttribute(entityId, plainName, String(value));
+  if (value !== null && value !== undefined) runWithoutRenameRefusal(view, () => view.setAttribute(entityId, plainName, String(value)));
   return null;
 }
 

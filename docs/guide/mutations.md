@@ -96,6 +96,8 @@ A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.
 
+Pending property and quantity edits move with a set when its `Name` attribute (named or positional `@2`) is changed, across all elements and types sharing that set, on undo/redo, and during `prepareMutationViewMerge`. Direct user or script renames throw `SetRenameConflictError` when moving a pending edit or deletion would collide with another set of the target name (or when clearing `Name` while edits are pending); undo, redo, `applyMutations` / `importMutations`, and remote room writes wrapped in `runWithoutRenameRefusal` never refuse—they move non-conflicting edits and leave conflicting ones under the old name with a warning.
+
 Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
 journal records. Add both cases to exhaustive `MutationType` handlers before
 upgrading to the release that introduces them. Selectors apply only to source sets. Selecting a locally created

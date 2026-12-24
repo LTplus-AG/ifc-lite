@@ -20,7 +20,7 @@ impl Overlay {
         let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
         let quantity = Quantity { name: name.to_string(), ty, value };
         if !in_base && !in_new {
-            self.put_new_qset(e, QSet { name: set.to_string(), quantities: vec![quantity] });
+            self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity] });
         } else if in_new {
             let qset = self.new_qsets.get_mut(&e).and_then(|s| s.iter_mut().find(|q| q.name == set)).expect("checked");
             match qset.quantities.iter_mut().find(|q| q.name == name) {
@@ -41,7 +41,7 @@ impl Overlay {
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             quantities.push(Quantity { name, ty, value });
         }
-        self.put_new_qset(e, QSet { name: set.to_string(), quantities: quantities.clone() });
+        self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
         for q in quantities {
             self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty) });
         }
@@ -211,7 +211,12 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    let text = json_to_js_string(value);
+                    if attr == "Name" {
+                        o.rename_set_edits(base, e, |o| o.set_attribute(e, attr, text));
+                    } else {
+                        o.set_attribute(e, attr, text);
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -227,7 +232,12 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    let slot = index as usize;
+                    if slot == ifc_lite_core::slot::IfcPropertySet::NAME.index() {
+                        o.rename_set_edits(base, e, |o| o.set_positional(e, slot, value.clone()));
+                    } else {
+                        o.set_positional(e, slot, value.clone());
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {

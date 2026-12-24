@@ -78,3 +78,7 @@ export { prepareMutationViewMerge } from './merge-overlay-state.js';
 export {
   removedMemberIds, renameHiddenIds, deletePassesThroughMember, memberHiddenByRemoval, type RenameHiddenIds,
 } from './rename-member-visibility.js';
+export {
+  SetRenameConflictError, runWithoutRenameRefusal,
+  type SetRenameConflictInfo, type SetRenameConflictReason,
+} from './renamed-set-edits.js';

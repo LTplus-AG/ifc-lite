@@ -58,6 +58,7 @@ mod record;
 mod refilter;
 mod refs;
 mod live_members;
+mod renamed_set_edits;
 mod retype;
 mod replay;
 mod rounded;

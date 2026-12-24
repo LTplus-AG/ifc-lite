@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::base::{pvt, qty, BaseSets, PSet, Prop, QSet, Quantity};
 use super::overlay::{Op, Overlay};
+use super::renamed_set_edits::live_qset_name;
 
 /// `computeSetClaims`: (set name, member name) -> claiming instance, and set
 /// name -> first instance, as indices into the base list.
@@ -79,7 +80,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
             }
         }
         if !members.is_empty() {
-            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), properties: members });
+            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), source: set.source, properties: members });
         }
     }
     for set in o.new_psets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
@@ -91,7 +92,16 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
 }
 
 pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec<QSet> {
-    let base_sets = base.qsets(e);
+    let base_sets: Vec<QSet> = base
+        .qsets(e)
+        .into_iter()
+        .map(|mut s| {
+            if let Some(id) = s.source {
+                s.name = live_qset_name(o, id, &s.name);
+            }
+            s
+        })
+        .collect();
     let (member_claim, first) =
         claims(base_sets.iter().map(|s| (s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())));
     let mut out = Vec::new();
@@ -136,7 +146,7 @@ pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
             }
         }
         if !members.is_empty() {
-            out.push(QSet { name: set.name.clone(), quantities: members });
+            out.push(QSet { name: set.name.clone(), source: set.source, quantities: members });
         }
     }
     for set in o.new_qsets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {

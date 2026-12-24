@@ -7,7 +7,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
-import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, runWithoutRenameRefusal, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
@@ -50,8 +50,11 @@ function snapshotView(
     ['ObjectType', (id: number) => portable.dataStore.entities.getObjectType(id)],
     ['Tag', (id: number) => portable.dataStore.entities.getTag?.(id) ?? ''],
   ] as const;
+  const deferredSetRenames: Array<() => void> = [];
   for (const [sourceId, roomId] of portable.ownerIds) {
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
+    const typeUpper = portable.dataStore.entities.getTypeName(sourceId).toUpperCase();
+    const isSetRecord = typeUpper === 'IFCPROPERTYSET' || typeUpper === 'IFCELEMENTQUANTITY';
     for (const [name, original] of attrs) {
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
@@ -59,9 +62,13 @@ function snapshotView(
         if (!originalValue) continue;
         const type = portable.dataStore.entities.getTypeName(sourceId);
         const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
-        if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
+        if (index >= 0) {
+          const apply = () => editor.setPositionalAttribute(sourceId, index, null);
+          if (isSetRecord && name === 'Name') deferredSetRenames.push(apply); else apply();
+        }
       } else if (typeof value === 'string' && value !== originalValue) {
-        view.setAttribute(sourceId, name, value);
+        const apply = () => view.setAttribute(sourceId, name, value);
+        if (isSetRecord && name === 'Name') deferredSetRenames.push(apply); else apply();
       }
     }
 
@@ -138,6 +145,7 @@ function snapshotView(
       editor.setPositionalAttribute(rotation.refDirectionId, 0, placement.refDirection);
     }
   }
+  if (deferredSetRenames.length > 0) runWithoutRenameRefusal(view, () => { for (const apply of deferredSetRenames) apply(); });
   return view;
 }
 

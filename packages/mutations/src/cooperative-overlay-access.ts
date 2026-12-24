@@ -19,6 +19,13 @@ interface OverlayAccess {
   matches(snapshot: OverlaySnapshot): boolean;
   /** `minNextExpressId` keeps a clear in the draft from handing out lower ids again. */
   draft(snapshot: OverlaySnapshot, minNextExpressId?: number): MutablePropertyView;
+  /** Rebase pending set edits in `snapshot` onto merged `Name` / `@2` overrides (#15089). */
+  rebaseSetRenames(
+    snapshot: OverlaySnapshot,
+    mergedAttributes: OverlaySnapshot['attributeMutations'],
+    mergedPositionals: OverlaySnapshot['positionalAttrMutations'],
+    renamedIds: ReadonlySet<number>,
+  ): { readonly snapshot: OverlaySnapshot; readonly movedKeys: ReadonlyMap<string, string> };
   /** `shapeless`: every edit in it is of such a kind; without it the publication counts as one that can change a shape. */
   publish(snapshot: OverlaySnapshot, changedIds?: ReadonlySet<number> | null, shapeless?: ShapelessEdit): void;
 }

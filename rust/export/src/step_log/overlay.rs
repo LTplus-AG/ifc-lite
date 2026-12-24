@@ -96,7 +96,7 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    fn set_prop(&mut self, e: u32, set: &str, name: &str, m: PropMut) {
+    pub(crate) fn set_prop(&mut self, e: u32, set: &str, name: &str, m: PropMut) {
         ordered_insert(self.prop_keys.entry(e).or_default(), (set.to_string(), name.to_string()));
         self.props.insert((e, set.to_string(), name.to_string()), m);
     }
@@ -132,11 +132,11 @@ impl Overlay {
         }
     }
 
-    fn new_pset(&mut self, e: u32, set: &str) -> Option<&mut PSet> {
+    pub(crate) fn new_pset(&mut self, e: u32, set: &str) -> Option<&mut PSet> {
         self.new_psets.get_mut(&e)?.iter_mut().find(|p| p.name == set)
     }
 
-    fn remove_new_pset(&mut self, e: u32, set: &str) -> Option<PSet> {
+    pub(crate) fn remove_new_pset(&mut self, e: u32, set: &str) -> Option<PSet> {
         let sets = self.new_psets.get_mut(&e)?;
         let at = sets.iter().position(|p| p.name == set)?;
         let removed = sets.remove(at);
@@ -158,7 +158,7 @@ impl Overlay {
 
     /// `Map.set(name, pset)` on an entity's new-set map: in place when the
     /// name is there, appended otherwise.
-    fn put_new_pset(&mut self, e: u32, pset: PSet) {
+    pub(crate) fn put_new_pset(&mut self, e: u32, pset: PSet) {
         let sets = self.new_psets.entry(e).or_default();
         match sets.iter_mut().find(|p| p.name == pset.name) {
             Some(slot) => *slot = pset,
@@ -235,7 +235,7 @@ impl Overlay {
         let in_base = self.base_has_set(base, e, set);
         let in_new = self.new_pset(e, set).is_some();
         if !in_base && !in_new {
-            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
+            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: vec![prop.clone()] });
         } else if in_new {
             let pset = self.new_pset(e, set).expect("checked above");
             match pset.properties.iter_mut().find(|p| p.name == prop.name) {
@@ -290,7 +290,7 @@ impl Overlay {
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
             properties.push(Prop { name, ty, value, unit, data_type });
         }
-        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
+        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: properties.clone() });
         for p in properties {
             self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }

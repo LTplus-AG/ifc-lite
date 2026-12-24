@@ -170,7 +170,7 @@ impl BaseSets<'_, '_> {
                 }
             }
             if !properties.is_empty() {
-                out.push(PSet { name, global_id, properties });
+                out.push(PSet { name, global_id, source: Some(pid), properties });
             }
         }
         out

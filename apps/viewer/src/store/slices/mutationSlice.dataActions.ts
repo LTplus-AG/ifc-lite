@@ -10,10 +10,12 @@
 
 import { registerOverlayView } from './register-overlay-view.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
+import { SetRenameConflictError, type Mutation, type PropertyValue } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
 import { positionCompletion } from '@/lib/geo/complete-position.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
@@ -34,6 +36,16 @@ type DataActions = Pick<MutationSlice,
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
+
+function reportSetRenameConflict(error: SetRenameConflictError): null {
+  const members = error.members.join(', ');
+  const key = error.reason === 'empty-name' ? 'notices.edit.setRenameEmpty'
+    : error.reason === 'added-member-conflict' ? 'notices.edit.setRenameAddedConflict'
+    : error.reason === 'deleted-target' ? 'notices.edit.setRenameDeletedTarget'
+    : 'notices.edit.setRenameConflict';
+  toast.error(translate(key, { from: error.before, to: error.after, members }));
+  return null;
+}
 
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
   // Georeferencing Mutations
@@ -270,7 +282,13 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     if (!view) return null;
 
     // An unset prior has no value to restore locally: the undo drops the overlay.
-    const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    let mutation: Mutation;
+    try {
+      mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
 
     set((state) => recordHistory(state, modelId, [mutation]));
 
@@ -327,7 +345,12 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
     const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
+    try {
+      editor.setPositionalAttribute(entityId, index, value);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
 
     const mutation: Mutation = {
       id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
@@ -347,7 +370,13 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // Same gate as setPositionalAttribute; one store update for the whole batch.
     if (updates.length === 0 || !canMutate(get(), modelId) || !writeView(get, modelId)) return null;
     const editor = getOrCreateStoreEditor(get, set, modelId);
-    return editor ? recordMutationBatch(set, modelId, positionalMutations(editor, modelId, updates), continuing) : null;
+    if (!editor) return null;
+    try {
+      return recordMutationBatch(set, modelId, positionalMutations(editor, modelId, updates), continuing);
+    } catch (error) {
+      if (error instanceof SetRenameConflictError) return reportSetRenameConflict(error);
+      throw error;
+    }
   },
 
   recordMutationBatch: (modelId, mutations, batchId) => recordMutationBatch(set, modelId, mutations, batchId),

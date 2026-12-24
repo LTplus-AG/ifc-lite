@@ -36,7 +36,10 @@ import { getSubsetEntityIds } from './subset-roots.js';
 import { buildRelDefinesByPropertiesIndex } from './step-property-set-index.js';
 import { collectPropertyAndQuantitySetMutations } from './step-property-set-collection.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
-import { type PropertySetContext } from './step-property-set-readers.js';
+import {
+  getCurrentQuantitySetName, getPropertySetName, getTypeOwnedHasPropertySetIds, type PropertySetContext,
+} from './step-property-set-readers.js';
+import { isTypeClass } from './type-owned-psets.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
@@ -150,7 +153,7 @@ export function collectModifications(
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
     const detachedSets: EffectiveChange[] = [];
-    collectEffectiveSetChanges(mutationView, entityPropMutations, renamedOwners, detachedSets);
+    collectEffectiveSetChanges(mutationView, entityPropMutations, entityQuantMutations, renamedOwners, detachedSets);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
 
     // Build a reverse index of IfcRelDefinesByProperties → (relId, psetId)
@@ -158,8 +161,10 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const setCtx = ctx.propertySetContext();
+    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(setCtx, pass.effective);
     definedRelations = relations;
+    collectRenamedSetTargets(pass, setCtx, mutationView, entityPropMutations, entityQuantMutations, relDefinesByEntity);
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
@@ -241,6 +246,7 @@ function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: 
 function collectEffectiveSetChanges(
   mutationView: MutablePropertyView,
   entityPropMutations: Map<number, Set<string>>,
+  entityQuantMutations: Map<number, Set<string>>,
   renamedOwners: Set<number>,
   detachedSets: EffectiveChange[],
 ): void {
@@ -262,15 +268,23 @@ function collectEffectiveSetChanges(
       detachedSets.push(change);
       continue;
     }
-    if (change.kind === 'property' && change.name) {
-      recordRenameRow(
-        change.entityId,
-        change.setName,
-        mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name),
-      );
+    if (change.kind === 'property') {
+      addSetTarget(entityPropMutations, change.entityId, change.setName);
+      if (change.name) {
+        recordRenameRow(
+          change.entityId,
+          change.setName,
+          mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name),
+        );
+      }
+      continue;
+    }
+    if (change.kind === 'quantity' || change.kind === 'qset-added' || change.kind === 'qset-deleted') {
+      addSetTarget(entityQuantMutations, change.entityId, change.setName);
       continue;
     }
     if (change.kind !== 'pset-added' && change.kind !== 'pset-deleted') continue;
+    addSetTarget(entityPropMutations, change.entityId, change.setName);
     for (const [, mut] of mutationView.getPropertyMutationsForSet?.(change.entityId, change.setName) ?? []) {
       recordRenameRow(change.entityId, change.setName, mut);
     }
@@ -284,6 +298,44 @@ function collectEffectiveSetChanges(
         addSetTarget(entityPropMutations, change.entityId, added.name);
         addSetTarget(entityPropMutations, change.entityId, added.renamedFrom);
       }
+    }
+  }
+}
+
+/** Include current names of renamed sets holding pending edits (also on type objects or value-unchanged edits). */
+function collectRenamedSetTargets(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityPropMutations: Map<number, Set<string>>,
+  entityQuantMutations: Map<number, Set<string>>,
+  relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>,
+): void {
+  const renamed = (id: number) => Boolean(
+    view.getPositionalMutationsForEntity?.(id)?.has(2)
+    || view.getAttributeMutationsForEntity?.(id).some(a => a.name === 'Name'),
+  );
+  const candidateIds = (entityId: number): number[] => {
+    const ids = (relDefinesByEntity.get(entityId) ?? []).map(r => r.psetId);
+    if (isTypeClass(pass.effective.typeOf(entityId))) {
+      for (const id of getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective)) ids.push(id);
+    }
+    return ids;
+  };
+  for (const [entityId, names] of entityPropMutations) {
+    for (const setId of candidateIds(entityId)) {
+      if (!renamed(setId)) continue;
+      const name = getPropertySetName(ctx, setId);
+      if (name && !names.has(name) && (view.getPropertyMutationsForSet?.(entityId, name).length ?? 0) > 0) names.add(name);
+    }
+  }
+  for (const [entityId, names] of entityQuantMutations) {
+    for (const setId of candidateIds(entityId)) {
+      if (!renamed(setId)) continue;
+      const name = getCurrentQuantitySetName(ctx, setId);
+      if (!name || names.has(name)) continue;
+      const set = view.getQuantitiesForEntity?.(entityId)?.find(s => s.name === name);
+      if (set?.quantities.some(q => view.getQuantityMutation?.(entityId, name, q.name) !== undefined)) names.add(name);
     }
   }
 }

@@ -10,6 +10,7 @@ import { mergeCompoundRecords, mergeJournals, recordedPositions } from './merge-
 import { assertCompatible } from './merge-conflicts.js';
 import { anchorRemovedRows } from './merge-removed-rows.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
+import { collectRenamedRecordIds } from './renamed-set-merge.js';
 import { attributeKey, propertyKey, quantityKey, type Mutation } from './types.js';
 
 function mapUnion<K, V>(lower: Map<K, V>, preferred: Map<K, V>): Map<K, V> {
@@ -111,21 +112,26 @@ function mergeSides(left: MergeSide, right: MergeSide): MergeSide {
   } };
 }
 
-function shadows(state: OverlaySnapshot, mutation: Mutation): boolean {
+function shadows(state: OverlaySnapshot, mutation: Mutation, movedKeys?: ReadonlyMap<string, string>): boolean {
   if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName) {
     return state.attributeMutations.has(attributeKey(mutation.entityId, mutation.attributeName));
   }
   if (!mutation.psetName || !mutation.propName) return false;
-  const target = [mutation.entityId, mutation.psetName, mutation.propName] as const;
   switch (mutation.type) {
     case 'CREATE_PROPERTY':
     case 'UPDATE_PROPERTY':
-    case 'DELETE_PROPERTY':
-      return state.propertyMutations.has(propertyKey(...target));
+    case 'DELETE_PROPERTY': {
+      const key = propertyKey(mutation.entityId, mutation.psetName, mutation.propName);
+      const moved = movedKeys?.get(key);
+      return state.propertyMutations.has(moved ? propertyKey(mutation.entityId, moved, mutation.propName) : key);
+    }
     case 'CREATE_QUANTITY':
     case 'UPDATE_QUANTITY':
-    case 'DELETE_QUANTITY':
-      return state.quantityMutations.has(quantityKey(...target));
+    case 'DELETE_QUANTITY': {
+      const key = quantityKey(mutation.entityId, mutation.psetName, mutation.propName);
+      const moved = movedKeys?.get(key);
+      return state.quantityMutations.has(moved ? quantityKey(mutation.entityId, moved, mutation.propName) : key);
+    }
     default:
       return false;
   }
@@ -139,16 +145,35 @@ export function prepareMutationViewMerge(preferred: MutablePropertyView, others:
   const live = cooperativeOverlay(preferred);
   const original = captureSnapshot(live);
   const shadowedBy = new Map<string, OverlaySnapshot>();
+  const movedByOwner = new Map<string, ReadonlyMap<string, string>>();
   const sources = [...new Set(others)].filter(view => view !== preferred).map(view => {
     const access = cooperativeOverlay(view);
     return { access, original: captureSnapshot(access), records: compoundRecords(view) };
   });
-  let side: MergeSide = { state: original, records: compoundRecords(preferred) };
+  // Compute combined Name/@2 overrides first so pending edits rebase onto merged set names (#15089).
+  let mergedAttributes = original.attributeMutations;
+  let mergedPositionals = original.positionalAttrMutations;
+  for (const source of sources) {
+    mergedAttributes = mapUnion(source.original.attributeMutations, mergedAttributes);
+    mergedPositionals = unionBuckets(source.original.positionalAttrMutations, mergedPositionals);
+  }
+  const renamedIds = sources.length > 0
+    ? collectRenamedRecordIds([original, ...sources.map(s => s.original)])
+    : new Set<number>();
+
+  const preferredState = renamedIds.size > 0
+    ? live.rebaseSetRenames(original, mergedAttributes, mergedPositionals, renamedIds).snapshot
+    : original;
+  let side: MergeSide = { state: preferredState, records: compoundRecords(preferred) };
   for (const source of sources) {
     const modelId = source.access.modelId;
     if (modelId === live.modelId || shadowedBy.has(modelId)) throw new Error('Conflicting overlay history owners.');
     shadowedBy.set(modelId, side.state);
-    side = mergeSides(side, { state: source.original, records: source.records });
+    const rebased = renamedIds.size > 0
+      ? live.rebaseSetRenames(source.original, mergedAttributes, mergedPositionals, renamedIds)
+      : { snapshot: source.original, movedKeys: new Map<string, string>() };
+    if (rebased.movedKeys.size > 0) movedByOwner.set(modelId, rebased.movedKeys);
+    side = mergeSides(side, { state: rebased.snapshot, records: source.records });
   }
 
   const merged = sources.length > 0 ? live.rebuild(side.state) : original;
@@ -156,7 +181,7 @@ export function prepareMutationViewMerge(preferred: MutablePropertyView, others:
   return {
     isShadowed(mutation: Mutation): boolean {
       const owner = shadowedBy.get(mutation.modelId);
-      return owner !== undefined && shadows(owner, mutation);
+      return owner !== undefined && shadows(owner, mutation, movedByOwner.get(mutation.modelId));
     },
     commit(): void {
       if (committed) return;

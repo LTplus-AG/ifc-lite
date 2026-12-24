@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcAttributeValue, Mutation, PropertyValue, StoreEditor } from '@ifc-lite/mutations';
+import { runWithoutRenameRefusal, type IfcAttributeValue, type Mutation, type PropertyValue, type StoreEditor } from '@ifc-lite/mutations';
 
 /**
  * Positional overrides written as ONE store update (#6232 perf).
@@ -21,18 +21,33 @@ export function positionalMutations(
   updates: ReadonlyArray<{ entityId: number; index: number; value: IfcAttributeValue }>,
 ): Mutation[] {
   const view = editor.getMutationView();
-  return updates.map(({ entityId, index, value }) => {
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
-    return {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-      timestamp: Date.now(),
-      modelId,
-      entityId,
-      attributeName: `@${index}`,
-      oldValue: (prior ?? null) as PropertyValue,
-      newValue: value as PropertyValue,
-    };
-  });
+  const applied: Array<{ entityId: number; index: number; prior: IfcAttributeValue | undefined }> = [];
+  const mutations: Mutation[] = [];
+  try {
+    for (const { entityId, index, value } of updates) {
+      const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
+      editor.setPositionalAttribute(entityId, index, value);
+      applied.push({ entityId, index, prior });
+      mutations.push({
+        id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        type: 'UPDATE_POSITIONAL_ATTRIBUTE',
+        timestamp: Date.now(),
+        modelId,
+        entityId,
+        attributeName: `@${index}`,
+        oldValue: (prior ?? null) as PropertyValue,
+        newValue: value as PropertyValue,
+      });
+    }
+    return mutations;
+  } catch (error) {
+    runWithoutRenameRefusal(view, () => {
+      for (let i = applied.length - 1; i >= 0; i--) {
+        const { entityId, index, prior } = applied[i];
+        if (prior === undefined) view.removePositionalMutation(entityId, index);
+        else editor.setPositionalAttribute(entityId, index, prior);
+      }
+    });
+    throw error;
+  }
 }

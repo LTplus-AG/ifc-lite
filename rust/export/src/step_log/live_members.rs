@@ -73,18 +73,22 @@ pub(crate) fn current_line<'a>(pass: &Pass<'_, 'a>, id: u32) -> Result<Option<Co
 
 /// An unwritable member list must not hide the set from a deletion. Defer
 /// its error to `refuse_unwritable_members` if regeneration still needs it.
-pub(crate) fn current_set_name(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+pub(crate) fn current_name(pass: &Pass<'_, '_>, id: u32, read: fn(&str) -> Option<String>) -> Option<String> {
     match current_line(pass, id) {
-        Ok(line) => line.and_then(|text| property_set_name(&text)),
+        Ok(line) => line.and_then(|text| read(&text)),
         Err(_) => {
             let slot = ifc_lite_core::slot::IfcPropertySet::NAME.index();
             if let Some(name) = attribute_edit(pass, id, slot, "Name") {
                 return name.map(str::to_owned);
             }
             pass.overlay.created(id).and_then(|e| e.attributes.get(slot)?.as_str().map(str::to_owned))
-                .or_else(|| pass.src.line(id).and_then(|text| property_set_name(&text)))
+                .or_else(|| pass.src.line(id).and_then(|text| read(&text)))
         }
     }
+}
+
+pub(crate) fn current_set_name(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    current_name(pass, id, property_set_name)
 }
 
 /// Member `id` as the export writes it, as `nativeSetLine` reads a set: a
@@ -267,7 +271,7 @@ pub(crate) fn live_set_members(
                     .entity(set)
                     .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
                     .unwrap_or_default();
-                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(set, &members) });
+                base.push(PSet { name: set_name.to_string(), global_id, source: Some(set), properties: reader.member_rows(set, &members) });
             } else {
                 continue;
             }

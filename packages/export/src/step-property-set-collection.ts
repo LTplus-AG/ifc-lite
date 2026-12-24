@@ -14,11 +14,11 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
-import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
+import { type PropertySetContext, getCurrentQuantitySetName, getPropertySetName, getTypeOwnedHasPropertySetIds } from './step-property-set-readers.js';
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase } from './step-overlay-property-base.js'; import { reconcileUnbackedQuantityRenames, renamedQuantityBaseProvider } from './step-renamed-quantity-rebase.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -275,69 +275,32 @@ export function collectPropertyAndQuantitySetMutations(
         ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id));
     }
   }
+  const activeQuantityView = exporterQuantityBase.has(quantityView)
+    ? reconcileUnbackedQuantityRenames(ctx, quantityView, entityQuantMutations, relDefinesByEntity) : quantityView;
+  const quantityCtx = activeQuantityView === quantityView ? ctx : { ...ctx, mutationView: activeQuantityView };
   for (const [entityId, qsetNames] of entityQuantMutations) {
-    // Same rule as the property loop above: a deleted entity removes nothing.
     if (pass.effective.isDeleted(entityId)) continue;
     pass.modifiedEntities.add(entityId);
-    // See the property loop above — an overlay-created entity is counted as
-    // new, not modified. The pset loop's own nomination no longer has to be
-    // excluded to avoid a double count: the ledger settles per ENTITY, so a
-    // host with both a pset and a qset edit counts once whatever is
-    // nominated. Nominating both buys the opposite — an accurate warning
-    // when the qset half is the half a delta cannot carry.
-    //
-    // Settled from effect like its property-set twin (#2474). The reachable
-    // no-op here is an UNDONE quantity-set creation whose name matches NO
-    // source set: `getMutations()` is append-only, so the `CREATE_QUANTITY`
-    // record still names the qset after `removeQuantityMutation` has taken
-    // it out of the overlay, and the generator below then finds nothing to
-    // write. The same undo against a COLLIDING name is not a no-op — it
-    // withholds the source set's lines — which is what the skip loop's
-    // `recordWithheld` below settles.
     if (!pass.isOverlayCreated(entityId) && pass.hasEmittableHostBytes(entityId)) {
       pass.modifications.nominate(entityId, 'quantity-set');
     }
 
-    const typeOwned = isTypeClass(pass.effective.typeOf(entityId));
-    const typeProjection = typeOwned
-      ? projectTypeQuantityEdits(pass, ctx, entityId, qsetNames, relDefinesByEntity.get(entityId) ?? []) : undefined;
-    const overlayBase = pass.isOverlayCreated(entityId)
-      ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
-    const allQsets = typeProjection?.qsets ?? mutationView.getQuantitiesForEntity(entityId,
-      overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true);
-    let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
-
-    const typeCopy = typeOwned
-      ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
-    if (typeCopy) relevantQsets = typeCopy.qsets;
-    // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
-    const sourceText = new Map<string, SourceSetText>();
-
-    // The names this export is actually WRITING a replacement for. The
-    // affected-name set is not the same thing: it comes from the session's
-    // append-only mutation history, which keeps naming a quantity set after
-    // an undo has taken it back out of the overlay, so a Ctrl+Z used to
-    // withhold a source `IfcElementQuantity` that nothing regenerated.
-    //
-    // A quantity-set REMOVAL is the one case where withholding WITHOUT a
-    // replacement is the intent rather than the bug. It had no public
-    // populator when #2487 wrote that rule, so the rule read "always the
-    // bug"; `MutablePropertyView.deleteQuantitySet` (#2508) gives it one,
-    // and the deleted set is now asked for by name below. Without that, the
-    // panel hid a base quantity set the exported file still carried.
-    const regeneratedQsetNames = new Set(relevantQsets.map((qset: QuantitySet) => qset.name));
-
-    // Skip original quantity set entities (IfcElementQuantity).
-    // Same per-entity index lookup as the property branch above.
-    // The source set each regenerated quantity set replaces, whose GlobalId it may keep (#12656).
-    const replaces: SourceSetMap = new Map();
     const rels = relDefinesByEntity.get(entityId);
+    const typeOwned = isTypeClass(pass.effective.typeOf(entityId));
+    const typeProjection = typeOwned ? projectTypeQuantityEdits(pass, quantityCtx, entityId, qsetNames, rels ?? []) : undefined;
+    const overlayBase = pass.isOverlayCreated(entityId) ? overlayPropertyBase(ctx, entityId, rels) : undefined;
+    const qBase = overlayBase?.quantities.length ? () => overlayBase.quantities : renamedQuantityBaseProvider(quantityCtx, activeQuantityView, entityId, rels);
+    const allQsets = typeProjection?.qsets ?? activeQuantityView.getQuantitiesForEntity(entityId, qBase, true);
+    let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
+    const typeCopy = typeOwned ? collectTypeQuantitySources(pass, quantityCtx, entityId, relevantQsets, qsetNames, detachments) : undefined;
+    if (typeCopy) relevantQsets = typeCopy.qsets;
+    const sourceText = new Map<string, SourceSetText>();
+    const regeneratedQsetNames = new Set(relevantQsets.map((qset: QuantitySet) => qset.name));
+    const replaces: SourceSetMap = new Map();
     if (rels && !typeOwned) {
       for (const { relId, psetId: relatedPsetId } of rels) {
-        // Empty set names are skipped upstream at step-collection.ts:135.
-        const qsetName = getElementQuantityName(ctx, relatedPsetId);
-        const deleted = qsetName !== null && qsetName.length > 0
-          && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
+        const qsetName = getCurrentQuantitySetName(quantityCtx, relatedPsetId);
+        const deleted = qsetName !== null && qsetName.length > 0 && activeQuantityView.isQuantitySetDeleted?.(entityId, qsetName) === true;
         const regenerated = qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName);
         if (regenerated) {
           const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);

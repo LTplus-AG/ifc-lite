@@ -37,6 +37,7 @@ interface TranslationScene {
   unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: Triple, max: Triple) => {
     minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number;
   };
+  clearUnfolded?: (id: number) => void;
 }
 
 export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number]): boolean {
@@ -59,6 +60,7 @@ export function translateSceneModel(scene: TranslationScene, modelIndex: number,
   for (const [id, pieces] of scene.pieces) {
     if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
     scene.bounds.delete(id);
+    scene.clearUnfolded?.(id);
     scene.evictHighlight(id);
     for (const piece of pieces) {
       if (seen.has(piece)) continue;
@@ -116,6 +118,7 @@ function placeSceneInstances(scene: TranslationScene, modelIndex: number): void 
       const world = scene.unionBounds(id, new DataView(cpu.instanceData), occ.byteOffset, cpu.canonicalAnchors, cpu.localMin, cpu.localMax);
       if (gpu.modelIndex === modelIndex) foldOccurrenceWorldBox(gpu, world);
     }
+    scene.clearUnfolded?.(id);
   }
 }
 

@@ -150,7 +150,8 @@ export function serializeEntitySubgraph(
     for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
   }
   // A colour or texture map names its shape; the shape does not name the map.
-  for (const id of presentationMapsOf(store, index, walked)) {
+  const maps = presentationMapsOf(store, view, index, walked);
+  for (const id of maps) {
     for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
   }
   const owningGrid = gridReferenceContext(index, (id) => writer.line(id, false), schema);
@@ -181,7 +182,9 @@ export function serializeEntitySubgraph(
     if (narrowed !== null) lines.set(id, narrowed);
   }
 
-  const ids = [...lines.keys()].sort((a, b) => a - b);
+  // By id, but the maps last and in their own order: the first one on a shape counts.
+  const mapIds = new Set(maps.filter((id) => lines.has(id)));
+  const ids = [...lines.keys()].filter((id) => !mapIds.has(id)).sort((a, b) => a - b).concat(...mapIds);
   const body = ids.map((id) => lines.get(id)).join('\n');
   const text = `${stepHeader(schema)}${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
   return { bytes: new TextEncoder().encode(text), ids: new Set(ids), unreadable: writer.unreadable };

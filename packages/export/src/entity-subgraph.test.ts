@@ -350,4 +350,31 @@ describe('colours per triangle and textures', () => {
     const created = editor.addEntity('IfcIndexedColourMap', ['#801', null, '#805', [2, 1]]).expressId;
     expect(idsOf(804).has(created), 'a map of this session').toBe(true);
   });
+
+  it('keep the order of the file, then of the session: the first map of a shape counts', async () => {
+    const other = '#809=IFCINDEXEDTRIANGLETEXTUREMAP((#815),#811,#816,((3,2,1),(3,2,1)));';
+    const store = await parse(model(0, [PRESENTATION, other]));
+    const { view, editor } = withEditor(store);
+    const first = editor.addEntity('IfcIndexedColourMap', ['#811', null, '#805', [2, 1]]).expressId;
+    const second = editor.addEntity('IfcIndexedColourMap', ['#811', null, '#805', [1, 2]]).expressId;
+    const text = new TextDecoder().decode(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).bytes);
+    const order = [...text.matchAll(/^#(\d+)=IFCINDEXED\w+MAP\(/gm)].map((match) => Number(match[1]));
+    expect(order).toEqual([817, 809, first, second]);
+  });
+
+  it('cost the same however many maps the rest of the model has', async () => {
+    const visits = async (others: number): Promise<number> => {
+      const rest = Array.from({ length: others }, (_, i) => `#${1_000_000 + 2 * i}=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3)),$);
+#${1_000_001 + 2 * i}=IFCINDEXEDCOLOURMAP(#${1_000_000 + 2 * i},$,#805,(1));`);
+      const store = await parse(model(0, [PRESENTATION, ...rest]));
+      const { view, editor } = withEditor(store);
+      const run = () => serializeEntitySubgraph(store, view, { targets: new Set([804]) });
+      run(); // The file's maps are read once.
+      editor.setPositionalAttribute(806, 3, [2, 1]);
+      const get = vi.spyOn(store.entityIndex.byId, 'get');
+      expect(held(run().ids)).toEqual(COLOURS);
+      return get.mock.calls.length;
+    };
+    expect(await visits(2_000)).toBe(await visits(2));
+  });
 });

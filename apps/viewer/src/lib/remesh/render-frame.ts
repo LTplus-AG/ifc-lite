@@ -30,11 +30,10 @@
  * appended meshes on its next reconcile, exactly as for a streamed batch.
  */
 
-import { CoordinateHandler, type CoordinateInfo, type MeshData, type RtcFrame } from '@ifc-lite/geometry';
+import { CoordinateHandler, type CoordinateInfo, type MeshData, type MeshTextureRef, type RtcFrame } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store/types';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
-import { attachTextureBitmaps, textureUrlBasename, type TextureBitmapStore } from '@/utils/textureResources';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 
@@ -67,14 +66,27 @@ export function applyLoadFrame(meshes: MeshData[], model: FederatedModel): void 
   }
 }
 
-/** Give `meshes` the decoded pictures the model's own meshes already show. */
-function attachLoadedPictures(meshes: MeshData[], model: FederatedModel): void {
-  if (!meshes.some((mesh) => mesh.textureRef && !mesh.textureBitmap)) return;
-  const pictures: TextureBitmapStore = new Map();
-  for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
-    if (textureRef && textureBitmap) pictures.set(textureUrlBasename(textureRef.url), textureBitmap);
+/** Per model, the decoded pictures its meshes have shown, by texture record and file name. */
+const shownPictures = new WeakMap<IfcDataStore, Map<string, ImageBitmap>>();
+const pictureKey = (ref: MeshTextureRef) => `${ref.textureId} ${ref.url}`;
+
+/** Give `meshes` the pictures the model's own meshes show for the same texture.
+ *  The meshes are searched only for a texture not met before. */
+function attachLoadedPictures(meshes: MeshData[], model: FederatedModel, store: IfcDataStore): void {
+  const bare = meshes.flatMap((mesh) => mesh.textureRef && !mesh.textureBitmap ? [{ mesh, key: pictureKey(mesh.textureRef) }] : []);
+  if (bare.length === 0) return;
+  let shown = shownPictures.get(store);
+  if (!shown) shownPictures.set(store, shown = new Map());
+  // A picture that was closed since has no size and cannot be drawn.
+  if (bare.some(({ key }) => !shown.get(key)?.width)) {
+    for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
+      if (textureRef && textureBitmap) shown.set(pictureKey(textureRef), textureBitmap);
+    }
   }
-  attachTextureBitmaps(meshes, pictures);
+  for (const { mesh, key } of bare) {
+    const picture = shown.get(key);
+    if (picture?.width) mesh.textureBitmap = picture;
+  }
 }
 
 export function baselineOf(mesh: MeshData): PreAlignmentMeshBaseline {
@@ -94,7 +106,7 @@ export async function toRenderFrame(
   georefMutations: GeorefMutationDataLike | undefined,
 ): Promise<RenderFrameResult> {
   applyLoadFrame(meshes, model);
-  attachLoadedPictures(meshes, model);
+  attachLoadedPictures(meshes, model, store);
   const status = model.federationAlignmentStatus;
   if (status !== 'same-crs' && status !== 'reprojected') return { ok: true, meshes };
 

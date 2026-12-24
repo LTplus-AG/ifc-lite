@@ -3,4 +3,4 @@
 "@ifc-lite/viewer": patch
 ---
 
-An element with colours per triangle or a texture keeps them after an edit. Moving it, copying it or placing a door or window in it drew it in one colour without its texture until the model was opened again. The saved file was not affected.
+An element with colours per triangle or a texture keeps them after an edit. Moving it, copying it or undoing a door in it drew it in one colour without its texture until the model was opened again. The saved file was not affected.

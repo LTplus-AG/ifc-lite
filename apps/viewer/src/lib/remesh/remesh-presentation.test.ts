@@ -81,11 +81,16 @@ describe('an imported wall keeps its colours per triangle and its texture', () =
     await assertSentWithPresentation(copy.expressId);
   });
 
-  it('when a door is placed in it', async () => {
+  // With the door in it the wall has one colour, as on a load: a cut rebuilds
+  // the corners the maps name. Without the door they must be there again.
+  it('when a door placed in it is undone', async () => {
     useViewerStore.getState().startCommand('door.place');
     click(3, 5);
+    await settleRemesh();
+    const cut = mesher.requests.splice(0).find((sent) => sent.targets.includes(MESH_WALL));
+    assert.match(new TextDecoder().decode(cut?.buffer), /=IFCRELVOIDSELEMENT\([^;]*,#130,/, 'the door cut the wall');
+    useViewerStore.getState().undo(MODEL_ID);
     await assertSentWithPresentation(MESH_WALL);
-    const text = new TextDecoder().decode(mesher.requests[0].buffer);
-    assert.match(text, /=IFCRELVOIDSELEMENT\([^;]*,#130,/, 'with the door\'s opening');
+    assert.doesNotMatch(new TextDecoder().decode(mesher.requests[0].buffer), /IFCRELVOIDSELEMENT/, 'the wall is whole again');
   });
 });

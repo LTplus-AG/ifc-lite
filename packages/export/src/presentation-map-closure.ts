@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { asSourceBytes, type IfcDataStore, type IfcSourceBytes } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { refGroupFromArg } from './reference-collector.js';
 import { readEntityArgs, type EntityByteRangeIndex } from './subset-entity-reader.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -51,26 +52,38 @@ function fileMapsByTarget(store: IfcDataStore): ReadonlyMap<number, readonly num
   return byTarget;
 }
 
-/** The live colour and texture maps of any of `geometry`, as the session has them now. */
+/**
+ * The live colour and texture maps of any of `geometry`, in the order a save
+ * writes them: file order, then this session's in the order it made them. Of
+ * two maps on one shape the mesher takes the first that it can read.
+ *
+ * After the first call for a model the cost follows `geometry` and the edits,
+ * not the number of maps in the file.
+ */
 export function presentationMapsOf(
   store: IfcDataStore,
+  view: MutablePropertyView | null,
   index: EffectiveEntityIndex,
   geometry: ReadonlySet<number>,
 ): number[] {
-  const candidates = new Set<number>();
+  // Edited records of any class: one may name another shape now, or be a map only now.
+  const candidates = new Set(view?.getAttributeOverrideEntityIds());
   const ofFile = fileMapsByTarget(store);
-  if (ofFile.size > 0) {
-    for (const id of geometry) for (const map of ofFile.get(id) ?? []) candidates.add(map);
-  }
-  for (const type of PRESENTATION_MAP_TYPES) {
-    for (const id of index.byType.get(type) ?? []) {
-      if (index.isOverlayCreated(id) || index.hasSourceMutation?.(id)) candidates.add(id);
-    }
+  for (const id of geometry) {
+    for (const map of ofFile.get(id) ?? []) candidates.add(map);
+    for (const { expressId } of view?.getNewEntitiesReferencing(id) ?? []) candidates.add(expressId);
   }
   const types: readonly string[] = PRESENTATION_MAP_TYPES;
-  return [...candidates].filter((id) => {
+  const maps = [...candidates].filter((id) => {
     if (!types.includes(index.typeOf(id) ?? '')) return false;
     const target = presentationMapTarget(store.source, index, id);
     return target !== undefined && geometry.has(target);
   });
+  const place = (id: number): [created: number, at: number] => index.isOverlayCreated(id)
+    ? [1, view?.getNewEntityCreationOrder(id) ?? id]
+    : [0, index.get(id)?.byteOffset ?? 0];
+  return maps
+    .map((id) => ({ id, place: place(id) }))
+    .sort((a, b) => a.place[0] - b.place[0] || a.place[1] - b.place[1])
+    .map(({ id }) => id);
 }

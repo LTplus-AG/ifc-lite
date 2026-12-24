@@ -55,11 +55,13 @@ function placementAndColour(meshes) {
   return meshes.map((mesh) => `${Array.from(mesh.color)}@${Array.from(mesh.origin ?? [0, 0, 0])}`).join('|');
 }
 
-/** The texture each mesh shows and where: `-` when it has none. */
+/** The texture each mesh shows, how it repeats and where: `-` when it has none. */
 function textures(meshes) {
   return meshes.map((mesh) => {
-    const image = mesh.textureRef?.url || mesh.textureUrl || ((mesh.texture?.rgba ?? mesh.textureRgba)?.length ? 'embedded' : '');
-    return image ? `${image}@${Array.from(mesh.uvs ?? [])}` : '-';
+    const rgba = mesh.texture?.rgba ?? mesh.textureRgba;
+    const image = mesh.textureRef?.url || mesh.textureUrl || (rgba?.length ? `pixels ${Array.from(rgba)}` : '');
+    const from = mesh.textureRef ?? mesh.texture ?? { repeatS: mesh.textureRepeatS, repeatT: mesh.textureRepeatT };
+    return image ? `${image} ${Boolean(from.repeatS)} ${Boolean(from.repeatT)} @${Array.from(mesh.uvs ?? [])}` : '-';
   }).join('|');
 }
 
@@ -86,7 +88,8 @@ function loadMeshes(api, bytes, frame) {
         try {
           const list = byId.get(mesh.expressId) ?? [];
           list.push({ positions: mesh.positions, indices: mesh.indices, color: mesh.color, origin: mesh.origin, geometryItemId: mesh.geometryItemId,
-            uvs: mesh.uvs, textureUrl: mesh.textureUrl, textureRgba: mesh.textureRgba });
+            uvs: mesh.uvs, textureUrl: mesh.textureUrl, textureRgba: mesh.textureRgba,
+            textureRepeatS: mesh.textureRepeatS, textureRepeatT: mesh.textureRepeatT });
           byId.set(mesh.expressId, list);
         } finally {
           mesh.free();
@@ -161,7 +164,7 @@ const FIXTURES = [
   },
 ];
 
-/** Colours per triangle, a texture, and each of them on a cut shape. */
+/** Colours per triangle (#17), a texture (#28), and each of them on a cut shape (#38, #57). */
 const PRESENTATION = new URL('../../tests/fixtures/synthetic-retained/f-t-face-set-presentation.ifc', import.meta.url);
 
 /** Register the re-mesh contracts. Async: parsing the fixtures is. */
@@ -192,16 +195,25 @@ export async function runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, 
     }
 
     {
-      const bytes = new Uint8Array(readFileSync(PRESENTATION));
-      const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
-      test('a re-meshed element keeps its colours per triangle and its texture', () => {
-        const load = loadMeshes(api, bytes);
-        const targets = targetsOf(store, load.byId);
-        const all = targets.map((id) => load.byId.get(id));
-        assert.ok(all.some((meshes) => new Set(meshes.map((mesh) => String(Array.from(mesh.color)))).size > 1), 'no element with several colours');
-        assert.ok(all.some((meshes) => textures(meshes).includes('checker.png')), 'no element with a texture');
-        assert.deepEqual(remeshDiffs(api, store, load, targets).diffs, []);
-      });
+      const file = readFileSync(PRESENTATION, 'utf8');
+      // The same shapes with a second map each, first in the file and higher by id.
+      const texture = /#22=(IFCINDEXEDTRIANGLETEXTUREMAP)\(\(#20\)(.*)/;
+      const doubled = file
+        .replace('#11=IFCINDEXEDCOLOURMAP', '#90=IFCINDEXEDCOLOURMAP(#9,1.,#10,(3,3,3,3,3,3,3,3,3,3,3,1));\n#11=IFCINDEXEDCOLOURMAP')
+        .replace(texture, "#91=IFCIMAGETEXTURE(.F.,.T.,$,$,$,'first.png');\n#92=$1((#91)$2\n$&");
+      for (const [name, text, picture, red] of [['its', file, 'checker.png', 4], ['the first of two', doubled, 'first.png', 1]]) {
+        const bytes = new TextEncoder().encode(text);
+        const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
+        test(`a re-meshed element keeps ${name} colours per triangle and texture`, () => {
+          const load = loadMeshes(api, bytes);
+          const reds = load.byId.get(17).find((mesh) => mesh.color[0] === 1 && mesh.color[1] === 0);
+          assert.equal(reds?.indices.length / 3, red, '#17: red triangles on load');
+          assert.ok(textures(load.byId.get(28)).startsWith(picture), '#28: its picture on load');
+          const targets = targetsOf(store, load.byId);
+          for (const id of [17, 28, 38, 57]) assert.ok(targets.includes(id), `#${id} meshed on load`);
+          assert.deepEqual(remeshDiffs(api, store, load, targets), { diffs: [], meshed: targets.length });
+        });
+      }
     }
 
     const first = join(FIXTURES_DIR, FIXTURES[0].path);

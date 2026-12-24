@@ -62,7 +62,9 @@ test-support = []
 # CI/census measurement, not a change to what any shipping build accepts. The
 # repo's own watertightness census reports a nonzero count of currently-torn
 # hosts on the un-gated default (see issue #3440's measurements), so enabling
-# this by default today would reject geometry that currently renders.
+# this by default today would reject geometry that currently renders. One
+# exception: a wall whose #635 box cuts are more open than the refused kernel
+# cuts keeps the kernel cuts, with the refusal recorded (#14533).
 csg_topology_gate = []
 # #3440 step 3, and NOT on by default either. Turns the edge-multiplicity check
 # (`edge_multiplicity_defects`: an undirected edge used by more than two

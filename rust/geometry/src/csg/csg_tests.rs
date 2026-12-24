@@ -721,6 +721,13 @@ fn topology_audit_grid_follows_the_processor_length_unit_7982() {
     mm.record_topology_tear(BoolOp::Difference, &mesh);
     assert_eq!(mm.take_failures(), vec![], "a 0.04 mm seam is not a tear in millimetres");
     assert!(!mm.topology_gate_reject(BoolOp::Difference, &mesh));
+    // The second cut of a wall reads the unit of the first (#14533).
+    #[cfg(feature = "csg_topology_gate")]
+    {
+        let keeping = mm.keeping_open_results();
+        assert!(!keeping.topology_gate_reject(BoolOp::Difference, &mesh));
+        assert_eq!(keeping.take_failures(), vec![], "still no tear in millimetres");
+    }
 
     let metres = ClippingProcessor::new();
     metres.record_topology_tear(BoolOp::Difference, &mesh);

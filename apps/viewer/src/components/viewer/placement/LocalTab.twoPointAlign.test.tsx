@@ -98,12 +98,15 @@ describe('two-point align panel (#11505)', () => {
     const alerts = () => [...ui.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
     const messages = new Set<string>();
     const mark = (unread: 'loading' | 'failed') => act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread }]]) } }));
-    for (const [locale, catalogue] of [['en', null], ['de', de], ['fr', fr], ['it', it_], ['ru', ru]] as const) {
-      if (catalogue) registerLocale(locale, catalogue);
-      act(() => setLocale(locale));
+    const clickLock = (locale: string) => {
       const lock = ui.querySelector<HTMLButtonElement>(`button[aria-label="${translate('repositionPanel.toggleLockAriaLabel', { action: translate('repositionPanel.lockAction'), name: 'scan' })}"]`);
       assert.ok(lock, locale);
       click(lock);
+    };
+    for (const [locale, catalogue] of [['en', null], ['de', de], ['fr', fr], ['it', it_], ['ru', ru]] as const) {
+      if (catalogue) registerLocale(locale, catalogue);
+      act(() => setLocale(locale));
+      clickLock(locale);
       const message = translate('notices.placement.stillLoading');
       assert.ok(alerts().includes(message), locale);
       messages.add(message);
@@ -117,6 +120,7 @@ describe('two-point align panel (#11505)', () => {
     act(() => setLocale('en'));
     assert.equal(messages.size, 10);
     assert.equal(placementFor(useViewerStore.getState().modelPlacement, 'scan').locked, false);
+    clickLock('en'); // a message that is shown stays in the language it was written in
     click(button(ui, 'Export placements'));
     assert.deepEqual(alerts(), [translate('notices.placement.stillLoading'), translate('notices.placement.stillLoading')], 'nor is it exported');
   });

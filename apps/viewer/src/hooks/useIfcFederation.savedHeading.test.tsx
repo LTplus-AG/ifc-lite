@@ -401,9 +401,12 @@ async function finishUnmovable(id: string) {
   state().updateModel(id, { loadState: 'complete', geometryResult: state().models.get(id)?.geometryResult ?? model(id, 1, null).geometryResult });
   await wait();
 }
-/** `id` stands where it was turned when it is opened from what is saved, in either order. */
-async function standsWhenReopened(id: string, locked = false) {
-  for (const order of [['far', id], [id, 'far']]) {
+/**
+ * `id` stands where it was turned when it is opened from what is saved. A new record can be read in either order. An old
+ * one does not say which frame it is from: it can only be read for certain when `id` stands in the frame it was saved in.
+ */
+async function standsWhenReopened(id: string, record: 'old' | 'new', locked = false) {
+  for (const order of record === 'old' ? [[id, 'far']] : [['far', id], [id, 'far']]) {
     await open(...order);
     assert.deepEqual([corners(id), placementFor(state().modelPlacement, id).locked], [TURNED, locked], order.join(', '));
   }
@@ -425,7 +428,7 @@ const COMMANDS: Array<[string, (id: string) => void]> = [
   ['import', (id) => state().importModelPlacements(manifestOf(id, { angle: 1, pivot: heading(id).pivot }))],
 ];
 it('#14889 the place of a loading model with an old record cannot be changed in any way before that can be read, and can afterwards', async () => {
-  const stored = await openOldRecord('block'), before = placementFor(state().modelPlacement, 'block');
+  const stored = await openOldRecord('block'), frame = key(), before = placementFor(state().modelPlacement, 'block');
   for (const [name, run] of COMMANDS) {
     assert.throws(() => run('block'), { message: STILL_LOADING }, name);
     assert.equal(placementFor(state().modelPlacement, 'block'), before, name);
@@ -444,9 +447,11 @@ it('#14889 the place of a loading model with an old record cannot be changed in 
   await finishUnmovable('block');
   assert.deepEqual([rounded(heading('block')), corners('block')], [{ angle: QUARTER, pivot: OWN }, TURNED]);
   assert.equal(localStorage.getItem(key()), stored, 'reading it changes nothing');
-  await standsWhenReopened('block');
+  await standsWhenReopened('block', 'old');
   for (const [name, run] of COMMANDS) {
-    await open('far', 'block');
+    localStorage.setItem(frame, stored); // the command before it was saved, a lock too
+    await open('block', 'far');
+    assert.equal(heading('block').angle, QUARTER, name);
     assert.doesNotThrow(() => run('block'), name);
     state().closeReposition();
   }
@@ -459,7 +464,7 @@ for (const [id, drawn] of [['post', false], ['wall', true]] as const) {
     state().setModelPositionLocked(id, true);
     await wait();
     assert.deepEqual([rounded(saved(id)!.rotation!), saved(id)?.locked, saved(id)?.pivotOffset], [{ angle: QUARTER, pivot: OWN }, true, [0, 0, 0]]);
-    await standsWhenReopened(id, true);
+    await standsWhenReopened(id, 'new', true);
   });
 }
 
@@ -482,7 +487,7 @@ for (const [name, id, end, stays] of [
     }
     assert.equal(localStorage.getItem(frame), stored);
     noteInstancedShardModel(id);
-    await standsWhenReopened(id);
+    await standsWhenReopened(id, 'old');
   });
 }
 
@@ -502,13 +507,13 @@ it('#14889 an old record is read again when its model is loaded again under the 
   await finishUnmovable('column');
   assert.deepEqual([rounded(heading('column')), corners('column'), localStorage.getItem(frame)], [{ angle: QUARTER, pivot: OWN }, TURNED, stored]);
   assert.equal(placementExportRefusal(state()), null);
-  await standsWhenReopened('column');
+  await standsWhenReopened('column', 'old');
 });
 
 it('#14889 a move begun before the old record of a loading model was found does not replace its heading', async () => {
-  const stored = await openOldRecord('stair'), found = state().models.get('stair')!;
+  const stored = await openOldRecord('stair');
   await open();
-  state().addModel({ ...found, sourceContentHash: undefined });
+  state().addModel({ ...model('stair', 1, null), loadState: 'streaming-geometry', sourceContentHash: undefined });
   state().addModel(roomModel());
   await wait();
   state().openReposition(['stair']);

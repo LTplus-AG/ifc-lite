@@ -88,14 +88,16 @@ fn copies_of_every_size_are_copies() {
 }
 
 #[test]
-fn a_mapping_far_from_the_product_may_round_once_more() {
+fn a_copy_under_a_mapping_is_not_compared() {
+    // A map 50 m out inside a map 50 m back adds up to no move at all, yet the
+    // vertices were rounded at 50 m. The product alone cannot tell, and a limit
+    // wide enough for 999 m would pass a cut of a tenth of a millimetre.
     let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
-    let mapped = |x: f64| {
-        let mut m = mat4::IDENTITY;
-        m[3] = x;
-        frame.placement(&InstanceMeta { local_transform: Some(m), ..meta(TURNED) }).unwrap().via
-    };
-    assert_eq!((mapped(-80.0), mapped(999.0)), (80.0, 999.0));
-    // From 1 km on the move is kept in f64 and allows nothing extra.
-    assert_eq!((mapped(1000.0), mapped(5e6)), (0.0, 0.0));
+    for x in [0.0, 50.0, 999.0, 5e6] {
+        let mut mapping = mat4::IDENTITY;
+        mapping[3] = x;
+        let mapped = InstanceMeta { local_transform: Some(mapping), ..meta(TURNED) };
+        assert!(frame.placement(&mapped).is_none(), "{x}");
+    }
+    assert!(frame.placement(&meta(TURNED)).is_some());
 }

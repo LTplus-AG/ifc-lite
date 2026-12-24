@@ -20,9 +20,6 @@ pub(super) struct BakedFrame([f64; 16]);
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Placement {
     pub(super) matrix: [f64; 16],
-    /// How far the item's mapping moves the vertices before the product's
-    /// placement does, in metres: meshing rounds to f32 there once more.
-    pub(super) via: f64,
 }
 
 /// A mesh as the pipeline hands it out: IFC axes, positions relative to `origin`.
@@ -41,30 +38,25 @@ impl BakedFrame {
 
     /// From the shape's Y-up coordinates to its place (row-major), or `None`
     /// for a sheared copy, which gets its own triangles.
+    ///
+    /// Also `None` for a copy under a mapping. Meshing rounds such a copy to
+    /// f32 once per mapping level, and only the product of the levels is known
+    /// here, so no honest limit exists to compare it by. Mapped copies come as
+    /// uses of their shape, which need no comparison.
     pub(super) fn placement(&self, meta: &InstanceMeta) -> Option<Placement> {
-        if !meta.instanceable || meta.canonical_transform.is_some() {
+        if !meta.instanceable || meta.canonical_transform.is_some() || meta.local_transform.is_some() {
             return None;
         }
-        let mut placement = self.placement_of(&compose_world_meta(meta))?;
-        if let Some(mapping) = &meta.local_transform {
-            let far = [3, 7, 11].iter().fold(0.0, |a: f64, &k| a.max(mapping[k].abs()));
-            // A longer move is kept in the mesh's f64 origin and rounds nothing.
-            placement.via = if far < MAPPED_IN_F32_M { far } else { 0.0 };
-        }
-        Some(placement)
+        self.placement_of(&compose_world_meta(meta))
     }
 
     /// [`Self::placement`] from a composed world placement (native, row-major).
     pub(super) fn placement_of(&self, world: &[f64; 16]) -> Option<Placement> {
         let matrix = mat4::mul(&mat4::mul(&self.0, world), &frame::YUP_TO_ZUP);
         axis_scales(&matrix)?;
-        Some(Placement { matrix, via: 0.0 })
+        Some(Placement { matrix })
     }
 }
-
-/// The router keeps mapped moves from this length on in the f64 origin
-/// (`LARGE_MAPPED_ORIGIN_M` in the geometry crate).
-const MAPPED_IN_F32_M: f64 = 1000.0;
 
 /// Lengths of the three columns if they stand at right angles; `None` for a
 /// shear or a collapsed axis. A mirror passes.
@@ -111,7 +103,7 @@ pub(super) fn is_copy(source: Triangles<'_>, placed: Triangles<'_>, placement: &
         let turned = if size > 0.0 { turned.map(|c| c / size) } else { turned };
         let bend = length(std::array::from_fn(|k| turned[k] - nb[k]));
         let stored = (0..3).fold(0.0, |m: f64, k| m.max(a[k].abs() * scales[k]).max(b[k].abs()));
-        let limit = (stored * tol::F32_ULP_8).max(1e-6) + placement.via * tol::F32_ULP_REL;
+        let limit = (stored * tol::F32_ULP_8).max(1e-6);
         // Written so that a NaN on either side fails.
         Some(stored.is_finite() && distance <= limit && bend <= NORMAL_TOL)
     };

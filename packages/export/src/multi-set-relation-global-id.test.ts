@@ -71,6 +71,17 @@ describe('#14648 the GlobalId of a relation a split adds', () => {
     expect(await nameOfTheSplit(source(), editor => editor.addEntity('IfcGroup', [DERIVED, null, null, null, null]))).toBe(NEXT);
   });
 
+  it.each<[string, (editor: StoreEditor) => void]>([
+    ['by position', editor => editor.setPositionalAttribute(2, 0, DERIVED)],
+    ['by name', editor => editor.getMutationView().setAttribute(2, 'GlobalId', DERIVED)],
+    ['on a record created in the session', editor => {
+      const group = editor.addEntity('IfcGroup', ['1FFFFFFFFFFFFFFFFFFF50', null, null, null, null]);
+      editor.setPositionalAttribute(group.expressId, 0, DERIVED);
+    }],
+  ])('passes over a GlobalId edited in the session %s', async (_, edit) => {
+    expect(await nameOfTheSplit(source(), edit)).toBe(NEXT);
+  });
+
   it('keeps the name when only a Name reads like it, or its record is deleted', async () => {
     expect(await nameOfTheSplit(source(`#41=IFCPROPERTYSINGLEVALUE('${DERIVED}',$,IFCLABEL('x'),$);\n`))).toBe(DERIVED);
     expect(await nameOfTheSplit(source(`#41=IFCGROUP('${DERIVED}',$,$,$,$);\n`), editor => editor.removeEntity(41))).toBe(DERIVED);

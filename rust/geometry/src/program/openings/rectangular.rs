@@ -5,6 +5,7 @@
 //! captures nothing and the host defers to the exact kernel.
 use super::requests::{OpeningReady, OpeningReply, OpeningSource};
 use super::{protocol, source_option, OpeningOutput, OpeningPoll};
+use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::program::opening::{OpeningChild, OpeningProgram};
 use crate::router::voids::geom::{mesh_signed_volume, signed_permutation_map};
 use crate::router::voids::{ParamRectCut, RectParam};
@@ -204,12 +205,21 @@ impl<'a> Capture<'a> {
     }
 }
 
-/// Every box must map onto the host frame by a signed permutation.
+/// Every box must map onto the host frame by a signed permutation, and what is
+/// left of its turn may move no corner by more than the kernel's grid (#14855).
 pub(super) fn share_frame(host: &Matrix3<f64>, boxes: Vec<RectParam>) -> Option<Vec<RectParam>> {
     let rt = host.transpose();
     boxes
         .iter()
-        .all(|op| signed_permutation_map(&(rt * op.r), 1.0e-3).is_some())
+        .all(|op| {
+            let turn = rt * op.r;
+            signed_permutation_map(&turn, 1.0e-3).is_some_and(|map| {
+                (0..3).all(|i| {
+                    let moved = |j: usize| if j == map[i].0 { 0.0 } else { turn[(i, j)].abs() * op.half[j] };
+                    moved(0) + moved(1) + moved(2) <= SNAP_GRID
+                })
+            })
+        })
         .then_some(boxes)
 }
 

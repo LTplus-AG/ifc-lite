@@ -74,6 +74,9 @@ impl Execution {
                         .as_ref()
                         .unwrap_or(authored);
                 }
+                if let (HostStage::Prism, Ok("exact")) = (stage, std::env::var("R1X").as_deref()) {
+                    if ctx.openings.iter().any(|op| flat_contact::crosses_host_face(&mesh, op)) { continue; }
+                }
                 match stage.try_cut(self, &mesh, ctx, element_id) {
                     Some(Cut::OneBody { mesh: active, sibling }) => {
                         mesh = active;

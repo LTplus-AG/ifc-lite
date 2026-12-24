@@ -199,3 +199,41 @@ fn independently_tilted_authored_cut_11604() {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     });
 }
+
+#[test]
+#[ignore]
+fn r1_probe() {
+    cases::each(|id, content, expected, _, _| {
+        let (mesh, _) = fixture_host(&content, false);
+        let now = Cut::measure(&mesh, expected);
+        println!("R1 {id} {:.4} {} {} {}", now.error_litres, now.edges[0], now.edges[2], now.edges[3]);
+    });
+}
+
+/// #14853: a recess turned against its wall by less than 1° removes its own
+/// volume, not that of its bounds along the axes, and leaves the wall closed.
+#[test]
+fn a_slightly_turned_recess_removes_its_own_volume_14853() {
+    both_routes("a_slightly_turned_recess_removes_its_own_volume_14853", |route| {
+        let mut failures = Vec::new();
+        let mut total = 0;
+        cases::each(|id, content, expected, _, aligned| {
+            // The three-opening walls belong to #11604.
+            if aligned || id.starts_with("mixed/") {
+                return;
+            }
+            total += 1;
+            let (mesh, _) = fixture_host(&content, false);
+            let now = Cut::measure(&mesh, expected);
+            // 50 um over the 1 m2 floor: what rounding to the grid can move it.
+            if !(now.error_litres.abs() <= 0.05) || now.edges[0] != 0 || now.edges[2] != 0 {
+                failures.push(format!(
+                    "{route} {id}: {:+.3} l, unmatched {} exact / {} at 1 mm",
+                    now.error_litres, now.edges[0], now.edges[2]
+                ));
+            }
+        });
+        eprintln!("[#14853] {route}: {} of {total} wrong", failures.len());
+        assert!(failures.is_empty(), "{} of {total}:\n{}", failures.len(), failures.join("\n"));
+    });
+}

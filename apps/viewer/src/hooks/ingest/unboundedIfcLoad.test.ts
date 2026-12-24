@@ -10,6 +10,8 @@ import { createElement } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
+import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { isStaleDeploymentError } from '@/lib/stale-deployment.js';
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
@@ -25,6 +27,7 @@ const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 
 afterEach(() => {
   cleanup();
+  for (const { id } of getToasts()) dismiss(id);
   setGlobalRendererRef({ current: previousRenderer });
   for (const [key, descriptor] of [['gpu', gpu], ['storage', storage]] as const) {
     if (descriptor) Object.defineProperty(navigator, key, descriptor);
@@ -34,11 +37,11 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'Worker');
 });
 
-function harness(signal = new AbortController().signal) {
+function harness(signal = new AbortController().signal, fallbackAllowed = false) {
   const errors: { message: string; code: string; retry: unknown }[] = [];
   let settled = 0, begun = 0;
   const load = loadUnboundedIfc({
-    file: new File(['ISO-10303-21;'], 'large.ifc'), modelId: 'large', signal, isCurrent: () => !signal.aborted,
+    file: new File(['ISO-10303-21;'], 'large.ifc'), modelId: 'large', signal, fallbackAllowed, isCurrent: () => !signal.aborted,
     begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
     onError: (message, code, retry) => { errors.push({ message, code, retry }); },
   });
@@ -1485,6 +1488,55 @@ for (const [what, code, says, ask] of [
     mock.timers.reset();
   }
 });
+
+for (const missing of ['OPFS worker', 'IFC scanner worker']) it(`never loads a file whole because the script of the ${missing} is missing (#14928)`, async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('missing-script.ifc');
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const Served = globalThis.Worker as unknown as new () => { postMessage(msg: { id?: number }): void; onerror?: (event: Event) => void };
+    // The storage worker numbers its requests, the scanner does not. A browser fires a plain event for a 404.
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      override postMessage(msg: { id?: number }) {
+        if ((msg.id !== undefined) === (missing === 'OPFS worker')) queueMicrotask(() => this.onerror?.(new Event('error')));
+        else super.postMessage(msg);
+      }
+    } });
+    setGlobalRendererRef({ current: makeStubRenderer(device).renderer });
+    const errors: string[] = [];
+    try {
+      // The loader's own rule for missing files takes it from here: a notice or the error card, never the ordinary load.
+      await assert.rejects(loadUnboundedIfc({
+        file: fixture.file, modelId: 'missing-script', signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+        begin: () => addStreamingModel('missing-script'), publish: () => {}, settle: () => {}, onError: message => { errors.push(message); },
+      }), isStaleDeploymentError);
+      assert.deepEqual([errors, getToasts()], [[], []]);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+for (const [why, prepare, says] of [
+  ['the WebGPU view is missing', () => { Reflect.deleteProperty(navigator, 'gpu'); setGlobalRendererRef(null); }, /streams .*WebGPU 3D view.*whole file is loaded/],
+  ['the storage cannot be used', () => serveRoom(undefined), /streams .*browser storage, which cannot be used.*whole file is loaded/],
+  ['the storage is too small', () => serveRoom({ quota: 0.9 * GIB, usage: 0.7 * GIB }), /needs far less memory.*takes 512 MiB .* only use 205 MiB.*whole file is loaded/],
+] as const) it(`says why a large file is loaded whole when ${why} (#14928)`, async () => {
+  withWebGPU();
+  setGlobalRendererRef({ current: readyRenderer });
+  prepare();
+  const run = harness(undefined, true);
+  assert.equal(await run.load, 'fallback');
+  assert.deepEqual(run.errors, []);
+  assert.equal(getToasts().length, 1);
+  assert.match(getToasts()[0]!.message, says);
+});
+
+function serveRoom(room: { quota: number; usage: number } | undefined) {
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: room && { getDirectory: async () => ({}), estimate: async () => room } });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { postMessage() {} terminate() {} } });
+}
 
 for (const [what, value, code, retry, says] of [
   ['has no workers', undefined, 'unbounded_storage_unsupported', null, /cannot store the working files/],

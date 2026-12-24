@@ -17,6 +17,7 @@
  */
 
 import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
+import { MissingWorkerScriptError } from './opfs-storage-error.js';
 
 export type UnboundedStorageFailureReason =
   | 'opfs-unsupported'
@@ -258,6 +259,8 @@ export async function checkUnboundedStorageSupport(
     try {
       syncOk = await env.probeSyncAccessHandle();
     } catch (error) {
+      // That says nothing about the browser. The file of the viewer is missing (#14928).
+      if (error instanceof MissingWorkerScriptError) throw error;
       // An error or silence can pass. Only the answer `false` means that the browser has no such files.
       const message = error instanceof Error ? error.message : String(error);
       const reason = error instanceof Error && error.name === 'QuotaExceededError' ? 'storage-full' : 'storage-failed';

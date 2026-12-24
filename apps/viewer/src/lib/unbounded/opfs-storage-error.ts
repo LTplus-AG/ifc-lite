@@ -50,6 +50,22 @@ export class OpfsSilenceError extends OpfsRequestError {
   override get storageLost(): boolean { return true; }
 }
 
+/**
+ * The script of a worker, or one that it imports, could not be loaded. Worded as the engine words it for its own
+ * workers, so that the viewer's one rule for its missing files applies (`isStaleDeploymentError`, #14702).
+ */
+export class MissingWorkerScriptError extends Error {
+  constructor(worker: string) {
+    super(`${worker} failed: worker script failed to load (possibly a stale deployment)`);
+    this.name = 'MissingWorkerScriptError';
+  }
+}
+
+/** Why a worker stopped. A browser fires a plain event for a missing script, and one with a `message` for code that failed. */
+export function workerFailure(event: Event, worker: string): Error {
+  return 'message' in event ? new Error(String(event.message || `${worker} failed`)) : new MissingWorkerScriptError(worker);
+}
+
 function requestError(error: unknown): OpfsRequestError | undefined {
   // The scan driver adds a failed rollback to the error that caused it.
   const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;

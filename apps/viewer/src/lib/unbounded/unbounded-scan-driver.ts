@@ -4,6 +4,7 @@
 
 import { serializeBlocksToBuffer } from './entity-block-index.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
+import { workerFailure } from './opfs-storage-error.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
 import {
@@ -53,7 +54,7 @@ function exchange<T>(
     function abort() { fail(signal.reason); }
     if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
-    worker.onerror = event => fail(new Error(event.message || 'IFC scanner worker failed'));
+    worker.onerror = event => fail(workerFailure(event, 'IFC scanner worker'));
     worker.onmessageerror = () => fail(new Error('Could not deserialize IFC scanner reply'));
     worker.onmessage = ({ data }: MessageEvent<ScanReply>) => {
       try {

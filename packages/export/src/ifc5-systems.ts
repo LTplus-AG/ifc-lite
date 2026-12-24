@@ -31,9 +31,14 @@ function memberships(dataStore: IfcDataStore, view: MutablePropertyView | null):
   };
   // A store without its source bytes keeps the relations it was parsed with.
   const readable = dataStore.source.byteLength ? dataStore : { ...dataStore, getEntity: () => null };
+  // @raw-entity-enumeration-ok the class in the source; `isRecord` also looks at the one the session gave it
+  const sourceType = (id: number): string | undefined => dataStore.entityIndex.byId.get(id)?.type;
+  /** Only these relations are resolved: the values of others do not matter here. */
+  const isRecord = (id: number, type?: string): boolean =>
+    [type, view?.getEntityTypeMutation(id)?.newType].some((name) => RECORDS.has(name?.toUpperCase() ?? ''));
   const edited = typeof view?.getNewEntities === 'function' ? resolveEffectiveRelationshipOverlay(readable, {
-    createdEntities: () => view.readNewEntities?.() ?? view.getNewEntities(),
-    mutatedEntityIds: () => view.getEditedEntityIds?.() ?? [],
+    createdEntities: () => (view.readNewEntities?.() ?? view.getNewEntities()).filter(({ expressId, type }) => isRecord(expressId, type)),
+    mutatedEntityIds: () => [...view.getEditedEntityIds?.() ?? []].filter((id) => isRecord(id, sourceType(id))),
     namedAttributes: (id) => view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
     positionalAttributes: (id) => view.getPositionalMutationsForEntity(id) ?? [],
     entityType: (id) => view.getEntityTypeMutation(id)?.newType,

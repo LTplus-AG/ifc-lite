@@ -60,7 +60,7 @@ import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
-import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
+import { applySourceLineMutationsReported, reportRefusedEdits } from './step-attribute-mutations.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { convertStepLineFlattening } from './schema-style-flatten.js'; import { noteRoundedRecord } from './rounded-records.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
@@ -229,7 +229,7 @@ export function writeSourceEntityLines(
         entityRef.type,
         pass.modifiedAttributes.get(expressId),
         pass.sourceSchema,
-        pass.overlayActive,
+        pass.overlayActive, undefined, pass.countSchema,
       );
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their
@@ -340,7 +340,7 @@ export function writeSourceEntityLines(
 
       // Past every branch that can withhold this line, so the pipeline's own
       // reports are now true statements about a record this pass is writing.
-      pass.warnings.push(...mutationWarnings);
+      reportRefusedEdits(pass, mutationWarnings);
 
       // A retype or a positional edit that CHANGED the line is what makes
       // this entity count; a named attribute edit was already nominated by

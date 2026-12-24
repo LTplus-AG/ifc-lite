@@ -132,6 +132,7 @@ interface BimFileAttachment {
 // the engine's own text, not a copy maintained in the generator:
 //   packages/data/src/file-schema-identifier.ts
 //   packages/sdk/src/namespaces/export.ts
+// Left out, as a script cannot use it: ExportStepOptions.onWarnings
 
 declare namespace BimExport {
   export interface ExportStepOptions {
@@ -139,12 +140,6 @@ declare namespace BimExport {
     filename?: string;
     includeMutations?: boolean;
     visibleOnly?: boolean;
-    /**
-     * Called once with what the export left out, changed or could not write, if
-     * there is anything. Without it, the headless SDK and the viewer print each
-     * line with `console.warn`; the viewer also shows a notice.
-     */
-    onWarnings?: (warnings: readonly string[]) => void;
   }
 
   /** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */

@@ -47,6 +47,7 @@ export function applyOverlayEntityOverrides(
   schemaVersion: IfcSchemaVersion,
   onRejected?: OnRejected,
   rounded?: RoundedSlots,
+  countSchema?: IfcSchemaVersion,
 ): string {
   const parsed = splitTopLevelStepArguments(argsText);
   if (parsed === null) {
@@ -93,7 +94,7 @@ export function applyOverlayEntityOverrides(
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
   for (const [index, value] of named) {
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
     // Overlay-created entities take the same rejection: a non-numeric REAL is
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
@@ -108,7 +109,7 @@ export function applyOverlayEntityOverrides(
     for (const [index, value] of positionalOverrides) {
       if (index < 0 || index >= args.length) continue;
       args[index] = noteSlot(rounded, index, (note) =>
-        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note));
+        serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
     }
   }
 

@@ -56,14 +56,15 @@ export function serializeAttributeSlot(
   value: IfcAttributeValue,
   version: IfcSchemaVersion,
   note?: NoteWhole,
+  countSchema?: IfcSchemaVersion,
 ): string {
-  const form = { note, registry: typeRegistry(version) };
+  const form = { note, registry: typeRegistry(version, countSchema) };
   if (isTypedMarker(value)) return serializeSlotValue(value, form);
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   try {
     return serializeSlotValue(value, {
-      ...form, real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index),
+      ...form, real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version, countSchema).has(index),
     });
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
@@ -135,12 +136,35 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
 
 /**
  * The schema registry of `version` when it differs from IFC4 (`IFC2X3` and
- * `IFC4X3`). Used for `{ typed }` values (`IFC4X3` made `IfcCountMeasure` an
- * INTEGER) and SELECT auto-qualification (`IFC2X3` boundary-condition slots
- * are plain REAL measures, not SELECTs, #14981). Undefined falls back to IFC4.
+ * `IFC4X3`), or when `countSchema` is `IFC4X3`. Used for `{ typed }` values
+ * (`IFC4X3` made `IfcCountMeasure` an INTEGER, #15053) and SELECT
+ * auto-qualification (`IFC2X3` boundary-condition slots are plain REAL
+ * measures, not SELECTs, #14981). Undefined falls back to IFC4.
  */
-export function typeRegistry(version: IfcSchemaVersion): SchemaRegistry | undefined {
-  return version === 'IFC2X3' || version === 'IFC4X3' ? getSchemaRegistryForVersion(version) : undefined;
+export function typeRegistry(version: IfcSchemaVersion, countSchema = version): SchemaRegistry | undefined {
+  return version === 'IFC2X3' || version === 'IFC4X3' || countSchema === 'IFC4X3'
+    ? registryWithCounts(version, countSchema)
+    : undefined;
+}
+
+const countRegistries = new Map<string, SchemaRegistry>();
+
+/**
+ * The registry of `version`, with `IfcCountMeasure` as `countSchema` declares
+ * it. A converted file has its attributes in the order of the source, but the
+ * finished file decides whether a count is whole (#15053).
+ */
+function registryWithCounts(version: IfcSchemaVersion, countSchema: IfcSchemaVersion): SchemaRegistry {
+  const [schema, counts] = [toDataSchemaVersion(version), toDataSchemaVersion(countSchema)];
+  const registry = getSchemaRegistryForVersion(schema);
+  if (schema === counts) return registry;
+  const key = `${schema}|${counts}`;
+  let combined = countRegistries.get(key);
+  if (!combined) {
+    const { IfcCountMeasure } = getSchemaRegistryForVersion(counts).types;
+    countRegistries.set(key, combined = { ...registry, types: { ...registry.types, IfcCountMeasure } });
+  }
+  return combined;
 }
 
 /** Whether `type` is INTEGER in `registry`, or a list of them: `IfcPositiveInteger[]`, `LIST [3:4] OF INTEGER`. */
@@ -160,14 +184,13 @@ const wholeSlotCache = new Map<string, ReadonlyMap<number, 'scalar' | 'list'>>()
  * (`IfcOwnerHistory.CreationDate`, IFC4X3's `IfcQuantityCount.CountValue`) or as
  * a list of them, nested or not (`IfcSite.RefLatitude`, `CoordIndex`): a
  * fraction there is rounded (#14819). Read from the schema of the file, as the
- * XSD types also allow a dateTime or a REAL for some.
+ * XSD types also allow a dateTime or a REAL for some. A count follows `countSchema`.
  */
-export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlyMap<number, 'scalar' | 'list'> {
-  const schema = toDataSchemaVersion(version);
-  const key = `${schema}|${entityType.toUpperCase()}`;
+export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion, countSchema = version): ReadonlyMap<number, 'scalar' | 'list'> {
+  const key = `${version}|${countSchema}|${entityType.toUpperCase()}`;
   const cached = wholeSlotCache.get(key);
   if (cached) return cached;
-  const registry = getSchemaRegistryForVersion(schema);
+  const registry = registryWithCounts(version, countSchema);
   const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
   const slots = new Map<number, 'scalar' | 'list'>();
   (entity?.allAttributes ?? entity?.attributes ?? []).forEach(({ type, isArray, isList, isSet }, i) => {
@@ -189,6 +212,7 @@ export function serializeEntityArgs(
   values: readonly IfcAttributeValue[],
   version: IfcSchemaVersion,
   rounded?: RoundedSlots,
+  countSchema?: IfcSchemaVersion,
 ): string {
-  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note))).join(',');
+  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note, countSchema))).join(',');
 }

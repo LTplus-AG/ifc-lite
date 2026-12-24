@@ -22,13 +22,13 @@ function nativeSetRecord(ctx: PropertySetContext, id: number, sourceSchema: IfcS
   const rounded: RoundedSlots = new Map();
   const created = ctx.mutationView?.getNewEntity?.(id);
   const original = created
-    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded)});`
+    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded, ctx.countSchema)});`
     : entityLineText(ctx, id);
   if (original === null) throw new Error(`Type quantity source #${id} is unreadable`);
   // @raw-entity-enumeration-ok original source type for canonical mutation serialization; created records use their authored type above
   return applySourceLineMutationsReported(ctx.applySourceLineMutations, warnings, id,
     original, created?.type ?? ctx.dataStore.entityIndex.byId.get(id)?.type ?? '', attributeMutations,
-    sourceSchema, ctx.mutationView !== null, rounded);
+    sourceSchema, ctx.mutationView !== null, rounded, ctx.countSchema);
 }
 
 export function decodeNativeSetLine(line: string, id: number): IfcEntity {
@@ -68,8 +68,8 @@ export function currentSetLine(ctx: PropertySetContext, id: number): string | nu
   return currentSetRecord(ctx, id)?.text ?? null;
 }
 
-/** {@link currentSetLine} with the values that were rounded in it. */
-export function currentSetRecord(ctx: PropertySetContext, id: number): Pick<SourceLineMutations, 'text' | 'rounded'> | null {
+/** {@link currentSetLine} with the values that were rounded in it. The edits it refused go to `refused`. */
+export function currentSetRecord(ctx: PropertySetContext, id: number, refused?: string[]): Pick<SourceLineMutations, 'text' | 'rounded'> | null {
   const view = ctx.mutationView;
   const attributes = view?.getAttributeMutationsForEntity?.(id) ?? [];
   const edited = view?.getNewEntity?.(id) || view?.getPositionalMutationsForEntity?.(id)?.size || attributes.length;
@@ -78,5 +78,5 @@ export function currentSetRecord(ctx: PropertySetContext, id: number): Pick<Sour
     // A retype alone still goes through the overlay; an unreadable source stays null.
     if (line === null || !view?.getEntityTypeMutation?.(id)) return line === null ? null : { text: line };
   }
-  return nativeSetRecord(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
+  return nativeSetRecord(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])), refused);
 }

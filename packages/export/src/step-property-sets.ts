@@ -32,7 +32,7 @@ import {
 } from './type-owned-psets.js';
 import { recordSourceLineDelivery } from './delta-modification-ledger.js';
 import { noteRoundedRecord } from './rounded-records.js';
-import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
+import { applySourceLineMutationsReported, reportRefusedEdits } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
 import { freshSetGlobalIds, keptSourceGlobalIds, type SourceSetIds } from './step-pset-copy-on-write.js';
@@ -116,7 +116,11 @@ export function generatePropertyAndQuantitySetEntities(
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
-    for (const { id, type, rounded } of newEntities.memberCopies) noteRoundedRecord(pass, id, type, rounded);
+    for (const { id, type, rounded, refused } of newEntities.memberCopies) {
+      noteRoundedRecord(pass, id, type, rounded);
+      // A shared property is copied more than once, and its own record may have said it already.
+      reportRefusedEdits(pass, refused.filter((message) => !pass.refusedEditWarnings.includes(message)));
+    }
     pass.warnings.push(...newEntities.changedValues.map(({ message }) => message));
     pass.changedValues.push(...newEntities.changedValues);
     // Replacement content for this host actually landed, so a delta really
@@ -228,23 +232,27 @@ export function generatePropertyAndQuantitySetEntities(
       // ids (`rewrittenEntityIds`) — a refusal reported only there would be
       // silent for exactly the entities this branch owns, and a pass that
       // remembered one of the two warnings would be silent about the other.
+      const refused: string[] = [];
       mutated = applySourceLineMutationsReported(
         ctx.applySourceLineMutations,
-        pass.warnings,
+        refused,
         entityId,
         sourceLine,
         record.type,
         pass.modifiedAttributes.get(entityId),
         pass.sourceSchema,
         pass.overlayActive,
+        undefined,
+        pass.countSchema,
       );
+      reportRefusedEdits(pass, refused);
     }
     if (mutated === null) {
       // `willBeEmitted` already required real source bytes for a non-overlay
       // record, so this is only reachable with no source buffer at all —
       // in which case the source-iteration pass never ran either and there is
       // nothing to lose. Say it anyway; the pset edit is still going nowhere.
-      pass.warnings.push(typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes'));
+      reportRefusedEdits(pass, [typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes')]);
       // The line above IS the report, so the ledger must not add a second,
       // vaguer one blaming the delta format for a drop the format did not
       // cause.
@@ -288,7 +296,7 @@ export function generatePropertyAndQuantitySetEntities(
     // parseable as a STEP record at all. The entity must still come out:
     // `rewrittenEntityIds` made the source-iteration pass skip it, so
     // dropping the line here deletes the whole record from the file (#2469).
-    pass.warnings.push(typeOwnedPsetRewriteWarning(entityId, 'unparseable-line'));
+    reportRefusedEdits(pass, [typeOwnedPsetRewriteWarning(entityId, 'unparseable-line')]);
     // Same as the `no-source-bytes` branch: the property-set edit is
     // genuinely undelivered — the repoint is what would have delivered it and
     // it did not happen — but this warning already says so, precisely, so the

@@ -112,14 +112,15 @@ export function collectRenameSources(
   return { destination, memberDestination, renamedDestinations: destinations, moved, reused, metadata, unrecoverable };
 }
 
-/** A copied member record, with the values that were rounded in it. */
-export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots }
+/** A copied member record, with the values that were rounded in it and the messages about edits it refused. */
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots; refused: string[] }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */
 export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {
-  const current = currentSetRecord(ctx, source);
+  const refused: string[] = [];
+  const current = currentSetRecord(ctx, source, refused);
   const record = current && readStepSlots(current.text);
   if (!current || !record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
   const slots = [`'${escapeStepString(name)}'`, ...record.slots.slice(1)];
-  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded };
+  return { id, line: `#${id}=${record.type}(${slots.join(',')});`, type: record.type, rounded: current.rounded, refused };
 }

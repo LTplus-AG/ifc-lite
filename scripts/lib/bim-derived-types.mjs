@@ -98,6 +98,22 @@ function referencedTypeNames(node) {
   return names;
 }
 
+/** The text of `node` without the members named in `omitted`; a name it does not have is refused. */
+function withoutMembers(node, sourceFile, omitted) {
+  const start = node.getStart(sourceFile);
+  let body = node.getText(sourceFile);
+  const members = omitted.map(name => {
+    const member = node.members?.find(m => m.name?.getText(sourceFile) === name);
+    if (!member) throw new BimDerivedTypeError(`❌ '${node.name.text}' has no member '${name}' to omit from the script types.`);
+    return member;
+  });
+  // From the last one back, so the earlier positions stay valid.
+  for (const member of members.sort((a, b) => b.pos - a.pos)) {
+    body = body.slice(0, member.pos - start) + body.slice(member.end - start);
+  }
+  return body;
+}
+
 /**
  * The declaration's own text plus its JSDoc.
  *
@@ -105,11 +121,11 @@ function referencedTypeNames(node) {
  * declaration in a file that includes the MPL licence header — so take only the
  * LAST leading comment block, and only when it is JSDoc.
  */
-function declarationText(entry) {
+function declarationText(entry, omitted = []) {
   if (entry.text) return entry.text;
   const { node, sourceFile } = entry;
   const full = sourceFile.getFullText();
-  const body = node.getText(sourceFile);
+  const body = withoutMembers(node, sourceFile, omitted);
   const ranges = ts.getLeadingCommentRanges(full, node.getFullStart()) ?? [];
   const last = ranges[ranges.length - 1];
   if (!last) return body;
@@ -154,11 +170,12 @@ function derivedTypeGroupLines(root, group) {
     '// Extracted by the generator from the sources below — these declarations are',
     '// the engine\'s own text, not a copy maintained in the generator:',
     ...group.sources.map(source => `//   ${source}`),
+    ...Object.entries(group.omit ?? {}).map(([name, members]) => `// Left out, as a script cannot use it: ${members.map(m => `${name}.${m}`).join(', ')}`),
     '',
     `declare namespace ${group.namespace} {`,
   ];
   for (const entry of emitted) {
-    for (const line of declarationText(entry).split('\n')) {
+    for (const line of declarationText(entry, group.omit?.[entry.name]).split('\n')) {
       lines.push(line === '' ? '' : `  ${line}`);
     }
     lines.push('');

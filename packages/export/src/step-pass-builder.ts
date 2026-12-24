@@ -337,6 +337,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     newGeorefLines: [],
     warnings: [],
     georeferencingWarnings: [],
+    refusedEditWarnings: [],
     changedValues: [],
     roundedValues: [],
     slotFill: new Ifc2x3SlotFill(),

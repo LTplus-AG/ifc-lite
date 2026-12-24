@@ -47,6 +47,7 @@ import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
+import { reportRefusedEdits } from './step-attribute-mutations.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
@@ -73,6 +74,7 @@ export interface OverlayEntitiesContext {
     schemaVersion: ExportPass['sourceSchema'],
     onRejected?: OnRejected,
     rounded?: RoundedSlots,
+    countSchema?: ExportPass['countSchema'],
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -146,7 +148,7 @@ export function writeOverlayCreatedEntities(
       // Serialize against the AUTHORED layout (`entity.type`); retypeArgTokens
       // then re-lays the tokens out by name up to the effective class.
       const srcTokens = entity.attributes.map(
-        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note)),
+        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note, pass.countSchema)),
       );
       const { tokens } = retypeArgTokens(
         srcTokens,
@@ -158,7 +160,7 @@ export function writeOverlayCreatedEntities(
       argsText = tokens.join(',');
       rounded = retypeRoundedSlots(rounded, entity.type, effectiveType, pass.sourceSchema);
     } else {
-      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded);
+      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded, pass.countSchema);
     }
     // Edits made AFTER the create live in the overlay, never in the
     // authored payload (#2006). The source-iteration pass applies them to
@@ -199,8 +201,9 @@ export function writeOverlayCreatedEntities(
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
+        (attr, reason) => reportRefusedEdits(pass, [`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`]),
         rounded,
+        pass.countSchema,
       );
     }
     // Same copy-on-write narrowing as a source relation (#5794).

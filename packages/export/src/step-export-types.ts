@@ -186,7 +186,7 @@ export interface StepExportResult {
      */
     warnings: string[];
     /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[];
-    /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[];
+    /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[]; /** The `warnings` for an edit the export did not write: an attribute the class lacks, or a value or record it could not use (#15019). */ refusedEditWarnings?: string[];
   };
 }
 
@@ -371,7 +371,7 @@ export interface ExportPass {
   readonly relationSplits: Map<number, RelationSplit>; // shared rel → how it is written without the elements copied on write off its sets (#5794, #14583)
   readonly newGeorefLines: string[];
   readonly warnings: string[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
-  readonly georeferencingWarnings: string[]; // the `warnings` the georef phase added (stats.georeferencingWarnings)
+  readonly georeferencingWarnings: string[]; readonly refusedEditWarnings: string[]; // the `warnings` the georef phase and `reportRefusedEdits` added (the same names in `stats`)
   /** The slots an IFC2X3 downgrade must settle: `OwnerHistory` by reuse
    *  (#4686), every other required slot from the generated table (#4714). The
    *  owner history is settled by `export()` once `willBeEmitted` can answer,

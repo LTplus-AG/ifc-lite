@@ -180,7 +180,7 @@ export function useIfcCache() {
         }
 
         // Before anything draws: an entry with a shard that cannot be read throws, is deleted and the file is parsed.
-        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }); // an adoption drew its own
+        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }, cacheResult); // an adoption drew its own
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
@@ -326,7 +326,7 @@ export function useIfcCache() {
     geometry: GeometryData,
     sourceBuffer: ArrayBuffer | SharedArrayBuffer,
     fileName: string,
-    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined> } = {}
+    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined>; ownFrame?: boolean } = {}
   ): Promise<SnapshotEntry | null> => {
     // The raw source is never persisted (cacheTier.ts `planCacheWrite`): on
     // re-open the freshly read file buffer rehydrates the lazy accessors, so a
@@ -370,7 +370,7 @@ export function useIfcCache() {
         fileName,
         sourceBuffer.byteLength,
         undefined,
-        { lastModified, fullSourceHash, sourceContentKey: dataStore.source.contentKey ?? undefined },
+        { lastModified, fullSourceHash, ownFrame: options.ownFrame, sourceContentKey: dataStore.source.contentKey ?? undefined },
       );
       if (!write) return null;
       console.log(`[useIfcCache] ✓ Cache saved successfully (mtime=${lastModified ?? 'n/a'}, fullHash=${fullSourceHash ? 'yes' : 'no'})`);

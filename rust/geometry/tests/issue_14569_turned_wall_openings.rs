@@ -380,5 +380,49 @@ fn the_exact_route_removes_the_same_volumes() {
     let text = String::from_utf8_lossy(&run.stdout);
     text.lines().filter(|line| line.contains(" l, limit ")).for_each(|line| println!("exact {line}"));
     let failed = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success() && text.contains(" 4 passed"), "{failed}");
+    assert!(run.status.success() && text.contains(" 5 passed"), "{failed}");
+}
+
+/// A slanted plate beside the window, as a second shell of the same host. Its
+/// front face lies in the plane that crosses the window's near end at 0.57°,
+/// but its triangle ends 0.7 m from the window. The window keeps its own size.
+#[test]
+fn a_shell_beside_the_opening_does_not_widen_it() {
+    let mut failures = Vec::new();
+    for turn in [0.3, 0.5, 0.9] {
+        for body in [Body::SweptAcross, Body::SweptUp, Body::Triangles] {
+            for beside in [false, true] {
+                let wall = face_set(60, &[WALL]);
+                let (records, items) = if beside { (wall + &plate(70), "(#69,#79)") } else { (wall, "(#69)") };
+                let content = model_of(turn, "IFCWALL", &records, items, "Tessellation", &[(body, WINDOW, 0.0)]);
+                // Half of 3 m by 3 m, 50 mm thick.
+                let whole = volume(&WALL) + if beside { 0.225 } else { 0.0 };
+                let mut plate_and_wall = surface(&WALL) + surface_added(&WALL, &WINDOW);
+                plate_and_wall += if beside { 9.0 + 0.05 * (6.0 + 18.0f64.sqrt()) } else { 0.0 };
+                let limit = rounding(plate_and_wall, turn);
+                for local_frame in [false, true] {
+                    let (litres, open) = cut_error(&content, local_frame, whole - 0.2);
+                    let line = format!("{turn}° {body:?} plate={beside} local_frame={local_frame}: {litres:+.4} l, limit {limit:.4}, {open} open edges");
+                    println!("[shell] {line}");
+                    if litres.abs() > limit || open != 0 {
+                        failures.push(line);
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The plate: its corners are 3 m past the window's lower corner along the wall,
+/// up, or both, 100 mm in front of the wall at the window's middle.
+fn plate(id: u32) -> String {
+    let corner = |(u, v): (f64, f64), back: f64| format!("({:?},{:?},{:?})", 1.0 + u, -0.1 + 0.01 * (u - 0.5) - back, 1.0 + v);
+    let corners = [(0.0, 3.0), (3.0, 0.0), (3.0, 3.0)];
+    let points: Vec<_> = [0.05, 0.0].iter().flat_map(|&back| corners.map(|at| corner(at, back))).collect();
+    format!(
+        "#{id}=IFCCARTESIANPOINTLIST3D(({}),$);\n#{t}=IFCTRIANGULATEDFACESET(#{id},$,.T.,((1,2,3),(4,6,5),\
+         (2,1,4),(2,4,5),(3,2,5),(3,5,6),(1,3,6),(1,6,4)),$);\n",
+        points.join(","), t = id + 9,
+    )
 }

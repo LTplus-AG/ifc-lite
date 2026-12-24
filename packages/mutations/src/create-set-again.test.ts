@@ -29,16 +29,16 @@ const kinds = {
   },
 };
 
-it('finds the value that the list shows after another set took the row of a member', () => {
+it('keeps the value of a member when another set writes the same joined name', () => {
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor(() => [{ name: 'P', globalId: 'g', properties: [{ name: 'X:B', value: 0, type }] }]);
   view.createPropertySet(1, 'P', [{ name: 'X:B', value: 9, type }]);
   view.setProperty(1, 'P:X', 'B', 3, type);
-  expect(view.getForEntity(1).find(set => set.name === 'P')?.properties.map(p => p.value)).toEqual([0]);
-  expect(view.getPropertyValue(1, 'P', 'X:B')).toBe(0);
+  expect(view.getForEntity(1).find(set => set.name === 'P')?.properties.map(p => p.value)).toEqual([9]);
+  expect(view.getPropertyValue(1, 'P', 'X:B')).toBe(9);
 });
 
-it.each([['late', false], ['before', true]] as const)('leaves a row that another set can own when a quantity set is deleted, reader %s', (_when, first) => {
+it.each([['late', false], ['before', true]] as const)('deletes an added member of a quantity set and nothing of another set, reader %s', (_when, first) => {
   const view = new MutablePropertyView(null, 'm');
   const install = () => view.setQuantityExtractor(() => [['P', 'B'], ['P:X', 'A']].map(([name, member]) => ({ name, globalId: `g-${name}`, quantities: [{ name: member, value: 2, type: quantityType }] })));
   if (first) install();
@@ -46,8 +46,8 @@ it.each([['late', false], ['before', true]] as const)('leaves a row that another
   view.setQuantity(1, 'P', 'X:A', 7, quantityType);
   view.deleteQuantitySet(1, 'P');
   if (!first) install();
-  // As before #14735: a member of the session's own set goes with it, one added to a set of the file stays.
-  expect(view.getQuantitiesForEntity(1).find(set => set.name === 'P:X')?.quantities[0].value).toBe(first ? 7 : 2);
+  expect(view.getQuantityMutation(1, 'P', 'X:A')).toBeUndefined();
+  expect(view.getQuantitiesForEntity(1).find(set => set.name === 'P:X')?.quantities[0].value).toBe(2);
 });
 
 describe.each(['property', 'quantity'] as const)('creating a %s set again', kind => {

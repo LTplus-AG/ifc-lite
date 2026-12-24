@@ -1,0 +1,73 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** `Q:X` with the member `A` and `Q` with `X:A` are two values, also in the marks of the panel (#14841). */
+
+import '@/test/setup-dom.js';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { TooltipProvider } from '@/components/ui/tooltip.js';
+import { render, cleanup, click } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { useViewerStore } from '@/store';
+import { BsddCard } from './BsddCard.js';
+import { useSelectedEntityData } from './useSelectedEntityData.js';
+
+const realFetch = globalThis.fetch;
+const originalState = useViewerStore.getState();
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = realFetch;
+  useViewerStore.setState(originalState, true);
+});
+
+/** The panel's data for an element with these sets in the file. */
+function panelData(view: MutablePropertyView) {
+  let data: ReturnType<typeof useSelectedEntityData> | undefined;
+  function Panel() {
+    data = useSelectedEntityData({
+      selectedEntity: { modelId: 'm1', expressId: 10 }, modelQuery: null, activeDataStore: null, model: null, ifcDataStore: null,
+      mutationViews: new Map([['m1', view]]), mutationVersion: 1, overlayAwareQuery: {} as Parameters<typeof useSelectedEntityData>[0]['overlayAwareQuery'], editMode: false,
+    });
+    return null;
+  }
+  render(<Panel />);
+  assert.ok(data);
+  return data;
+}
+
+it('marks only the property that was edited', () => {
+  const view = new MutablePropertyView(null, 'm1');
+  view.setOnDemandExtractor(() => [['Q', 'X:A'], ['Q:X', 'A']].map(([name, member]) => ({
+    name, globalId: name, properties: [{ name: member, value: 1, type: PropertyValueType.Real }],
+  })));
+  view.setProperty(10, 'Q:X', 'A', 9, PropertyValueType.Real);
+  const marks = panelData(view).mergedProperties.map(set => [set.name, set.properties.map(p => [p.name, p.isMutated])]);
+  assert.deepEqual(marks, [['Q', [['X:A', false]]], ['Q:X', [['A', true]]]]);
+});
+
+it('offers a bSDD member that only another set has', async () => {
+  const view = new MutablePropertyView(null, 'm1');
+  for (const member of ['X:A', 'B']) view.setProperty(10, 'Pset', member, 1, PropertyValueType.Real);
+  for (const member of ['X:A', 'B']) view.setQuantity(10, 'Qto_Wall', member, 1, QuantityType.Count);
+  const { existingProps, existingQuants } = panelData(view);
+  const rows = [['Pset', 'B'], ['Pset:X', 'A'], ['Qto_Wall', 'B'], ['Qto_Wall:X', 'A']];
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWall', code: 'IfcWall', name: 'IfcWall', definition: 'A wall.',
+    classProperties: rows.map(([propertySet, name]) => ({ name, propertyCode: name, propertyUri: name, description: null, dataType: 'Real', propertySet, units: [] })),
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), editEnabled: true, mutationViews: new Map([['m1', view]]) });
+  const ui = render(<TooltipProvider><BsddCard entityType="IfcWall" modelId="m1" entityId={10} existingPsets={['Pset']} existingProps={existingProps} existingQsets={['Qto_Wall']} existingQuants={existingQuants} /></TooltipProvider>);
+  await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  const offered = rows.map(([set]) => {
+    const header = [...ui.querySelectorAll('button[aria-expanded]')].find(button => [...button.children].some(child => child.textContent === set));
+    assert.ok(header, `${set} is listed`);
+    if (header.getAttribute('aria-expanded') === 'false') click(header);
+    return [set, header.parentElement?.querySelector('button[aria-label="Add to element"]') != null];
+  });
+  assert.deepEqual(offered, [['Pset', false], ['Pset:X', true], ['Qto_Wall', false], ['Qto_Wall:X', true]]);
+});

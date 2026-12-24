@@ -27,6 +27,7 @@ import { relationshipPopulationUnavailable } from './effective-relationship-avai
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 import { effectiveStructuralData } from './effectiveStructuralData';
 import { selectedOverlayEntity } from './selectedOverlayEntity';
+import { memberKey } from './memberKey';
 import { mergePropertySetLists, type DisplayPropertySet } from './mergePropertySetLists';
 
 export interface UseSelectedEntityDataParams {
@@ -95,7 +96,7 @@ export function useSelectedEntityData({
       const mutatedKeys = new Set<string>();
       const newPsetNames = new Set<string>();
       for (const m of mutations) {
-        if (m.psetName && m.propName) mutatedKeys.add(`${m.psetName}:${m.propName}`);
+        if (m.psetName && m.propName) mutatedKeys.add(memberKey(m.psetName, m.propName));
         if (m.type === 'CREATE_PROPERTY_SET' && m.psetName) newPsetNames.add(m.psetName);
         if (m.type === 'CREATE_PROPERTY' && m.psetName) {
           const baseProps = entityNode?.properties() ?? [];
@@ -106,7 +107,7 @@ export function useSelectedEntityData({
         name: pset.name,
         ...(pset.globalId === PARAMETER_VALUES_SET ? { globalId: pset.globalId } : {}),
         properties: pset.properties.map((p) => ({
-          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`), type: p.type, dataType: p.dataType, unit: p.unit,
+          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(memberKey(pset.name, p.name)), type: p.type, dataType: p.dataType, unit: p.unit,
         })),
         isNewPset: !pset.predefined && newPsetNames.has(pset.name),
         ...(pset.predefined ? { predefined: true as const } : {}),
@@ -313,12 +314,12 @@ export function useSelectedEntityData({
 
   const existingProps = useMemo(() => {
     const keys = new Set<string>();
-    for (const pset of mergedProperties) for (const prop of pset.properties) keys.add(`${pset.name}:${prop.name}`);
+    for (const pset of mergedProperties) for (const prop of pset.properties) keys.add(memberKey(pset.name, prop.name));
     return keys;
   }, [mergedProperties]);
   const existingQuants = useMemo(() => {
     const keys = new Set<string>();
-    for (const qset of quantities) for (const q of qset.quantities) keys.add(`${qset.name}:${q.name}`);
+    for (const qset of quantities) for (const q of qset.quantities) keys.add(memberKey(qset.name, q.name));
     return keys;
   }, [quantities]);
   const existingAttributeNames = useMemo(() => {

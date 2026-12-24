@@ -238,16 +238,9 @@ it.each([false, true])('moves a colliding member in STEP (other deleted=%s)', as
 #10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A:B',$,(#9));
 #11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`, fixture.replace("'Width'", "'B:C'"));
   if (deleted) view.deleteProperty(1, 'A', 'B:C');
-  const move = () => view.renameProperty([1], path('A:B', 'C'), path('A', 'Result'));
-  if (deleted) {
-    const before = write();
-    expect(move).toThrow(/share a storage key/);
-    expect(write()).toBe(before);
-    return;
-  }
-  move();
+  view.renameProperty([1], path('A:B', 'C'), path('A', 'Result'));
   const step = write();
-  expect(step).toContain("IFCPROPERTYSINGLEVALUE('B:C','Nominal'");
+  expect(step.includes("IFCPROPERTYSINGLEVALUE('B:C','Nominal'")).toBe(!deleted);
   expect(step).toContain("IFCPROPERTYSINGLEVALUE('Result',$,IFCLABEL('second')");
   expect(step).not.toContain("'A:B'");
 });
@@ -381,7 +374,7 @@ it('matches reordered live extractor rows by expressId (#13362 code review 3)', 
   expect(out).toContain("IFCPROPERTYENUMERATEDVALUE('Size',$,(IFCLABEL('NEW')),#5)");
 });
 
-it('keeps a moved list intact when a colliding path is written (#13362 review 4904922500)', async () => {
+it('keeps a moved list intact when a path with the same joined name is written (#13362 review 4904922500, #14841)', async () => {
   const { view, write } = await setup(
     `#9=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('second'),$);
 #10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A:B',$,(#9));
@@ -396,12 +389,13 @@ it('keeps a moved list intact when a colliding path is written (#13362 review 49
   view.renameProperty([1], path('X', 'List'), path('A', 'B:C'));
   const provenance = view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom;
   expect(provenance).toMatchObject({ psetName: 'X', sourceId: 12, property: { name: 'List' } });
-  expect.soft(() => view.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
+  view.setProperty(1, 'A:B', 'C', 'new');
   expect.soft(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
-  expect.soft(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+  expect.soft(view.getPropertyValue(1, 'A:B', 'C')).toBe('new');
   const out = write();
   expect.soft(out).toContain("IFCPROPERTYLISTVALUE('B:C','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
-  expect(out).not.toContain("'A:B'");
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('new')");
+  expect(out).toContain("'A:B'");
 });
 
 // #13362 review round 8 finding 2
@@ -534,12 +528,12 @@ it('does not delete A:B.C or flatten its list when deleteProperty targets A.B:C 
 #11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`;
   const removal = await setup(removalExtra, source);
   removal.view.renameProperty([1], path('A:B', 'C'), path('Dest', 'List'));
-  expect.soft(() => removal.view.deleteProperty(1, 'A', 'B:C')).toThrow(/share a storage key/);
-  expect.soft(removal.view.getPropertyValue(1, 'A', 'B:C')).toBe(35);
+  expect.soft(removal.view.deleteProperty(1, 'A', 'B:C')).not.toBeNull();
+  expect.soft(removal.view.getPropertyValue(1, 'A', 'B:C')).toBeNull();
   expect.soft(removal.view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   const removalOut = removal.write();
   expect.soft(removalOut).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
-  expect.soft(removalOut).toContain("IFCPROPERTYSINGLEVALUE('B:C','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(removalOut).not.toContain("IFCPROPERTYSINGLEVALUE('B:C'");
   expect.soft(removalOut).not.toContain("'A:B'");
 });
 

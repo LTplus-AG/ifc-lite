@@ -102,17 +102,17 @@ export interface Mutation {
   undone?: true; // Undone and not redone, or the deletion of an added element (#14640): left out of an exported journal and a replay.
 }
 
-/**
- * Every overlay row one property or quantity set owns on one entity, captured
- * verbatim. Base (file) data is immutable and not part of it.
- */
+/** Every overlay row one property or quantity set owns on one entity, captured
+ * verbatim. Base (file) data is immutable and not part of it. */
 export type SetOverlaySnapshot = {
   entityId: number;
   setName: string;
   masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
-  otherSets?: Array<[key: string, row: QuantityMutation]>; // The quantity `entries` that belong to `Q:Extra` rather than `Q`.
+  /** All `entries` belong to this set. Without it, an earlier version wrote the record: some may be rows of `Q:Extra` rather than `Q`. */
+  ownRows?: true;
+  otherSets?: Array<[key: string, row: QuantityMutation]>; // Those that such a version knew of (#14841).
 } & (
   | {
     kind: 'property';
@@ -379,14 +379,14 @@ export function generateChangeSetId(): string {
 }
 
 /**
- * Create a mutation key for property lookup
+ * The text of a property row in a record; the overlay itself uses `overlayRowKey`
  */
 export function propertyKey(entityId: number, psetName: string, propName: string): string {
   return `${entityId}:${psetName}:${propName}`;
 }
 
 /**
- * Create a mutation key for quantity lookup
+ * The text of a quantity row in a record; the overlay itself uses `overlayRowKey`
  */
 export function quantityKey(entityId: number, qsetName: string, quantName: string): string {
   return `${entityId}:${qsetName}:${quantName}`;

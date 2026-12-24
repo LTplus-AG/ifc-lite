@@ -6,7 +6,8 @@ import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
-import { attributeKey, propertyKey, quantityKey } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { attributeKey } from './types.js';
 
 function memberRows<T>(rows: Iterable<[string, T]>, targets: ReadonlyMap<string, readonly [string, string]>, idOf: (key: string) => number): Array<[number, string, string, T]> {
   return Array.from(rows, ([key, row]) => {
@@ -68,12 +69,12 @@ function index(map: Map<number, Set<string>>, id: number, key: string): void {
 }
 function propertyRows(rows: PropertySnapshotRow[], state: OverlaySnapshot): Array<[string, PropertySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = propertyKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.propertyTargets.set(key, [set, name]); return [key, row];
   });
 }
 function quantityRows(rows: QuantitySnapshotRow[], state: OverlaySnapshot): Array<[string, QuantitySnapshotRow[3]]> {
   return rows.map(([id, set, name, row]) => {
-    const key = quantityKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
+    const key = overlayRowKey(id, set, name); state.quantityTargets.set(key, [set, name]); return [key, row];
   });
 }
 

@@ -2,18 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { readInputList } from '../../../scripts/lib/wasm-build-inputs.mjs';
+import { CONTEXT_RECORD, contextSourcesHash, recordedContextSources, writeContextRecord } from '../../../scripts/lib/wasm-build-inputs.mjs';
 
 const GLUE = 'ifc_lite_context.js';
 const BINARY = 'ifc_lite_context_bg.wasm';
-// Not a dotfile: actions/upload-artifact would drop it from CI's build-output.
-const RECORD = 'ifc_lite_context.build.json';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const source = new URL('../src/metadata-wasm/', import.meta.url);
 const target = new URL('../dist/metadata-wasm/', import.meta.url);
@@ -23,13 +18,21 @@ for (const name of [GLUE, 'ifc_lite_context.d.ts']) await copyFile(new URL(name,
 
 if (existsSync(new URL(BINARY, source))) {
   await copyFile(new URL(BINARY, source), new URL(BINARY, target));
-  await writeFile(new URL(RECORD, target), `${JSON.stringify(buildRecord())}\n`);
+  // Whoever made the binary recorded its sources. Today's may be others: without wasm-pack an old binary stays (#14865).
+  const sources = recordedContextSources(fileURLToPath(source));
+  writeContextRecord(fileURLToPath(target), sources);
+  if (sources === null) {
+    console.warn('[tiles3d] nothing records which sources the context metadata WASM on disk was built from; it may be out of date');
+  } else if (sources !== contextSourcesHash(root)) {
+    console.warn('[tiles3d] the context metadata WASM on disk was built from other sources than this checkout has. '
+      + 'Install wasm-pack and build again to update it.');
+  }
 } else if (distIsFromTheseSources()) {
   // CI jobs that receive the finished dist, not src, and build on it.
   console.log('[tiles3d] keeping the context metadata WASM of the finished build: it is from the same sources');
 } else {
   // An earlier build's copy would hide the missing source from every check on dist.
-  for (const name of [BINARY, RECORD]) await rm(new URL(name, target), { force: true });
+  for (const name of [BINARY, CONTEXT_RECORD]) await rm(new URL(name, target), { force: true });
 }
 
 // CI and Vercel (which sets CI) also run lanes without any engine, and those may
@@ -42,43 +45,7 @@ if (process.env.CI && !existsSync(new URL(BINARY, target))
   process.exit(1);
 }
 
-/** What identifies the binary in dist: itself, the glue it fits, and the sources of the checkout that built it. */
-function buildRecord() {
-  const sha256 = (data) => createHash('sha256').update(data).digest('hex');
-  return {
-    binary: sha256(readFileSync(new URL(BINARY, target))),
-    glue: sha256(readFileSync(new URL(GLUE, target), 'utf8').replaceAll('\r\n', '\n')),
-    sources: sourcesHash(),
-  };
-}
-
 function distIsFromTheseSources() {
-  try {
-    const recorded = JSON.parse(readFileSync(new URL(RECORD, target), 'utf8'));
-    const expected = buildRecord();
-    return expected.sources !== null && Object.keys(expected).every((key) => recorded[key] === expected[key]);
-  } catch {
-    return false;
-  }
-}
-
-/** Hash of the tracked files the binary is built from, as they are on disk, or null when git cannot list them. */
-function sourcesHash() {
-  const inputs = [...readInputList(root, { published: true }), 'packages/tiles3d/scripts/build-metadata-wasm.mjs'];
-  let files;
-  try {
-    files = execFileSync('git', ['ls-files', '-z', '--', ...inputs], {
-      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
-    }).split('\0').filter(Boolean).sort();
-  } catch {
-    return null;
-  }
-  const hash = createHash('sha256');
-  for (const file of files) {
-    const path = join(root, file);
-    hash.update(`${file}\0`);
-    // A file deleted from the work tree is still listed.
-    if (existsSync(path)) hash.update(createHash('sha256').update(readFileSync(path)).digest());
-  }
-  return hash.digest('hex');
+  const recorded = recordedContextSources(fileURLToPath(target));
+  return recorded !== null && recorded === contextSourcesHash(root);
 }

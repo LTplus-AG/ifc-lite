@@ -189,6 +189,7 @@ on:
       - 'scripts/lib/wasm-dts-scanner.mjs'
       - 'scripts/lib/wasm-export-parity.mjs'
       - 'scripts/lib/license-header.mjs'
+      - 'scripts/lib/wasm-build-inputs.mjs'
       - 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
       - 'packages/wasm/retained.*'
       - 'packages/wasm/pkg-retained/**'

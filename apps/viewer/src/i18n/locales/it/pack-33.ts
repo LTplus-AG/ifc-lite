@@ -86,6 +86,7 @@ export const pack33It = {
   "unboundedStreaming.frame.noGeometry": "La selezione non ha una geometria propria su cui eseguire lo zoom",
   "unboundedStreaming.frame.incomplete": "Non è stato possibile misurare tutti gli elementi selezionati: alcuni potrebbero trovarsi fuori dalla vista",
   "unboundedStreaming.frame.failed": "Impossibile determinare la posizione della selezione nel modello",
+  "unboundedStreaming.frame.ended": "Questo modello non può più essere letto. Carica di nuovo il file per eseguire lo zoom sugli elementi",
   "modelLoad.partUnreadable": "Una parte di “{model}” non è stata letta e manca nella vista 3D. Prova ad aprire di nuovo il file.",
   "modelLoad.shapesChanged": "Il modello è cambiato durante la preparazione del risultato, quindi non c’è un risultato. Riprova.",
   "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",

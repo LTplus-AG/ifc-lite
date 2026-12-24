@@ -89,4 +89,14 @@ describe('elementToStorey for elements a storey reaches only through an IfcSpace
     expect(hierarchy.elementToStorey.get(7)).toBe(4);
     expect(hierarchy.elementToStorey.get(8)).toBe(4);
   });
+
+  // Passed as arguments of one call, this many claims overflow the stack.
+  it('gives 200,000 spaces of one building the storey that contains them', () => {
+    const spaces = Array.from({ length: 200_000 }, (_, i) => 100 + i);
+    const hierarchy = build(
+      [...SPATIAL, ...spaces.map((id): [number, string] => [id, 'IFCSPACE'])],
+      [...SPATIAL_EDGES, ...spaces.flatMap((id): Edge[] => [[3, id, RelationshipType.Aggregates], [4, id, RelationshipType.ContainsElements]])],
+    );
+    expect(spaces.filter(id => hierarchy.elementToStorey.get(id) !== 4)).toEqual([]);
+  });
 });

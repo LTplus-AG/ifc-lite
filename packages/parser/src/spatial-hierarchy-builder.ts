@@ -361,7 +361,8 @@ export class SpatialHierarchyBuilder {
       }
     }
 
-    ctx.spaceClaims.push(...claimsByContainment({ type: typeEnum, children: childNodes }, entities, relationships, ctx.reachableSpatialNodes));
+    // One by one: a building can hold more spaces than one call takes arguments.
+    for (const claim of claimsByContainment({ type: typeEnum, children: childNodes }, entities, relationships, ctx.reachableSpatialNodes)) ctx.spaceClaims.push(claim);
 
     return { expressId, type: typeEnum, name, longName, elevation, children: childNodes, elements: containedElements };
   }

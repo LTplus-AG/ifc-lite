@@ -112,8 +112,7 @@ function evalFor(entry: SandboxEntry, sandbox: Sandbox, host: FlowHost, code: st
       entry.onExportWarnings = undefined;
     }
   });
-  // A script that threw must not stop the ones behind it; its caller gets the error from `run`.
-  entry.lastRun = run.catch(() => undefined);
+  entry.lastRun = run.catch(() => { /* swallow-ok: the caller gets the error from `run`; a script that threw must not stop the ones behind it */ });
   return run;
 }
 

@@ -3371,3 +3371,103 @@ END-ISO-10303-21;
     let storey = nodes.iter().find(|n| n.entity_id == 2).unwrap();
     assert_eq!(storey.children_ids, [3]);
 }
+
+/// Storey #2 holds room #3; elements are #10 and up.
+fn aggregated_elements_model(records: &str) -> DataModel {
+    extract_data_model_checked(&format!(
+        r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,$);
+#3=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#10=IFCELEMENTASSEMBLY('Assm000000000000000001',$,'A',$,$,$,$,$,$,$);
+#11=IFCBEAM('Beam000000000000000001',$,'B',$,$,$,$,$,$);
+#12=IFCBEAM('Beam000000000000000002',$,'C',$,$,$,$,$,$);
+#100=IFCRELAGGREGATES('Agg0000000000000000001',$,$,$,#1,(#2));
+#101=IFCRELAGGREGATES('Agg0000000000000000002',$,$,$,#2,(#3));
+{records}
+ENDSEC;
+END-ISO-10303-21;
+"#
+    ))
+}
+
+/// The nodes of the tree, by id, and the elements the storey and the room list.
+fn aggregated_elements_tree(dm: &DataModel) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let mut ids: Vec<u32> = nodes.iter().map(|n| n.entity_id).collect();
+    ids.sort_unstable();
+    let elements = |id| nodes.iter().find(|n| n.entity_id == id).unwrap().element_ids.clone();
+    (ids, elements(2), elements(3))
+}
+
+#[test]
+fn elements_a_container_aggregates_are_its_elements_not_nodes_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#10,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#3,(#12));",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10], vec![12]));
+    assert_eq!([10, 11, 12].map(|id| storey_of(&dm, id)), [Some(2); 3]);
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(12, 3)]);
+}
+
+#[test]
+fn an_aggregated_element_is_listed_once_and_containment_wins_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10,#11,#12,#12));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#3,(#12));
+#104=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000001',$,$,$,(#10),#2);
+#105=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000002',$,$,$,(#11),#3);",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10, 12], vec![11]));
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(11, 3)]);
+}
+
+/// Which whole an element belongs to is decided as in `packages/parser`: the
+/// first link that names it, nesting included, that closes no cycle.
+#[test]
+fn an_element_with_several_wholes_belongs_to_the_first_that_is_not_its_part_14614() {
+    let tree = |records: &str| {
+        let (_, storey, room) = aggregated_elements_tree(&aggregated_elements_model(records));
+        (storey, room)
+    };
+    // #10 and #11 hold each other; the storey is the only whole outside the loop.
+    let looped = "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#11,(#10));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#10,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#2,(#10));";
+    assert_eq!(tree(looped), (vec![10], vec![]));
+    let nested_first = "#102=IFCRELNESTS('Nst0000000000000000003',$,$,$,#10,(#11));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#2,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#3,(#12));
+#105=IFCRELNESTS('Nst0000000000000000006',$,$,$,#10,(#12));";
+    assert_eq!(tree(nested_first), (vec![], vec![12]));
+}
+
+#[test]
+fn a_container_has_geometry_only_with_a_representation_of_its_own_14614() {
+    let dm = extract_data_model_checked(
+        r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,'Phase',$,$);
+#2=IFCSITE('Site000000000000000001',$,'Terrain',$,$,$,#30,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('Bldg000000000000000001',$,'Empty',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Slab',$,$,$,#30,$,.ELEMENT.,$);
+#5=IFCBUILDINGSTOREY('Stor000000000000000002',$,'Bare',$,$,$,$,$,.ELEMENT.,$);
+#6=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#30=IFCPRODUCTDEFINITIONSHAPE($,$,());
+ENDSEC;
+END-ISO-10303-21;
+"#,
+    );
+    let with_geometry: Vec<u32> =
+        dm.entities.iter().filter(|e| e.has_geometry && e.entity_id < 30).map(|e| e.entity_id).collect();
+    assert_eq!(with_geometry, [2, 4]);
+}

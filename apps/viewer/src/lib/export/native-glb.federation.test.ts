@@ -14,6 +14,9 @@ import { afterEach, beforeEach, it, mock } from 'node:test';
 import { GeometryProcessor, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { withReleasedExportGeometry } from '@/utils/instancedExport';
+import { buildKmzForResolvedGeoref } from '../geo/kmz-export.js';
+import { withIfcxModelGeometry } from './model-ifcx-export.js';
 import { produceNativeGlb } from './native-glb.js';
 
 afterEach(() => { mock.restoreAll(); });
@@ -54,3 +57,46 @@ it("#12215 from-bytes GLB in a federation passes only the exported model's local
   assert.deepEqual(hidden, [2], "b's 1002 is not a local id of a");
   assert.deepEqual(isolated, [1, 3], "b's 1001 is not a local id of a");
 });
+
+/** #14812: an export that waited while its model was replaced under the same id writes nothing. */
+function opened(name: string, loadedAt: number) {
+  return { ...fixtureModel('a', { idOffset: 0 }), name, loadedAt, maxExpressId: 1, sourceFile: new File([name], name), geometryResult: geometry([1]) };
+}
+type Opened = ReturnType<typeof opened>;
+
+const written: string[] = [];
+const glb = (colorSource: 'rendering' | 'shading') => (model: Opened) =>
+  produceNativeGlb('a', model, { visibleOnly: false, includeMetadata: false, lit: true, colorSource });
+const EXPORTS: Record<string, (model: Opened) => Promise<unknown>> = {
+  'a GLB from the source file': glb('rendering'),
+  'a GLB from the shown shapes': glb('shading'),
+  'an IFCX': (model) => withIfcxModelGeometry({ modelId: 'a', geometryResult: model.geometryResult, idOffset: 0, maxExpressId: 1, models: useViewerStore.getState().models },
+    () => { written.push(model.name); }),
+  'a KMZ': (model) => buildKmzForResolvedGeoref({ geometryResult: model.geometryResult, instancedModelRange: { modelId: 'a', idOffset: 0, maxExpressId: 1 }, name: 'a', lengthUnitScale: 1,
+    coordinateInfo: undefined, conversion: { id: 1, sourceCRS: 0, targetCRS: 0, eastings: 500_000, northings: 5_500_000, orthogonalHeight: 0 }, crs: { id: 2, name: 'EPSG:32632' } },
+  () => ({ async init() {}, dispose() {}, exportKmzFromMeshes() { written.push(model.name); return Uint8Array.of(1); } })),
+};
+
+for (const [what, run] of Object.entries(EXPORTS)) {
+  it(`#14812 ${what} refuses when its model was replaced while it waited, and is written when it was not`, async () => {
+    for (const method of ['init', 'ensureExtras'] as const) mock.method(GeometryProcessor.prototype, method, async () => undefined);
+    mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
+    mock.method(GeometryProcessor.prototype, 'exportGlb', (bytes: Uint8Array) => { written.push(new TextDecoder().decode(bytes)); return Uint8Array.of(1); });
+    mock.method(GeometryProcessor.prototype, 'exportGlbFromMeshes', () => { written.push('old.ifc'); return Uint8Array.of(1); });
+    for (const replaced of [false, true]) {
+      written.length = 0;
+      const old = opened('old.ifc', 1);
+      useViewerStore.setState(fixtureModels(old));
+      let finish!: () => void;
+      const first = withReleasedExportGeometry(() => new Promise<void>((resolve) => { finish = resolve; }));
+      while (!finish) await new Promise((resolve) => { setImmediate(resolve); });
+      const waiting = run(old).then(() => 'written', (error: Error) => error.message);
+      useViewerStore.setState(({ models }) => ({ models: new Map(models).set('a', replaced ? opened('new.ifc', 2) : { ...old, collapsed: true }) }));
+      finish();
+      await first;
+      if (replaced) assert.match(await waiting, /The model changed while the result was being prepared/);
+      else assert.equal(await waiting, 'written');
+      assert.deepEqual(written, replaced ? [] : ['old.ifc']);
+    }
+  });
+}

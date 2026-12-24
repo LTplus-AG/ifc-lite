@@ -4,7 +4,9 @@
 
 import { walkPlacementChain } from '@ifc-lite/data';
 import type { ViewerState } from '@/store/index.js';
-import { asExpressIdRef, readPlacementAttributes } from '../placement-core.js';
+// Not through `placement-core`: the store reads placements at the start, and the edits there bring half of `create` along.
+import { readPlacementAttributes } from '../../../../../packages/create/src/in-store/edit/placement-read.js';
+import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit/placement-reference.js';
 import { axis3d } from '../../../../../packages/create/src/in-store/host-geometry-frame.js';
 import type { Move } from './displayed-move.js';
 

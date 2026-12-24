@@ -4,7 +4,7 @@
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { measureInstance, readInstanceSource, type InstanceExtent, type InstancePointMap } from './instance-frame.js';
 import { prepareInstancedRender } from './instanced-render.js';
-import { templateLocalBox } from './scene-instance-upload.js';
+import { templateLocalBox } from './scene-instance-bounds.js';
 
 /** Add a decoded shard that is not on the GPU yet to `extent`, as `Scene.measureModelInstances` measures one that is. */
 export function measureShardInstances(extent: InstanceExtent, shard: DecodedInstancedShard, map: InstancePointMap, toleranceM: number): void {

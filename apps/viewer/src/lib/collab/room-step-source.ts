@@ -101,7 +101,7 @@ export async function loadRoomStepSource(
 /** Bind cached portable rows to one current reconstruction's synthetic ids. */
 export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
-  slot: ModelSlotRef,
+  slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
   placementForPath?: (path: string) => LocalPlacement | null | undefined,
   baselineForPath?: (path: string) => LocalPlacement | null | undefined,
@@ -129,7 +129,7 @@ export function bindRoomStepSource(
       structuredAttributes.set(expressId, structured.attributes);
     }
   }
-  return { ...parsed, ownerIds, placements, baselines, structuredPsets, structuredQuantities, structuredAttributes };
+  return { ...parsed, ownerIds, placements, baselines, movesAlongModel: slot.movesAlong === 'model', structuredPsets, structuredQuantities, structuredAttributes };
 }
 
 /** Parse one portable source and key its GUID-bearing roots to this room slot. */

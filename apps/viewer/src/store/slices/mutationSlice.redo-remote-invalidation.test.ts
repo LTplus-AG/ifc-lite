@@ -77,7 +77,7 @@ describe('redo vs. an inbound remote edit (#5223)', () => {
 
     remoteApplyProperty(state(), view, 1, 'Pset_Test', 'P', 'REMOTE');
     assert.equal(state().canUndo(MODEL), false);
-    assert.match(state().collabGeometryNotice ?? '', /local undo and redo history was cleared/);
+    assert.match(state().collabGeometryNotice ?? '', /can no longer be undone or redone/);
     state().undo(MODEL);
     assert.equal(view.getPropertyValue(1, 'Pset_Test', 'P'), 'REMOTE');
   });

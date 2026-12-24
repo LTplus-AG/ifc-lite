@@ -9,6 +9,7 @@ import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
 import { pendingGeorefFields } from '@/lib/geo/pending-georef-fields';
 import { isLegacySourceRef } from '@/sdk/adapters/model-compat';
+import { isReplayRecord } from '@/lib/collab/sent-edits';
 import { inverseMutationTargets, revertedMutationIds } from '@/store/slices/mutation-inverse-registry';
 
 const sourceOf = (state: ViewerState, modelId: string) =>
@@ -44,7 +45,8 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // A direct view writer may not participate in the viewer's undo stack.
   // Retain its raw record; only stack-tracked records have a known replay state.
   const reverted = revertedMutationIds(store, modelId), isVoid = voidDeletions(modelId, state);
-  const records = raw.filter(mutation => !isVoid(mutation) && (visible.has(mutation.id)
+  const view = state.getMutationView(modelId);
+  const records = raw.filter(mutation => !isVoid(mutation) && !isReplayRecord(view, mutation.id) && (visible.has(mutation.id)
     || (!tracked.has(mutation.id) && !reverted.has(mutation.id))));
   // Redo deletes the element once more in the view, which records it once more. The last record is the deletion in
   // effect: the element can have been restored and edited after an earlier one.

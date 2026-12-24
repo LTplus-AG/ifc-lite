@@ -194,36 +194,36 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         view.setProperty(entityId, pset, prop, value, type, undefined, false, dataType);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPropertyDelete: (modelId, entityId, pset, prop) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         view.deleteProperty(entityId, pset, prop);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPsetDelete: (modelId, entityId, pset) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         view.deletePropertySet(entityId, pset);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'property-set', set: pset });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'attribute', name: attrName });
         if (rejected) return rejectRemoteWrite(rejected);
-        get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPlacement: (modelId, entityId, placement) => {
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
         reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, placement);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'placement' });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onEntityDelete: (modelId, entityId) => {
@@ -232,7 +232,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
         get().hideEntities([globalId]);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { kind: 'record' });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
     }));

@@ -10,6 +10,12 @@ export function recordOperation(command: object): void {
   if (!order.has(command)) order.set(command, ++sequence);
 }
 
+/** `next` is `command` again, for a model that was rebuilt. */
+export function keepOperationOrder(command: object, next: object): void {
+  const position = order.get(command);
+  if (position !== undefined) order.set(next, position);
+}
+
 export function compareOperations(a: { timestamp: number }, b: { timestamp: number }): number {
   const first = order.get(a), second = order.get(b);
   return first !== undefined && second !== undefined ? first - second : a.timestamp - b.timestamp;

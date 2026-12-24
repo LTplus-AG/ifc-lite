@@ -32,6 +32,12 @@ export type HistoryPatch = Pick<HistoryState, 'undoStacks' | 'redoStacks' | 'dir
  */
 const filedIn = new WeakMap<Mutation, string>();
 
+/** `next` takes the place of `step` in history, and in the set it was filed in. */
+export function refile(step: Mutation, next: Mutation): void {
+  const id = filedIn.get(step);
+  if (id !== undefined) filedIn.set(next, id);
+}
+
 export function newChangeSet(name: string): ChangeSet {
   return { id: generateChangeSetId(), name, createdAt: Date.now(), mutations: [], applied: false };
 }

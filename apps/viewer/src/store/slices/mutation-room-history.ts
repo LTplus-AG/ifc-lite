@@ -63,6 +63,18 @@ export function movedEntityOf(mutation: Mutation): number | undefined {
   return published.get(mutation)?.placement?.entityId;
 }
 
+/** What was sent of `mutation`, for a step of an edit the live room took: its undo and redo are sent too. */
+export function publishedHere(state: ViewerState, mutation: Mutation): Readonly<PublishedEdit> | undefined {
+  const edit = published.get(mutation);
+  return edit && state.collabSession && edit.session === tokenOf(state.collabSession) ? edit : undefined;
+}
+
+/** `next` takes the place of `step` over a rebuild of the model, where `idOf` says what number an element has (#14874). */
+export function carryPublished(step: Mutation, next: Mutation, idOf: (entityId: number) => number | null): void {
+  const edit = published.get(step), moved = edit?.placement && idOf(edit.placement.entityId);
+  if (edit) published.set(next, edit.placement && typeof moved === 'number' ? { ...edit, placement: { ...edit.placement, entityId: moved } } : edit);
+}
+
 /** Record that `mutation` was mirrored into `session`, so its undo and redo are too. */
 export function rememberPublishedEdit(mutation: Mutation, session: Session, types: Omit<PublishedEdit, 'session'> = {}): void {
   published.set(mutation, { session: tokenOf(session), ...types });

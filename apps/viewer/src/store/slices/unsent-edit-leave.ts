@@ -6,6 +6,7 @@ import type { StoreApi } from 'zustand';
 import { unsentEdits } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
 import { revertedMutationIds } from './mutation-inverse-registry.js';
+import { holdsUnsentStep } from './mutation-replay-log.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 
 /**
@@ -18,6 +19,6 @@ export function leavingLosesEdits(api: StoreApi<ViewerState>): boolean {
   return [...state.collabRoomModels.keys()].some((modelId) => {
     const view = state.getMutationView(modelId);
     return hasPendingScheduleEdits(state, modelId)
-      || (view ? unsentEdits(view, revertedMutationIds(api, modelId)).length > 0 : false);
+      || (view ? unsentEdits(view, revertedMutationIds(api, modelId)).length > 0 || holdsUnsentStep(view, state.undoStacks.get(modelId) ?? []) : false);
   });
 }

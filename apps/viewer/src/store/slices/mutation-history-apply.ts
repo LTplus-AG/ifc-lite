@@ -22,6 +22,9 @@ import { forgetReverted } from './mutation-inverse-registry.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
+import { replayRoomRecord } from './mutation-room-records.js';
+import { mirrorSentSlot } from './mutation-room-slots.js';
+import { recordReplay } from './mutation-replay-log.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -94,6 +97,8 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  if (replayRoomRecord(get, set, modelId, view, mutation, 'undo')) return;
+  recordReplay(view, mutation, 'undo');
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
@@ -133,6 +138,8 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
   } else if (mutation.type === 'CREATE_QUANTITY') {
     // Undo creation: remove the quantity mutation
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!, mutation.propName);
+    // A rebuilt model of a shared room has the quantity itself (#14874): it was not there before, so it goes.
+    if (mutation.propName) view.deleteQuantity(mutation.entityId, mutation.psetName!, mutation.propName, true);
   } else if (mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'undo', true);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
@@ -222,6 +229,7 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
   } else {
     reportUnreplayable('undo', mutation.type, mutation.entityId);
   }
+  mirrorSentSlot(get(), modelId, view, mutation);
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
 
@@ -233,6 +241,8 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  if (replayRoomRecord(get, set, modelId, view, mutation, 'redo')) return;
+  recordReplay(view, mutation, 'redo');
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
     view.restoreSetOverlay(mutation.setOverlay.after);
@@ -324,5 +334,6 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
   } else {
     reportUnreplayable('redo', mutation.type, mutation.entityId);
   }
+  mirrorSentSlot(get(), modelId, view, mutation);
   mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }

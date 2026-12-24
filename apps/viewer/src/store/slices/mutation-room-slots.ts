@@ -11,6 +11,7 @@ import { getModelForRef } from '@/sdk/adapters/model-compat';
 import { ensureSourceRoomEntities } from '@/sdk/adapters/store-adapter-collab.js';
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
+import { wasSent } from '@/lib/collab/sent-edits.js';
 import { movedEntityOf } from './mutation-room-history.js';
 
 /** Give the room what it lacks of these records, and of all they refer to. Throws when it cannot take them. */
@@ -41,4 +42,16 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   const value = (overrides?.has(index) ? overrides.get(index) : own) ?? null;
   shareRecords(state, modelId, store, view, referencedExpressIds(value, mayRefer));
   state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, encodeRoomAttributeValue(store, value, mayRefer));
+}
+
+/** A direction or an axis: a turn writes these, and the room has it as the placement of the element that was turned. */
+export const isTurnedRecord = (type: string): boolean => /^IFC(DIRECTION|AXIS[12]PLACEMENT(2D|3D)?)$/i.test(type);
+
+/** Publish the slot an undo or redo step of an edit wrote that the room took, whatever else its step did (#14874).
+ * Without it the room keeps the edit, and with the next rebuild so does the model it was undone in. */
+export function mirrorSentSlot(state: ViewerState, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
+  if (mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || !wasSent(view, mutation.id) || !roomSlotFor(state, modelId) || !state.canCollabEdit()) return;
+  const store = getModelForRef(state, modelId)?.ifcDataStore, { entityId } = mutation;
+  const type = view.getNewEntityType(entityId) ?? store?.getEntity?.(entityId)?.type;
+  if (type && !isTurnedRecord(type)) mirrorSlotStep(state, modelId, view, mutation, new Set([entityId]));
 }

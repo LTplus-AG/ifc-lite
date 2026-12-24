@@ -24,7 +24,8 @@ export type SentPart =
   | { kind: 'record' };
 
 interface SentNote { view: () => MutablePropertyView | null; store: IfcDataStore; entityId: number; part: SentPart }
-export type EditOrigin = 'sent' | 'theirs';
+/** 'again': the record of an undo or redo of a step from before a rebuild, which is no edit of its own (#14874). */
+export type EditOrigin = 'sent' | 'theirs' | 'again';
 
 const origins = new WeakMap<MutablePropertyView, Map<string, EditOrigin>>();
 let collecting: SentNote[] | null = null;
@@ -138,6 +139,9 @@ export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | nu
   };
 }
 
+/** Whether this is the record of an undo or redo, and no edit. */
+export const isReplayRecord = (view: MutablePropertyView | null | undefined, id: string): boolean => !!view && origins.get(view)?.get(id) === 'again';
+
 /** Whether the document took this edit, or it came from there. */
 export const wasSent = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.has(id) ?? false;
 
@@ -160,6 +164,10 @@ function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataSt
 const overlap = (a: EditPlace, b: EditPlace): boolean => a.group === b.group && a.set === b.set
   && (a.name === undefined || b.name === undefined || a.name === b.name);
 
+/** Whether two edits of a model write the same value. One of a whole set writes each of its members. */
+export const samePlace = (a: Mutation, b: Mutation, view: MutablePropertyView, store: IfcDataStore): boolean =>
+  a.entityId === b.entityId && overlap(placeOf(a, view, store), placeOf(b, view, store));
+
 export interface CarriedEdit { mutation: Mutation; origin?: EditOrigin }
 
 /**
@@ -174,7 +182,7 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
   for (const mutation of view.getMutations()) {
     if (reverted.has(mutation.id)) continue;
     const origin = notes?.get(mutation.id), own = places.get(mutation.entityId) ?? [];
-    if (origin === undefined && !unsent.has(mutation.id)) continue;
+    if (origin === 'again' || (origin === undefined && !unsent.has(mutation.id))) continue;
     const place = placeOf(mutation, view, store);
     if (origin !== undefined) {
       const earlier = own.filter((each) => overlap(each.place, place));

@@ -353,14 +353,10 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = self.consolidate_cut(raw, opening);
-        if !result.is_empty() && !self.validate_mesh(&result) {
-            self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
-            return GroupCut::Rejected(GroupReject::InvalidOutput);
-        }
-        if self.accept_gates_reject(BoolOp::Difference, &result) {
-            return GroupCut::Rejected(GroupReject::GateRejected);
-        }
+        let (result, closed) = match self.accept_cut(raw, opening) {
+            Ok(accepted) => accepted,
+            Err(refused) => return GroupCut::Rejected(refused),
+        };
         self.record_known_tear(BoolOp::Difference, &result, closed);
         if changed {
             #[cfg(feature = "opening-perf-trace")]

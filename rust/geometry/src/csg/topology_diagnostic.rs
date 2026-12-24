@@ -7,7 +7,7 @@
 //! Split out of `csg/mod.rs` to keep the call sites there a one-line addition
 //! each (module-size ratchet).
 
-use super::ClippingProcessor;
+use super::{ClippingProcessor, GroupReject};
 use crate::diagnostics::{BoolFailureReason, BoolOp};
 use crate::mesh::Mesh;
 #[cfg(feature = "csg_manifold_gate")]
@@ -37,6 +37,15 @@ use crate::mesh_check::ClosureVerdict;
 pub(crate) const OPEN_TOPOLOGY_MESSAGE: &str =
     "open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)";
 
+/// What one kernel cut of an opening leaves to choose from.
+struct CutCandidates {
+    cut: Mesh,
+    /// Whether `cut` is closed, where that was measured.
+    closed: Option<bool>,
+    /// The torn merged cut, where the kernel's closed one was preferred.
+    spare: Option<Mesh>,
+}
+
 impl ClippingProcessor {
     /// The closure audit both functions below share: `directed_closed` OR the
     /// hairline tolerance, on the 0.1 mm grid measured in THIS processor's
@@ -60,28 +69,61 @@ impl ClippingProcessor {
     /// have passed that audit is returned exactly as before. The verdict comes
     /// back with the cut, so the audit does not measure it again.
     ///
+    /// The merged cut is handed on as `spare`: whichever check refuses the
+    /// kernel's cut (it can carry an edge used more than twice that merging
+    /// removes), [`Self::accept_cut`] then still has the one to offer that it
+    /// had before this choice existed.
+    ///
     /// Openings only. `IfcBooleanResult` operands have their own source
     /// hygiene contract (`consolidate_operand`, #8051).
-    fn consolidate_opening_cut(&self, raw: Mesh) -> (Mesh, bool) {
+    fn consolidate_opening_cut(&self, raw: Mesh) -> CutCandidates {
         if let Some(merged) = self.consolidated(&raw) {
             let closed = self.closed_or_hairline(&merged);
             if closed || !self.closed_or_hairline(&raw) {
-                return (merged, closed);
+                return CutCandidates { cut: merged, closed: Some(closed), spare: None };
             }
-            return (raw, true);
+            return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
         }
-        let closed = self.closed_or_hairline(&raw);
-        (raw, closed)
+        let closed = Some(self.closed_or_hairline(&raw));
+        CutCandidates { cut: raw, closed, spare: None }
     }
 
-    /// One kernel cut with its faces merged, and whether it is closed where that
-    /// had to be measured.
-    pub(super) fn consolidate_cut(&self, raw: Mesh, opening: bool) -> (Mesh, Option<bool>) {
-        if !opening {
-            return (self.consolidate_operand(raw), None);
+    /// One kernel cut with its faces merged and checked, and whether it is
+    /// closed where that had to be measured.
+    pub(super) fn accept_cut(&self, raw: Mesh, opening: bool) -> Result<(Mesh, Option<bool>), GroupReject> {
+        self.first_accepted(if opening {
+            self.consolidate_opening_cut(raw)
+        } else {
+            CutCandidates { cut: self.consolidate_operand(raw), closed: None, spare: None }
+        })
+    }
+
+    /// The first candidate no check refuses. Where the spare is taken, the
+    /// refusal of the first one is no failure of this cut and its record goes:
+    /// callers read such a record as "not cut" ([`Self::has_accept_gate_rejection_since`]).
+    /// The spare's own tear is still reported.
+    fn first_accepted(&self, candidates: CutCandidates) -> Result<(Mesh, Option<bool>), GroupReject> {
+        let CutCandidates { cut, closed, spare } = candidates;
+        let before = self.failure_count();
+        let Some(refused) = self.refuse_cut(&cut) else { return Ok((cut, closed)); };
+        if let Some(spare) = spare {
+            let after = self.failure_count();
+            if self.refuse_cut(&spare).is_none() {
+                self.truncate_failures(before);
+                return Ok((spare, Some(false)));
+            }
+            self.truncate_failures(after);
         }
-        let (cut, closed) = self.consolidate_opening_cut(raw);
-        (cut, Some(closed))
+        Err(refused)
+    }
+
+    /// Why this cut cannot be used, with the reason recorded; `None` if it can.
+    fn refuse_cut(&self, cut: &Mesh) -> Option<GroupReject> {
+        if !cut.is_empty() && !self.validate_mesh(cut) {
+            self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
+            return Some(GroupReject::InvalidOutput);
+        }
+        self.accept_gates_reject(BoolOp::Difference, cut).then_some(GroupReject::GateRejected)
     }
 
     /// Run the shared closure audit on a mesh `validate_mesh` already
@@ -284,3 +326,7 @@ impl ClippingProcessor {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "cut_candidates_tests.rs"]
+mod cut_candidates_tests;

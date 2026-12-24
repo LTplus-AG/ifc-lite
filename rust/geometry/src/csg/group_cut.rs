@@ -10,7 +10,6 @@
 //! triangle-count and 0.1 % volume decoder of #1788, deleted in #4692).
 
 use super::{record_csg_op, ClippingProcessor};
-use crate::diagnostics::{BoolFailureReason, BoolOp};
 use crate::kernel::mesh_bridge::{subtract_many_with_conformity, BatchSubtract};
 use crate::mesh::Mesh;
 
@@ -197,21 +196,20 @@ impl ClippingProcessor {
                     return GroupCut::Rejected(GroupReject::Nonconforming);
                 }
             };
-            let (next, closed) = self.consolidate_cut(raw, OPENING);
             // Validate each intermediate BEFORE it becomes the next chunk's host:
             // a non-watertight / invalid intermediate would silently corrupt every
             // subsequent subtraction. Same guard as `subtract_mesh`, per chunk.
-            if !next.is_empty() && !self.validate_mesh(&next) {
-                self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
-                #[cfg(feature = "opening-perf-trace")]
-                crate::opening_perf_trace::record(|c| c.group_rejections[5] = c.group_rejections[5].saturating_add(1));
-                return GroupCut::Rejected(GroupReject::InvalidOutput);
-            }
-            if self.accept_gates_reject(BoolOp::Difference, &next) {
-                #[cfg(feature = "opening-perf-trace")]
-                crate::opening_perf_trace::record(|c| c.group_rejections[6] = c.group_rejections[6].saturating_add(1));
-                return GroupCut::Rejected(GroupReject::GateRejected);
-            }
+            let (next, closed) = match self.accept_cut(raw, OPENING) {
+                Ok(accepted) => accepted,
+                Err(refused) => {
+                    #[cfg(feature = "opening-perf-trace")]
+                    crate::opening_perf_trace::record(|c| {
+                        let index = if matches!(refused, GroupReject::InvalidOutput) { 5 } else { 6 };
+                        c.group_rejections[index] = c.group_rejections[index].saturating_add(1);
+                    });
+                    return GroupCut::Rejected(refused);
+                }
+            };
             if changed { cut = Some((next, closed)); } else { retessellated = Some((next, closed)); }
         }
         match cut {
@@ -250,7 +248,7 @@ impl ClippingProcessor {
     #[cfg_attr(feature = "csg_topology_gate", allow(unused_variables))]
     fn record_final_tear(&self, result: &Mesh, closed: Option<bool>) {
         #[cfg(not(feature = "csg_topology_gate"))]
-        self.record_known_tear(BoolOp::Difference, result, closed);
+        self.record_known_tear(crate::diagnostics::BoolOp::Difference, result, closed);
     }
 }
 

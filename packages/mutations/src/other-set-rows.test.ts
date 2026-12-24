@@ -29,7 +29,7 @@ describe('rows of a set whose name starts with the edited one', () => {
     const view = open({ Q: { B: 1 }, 'Q:X': { A: 2, C: 3 } });
     view.setQuantity(1, 'Q:X', 'A', 9);
     const { before, after } = what === 'create' ? create(view, { B: 5 }) : view.deleteQuantitySet(1, 'Q').setOverlay!;
-    expect(before.otherSets).toEqual([quantityKey(1, 'Q:X', 'A')]);
+    expect(before.otherSets).toEqual([[quantityKey(1, 'Q:X', 'A'), expect.objectContaining({ value: 9 })]]);
     // One edit changed since, one added since.
     view.setQuantity(1, 'Q:X', 'A', 10);
     view.setQuantity(1, 'Q:X', 'C', 11);
@@ -57,10 +57,20 @@ describe('a key that two sets share', () => {
     const added = open({ 'Q:X': { A: 2 } });
     added.setQuantity(1, 'Q:X', 'A', 9);
     const { before, after } = create(added, { 'X:A': 5 });
-    expect([before.otherSets, after.otherSets]).toEqual([[quantityKey(1, 'Q:X', 'A')], undefined]);
+    expect([before.otherSets?.map(([key]) => key), after.otherSets]).toEqual([[quantityKey(1, 'Q:X', 'A')], undefined]);
     // The creation took the row, so undo gives it back.
     added.restoreSetOverlay(before);
     expect(listed(added)).toEqual({ 'Q:X': { A: 9 } });
+  });
+
+  it('takes the value that a host writes into the recorded state', () => {
+    const view = open({ 'Q:X': { A: 2 } });
+    view.setQuantity(1, 'Q:X', 'A', 9);
+    const { after } = create(view, { B: 5 });
+    if (after.kind !== 'quantity') throw new Error('Expected a quantity set');
+    after.entries = after.entries.map(([key, row]) => [key, { ...row, value: 7 }]);
+    view.restoreSetOverlay(after);
+    expect(view.getQuantityMutation(1, 'Q', 'X:A')?.value).toBe(7);
   });
 
   it('keeps its value in a session that an earlier version saved', () => {
@@ -95,7 +105,7 @@ describe('a key that two sets share', () => {
 it('refuses a saved session whose list of other rows is malformed', () => {
   const session = open({});
   create(session, { B: 5 });
-  for (const otherSets of ['x', [1], null]) {
+  for (const otherSets of ['x', ['x'], [['x']], [['x', 1]], null]) {
     const saved = JSON.parse(snapshotOverlay(session, options));
     saved.journal.at(-1).setOverlay.before.otherSets = otherSets;
     expect(() => restoreOverlay(open({}), JSON.stringify(saved), options)).toThrow(TypeError);

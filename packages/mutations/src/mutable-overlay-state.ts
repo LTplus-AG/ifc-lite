@@ -10,7 +10,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import { rowsOfOtherSets } from './other-set-rows.js';
+import { isOtherSetRow, rowsOfOtherSets } from './other-set-rows.js';
 import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -282,7 +282,7 @@ export class MutableOverlayState {
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, ...detached, ...(others.length > 0 && { otherSets: others }), masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, ...detached, ...(others.length > 0 && { otherSets: others.map(key => [key, this.quantityMutations.get(key)!]) }), masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });
@@ -317,7 +317,7 @@ export class MutableOverlayState {
       for (const key of this.quantityKeysByEntity.get(entityId) ?? []) {
         if (key.startsWith(prefix) && !others.has(key)) this.deleteQuantityMutation(entityId, key);
       }
-      for (const [key, row] of copy.entries) if (!others.has(key) || !copy.otherSets?.includes(key)) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
+      for (const [key, row] of copy.entries) if (!others.has(key) || !isOtherSetRow(copy, key, row)) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     }
   }
 

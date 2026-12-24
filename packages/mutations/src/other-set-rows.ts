@@ -10,7 +10,8 @@
  */
 
 import type { QuantitySet } from '@ifc-lite/data';
-import type { SetOverlaySnapshot } from './types.js';
+import { sameOverlayValue } from './overlay-value-equality.js';
+import type { QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 interface QuantityRows {
   quantityTargets: ReadonlyMap<string, readonly [string, string]>;
@@ -27,13 +28,18 @@ export function rowsOfOtherSets(
 ): Set<string> {
   if (kind === 'property') return new Set(); // Property rows are found by the set they were written for.
   const prefix = `${entityId}:${setName}:`;
-  const others = new Set([...(quantityKeysByEntity.get(entityId) ?? []), ...otherSets]
+  const others = new Set([...(quantityKeysByEntity.get(entityId) ?? []), ...otherSets.map(([key]) => key)]
     .filter(key => key.startsWith(prefix) && (quantityTargets.get(key)?.[0] ?? setName) !== setName));
   if (!others.size) return others;
   for (const set of [...fileSets(), newQsets.get(entityId)?.get(setName), created]) {
     if (set && set.name === setName && 'quantities' in set) for (const { name } of set.quantities) others.delete(prefix + name);
   }
   return others;
+}
+
+/** Whether the snapshot found this row at another set. One that a host has changed since is a row of its own. */
+export function isOtherSetRow({ otherSets }: SetOverlaySnapshot, key: string, row: QuantityMutation): boolean {
+  return otherSets?.some(([other, found]) => other === key && sameOverlayValue(found, row)) ?? false;
 }
 
 /** Whether another set can have the row key of `member` of `setName`: any further colon can be the one that parts them (#14841). */

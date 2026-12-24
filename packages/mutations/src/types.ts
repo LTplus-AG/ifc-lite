@@ -112,7 +112,7 @@ export type SetOverlaySnapshot = {
   masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
-  otherSets?: string[]; // Keys of quantity `entries` that belong to `Q:Extra` rather than `Q`.
+  otherSets?: Array<[key: string, row: QuantityMutation]>; // The quantity `entries` that belong to `Q:Extra` rather than `Q`.
 } & (
   | {
     kind: 'property';

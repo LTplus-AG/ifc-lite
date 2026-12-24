@@ -51,8 +51,8 @@ function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind']
 }
 
 /** What a replay reads of a side, whatever number its element has. */
-const content = ({ entityId, setName, masked, created, entries, otherSets }: SetOverlaySnapshot): unknown => plain([masked, created,
-  (entries as Array<[string, unknown]>).filter(([key]) => !otherSets?.includes(key)).map(([key, row]) => [key.slice(`${entityId}:${setName}:`.length), row])]);
+const content = ({ entityId, setName, masked, created, entries }: SetOverlaySnapshot): unknown => plain([masked, created,
+  entries.map(([key, row]) => [key.slice(`${entityId}:${setName}:`.length), row])]);
 
 /** A row that names a record of the file the journal was written for. */
 function namesRecord(row: PropertyMutation | QuantityMutation): boolean {
@@ -87,8 +87,9 @@ export interface SetReplayTarget {
  * Write a whole set with `write` and bring it to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
- * Where a changed row can mean another set by its name, only the plain write stays, as before
- * #14584. The target is not asked for that set: a reader of its own may find it later.
+ * Where the name of the set, or of a member that the record writes, lets a row mean another
+ * set, only the plain write stays, as before #14584. The target is not asked for that set:
+ * a reader that comes later may find it.
  */
 export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, recorded: RecordedSetOverlay | null, write: () => unknown): void {
   // Only a creation that left no set needs to know whether the target shows one.
@@ -109,7 +110,9 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
   const stays = new Set<string>(after.entries.map(([key]) => key));
-  let certain = before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
+  const given: Array<{ name?: unknown } | null> = Array.isArray(mutation.newValue) ? mutation.newValue : [];
+  let certain = ![...given, ...(created ?? [])].some(member => canShareRow(setName, String(member?.name)))
+    && !canShareRow(setName, '') && before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
   // The target's own rows first, then the recorded ones in their order.
   for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {

@@ -123,6 +123,40 @@ describe('a recorded change whose row key another set can have', () => {
     });
 });
 
+describe.each(['property', 'quantity'] as const)('a copied %s set with a shared key gives the plain values', kind => {
+  const create = (view: MutablePropertyView, set: string, members: Record<string, number>) => {
+    const rows = Object.entries(members);
+    return (kind === 'property' ? view.createPropertySet(1, set, rows.map(([name, value]) => ({ name, value, type })))
+      : view.createQuantitySet(1, set, rows.map(([name, value]) => ({ name, value, quantityType })))).setOverlay!.after;
+  };
+  const key = '1:Q:X:A', read = kind === 'property' ? properties : quantities;
+
+  it('when the copy adjusts a member that the set was not created with', () => {
+    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    create(session, 'Q', { 'X:A': 3 });
+    const after = create(session, 'Q:X', {});
+    after.entries = [[key, { operation: 'SET', value: 50, valueType: type, quantityType }]] as typeof after.entries;
+    if (after.created && 'properties' in after.created) after.created.properties = [{ name: 'A', value: 50, type }];
+    else if (after.created) after.created.quantities = [{ name: 'A', value: 50, type: quantityType }];
+    session.restoreSetOverlay(after);
+    target.importMutations(session.exportMutations());
+    expect(read(target)).toEqual({ Q: { 'X:A': 3 }, 'Q:X': {} });
+  });
+
+  it('when the member was already deleted before', () => {
+    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    for (const value of [9, 5]) {
+      const after = create(session, 'Q', { 'X:A': value });
+      after.entries = [[key, { operation: 'DELETE' }]] as typeof after.entries;
+      if (after.created && 'properties' in after.created) after.created.properties = [];
+      else if (after.created) after.created.quantities = [];
+      session.restoreSetOverlay(after);
+    }
+    target.importMutations(session.exportMutations());
+    expect(read(target)).toEqual({ Q: { 'X:A': 5 } });
+  });
+});
+
 describe('a record that cannot be used as it is', () => {
   it('replays from its own rows when its two sides name different elements', () => {
     const side = (entityId: number, name: string, created: boolean): SetOverlaySnapshot => ({

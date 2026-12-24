@@ -88,7 +88,7 @@ function journal(value: unknown): void {
       for (const side of [overlay.before, overlay.after]) if (side !== undefined) {
         const { otherSets } = record(side);
         checkDetachedFields(record(side));
-        if (otherSets !== undefined) list(otherSets).forEach(text);
+        for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
       }
     }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');

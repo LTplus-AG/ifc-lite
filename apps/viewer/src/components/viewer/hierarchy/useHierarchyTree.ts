@@ -179,16 +179,23 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   );
   // One builder call per model/mode/mutation input, at any expansion.
   // hiddenEntities intentionally NOT in deps - visibility computed lazily.
+  const noCode = useCallback((source: string) =>
+    t('hierarchy.layerGrouping.noCode', { source: source || t('hierarchy.layerGrouping.classification') }), [t]);
   const buildFor = useCallback(
     (expansion: ExpansionLookup): TreeNode[] => !builderReady ? [] : buildTreeForGrouping(
       groupingMode, models, ifcDataStore, expansion, isMultiModel, unifiedStoreys, sortMode,
       geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
-      georefMutations, mutationViews, materialSourceStores, presentationLayers.builder, layerGrouping, t('hierarchy.layerGrouping.unclassified'), t('hierarchy.layerGrouping.unavailable'), source => t('hierarchy.layerGrouping.noCode', { source: source || t('hierarchy.layerGrouping.classification') }),
+      georefMutations, mutationViews, materialSourceStores, presentationLayers.builder, layerGrouping, t('hierarchy.layerGrouping.unclassified'), t('hierarchy.layerGrouping.unavailable'), noCode,
+      {
+        noSystem: t('hierarchy.classification.noSystem'), unavailable: t('hierarchy.layerGrouping.unavailable'), noCode,
+        editions: (name, count) => t('hierarchy.classification.editions', { name, count }),
+        editionNotSpecified: t('hierarchy.classification.editionNotSpecified'),
+      },
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the views are edited in place and `t` keeps its identity, so mutationVersion and localeRevision mark new content
     [groupingMode, models, ifcDataStore, isMultiModel, unifiedStoreys, sortMode,
       geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
-      georefMutations, mutationViews, mutationVersion, materialSourceStores, builderReady, presentationLayers.builder, layerGrouping, localeRevision, t],
+      georefMutations, mutationViews, mutationVersion, materialSourceStores, builderReady, presentationLayers.builder, layerGrouping, localeRevision, noCode, t],
   );
   // The complete structure (every branch expanded) is what search and reveal
   // walk and what expansion projects (#5886). It is built lazily: the first

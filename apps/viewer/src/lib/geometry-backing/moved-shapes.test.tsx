@@ -17,6 +17,9 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
@@ -103,6 +106,35 @@ it('#14895 an ordinary mesh that was turned is read back turned', async (t) => {
   assert.deepEqual(shown[FLAT], [5, 0, 5], 'setup: turned');
   await loaded.release();
   assert.deepEqual(await exported(loaded), shown);
+});
+
+it('#14908 repeated shapes of a turned model are read back turned, in an export and in a drawing', async (t) => {
+  const loaded = await load(t), { scene, model } = loaded;
+  Object.assign(model.ifcDataStore!, { entities: { getTypeName: () => 'IfcColumn' } }); // the drawing asks for the class
+  const index = modelIndices(useViewerStore.getState().models).get(model.id)!;
+  const shape = (meshes: readonly MeshData[]) => meshes.filter((mesh) => mesh.expressId === INSTANCED).map((mesh) => ({
+    vertices: Array.from(mesh.positions, (v, i) => Math.round((v + (mesh.origin?.[i % 3] ?? 0)) * 1000) / 1000 + 0),
+    normals: Array.from(mesh.normals, (v) => Math.round(v * 1000) / 1000 + 0) }));
+  const read = async () => {
+    const drawn: MeshData[] = [];
+    const drawing = await liveDrawingGeometry(model.geometryResult!.meshes, () => true, getGlobalRenderer());
+    for await (const meshes of drawing.source(() => true, { instanced: true }).pass('geometry')) drawn.push(...meshes);
+    const { meshes } = await withReleasedExportGeometry((context) =>
+      withInstancedMeshes(model.geometryResult!, { modelId: model.id, idOffset: 0, maxExpressId: 9 }, context), [model.id]);
+    return { drawing: shape(drawn), export: shape(meshes) };
+  };
+  const unturned = await read();
+  scene.setModelRotation(index, Math.PI / 2, [5, 0, 0]);
+  await move([[INSTANCED, [1, 2, 3]]]); // in the turned model
+  const inMemory = await read();
+  assert.notDeepEqual(inMemory, unturned, 'setup: the heading shows');
+  assert.deepEqual(inMemory.drawing, inMemory.export);
+  await loaded.release();
+  assert.deepEqual(await read(), inMemory);
+
+  scene.setModelRotation(index, 0, [0, 0, 0]); // the move stays with the model, not with the heading it was made under
+  const back = (await read()).export[0].vertices;
+  assert.deepEqual(back.map((v, i) => Math.round((v - unturned.export[0].vertices[i]) * 1000) / 1000), [-3, 2, 1, -3, 2, 1, -3, 2, 1]);
 });
 
 it('#14895 nothing is released while a move has not reached the shapes', async (t) => {

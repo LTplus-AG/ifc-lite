@@ -172,6 +172,15 @@ export class ModelRotationBaker {
       normals: mesh.normals ? new Float32Array(mesh.normals) : mesh.normals };
   }
 
+  /** The unturned copy itself, for an edit that moves one element and must survive the next heading (#14907). */
+  storedCopy(mesh: MeshData) {
+    for (const { baseline } of this.entries.values()) {
+      const pristine = baseline.meshes.get(mesh);
+      if (pristine) return pristine;
+    }
+    return undefined;
+  }
+
   /** Instanced-only authoring bounds in the same pristine frame as inModelFrame.
    * A replacement map installed by streaming is still pristine until reconciled;
    * only the exact map produced by a bake may read that bake's baseline. */

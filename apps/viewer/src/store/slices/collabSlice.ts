@@ -18,7 +18,7 @@ import type { CollabSession, LocalPlacement, ModelSlotRef, UserIdentity } from '
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { loadOrCreateIdentity } from '@/lib/collab/identity';
-import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import {
   roomEntityTargetForPath,
@@ -100,7 +100,7 @@ function reconcilePlacementMesh(
   const applied = placementAppliedLoc.get(globalId) ?? [0, 0, 0];
   const inc: [number, number, number] = [target[0] - applied[0], target[1] - applied[1], target[2] - applied[2]];
   if (Math.abs(inc[0]) >= rt.PLACEMENT_EPS || Math.abs(inc[1]) >= rt.PLACEMENT_EPS || Math.abs(inc[2]) >= rt.PLACEMENT_EPS) {
-    get().setPendingMeshTranslations(new Map([[globalId, displayedMove(get(), modelId, inc)]]));
+    moveElementMesh(get(), modelId, globalId, inc);
     placementAppliedLoc.set(globalId, target);
   }
 

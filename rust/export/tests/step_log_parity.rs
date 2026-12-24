@@ -227,9 +227,18 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             ..MergedOptions::default()
         };
         let (out, stats) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
-        // The TypeScript merge names a model by its name alone.
-        let mut warnings: Vec<String> =
-            stats.warnings.iter().filter_map(|w| w.strip_prefix("Model \"")).map(|w| w.replacen("\": ", ": ", 1)).collect();
+        // The TypeScript merge names a model by its name alone. Here an edited one is `Model "m0"`, another `Model 0`.
+        let mut warnings: Vec<String> = stats
+            .warnings
+            .iter()
+            .filter_map(|w| {
+                let model = w.strip_prefix("Model ")?;
+                match model.strip_prefix('"') {
+                    Some(named) => Some(named.replacen("\": ", ": ", 1)),
+                    None => model.starts_with(|c: char| c.is_ascii_digit()).then(|| format!("m{model}")),
+                }
+            })
+            .collect();
         warnings.sort();
         assert_eq!(warnings, case.warnings, "{}", case.name);
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];

@@ -6,6 +6,7 @@
 //! entity-resolution half (`texture`) so each stays within the module-size
 //! house rule; no behaviour differences.
 
+use super::raster_size::{data_can_hold_pixels, reserve};
 use ifc_lite_core::step_encoding::hex_val;
 
 /// Upper bound on a decoded texture's width/height. 16384² RGBA ≈ 1 GiB — a
@@ -29,16 +30,19 @@ fn decode_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         || png_info.height == 0
         || png_info.width > MAX_TEX_DIM
         || png_info.height > MAX_TEX_DIM
+        || !data_can_hold_pixels(png_info, bytes.len())
     {
         return None;
     }
     // png 0.18 returns Option here (None on size overflow); propagate as a decode failure.
-    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let size = reader.output_buffer_size()?;
+    let mut buf = reserve(size)?;
+    buf.resize(size, 0);
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width, info.height);
     let px = (w as usize) * (h as usize);
     let src = &buf[..info.buffer_size()];
-    let mut rgba = Vec::with_capacity(px * 4);
+    let mut rgba = reserve(px * 4)?;
     match info.color_type {
         png::ColorType::Rgba => rgba.extend_from_slice(&src[..px * 4]),
         png::ColorType::Rgb => {

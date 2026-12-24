@@ -91,22 +91,22 @@ function tessellatedDrawingGeometry(
 }
 
 export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent: () => boolean,
-  renderer: Renderer | null = getGlobalRenderer()): Promise<DrawingGeometry> {
+  renderer: Renderer | null = getGlobalRenderer(), copiesReady = false): Promise<DrawingGeometry> {
   const state = useViewerStore.getState();
   const indices = modelIndices(state.models);
   // Legacy single-model mode keeps no `models` entry: everything is one model.
   const legacy = state.models.size === 0;
   const visibleModels = legacy ? ['legacy'] : [...state.models].filter(([, model]) => model.visible).map(([id]) => id);
-  // One model's instances stay released when another model joins and the scene as a whole is resident again.
-  const instancedReleased = renderer ? sceneGeometryReleased(renderer) || visibleModels.some((id) => modelInstancesReleased(renderer.getScene(), indices.get(id) ?? 0)) : false;
+  // One model's instances stay released when another model joins and the scene as a whole is resident again. The other
+  // model needs no stored copy then, and has no complete one while it loads. So each model has its own source (#15013).
+  const allReleased = renderer ? sceneGeometryReleased(renderer) : false;
+  const instancedReleased = new Set(renderer ? visibleModels.filter((id) => allReleased || modelInstancesReleased(renderer.getScene(), indices.get(id) ?? 0)) : []);
   let backing: (modelId: string) => ModelGeometryBacking | undefined = () => undefined;
-  if (instancedReleased || !meshes.every(meshIsResident)) {
+  if (instancedReleased.size > 0 || !meshes.every(meshIsResident)) {
     const { activeGeometryBackingTap } = await import('@/lib/geometry-backing/backing-debug-hook');
     const tap = activeGeometryBackingTap();
-    if (tap?.replacements.busy) { // a turn has them stored again (#14908)
-      await tap.replacements.done();
-      return liveDrawingGeometry(meshes, isCurrent, renderer);
-    }
+    // Stored again after a turn (#14908), or not completed yet (#15013). Asked once: a copy that lost its instances stays open.
+    if (!copiesReady && await tap?.replacements.ready()) return liveDrawingGeometry(meshes, isCurrent, renderer, true);
     backing = (modelId) => tap?.backing(modelId);
   }
   // The caller has already asserted every instanced occurrence is visible (`assertInstancedReady`), on this state.
@@ -122,12 +122,12 @@ export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent
       const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
       return (ref && store?.entities.getTypeName(ref.expressId)) || undefined;
     },
-    scene: renderer && !instancedReleased ? renderer.getScene() : null,
+    scene: renderer && !allReleased ? renderer.getScene() : null,
     tessellated: tessellatedDrawingGeometry(state, renderer, visibleIndices, visibleModels, isCurrent),
     instancedReleased,
     hasInstanced: (modelId) => hasInstancedShards(modelId),
     // The scene keeps listing its instanced entities after releasing their templates.
-    listedInstanced: renderer && instancedReleased ? () => renderer.getScene().getInstancedEntityIds() : undefined,
+    listedInstanced: renderer && instancedReleased.size > 0 ? () => renderer.getScene().getInstancedEntityIds() : undefined,
     backing,
     isCurrent,
   });

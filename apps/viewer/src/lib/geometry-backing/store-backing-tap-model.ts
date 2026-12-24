@@ -16,7 +16,7 @@ import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 /** The store fields the tap reads. */
 export interface TapState {
-  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
+  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number; loadState?: string }>;
   geometryContentVersion: number;
   /** How many of its bumps only turned models. */
   geometryTurns?: number;

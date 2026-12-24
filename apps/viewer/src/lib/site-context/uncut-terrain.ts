@@ -15,7 +15,8 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { ContextVisualStyle } from './context-lookdev';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainTriangle } from './terrain-replacement-geometry';
-import { stripTexture, terrainInStyle } from './terrain-style';
+import { terrainInStyle } from './terrain-style';
+import { fitPlane, imageEndsShort, liesInImage, stripTexture, undrapedMesh, uvsFor, withImageOf } from './terrain-undraped';
 
 type Vec3 = [number, number, number];
 
@@ -32,9 +33,13 @@ export interface GroundPiece {
   whole: boolean;
 }
 
-interface CutRecord { piece: number; whole: boolean; indices: Uint32Array; positions: Float32Array; uvs?: Float32Array; origin: Vec3 }
+interface CutRecord {
+  piece: number; whole: boolean; indices: Uint32Array; positions: Float32Array; origin: Vec3;
+  uvs?: Float32Array; textureRef?: MeshData['textureRef'];
+}
 
 interface KeptTerrain {
+  /** With its image only where a pad covered a piece whole: else the image is taken from what is shown. */
   uncut: MeshData[];
   cut: CutRecord[];
   /** The pads in the ground as it is shown, by the model each was cut for. */
@@ -55,6 +60,12 @@ registerSiteContextCleanup('uncut-terrain', (modelId) => {
   }
 });
 
+/** The images were switched off: ground that a pad covered whole comes back without the one it had (#14906). */
+export function forgetCoveredImages(modelId: string): void {
+  const terrain = kept.get(modelId);
+  if (terrain) terrain.uncut = terrain.uncut.map((mesh) => (mesh.textureRef ? stripTexture(mesh, mesh.color) : mesh));
+}
+
 /** The uncut ground held at the moment, for the account of geometry memory. */
 export function* uncutTerrainMeshes(): Generator<readonly MeshData[]> {
   for (const { uncut, cut } of kept.values()) {
@@ -64,27 +75,6 @@ export function* uncutTerrainMeshes(): Generator<readonly MeshData[]> {
 }
 
 const originOf = (mesh: Pick<MeshData, 'origin'>): Vec3 => [mesh.origin?.[0] ?? 0, mesh.origin?.[1] ?? 0, mesh.origin?.[2] ?? 0];
-
-type Plane = (x: number, z: number) => number;
-
-/** The plane `value = a·x + b·z + c` through all samples, or null when one is further off than `tolerance`. */
-function fitPlane(xs: Float64Array, zs: Float64Array, values: Float64Array, tolerance: number): (Plane & { a: number; b: number }) | null {
-  const n = xs.length;
-  if (n < 3) return null;
-  let mx = 0, mz = 0, mv = 0;
-  for (let i = 0; i < n; i += 1) { mx += xs[i]! / n; mz += zs[i]! / n; mv += values[i]! / n; }
-  let xx = 0, xz = 0, zz = 0, xv = 0, zv = 0;
-  for (let i = 0; i < n; i += 1) {
-    const x = xs[i]! - mx, z = zs[i]! - mz, v = values[i]! - mv;
-    xx += x * x; xz += x * z; zz += z * z; xv += x * v; zv += z * v;
-  }
-  const det = xx * zz - xz * xz;
-  if (!(det > 1e-9 * (xx + zz) ** 2)) return null; // Points on one line do not say how the ground lies.
-  const a = (xv * zz - zv * xz) / det, b = (zv * xx - xv * xz) / det;
-  const at = (x: number, z: number) => a * (x - mx) + b * (z - mz) + mv;
-  for (let i = 0; i < n; i += 1) if (!(Math.abs(at(xs[i]!, zs[i]!) - values[i]!) <= tolerance)) return null;
-  return Object.assign(at, { a, b });
-}
 
 /** One coordinate of all vertices, origin included. */
 function coordinates(meshes: ReadonlyArray<Pick<MeshData, 'positions' | 'origin'>>, axis: number): Float64Array {
@@ -165,17 +155,30 @@ function placeImage(mesh: MeshData, at: (x: number, z: number) => [number, numbe
   return uvs;
 }
 
-/** The look of a piece that a pad covered whole: the image that reaches there, else the colour of the style. */
-function lookOfCovered(mesh: MeshData, surfaces: readonly MeshData[], style: ContextVisualStyle): MeshData {
-  for (const other of surfaces) {
-    const at = other.textureRef && mesh.uvs ? imagePlacing(other) : null;
-    const uvs = at && placeImage(mesh, at);
-    if (!uvs?.every((value) => value > -1e-3 && value < 1 + 1e-3)) continue;
-    const { textureRef, textureBitmap, texture, color } = other;
-    return { ...mesh, uvs, color, textureRef, ...(textureBitmap ? { textureBitmap } : {}), ...(texture ? { texture } : {}) };
-  }
+/**
+ * The look of a piece that a pad covered whole: its own image if the terrain still shows the images
+ * it had then (`sameImages`), else one that reaches there, else the colour of the style.
+ */
+function lookOfCovered(mesh: MeshData, surfaces: readonly MeshData[], style: ContextVisualStyle, sameImages: boolean): MeshData {
+  if (mesh.textureRef && sameImages) return mesh;
   const { color } = terrainInStyle([mesh], style === 'topographic-elevation' ? 'architectural-clay' : style)[0]!;
-  return { ...mesh, color };
+  const bare = stripTexture(mesh, color);
+  return inImageOfOthers(bare, surfaces, mesh) ?? bare;
+}
+
+/** `ground`, which has no image, in one of `surfaces` that reaches all of it. `before`: the same ground with the image it had. */
+function inImageOfOthers(ground: MeshData, surfaces: readonly MeshData[], before = ground): MeshData | null {
+  const tried = new Set<number>();
+  for (const other of surfaces) {
+    if (!before.uvs || !other.textureRef || tried.has(other.textureRef.textureId)) continue;
+    const known = uvsFor(before.uvs, before.textureRef, other.textureRef);
+    const at = known ? null : imagePlacing(other);
+    const uvs = known ?? (at && placeImage(ground, at));
+    if (uvs && liesInImage(uvs, other)) return withImageOf(other, ground, uvs);
+    // One image can be on many pieces, and where it lies is the same for all.
+    if (known) tried.add(other.textureRef.textureId);
+  }
+  return null;
 }
 
 /**
@@ -193,13 +196,14 @@ export function uncutTerrain(
   const place = placing(last.cut, surfaces);
   if (!place) return null;
   const shownBy = new Map(last.cut.map(({ piece }, shown) => [piece, shown]));
+  const sameImages = surfaces.every((mesh, i) => mesh.textureRef === last.cut[i]!.textureRef);
   const pieces: GroundPiece[] = [];
   for (const [piece, uncut] of last.uncut.entries()) {
     const shown = shownBy.get(piece);
     if (shown === undefined) {
       const { geometryAabb: _box, ...rest } = uncut;
       const mesh: MeshData = { ...rest, ...place(uncut, surfaces[0] ? originOf(surfaces[0]) : originOf(uncut)) };
-      pieces.push({ mesh: lookOfCovered(mesh, surfaces, style), piece, whole: true });
+      pieces.push({ mesh: lookOfCovered(mesh, surfaces, style, sameImages), piece, whole: true });
       continue;
     }
     const today = surfaces[shown]!;
@@ -209,11 +213,15 @@ export function uncutTerrain(
     const mesh: MeshData = { ...look, ...place(uncut, originOf(today)), indices: uncut.indices };
     let uvs = shownUvs && uncut.uvs;
     if (shownUvs && shownUvs !== record.uvs) {
-      const at = imagePlacing(today);
-      if (!at) return null;
-      uvs = placeImage(mesh, at);
+      const known = uncut.uvs && uvsFor(uncut.uvs, record.textureRef, today.textureRef);
+      const at = known ? null : imagePlacing(today);
+      if (!known && !at) return null;
+      uvs = known ?? placeImage(mesh, at!);
     }
-    pieces.push({ mesh: uvs ? { ...mesh, uvs } : mesh, piece, shown, whole: true });
+    const whole = uvs ? { ...mesh, uvs } : mesh;
+    // The image can be from after the cut, and end with the ground that was left.
+    const bare = imageEndsShort(whole) ? undrapedMesh(whole) : null;
+    pieces.push({ mesh: bare ? inImageOfOthers(bare, surfaces) ?? bare : whole, piece, shown, whole: true });
   }
   const today = surfaces.map((mesh, shown): GroundPiece => ({ mesh, shown, piece: last.cut[shown]!.piece, whole: last.cut[shown]!.whole }));
   return { uncut: pieces, today, pads: last.pads, shift: last.shift };
@@ -225,12 +233,18 @@ export function keepUncutTerrain(
   frame: GeometryResult['coordinateInfo'], shift: Vec3,
 ): void {
   const uncut: MeshData[] = [];
-  // Own copies of the meshes: aligning writes into the shown ones. An image is taken from what is shown.
-  for (const { mesh, piece } of ground) uncut[piece] = stripTexture(mesh, mesh.color);
+  const shown = new Set(cut.map(({ piece }) => piece));
+  // Own copies of the meshes: aligning writes into the shown ones.
+  for (const { mesh, piece } of ground) {
+    const { textureRef: _ref, textureBitmap: _bitmap, texture: _texture, ...plain } = mesh;
+    // The texture coordinates stay those of the image, like the ones in `cut` they are compared with.
+    uncut[piece] = shown.has(piece) ? plain : { ...mesh };
+  }
   kept.set(modelId, {
     uncut, pads, frame, shift,
     cut: cut.map(({ mesh, piece, whole }) => ({
-      piece, whole, indices: mesh.indices, positions: mesh.positions, origin: originOf(mesh), ...(mesh.uvs ? { uvs: mesh.uvs } : {}),
+      piece, whole, indices: mesh.indices, positions: mesh.positions, origin: originOf(mesh),
+      ...(mesh.uvs ? { uvs: mesh.uvs } : {}), ...(mesh.textureRef ? { textureRef: mesh.textureRef } : {}),
     })),
   });
 }

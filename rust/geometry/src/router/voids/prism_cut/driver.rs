@@ -16,7 +16,7 @@ use super::frame::{obb_overlaps, PrismFrame};
 use super::kit::{dot, V3};
 use super::opening_prism::prepare_prism;
 use super::ptri::{mesh_from_ptris, ptris_from_mesh, PTri};
-use super::{defer, finish, finish_cut_verdict, reconsolidate, record_cut, tjunction_close};
+use super::{defer, finish, reconsolidate, record_cut, tjunction_close};
 use crate::math::aabb::Aabb3;
 use crate::mesh::Mesh;
 use crate::mesh_check::closed_enough_to_emit;
@@ -291,7 +291,7 @@ pub(super) fn finish_prism(
     // The finalizer cleans before the ulp weld so discarded slivers cannot
     // choose a surviving seam coordinate, then audits the exact mesh it
     // returns. A closed pre-clean result remains the compatibility fallback.
-    let Some((finished, directed)) = finish_cut_verdict(out, mesh, boundary) else {
+    let Some((finished, directed)) = finish::finish_prism_cut(out, mesh, boundary, final_cut) else {
         return Err(9);
     };
     out = finished;

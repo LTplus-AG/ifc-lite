@@ -250,6 +250,18 @@ fn an_open_box_gets_no_crack_at_its_extra_corner() {
     }
 }
 
+/// A strip of slivers along an open border closes nothing: it goes whole, not
+/// only the one at its end.
+#[test]
+fn a_strip_along_an_open_border_goes() {
+    let mut mesh = Mesh::new();
+    mesh.positions = vec![0., 0., 0., 1., 0., 0., 0.5, 1., 0., 0.5, -5e-6, 0., 0.25, -4e-6, 0., 0.75, -4e-6, 0.];
+    mesh.normals = [0., 0., 1.].repeat(6);
+    mesh.indices = vec![0, 1, 2, 0, 3, 1, 0, 4, 3, 3, 5, 1];
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices, [0, 1, 2]);
+}
+
 /// Whichever triangle is missing from a sheet with rows and columns under the
 /// grid, the cleanup leaves no more open edges than there were.
 #[test]

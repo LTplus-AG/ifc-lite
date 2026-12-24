@@ -42,6 +42,31 @@ pub(super) fn adopt_seam_closure(current: Mesh, closed: Option<Mesh>, boundary: 
     }
 }
 
+/// [`finish_cut_verdict`], but the `last` cut of a host may keep its slivers.
+///
+/// Where a face is thinner than the cleanup's grid, cleaning leaves a gap that
+/// no repair closes, and the closure grid can miss it. If the cut was strictly
+/// closed as it was made, it is returned like that (#14343): not cleaned, and
+/// not welded either, since a sliver's corner could pull a point of another
+/// part onto itself. The cleanup of the finished cut leaves such a mesh alone.
+/// With openings left the exact kernel and its post passes come next, and those
+/// move points too, so there every cut is finished as before.
+pub(super) fn finish_prism_cut(
+    candidate: Mesh,
+    host: &Mesh,
+    boundary: ConsolidationBoundary,
+    last: bool,
+) -> Option<(Mesh, bool)> {
+    let whole = (last && candidate.needs_degenerate_cleanup()).then(|| candidate.clone());
+    let (finished, directed) = finish_cut_verdict(candidate, host, boundary)?;
+    match whole {
+        Some(whole) if !strict_closed_mesh(&finished) && strict_closed_mesh(&whole) && boundary.accepts(&whole) => {
+            Some((whole, true))
+        }
+        _ => Some((finished, directed)),
+    }
+}
+
 /// Return an audited cut, preferring the fully hygienic fixed point.
 ///
 /// Cleaning must precede the ulp weld: a removable sliver must not seed the
@@ -91,18 +116,9 @@ pub(in crate::router::voids) fn finish_cut_verdict(
         && boundary.accepts(&hygienic)
     {
         // Nothing dropped, nothing to repair: the two cleanups then agree.
-        if hygienic.indices.len() != candidate.indices.len() && !strict_closed_mesh(&hygienic) {
-            let repaired = (!verdict.is_directed_closed())
-                .then(|| repaired_finish(&candidate, host, boundary))
-                .flatten();
-            // The closure grid can miss the gap a sliver leaves, and a sliver
-            // no split replaces has no repair: the cut is whole with it (#14343).
-            let closed = match repaired {
-                Some(repaired) if strict_closed_mesh(&repaired) => Some(repaired),
-                repaired => uncleaned_finish(&candidate, host, boundary).or(repaired),
-            };
-            if let Some(closed) = closed {
-                return Some((closed, true));
+        if !verdict.is_directed_closed() && hygienic.indices.len() != candidate.indices.len() {
+            if let Some(repaired) = repaired_finish(&candidate, host, boundary) {
+                return Some((repaired, true));
             }
         }
         return Some((hygienic, verdict.is_directed_closed()));
@@ -149,13 +165,6 @@ fn repaired_finish(candidate: &Mesh, host: &Mesh, boundary: ConsolidationBoundar
         && super::directed_closed(&repaired)
         && boundary.accepts(&repaired))
     .then_some(repaired)
-}
-
-/// The candidate welded but not cleaned. Only if it is strictly closed: then
-/// the later cleanups leave its slivers too.
-fn uncleaned_finish(candidate: &Mesh, host: &Mesh, boundary: ConsolidationBoundary) -> Option<Mesh> {
-    let whole = dedup_cut_vertices(candidate, host);
-    (strict_closed_mesh(&whole) && boundary.accepts(&whole)).then_some(whole)
 }
 
 /// Clean-then-weld rounds the repaired finish may take. One is the norm.

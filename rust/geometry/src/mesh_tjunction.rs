@@ -67,7 +67,7 @@ impl Mesh {
             self.positions.truncate(positions);
             self.normals.truncate(normals);
             let before = held.len();
-            held.extend(slivers.iter().zip(&corners).filter(|(_, tri)| opened.touches(self, **tri)).map(|(&at, _)| at));
+            held.extend(slivers.iter().enumerate().filter(|&(k, _)| opened.needs(k)).map(|(_, &at)| at));
             if held.len() == before || round == MAX_REPEAT_PASSES {
                 held.extend(slivers);
             }

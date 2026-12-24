@@ -255,49 +255,104 @@ fn indexed(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Mesh {
     mesh
 }
 
-/// Cleaned, `candidate` has a gap, and the closure grid sees it or not. The
-/// finish has every triangle, no gap and the whole volume.
-fn finishes_whole(candidate: Mesh, host: &Mesh, grid_sees_it: bool) {
-    let mut cleaned = candidate.clone();
-    cleaned.clean_degenerate();
-    let cleaned = dedup_cut_vertices(&cleaned, host);
-    assert!(cleaned.triangle_count() < candidate.triangle_count(), "premise: the cleanup drops a face");
-    assert!(closed_enough_to_emit(&cleaned) && !strict_closed_mesh(&cleaned), "premise: a gap");
-    assert_eq!(super::super::directed_closed(&cleaned), !grid_sees_it, "premise: what the grid sees");
-    let (finished, directed) =
-        finish_cut_verdict(candidate.clone(), host, ConsolidationBoundary::Established).expect("a closed solid finishes");
-    assert!(directed && strict_closed_mesh(&finished));
-    assert_eq!(finished.triangle_count(), candidate.triangle_count());
-    let (before, after) = (mesh_signed_volume(&candidate), mesh_signed_volume(&finished));
-    assert!(before > 0.0 && (after - before).abs() < 1e-3 * before, "{after} of {before}");
+/// The tetrahedron of four corners given in the order of an outward one.
+fn with_tetrahedron(mut mesh: Mesh, corners: [[f32; 3]; 4]) -> Mesh {
+    mesh.merge(&indexed(&corners, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]));
+    mesh
+}
+
+fn flake() -> Mesh {
+    with_tetrahedron(Mesh::new(), [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [40e-6, 0.0, 8e-6]])
+}
+
+/// A solid with a face 1 m long and 62 less `near` micrometres wide, which no
+/// split replaces.
+fn thin_faced(near: f32) -> Mesh {
+    indexed(
+        &[[0.0, near, 0.0], [1.0, near, 0.0], [1.0, 62e-6, 0.0], [0.0, 62e-6, 0.0], [0.5, 1.0, 0.0], [0.5, 0.3, 1.0]],
+        &[[0, 2, 1], [0, 3, 2], [3, 4, 2], [0, 1, 5], [1, 2, 5], [2, 4, 5], [4, 3, 5], [3, 0, 5]],
+    )
+}
+
+/// The volume of the triangles whose corners all lie in the box.
+fn volume_in(mesh: &Mesh, lo: [f32; 3], hi: [f32; 3]) -> f64 {
+    let mut part = mesh.clone();
+    let inside = |&i: &u32| (0..3).all(|a| (lo[a]..=hi[a]).contains(&mesh.positions[i as usize * 3 + a]));
+    part.indices = mesh.indices.chunks_exact(3).filter(|t| t.iter().all(inside)).flatten().copied().collect();
+    mesh_signed_volume(&part)
+}
+
+/// Cleaned, `candidate` has a gap, and the closure grid sees it or not. As the
+/// last cut it stays exactly as it was made; with openings left it is finished
+/// like any other cut.
+fn stays_as_made_when_last(candidate: &Mesh, host: &Mesh, grid_sees_it: bool) {
+    const ANY: ConsolidationBoundary = ConsolidationBoundary::Established;
+    assert!(strict_closed_mesh(candidate), "premise: closed as it was made");
+    let (cleaned, directed) = finish_cut_verdict(candidate.clone(), host, ANY).expect("a hairline is finished");
+    assert!(cleaned.triangle_count() < candidate.triangle_count() && !strict_closed_mesh(&cleaned), "premise: a gap");
+    assert_eq!(directed, !grid_sees_it, "premise: what the grid sees");
+
+    let (last, directed) = finish_prism_cut(candidate.clone(), host, ANY, true).expect("closed");
+    assert!(directed);
+    assert_eq!((last.positions, last.indices), (candidate.positions.clone(), candidate.indices.clone()));
+
+    let (more, _) = finish_prism_cut(candidate.clone(), host, ANY, false).expect("a hairline is finished");
+    assert_eq!((more.positions, more.indices), (cleaned.positions, cleaned.indices));
 }
 
 /// Splitting the face across the dropped one would fold the flake flat.
 #[test]
 fn a_flake_keeps_its_volume_14343() {
-    let flake = indexed(
-        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [40e-6, 0.0, 8e-6]],
-        &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
-    );
-    finishes_whole(flake.clone(), &flake, false);
+    stays_as_made_when_last(&flake(), &flake(), false);
     let notched = indexed(
         &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [40e-6, 0.0, 8e-6], [0.5, 0.99, 0.0]],
         &[[0, 2, 4], [2, 1, 4], [1, 0, 4], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
     );
-    finishes_whole(notched.clone(), &notched, false);
+    stays_as_made_when_last(&notched, &notched, false);
 }
 
-/// A face 1 m long and 12 micrometres wide, which no split replaces. The second
-/// host's weld moves its near side by 0.2 micrometres, onto the far side's line
-/// of the grid.
+/// The weld onto the second host moves the near side by 0.2 micrometres, onto
+/// the far side's line of the grid.
 #[test]
 fn a_thin_face_stays_14343() {
-    let solid = |near: f32| indexed(
-        &[[0.0, near, 0.0], [1.0, near, 0.0], [1.0, 62e-6, 0.0], [0.0, 62e-6, 0.0], [0.5, 1.0, 0.0], [0.5, 0.3, 1.0]],
-        &[[0, 2, 1], [0, 3, 2], [3, 4, 2], [0, 1, 5], [1, 2, 5], [2, 4, 5], [4, 3, 5], [3, 0, 5]],
-    );
-    finishes_whole(solid(50e-6), &solid(50e-6), true);
-    finishes_whole(solid(50e-6), &solid(50.2e-6), false);
+    stays_as_made_when_last(&thin_faced(50e-6), &thin_faced(50e-6), true);
+    stays_as_made_when_last(&thin_faced(50e-6), &thin_faced(50.2e-6), false);
+}
+
+/// The next part is a needle that cleaning takes away. Welded with it, the tip
+/// of the last part would move by a micrometre onto the needle and that part
+/// would be flat, with every edge still in order.
+#[test]
+fn a_needle_that_stays_moves_no_other_part_14343() {
+    let step = 2.0f32.powi(-20);
+    for host in [flake(), thin_faced(50e-6)] {
+        let needle = [[2.0, 0.0, 1.0], [2.25, 1e-6, 1.0], [2.5, 0.0, 1.0 + step], [3.0, 0.0, 1.0]];
+        let part = [[1.25, -0.5, 1.0], [1.75, -0.75, 1.0], [1.75, -0.25, 1.0], [2.0, 0.0, 1.0 + step]];
+        let cut = with_tetrahedron(with_tetrahedron(host.clone(), needle), part);
+        let volume = |mesh: &Mesh| volume_in(mesh, [1.2, -1.0, 0.9], [2.0, 0.1, 1.1]);
+        let made = volume(&cut);
+        assert!((made / (f64::from(step) / 24.0) - 1.0).abs() < 1e-3, "premise: {made}");
+        assert_eq!(volume(&dedup_cut_vertices(&cut, &host)), 0.0, "premise: the weld flattens it");
+        for last in [false, true] {
+            let (finished, _) = finish_prism_cut(cut.clone(), &host, ConsolidationBoundary::Established, last).expect("closed");
+            assert!((volume(&finished) / made - 1.0).abs() < 1e-3, "last {last}: {}", volume(&finished));
+        }
+    }
+}
+
+/// Slivers make the pass after the exact kernel rebuild a mesh on a grid of
+/// 0.1 mm, which moves the tip of a small part here. So a cut with openings
+/// left must not hand them on.
+#[test]
+fn a_cut_with_openings_left_sets_off_no_rebuild_14343() {
+    let small = [[0.506, 0.294, 0.99999], [0.518, 0.294, 0.99999], [0.509, 0.306, 0.99999], [0.5, 0.3, 1.00004]];
+    let cut = with_tetrahedron(thin_faced(50e-6), small);
+    let rebuilt = |mesh: &Mesh| crate::facet_weld::canonicalize_cut_vertices(mesh, None);
+    let volume = |mesh: &Mesh| volume_in(mesh, [0.49, 0.29, 0.9999], [0.52, 0.31, 1.1]);
+    let after = volume(&rebuilt(&cut).expect("premise: its slivers set it off"));
+    assert!(after < 0.5 * volume(&cut), "premise: {after} of {}", volume(&cut));
+    let (finished, _) = finish_prism_cut(cut.clone(), &cut, ConsolidationBoundary::Established, false).expect("a hairline is finished");
+    assert!(rebuilt(&finished).is_none());
 }
 
 /// The cleanup that keeps a sliver would close this one by a split it tries

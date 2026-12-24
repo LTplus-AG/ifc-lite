@@ -29,7 +29,7 @@
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { ExportPass, StepExportOptions } from './step-export-types.js';
-import { readLeadingGuid } from './merged-guid.js';
+import { isRootedType, readLeadingGuid } from './merged-guid.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
@@ -112,7 +112,7 @@ export function splitRelation(
 /**
  * GlobalIds for the relations a split adds. Each is named from the original's
  * GlobalId and what the relation holds, so exporting the same model twice
- * writes the same one; a name `taken` by a relation of the file, which can be
+ * writes the same one; a name `taken` by a record of the file, which can be
  * the result of an earlier split, is passed over.
  */
 function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
@@ -127,22 +127,42 @@ function splitGlobalIds(taken: () => Iterable<string | null>): (original: string
   };
 }
 
-/** {@link splitGlobalIds} for the parts of `relations`, beside the ids this export already minted. */
-export function splitRelationIds(
-  pass: ExportPass,
-  ctx: PropertySetContext,
-  relations: ReadonlyMap<number, DefinedRelation>,
-): (relId: number, part: DefinedRelation) => string {
+/** The text an authored value is written as: a plain string, or one marked as literal text (`stepString`). */
+function textOf(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : null;
+}
+
+/**
+ * {@link splitGlobalIds} beside the GlobalId of every rooted record of the
+ * model (#14648) and those this export already minted. A record this export
+ * withholds counts too: the set or relation that replaces it can keep its
+ * GlobalId. So does a GlobalId the session gave a record, beside the one it
+ * had. Reading them waits for the first relation a split adds.
+ */
+export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (relId: number, part: DefinedRelation) => string {
   const globalIdOf = (id: number): string | null => {
-    const created = ctx.mutationView?.getNewEntity?.(id)?.attributes[0];
-    if (typeof created === 'string') return created;
+    const created = textOf(ctx.mutationView?.getNewEntity?.(id)?.attributes[0]);
+    if (created !== null) return created;
     const text = entityLineText(ctx, id);
     return text === null ? null : readLeadingGuid(text);
   };
-  const mint = splitGlobalIds(() => [
-    ...Array.from(relations.keys(), globalIdOf),
-    ...[...pass.relationSplits.values()].flatMap(({ parts }) => parts.map(({ globalId }) => globalId)),
-  ]);
+  const editedGlobalIds = function* (id: number): Generator<string> {
+    if (!pass.effective.isOverlayCreated(id) && pass.effective.hasSourceMutation?.(id) === false) return;
+    const positional = ctx.mutationView?.getPositionalMutationsForEntity?.(id)?.get(0);
+    const named = ctx.mutationView?.getAttributeMutationsForEntity?.(id)?.find(({ name }) => name === 'GlobalId')?.value;
+    for (const value of [positional, named]) {
+      const text = textOf(value);
+      if (text !== null) yield text;
+    }
+  };
+  const mint = splitGlobalIds(function* () {
+    for (const [type, ids] of pass.effective.byType) if (isRootedType(type)) for (const id of ids) {
+      yield globalIdOf(id);
+      yield* editedGlobalIds(id);
+    }
+    for (const { parts } of pass.relationSplits.values()) for (const { globalId } of parts) yield globalId;
+  });
   return (relId, part) => mint(globalIdOf(relId) ?? `#${relId}`, part);
 }
 
@@ -159,7 +179,7 @@ export function splitRelationsForIfc2x3(
   survives: (id: number) => boolean,
 ): void {
   if (pass.schema !== 'IFC2X3') return;
-  const mint = splitRelationIds(pass, ctx, relations);
+  const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of relations) {
     if (relation.setIds.length < 2 || pass.relationSplits.has(relId) || pass.skipRelationshipIds.has(relId)) continue;
     const rewritten = pass.isOverlayCreated(relId)

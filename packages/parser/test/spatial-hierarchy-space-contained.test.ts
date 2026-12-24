@@ -49,6 +49,8 @@ describe('elementToStorey for elements a storey reaches only through an IfcSpace
         [4, 6, RelationshipType.Aggregates], [6, 9, RelationshipType.Aggregates], [9, 7, RelationshipType.ContainsElements]],
     );
     expect(hierarchy.elementToStorey.get(7)).toBe(4);
+    expect(hierarchy.elementToStorey.get(9), 'the nested space itself (#14643)').toBe(4);
+    expect(hierarchy.byStorey.get(4), 'still not a direct member').toEqual([]);
   });
 
   it('lets direct storey containment win over a space on another storey', () => {
@@ -86,5 +88,15 @@ describe('elementToStorey for elements a storey reaches only through an IfcSpace
     );
     expect(hierarchy.elementToStorey.get(7)).toBe(4);
     expect(hierarchy.elementToStorey.get(8)).toBe(4);
+  });
+
+  // Passed as arguments of one call, this many claims overflow the stack.
+  it('gives 200,000 spaces of one building the storey that contains them', () => {
+    const spaces = Array.from({ length: 200_000 }, (_, i) => 100 + i);
+    const hierarchy = build(
+      [...SPATIAL, ...spaces.map((id): [number, string] => [id, 'IFCSPACE'])],
+      [...SPATIAL_EDGES, ...spaces.flatMap((id): Edge[] => [[3, id, RelationshipType.Aggregates], [4, id, RelationshipType.ContainsElements]])],
+    );
+    expect(spaces.filter(id => hierarchy.elementToStorey.get(id) !== 4)).toEqual([]);
   });
 });

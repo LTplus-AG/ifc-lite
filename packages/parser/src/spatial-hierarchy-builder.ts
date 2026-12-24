@@ -28,7 +28,7 @@ import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { computeCanonicalParent, computeReachableSpatialNodes } from './spatial-hierarchy-canonical-parent.js';
-import { claimThroughSpaces, type SpaceClaim } from './spatial-space-claims.js';
+import { claimThroughSpaces, claimsByContainment, type SpaceClaim } from './spatial-space-claims.js';
 import {
   type AttributeSource,
   extractLongName,
@@ -327,8 +327,9 @@ export class SpatialHierarchyBuilder {
           ctx.elementToStorey.set(childId, expressId);
         }
       }
-      // An element contained in one of those spaces is on this storey as well;
-      // that claim runs after the whole traversal (see claimThroughSpaces).
+      // A space nested in one of those spaces, and an element contained in any
+      // of them, is on this storey as well; that claim runs after the whole
+      // traversal (see claimThroughSpaces).
       ctx.spaceClaims.push({ storeyId: expressId, childNodes });
     }
 
@@ -359,6 +360,9 @@ export class SpatialHierarchyBuilder {
         }
       }
     }
+
+    // One by one: a building can hold more spaces than one call takes arguments.
+    for (const claim of claimsByContainment({ type: typeEnum, children: childNodes }, entities, relationships, ctx.reachableSpatialNodes)) ctx.spaceClaims.push(claim);
 
     return { expressId, type: typeEnum, name, longName, elevation, children: childNodes, elements: containedElements };
   }

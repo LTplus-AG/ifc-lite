@@ -5,6 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { adoptCompactMeshes, loadCompactGeometry } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -16,6 +17,7 @@ import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { modelRotationBaker } from './rotation-bake.js';
 import { emptyPlacementState } from './state.js';
 import { moveElementMesh } from './move-element.js';
+import { settleQueuedMoves } from './settle-moves.js';
 
 const state = () => useViewerStore.getState();
 const inWorld = (meshes: readonly MeshData[]) => meshes.flatMap(({ positions: at, origin = [0, 0, 0] }) => [...at].map((v, i) => v + origin[i % 3]));
@@ -71,6 +73,22 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     const there = inScene();
     render(<Drain pending={seen} />);
     assert.deepEqual(inScene(), there);
+  });
+
+  it('moves a mesh that is kept as GPU records, which would be drawn at the old place again', async () => {
+    await loadCompactGeometry();
+    const records = new Uint8Array(36), view = new DataView(records.buffer); // a triangle with 1 m sides, in steps of 1/1024 m
+    [[0, 0, 0], [1, 0, 0], [0, 1, 0]].forEach((corner, i) => corner.forEach((v, axis) => view.setUint16(i * 12 + axis * 2, v * 1024, true)));
+    const wall = { expressId: 2, color: [1, 1, 1, 1], origin: [0, 0, 0], positions: new Float32Array(0), normals: new Float32Array(0),
+      indices: new Uint32Array(0), compact: { batch: 0, row: 0 } } as unknown as MeshData;
+    adoptCompactMeshes([wall], [{ records, indices: Uint16Array.from([0, 1, 2]), table: Uint32Array.from([0, 0, 3, 0, 3, 10, 3]),
+      windows: new Float64Array(3), bounds: Float64Array.from([0, 0, 0, 1, 1, 0]), cells: new Int32Array(3) }]);
+    state().models.get('ifc')!.geometryResult!.meshes.push(wall);
+    moveElementMesh(state(), 'ifc', 2, [10, 0, 0]);
+    assert.ok(wall.compact, 'setup: still its records');
+    settleQueuedMoves('ifc');
+    assert.equal(wall.positions[0], 10);
+    assert.equal(wall.compact, undefined, 'the records describe the place before');
   });
 
   it('takes the move out of the queue and leaves the storey lift in it', () => {

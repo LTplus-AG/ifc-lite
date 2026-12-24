@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
 import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
@@ -38,6 +39,7 @@ export function settleQueuedMoves(modelId: string): void {
     for (const mesh of own) {
       const delta = deltas.get(mesh.expressId);
       if (!delta) continue;
+      materializeCompactMesh(mesh); // its records describe the place before
       beforeWrite(mesh);
       for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] += delta[i % 3];
       done.add(mesh.expressId);

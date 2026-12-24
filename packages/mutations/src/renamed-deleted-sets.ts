@@ -110,6 +110,8 @@ function followRecords(ctx: RenamedDeletionContext, id: number, kind: Kind, name
   const hidden = sets.filter(set => set.name === name && !isReadOnly(kind, set));
   // A record without a GlobalId cannot be detached, so the deletion stays with the name.
   if (hidden.some(set => !set.globalId?.trim() || set.expressId === undefined)) return;
+  // A property moved out of the set with `renameProperty` finds its source record, unit and GlobalId by this name.
+  if (kind === 'property' && [...ctx.propertyKeysByEntity.get(id) ?? []].some(row => ctx.propertyMutations.get(row)?.renamedFrom?.psetName === name)) return;
   deletions.delete(key);
   const rows = ctx.detachedSets.get(id) ?? new Map<string, DetachedSet>();
   for (const { globalId, expressId } of hidden) {

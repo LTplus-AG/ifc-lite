@@ -6,6 +6,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { GeometryResult } from '@ifc-lite/geometry';
 import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
@@ -25,15 +26,20 @@ const schedule: ScheduleExtraction = {
     productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }],
 };
 
+const origin = { x: 0, y: 0, z: 0 }, point = { min: origin, max: origin };
+/** A model opened on its own is only offered once its geometry is there. */
+const noMeshes: GeometryResult = { meshes: [], totalTriangles: 0, totalVertices: 0,
+  coordinateInfo: { originShift: origin, originalBounds: point, shiftedBounds: point, hasLargeCoordinates: false } };
+
 async function openWith(schemaVersion: 'IFC2X3' | 'IFC4', scheduleData: ScheduleExtraction | null, onItsOwn = false): Promise<void> {
   const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion }),
     dirtyModels: new Set(), scheduleData, scheduleIsEdited: false, scheduleSourceModelId: scheduleData ? 'house.ifc' : null });
-  if (onItsOwn) useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore, scheduleSourceModelId: null });
+  if (onItsOwn) useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore, geometryResult: noMeshes, scheduleSourceModelId: null });
   openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
 }
 
-afterEach(() => { cleanup(); useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null }); });
+afterEach(() => { cleanup(); useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null, geometryResult: null }); });
 
 describe('export dialog with schedule changes that cannot be written', () => {
   it('says so for an IFC2X3 export and does not count them as changes of the file', async () => {

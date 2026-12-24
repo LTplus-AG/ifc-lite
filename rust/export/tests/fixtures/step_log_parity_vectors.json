@@ -7628,6 +7628,9 @@
     "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#6,$,$,(#11),#29);",
     "ENDSEC;",
     "END-ISO-10303-21;"
+   ],
+   "wholeWarnings": [
+    "Property 'Grade' in 'Pset_WallCommon' of #11 (3nZ2y9nY9FExK3Wg9nLvXz): 4.5 was written as 5, because this property holds whole numbers only."
    ]
   },
   {

@@ -178,3 +178,16 @@ it('#14942 a wall in memory follows a switch that lifts no released wall, after 
   assert.deepEqual(h.drawnBox(FIXTURE_WALL_A)?.y, [0, 1]);
   assert.deepEqual(h.drawnBox(OTHER)?.y, [LIFT, LIFT + 1]);
 });
+
+it('#14952 a wall in memory is drawn where it was moved by hand, after released ones were drawn again', async () => {
+  const h = await mount();
+  await h.releaseFirst();
+  await h.redrawAll();
+  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [3, 0, 0]]])));
+  act(() => state().setPendingMeshTranslations(new Map([[OTHER, [2, 0, 0]]]))); // the next step of a drag
+  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  await h.idle();
+  assert.deepEqual(h.drawnBox(OTHER)?.x, [5, 6]);
+  assert.deepEqual(h.drawnBox(WALL)?.x, [0, 1]);
+  assert.equal(state().models.get('other')!.geometryResult!.meshes[0].positions[0], 5);
+});

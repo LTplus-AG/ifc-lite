@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/components/viewer/undrawn-moves.ts b/apps/viewer/src/components/viewer/undrawn-moves.ts
+--- a/apps/viewer/src/components/viewer/undrawn-moves.ts
++++ b/apps/viewer/src/components/viewer/undrawn-moves.ts
+@@ -72,6 +72,7 @@ export function writeUndrawn(
+       materializeCompactMesh(mesh); // its records describe the place before
+       if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;
+       beforeWrite(mesh);
++      write(mesh);
+       written.add(mesh.positions);
+       count++;
+     }

@@ -32,6 +32,7 @@ import { useViewerStore } from '@/store';
 import { useFederatedGeometry } from './useFederatedGeometry.js';
 import { useFilteredGeometry } from './useFilteredGeometry.js';
 import { DEFAULT_STREAMING_BOUNDS } from './sceneSnapshotOwnership.js';
+import { subscribeModelRotationSync } from './useModelRotationSync.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 
 const zero = { x: 0, y: 0, z: 0 }, one = { x: 1, y: 1, z: 1 };
@@ -183,6 +184,52 @@ it('a model that is hidden while the storeys move is read at the height it is sh
   await hide(true);
   const back = await h.at(OTHER, 'other');
   assert.deepEqual([{ ...hidden, drawn: [] }, shown, back], [{ ...H(LIFT), drawn: [] }, H(LIFT), H(0)]);
+});
+
+const showOther = (visible: boolean) => change(() => state().setModelVisibility('other', visible));
+
+it('#14952 a move and a turn that arrive while the model is hidden are read and shown', async () => {
+  const h = await mount(), at = () => h.at(OTHER, 'other');
+  const turn = { angle: Math.PI / 2, pivot: [3, 0, 1] as [number, number, number] };
+  const vertices = (model: string) => Array.from(state().models.get(model)!.geometryResult!.meshes[0].positions, (v) => Math.round(v * 1000) / 1000 + 0);
+  const edit = (ids: number[]) => change(() => {
+    state().setPendingMeshTranslations(new Map(ids.map((id) => [id, [1, 0.5, 2]])));
+    state().setPendingMeshRotations(new Map(ids.map((id) => [id, turn])));
+  });
+  await showOther(false);
+  await edit([WALL, OTHER]); // `m` is drawn: the same edit must give the same place, once
+  const hidden = await at();
+  await showOther(true);
+  assert.deepEqual([hidden, await at(), await h.at()], [{ ...H(0.5), drawn: [] }, H(0.5), H(0.5)]);
+  assert.deepEqual(vertices('other'), vertices('m'));
+});
+
+it('#14952 a move by hand that cancels a waiting lift reaches a hidden model apart from the lift', async () => {
+  const h = await mount(), at = () => h.at(OTHER, 'other');
+  await showOther(false);
+  await h.connect(false);
+  await h.show('exploded');
+  await change(() => state().setPendingMeshTranslations(new Map([[OTHER, [0, -LIFT, 0]]])));
+  await h.connect(true);
+  const hidden = await at();
+  await showOther(true);
+  const shown = await at();
+  await h.show('stacked');
+  assert.deepEqual([hidden, shown, await at()], [{ ...H(0), drawn: [] }, H(0), H(-LIFT)]);
+});
+
+it('#14952 a turn that is undone while the model is hidden leaves it at the height of its storey', async () => {
+  const h = await mount(), unsubscribe = subscribeModelRotationSync();
+  try {
+    const turn = (angle: number) => change(() => state().setModelRotation(['other'], { angle, pivot: [0, 0, 0] }));
+    await turn(Math.PI / 2);
+    await showOther(false);
+    await h.show('exploded');
+    await turn(0);
+    const hidden = await h.at(OTHER, 'other');
+    await showOther(true);
+    assert.deepEqual([hidden, await h.at(OTHER, 'other')], [{ ...H(LIFT), drawn: [] }, H(LIFT)]);
+  } finally { unsubscribe(); }
 });
 
 it('an element of a hidden model that is meshed again is read at the height of the others', async () => {

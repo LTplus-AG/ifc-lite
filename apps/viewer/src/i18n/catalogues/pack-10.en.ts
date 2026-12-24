@@ -36,6 +36,7 @@ export const pack10En = {
   'schedule.toolbar.discardChanges': 'Discard schedule changes',
   'schedule.toolbar.discardQuestion': 'All edits to the schedule shown here and all generated tasks will be lost. This cannot be undone.',
   'schedule.toolbar.discardConfirm': 'Discard',
+  'schedule.toolbar.changedMeanwhile': 'The schedule or the active model has changed in the meantime. Nothing was discarded or replaced.',
   'schedule.toolbar.noDates': 'No dates',
   'schedule.toolbar.noDatesTitle': 'No real dates — using synthetic range',
   'schedule.toolbar.scaleHour': 'Hour',

@@ -35,6 +35,7 @@ export const pack39It = {
   "schedule.toolbar.discardChanges": "Scarta le modifiche al programma",
   "schedule.toolbar.discardQuestion": "Tutte le modifiche al programma mostrato e tutte le attività generate andranno perse. L’operazione non può essere annullata.",
   "schedule.toolbar.discardConfirm": "Scarta",
+  "schedule.toolbar.changedMeanwhile": "Nel frattempo il programma o il modello attivo è cambiato. Non è stato scartato né sostituito nulla.",
   "schedule.toolbar.noDates": "Nessuna data",
   "schedule.toolbar.noDatesTitle": "Nessuna data reale: utilizzo di un intervallo sintetico",
   "schedule.toolbar.scaleHour": "Ora",

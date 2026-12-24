@@ -11,7 +11,7 @@
  * highlight. The 4D animator runs completely uninterrupted either way.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { createEffectiveRecordOverlay } from '@ifc-lite/sdk';
@@ -55,7 +55,6 @@ export function GanttPanel() {
   const {
     scheduleData,
     scheduleRange,
-    scheduleIsEdited,
     activeWorkScheduleId,
     expandedTaskGlobalIds,
     hoveredTaskGlobalId,
@@ -70,7 +69,6 @@ export function GanttPanel() {
   } = useViewerStore(useShallow(s => ({
     scheduleData: s.scheduleData,
     scheduleRange: s.scheduleRange,
-    scheduleIsEdited: s.scheduleIsEdited,
     activeWorkScheduleId: s.activeWorkScheduleId,
     expandedTaskGlobalIds: s.expandedTaskGlobalIds,
     hoveredTaskGlobalId: s.hoveredTaskGlobalId,
@@ -183,11 +181,7 @@ export function GanttPanel() {
   // of the spatial hierarchy. Extracted into useScheduleFileImport (AGENTS.md
   // module-size split) — see apps/viewer/src/components/viewer/schedule/import/.
   const { importFileInputRef, pendingImport, handleImportFileChange, confirmPendingImport, cancelPendingImport } =
-    useScheduleFileImport(models, activeModelId);
-  const onImportFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => handleImportFileChange(e, scheduleData, scheduleIsEdited || otherOwner !== null),
-    [handleImportFileChange, scheduleData, scheduleIsEdited, otherOwner],
-  );
+    useScheduleFileImport();
   const canGenerate = useMemo(() => {
     // Geometry-only models (no spatial hierarchy) can still generate via
     // the Height strategy, so surface the button whenever EITHER a
@@ -276,7 +270,7 @@ export function GanttPanel() {
       <HiddenFileInput
         ref={importFileInputRef}
         accept=".xml,.csv,.txt"
-        onChange={onImportFileChange}
+        onChange={handleImportFileChange}
       />
 
       <GanttToolbar

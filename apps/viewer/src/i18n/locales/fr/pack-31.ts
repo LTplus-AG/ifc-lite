@@ -152,6 +152,7 @@ export const pack31Fr = {
   "schedule.toolbar.discardChanges": "Abandonner les modifications du planning",
   "schedule.toolbar.discardQuestion": "Toutes les modifications du planning affiché et toutes les tâches générées seront perdues. Cette action est irréversible.",
   "schedule.toolbar.discardConfirm": "Abandonner",
+  "schedule.toolbar.changedMeanwhile": "Le planning ou le modèle actif a changé entre-temps. Rien n’a été abandonné ni remplacé.",
   "schedule.toolbar.noDates": "Aucune date",
   "schedule.toolbar.noDatesTitle": "Aucune date réelle — plage synthétique utilisée",
   "schedule.toolbar.scaleHour": "Heure",

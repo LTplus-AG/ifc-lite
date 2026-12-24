@@ -182,9 +182,15 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);
+#2=IFCBUILDING('0GUID00000000000000002',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#3=IFCBUILDINGSTOREY('0GUID00000000000000003',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);
+#4=IFCRELAGGREGATES('0GUID00000000000000004',$,$,$,#1,(#2));
+#5=IFCRELAGGREGATES('0GUID00000000000000005',$,$,$,#2,(#3));
 #21=IFCTASK('0GUID00000000000000021',$,'Excavate',$,$,'T1',$,$,$,.F.,$,$,.CONSTRUCTION.);
 #22=IFCWORKSCHEDULE('0GUID00000000000000022',$,'Plan',$,$,$,'2024-01-01T00:00:00',$,$,$,$,'2024-01-01T00:00:00',$,.PLANNED.);
 #23=IFCRELASSIGNSTOCONTROL('0GUID00000000000000023',$,$,$,(#21),$,#22);
+#30=IFCWALL('0GUID00000000000000030',$,'Wall',$,$,$,$,$,$);
+#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('0GUID00000000000000031',$,$,$,(#30),#3);
 ENDSEC;
 END-ISO-10303-21;`;
     const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer);
@@ -239,6 +245,42 @@ END-ISO-10303-21;`;
     act(() => button('Retry')!.click());
     await waitFor(() => isOpen('b.ifcx') && !state().loading, 'the file is loaded');
     await settle();
+    assert.deepEqual(tasks(), ['Cast']);
+    assert.equal(state().scheduleSourceModelId, 'b.ifcx');
+  });
+
+  /** A schedule that was only generated waits for its model, and the other one is active. */
+  async function generatedWaits(): Promise<void> {
+    await refreshWithoutTheSecond(0);
+    act(() => { state().setActiveModel('a.ifcx'); useViewerStore.setState({ scheduleIsEdited: false }); });
+    await settle();
+    assert.deepEqual(tasks(), ['Cast']);
+  }
+  const press = async (label: string, within: ParentNode | null = document) => {
+    const found = [...within?.querySelectorAll('button') ?? []].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label);
+    assert.ok(found, `"${label}" is offered`);
+    act(() => found.click());
+    await settle();
+  };
+
+  it('waits also when a schedule is generated for the other model, unless the person agrees', async () => {
+    await generatedWaits();
+    await press('Generate construction schedule');
+    await press('Generate schedule', document.querySelector('[role="dialog"]'));
+    assert.ok(document.querySelector('[role="alertdialog"]'), 'the person is asked');
+    await press('Cancel', document.querySelector('[role="alertdialog"]'));
+    assert.deepEqual(tasks(), ['Cast']);
+    assert.equal(state().scheduleSourceModelId, 'b.ifcx');
+  });
+
+  it('waits also when a schedule is imported for the other model, unless the person agrees', async () => {
+    await generatedWaits();
+    const input = document.querySelector<HTMLInputElement>('input[accept=".xml,.csv,.txt"]');
+    assert.ok(input);
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['Name,Start\nPainting,2026-01-05\n'], 'plan.csv')] });
+    act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    await waitFor(() => /plan\.csv/.test(document.body.textContent ?? ''), 'the file was read');
+    assert.match(document.body.textContent ?? '', /Importing "plan\.csv" will replace the current schedule/);
     assert.deepEqual(tasks(), ['Cast']);
     assert.equal(state().scheduleSourceModelId, 'b.ifcx');
   });

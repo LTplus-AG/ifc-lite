@@ -37,8 +37,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useViewerStore, type GanttTimeScale } from '@/store';
-import { isSchedulePending } from '@/store/slices/pending-outside-view';
+import { isSchedulePending, rememberSchedule } from '@/store/slices/pending-outside-view';
 import { useDialogs } from '@/components/ui/confirm-dialog';
+import { toast } from '@/components/ui/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AnimationSettingsPopover } from './AnimationSettingsPopover';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
@@ -89,6 +90,12 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
   const pending = useViewerStore(isSchedulePending);
   const discardSchedule = useViewerStore(s => s.discardSchedule);
   const { confirmDialog } = useDialogs();
+  const askToDiscard = async () => {
+    const unchanged = rememberSchedule(useViewerStore.getState);
+    if (!await confirmDialog(discardScheduleQuestion(t))) return;
+    if (unchanged()) discardSchedule();
+    else toast.error(t('schedule.toolbar.changedMeanwhile'));
+  };
   const undoDepth = useViewerStore(s => s.scheduleUndoStack.length);
   const redoDepth = useViewerStore(s => s.scheduleRedoStack.length);
   const undoScheduleEdit = useViewerStore(s => s.undoScheduleEdit);
@@ -345,7 +352,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
         <IconButton
           label={t('schedule.toolbar.discardChanges')}
           size="icon-sm"
-          onClick={() => void confirmDialog(discardScheduleQuestion(t)).then(yes => { if (yes) discardSchedule(); })}
+          onClick={() => void askToDiscard()}
           className="text-warn hover:text-foreground"
         >
           <Trash2 className="h-4 w-4" />

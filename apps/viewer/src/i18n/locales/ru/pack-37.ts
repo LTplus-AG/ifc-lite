@@ -35,6 +35,7 @@ export const pack37Ru = {
   "schedule.toolbar.discardChanges": "Отбросить изменения календарного плана",
   "schedule.toolbar.discardQuestion": "Все изменения показанного календарного плана и все сгенерированные задачи будут потеряны. Это действие необратимо.",
   "schedule.toolbar.discardConfirm": "Отбросить",
+  "schedule.toolbar.changedMeanwhile": "За это время изменился календарный план или активная модель. Ничего не отброшено и не заменено.",
   "schedule.toolbar.noDates": "Нет дат",
   "schedule.toolbar.noDatesTitle": "Реальных дат нет — используется синтетический диапазон",
   "schedule.toolbar.scaleHour": "Час",

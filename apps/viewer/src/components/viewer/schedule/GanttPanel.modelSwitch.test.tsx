@@ -6,12 +6,13 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test';
 import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { setLocale } from '@/i18n';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { collectChangedModels } from '@/lib/export/model-changes';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
@@ -29,7 +30,7 @@ const original = useViewerStore.getState();
 const TASK = '0GUID00000000000000021';
 
 beforeEach(() => { setLocale('en'); federationRegistry.clear(); });
-afterEach(() => { cleanup(); federationRegistry.clear(); useViewerStore.setState(original, true); });
+afterEach(() => { cleanup(); for (const { id } of getToasts()) dismiss(id); federationRegistry.clear(); useViewerStore.setState(original, true); });
 
 /** A model with one storey, whose name is the text of its row in the tree, and one task. */
 async function scheduledModel(id: string, storey: string, elevation: number, task: string): Promise<FederatedModel> {
@@ -232,5 +233,71 @@ describe('an edited schedule when another open model becomes active (#14946)', (
     await generate('Discard');
     await waitFor(() => state().scheduleSourceModelId === 'bridge', 'the generated schedule belongs to the active model');
     assert.doesNotMatch((shown() ?? []).join(), /edited/);
+  });
+});
+
+describe('an answer about a schedule that has changed since (#14946)', () => {
+  const CHANGED = 'The schedule or the active model has changed in the meantime. Nothing was discarded or replaced.';
+  const messages = () => getToasts().map(({ message }) => message);
+  const question = () => {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    assert.ok(dialog, 'the question is asked');
+    return dialog;
+  };
+  /** The edited schedule of the house while the bridge is active, and Generate pressed for the bridge. */
+  const askToGenerate = async () => {
+    const { toBridge } = await openBoth();
+    rename('Pour, edited');
+    await toBridge();
+    await press('Generate construction schedule');
+    await press('Generate schedule', document.querySelector('[role="dialog"]') ?? undefined);
+  };
+  const staysEdited = () => {
+    assert.deepEqual(shown(), ['Pour, edited again']);
+    assert.equal(state().scheduleSourceModelId, 'house');
+    assert.deepEqual(messages(), [CHANGED]);
+  };
+
+  it('discards nothing', async () => {
+    await openBoth();
+    rename('Pour, edited');
+    await press('Discard schedule changes');
+    rename('Pour, edited again');
+    await press('Discard', question());
+    staysEdited();
+  });
+
+  it('generates nothing', async () => {
+    await askToGenerate();
+    rename('Pour, edited again');
+    await press('Discard', question());
+    staysEdited();
+  });
+
+  it('generates nothing when it changes between the answer and the commit', async (t: TestContext) => {
+    await askToGenerate();
+    const dialog = question();
+    const frame = globalThis.requestAnimationFrame;
+    let edited = false;
+    t.mock.method(globalThis, 'requestAnimationFrame', (run: FrameRequestCallback) => frame((time) => {
+      if (!edited) { edited = true; state().updateTask(TASK, { name: 'Pour, edited again' }); }
+      run(time);
+    }));
+    await press('Discard', dialog);
+    staysEdited();
+  });
+
+  it('imports nothing after another model became active', async () => {
+    const { toBridge } = await openBoth();
+    const input = document.querySelector<HTMLInputElement>('input[accept=".xml,.csv,.txt"]');
+    assert.ok(input);
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['Name,Start\nPainting,2026-01-05\n'], 'plan.csv')] });
+    act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    await waitFor(() => button('Replace') !== undefined, 'the file was read');
+    await toBridge();
+    await press('Replace');
+    assert.deepEqual(shown(), ['Excavate']);
+    assert.deepEqual(messages(), [CHANGED]);
+    assert.equal(button('Replace'), undefined, 'the question is gone');
   });
 });

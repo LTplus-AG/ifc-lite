@@ -35,6 +35,7 @@ export const pack34De = {
   "schedule.toolbar.discardChanges": "Terminplanänderungen verwerfen",
   "schedule.toolbar.discardQuestion": "Alle Änderungen am gezeigten Terminplan und alle erzeugten Aufgaben gehen verloren. Das lässt sich nicht rückgängig machen.",
   "schedule.toolbar.discardConfirm": "Verwerfen",
+  "schedule.toolbar.changedMeanwhile": "Der Terminplan oder das aktive Modell hat sich inzwischen geändert. Es wurde nichts verworfen oder ersetzt.",
   "schedule.toolbar.noDates": "Keine Datumsangaben",
   "schedule.toolbar.noDatesTitle": "Keine echten Datumsangaben — künstlicher Zeitraum wird verwendet",
   "schedule.toolbar.scaleHour": "Stunde",

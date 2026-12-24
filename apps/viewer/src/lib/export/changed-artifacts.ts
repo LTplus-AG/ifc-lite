@@ -25,6 +25,7 @@ export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
+  georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
 }
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
@@ -32,8 +33,8 @@ export interface ExportableModelsResult extends ChangedModelsResult { models: Ex
 /** The changed models with what their files make of the georeferencing edits. */
 export function withGeorefNotes(changed: ChangedModelsResult, state: Pick<ChangesExportState, 'georefMutations' | 'mutationViews'>): ExportableModelsResult {
   return { ...changed, models: changed.models.map((entry) => {
-    const { leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
-    return { ...entry, georefLeftOut: leftOut, georefWritten: written };
+    const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
+    return { ...entry, georefEdited: edited, georefLeftOut: leftOut, georefWritten: written };
   }) };
 }
 
@@ -41,7 +42,7 @@ export const collectExportableModels = (state: ChangesExportState): ExportableMo
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ExportableModel): number {
-  return entry.changeCount - (entry.georefLeftOut && !entry.georefWritten ? 1 : 0);
+  return entry.changeCount - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -154,8 +155,8 @@ export async function buildChangedArtifacts(
   let scheduleSpliced = false;
 
   for (const entry of changed) {
-    if (entry.georefLeftOut && exportableChangeCount(entry) === 0) {
-      skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
+    if (exportableChangeCount(entry) === 0) {
+      if (entry.georefLeftOut) skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
       continue;
     }
     const view = state.mutationViews.get(entry.id);

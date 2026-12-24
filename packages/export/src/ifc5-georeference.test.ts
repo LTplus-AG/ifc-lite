@@ -293,4 +293,32 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     expect(write(store).leftOut).toEqual([]);
     expect(await read(write(store).content)).toBeUndefined();
   });
+
+  it.each([
+    ['mapConversion', 'IfcMapConversion'],
+    ['projectedCRS', 'IfcProjectedCRS'],
+  ] as const)('does not resurrect %s from sourceGeoreferencing when a room snapshot omits it (#14805)', async (omitted, expectedAttr) => {
+    const store = await load({});
+    const source = extractGeoreferencingOnDemand(store)!;
+    store.sourceGeoreferencing = source;
+    store.georeferencing = omitted === 'mapConversion'
+      ? { hasGeoreference: true, projectedCRS: { ...source.projectedCRS!, id: 0 } }
+      : { hasGeoreference: true, mapConversion: { ...source.mapConversion!, id: 0, sourceCRS: 0, targetCRS: 0 } };
+
+    // Full export: must not fill the omitted component from sourceGeoreferencing.
+    const full = write(store);
+    expect(await read(full.content)).toBeUndefined();
+    expect(full.leftOut).toEqual([{ reason: 'incomplete', attributes: [expectedAttr] }]);
+
+    // Changes-only export: clears the source georeference with null and reports the missing component.
+    const delta = write(store, { changesOnly: true, isolatedEntityIds: new Set() });
+    const parsedDelta = JSON.parse(delta.content) as { data: Array<{ attributes?: Record<string, unknown> }> };
+    expect(parsedDelta.data.some(({ attributes }) => attributes?.['ifclite::georeference::v1'] === null)).toBe(true);
+    expect(delta.leftOut).toEqual([{ reason: 'incomplete', attributes: [expectedAttr] }]);
+
+    // applyMutations: false still exports what the file itself states.
+    const sourceOnly = write(store, { applyMutations: false });
+    expect((await read(sourceOnly.content))?.mapConversion?.eastings).toBe(2600000);
+    expect(sourceOnly.leftOut).toEqual([]);
+  });
 });

@@ -153,28 +153,44 @@ export function resolveIfc5Georeference(input: Ifc5GeoreferenceInput): Ifc5Geore
   // The latitude and longitude of the site are no map conversion, and edits do not complete them to one. Under another
   // name than the one the reader gives them, they are what the members of a shared room made of them.
   const source = stated?.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326' ? null : stated;
-  // Edits cannot say that there is none any more. A room does, and what is edited after that starts from nothing.
   const { georeferencing, sourceGeoreferencing } = input.dataStore;
-  if (input.applyMutations === false || georeferencing !== null || sourceGeoreferencing === undefined) return resolve(input, source);
-  const result = resolve(input, null);
-  return (source?.mapConversion || source?.projectedCRS) && !result.value ? { ...result, cleared: true } : result;
+  if (input.applyMutations === false || sourceGeoreferencing === undefined) return resolve(input, source, source, false);
+  // A shared room can clear the georeferencing or omit either component: what the room removed must not come back from
+  // the file, and edits after that start without the dropped component.
+  const droppedCrs = Boolean(source?.projectedCRS) && !georeferencing?.projectedCRS;
+  const droppedMap = Boolean(source?.mapConversion) && !georeferencing?.mapConversion;
+  const dropped = droppedCrs || droppedMap;
+  const base = !georeferencing || (!georeferencing.projectedCRS && !georeferencing.mapConversion)
+    ? null
+    : source && dropped
+      ? { ...source, ...(droppedCrs ? { projectedCRS: undefined } : {}), ...(droppedMap ? { mapConversion: undefined } : {}) }
+      : source;
+  return resolve(input, base, source, dropped);
 }
 
-function resolve({ dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput, source: GeoreferenceInfo | null): Ifc5Georeference {
-  const conversion = source?.mapConversion;
+function resolve(
+  { dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput,
+  base: GeoreferenceInfo | null,
+  source: GeoreferenceInfo | null,
+  dropped: boolean,
+): Ifc5Georeference {
+  const conversion = base?.mapConversion;
   const edits = {
-    projectedCRS: differing<ProjectedCRS>(CRS_FIELDS, georefMutations?.projectedCRS, source?.projectedCRS),
+    projectedCRS: differing<ProjectedCRS>(CRS_FIELDS, georefMutations?.projectedCRS, base?.projectedCRS),
     mapConversion: differing<MapConversion>(CONVERSION_FIELDS, georefMutations?.mapConversion, conversion, [...(conversion?.unstated ?? []), ...(conversion?.zeroFactors ?? [])]),
   };
   const edited = Object.keys({ ...edits.projectedCRS, ...edits.mapConversion }).length > 0;
-  if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || Boolean(conversion || source?.projectedCRS))) return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
-  if (changesOnly && !edited) return { leftOut: [] };
-  const result = convert(dataStore, source, edits);
+  if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS))) {
+    return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
+  }
+  if (changesOnly && !edited && !dropped) return { leftOut: [] };
+  const result = convert(dataStore, base, edits);
   if (result.value) {
     const attributes = NOT_CARRIED.filter((field) => edits.projectedCRS[field] !== undefined).map(inIfc);
-    if (!changesOnly && edits.projectedCRS.name === undefined && source?.projectedCRS?.wellKnownText) attributes.push('WellKnownText');
+    if (!changesOnly && edits.projectedCRS.name === undefined && base?.projectedCRS?.wellKnownText) attributes.push('WellKnownText');
     if (attributes.length) result.leftOut.push({ reason: 'notCarried', attributes });
     if (changesOnly && same(result.value, convert(dataStore, source, {}).value)) delete result.value;
+    return result;
   }
-  return result;
+  return dropped ? { ...result, cleared: true } : result;
 }

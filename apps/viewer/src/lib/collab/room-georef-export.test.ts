@@ -193,4 +193,45 @@ describe('an edit of a collaborator in the export of the owner (#14805)', () => 
       }
     } finally { leave(); }
   });
+
+  for (const [omitted, expectedAttr] of [['mapConversion', 'IfcMapConversion'], ['projectedCRS', 'IfcProjectedCRS']] as const) {
+    it(`does not resurrect ${omitted} when a partial non-null room snapshot omits it (#14805)`, async () => {
+      const { store, api, leave } = await inRoom(step(CRS + CONVERSION));
+      try {
+        const baseCtx = createRoomSpatialContext(store);
+        const fullGeoref = baseCtx.georeferencing as Record<string, unknown>;
+        const partialGeoref = omitted === 'mapConversion'
+          ? { hasGeoreference: true, projectedCRS: fullGeoref.projectedCRS }
+          : { hasGeoreference: true, mapConversion: fullGeoref.mapConversion };
+        // Restore through the real room mirror path (decodeRoomSpatialContext + restoreRoomSpatialFacts).
+        const session = api.getState().collabSession!;
+        const slotId = api.getState().collabRoomModels.get('A')!.slotId;
+        session.doc.getMap('models').set(slotId, { name: 'A', order: 0, spatialContext: { ...baseCtx, georeferencing: partialGeoref } });
+        const edits = api.getState().georefMutations.get('A');
+
+        // Full export must not fill the omitted component from sourceGeoreferencing.
+        const full = exported(store, edits, false, true);
+        assert.equal(full.value, undefined);
+        assert.deepEqual(full.reasons, ['incomplete']);
+        assert.deepEqual(resolveIfc5Georeference({ dataStore: store, georefMutations: ifcxGeorefEdits(store, edits) }).leftOut, [{ reason: 'incomplete', attributes: [expectedAttr] }]);
+
+        // Changes-only export writes null to clear the source georeference and reports incomplete.
+        const deltaExport = new Ifc5Exporter(store).export({
+          georefMutations: ifcxGeorefEdits(store, edits),
+          changesOnly: true,
+          isolatedEntityIds: new Set<number>(),
+        });
+        const deltaData = (JSON.parse(deltaExport.content) as { data: Array<{ attributes?: Record<string, unknown> }> }).data;
+        assert.ok(deltaData.some(({ attributes }) => attributes?.['ifclite::georeference::v1'] === null), 'changes-only clears the old source georeference');
+        assert.deepEqual(deltaExport.stats.georeferencingLeftOut, [{ reason: 'incomplete', attributes: [expectedAttr] }]);
+        assert.equal(editsGeoreferencing('IFC5', store, edits, null), true);
+        assert.deepEqual(pendingGeoreferencing('IFC5', store, edits, null), { edited: true, written: true, leftOut: 'exportDialog.ifcxGeoref.incomplete' });
+
+        // applyMutations: false still exports what the file itself states.
+        const sourceOnly = exported(store, edits, false, false);
+        assert.equal(sourceOnly.value?.IfcMapConversion.Eastings, 2600000);
+        assert.deepEqual(sourceOnly.reasons, []);
+      } finally { leave(); }
+    });
+  }
 });

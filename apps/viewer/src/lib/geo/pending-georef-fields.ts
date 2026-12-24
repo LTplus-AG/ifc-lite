@@ -21,20 +21,29 @@ export interface PendingGeorefField {
   fileValue?: string | number;
 }
 
-/** The store with the georeferencing its file states, which a shared room can have replaced (#14805), but not one the room cleared. */
+/** The store with the georeferencing its file states, minus any component a shared room cleared or omitted (#14805). */
 export function asInFile<T extends IfcDataStore | null | undefined>(dataStore: T): T {
-  return !dataStore?.georeferencing || dataStore.sourceGeoreferencing === undefined ? dataStore
-    : { ...dataStore, georeferencing: dataStore.sourceGeoreferencing };
+  if (!dataStore?.georeferencing || dataStore.sourceGeoreferencing === undefined) return dataStore;
+  const source = dataStore.sourceGeoreferencing;
+  const room = dataStore.georeferencing;
+  const georeferencing = source ? {
+    ...source,
+    ...(room.mapConversion ? {} : { mapConversion: undefined }),
+    ...(room.projectedCRS ? {} : { projectedCRS: undefined }),
+  } : null;
+  return { ...dataStore, georeferencing };
 }
 
 /**
  * The edits as changes of the file: what a shared room made of its georeferencing is one too, also when the pending
- * edits that said so are gone.
+ * edits that said so are gone. Components omitted by the room stay absent rather than turning into empty overrides.
  */
 export function editsOfFile(dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
   if (!dataStore?.georeferencing || dataStore.sourceGeoreferencing === undefined) return edits;
   const { mapConversion, projectedCRS } = dataStore.georeferencing;
-  return { mapConversion: { ...mapConversion, ...edits?.mapConversion }, projectedCRS: { ...projectedCRS, ...edits?.projectedCRS } };
+  const mergedMap = mapConversion || edits?.mapConversion ? { ...mapConversion, ...edits?.mapConversion } : undefined;
+  const mergedCrs = projectedCRS || edits?.projectedCRS ? { ...projectedCRS, ...edits?.projectedCRS } : undefined;
+  return mergedMap || mergedCrs ? { ...(mergedMap ? { mapConversion: mergedMap } : {}), ...(mergedCrs ? { projectedCRS: mergedCrs } : {}) } : undefined;
 }
 
 /**

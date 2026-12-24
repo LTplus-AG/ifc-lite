@@ -57,7 +57,7 @@ export const ifcxGeorefNotes = (leftOut: readonly Ifc5GeoreferenceLeftOut[]): Tr
 /** The edits in effect, for an IFCX export. An undone edit leaves the 0 the panel shows for a coordinate the file does not state. */
 export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, pending: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
   const edits = editsOfFile(dataStore, pending);
-  if (!changesGeoreferencing(dataStore, edits)) return undefined;
+  if (!changesGeoreferencing(dataStore, edits, 'IFC5')) return undefined;
   const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown> } = { mapConversion: {}, projectedCRS: {} };
   const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
   for (const { entity, field, value } of pendingGeorefFields(dataStore, edits)) {

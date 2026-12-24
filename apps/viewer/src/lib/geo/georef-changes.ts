@@ -71,15 +71,26 @@ export function changesAxis(file: Axis | undefined, edited: Axis): boolean {
  * Without a data store there is nothing to compare with, and every entry counts.
  */
 export function changesGeoreferencing(
-  dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined,
+  dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, schemaVersion?: string,
 ): boolean {
   if (!edits) return false;
   const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
   const conversion = mergeMapConversion(file?.mapConversion, undefined);
+  const lengthUnitScale = getIfcLengthUnitScale(dataStore);
+  const shownCrs = mergeProjectedCRS(file?.projectedCRS, undefined, lengthUnitScale);
+  // In IFCX, an absent MapUnit resolves to metres unless an IFC2X3 ePSet uses a non-metre project length unit;
+  // clearing MapUnit on a file whose unit is already metres changes nothing in the exported IFCX file.
+  const crsEdits = schemaVersion === 'IFC5'
+    && edits.projectedCRS?.mapUnit === ''
+    && shownCrs?.mapUnitResolved !== false
+    && shownCrs?.mapUnitScale === 1
+    && (file?.source !== 'ePSetMapConversion' || lengthUnitScale === 1)
+    ? { ...edits.projectedCRS, mapUnit: shownCrs.mapUnit }
+    : edits.projectedCRS;
   const { xAxisAbscissa, xAxisOrdinate, ...others } = edits.mapConversion ?? {};
   return changesAxis(conversion, { xAxisAbscissa, xAxisOrdinate })
     || differs(MAP_CONVERSION_FIELDS, others, conversion && { ...conversion, ...scales(conversion) })
-    || differs(PROJECTED_CRS_FIELDS, edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
+    || differs(PROJECTED_CRS_FIELDS, crsEdits, shownCrs);
 }
 
 export type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;
@@ -130,18 +141,21 @@ export function writesGeoreferencing(
 }
 
 /**
- * Whether a shared room cleared the georeferencing the file states: no edit says so. The position of the site is none, see
- * `resolveIfc5Georeference`.
+ * Whether a shared room cleared the georeferencing the file states or omitted one of its components: no edit says so.
+ * The position of the site is none, see `resolveIfc5Georeference`.
  */
 function clearedByRoom(dataStore: IfcDataStore | null | undefined): boolean {
-  const stated = dataStore?.georeferencing === null ? dataStore.sourceGeoreferencing : undefined;
-  return Boolean(stated?.mapConversion || stated?.projectedCRS) && !(stated?.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326');
+  if (!dataStore || dataStore.sourceGeoreferencing === undefined) return false;
+  const stated = dataStore.sourceGeoreferencing;
+  if (!stated || (stated.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326')) return false;
+  return (Boolean(stated.mapConversion) && !dataStore.georeferencing?.mapConversion)
+    || (Boolean(stated.projectedCRS) && !dataStore.georeferencing?.projectedCRS);
 }
 
 /** Whether a model has georeferencing edits that count as a change of its own file, held by that file or not. */
 export function editsGeoreferencing(
   schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
 ): boolean {
-  if (schemaVersion === 'IFC5') return changesGeoreferencing(dataStore, editsOfFile(dataStore, edits)) || clearedByRoom(dataStore);
+  if (schemaVersion === 'IFC5') return changesGeoreferencing(dataStore, editsOfFile(dataStore, edits), 'IFC5') || clearedByRoom(dataStore);
   return writesGeoreferencing(dataStore, edits, view) || changesGeoreferencing(dataStore, edits);
 }

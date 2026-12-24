@@ -22,6 +22,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { useViewerStore } from '@/store';
 import { FLAT, INSTANCED, at, cleanUp, device, exported, lift, load, move, queueExploded, storeOf, triangle, unmount } from '@/test/moved-shapes-fixture';
@@ -136,6 +137,48 @@ it('#14908 repeated shapes of a turned model are read back turned, in an export 
   const back = (await read()).export[0].vertices;
   assert.deepEqual(back.map((v, i) => Math.round((v - unturned.export[0].vertices[i]) * 1000) / 1000), [-3, 2, 1, -3, 2, 1, -3, 2, 1]);
 });
+
+const milli = (value: number) => Math.round(value * 1000) / 1000 + 0;
+const whole = (meshes: readonly MeshData[]) => Object.fromEntries(meshes.map((mesh) => [mesh.expressId, {
+  vertices: Array.from(mesh.positions, (v, i) => milli(v + (mesh.origin?.[i % 3] ?? 0))), normals: Array.from(mesh.normals, milli) }]));
+
+for (const releasedTurned of [false, true]) for (const turnsFirst of [false, true]) {
+  it(`#14908 a model released ${releasedTurned ? 'turned' : 'unturned'} is stored and read whole at every heading${turnsFirst ? ', if the turn is told first' : ''}`, async (t) => {
+    // Both listen to the store: a turn raises the content version again while the store tells its listeners.
+    if (turnsFirst) t.after(subscribeModelRotationSync());
+    const loaded = await load(t), { model, tap } = loaded, { getState } = useViewerStore;
+    if (!turnsFirst) t.after(subscribeModelRotationSync());
+    const turn = () => act(async () => getState().setModelRotation([model.id], { angle: Math.PI / 2, pivot: [5, 0, 0] }));
+    const undo = () => act(async () => getState().undoModelTranslation());
+    const read = async () => {
+      await tap.seal();
+      assert.equal(tap.status().find(({ modelId }) => modelId === model.id)!.complete, true, 'the stored copy is whole');
+      const { meshes } = await withReleasedExportGeometry((context) =>
+        withInstancedMeshes(model.geometryResult!, { modelId: model.id, idOffset: 0, maxExpressId: 9 }, context), [model.id]);
+      return whole(meshes);
+    };
+    await move([[INSTANCED, [1, 2, 3]]]);
+    const unturned = await read();
+    await turn();
+    const turned = await read();
+    for (const id of [FLAT, INSTANCED]) assert.notDeepEqual(turned[id], unturned[id], 'setup: the heading shows');
+    await undo();
+    assert.deepEqual(await read(), unturned);
+    if (releasedTurned) await turn();
+    await loaded.release();
+    assert.equal(loaded.mesh.positions.length, 0, 'setup: released');
+    const seen = [await read()];
+    if (releasedTurned) await undo(); else await turn();
+    const drawn: MeshData[] = [];
+    for await (const batch of placedReleasedBatches(model.geometryResult!.meshes, new Map())) drawn.push(...batch);
+    seen.push(await read());
+    if (releasedTurned) await turn(); else await undo();
+    seen.push(await read());
+    const [first, then] = releasedTurned ? [turned, unturned] : [unturned, turned];
+    assert.deepEqual(seen, [first, then, first]);
+    assert.deepEqual(whole(drawn)[FLAT], then[FLAT], 'and drawn there, from the copy stored at the other heading');
+  });
+}
 
 it('#14895 nothing is released while a move has not reached the shapes', async (t) => {
   const loaded = await load(t);

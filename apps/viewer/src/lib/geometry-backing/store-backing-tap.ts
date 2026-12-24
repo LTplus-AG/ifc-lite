@@ -17,9 +17,10 @@ import type { StoreApi } from 'zustand';
 import { type InstancedShardSupply, type PendingInstancedShard, hasPendingInstancedShards, instancedShardGeneration, instancedShardModelEpoch, subscribeInstancedShards, subscribeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { PreTapSupply } from './pre-tap-supply';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { applyFederationOffsetToShard } from '@/components/viewer/instancedFederationOffset';
 import { addMeshAreas } from './released-mesh-areas';
-import { appendMembers, backingStatusRow, blankGeneration, flatRecordsComplete, releaseCandidateOf, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
+import { appendMembers, backingStatusRow, blankGeneration, contentWatch, flatRecordsComplete, releaseCandidateOf, trackShapeMoves, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
@@ -34,7 +35,7 @@ const APPEND_BATCH = 256;
 
 export class StoreGeometryBackingTap {
   private readonly tracked = new Map<string, Tracked>();
-  private contentVersion: number;
+  private readonly contentChange: ReturnType<typeof contentWatch>;
   private readonly stops: Array<() => void> = [];
   // Shard enqueue events seen per model since start, compared with the queue's revision.
   private readonly shardEvents = new Map<string, number>(); private readonly preTap = new PreTapSupply(); // `pre-tap-supply.ts`
@@ -50,14 +51,14 @@ export class StoreGeometryBackingTap {
     private readonly store: StoreApi<TapState>,
     private readonly options: ModelBackingOptions,
   ) {
-    this.contentVersion = store.getState().geometryContentVersion;
+    this.contentChange = contentWatch(store.getState());
   }
 
   static async start(store: StoreApi<TapState>, options: ModelBackingOptions & { database?: BackingDatabaseOptions } = {}):
     Promise<StoreGeometryBackingTap> {
     const registry = await GeometryBackingRegistry.open(options.database);
     const tap = new StoreGeometryBackingTap(registry, store, options);
-    tap.stops.push(store.subscribe((state) => tap.sync(state)));
+    tap.stops.push(store.subscribe(() => tap.sync(store.getState()))); // not the state handed over: a listener before this one may have bumped it since
     tap.stops.push(subscribeInstancedShardSupply((supply) => tap.onSupply(supply)));
     tap.stops.push(subscribeInstancedShards((event) => {
       // Dropped or discarded before upload: the backing must hold exactly what the scene drew. A full
@@ -104,13 +105,12 @@ export class StoreGeometryBackingTap {
 
   /** The last acknowledged generation and its store members: what released meshes are replayed from. */
   replaySource(modelId: string): PreviousGeneration | undefined {
-    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing };
+    const ack = this.acknowledged.get(modelId); return ack && { meshes: ack.members, backing: ack.backing, heading: ack.heading, headingNow: () => modelRotationBaker.headingOf(modelId) };
   }
 
   private sync(state: TapState): void {
     if (this.stopped) return;
-    const versionChanged = state.geometryContentVersion !== this.contentVersion;
-    this.contentVersion = state.geometryContentVersion;
+    const { versionChanged, onlyTurned } = this.contentChange(state);
     for (const [modelId, model] of state.models) {
       const meshes = model.geometryResult?.meshes;
       const tracked = this.tracked.get(modelId);
@@ -128,9 +128,9 @@ export class StoreGeometryBackingTap {
         this.tracked.get(modelId)!.registered = true;
         continue;
       }
-      // A content change loses committed instancing until re-supply is proved, on EVERY path, including the
+      // A content change other than a turn loses committed instancing until re-supply is proved, on EVERY path, including the
       // stale exit below that builds no successor now: a later carry must not revive it (#10876).
-      if (versionChanged && (tracked.occurrences > 0 || tracked.carrying) && !tracked.instancedLost) {
+      if (versionChanged && !onlyTurned && (tracked.occurrences > 0 || tracked.carrying) && !tracked.instancedLost) {
         tracked.instancedLost = true; tracked.lostAt = supplyPoint(modelId);
       }
       // First geometry of a model whose shards arrived earlier: an append.
@@ -141,7 +141,7 @@ export class StoreGeometryBackingTap {
         // Released members are replayed from the acknowledged generation, which stays
         // durable until the replacement commits (`regenerate`).
         const hadShards = tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying;
-        this.regenerate(modelId, meshes, !hadShards ? 'none' : versionChanged ? 'lost' : 'carry');
+        this.regenerate(modelId, meshes, !hadShards ? 'none' : versionChanged && !onlyTurned ? 'lost' : 'carry');
         continue;
       }
       if (meshes && meshes.length > tracked.consumed) {
@@ -176,7 +176,7 @@ export class StoreGeometryBackingTap {
     this.supersede(previous);
     if (this.acknowledged.get(modelId) !== previous) this.supersede(this.acknowledged.get(modelId));
     const key = `${modelId}\u0001${++this.sequence}`;
-    const next: Tracked = { ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
+    const next: Tracked = { heading: modelRotationBaker.headingOf(modelId), ...blankGeneration(key, meshes, this.drawnShardRevision(modelId), previous, () => this.tracked.get(modelId)?.members ?? []),
       // Lost instancing is sticky: no later edit may fall back to pre-loss (stale) occurrences.
       instancedLost: shards === 'lost' || shards === 'withhold' || (shards === 'carry' && !!previous?.instancedLost),
       lostAt: shards === 'lost' ? supplyPoint(modelId) : shards === 'withhold' ? { ...supplyPoint(modelId), epoch: instancedShardModelEpoch(modelId) - 1 } : previous?.lostAt,
@@ -376,10 +376,9 @@ export class StoreGeometryBackingTap {
     return releaseCandidateOf(modelId, this.tracked.get(modelId), this.acknowledged.get(modelId), this.missedShards(modelId));
   }
 
-  /** Shards were enqueued for this model that the tap never saw. */
   /** The current generation lost only its instancing and every flat record is sealed and durable (`BackingSource.flatComplete`). */
   flatComplete(modelId: string): boolean { return flatRecordsComplete(this.tracked.get(modelId)); }
-  private missedShards(modelId: string): boolean { return this.preTap.missed(modelId, this.shardEvents.get(modelId) ?? 0); }
+  /** Shards were enqueued for this model that the tap never saw. */ private missedShards(modelId: string): boolean { return this.preTap.missed(modelId, this.shardEvents.get(modelId) ?? 0); }
 
   status(): ModelBackingStatus[] {
     return [...this.tracked].map(([modelId, tracked]) => backingStatusRow(modelId, tracked, this.missedShards(modelId)));

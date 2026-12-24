@@ -66,14 +66,14 @@
 
 import { copyLiftedPositions } from '../held-lift.js';
 import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/geometry';
-import { applyModelRotation } from './rotation-geometry.js';
+import { applyModelRotation, type ModelHeading } from './rotation-geometry.js';
 import {
   baselineIsForeign, captureAppendedMeshBaselines, captureRotationBaseline, dropReleasedVertexBaselines,
   pruneMeshBaselines, rebaseBaselineByRtcDelta, remeasureLiveBounds,
   type MeshPrune, type RotationBaseline,
 } from './rotation-baseline.js';
 import { equalRotation, isZeroRotation, ZERO_ROTATION, type ModelRotation } from './rotation.js';
-import { fromRenderTranslation, subtractTranslation } from './translation.js';
+import { fromRenderTranslation, subtractTranslation, toRenderTranslation } from './translation.js';
 
 type Geometry = Pick<GeometryResult, 'meshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
 
@@ -129,7 +129,7 @@ export class ModelRotationBaker {
       // A bounded-mode release can free a mesh's live buffers between bakes;
       // trim this baseline's own copy of the same memory whenever it is
       // visited, whether or not the angle changed this pass.
-      dropReleasedVertexBaselines(geometry, entry.baseline);
+      dropReleasedVertexBaselines(geometry, entry.baseline, entry.applied);
       if (!appended && equalRotation(entry.applied, target.rotation)) continue;
       applyModelRotation(geometry, entry.baseline, target.rotation);
       moved.push(modelId);
@@ -139,6 +139,14 @@ export class ModelRotationBaker {
       else entry.applied = { angle: target.rotation.angle, pivot: [...target.rotation.pivot] };
     }
     return moved;
+  }
+
+  /** The heading the model's vertices hold now, in the renderer's frame. Null while it is not turned. */
+  headingOf(modelId: string): ModelHeading | null {
+    const applied = this.entries.get(modelId)?.applied;
+    if (!applied || isZeroRotation(applied)) return null;
+    const [px, , pz] = toRenderTranslation(applied.pivot);
+    return { angle: applied.angle, px, pz };
   }
 
   /**
@@ -197,6 +205,7 @@ export class ModelRotationBaker {
     const moved: string[] = [];
     for (const [modelId, entry] of this.entries) {
       if (geometryFor(modelId) === entry.geometry && !isZeroRotation(entry.applied)) {
+        dropReleasedVertexBaselines(entry.geometry, entry.baseline, entry.applied);
         applyModelRotation(entry.geometry, entry.baseline, ZERO_ROTATION);
         moved.push(modelId);
       }

@@ -8,7 +8,8 @@
  * are. A released mesh (or a scalar-edited copy of one, e.g. a recolour) is
  * answered by its record in the PREVIOUS generation, read one chunk at a time,
  * with the store mesh's current scalar fields (colour, origin, ids, ...) laid
- * over the record's arrays. Memory stays one chunk plus one batch.
+ * over the record's arrays, turned to the model's current heading. Memory
+ * stays one chunk plus one batch.
  *
  * Edits that rewrite a released mesh's ARRAYS cannot be represented this way
  * (there is nothing in memory to rewrite); such edits are refused upstream
@@ -23,8 +24,14 @@ import type { ModelGeometryBacking } from './geometry-backing-registry';
 import { GeometryUnavailableError } from './geometry-readback';
 // One field list and one semantics for every readback.
 import { mergeReleased } from './store-mesh-readback';
+import { turnRecord } from './turned-records';
+import type { ModelHeading } from '@/lib/model-placement/rotation-geometry';
 
-export interface PreviousGeneration { meshes: readonly MeshData[] | undefined; backing: ModelGeometryBacking | undefined }
+export interface PreviousGeneration {
+  meshes: readonly MeshData[] | undefined; backing: ModelGeometryBacking | undefined;
+  /** The heading its flat records hold, and the one the model has when it is asked (#14908). */
+  heading?: ModelHeading | null; headingNow?: () => ModelHeading | null;
+}
 
 /** Batches of the next generation's meshes, in store order. */
 export async function* replayStoreList(
@@ -77,7 +84,8 @@ export async function* replayStoreList(
       else {
         const at = previousIndex(mesh);
         if (at === undefined) throw new GeometryUnavailableError(`Released mesh of entity ${mesh.expressId} has no backed record to carry`);
-        batch.push(mergeReleased(mesh, await recordAt(at)));
+        const record = await recordAt(at);
+        batch.push(turnRecord(mergeReleased(mesh, record), record, previous.heading, previous.headingNow?.()));
       }
       if (batch.length >= batchSize) { yield batch; batch = []; }
     }

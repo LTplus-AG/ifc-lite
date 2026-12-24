@@ -79,7 +79,8 @@ export async function load(t: TestContext, lift = 0, instancedAt?: [number, numb
   const id = `moved-${++ids}`, scene = new Scene(), gpu = { scene, device: device as GPUDevice | null }, mesh = triangle(FLAT);
   const model = { id, name: id, ifcDataStore: {}, idOffset: 0, maxExpressId: 9, visible: true,
     geometryResult: { meshes: [mesh], totalTriangles: 1, totalVertices: 3, coordinateInfo: {} } as unknown as GeometryResult } as unknown as FederatedModel;
-  const renderer = { getScene: () => gpu.scene, getGPUDevice: () => gpu.device, getPipeline: () => ({}), clearCaches() {}, requestRender() {} } as unknown as Renderer;
+  const renderer = { getScene: () => gpu.scene, getGPUDevice: () => gpu.device, getPipeline: () => ({}), clearCaches() {}, requestRender() {},
+    setModelRotation: (...turn: Parameters<Scene['setModelRotation']>) => gpu.scene.setModelRotation(...turn) } as unknown as Renderer;
   scene.rebuildPendingBatches = () => { scene.pendingBatchKeys.clear(); }; // no GPU to rebuild on
   useViewerStore.setState({ models: new Map([[id, model]]), geometryResult: null, removedMeshes: new Map() } as never);
   setGlobalRendererRef({ current: renderer });

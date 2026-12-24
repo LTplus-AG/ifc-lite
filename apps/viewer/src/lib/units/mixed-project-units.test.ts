@@ -130,6 +130,14 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await readMixedProjectUnits(text, [1, 2, 3]), [angle('°', 'rad')]);
   });
 
+  it('compares a later project with what is drawn when the first one has no unit assignment', async () => {
+    const text = step([null, [MM, RAD]]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('m', 'mm')]);
+    // The scout reads the second project's units, or falls back to metres and degrees when it does not reach them.
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), []);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2], text.slice(0, text.indexOf('#2=IFCPROJECT'))), [length('m', 'mm'), angle('°', 'rad')]);
+  });
+
   it('names the unit each reader draws in when the first one cannot be read', async () => {
     const text = step([[CONTEXT_UNIT], [M]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length(null, 'm')]);

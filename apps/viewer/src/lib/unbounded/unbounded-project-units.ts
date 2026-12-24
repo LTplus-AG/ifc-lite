@@ -42,10 +42,10 @@ function projectUnits(assignment: DecodedStepRecord | undefined, records: Readon
 }
 
 /**
- * The mixed units of the projects the index found, in file order; one without a
- * unit assignment is left out. `drawn` is the scale the scout read. It only looks
- * at the start and the end of the file, so that can be the unit of a later
- * project, or metres and degrees, which no project may declare.
+ * The mixed units of the projects the index found, in file order. `drawn` is the
+ * scale the scout read. It only looks at the start and the end of the file, so
+ * that can be the unit of a later project, or metres and degrees, which no
+ * project may declare.
  */
 export async function readMixedProjectUnits(
   store: StepRecordReader, projectIds: readonly number[], drawn: DrawnScales,
@@ -54,9 +54,8 @@ export async function readMixedProjectUnits(
   // As one batch: a file can hold thousands of projects, many in one block.
   const projects = [...(await store.fetchStepRecordsBatch(projectIds)).values()]
     .sort((a, b) => a.byteOffset - b.byteOffset)
-    .flatMap((record) => parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId ?? []);
-  if (projects.length < 2) return [];
-  const assignments = await store.fetchStepRecordsBatch(projects);
+    .map((record) => parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId);
+  const assignments = await store.fetchStepRecordsBatch(projects.filter((id) => id !== null));
   const records = await store.fetchStepRecordsBatch(
     [...assignments.values()].flatMap((record) => parseRefList(splitStepArgs(record.body)[0])));
   // A unit leads to its conversion measure, and that to the measure's own unit. A
@@ -67,5 +66,5 @@ export async function readMixedProjectUnits(
     if (next.length === 0) break;
     for (const [id, record] of await store.fetchStepRecordsBatch(next)) records.set(id, record);
   }
-  return findMixedProjectUnits(projects.map((id) => projectUnits(assignments.get(id), records)), drawnUnits(drawn));
+  return findMixedProjectUnits(projects.map((id) => projectUnits(id === null ? undefined : assignments.get(id), records)), drawnUnits(drawn));
 }

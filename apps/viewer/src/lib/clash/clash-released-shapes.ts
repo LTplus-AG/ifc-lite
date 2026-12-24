@@ -15,6 +15,7 @@ import { captureFederationIdentity, federationIsCurrent } from '@/lib/federation
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -105,9 +106,14 @@ export function refuseReleasedShapes(cause: unknown): never {
   throw new ModelShapesUnreadableError(state.models.get(id)!, cause);
 }
 
-/** The elements of all models for a run without workers (#14902). Released shapes are read back first; if that fails, the message names the model. */
-export async function gatherReleasedElements(): ReturnType<typeof gatherClashElements> {
+/**
+ * The elements of all models for a run without workers (#14902). Released shapes are read back first; if that fails, the
+ * message names the model. `signal` ends the wait for a scene that was drawn after the run's own wait (#14752).
+ */
+export async function gatherReleasedElements(signal?: AbortSignal): ReturnType<typeof gatherClashElements> {
   try {
+    const unread = storedSceneRead(signal);
+    if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
     if (modelsToReadBack().size === 0) return await gatherClashElements();
     const begun = useViewerStore.getState();
     return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context, begun), undefined, undefined, { stored: 'skip', once: true });

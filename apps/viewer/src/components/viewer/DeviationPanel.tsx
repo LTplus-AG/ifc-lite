@@ -195,8 +195,9 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
   }, [computed, distances, statistics, running, t, tolerance]);
 
   const computeTokenRef = useRef(0);
+  const runningRef = useRef(false);
   const handleCompute = useCallback(async () => {
-    if (running || exportRef.current) return;
+    if (running || runningRef.current || exportRef.current) return;
     const renderer = getGlobalRenderer();
     if (!renderer) {
       setError(t('deviationPanel.rendererNotReadyError'));
@@ -205,16 +206,18 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
     const runToken = ++computeTokenRef.current;
     const startingRevision = useViewerStore.getState().pointCloudDeviationRevision;
     let publishedRevision: number | null = null;
+    runningRef.current = true;
     autoComputedRef.current = true;
     setError(null);
     setReadback(null);
     setStatistics(null);
     setRunning(true);
-    runStampRef.current = captureAnalysisStamp(true);
+    runStampRef.current = null;
     try {
-      const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs }) => {
+      const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs, stamp }) => {
         if (runToken !== computeTokenRef.current || getGlobalRenderer() !== renderer) return;
         publishedRevision = readRevision;
+        runStampRef.current = stamp;
         setStats({ triangles: result.bvhTriangles, points: result.pointsProcessed, durationMs });
         readRevisionRef.current = readRevision;
       });
@@ -233,7 +236,10 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
       }
       setError(err instanceof NativeDeviationError ? t(err.key) : err instanceof Error ? err.message : String(err));
     } finally {
-      if (runToken === computeTokenRef.current) setRunning(false);
+      if (runToken === computeTokenRef.current) {
+        runningRef.current = false;
+        setRunning(false);
+      }
     }
   }, [running, setStatistics, t]);
 

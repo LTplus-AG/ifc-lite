@@ -23,12 +23,14 @@ import {
   withReleasedExportGeometry,
   type ReleasedExportContext,
 } from '@/utils/instancedExport';
+import { captureAnalysisStamp, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { placementSnapshot, placementSnapshotIsCurrent } from '../model-placement/placement-snapshot';
 import { noteDeviationWrite } from '../model-placement/preview-analysis';
 
 type DeviationResult = Awaited<ReturnType<Renderer['computeDeviations']>>;
 type DeviationRead = Awaited<ReturnType<Renderer['readDeviationDistances']>>;
 type DeviationRenderer = Pick<Renderer, 'computeDeviations' | 'readDeviationDistances'>;
+type DeviationPlacement = ReturnType<typeof placementSnapshot>;
 
 export class NativeDeviationError extends Error {
   constructor(readonly key: 'deviationPanel.positionsChangedError' | 'deviationPanel.noPointsError' | 'deviationPanel.noMeshError') { super(resolve(key)); }
@@ -194,10 +196,11 @@ export async function refreshDeviationForLod(
 export async function computeNativeDeviation(
   renderer: DeviationRenderer,
   clipRange: number,
-  onComputed?: (stage: { result: DeviationResult; revision: number; durationMs: number }) => void,
-): Promise<{ result: DeviationResult; read: DeviationRead; revision: number; durationMs: number }> {
+  onComputed?: (stage: { result: DeviationResult; revision: number; durationMs: number; stamp: AnalysisStamp }) => void,
+): Promise<{ result: DeviationResult; read: DeviationRead; revision: number; durationMs: number; stamp: AnalysisStamp; placement: DeviationPlacement }> {
   await awaitStoredSceneRead();
   const initialState = useViewerStore.getState();
+  const stamp = captureAnalysisStamp(true);
   for (const model of initialState.models.values()) {
     if (instancedPartMissing(model.id)) throw new ModelShapesUnreadableError(model);
     if (keepsFlatMeshesStored(model) && storedShapesDisplaced(initialState, model)) {
@@ -255,7 +258,7 @@ export async function computeNativeDeviation(
   });
   // Publish the admitted run before awaiting readback: native COPC can replace
   // it during this await, and the UI needs this revision to queue its refresh.
-  onComputed?.({ result, revision, durationMs: performance.now() - t0 });
+  onComputed?.({ result, revision, durationMs: performance.now() - t0, stamp });
   let read: DeviationRead;
   try { read = await renderer.readDeviationDistances(); }
   catch (error) { throw new NativeDeviationReadError(revision, error); }
@@ -269,5 +272,5 @@ export async function computeNativeDeviation(
     invalidateOwnedRun(renderer, revision, after);
     throw new NativeDeviationError('deviationPanel.positionsChangedError');
   }
-  return { result, read, revision, durationMs: performance.now() - t0 };
+  return { result, read, revision, durationMs: performance.now() - t0, stamp, placement };
 }

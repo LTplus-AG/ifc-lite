@@ -53,7 +53,7 @@ export const DUPLICATE_DEFAULT_DIRECTION: DuplicateDirection = '+X';
 export const DUPLICATE_FALLBACK_STEP = 1;
 
 export interface ViewerBox {
-  /** Per-axis sizes in viewer scene coordinates. */
+  /** Sizes along the axes of the storey, in the order of the viewer (Y is up). */
   size: { x: number; y: number; z: number };
 }
 
@@ -79,11 +79,6 @@ export function ifcOffsetForDirection(dir: DuplicateDirection, bbox: ViewerBox):
     case '+Z': return [0, 0, sz];
     case '-Z': return [0, 0, -sz];
   }
-}
-
-/** Convert an IFC-space delta to the viewer's Y-up scene frame. */
-export function viewerDeltaFromIfc(ifc: [number, number, number]): { x: number; y: number; z: number } {
-  return { x: ifc[0], y: ifc[2], z: -ifc[1] };
 }
 
 export interface MutationGeometryActions {

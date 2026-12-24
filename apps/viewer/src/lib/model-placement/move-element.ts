@@ -35,6 +35,11 @@ export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): v
   if (held.length > 0) held = held.filter(({ modelId }) => models.has(modelId));
 }
 
+/** Forget the waiting moves of elements that were just meshed again: every saved move is in the new meshes (#14913). */
+export function dropHeldMoves(meshedAgain: ReadonlyMap<number, unknown>): void {
+  if (held.length > 0) held = held.filter(({ globalId }) => !meshedAgain.has(globalId));
+}
+
 /** Show the moves that waited, now that the geometry stands as `state` says. */
 export function releaseElementMoves(state: () => MoveState): void {
   dropMovesOfClosedModels(state().models);

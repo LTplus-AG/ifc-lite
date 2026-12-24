@@ -17,6 +17,9 @@ import { type FederatedModel, type ViewerState, useViewerStore } from '@/store';
 import { completeInstancedShardSupply, enqueueInstancedShards, type instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { takeEditsWhileLoading } from '@/lib/remesh/edited-while-loading';
+import { requestRemesh } from '@/lib/remesh/remesh-service';
+import { whenSceneSettled } from '@/lib/scene-settled';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
 import { toast } from '../../components/ui/toast.js';
@@ -278,6 +281,9 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
     }));
     activity.published = true;
+    const edits = takeEditsWhileLoading(useViewerStore.getState(), modelId);
+    // The last parts may still be on their way to the scene, and they show the file as it was opened (#14913).
+    if (edits.length > 0) void whenSceneSettled(isCurrent).then(() => { if (isCurrent()) void requestRemesh(useViewerStore.getState, modelId, edits, 'placement'); });
     live.modelCompletion?.settleModel();
   };
 }

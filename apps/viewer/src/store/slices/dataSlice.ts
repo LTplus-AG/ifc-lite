@@ -5,6 +5,7 @@
 import type { StateCreator } from 'zustand';
 import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { noteEditWhileLoading } from '@/lib/remesh/edited-while-loading';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
 import { dropElementMovesPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
@@ -349,7 +350,10 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     set((state) => replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned)),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),
 
-  setPendingMeshTranslations: (updates, edit) => set((state) => queueTranslationsPatch(state, updates, edit)),
+  setPendingMeshTranslations: (updates, edit) => set((state) => {
+    if (edit) noteEditWhileLoading(state, edit.modelId, updates.keys()); // the first file: its ids are global ids
+    return queueTranslationsPatch(state, updates, edit);
+  }),
   dropPendingElementMoves: (ids) => set((state) => dropElementMovesPatch(state, ids)),
   clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null, pendingElementMoves: null }),
 

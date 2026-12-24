@@ -21,6 +21,9 @@
  * the pre-alignment copies the caller passes (`correctPreAlignmentTail`, the
  * same fix-up `restoreStashedEntityMesh` applies).
  *
+ * The new meshes hold every saved move of their elements, so a move that is
+ * still queued for the scene is dropped, or it would show twice (#14913).
+ *
  * The ids are queued on `pendingMeshEdits` with the tick before and after
  * this update, so `useMeshEditDrain` can swap the renderer's copies and knows
  * whether any other geometry change landed in the same render.
@@ -31,6 +34,8 @@ import type { FederatedModel } from '../types.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { correctPreAlignmentTail, type PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
+import { dropElementMovesPatch } from './data-pending-translations.js';
+import type { DataSlice } from './dataSlice.js';
 
 /** Entities whose renderer meshes must be swapped for the store's, and the ticks around that swap. */
 export interface PendingMeshEdits {
@@ -41,7 +46,7 @@ export interface PendingMeshEdits {
   tick: number;
 }
 
-export interface ReplaceMeshesState {
+export interface ReplaceMeshesState extends Partial<Pick<DataSlice, 'pendingMeshTranslations' | 'pendingElementMoves'>> {
   activeModelId: string | null;
   models: Map<string, FederatedModel>;
   geometryResult: GeometryResult | null;
@@ -86,8 +91,10 @@ export function replaceEntityMeshesPatch(
   const geometryResult = patch.geometryResult ?? pruned.geometryResult;
   const pendingIds = new Set(state.pendingMeshEdits?.ids ?? []);
   for (const id of ids) pendingIds.add(id);
+  const { pendingMeshTranslations = null, pendingElementMoves = null } = state;
   return {
     models,
+    ...(pendingElementMoves ? dropElementMovesPatch({ pendingMeshTranslations, pendingElementMoves }, ids) : {}),
     ...(geometryResult ? { geometryResult } : {}),
     geometryUpdateTick: tick,
     pendingMeshEdits: { ids: pendingIds, since: state.pendingMeshEdits?.since ?? state.geometryUpdateTick, tick },

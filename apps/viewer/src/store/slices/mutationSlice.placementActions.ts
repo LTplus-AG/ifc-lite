@@ -182,7 +182,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (denial) return { ok: false, reason: denial };
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
-      if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated.batch);
+      if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated);
       return updated.result;
     }
     const view = writeView(get, modelId);

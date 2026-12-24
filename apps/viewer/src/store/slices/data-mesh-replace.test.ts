@@ -61,4 +61,13 @@ describe('replaceEntityMeshesPatch (#6232)', () => {
     const next = patch.models!.get('m')!.preAlignment!;
     assert.deepEqual(next.positions.map((p) => [...p]), [[3], [42]], "entity 3's slot kept; the new mesh's slot is its pre-alignment copy");
   });
+
+  it('drops the queued move of an element it swaps, which the new mesh has, and keeps a storey lift and other moves (#14913)', () => {
+    const move = (by: number) => ({ modelId: 'm', delta: [by, 0, 0] as [number, number, number], inModel: [by, 0, 0] as [number, number, number] });
+    const queued = { ...state([mesh(1, 0), mesh(3, 9)]), pendingMeshTranslations: new Map<number, [number, number, number]>([[1, [2, 3.5, 0]], [3, [4, 0, 0]]]),
+      pendingElementMoves: new Map([[1, move(2)], [3, move(4)]]) };
+    const patch = replaceEntityMeshesPatch(queued, 'm', new Map([[1, [mesh(1, 2)]]]));
+    assert.deepEqual([...patch.pendingMeshTranslations!], [[1, [0, 3.5, 0]], [3, [4, 0, 0]]]);
+    assert.deepEqual([...patch.pendingElementMoves!.keys()], [3]);
+  });
 });

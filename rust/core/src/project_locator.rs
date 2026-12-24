@@ -17,7 +17,7 @@
 //! order), no extra pass.
 
 use crate::express_id::parse_express_id;
-use crate::parser::{find_keyword, skip_step_trivia};
+use crate::parser::{find_keyword, skip_step_comment, skip_step_trivia};
 
 /// Every `IFCPROJECT` express id in file order.
 ///
@@ -85,15 +85,19 @@ pub(crate) fn find_record_keyword(content: &[u8], from: usize, keyword: &[u8]) -
 }
 
 /// Every `IFCSITE` express id in file order, by the same search as the
-/// project. A candidate is a byte-search hit; the caller confirms its type.
-/// An oversized id is skipped unreported: the definition scanner reports
-/// that record already, and this runs once per decoder.
+/// project, with the same entity scan behind it. A candidate is a byte-search
+/// hit; the caller confirms its type. An oversized id is skipped unreported:
+/// the definition scanner reports that record already, and this runs once per
+/// decoder.
 pub(crate) fn find_site_ids(content: &[u8]) -> Vec<u32> {
     let mut ids = Vec::new();
-    scan_records(content, b"IFCSITE", &mut |id| {
+    let search = scan_records(content, b"IFCSITE", &mut |id| {
         ids.push(id);
         true
     });
+    if search.unread {
+        return scan_for_ids(content, "IFCSITE");
+    }
     ids
 }
 
@@ -137,6 +141,8 @@ struct Search {
 fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bool) -> Search {
     let mut search = Search::default();
     let mut from = 0usize;
+    // How far the file is read as text: outside strings and comments.
+    let mut plain = 0usize;
     // Search for the keyword only; the `=` and `#<id>` are reconstructed by
     // backtracking. Exporters vary the whitespace around `=` — Revit/EDM emits
     // `#1593796= IFCPROJECT(` with a SPACE, so the old `=IFCPROJECT(` literal
@@ -168,7 +174,11 @@ fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bo
             while i > 0 && content[i - 1].is_ascii_digit() {
                 i -= 1;
             }
-            if i > 0 && content[i - 1] == b'#' && i < digits_end && starts_a_record(content, i - 1)
+            if i > 0
+                && content[i - 1] == b'#'
+                && i < digits_end
+                && starts_a_record(content, i - 1)
+                && is_plain(content, &mut plain, i - 1)
             {
                 read = true;
                 // Refuse (not wrap) above u32::MAX (#3421); a refused id just
@@ -192,8 +202,28 @@ fn scan_records(content: &[u8], keyword: &[u8], visit: &mut dyn FnMut(u32) -> bo
     search
 }
 
+/// Whether no string and no comment is open at `hash`. A `;` before the `#` does
+/// not say so: `'a;#2=IFCPROJECT('` holds one too, and the id it names can be
+/// that of another project (#14634). `plain` is where the last call stopped, so
+/// a search reads the file once, up to its last hit. An apostrophe the file
+/// forgot to double turns the answer round; the entity scan behind the search
+/// then decides.
+fn is_plain(content: &[u8], plain: &mut usize, hash: usize) -> bool {
+    while let Some(at) = content.get(*plain..hash).and_then(|text| memchr::memchr2(b'\'', b'/', text)) {
+        let open = *plain + at;
+        *plain = if content[open] == b'/' {
+            skip_step_comment(content, open).unwrap_or(open + 1)
+        } else {
+            // A doubled apostrophe closes one string and opens the next.
+            memchr::memchr(b'\'', &content[open + 1..]).map_or(content.len(), |close| open + close + 2)
+        };
+    }
+    *plain <= hash
+}
+
 /// Does the `#` at `hash` begin a record, rather than sit inside a quoted
-/// string or a comment?
+/// string or a comment? Only the near side of the answer; [`is_plain`] has the
+/// rest.
 ///
 /// 10303-21 terminates every entity instance with `;`, so a declaration's
 /// `#` is preceded — across trivia only — by that `;` or by the start of

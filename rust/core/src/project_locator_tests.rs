@@ -249,6 +249,24 @@ fn find_project_ids_agrees_with_the_entity_scan() {
     }
 }
 
+/// #14634: a record in a string is text, also behind a `;` and with the id of a
+/// project that follows, which no look at the index can tell from the real one.
+#[test]
+fn a_project_in_a_string_that_names_a_later_one_is_no_project() {
+    for text in [
+        "'a;#2=IFCPROJECT ('", "'a;#2=IFCPROJECT('", "'it''s;#2=IFCPROJECT('", "'a;\n#2=IFCPROJECT('",
+        "/* don't */ 'a;#2=IFCPROJECT('", "'/*',$,'a;#2=IFCPROJECT(','*/'", "/* ;#2=IFCPROJECT( */ 'a'",
+    ] {
+        let file = format!("DATA;\n#5=IFCPERSON({text},$);\n#1=IFCPROJECT('a',$);\n#2=IFCPROJECT('b',$);\n");
+        assert_eq!(find_project_ids(file.as_bytes()), vec![1, 2], "{text}");
+        assert_eq!(find_project_id(file.as_bytes()), Some(1), "{text}");
+    }
+    // An apostrophe the file forgot to double hides no project behind it.
+    let stray = b"DATA;\n#5=IFCPERSON('it's',$);\n#1=IFCPROJECT('a',$);\n#2=IFCPROJECT('b',$);\n";
+    assert_eq!(find_project_ids(stray), scan_for_ids(stray, "IFCPROJECT"));
+    assert_eq!(find_project_ids(stray), vec![1, 2]);
+}
+
 /// F3a review (#7775): `EntityDecoder::project_id` replaced the entity scan the
 /// unit resolvers, the router and alignment sampling used. The byte search
 /// cannot read every legal layout the scan reads (a comment around `=`) and

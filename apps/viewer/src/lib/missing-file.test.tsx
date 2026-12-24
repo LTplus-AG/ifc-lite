@@ -177,6 +177,19 @@ for (const how of Object.keys(FAILURES)) {
   });
 }
 
+describe('#14702 a script and an engine binary missing at the same moment', () => {
+  for (const order of [['a lazy chunk', 'an engine binary, unhandled'], ['an engine binary, unhandled', 'a lazy chunk']]) {
+    it(`reload the page once: ${order.join(', then ')}`, async () => {
+      newer();
+      const ui = render(<StaleDeploymentNotice />);
+      act(() => { for (const how of order) FAILURES[how](); });
+      await settle();
+      assert.equal(reload.mock.callCount(), 1);
+      assert.equal(notice(ui), null, 'the page is about to go');
+    });
+  }
+});
+
 describe('#14702 what counts as open', () => {
   for (const [what, open] of Object.entries({
     'a load in progress': { loading: true },

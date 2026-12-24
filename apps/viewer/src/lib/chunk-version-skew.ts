@@ -265,6 +265,12 @@ function isOffline(): boolean {
 let reloadPendingSince: number | null = null;
 let noticeForReload: number | null = null;
 
+/** One reload serves every missing file: ./wasm-version-skew.ts shares the mark (#14702). */
+export const pendingReload = {
+  isPending: (now: number): boolean => isWithinReloadWindow(now, reloadPendingSince),
+  mark: (now: number): void => { reloadPendingSince = now; },
+};
+
 /**
  * Upper bound on the suppression window. `reload()` normally commits in tens of
  * milliseconds, but a `beforeunload` prompt or a slow server can stretch it  -

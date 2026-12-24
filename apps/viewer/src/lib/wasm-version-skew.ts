@@ -30,6 +30,7 @@ import {
   isWorkerScriptSkewMessage,
   WASM_ASSET_UNAVAILABLE_EVENT,
 } from '@ifc-lite/geometry';
+import { pendingReload } from './chunk-version-skew.js';
 import { reloadKeepingOpenModels } from './reload-resume.js';
 import { lastLiveVersion } from './live-version.js';
 import { MISSING_WORKER_SCRIPT, recoverMissingFile } from './missing-file.js';
@@ -83,10 +84,13 @@ export interface VersionSkewDeps {
   hasRecentReload: (now: number) => boolean;
   /** Persist the reload attempt. Returning false VETOES the reload (storage unavailable). */
   rememberReload: (now: number) => boolean;
+  /** The reload the page is already waiting for, whichever file asked for it. */
+  pending?: { isPending: (now: number) => boolean; mark: (now: number) => void };
 }
 
 const defaultDeps: VersionSkewDeps = {
   now: () => Date.now(),
+  pending: pendingReload,
   // Keep the open models: the boot reopens them (./reload-resume.ts).
   reload: () => reloadKeepingOpenModels('automatic'),
   hasRecentReload: recentlyReloaded,
@@ -123,8 +127,10 @@ export function recoverFromWorkerScriptSkew(deps: VersionSkewDeps = defaultDeps)
 
 function attemptBoundedReload(deps: VersionSkewDeps): boolean {
   const now = deps.now();
+  if (deps.pending?.isPending(now)) return true;
   if (deps.hasRecentReload(now)) return false;
   if (!deps.rememberReload(now)) return false;
+  deps.pending?.mark(now);
   deps.reload();
   return true;
 }

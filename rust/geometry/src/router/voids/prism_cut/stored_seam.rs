@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Carry an accepted material seam through the final void cleanup (#11604).
 use super::Mesh;
+use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::v3::{cross, dot, sub};
 use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
@@ -29,6 +30,11 @@ fn short_edge(mesh: &Mesh) -> Option<[[f32; 3]; 2]> {
 }
 
 pub(super) fn finish(mut repaired: Mesh, host: &Mesh) -> Option<Mesh> {
+    // The weld could take a thin closed part away whole, so a strictly closed
+    // surface is not for it.
+    if strict_closed_mesh(&repaired) {
+        return (!repaired.needs_degenerate_cleanup()).then_some(repaired);
+    }
     let edge = short_edge(&repaired);
     clean_void_output(&mut repaired);
     let ledger = EdgeLedger::build(&repaired, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
@@ -61,4 +67,18 @@ pub(super) fn finish(mut repaired: Mesh, host: &Mesh) -> Option<Mesh> {
         if p == drop { p.copy_from_slice(&keep); }
     }
     (!repaired.needs_degenerate_cleanup()).then_some(repaired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thin_closed_part_is_not_welded_away_14343() {
+        let mut part = Mesh::new();
+        part.positions = vec![3., 0., 0., 3.00001, 0., 0., 3., 1., 0., 3., 0., 1.];
+        part.indices = vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+        assert!(strict_closed_mesh(&part) && short_edge(&part).is_some());
+        assert!(finish(part, &Mesh::new()).is_none(), "its two thick faces would cancel out");
+    }
 }

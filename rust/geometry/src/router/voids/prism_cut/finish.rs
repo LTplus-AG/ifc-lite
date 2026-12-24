@@ -6,6 +6,7 @@
 
 use super::{dedup_cut_vertices, ClosureVerdict, Mesh};
 use crate::csg::ConsolidationBoundary;
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 #[cfg(test)]
 use crate::exact_topology::kernel_grid;
 #[cfg(test)]
@@ -25,11 +26,13 @@ pub(super) fn can_adopt_refinement(boundary: ConsolidationBoundary, refined: &Me
     };
     // The finalizer tries its sliver repair only on a result the index-only
     // cleanup leaves hairline closed, so the repair counts only then. These
-    // probes skip the finalizer's weld, so they do not predict the finish.
+    // probes skip the finalizer's weld: a bar no looser than the one before,
+    // not a prediction of the finish. A sliver that has to stay is refused.
     let by_index = cleaned(Mesh::clean_degenerate);
-    super::directed_closed(&by_index)
-        || (super::closed_enough_to_emit(&by_index)
-            && super::directed_closed(&cleaned(Mesh::clean_degenerate_watertight)))
+    super::directed_closed(&by_index) || (super::closed_enough_to_emit(&by_index) && {
+        let repaired = cleaned(Mesh::clean_degenerate_watertight);
+        !repaired.needs_degenerate_cleanup() && super::directed_closed(&repaired)
+    })
 }
 
 /// A seam repair may replace the audited mesh only if it retains its certificate.
@@ -88,13 +91,17 @@ pub(in crate::router::voids) fn finish_cut_verdict(
     if verdict.closed_enough_to_emit()
         && boundary.accepts(&hygienic)
     {
+        let directed = verdict.is_directed_closed();
         // Nothing dropped, nothing to repair: the two cleanups then agree.
-        if !verdict.is_directed_closed() && hygienic.indices.len() != candidate.indices.len() {
-            if let Some(repaired) = repaired_finish(&candidate, host, boundary) {
+        // The verdict's 0.1 mm grid can miss the gap a dropped sliver leaves,
+        // so the stored positions have to balance too (#14343).
+        if hygienic.indices.len() != candidate.indices.len() && !(directed && balances_exactly(&hygienic)) {
+            let repaired = repaired_finish(&candidate, host, boundary);
+            if let Some(repaired) = repaired.filter(|mesh| !directed || balances_exactly(mesh)) {
                 return Some((repaired, true));
             }
         }
-        return Some((hygienic, verdict.is_directed_closed()));
+        return Some((hygienic, directed));
     }
 
     let compatibility = dedup_cut_vertices(&candidate, host);
@@ -145,8 +152,18 @@ fn is_clean(mesh: &Mesh) -> bool {
     }
 }
 
+/// Every directed edge is cancelled by its reverse at the stored positions.
+fn balances_exactly(mesh: &Mesh) -> bool {
+    let ledger = EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    !ledger.is_empty() && ledger.directed_closed()
+}
+
 /// Clean-then-weld rounds the repaired finish may take. One is the norm.
 const REPAIR_ROUNDS: usize = 5;
+
+#[cfg(test)]
+#[path = "finish_thin_face_tests.rs"]
+mod thin_face_tests;
 
 #[cfg(test)]
 mod tests {
@@ -281,27 +298,10 @@ mod tests {
         let repairable = tetrahedron_with_sliver_on_one_edge();
         assert!(can_adopt_refinement(ConsolidationBoundary::Established, &repairable));
 
-        // No split closes the place of a 12 micrometre face with two long sides.
-        let (h, n) = (0.000_012, 0.000_05);
-        let (a, b, c, d) = ([0.0, n, 0.0], [1.0, n, 0.0], [1.0, n + h, 0.0], [0.0, n + h, 0.0]);
-        let (e, apex) = ([0.5, 1.0, 0.0], [0.5, 0.3, 1.0]);
-        let mut strip = Mesh::new();
-        for face in [
-            [a, b, c], [a, c, d], [d, c, e],
-            [a, apex, b], [b, apex, c], [c, apex, e], [e, apex, d], [d, apex, a],
-        ] {
-            push_triangle(&mut strip, [face[0], face[2], face[1]]);
-        }
-        let mut cleaned = strip.clone();
-        cleaned.clean_degenerate_watertight();
-        assert_eq!(cleaned.indices, strip.indices, "the thin face stays");
-        assert!(can_adopt_refinement(ConsolidationBoundary::Established, &strip));
-        let (finished, directed) = finish_cut_verdict(strip.clone(), &strip, ConsolidationBoundary::Established).unwrap();
-        assert!(directed && finished.triangle_count() == 8, "the finish keeps it and is strictly closed");
-        let volume = crate::router::voids::geom::mesh_signed_volume(&finished);
-        assert!((volume - (h + 0.5 * (1.0 - n - h)) / 3.0).abs() < 1e-7);
-        strip.indices.truncate(21);
-        assert!(!can_adopt_refinement(ConsolidationBoundary::Established, &strip), "an open mesh");
+        // Closed as refined, but its cleanup can only leave the thin face.
+        let strip = thin_face_tests::solid(0.000_05);
+        assert!(super::super::directed_closed(&strip), "premise: the refined mesh is closed");
+        assert!(!can_adopt_refinement(ConsolidationBoundary::Established, &strip));
     }
 
     #[test]

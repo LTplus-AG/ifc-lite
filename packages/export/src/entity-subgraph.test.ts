@@ -351,6 +351,13 @@ describe('colours per triangle and textures', () => {
     expect(idsOf(804).has(created), 'a map of this session').toBe(true);
   });
 
+  it('include a record that became a map in the session', async () => {
+    const store = await parse(model(0, [PRESENTATION, '#819=IFCINDEXEDTEXTUREMAP((#815),#811,#816,((1,2,3),(1,2,3)));']));
+    const { view, editor } = withEditor(store);
+    editor.setEntityType(819, 'IfcIndexedTriangleTextureMap');
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).ids.has(819)).toBe(true);
+  });
+
   it('keep the order of the file, then of the session: the first map of a shape counts', async () => {
     const other = '#809=IFCINDEXEDTRIANGLETEXTUREMAP((#815),#811,#816,((3,2,1),(3,2,1)));';
     const store = await parse(model(0, [PRESENTATION, other]));
@@ -362,8 +369,8 @@ describe('colours per triangle and textures', () => {
     expect(order).toEqual([817, 809, first, second]);
   });
 
-  it('cost the same however many maps the rest of the model has', async () => {
-    const visits = async (others: number): Promise<number> => {
+  it('cost the same however many maps the rest of the model has, edited or not', async () => {
+    const visits = async (others: number, edited: number) => {
       const rest = Array.from({ length: others }, (_, i) => `#${1_000_000 + 2 * i}=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3)),$);
 #${1_000_001 + 2 * i}=IFCINDEXEDCOLOURMAP(#${1_000_000 + 2 * i},$,#805,(1));`);
       const store = await parse(model(0, [PRESENTATION, ...rest]));
@@ -371,10 +378,14 @@ describe('colours per triangle and textures', () => {
       const run = () => serializeEntitySubgraph(store, view, { targets: new Set([804]) });
       run(); // The file's maps are read once.
       editor.setPositionalAttribute(806, 3, [2, 1]);
+      for (let i = 0; i < edited; i++) editor.setPositionalAttribute(1_000_001 + 2 * i, 3, [2]);
       const reads = [vi.spyOn(store.entityIndex.byId, 'get'), vi.spyOn(view, 'getPositionalMutationsForEntity')];
       expect(held(run().ids)).toEqual(COLOURS);
-      return reads.reduce((sum, read) => sum + read.mock.calls.length, 0);
+      return { records: reads[0].mock.calls.length, edits: reads[1].mock.calls.length };
     };
-    expect(await visits(2_000)).toBe(await visits(2));
+    const few = await visits(2, 0);
+    expect(await visits(2_000, 0), 'maps').toEqual(few);
+    // Which class an edited record has is asked for all of them (remesh-context-roots.ts).
+    expect((await visits(2_000, 500)).edits, 'edited maps').toBe(few.edits);
   });
 });

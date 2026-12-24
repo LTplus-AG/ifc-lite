@@ -71,20 +71,21 @@ const shownPictures = new WeakMap<IfcDataStore, Map<string, ImageBitmap>>();
 const pictureKey = (ref: MeshTextureRef) => `${ref.textureId} ${ref.url}`;
 
 /** Give `meshes` the pictures the model's own meshes show for the same texture.
- *  The meshes are searched only for a texture not met before. */
+ *  Remembered on every re-mesh, also of an element that shows none now: the
+ *  meshes it replaces may be the last to hold one, and an undo asks for it. The
+ *  one pass over the model's meshes is the pass the replacement itself makes. */
 function attachLoadedPictures(meshes: MeshData[], model: FederatedModel, store: IfcDataStore): void {
-  const bare = meshes.flatMap((mesh) => mesh.textureRef && !mesh.textureBitmap ? [{ mesh, key: pictureKey(mesh.textureRef) }] : []);
-  if (bare.length === 0) return;
   let shown = shownPictures.get(store);
-  if (!shown) shownPictures.set(store, shown = new Map());
-  // A picture that was closed since has no size and cannot be drawn.
-  if (bare.some(({ key }) => !shown.get(key)?.width)) {
-    for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
-      if (textureRef && textureBitmap) shown.set(pictureKey(textureRef), textureBitmap);
-    }
+  for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
+    // A picture that was closed since has no size and cannot be drawn.
+    if (!textureRef || !textureBitmap?.width) continue;
+    if (!shown) shownPictures.set(store, shown = new Map());
+    shown.set(pictureKey(textureRef), textureBitmap);
   }
-  for (const { mesh, key } of bare) {
-    const picture = shown.get(key);
+  if (!shown) return;
+  for (const mesh of meshes) {
+    if (!mesh.textureRef || mesh.textureBitmap) continue;
+    const picture = shown.get(pictureKey(mesh.textureRef));
     if (picture?.width) mesh.textureBitmap = picture;
   }
 }

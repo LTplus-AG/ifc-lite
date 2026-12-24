@@ -57,8 +57,8 @@ function fileMapsByTarget(store: IfcDataStore): ReadonlyMap<number, readonly num
  * writes them: file order, then this session's in the order it made them. Of
  * two maps on one shape the mesher takes the first that it can read.
  *
- * After the first call for a model the cost follows `geometry` and the edits,
- * not the number of maps in the file.
+ * After the first call for a model the cost follows `geometry`, not the number
+ * of maps in the file or of edits to other maps.
  */
 export function presentationMapsOf(
   store: IfcDataStore,
@@ -66,12 +66,14 @@ export function presentationMapsOf(
   index: EffectiveEntityIndex,
   geometry: ReadonlySet<number>,
 ): number[] {
-  // Edited records of any class: one may name another shape now, or be a map only now.
-  const candidates = new Set(view?.getAttributeOverrideEntityIds());
+  // A record of another class may be a map only now.
+  const candidates = new Set(view?.getTypeMutations().keys());
   const ofFile = fileMapsByTarget(store);
   for (const id of geometry) {
     for (const map of ofFile.get(id) ?? []) candidates.add(map);
     for (const { expressId } of view?.getNewEntitiesReferencing(id) ?? []) candidates.add(expressId);
+    // An edit may have made a map name this shape instead of another.
+    for (const map of view?.getAttributeOverrideReferenceCandidates(id) ?? []) candidates.add(map);
   }
   const types: readonly string[] = PRESENTATION_MAP_TYPES;
   const maps = [...candidates].filter((id) => {

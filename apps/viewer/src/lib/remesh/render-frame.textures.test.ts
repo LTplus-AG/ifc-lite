@@ -29,9 +29,18 @@ it('a re-meshed mesh shows the picture its model was loaded with', async () => {
   assert.equal(framed.meshes[0].textureRef?.textureId, 105, 'the same picture as the loaded mesh, in one GPU texture');
   assert.equal(framed.meshes[1].textureBitmap, tile, 'not the other picture with that file name');
   assert.equal(framed.meshes[2].textureBitmap, undefined, 'a picture the model never had');
+});
 
-  // Found once, a picture needs neither the search nor the mesh it came from.
-  const again = await toRenderFrame([mesh(5, 'a/Brick.png')], modelOf([]), store, undefined);
-  assert.ok(again.ok);
-  assert.equal(again.meshes[0].textureBitmap, brick);
+it('a picture survives the only mesh that showed it: a door placed in a wall and undone', async () => {
+  const brick = picture();
+  const store = {} as IfcDataStore;
+  const { textureRef: _none, uvs: _uvs, ...cut } = mesh(5, 'brick.png');
+  // The first re-mesh of the model takes the wall's only textured mesh away.
+  const placed = await toRenderFrame([{ ...cut }], modelOf([mesh(105, 'brick.png', brick)]), store, undefined);
+  assert.ok(placed.ok);
+  assert.equal(placed.meshes[0].textureBitmap, undefined);
+
+  const undone = await toRenderFrame([mesh(5, 'brick.png')], modelOf(placed.meshes), store, undefined);
+  assert.ok(undone.ok);
+  assert.equal(undone.meshes[0].textureBitmap, brick);
 });

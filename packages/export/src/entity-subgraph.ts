@@ -184,7 +184,7 @@ export function serializeEntitySubgraph(
 
   // By id, but the maps last and in their own order: the first one on a shape counts.
   const mapIds = new Set(maps.filter((id) => lines.has(id)));
-  const ids = [...lines.keys()].filter((id) => !mapIds.has(id)).sort((a, b) => a - b).concat(...mapIds);
+  const ids = [...lines.keys()].filter((id) => !mapIds.has(id)).sort((a, b) => a - b).concat([...mapIds]);
   const body = ids.map((id) => lines.get(id)).join('\n');
   const text = `${stepHeader(schema)}${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
   return { bytes: new TextEncoder().encode(text), ids: new Set(ids), unreadable: writer.unreadable };

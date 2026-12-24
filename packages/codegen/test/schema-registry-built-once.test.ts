@@ -5,10 +5,12 @@
 /**
  * One generation needs the registry three times: in the string it returns, in
  * the file it writes and in the list of relationship types. It must build it once.
+ * What the two forms hold is checked in `schema-registry-codec.test.ts` and by
+ * `scripts/check-codegen-sync.mjs`.
  */
 
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateFromSchema } from '../src/index.js';
@@ -27,7 +29,7 @@ const outputDir = mkdtempSync(join(tmpdir(), 'codegen-registry-once-'));
 afterEach(() => rmSync(outputDir, { recursive: true, force: true }));
 
 it('builds and encodes the registry once per generation', () => {
-  const returned = generateFromSchema(`
+  generateFromSchema(`
     SCHEMA ONCE;
 
     ENTITY IfcRelationship;
@@ -39,14 +41,8 @@ it('builds and encodes the registry once per generation', () => {
     END_ENTITY;
 
     END_SCHEMA;
-  `, outputDir).schemaRegistry;
+  `, outputDir);
 
   expect(buildSchemaRegistry).toHaveBeenCalledTimes(1);
   expect(encodeSchemaRegistry).toHaveBeenCalledTimes(1);
-
-  // Both forms carry the same encoded registry.
-  const encodedLine = (code: string): string | undefined => /^const ENCODED_SCHEMA_REGISTRY = .*$/m.exec(code)?.[0];
-  const written = readFileSync(join(outputDir, 'schema-registry.ts'), 'utf-8');
-  expect(encodedLine(returned)).toContain('IfcRelJoins');
-  expect(encodedLine(written)).toBe(encodedLine(returned));
 });

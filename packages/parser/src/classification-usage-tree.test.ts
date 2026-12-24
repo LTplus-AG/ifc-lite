@@ -6,7 +6,7 @@
 
 import { RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ClassificationInfo } from './classification-resolver.js';
 import { IfcParser, buildClassificationUsageTree, extractClassificationsOnDemand, type ClassificationUsageNode, type IfcDataStore } from './index.js';
 
@@ -132,6 +132,49 @@ ${associate(20, '#1', 11)}${associate(21, '#2', 12)}`, 'IFC2X3'));
     const copied = buildClassificationUsageTree(store, view);
     expect(copied[0].children[0].children[0].elementIds).toEqual([3, copy]);
     expect(extractClassificationsOnDemand(store, copy, view)[0].identification).toBe('C2');
+  });
+
+  it('keeps the tree through unrelated edits and rebuilds it for every edit that can change it', async () => {
+    const data = `${NESTED}
+#4=IFCWALLTYPE('type4',$,'Typed',$,$,$,$,$,$,.SOLIDWALL.);
+${wall(6)}
+#14=IFCCLASSIFICATIONREFERENCE($,'D','Services',#10,$,$);
+#30=IFCRELDEFINESBYTYPE('def',$,$,$,(#6),#4);
+${associate(22, '#4', 14)}`;
+    const store = await parse(data);
+    const view = new MutablePropertyView(null, 'm');
+    view.setExpressIdWatermark(30);
+    const tree = () => buildClassificationUsageTree(store, view);
+    const top = (code: string) => outline(tree()[0].children.filter(node => node.Identification === code))[0];
+    const codes = () => top('C')[2];
+    const services = () => top('D');
+
+    const first = tree();
+    const reads = vi.spyOn(store, 'getEntity');
+    view.setProperty(1, 'Pset_WallCommon', 'IsExternal', true);
+    view.setAttribute(1, 'Name', 'Renamed wall');
+    view.createEntity('IFCWALL', ['new', null, 'New', null, null, null, null, null, null]);
+    expect(tree()).toBe(first);
+    expect(reads).not.toHaveBeenCalled();
+    reads.mockRestore();
+
+    expect(services()).toEqual(['D Services', [6], []]);
+    view.deleteEntity(6);
+    expect(services(), 'a type without occurrences stands for itself').toEqual(['D Services', [4], []]);
+    view.restoreFromTombstone(6);
+    expect(services(), 'the undone deletion').toEqual(['D Services', [6], []]);
+
+    view.setPositionalAttribute(12, 2, 'By position');
+    expect(codes()[0][0]).toBe('C2 By position');
+    view.setPositionalAttribute(20, 4, ['#1']);
+    expect(codes()[0][2]).toEqual([['C2.1 Outer walls', [1], []]]);
+
+    const relation = view.createEntity('IFCRELASSOCIATESCLASSIFICATION', ['relNew', null, null, null, ['#2'], '#14']).expressId;
+    expect(services()[1]).toEqual([2, 6]);
+    view.setPositionalAttribute(relation, 4, ['#3']);
+    expect(services()[1]).toEqual([3, 6]);
+    view.deleteEntity(relation);
+    expect(services()[1]).toEqual([6]);
   });
 
   it('agrees with the per-element reader for every element', async () => {

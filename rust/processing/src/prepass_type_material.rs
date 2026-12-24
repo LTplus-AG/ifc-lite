@@ -26,7 +26,7 @@ pub(crate) fn propagate_type_material(
     element_to_material: &mut FxHashMap<u32, u32>,
 ) {
     for &(id, start, end) in defines_by_type {
-        let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
+        let Ok(entity) = decoder.decode_scanned(id, start, end) else {
             continue;
         };
         // IfcRelDefinesByType: RelatedObjects (attr 4), RelatingType (attr 5).

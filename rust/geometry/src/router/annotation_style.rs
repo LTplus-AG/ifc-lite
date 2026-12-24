@@ -5,7 +5,7 @@
 //! Acceptance only. Colour resolution remains canonical processing::style.
 use super::annotation::invalid;
 use crate::Result;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 pub(super) fn validate(item_id: u32, decoder: &mut EntityDecoder) -> Result<()> {
     let ids = decoder.styled_item_ids(item_id)?.to_vec();
@@ -15,12 +15,7 @@ pub(super) fn validate(item_id: u32, decoder: &mut EntityDecoder) -> Result<()> 
         let styled = decoder.decode_by_id(id)?;
         for style_id in references(&styled, 1, &mut work)? {
             let style = decoder.decode_by_id(style_id)?;
-            let assignment = decoder.get_raw_bytes(style_id).and_then(|raw| {
-                EntityScanner::new(raw)
-                    .next_entity()
-                    .map(|(_, name, _, _)| ifc_lite_core::keyword_eq(name, "IFCPRESENTATIONSTYLEASSIGNMENT"))
-            }) == Some(true);
-            if assignment {
+            if style.ifc_type == IfcType::IfcPresentationStyleAssignment {
                 for inner in references(&style, 0, &mut work)? {
                     check_fill(&decoder.decode_by_id(inner)?, decoder, &mut work)?;
                     fills += 1;

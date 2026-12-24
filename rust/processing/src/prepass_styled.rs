@@ -31,11 +31,11 @@ pub fn resolve_styled_items_into(
     deferred_attached_styled_spans: &mut Vec<(usize, usize)>,
 ) {
     for &(id, start, end) in styled_items {
-        let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else {
+        let Ok(styled_item) = decoder.decode_scanned(id, start, end) else {
             if defer_attached_styles {
                 // Undecodable now — let the replay try again later, matching
                 // the historic defer behaviour.
-                deferred_attached_styled_spans.push((start, end));
+                deferred_attached_styled_spans.push(EntityDecoder::span_without_id(id, start, end));
             }
             continue;
         };
@@ -50,7 +50,7 @@ pub fn resolve_styled_items_into(
                 orphan_styled_items.insert(id, info.color);
             }
         } else if defer_attached_styles {
-            deferred_attached_styled_spans.push((start, end));
+            deferred_attached_styled_spans.push(EntityDecoder::span_without_id(id, start, end));
         } else {
             collect_geometry_style_info(geometry_style_index, &styled_item, decoder);
         }
@@ -188,7 +188,7 @@ fn resolve_geometry_style_values<T: Default>(
         if stop() {
             break;
         }
-        let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else { continue };
+        let Ok(styled_item) = decoder.decode_scanned(id, start, end) else { continue };
         let Some(geometry_id) = styled_item.get_ref(slot::IfcStyledItem::ITEM.index()) else { continue };
         if values.contains_key(&geometry_id) || claimed_without_surface.contains(&geometry_id) {
             continue;

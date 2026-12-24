@@ -4,7 +4,10 @@
 
 //! Source-bound inverse StyledItem.Item lookup. No presentation interpretation.
 use super::{EntityDecoder, EntityScanner, Error, Result};
+use crate::{DecodedEntity, IfcType};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+const MAX_EDGES: usize = 1_000_000;
 
 impl EntityDecoder<'_> {
     /// Return file-ordered IfcStyledItem ids attached to a representation item.
@@ -31,13 +34,18 @@ impl EntityDecoder<'_> {
             // refusal attribution rather than silently hoisting it model-wide.
             _ => &self.styled_item_index,
         };
-        match cache.get_or_init(|| self.build_styled_item_index()) {
+        // The shared indexes hold what the file says, for every decoder of it.
+        let cache = if self.has_injected_overrides() { &self.styled_item_index } else { cache };
+        match cache.get_or_init(|| self.build_styled_item_index(MAX_EDGES)) {
             Ok(index) => Ok(index.get(&item_id).map(Vec::as_slice).unwrap_or(&[])),
             Err(message) => Err(Error::parse(0, message.clone())),
         }
     }
 
-    fn build_styled_item_index(&self) -> std::result::Result<FxHashMap<u32, Vec<u32>>, String> {
+    fn build_styled_item_index(
+        &self,
+        max_edges: usize,
+    ) -> std::result::Result<FxHashMap<u32, Vec<u32>>, String> {
         if self.content.len() > 256 * 1024 * 1024 {
             return Err("StyledItem inverse lookup source-byte budget exceeded".into());
         }
@@ -53,10 +61,15 @@ impl EntityDecoder<'_> {
             // one answer this module's contract says it must never give.
             // Same rule as the `IFCPROJECT` scans in `decoder.rs` (#4497)
             // and `EntityScanner::find_by_type`.
-            if !type_name.eq_ignore_ascii_case("IFCSTYLEDITEM") {
+            let edited = self.indexed_edited_record(id, start, end);
+            let is_styled = match edited {
+                Some(entity) => entity.ifc_type == IfcType::IfcStyledItem,
+                None => type_name.eq_ignore_ascii_case("IFCSTYLEDITEM"),
+            };
+            if !is_styled {
                 continue;
             }
-            if end - start > 16 * 1024 {
+            if edited.is_none() && end - start > 16 * 1024 {
                 return Err("StyledItem record-byte budget exceeded".into());
             }
             if self
@@ -70,9 +83,10 @@ impl EntityDecoder<'_> {
             if !seen_ids.insert(id) {
                 return Err("StyledItem inverse lookup duplicate entity id".into());
             }
-            edges += 1;
-            if edges > 1_000_000 {
-                return Err("StyledItem inverse lookup edge budget exceeded".into());
+            charge_edge(&mut edges, max_edges)?;
+            if let Some(styled) = edited {
+                add_style(&mut index, id, styled)?;
+                continue;
             }
             // Lossless whatever this decoder's mode: the index is shared by
             // every decoder of the source, so a strict builder refusing an
@@ -85,26 +99,50 @@ impl EntityDecoder<'_> {
                 .map_err(|e| e.to_string())?;
             let (styled, _) = Self::admit_tokens(false, &self.refused_records, styled_id, ifc_type, &tokens)
                 .map_err(|e| e.to_string())?;
-            let Some(item) = styled.attr(crate::slot::IfcStyledItem::ITEM) else {
-                return Err("StyledItem missing Item".into());
-            };
-            if item.is_null() {
-                continue;
-            }
-            let item_id = item
-                .as_entity_ref()
-                .ok_or("StyledItem has invalid Item reference")?;
-            let ids = index.entry(item_id).or_default();
-            if ids.len() >= 64 {
-                return Err("StyledItem inverse lookup per-item budget exceeded".into());
-            }
-            ids.push(id);
+            add_style(&mut index, id, &styled)?;
         }
         if scanner.skipped_oversized_ids() > 0 || scanner.malformed_record_start().is_some() {
             return Err("StyledItem inverse lookup encountered malformed source records".into());
         }
+        for (id, added) in self.indexed_added_entities() {
+            if added.ifc_type == IfcType::IfcStyledItem {
+                charge_edge(&mut edges, max_edges)?;
+                add_style(&mut index, id, added)?;
+            }
+        }
         Ok(index)
     }
+}
+
+fn charge_edge(edges: &mut usize, max_edges: usize) -> std::result::Result<(), String> {
+    *edges += 1;
+    if *edges > max_edges {
+        return Err("StyledItem inverse lookup edge budget exceeded".into());
+    }
+    Ok(())
+}
+
+/// Enter styled item `id` under the item it styles, if it names one.
+fn add_style(
+    index: &mut FxHashMap<u32, Vec<u32>>,
+    id: u32,
+    styled: &DecodedEntity,
+) -> std::result::Result<(), String> {
+    let Some(item) = styled.attr(crate::slot::IfcStyledItem::ITEM) else {
+        return Err("StyledItem missing Item".into());
+    };
+    if item.is_null() {
+        return Ok(());
+    }
+    let item_id = item
+        .as_entity_ref()
+        .ok_or("StyledItem has invalid Item reference")?;
+    let ids = index.entry(item_id).or_default();
+    if ids.len() >= 64 {
+        return Err("StyledItem inverse lookup per-item budget exceeded".into());
+    }
+    ids.push(id);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -154,6 +192,27 @@ mod tests {
             );
         }
     }
+
+    /// The limits hold for the styled items the edited model has: an added one
+    /// counts, and the size of a replaced record does not.
+    #[test]
+    fn styled_lookup_limits_count_the_edited_styled_items() {
+        let decode = |record: &str, id| Arc::new(EntityDecoder::new(record).decode_by_id(id).unwrap());
+        let source = "#1=IFCSTYLEDITEM(#10,(#20),$);#2=IFCSTYLEDITEM(#11,(#20),$);";
+        let mut decoder = EntityDecoder::new(source);
+        decoder.decode_by_id(1).unwrap(); // builds the index
+        assert!(decoder.build_styled_item_index(2).is_ok());
+        decoder.inject_shared_cache(&[(3, decode("#3=IFCSTYLEDITEM(#12,(#20),$);", 3))].into_iter().collect());
+        assert!(decoder.build_styled_item_index(2).unwrap_err().contains("edge budget"));
+        assert!(decoder.build_styled_item_index(3).is_ok());
+
+        let long = format!("#1=IFCSTYLEDITEM(#10,(#20),'{}');", "x".repeat(16 * 1024));
+        let mut decoder = EntityDecoder::new(&long);
+        assert!(decoder.styled_item_ids(10).unwrap_err().to_string().contains("record-byte budget"));
+        decoder.inject_shared_cache(&[(1, decode("#1=IFCSTYLEDITEM(#10,(#20),$);", 1))].into_iter().collect());
+        assert_eq!(decoder.styled_item_ids(10).unwrap(), &[1]);
+    }
+
     #[test]
     fn styled_lookup_4406_duplicate_ids_never_alias_another_attachment() {
         let source = "#1=IFCSTYLEDITEM(#10,(#20),$);#1=IFCSTYLEDITEM(#11,(#21),$);";

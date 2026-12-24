@@ -14,6 +14,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 mod first_vertex;
 mod mapped_vote;
 pub(in crate::router) mod raw_coordinate;
+mod sample_edited;
 mod sample_window;
 
 impl GeometryRouter {
@@ -248,6 +249,9 @@ impl GeometryRouter {
     }
 }
 
+#[cfg(test)]
+#[path = "rtc_offset/edited_tests.rs"]
+mod edited_tests;
 #[cfg(test)]
 #[path = "rtc_offset/structural_tests.rs"]
 mod structural_tests;

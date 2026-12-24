@@ -17,7 +17,9 @@ impl<'a> EntityDecoder<'a> {
         }
     }
 
-    /// Returns the full entity line including type and attributes
+    /// Returns the full entity line including type and attributes, as the file
+    /// has it. For the values of an entity that may have been edited use
+    /// [`Self::read_entity`].
     #[inline]
     pub fn get_raw_bytes(&mut self, entity_id: u32) -> Option<&'a [u8]> {
         let index = match self.entity_index.as_ref() {

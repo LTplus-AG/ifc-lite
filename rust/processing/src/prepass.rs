@@ -146,6 +146,7 @@ pub struct ResolvedPrepass {
     pub filling_by_opening: FxHashMap<u32, u32>,
     /// Geometry-attached styled spans left unresolved under
     /// [`ResolveOptions::defer_attached_styles`]; replay via [`resolve_styled_item_spans`].
+    /// Each is an [`EntityDecoder::span_without_id`].
     pub deferred_attached_styled_spans: Vec<(usize, usize)>,
 }
 
@@ -190,7 +191,7 @@ pub fn resolve_prepass_with_style_seeds(
 
     // ── IfcIndexedColourMap (#663/#858) ──
     for &(id, start, end) in &spans.indexed_colour_maps {
-        let Ok(icm) = decoder.decode_at_with_id(id, start, end) else {
+        let Ok(icm) = decoder.decode_scanned(id, start, end) else {
             continue;
         };
         let Some(full) = crate::style::resolve_indexed_colour_map_full(&icm, decoder) else {
@@ -207,7 +208,7 @@ pub fn resolve_prepass_with_style_seeds(
 
     // ── Material chain inputs (#407) ──
     for &(id, start, end) in &spans.material_def_reprs {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+        if let Ok(entity) = decoder.decode_scanned(id, start, end) {
             if let Some(material_id) = entity.get_ref(
                 slot::IfcMaterialDefinitionRepresentation::REPRESENTED_MATERIAL.index(),
             ) {
@@ -223,7 +224,7 @@ pub fn resolve_prepass_with_style_seeds(
         }
     }
     for &(id, start, end) in &spans.rel_associates_material {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+        if let Ok(entity) = decoder.decode_scanned(id, start, end) {
             if let Some(material_select_id) =
                 entity.get_ref(slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index())
             {
@@ -241,7 +242,7 @@ pub fn resolve_prepass_with_style_seeds(
     crate::prepass_type_material::propagate_type_material(&spans.defines_by_type, decoder, &mut out.element_to_material);
     // ── Fills + voids with aggregate propagation (#845) ──
     for &(id, start, end) in &spans.fills_rels {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+        if let Ok(entity) = decoder.decode_scanned(id, start, end) {
             if let (Some(opening_id), Some(filling_id)) = (
                 entity.get_ref(slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index()),
                 entity.get_ref(slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index()),
@@ -275,7 +276,7 @@ pub fn resolve_styled_item_spans(
 ) -> FxHashMap<u32, GeometryStyleInfo> {
     let mut styles: FxHashMap<u32, GeometryStyleInfo> = FxHashMap::default();
     for &(start, end) in spans {
-        if let Ok(styled_item) = decoder.decode_at(start, end) {
+        if let Ok(styled_item) = decoder.decode_scanned_at(start, end) {
             if styled_item.get_ref(slot::IfcStyledItem::ITEM.index()).is_some() {
                 collect_geometry_style_info(&mut styles, &styled_item, decoder);
             }

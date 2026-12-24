@@ -293,7 +293,7 @@ fn sampled_frame_execution_stops_are_not_malformed_input_7877() {
 }
 
 #[test]
-fn grid_direction_uses_canonical_leaf_source_authority_7877() {
+fn grid_direction_is_read_from_its_edit_7877() {
     let content = doc(&format!("{GRID}#38=IFCDIRECTION((0.,1.));#10=IFCGRIDPLACEMENT($,#37,#38);"))
         .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3'))");
     let mut donor = EntityDecoder::new("#38=IFCDIRECTION((1.,0.));");
@@ -303,8 +303,26 @@ fn grid_direction_uses_canonical_leaf_source_authority_7877() {
     decoder.inject_shared_cache(&cache);
     let node = decoder.decode_by_id(10).unwrap();
     let matrix = resolve_chain(&node, &mut decoder).unwrap();
-    assert_eq!((matrix[(0, 0)], matrix[(1, 0)]), (0., 1.), "the raw valid leaf wins contradictory decoded values");
+    assert_eq!((matrix[(0, 0)], matrix[(1, 0)]), (1., 0.), "the edit wins over the file's record");
     assert_eq!(decoder.refused_records(), 0);
+}
+
+/// Only an installed edit wins over the file. A record that some scan decoded
+/// is no edit: of two records with one id the last counts (#13690), whatever
+/// was read before.
+#[test]
+fn grid_direction_is_the_files_own_over_a_record_read_earlier_7877() {
+    let content = doc(&format!(
+        "{GRID}#38=IFCDIRECTION((1.,0.));#38=IFCDIRECTION((0.,1.));#10=IFCGRIDPLACEMENT($,#37,#38);"
+    ))
+    .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3'))");
+    let first = "#38=IFCDIRECTION((1.,0.));";
+    let start = content.find(first).unwrap();
+    let mut decoder = EntityDecoder::new(&content);
+    decoder.decode_at_with_id(38, start, start + first.len()).unwrap();
+    let node = decoder.decode_by_id(10).unwrap();
+    let matrix = resolve_chain(&node, &mut decoder).unwrap();
+    assert_eq!((matrix[(0, 0)], matrix[(1, 0)]), (0., 1.));
 }
 
 /// #7877: a prior quota refusal remains terminal through real frame sampling.

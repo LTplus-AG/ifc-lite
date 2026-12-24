@@ -13,10 +13,10 @@
 //! map-conversion STEP rewrite, whose refusal policy is its own.
 
 use super::georef_parse::{compound_angle_has_literal_negative_zero, compound_plane_angle_to_degrees};
-use crate::decoder::EntityDecoder;
+use crate::decoder::{EntityDecoder, EntityRead};
 use crate::error::Result;
 use crate::parser::{keyword_eq, EntityScanner};
-use crate::slot;
+use crate::{slot, DecodedEntity, IfcType};
 
 /// `IfcSite`'s reference location.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +45,7 @@ pub fn site_ref_location(decoder: &mut EntityDecoder, site_id: u32) -> Result<Op
     // tokenizer parses `-0` as an `i64` with no negative zero. Re-scanning
     // this one attribute pair recovers the sign without touching the hot
     // tokenizer.
-    if let Some(bytes) = decoder.get_raw_bytes(site_id) {
+    if let Some(bytes) = decoder.read_entity(site_id).and_then(EntityRead::source) {
         if latitude >= 0.0 && compound_angle_has_literal_negative_zero(bytes, slot::IfcSite::REF_LATITUDE.index()) {
             latitude = -latitude;
         }
@@ -72,19 +72,36 @@ pub fn site_ref_location(decoder: &mut EntityDecoder, site_id: u32) -> Result<Op
 /// index, or the direction lookup builds one.
 pub fn model_true_north(content: &[u8], decoder: &mut EntityDecoder) -> Option<[f64; 2]> {
     let mut scanner = EntityScanner::new(content);
+    let is_context = |entity: &DecodedEntity| entity.ifc_type == IfcType::IfcGeometricRepresentationContext;
     let mut chosen = None;
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if !keyword_eq(type_name, "IFCGEOMETRICREPRESENTATIONCONTEXT") {
-            continue;
-        }
-        let Ok(context) = decoder.decode_at_with_id(id, start, end) else { continue };
+    // Keeps the first context, then the first `Model` one; true once it has that.
+    let mut keep = |context: DecodedEntity| {
         let is_model = context
             .string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE)
             .is_some_and(|t| t.eq_ignore_ascii_case("model"));
         if chosen.is_none() || is_model {
             chosen = Some(context);
         }
-        if is_model {
+        is_model
+    };
+    let mut has_model = false;
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        let context = match decoder.edited_record(id, start, end) {
+            Some(edited) if is_context(&edited) => edited.as_ref().clone(),
+            Some(_) => continue,
+            None if keyword_eq(type_name, "IFCGEOMETRICREPRESENTATIONCONTEXT") => {
+                let Ok(context) = decoder.decode_at_with_id(id, start, end) else { continue };
+                context
+            }
+            None => continue,
+        };
+        has_model = keep(context);
+        if has_model {
+            break;
+        }
+    }
+    for (_, added) in if has_model { Vec::new() } else { decoder.added_entities() } {
+        if is_context(&added) && keep(added.as_ref().clone()) {
             break;
         }
     }

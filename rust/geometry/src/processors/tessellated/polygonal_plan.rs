@@ -7,7 +7,7 @@ use super::polygonal::PolygonalFaceSetProcessor;
 use super::super::advanced_face::note_face_refused;
 use crate::triangulation::straight_corners::StraightCorners;
 use crate::{Error, Mesh, Point3, Result};
-use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, EntityRead, IfcType};
 
 type FaceLoops = (IfcType, Vec<u32>, Vec<Vec<u32>>);
 // The default engine meshes every face set through this: retained's per-face
@@ -120,7 +120,8 @@ pub(crate) fn lower(
             .ok_or_else(|| Error::geometry("Expected entity reference for face".to_string()))?;
 
         if let Some(face_indices) = decoder
-            .get_raw_bytes(face_id)
+            .read_entity(face_id)
+            .and_then(EntityRead::source)
             .and_then(|raw| polygonal_raw::try_parse_raw_indexed_polygonal_face(raw, pn_index.as_deref()))
         {
             if face_indices.len() >= 3 {

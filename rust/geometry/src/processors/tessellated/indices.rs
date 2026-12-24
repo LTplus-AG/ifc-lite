@@ -16,7 +16,7 @@
 use crate::{Error, Result};
 use ifc_lite_core::{
     extract_face_indices_from_entity, slot, AttributeValue, DecodedEntity, EntityDecoder,
-    INVALID_INDEX,
+    EntityRead, INVALID_INDEX,
 };
 
 /// `PnIndex` (attribute `attr`) as 0-based `Coordinates` positions, or
@@ -75,7 +75,8 @@ pub(super) fn read_triangle_coord_index(
     decoder: &mut EntityDecoder,
 ) -> Result<Vec<u32>> {
     if let Some(indices) = decoder
-        .get_raw_bytes(entity.id)
+        .read_entity(entity.id)
+        .and_then(EntityRead::source)
         .and_then(extract_face_indices_from_entity)
     {
         return Ok(indices);

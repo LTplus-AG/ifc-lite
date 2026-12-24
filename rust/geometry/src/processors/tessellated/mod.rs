@@ -23,6 +23,9 @@ pub(crate) mod triangulated_plan;
 #[cfg(test)]
 #[path = "indices_tests.rs"]
 mod indices_tests;
+#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")))]
+#[path = "edited_tests.rs"]
+mod edited_tests;
 
 pub use polygonal::PolygonalFaceSetProcessor;
 pub use triangulated::TriangulatedFaceSetProcessor;
@@ -30,7 +33,7 @@ pub use triangulated::TriangulatedFaceSetProcessor;
 use crate::{Error, Result};
 use ifc_lite_core::{
     extract_coordinate_list_from_entity, extract_coordinate_list_from_entity_f64, slot, AttributeValue,
-    EntityDecoder,
+    EntityDecoder, EntityRead,
 };
 
 /// The one `Closed` policy for both tessellated face sets: orient the shell
@@ -85,7 +88,7 @@ impl SourceTriangles {
 /// The same point list as [`read_point_list`], in full f64 raw file units.
 #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
 pub(crate) fn read_point_list_f64(decoder: &mut EntityDecoder, id: u32) -> Result<Vec<f64>> {
-    if let Some(values) = decoder.get_raw_bytes(id).and_then(extract_coordinate_list_from_entity_f64) {
+    if let Some(values) = decoder.read_entity(id).and_then(EntityRead::source).and_then(extract_coordinate_list_from_entity_f64) {
         return Ok(values);
     }
     let list = decoder.decode_by_id(id)?;
@@ -107,7 +110,7 @@ fn read_point_list(
     rtc_file_units: Option<(f64, f64, f64)>,
 ) -> Result<Vec<f32>> {
     // FAST PATH: parse the raw bytes directly (no Token/AttributeValue).
-    if let Some(raw_bytes) = decoder.get_raw_bytes(coord_entity_id) {
+    if let Some(raw_bytes) = decoder.read_entity(coord_entity_id).and_then(EntityRead::source) {
         // The f32 fast reader already admits only finite values; the RTC
         // branch narrows after subtracting, so only it needs the check.
         let narrowed = rtc_file_units.is_some();

@@ -9,7 +9,7 @@
 use super::mesh_build::{authored_uv, emits_triangle};
 use super::polygonal::PolygonalFaceSetProcessor;
 use crate::{Error, Mesh, ResolvedTextureMap, Result};
-use ifc_lite_core::{extract_coordinate_list_from_entity, slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{extract_coordinate_list_from_entity, slot, DecodedEntity, EntityDecoder, EntityRead};
 use std::borrow::Cow;
 
 type OrientedTriangles = (Vec<f32>, Vec<u32>, bool, Option<Vec<u32>>);
@@ -177,7 +177,7 @@ pub(crate) fn fabricated_uv_corners(
     map: &ResolvedTextureMap,
 ) -> Option<usize> {
     let coordinates = entity.attr(slot::IfcTriangulatedFaceSet::COORDINATES)?.as_entity_ref()?;
-    let vertex_count = decoder.get_raw_bytes(coordinates).and_then(extract_coordinate_list_from_entity)?.len() / 3;
+    let vertex_count = decoder.read_entity(coordinates).and_then(EntityRead::source).and_then(extract_coordinate_list_from_entity)?.len() / 3;
     let authored = super::indices::read_triangle_coord_index(entity, decoder).ok()?;
     let pn_index = super::indices::read_pn_index(entity, slot::IfcTriangulatedFaceSet::PN_INDEX.index());
     let rows = uv_index(map, false, &authored);

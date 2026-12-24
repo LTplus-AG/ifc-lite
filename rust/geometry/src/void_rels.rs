@@ -22,7 +22,7 @@ pub(crate) fn for_each_void_rel(
     mut visit: impl FnMut(u32, u32),
 ) {
     for &(id, start, end) in spans {
-        let Ok(rel) = decoder.decode_at_with_id(id, start, end) else {
+        let Ok(rel) = decoder.decode_scanned(id, start, end) else {
             continue;
         };
         if let (Some(host), Some(opening)) = (
@@ -44,7 +44,7 @@ pub fn fold_aggregate_rels(
 ) -> FxHashMap<u32, Vec<u32>> {
     let mut aggregate_children: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for &(id, start, end) in spans {
-        let Ok(rel) = decoder.decode_at_with_id(id, start, end) else {
+        let Ok(rel) = decoder.decode_scanned(id, start, end) else {
             continue;
         };
         let Some(parent) = rel.ref_at(slot::IfcRelAggregates::RELATING_OBJECT) else {

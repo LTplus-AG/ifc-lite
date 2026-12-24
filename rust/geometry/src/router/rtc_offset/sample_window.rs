@@ -6,12 +6,13 @@
 //! `detect_rtc_anchor_for_file`) and sparse-arena caller-ordered IDs
 //! (`sample_rtc_anchor_for_ids`).
 
+use super::sample_edited::is_edited_geometry_job;
 use super::GeometryRouter;
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{is_geometry_job, EntityDecoder, RtcVerdict};
+use ifc_lite_core::{is_geometry_job, EntityDecoder, EntityRead, RtcVerdict};
 
 /// Cap on usable translation samples per RTC detection window.
-const MAX_SAMPLES: usize = 50;
+pub(super) const MAX_SAMPLES: usize = 50;
 
 impl GeometryRouter {
     /// [`Self::detect_rtc_offset_for_file`]'s window with no placement-bounds
@@ -43,9 +44,11 @@ impl GeometryRouter {
         let translations: Vec<(f64, f64, f64)> = candidate_ids
             .iter()
             .filter_map(|&id| {
-                let raw = decoder.get_raw_bytes(id)?;
-                let type_name = StepRecord::parse(raw)?.keyword()?;
-                if !is_geometry_job(type_name, raw) {
+                let is_job = match decoder.read_entity(id)? {
+                    EntityRead::Source(raw) => is_geometry_job(StepRecord::parse(raw)?.keyword()?, raw),
+                    EntityRead::Edited(entity) => is_edited_geometry_job(&entity),
+                };
+                if !is_job {
                     return None;
                 }
                 let entity = decoder.decode_by_id(id).ok()?;
@@ -70,13 +73,17 @@ impl GeometryRouter {
         // budget. Otherwise a file that emits 50+ alignment segments before its
         // real large-coordinate solids would fill the window with abstentions,
         // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(_id, start, end)| {
-                let entity = decoder.decode_at_uncached(start, end).ok()?;
-                self.sample_element_translation(&entity, decoder)
-            })
-            .take(MAX_SAMPLES)
-            .collect();
+        let translations: Vec<(f64, f64, f64)> = if decoder.has_edits() {
+            self.sample_edited_model(content, decoder)
+        } else {
+            file_geometry_spans(content)
+                .filter_map(|(_id, start, end)| {
+                    let entity = decoder.decode_at_uncached(start, end).ok()?;
+                    self.sample_element_translation(&entity, decoder)
+                })
+                .take(MAX_SAMPLES)
+                .collect()
+        };
         (!translations.is_empty()).then(|| Self::rtc_offset_from_translations(&translations))
     }
 

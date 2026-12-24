@@ -82,12 +82,7 @@ pub(crate) fn fill_style_from_styled_item(
     let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };
-        if decoder.get_raw_bytes(style.id).and_then(|raw| {
-            ifc_lite_core::EntityScanner::new(raw)
-                .next_entity()
-                .map(|(_, name, _, _)| ifc_lite_core::keyword_eq(name, "IFCPRESENTATIONSTYLEASSIGNMENT"))
-        }) == Some(true)
-        {
+        if style.ifc_type == IfcType::IfcPresentationStyleAssignment {
             let Some(inner) = style.get_refs(slot::IfcPresentationStyleAssignment::STYLES.index()) else { continue };
             if inner.len() > 64 {
                 return None;

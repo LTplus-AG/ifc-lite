@@ -16,7 +16,7 @@
 //! `get_cartesian_point_fast` is not a leaf reader: it stays the
 //! type-agnostic probe for callers that must not count refusals.
 
-use super::EntityDecoder;
+use super::{EntityDecoder, EntityRead};
 use crate::error::{Error, Result};
 use crate::parser::{read_step_number, skip_step_trivia, StepNumber};
 use crate::schema_gen::{AttributeValue, DecodedEntity};
@@ -113,7 +113,7 @@ fn slow_leaf(entity: &DecodedEntity, ifc_type: IfcType) -> Option<[f64; 3]> {
 
 impl EntityDecoder<'_> {
     fn leaf3(&mut self, id: u32, keyword: &[u8], ifc_type: IfcType) -> Result<[f64; 3]> {
-        if let Some(value) = self.get_raw_bytes(id).and_then(|bytes| fast_leaf(bytes, keyword)) {
+        if let Some(value) = self.read_entity(id).and_then(EntityRead::source).and_then(|bytes| fast_leaf(bytes, keyword)) {
             return Ok(value);
         }
         let entity = self.decode_by_id(id)?;
@@ -124,10 +124,11 @@ impl EntityDecoder<'_> {
     /// would return that value without decoding `id`, `None` when it would
     /// fall back to the full decode (which may succeed, fail, or count a
     /// refusal; call `point3` for that). A pure function of this decoder's
-    /// immutable source and index, with no side effect, so a caller reading the
-    /// same points repeatedly within one decoder may memoize its `Some`.
+    /// immutable source, its index and its edits, with no side effect, so a
+    /// caller reading the same points repeatedly within one decoder may memoize
+    /// its `Some` until more edits are installed.
     pub fn point3_fast(&mut self, id: u32) -> Option<[f64; 3]> {
-        self.get_raw_bytes(id).and_then(|bytes| fast_leaf(bytes, POINT_KEYWORD))
+        self.read_entity(id).and_then(EntityRead::source).and_then(|bytes| fast_leaf(bytes, POINT_KEYWORD))
     }
 
     /// `IfcCartesianPoint` `id` under the leaf rule (module doc). A dangling

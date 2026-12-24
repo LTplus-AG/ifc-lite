@@ -6,7 +6,7 @@
 
 use super::GeometryRouter;
 use crate::{coord_is_large, Result};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, EntityRead, IfcType};
 
 /// Whether rebasing a raw item whose first vertex is `point` (metres, item
 /// frame) to `shifted` by the model RTC preserves precision.
@@ -101,8 +101,13 @@ impl GeometryRouter {
         };
         let point_list = coordinates
             .and_then(|value| value.as_entity_ref())
-            .and_then(|id| decoder.get_raw_bytes(id))
-        .and_then(ifc_lite_core::extract_coordinate_list_from_entity_f64);
+            .and_then(|id| decoder.read_entity(id))
+            .and_then(|list| match list {
+                EntityRead::Source(bytes) => ifc_lite_core::extract_coordinate_list_from_entity_f64(bytes),
+                EntityRead::Edited(list) => list
+                    .list_at(slot::IfcCartesianPointList3D::COORD_LIST.index())
+                    .map(|rows| AttributeValue::parse_coordinate_list_3d_f64(rows).into_iter().flat_map(<[f64; 3]>::from).collect()),
+            });
         let Some(values) = point_list.filter(|values| values.len() >= 3) else {
             return self.representation_item_first_vertex_meters(item, decoder);
         };

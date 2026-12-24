@@ -28,6 +28,8 @@ mod units_and_cache;
 pub(crate) mod source_caches;
 #[path = "decoder/execution.rs"]
 mod execution;
+mod entity_read;
+pub use entity_read::EntityRead;
 mod record;
 mod representation_context;
 pub use representation_context::RepresentationContextCache;

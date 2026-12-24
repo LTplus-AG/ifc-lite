@@ -5,7 +5,7 @@
 //! Declared geometric context precision for context-free analytic extraction.
 
 use super::EntityDecoder;
-use crate::{slot, Error, Result};
+use crate::{slot, DecodedEntity, Error, IfcType, Result};
 use crate::parser::{keyword_eq, EntityScanner};
 
 impl EntityDecoder<'_> {
@@ -20,6 +20,9 @@ impl EntityDecoder<'_> {
     /// entities. A malformed explicit Precision is an error, not zero.
     pub fn geometric_context_precision_range(&mut self) -> Result<Option<(f64, f64)>> {
         if self.geometric_precision_cache.is_none() {
+            if self.has_edits() {
+                self.build_index();
+            }
             self.geometric_precision_cache = Some(self.scan_geometric_context_precision());
         }
         self.geometric_precision_cache.as_ref().unwrap().clone()
@@ -29,7 +32,25 @@ impl EntityDecoder<'_> {
     fn scan_geometric_context_precision(&self) -> std::result::Result<Option<(f64, f64)>, String> {
         let mut scanner = EntityScanner::new(self.content);
         let mut range: Option<(f64, f64)> = None;
+        let mut widen = |id: u32, context: &DecodedEntity| -> std::result::Result<(), String> {
+            let attribute = context.attr(slot::IfcGeometricRepresentationContext::PRECISION)
+                .ok_or_else(|| format!("geometric context #{id} has no Precision attribute"))?;
+            if attribute.is_null() { return Ok(()); }
+            let precision = attribute.as_float()
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .ok_or_else(|| format!("geometric context #{id} has invalid Precision"))?;
+            range = Some(range.map_or((precision, precision), |(min, max)| {
+                (min.min(precision), max.max(precision))
+            }));
+            Ok(())
+        };
         while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            if let Some(edited) = self.indexed_edited_record(id, start, end) {
+                if is_context(edited) {
+                    widen(id, edited)?;
+                }
+                continue;
+            }
             if !keyword_eq(type_name, "IFCGEOMETRICREPRESENTATIONCONTEXT")
                 && !keyword_eq(type_name, "IFCGEOMETRICREPRESENTATIONSUBCONTEXT") {
                 continue;
@@ -43,18 +64,19 @@ impl EntityDecoder<'_> {
                 .map_err(|error| format!("geometric context #{id}: {error}"))?;
             let (entity, _) = Self::admit_tokens(false, &self.refused_records, context_id, ifc_type, &tokens)
                 .map_err(|error| format!("geometric context #{id}: {error}"))?;
-            let attribute = entity.attr(slot::IfcGeometricRepresentationContext::PRECISION)
-                .ok_or_else(|| format!("geometric context #{id} has no Precision attribute"))?;
-            if attribute.is_null() { continue; }
-            let precision = attribute.as_float()
-                .filter(|value| value.is_finite() && *value > 0.0)
-                .ok_or_else(|| format!("geometric context #{id} has invalid Precision"))?;
-            range = Some(range.map_or((precision, precision), |(min, max)| {
-                (min.min(precision), max.max(precision))
-            }));
+            widen(id, &entity)?;
+        }
+        for (id, added) in self.indexed_added_entities() {
+            if is_context(added) {
+                widen(id, added)?;
+            }
         }
         Ok(range)
     }
+}
+
+fn is_context(entity: &DecodedEntity) -> bool {
+    matches!(entity.ifc_type, IfcType::IfcGeometricRepresentationContext | IfcType::IfcGeometricRepresentationSubContext)
 }
 
 #[cfg(test)]

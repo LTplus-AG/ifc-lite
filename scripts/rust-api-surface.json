@@ -11,6 +11,7 @@
     "EXPORTER_STRATUM_ALIASES": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "EntityDecoder": "struct {  }",
     "EntityIndex": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "EntityRead": "enum { Edited(Arc<DecodedEntity>); Source(&'a [u8]) }",
     "EntityScanner": "struct {  }",
     "Error": "enum { InvalidEntityRef(u32); InvalidIfcType(String); Io(std::io::Error); MalformedRecord(u32); ParseError { message: String; position: usize }; RecordTooWide { id: u32; limit: RecordWidthLimit }; UnexpectedToken { expected: String; got: String; position: usize }; UnrepresentableReal(u32); UnusableUnitFactor { factor: u32; overflowed: bool }; Utf8(std::str::Utf8Error) }",
     "FastMeshData": "struct { indices: Vec<u32>; positions: Vec<f32> }",

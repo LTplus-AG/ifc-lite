@@ -42,6 +42,8 @@ impl EntityDecoder<'_> {
     /// including unused contexts. Missing, conflicting, cyclic or unsupported
     /// provenance declines. Unlike `geometric_context_precision_range`, this
     /// verifies inheritance, project ownership and an explicit length unit.
+    /// The certificate is about the source's records, so a decoder with edited
+    /// entities declines too.
     pub fn uniform_context_precision(&mut self) -> Option<&UniformContextPrecision> {
         if self
             .uniform_precision_cache
@@ -75,6 +77,9 @@ impl EntityDecoder<'_> {
     }
 
     fn certify_uniform_precision(&mut self) -> Option<UniformContextPrecision> {
+        if self.has_injected_overrides() {
+            return None;
+        }
         self.schema_version()?;
         let mut scanner = EntityScanner::new(self.content);
         let mut projects = Vec::new();

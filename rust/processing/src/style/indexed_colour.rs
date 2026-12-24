@@ -123,11 +123,11 @@ pub fn collect_full_indexed_colour_maps(
         return maps;
     }
     let mut scanner = ifc_lite_core::EntityScanner::new(content);
-    while let Some((_id, type_name, start, end)) = scanner.next_entity() {
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if !ifc_lite_core::keyword_eq(type_name, "IFCINDEXEDCOLOURMAP") {
             continue;
         }
-        let Ok(icm) = decoder.decode_at(start, end) else { continue };
+        let Ok(icm) = decoder.decode_scanned(id, start, end) else { continue };
         if let Some(full) = resolve_indexed_colour_map_full(&icm, decoder) {
             maps.entry(full.geometry_id).or_insert(full);
         }

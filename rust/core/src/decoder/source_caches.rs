@@ -236,6 +236,7 @@ impl EntityDecoder<'_> {
         }
         self.project_id_cache = None;
         self.uniform_precision_cache = Default::default();
+        self.geometric_precision_cache = None;
         self.styled_item_index = std::sync::OnceLock::new();
     }
 

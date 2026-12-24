@@ -315,3 +315,15 @@ fn issue_7714_warmed_borrowed_certificate_cannot_acquire_bundle_authority() {
     assert!(!source.owns_decoder(&decoder));
     assert!(source.decoder().uniform_context_precision().is_some());
 }
+
+/// The certificate reads the source's records, so it cannot speak for a model
+/// in which one of them was edited.
+#[test]
+fn an_edited_model_gets_no_certificate() {
+    let mut decoder = EntityDecoder::new(SOURCE);
+    let context = decoder.decode_by_id(83).expect("the root context");
+    assert!(decoder.uniform_context_precision().is_some());
+    decoder.inject_shared_cache(&rustc_hash::FxHashMap::from_iter([(83, Arc::new(context))]));
+    assert!(decoder.uniform_context_precision().is_none());
+    assert!(EntityDecoder::new(SOURCE).uniform_context_precision().is_some());
+}

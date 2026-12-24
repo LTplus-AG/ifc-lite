@@ -27,7 +27,9 @@ say "HEAD $SHA, $(nproc) cores"
 run tools npm install --prefix "$W/tools" node@22.23.2 pnpm@10.8.1 || exit 1
 export PATH="$W/tools/node_modules/.bin:$PATH"; hash -r
 run toolchain bash -c 'cargo --version && rustup run nightly-2025-11-15 rustc --version' || exit 1
-run compile cargo check -p ifc-lite-export --all-targets || exit 1
+( env CI=true pnpm install --frozen-lockfile --reporter=append-only > "$W/install.log" 2>&1; echo $? > "$W/install.rc" ) & INSTALL=$!
+run compile cargo check -p ifc-lite-export || exit 1
+run clippy cargo clippy -p ifc-lite-export --all-targets --keep-going -- -D warnings
 T=(cargo test -p ifc-lite-export --no-fail-fast --lib --test step_log_parity -- 14870 step_log parity rust_writer merged_export)
 run tests "${T[@]}"; GREEN=$?
 L=rust/export/src/step_log
@@ -52,7 +54,7 @@ M=808ff141012b84cfc94da216e2912c84f130d6a3; git cat-file -e "$M^{commit}" 2>/dev
 git checkout -q "$M" -- rust && run size-main old main; git checkout -q HEAD -- rust; say "exporter engine: main $(stat -c %s "$W/main/ifc-lite-extras_bg.wasm")"
 a=$(stat -c %s "$W/new/ifc-lite-extras_bg.wasm") b=$(stat -c %s "$W/old/ifc-lite-extras_bg.wasm"); say "exporter engine: base $b, change $a, difference $((a-b)) bytes (build-wasm.sh gave $NEW)"
 # The packages on this engine. Without wasm-pack in PATH the build takes the engine on disk.
-unset CI; run install env CI=true pnpm install --frozen-lockfile --reporter=append-only || exit 1
+unset CI; wait $INSTALL; say "install exit=$(cat "$W/install.rc")"; [ "$(cat "$W/install.rc")" = 0 ] || { tail -20 "$W/install.log" >> "$W/fail"; exit 1; }
 run build pnpm exec turbo run build --filter=@ifc-lite/export --filter=@ifc-lite/geometry --output-logs=errors-only || exit 1
 [ "$(stat -c %s $X)" = "$NEW" ] || say "THE ENGINE WAS REPLACED during the package build"
 run fixtures node scripts/fixtures/fetch-fixtures.mjs

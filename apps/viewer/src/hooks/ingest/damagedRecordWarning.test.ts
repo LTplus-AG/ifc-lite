@@ -32,6 +32,9 @@ if (engine) initSync({ module: engine });
 
 const HEADER = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n"
   + "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n";
+const MB = 1024 * 1024;
+/** From 8 MB on the host lets its workers scan the file in pieces. */
+const LARGE = 9 * MB;
 /** A record without its semicolon. */
 const DAMAGED = "#900000=IFCWALL('0Wall90000000000000000',$,'W',$,$,$,$,$,$)\n";
 
@@ -68,13 +71,14 @@ class EngineWorker {
   terminate(): void { this.ended = true; }
 
   postMessage(message: GeometryWorkerRequest): void {
-    if (message.type !== 'prepass-streaming') return;
+    if (message.type !== 'scan-shard' && message.type !== 'prepass-streaming') return;
     asked.push(message.type);
     queueMicrotask(() => {
       if (this.ended) return;
       running = this;
       try {
-        this.prepass.stream(api, message);
+        if (message.type === 'scan-shard') this.prepass.scan(api, message);
+        else this.prepass.stream(api, message);
       } finally { running = undefined; }
     });
   }
@@ -130,4 +134,17 @@ test('read whole: a damaged record warns the user once', { skip }, async t => {
 test('read whole: a sound file loads without a warning', { skip }, async t => {
   assert.deepEqual(await warnings(t, model(20_000, []), 1), []);
   assert.deepEqual(asked, ['prepass-streaming']);
+});
+
+test('read in pieces: a damaged record in either piece warns the user once', { skip }, async t => {
+  for (const damagedAt of [[MB], [7 * MB], [MB, 7 * MB]]) {
+    asked = [];
+    assertWarnsOnce(await warnings(t, model(LARGE, damagedAt), 2));
+    assert.deepEqual(asked, ['scan-shard', 'scan-shard']);
+  }
+});
+
+test('read in pieces: a sound file loads without a warning', { skip }, async t => {
+  assert.deepEqual(await warnings(t, model(LARGE, []), 2), []);
+  assert.deepEqual(asked, ['scan-shard', 'scan-shard']);
 });

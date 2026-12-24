@@ -3,13 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Load-time context shared by both canonical appearance passes.
 use crate::stream_meta::{resolve_full_meta, MetaMode, StreamMeta};
-use ifc_lite_core::{keyword_eq, EntityDecoder, EntityScanner};
+use ifc_lite_core::{keyword_eq, EntityDecoder, EntityScanner, ProjectUnitMap};
 use ifc_lite_geometry::{GeometryRouter, MaterialLayerIndex};
 use std::sync::Arc;
 
 pub(super) struct Context {
     pub meta: StreamMeta,
     pub layers: Arc<MaterialLayerIndex>,
+    /// Set where the file's projects differ in their units (#14634).
+    pub units: Option<ProjectUnitMap>,
 }
 impl Context {
     pub fn new(bytes: &[u8], decoder: &mut EntityDecoder<'_>) -> Self {
@@ -33,7 +35,7 @@ impl Context {
         let units = crate::project_units::units_of_file(bytes, decoder);
         let (meta, _) = resolve_full_meta(MetaMode::SmallFileSingle, bytes, project, site, units.as_ref(), decoder);
         let layers = Arc::new(MaterialLayerIndex::from_content(bytes, decoder));
-        Self { meta, layers }
+        Self { meta, layers, units }
     }
     pub fn router(&self) -> GeometryRouter {
         self.configure(GeometryRouter::with_scale(self.meta.length_unit_scale))

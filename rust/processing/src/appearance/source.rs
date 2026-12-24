@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(super) const MAX_VALUES: usize = 8_000_000;
+pub(super) const OTHER_UNITS: &str =
+    "The product belongs to a project with other units than the file's first project; textures are not supported there";
 /// A face-masked evaluated Body: only `textured` receives the appearance while
 /// `retained` keeps the source style under the same wrapper (#4404).
 #[derive(Clone, Copy)]
@@ -164,9 +166,18 @@ impl<'a> Source<'a> {
             parents.contains(&parent) && parents.iter().all(|id| *id == parent || self.is_layer(id))
         })
     }
+    /// Every length here is read in the first project's units, so a product of a
+    /// project in other units would get a texture of the wrong size (#14634).
+    pub fn check_units(&self, product: u32) -> Result<(), String> {
+        match self.context.as_ref().and_then(|context| context.units.as_ref()) {
+            Some(units) if units.scales_for(product).is_some() => Err(OTHER_UNITS.into()),
+            _ => Ok(()),
+        }
+    }
     /// Fixed-depth direct product -> PDS -> Body representation -> face set.
     /// Shared/mapped graphs are refused, rather than accidentally editing another owner.
     pub fn product_items(&mut self, product: u32) -> Result<Vec<u32>, String> {
+        self.check_units(product)?;
         if self.voided.contains(&product) && !super::evaluated_openings::reference_only(self, product)? {
             return Err("CSG/opening-cut geometry is unsupported".into());
         }

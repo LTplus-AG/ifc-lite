@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { noteOpenedHere } from './opfs-folder-owner.js';
 import { OpfsRequestError, OpfsSilenceError } from './opfs-storage-error.js';
 import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
@@ -14,6 +15,7 @@ type Result<K extends Kind> = Awaited<ReturnType<OpfsStorageController[K]>>;
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
+  isInUse: { inUse: boolean };
   beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
@@ -42,6 +44,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private nextId = 1;
   private failure?: Error;
   private closing?: Promise<void>;
+  /** Set while the worker has a stored folder open (#14916). */
+  private release?: () => void;
   private readonly abort = () => this.dispose();
   /** Runs while a request waits for its answer. */
   private watch?: ReturnType<typeof setInterval>;
@@ -133,10 +137,19 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }
-  checkWarm(key: string, fileSize: number, lastModified: number) {
-    return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+  async checkWarm(key: string, fileSize: number, lastModified: number) {
+    const warm = await this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+    if (warm.hit) this.noteOpened(key);
+    return warm;
   }
-  beginCold(key: string) { return this.request({ kind: 'beginCold', key }); }
+  /** Whether this tab or another one has the stored files of `key` open. */
+  async isInUse(key: string): Promise<boolean> { return (await this.request({ kind: 'isInUse', key })).inUse; }
+  async beginCold(key: string) {
+    const quota = await this.request({ kind: 'beginCold', key });
+    this.noteOpened(key);
+    return quota;
+  }
+  private noteOpened(key: string): void { if (!this.failure) this.release ??= noteOpenedHere(key); }
 
   /** Only explicitly transferred buffers are relinquished by the caller. */
   async appendScan(batch: AppendScanPayload, transfers: Transferable[] = []): Promise<void> {
@@ -199,6 +212,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.signal?.removeEventListener('abort', this.abort);
     this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
     this.worker.terminate();
+    this.release?.();
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.rest();

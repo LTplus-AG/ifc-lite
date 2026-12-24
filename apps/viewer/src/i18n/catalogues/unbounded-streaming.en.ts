@@ -22,6 +22,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.error.storageTooSmall': 'Streaming this large IFC model needs {needed} of browser storage, but this site can only use {available}. Free up disk space, or use a normal window instead of a private one, then try again. The model was not opened.',
   'unboundedStreaming.error.storageLost': 'The browser can no longer read the working files of this large IFC model, so the model cannot be shown completely. This can happen when the disk is nearly full or the site data is cleared. Load the file again.',
   'unboundedStreaming.error.storageFull': 'The browser storage is full, so this large IFC model could not be prepared. Free up disk space, then load the file again.',
+  'unboundedStreaming.error.alreadyOpen': 'This large IFC file is already open in this browser, in this tab or in another one. Close it there first, then load the file again.',
   'unboundedStreaming.frame.indexing': 'Zooming to elements works once the whole file has been indexed',
   'unboundedStreaming.frame.locating': 'Looking for the selection in the file…',
   'unboundedStreaming.frame.noGeometry': 'The selection has no geometry of its own, so there is nothing to zoom to',

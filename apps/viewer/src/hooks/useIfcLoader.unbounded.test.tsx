@@ -75,7 +75,8 @@ for (const [gate, size, message] of [
       assert.equal(resets, 0);
       assert.equal(errors.length, 1);
       assert.match(errors[0]!, message);
-      assert.deepEqual(requests, gate === 'sync' ? ['probeSyncAccessHandle'] : []);
+      // Without enough space, the only request is whether the file is open already (#14916). It writes nothing.
+      assert.deepEqual(requests, gate === 'sync' ? ['probeSyncAccessHandle'] : gate === 'quota' ? ['isInUse'] : []);
       assert.equal(terminations, gate === 'WebGPU' ? 0 : 1);
       assert.deepEqual([...useViewerStore.getState().models.keys()], ['existing']);
       assert.equal(useViewerStore.getState().loading, false);

@@ -6,6 +6,8 @@ use crate::Mesh;
 
 #[path = "processing_hygiene_before_cut_tests.rs"]
 mod before_cut;
+#[path = "processing_hygiene_small_part_tests.rs"]
+mod small_part;
 
 // Analytic triangular prism with a collinear point in each cap boundary. The
 // zero-area cap ears join one long edge to two short side-wall edges (#7292).

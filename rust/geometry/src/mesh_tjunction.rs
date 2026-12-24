@@ -11,7 +11,8 @@
 //! M-C, the next face of a brep), the neighbours end at M while the triangle
 //! across AC ends at A and C, and the surface is open along A-M-C. The repair
 //! splits the kept triangle across AC at M. Where it can't, and the surface
-//! would get a hole it did not have, the sliver stays (`opened`).
+//! would get a hole it did not have, the sliver stays (`opened`). A small part
+//! made of slivers alone stays too (`parts`).
 
 use super::Mesh;
 use crate::math::v3;
@@ -20,6 +21,8 @@ use rustc_hash::FxHashSet;
 
 #[path = "mesh_tjunction_opened.rs"]
 mod opened;
+#[path = "mesh_tjunction_parts.rs"]
+mod parts;
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
 
@@ -56,6 +59,13 @@ impl Mesh {
             }
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let corners: Vec<[u32; 3]> = slivers.iter().map(|&at| self.triangle(at)).collect();
+            if round == 0 && repair == Repair::Watertight {
+                let stay = parts::sliver_parts(self, &kept, &corners, h_eps);
+                if !stay.is_empty() {
+                    held.extend(stay.into_iter().map(|k| slivers[k]));
+                    continue;
+                }
+            }
             // An operand's faces are split at exactly straight corners only.
             let mut split_at = corners.clone();
             split_at.retain(|&tri| repair != Repair::ExactIndexed || self.has_no_area(tri));

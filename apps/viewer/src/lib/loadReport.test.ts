@@ -200,6 +200,22 @@ describe('omitted type records (#8341)', () => {
   });
 });
 
+describe('mixed project units (#14566)', () => {
+  const mixedProjectUnits = [{ kind: 'length' as const, units: ['m', 'mm'], drawn: 'm' }];
+
+  it('stops a clean CSG report from reading as clean, and goes into the JSON report', () => {
+    const r = buildLoadReport(model({ diagnostics: diag(), mixedProjectUnits }));
+    assert.equal(r.isClean, false);
+    const json = buildLoadReportJSON([r]);
+    assert.deepEqual((json.models as Array<Record<string, unknown>>)[0].mixedProjectUnits, mixedProjectUnits);
+  });
+
+  it('keeps a load without any clean', () => {
+    assert.equal(buildLoadReport(model({ diagnostics: diag(), mixedProjectUnits: [] })).isClean, true);
+    assert.deepEqual(buildLoadReport(model({ diagnostics: diag() })).mixedProjectUnits, []);
+  });
+});
+
 describe('buildLoadReports', () => {
   it('builds one report per model, in map order', () => {
     const models = new Map([

@@ -12,8 +12,9 @@ import type { ValidationReport } from '@ifc-lite/ids';
 import { useViewerStore } from '@/store';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { expandToGeometryBearingIds } from '@/utils/aggregation';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { registerViewportCapture } from '@/lib/viewport-capture';
-import { setGlobalRendererRef } from '../useBCF';
+import { getGlobalRenderer, setGlobalRendererRef } from '../useBCF';
 import { runIdsBcfExport, type RunIdsBcfExportParams } from './idsBcfExport';
 
 const guidA = '2O2Fr$t4X7Zf8NOew3FL01';
@@ -50,7 +51,7 @@ afterEach(() => {
   mock.restoreAll();
 });
 
-function setup(expand: boolean, snapshots = false, cameraEnabled = true) {
+function setup(expand: boolean, snapshots = false, cameraEnabled = true, onRender: () => void = () => {}) {
   const camera = new Camera();
   camera.setPosition(30, 20, 25); camera.setTarget(1, 2, 3); camera.setAspect(4 / 3);
   const renders: RenderOptions[] = [];
@@ -58,7 +59,7 @@ function setup(expand: boolean, snapshots = false, cameraEnabled = true) {
     getCamera: () => camera,
     getScene: () => ({ getEntityBoundingBox: (id: number) => id === 10 ? near : id === 1_000_021 ? far : null,
       getInstancedEntityBounds: () => null }),
-    renderWithResult: (options: RenderOptions) => { renders.push(options); return true; },
+    renderWithResult: (options: RenderOptions) => { renders.push(options); onRender(); return true; },
     getGPUDevice: () => null, requestRender: () => {},
   } as unknown as Renderer;
   setGlobalRendererRef({ current: renderer });
@@ -282,4 +283,62 @@ it('writes the filtered-population qualifier into the BCF project and topic mark
   const result = await archive(project);
   assert.match(result.topic.description ?? '', /not a whole-model validation/);
   assert.match(result.markup, /Filtered population: 2 candidates/);
+});
+
+describe('#14845 an IDS export to BCF while a model moves', () => {
+  afterEach(() => useViewerStore.setState({ modelPlacement: emptyPlacementState(), appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null }));
+  /** What Exploded records for the storeys of a model; the scene then moves the shapes in place. */
+  const lift = (id: string, y: number) => {
+    const { ifcDataStore: store, idOffset } = useViewerStore.getState().models.get(id)!;
+    assert.ok(store);
+    useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[id, { store, offsets: new Map([[idOffset + 10, y]]), geometryRefs: new Map() }]]) });
+  };
+  const place = (id: string, x: number, angle = 0) => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
+    new Map([[id, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
+  /** Two topics, so two pictures; `during` runs while the first is rendered. */
+  const exportDuring = async (during: () => void) => {
+    let files = 0, renders = 0;
+    const run = setup(true, true, true, () => { if (renders++ === 0) during(); });
+    run.params.settings.topicGrouping = 'per-entity';
+    const result = await runIdsBcfExport({ ...run.params, emit: () => { files++; } }).then(() => 'written', (error: Error) => error.message);
+    return { result, files, loaded: (() => { try { return run.exported().topics.size; } catch { return 0; } })() };
+  };
+
+  it('is written when nothing moves', async () => {
+    assert.deepEqual(await exportDuring(() => {}), { result: 'written', files: 1, loaded: 2 });
+  });
+  for (const [what, during] of Object.entries({
+    moved: () => place('A', 50),
+    turned: () => place('B', 0, Math.PI / 2),
+    'exploded into its storeys': () => lift('A', 3),
+    'moved by an edit that has yet to reach its shapes': () => useViewerStore.setState({ pendingMeshTranslations: new Map([[10, [0, 2, 0]]]) }),
+  })) {
+    it(`is refused, with no file and nothing in the BCF panel, when a model of the report is ${what}`, async () => {
+      const { result, files, loaded } = await exportDuring(during);
+      assert.match(result, /The model changed while|was turned, or moved/);
+      assert.deepEqual([files, loaded], [0, 0]);
+    });
+  }
+  it('is refused when a model of the report is out of place as a picture is prepared and back right after it', async () => {
+    let files = 0;
+    const { params } = setup(true, true);
+    params.settings.topicGrouping = 'per-entity';
+    const renderer = getGlobalRenderer();
+    assert.ok(renderer);
+    mock.method(renderer, 'requestRender', () => place('A', 0)); // a capture asks for a live frame when it ends
+    let moved = false;
+    const setBcfExportProgress: typeof params.setBcfExportProgress = (value) => {
+      if (value?.phase === 'snapshots' && !moved) { moved = true; place('A', 50); }
+    };
+    await assert.rejects(runIdsBcfExport({ ...params, setBcfExportProgress, emit: () => { files++; } }), /The model changed while|was turned, or moved/);
+    assert.deepEqual([moved, files], [true, 0]);
+  });
+  it('is written when a model that is not in the report moves', async () => {
+    const { result, files } = await exportDuring(() => {
+      useViewerStore.setState(({ models }) => ({ models: new Map(models).set('C', fixtureModel('C', { idOffset: 2_000_000 })) }));
+      place('C', 50);
+      lift('C', 3);
+    });
+    assert.deepEqual([result, files], ['written', 1]);
+  });
 });

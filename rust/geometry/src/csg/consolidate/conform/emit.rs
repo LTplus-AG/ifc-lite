@@ -7,10 +7,10 @@
 //!
 //! Split out of `conform.rs` to keep it under the module-size ratchet.
 
-use super::PlanBucket;
+use super::{Corners, PlanBucket};
 use crate::csg::consolidate::{emit_triangle, tri_is_needle};
 use crate::mesh::Mesh;
-use nalgebra::{Point3, Vector3};
+use nalgebra::Point3;
 use rustc_hash::FxHashMap;
 
 /// Phase C — triangulate the (optionally conformed) rings and emit, in bucket order.
@@ -40,8 +40,8 @@ pub(in crate::csg::consolidate) fn emit_plans(
         for t in raw {
             emit_triangle(&mut output, t, &plan.normal);
         }
-        let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
-        for region in plan.regions.iter_mut() {
+        let mut regions = std::mem::take(&mut plan.regions);
+        for region in &mut regions {
             crate::progress::tick();
             let (outer, holes) = if conformed {
                 (&region.outer_conformed, &region.holes_conformed)
@@ -65,14 +65,14 @@ pub(in crate::csg::consolidate) fn emit_plans(
             // second emit a +61% geometry regression on ISSUE_129.
             if !conformed {
                 if let Some(cached) = &region.cached {
-                    emit_region(&mut output, basis, &cached.0, &cached.1);
+                    emit_region(&mut output, plan, &region.corners, &cached.0, &cached.1);
                     continue;
                 }
             }
             if conformed && !region.changed {
                 match &region.cached {
                     Some(cached) => {
-                        emit_region(&mut output, basis, &cached.0, &cached.1);
+                        emit_region(&mut output, plan, &region.corners, &cached.0, &cached.1);
                         continue;
                     }
                     None => {
@@ -99,11 +99,12 @@ pub(in crate::csg::consolidate) fn emit_plans(
             if !conformed {
                 region.cached = Some(std::rc::Rc::new((all_2d, indices)));
                 let cached = region.cached.as_ref().expect("just stored");
-                emit_region(&mut output, basis, &cached.0, &cached.1);
+                emit_region(&mut output, plan, &region.corners, &cached.0, &cached.1);
                 continue;
             }
-            emit_region(&mut output, basis, &all_2d, &indices);
+            emit_region(&mut output, plan, &region.corners, &all_2d, &indices);
         }
+        plan.regions = regions;
     }
     (output, complete)
 }
@@ -113,15 +114,13 @@ pub(in crate::csg::consolidate) fn emit_plans(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_region(
     output: &mut Mesh,
-    basis: (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>),
+    plan: &PlanBucket,
+    corners: &Corners,
     all_2d: &[nalgebra::Point2<f64>],
     indices: &[usize],
 ) {
-    let (origin, u_axis, v_axis, normal) = basis;
-    let verts_3d: Vec<Point3<f64>> = all_2d
-        .iter()
-        .map(|p| origin + u_axis * p.x + v_axis * p.y)
-        .collect();
+    let normal = plan.normal;
+    let verts_3d: Vec<Point3<f64>> = all_2d.iter().map(|p| plan.lift(corners, *p)).collect();
     let base = output.vertex_count() as u32;
     for vp in &verts_3d {
         output.add_vertex(*vp, normal);
@@ -196,13 +195,23 @@ fn shortest_edge_is_interior(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::Point2;
+    use nalgebra::{Point2, Vector3};
 
     fn emitted(points: &[[f64; 2]], indices: &[usize]) -> Mesh {
         let points: Vec<Point2<f64>> = points.iter().map(|p| Point2::new(p[0], p[1])).collect();
-        let basis = (Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
+        let plan = PlanBucket {
+            bid: 0,
+            normal: Vector3::z(),
+            origin: Point3::origin(),
+            u_axis: Vector3::x(),
+            v_axis: Vector3::y(),
+            raw: Vec::new(),
+            raw_conformed: None,
+            regions: Vec::new(),
+            retry: None,
+        };
         let mut mesh = Mesh::new();
-        emit_region(&mut mesh, basis, &points, indices);
+        emit_region(&mut mesh, &plan, &Corners::default(), &points, indices);
         mesh
     }
 

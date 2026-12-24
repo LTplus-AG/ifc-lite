@@ -279,6 +279,7 @@ fn an_emitted_candidate_reaches_the_bar_with_its_sub_grid_sliver_8190() {
                 holes_welded: Vec::new(),
                 changed: false,
                 cached: None,
+                corners: Default::default(),
             }],
         }
     };

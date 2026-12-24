@@ -20,12 +20,14 @@
 //!
 //! Split out of `consolidate.rs` to keep both files under the module-size ratchet.
 
+mod corners;
 mod emit;
 mod open_edges;
 mod raw;
 mod restore;
 mod snap;
 
+pub(super) use corners::Corners;
 pub(super) use emit::emit_plans;
 pub(super) use open_edges::{count_open_boundary_edges_at, open_edge_endpoints_at};
 use raw::conform_raw_triangles;
@@ -177,6 +179,8 @@ pub(super) struct PlanRegion {
     pub(super) holes_welded: Vec<Vec<super::ring_ops::Welded>>,
     /// Did phase B actually change this region's rings?
     pub(super) changed: bool,
+    /// Where the ring points come from. Shared by the regions of a bucket.
+    pub(super) corners: std::rc::Rc<Corners>,
     /// Pass-1 CDT result, reused verbatim by conformed and sub-result passes
     /// whenever phase B leaves the rings alone (Rc avoids cloning on reuse).
     pub(super) cached: Option<std::rc::Rc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
@@ -198,19 +202,6 @@ pub(super) struct PlanBucket {
     pub(super) retry: Option<super::plan::RetryGeometry>,
 }
 
-impl PlanBucket {
-    /// A retry has a new bucket/seam map. Retain the original CDT, but discard
-    /// every insertion or snap considered by the previous conform attempt.
-    pub(super) fn reset_for_retry(&mut self) {
-        self.raw_conformed = None;
-        for region in &mut self.regions {
-            region.outer_conformed.clone_from(&region.outer);
-            region.holes_conformed.clone_from(&region.holes);
-            region.changed = false;
-        }
-    }
-}
-
 /// Build the seam map from finished plans: every kept corner of every bucket, in
 /// bucket order, keyed at 0.1 mm.
 ///
@@ -229,8 +220,7 @@ pub(super) fn build_seam_map(plans: &[PlanBucket]) -> SeamMap {
         }
         for region in &plan.regions {
             for p in region.outer.iter().chain(region.holes.iter().flatten()) {
-                let lifted = plan.origin + plan.u_axis * p.x + plan.v_axis * p.y;
-                record_seam_vert(&mut seam, plan.bid, lifted);
+                record_seam_vert(&mut seam, plan.bid, plan.lift(&region.corners, *p));
             }
         }
     }
@@ -296,7 +286,8 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
             }
         }
         let mut cands: Vec<nalgebra::Point2<f64>> = Vec::new();
-        let mut raw_cands: Vec<nalgebra::Point2<f64>> = Vec::new();
+        let mut raw_cands: Vec<(nalgebra::Point2<f64>, Point3<f64>)> = Vec::new();
+        let mut stored: Vec<(nalgebra::Point2<f64>, Point3<f64>)> = Vec::new();
         let (klo, khi) = seam_bounds(lo, hi);
         for sv in seam.range(klo..=khi).map(|(_, v)| v) {
             let d = sv.pos - plan.origin;
@@ -316,12 +307,13 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
                 // A union-collapse fallback can leave several triangles in one
                 // raw bucket. Their own hard corners must split sibling edges;
                 // there is no neighbouring bucket to provide the asymmetry signal.
-                raw_cands.push(candidate);
+                raw_cands.push((candidate, sv.pos));
             }
             // "kept by some bucket OTHER than this one" — the asymmetry signal
             // remains mandatory for simplified union regions.
             if sv.buckets >= 2 || sv.first != plan.bid {
                 cands.push(candidate);
+                stored.push((candidate, sv.pos));
             }
         }
         if conform_raw_triangles(plan, &raw_cands) {
@@ -385,6 +377,9 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
                 }
             }
             region.changed = this;
+            if this {
+                region.corners = std::rc::Rc::new(region.corners.with(&stored));
+            }
             changed |= this;
         }
     }

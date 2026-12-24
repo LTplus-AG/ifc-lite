@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
-import { pageContent, preloadFont } from './src/content/plugin.ts';
+import { pageContent, preloadFont, stylesInPage } from './src/content/plugin.ts';
 import { wholeFiles } from './src/content/whole-files.ts';
 import { folders, worldFolders } from './src/content/world-folders.ts';
 
@@ -63,7 +63,7 @@ const addons = [
 export default defineConfig({
   root: here,
   appType: 'mpa',
-  plugins: [worldFiles(), wholeFiles(), pageContent(), preloadFont(), worldFolders()],
+  plugins: [worldFiles(), wholeFiles(), pageContent(), preloadFont(), worldFolders(), stylesInPage()],
   server: { port: 5181, strictPort: true, host: '127.0.0.1', hmr: false },
   optimizeDeps: { include: ['three', 'n8ao', ...addons], entries: ['level.html', 'index.html'] },
   build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 900 },

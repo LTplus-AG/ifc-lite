@@ -157,3 +157,37 @@ export function preloadFont(): Plugin {
     },
   };
 }
+
+/**
+ * Puts the styles into the page instead of beside it. A browser shows nothing, white or black, until it has them, and
+ * on a slow phone a second file is another way there and back. The page's head, its styles and the address of the first
+ * still are about 11 kB together, which is what a server may send before it waits for the first answer.
+ *
+ * The link stays, switched off, and so does the file: before some of the levels Vite's loader makes sure that the
+ * page has this stylesheet, and it goes by the address. Without the link it would fetch the styles again on the way
+ * down, and without the file those levels would not load at all.
+ */
+export function stylesInPage(): Plugin {
+  return {
+    name: 'styles-in-page',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, { path, bundle }) {
+        if (path !== '/index.html') return html;
+        return takeStylesIn(html, (name) => {
+          const file = bundle?.[name];
+          return file?.type !== 'asset' ? undefined : typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source);
+        });
+      },
+    },
+  };
+}
+
+export function takeStylesIn(html: string, read: (name: string) => string | undefined): string {
+  const [link, before, name] = /(<link rel="stylesheet"[^>]*) href="\/([^"]+\.css)">/.exec(html) ?? [];
+  const styles = name && read(name);
+  if (!link || !styles) throw new Error('index.html has no stylesheet to take in');
+  if (/<\/style/i.test(styles)) throw new Error(`${name} would end the <style> it is put into`);
+  return html.replace(link, () => `<style>${styles.trim()}</style>\n  ${before} disabled href="/${name}">`);
+}

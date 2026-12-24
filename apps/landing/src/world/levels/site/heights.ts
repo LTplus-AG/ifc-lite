@@ -4,6 +4,7 @@
 
 /** Draws the relief from straight above into a texture of heights, so water can mirror the hills round it. */
 import { DoubleSide, HalfFloatType, Mesh, NearestFilter, LinearFilter, type Object3D, OrthographicCamera, RedFormat, Scene, ShaderMaterial, type Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { yieldForPaint } from '@ifc-lite/data/yield';
 import { build } from '../../building.js';
 
 export interface Heights {
@@ -14,13 +15,13 @@ export interface Heights {
 /** One shader for all height pictures. It is kept: built anew for each level it would hold the page up every time. */
 let painter: ShaderMaterial | null = null;
 
-const breathe = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve); });
-
 /**
  * `root` must hold `land` in metres or any unit whose scale leads to kilometres; the texture is in kilometres.
  * One piece of land is drawn at a time and the page goes on in between: its first draw also takes a mesh to the graphics card.
+ * After `signal` nothing more is drawn; the renderer may be gone by then.
  */
-export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number): Promise<Heights> {
+export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number, signal: AbortSignal): Promise<Heights> {
+  signal.throwIfAborted();
   const material = painter ??= new ShaderMaterial({
     name: 'heights',
     side: DoubleSide, // the camera below is mirrored, which turns every face round
@@ -44,19 +45,33 @@ export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land:
     copy.frustumCulled = false;
     scene.add(copy);
   }
-  await build(renderer, scene, camera, target);
-  const pieces = [...scene.children];
-  for (const [i, piece] of pieces.entries()) {
-    for (const other of pieces) other.visible = other === piece;
-    const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(target);
-    if (i === 0) {
-      renderer.setClearColor(0x000000, 1);
-      renderer.clear();
+  try {
+    await build(renderer, scene, camera, target);
+    signal.throwIfAborted();
+    const pieces = [...scene.children];
+    for (const [i, piece] of pieces.entries()) {
+      for (const other of pieces) other.visible = other === piece;
+      drawOver(renderer, scene, camera, target, i === 0);
+      await yieldForPaint();
+      signal.throwIfAborted();
     }
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(before);
-    await breathe();
+  } catch (error) {
+    target.dispose();
+    throw error;
   }
   return { texture: target.texture, dispose: () => target.dispose() };
+}
+
+/** Adds to what `target` holds already. A renderer that clears before every draw would keep the last piece only. */
+function drawOver(renderer: WebGLRenderer, scene: Scene, camera: OrthographicCamera, target: WebGLRenderTarget, first: boolean): void {
+  const [before, autoClear] = [renderer.getRenderTarget(), renderer.autoClear];
+  renderer.setRenderTarget(target);
+  renderer.autoClear = false;
+  if (first) {
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+  }
+  renderer.render(scene, camera);
+  renderer.autoClear = autoClear;
+  renderer.setRenderTarget(before);
 }

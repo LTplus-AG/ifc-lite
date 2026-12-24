@@ -64,6 +64,8 @@ export default defineConfig({
   root: here,
   appType: 'mpa',
   plugins: [worldFiles(), wholeFiles(), pageContent(), preloadFont(), worldFolders(), stylesInPage()],
+  // From source: the deploy builds this page before any package has a dist/.
+  resolve: { alias: { '@ifc-lite/data/yield': fileURLToPath(new URL('../../packages/data/src/yield.ts', import.meta.url)) } },
   server: { port: 5181, strictPort: true, host: '127.0.0.1', hmr: false },
   optimizeDeps: { include: ['three', 'n8ao', ...addons], entries: ['level.html', 'index.html'] },
   build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 900 },

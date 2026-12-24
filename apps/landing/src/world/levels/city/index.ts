@@ -89,7 +89,10 @@ export const load: LoadLevel = async (context) => {
   shadow.scene.add(...trees.casters);
   const house = risingHouse(solid, UNIT);
   shadow.scene.add(house.root);
-  await shadow.prepare(renderer);
+  // What follows goes onto the graphics card, and a visitor who has left by now gets none of it.
+  const life = await cityLife(context);
+  const parts: { dispose(): void }[] = [country, houses, trees, house, shadow, landMaterial, ...ground.map((mesh) => mesh.geometry)];
+  const free = (): void => { for (const part of parts) part.dispose(); };
 
   const inKm = (unit: number): Group => {
     const group = new Group();
@@ -98,15 +101,27 @@ export const load: LoadLevel = async (context) => {
   };
   // The two height pictures want kilometres: the country's own, and the quarter with its roofs for the shore.
   const [far, near] = [inKm(UNIT / 1000), inKm(UNIT / 1000)];
-  far.add(country.root);
-  const farMap = await drawHeights(renderer, far, country.land, 24, low ? 512 : 1024);
-  far.remove(country.root);
-  farHeights.value = farMap.texture;
-  near.add(metres);
-  const nearMap = await drawHeights(renderer, near, [...ground, houses.casters[1]], QUARTER / 1000, low ? 512 : 1024);
-  near.remove(metres);
+  const heightsOf = async (group: Group, pieces: readonly Mesh[], half: number): Promise<Texture> => {
+    const heights = await drawHeights(renderer, group, pieces, half, low ? 512 : 1024, context.signal);
+    parts.push(heights);
+    return heights.texture;
+  };
+  let shore: Texture;
+  try {
+    await shadow.prepare(renderer);
+    far.add(country.root);
+    farHeights.value = await heightsOf(far, country.land, 24);
+    far.remove(country.root);
+    near.add(metres);
+    shore = await heightsOf(near, [...ground, houses.casters[1]], QUARTER / 1000);
+    near.remove(metres);
+  } catch (error) {
+    // Nobody else knows of these yet: a visitor who leaves in between would leave them on the graphics card.
+    free();
+    throw error;
+  }
 
-  const water = createWater(uniforms, nearMap.texture, farHeights, { mirror, scale: scales.reflection }, quality, UNIT);
+  const water = createWater(uniforms, shore, farHeights, { mirror, scale: scales.reflection }, quality, UNIT);
   const sky = createSky(base);
   const root = new Group();
   root.add(sky, country.root, metres, water, ...trees.meshes);
@@ -117,7 +132,7 @@ export const load: LoadLevel = async (context) => {
   const level: Level = {
     root,
     look,
-    life: await cityLife(context),
+    life,
     fade: { out: LEAVES },
     update({ t, time, mode }) {
       // The sun of the building's bake is there before the house starts to rise.
@@ -139,15 +154,7 @@ export const load: LoadLevel = async (context) => {
       shadow.draw(renderer, day.toSun, Math.min(430, Math.max(120, distance * 0.62)), low ? 1.2 : 1.8, moved);
     },
     dispose() {
-      country.dispose();
-      houses.dispose();
-      trees.dispose();
-      house.dispose();
-      shadow.dispose();
-      farMap.dispose();
-      nearMap.dispose();
-      landMaterial.dispose();
-      for (const mesh of ground) mesh.geometry.dispose();
+      free();
       water.geometry.dispose();
       water.material.dispose();
       sky.geometry.dispose();

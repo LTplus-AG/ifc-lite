@@ -17,7 +17,8 @@ const isReady = (program: object): boolean => !('isReady' in program) || typeof 
 
 /**
  * three waits for one variant of each material, but glass drawn from both sides has two, and one that is not done would
- * hold the page up when it is first used. So every shader on the card has to be done, or three seconds to have passed.
+ * hold the page up when it is first used. So once three has finished, every shader on the card has to be done, and this
+ * waits three seconds for that at most. three's own wait before it has no limit.
  */
 async function settled({ info }: Card): Promise<void> {
   for (let i = 0; i < 300 && !(info?.programs ?? []).every(isReady); i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });

@@ -23,6 +23,7 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { yieldForPaint } from '@ifc-lite/data/yield';
 import { buildBy } from '../../building.js';
 import type { LevelContext } from '../../contract.js';
 import type { Mood } from './mood.js';
@@ -91,7 +92,7 @@ async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surrou
       }
     }));
     // The page goes on between the two.
-    await new Promise((resolve) => { setTimeout(resolve); });
+    await yieldForPaint();
     const studio = prefilter(generator, equirect(STUDIO_WIDTH, (into) => {
       for (let y = 0; y < STUDIO_WIDTH / 2; y += 1) {
         for (let x = 0; x < STUDIO_WIDTH; x += 1) {

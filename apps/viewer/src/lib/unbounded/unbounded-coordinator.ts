@@ -6,7 +6,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { browserStorageProbeEnv, checkUnboundedStorageSupport } from './opfs-quota-guard.js';
+import { browserStorageProbeEnv, checkUnboundedStorageSupport, requestPersistentStorage } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -105,13 +105,14 @@ export class UnboundedSessionCoordinator {
       const support = await checkUnboundedStorageSupport(file.size,
         browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
       signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC');
+      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
       callbacks.onAdmitted();
       signal.throwIfAborted();
+      requestPersistentStorage(file.size);
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
@@ -331,6 +332,7 @@ export class UnboundedSessionCoordinator {
       layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer,
       tiles: index.tiles, boundsMinYup: index.boundsMinYup, boundsMaxYup: index.boundsMaxYup,
       meshers, opfs, signal: this.demand.signal, onWarning: index.callbacks.onWarning, indexProbe: this.indexProbe,
+      onStorageLost: error => this.track(Promise.reject(error), index.callbacks),
     });
   }
 

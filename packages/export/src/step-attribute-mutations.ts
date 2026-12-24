@@ -304,7 +304,7 @@ function applyAttributeMutations(
     if (serialized === null) {
       // Slot untouched AND reported. Not counted as a change: claiming a
       // modification we did not make is the failure this avoids.
-      onRejected?.(attrName, notANumber(value));
+      onRejected?.(attrName, notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;

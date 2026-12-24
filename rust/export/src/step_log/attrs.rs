@@ -15,7 +15,7 @@ use super::lines::split_args;
 use crate::step_record_frame::{opens_record, record_frame, RecordFrame};
 use crate::step_text::quoted;
 
-use super::counts::{integer_digits, whole_slot, Whole, WriteAs};
+use super::counts::{integer_digits, whole_slot, Whole, WriteAs, COUNT_SLOTS};
 use super::jsval::{format_step_real, integral_token, step_integer, to_step_real};
 use super::rounded::{note, Notes, Rounded};
 
@@ -207,8 +207,29 @@ pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str
         let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
         return Ok(to_step_real(n).ok());
     }
-    if whole_slot(upper, index, to) == Some(Whole::Scalar) && is_step_number(value.trim()) && attr_index(upper, name, to.schema) == Some(index) {
-        let digits = integer_digits(&Value::from(value.trim()))?;
+    let whole = whole_slot(upper, index, to) == Some(Whole::Scalar);
+    // Before IFC4X3 a count may have a fraction, but it is a number there too.
+    if (whole || COUNT_SLOTS.contains(&(upper, index))) && attr_index(upper, name, to.schema) == Some(index) {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(Some("$".to_string()));
+        }
+        if trimmed == "$" || trimmed == "*" {
+            return Ok(Some(trimmed.to_string()));
+        }
+        // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
+        if !is_step_number(trimmed) {
+            return Ok(None);
+        }
+        if !whole {
+            // No double holds `1e400`: refused, as in a REAL slot.
+            if ifc_lite_core::parse_step_real(trimmed.as_bytes()).is_none() {
+                return Ok(None);
+            }
+            // Only a number tells how to write another one: `$` would have it quoted.
+            return Ok(Some(attribute_value(value, if is_step_number(current.trim()) { current } else { "0." }, notes)));
+        }
+        let digits = integer_digits(&Value::from(trimmed))?;
         note(notes, &Value::from(value), &digits);
         return Ok(Some(digits));
     }
@@ -235,8 +256,8 @@ pub(crate) fn argument_list_scans(text: &str) -> bool {
 }
 
 /// `notANumber`: why [`named_attribute`] refuses a value.
-pub(crate) fn not_a_number(value: &str) -> String {
-    format!("{} is not a number and the slot is REAL-typed", Value::from(value))
+pub(crate) fn not_a_number(value: &str, real: bool) -> String {
+    format!("{} is not a number and the slot {}", Value::from(value), if real { "is REAL-typed" } else { "holds numbers only" })
 }
 
 /// `noSuchAttribute`: why a name `upper` does not have in `schema` is not written.
@@ -275,7 +296,7 @@ pub(crate) fn apply_named(
                 args[index] = serialized;
                 changed = true;
             }
-            None => rejected.push((name.clone(), not_a_number(value))),
+            None => rejected.push((name.clone(), not_a_number(value, is_real_slot(upper, index, to.schema)))),
         }
     }
     if !changed {

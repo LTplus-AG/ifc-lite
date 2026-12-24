@@ -7,7 +7,7 @@
 use ifc_lite_core::slot;
 use serde_json::Value;
 
-use super::attrs::{named_attribute, no_such_attribute, not_a_number, schema_names};
+use super::attrs::{is_real_slot, named_attribute, no_such_attribute, not_a_number, schema_names};
 use crate::step_text::quoted;
 use super::lines::split_args;
 use super::pass::Pass;
@@ -50,7 +50,7 @@ fn overrides(
         let to = pass.write_as();
         match rounded.slot(index, |notes| if text { Ok(Some(quoted(&value))) } else { named_attribute(upper, name, index, &value, &args[index], to, notes) }) {
             Some(s) => args[index] = s,
-            None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number(&value))),
+            None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number(&value, is_real_slot(upper, index, to.schema)))),
         }
     }
     for (index, value) in positionals {

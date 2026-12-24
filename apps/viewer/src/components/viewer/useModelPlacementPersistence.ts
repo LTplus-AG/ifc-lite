@@ -10,7 +10,7 @@ import { isLoading } from '@/lib/model-placement/old-records';
 import type { ModelPlacement, PlacementState } from '@/lib/model-placement/state';
 import { equalTranslation } from '@/lib/model-placement/translation';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
-import { useUnsavedPlacementNotice } from './useUnsavedPlacementNotice';
+import { subscribeUnsavedPlacementNotice } from './unsavedPlacementNotice';
 
 /** Whether `now` is `then` with its pivot in a workspace frame that moved, which no command does (`rebasePlacementPivots`). */
 function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: PlacementState, previous: PlacementState): boolean {
@@ -38,7 +38,6 @@ export function useModelPlacementPersistence(): void {
   const lastFrameKey = useRef<string | null>(null);
   const models = useViewerStore((state) => state.models);
   const anchor = useViewerStore((state) => state.anchorModelIdOverride);
-  useUnsavedPlacementNotice();
   /** Notes the frame `state` stands in, and returns whether it is another one than before. */
   const enterFrame = useCallback((state: ViewerState): boolean => {
     const frame = placementFrameKey(state), changed = frame !== lastFrameKey.current;
@@ -111,6 +110,7 @@ export function useModelPlacementPersistence(): void {
   }, []);
 
   useEffect(() => {
+    const stopNotice = subscribeUnsavedPlacementNotice();
     // A load that ends without a word on the model, such as a refused one, must not leave its place unchangeable.
     const stopEnded = subscribeModelLoadEnded((id) => {
       const model = useViewerStore.getState().models.get(id);
@@ -150,6 +150,6 @@ export function useModelPlacementPersistence(): void {
         toast.error(translate('notices.placement.notSaved'));
       }
     });
-    return () => { stopEnded(); stopStore(); };
+    return () => { stopNotice(); stopEnded(); stopStore(); };
   }, [follow, enterFrame, save]);
 }

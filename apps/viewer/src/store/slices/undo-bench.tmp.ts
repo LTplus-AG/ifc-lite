@@ -1,7 +1,9 @@
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import * as mutations from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
+const { MutablePropertyView } = mutations;
+if (('replayPropertyMutation' in mutations) !== (process.argv[2] !== 'main')) throw new Error(`the sources loaded are not those of ${process.argv[2]}`);
 const { Label } = PropertyValueType, N = Number(process.env.BENCH_N ?? 10_000), EDITS = Number(process.env.BENCH_EDITS ?? 1000);
 function setup() {
   const view = new MutablePropertyView(null, 'A');

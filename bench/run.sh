@@ -4,7 +4,7 @@ set -eu -o pipefail
 cd "$(git rev-parse --show-toplevel)"
 MAIN=0f48367f2333bb0c291ef5da864375619fb00847
 BEFORE=60223fb3e2b2ccce3d4fe83abc0ed73f339f1831
-T=$(mktemp -d); M=packages/mutations; D=$M/dist
+NEW=$(git rev-parse HEAD); T=$(mktemp -d); M=packages/mutations; D=$M/dist
 H=apps/viewer/src/store/slices/mutation-history-apply.ts; J=apps/viewer/src/components/viewer/export-changes-json.ts
 back() { git restore --source=HEAD --staged --worktree $M/src $H $J; [ ! -d "$T/dist.new" ] || { rm -rf $D; cp -R "$T/dist.new" $D; }; }
 build() { rm -rf $D $M/*.tsbuildinfo; (cd $M && pnpm exec tsc); mkdir "$T/$1"; cp -R $D "$T/dist.$1"; cp $H $J "$T/$1"; }
@@ -14,7 +14,9 @@ for c in $MAIN $BEFORE; do git cat-file -e "$c^{commit}" || { echo "commit $c is
 trap back EXIT
 build new; at $BEFORE; build before; at $MAIN; build main
 for v in main before; do if diff -rq "$T/dist.$v" "$T/dist.new" > /dev/null; then echo "$v and new are the same, stopping"; exit 1; fi; done
-run() { rm -rf $D; cp -R "$T/dist.$1" $D; cp "$T/$1/mutation-history-apply.ts" $H; cp "$T/$1/export-changes-json.ts" $J
+# The viewer's tsconfig paths send @ifc-lite/mutations to src, so every version needs its own sources as well as its own build.
+commit() { case $1 in main) echo $MAIN;; before) echo $BEFORE;; new) echo $NEW;; esac; }
+run() { rm -rf $D; cp -R "$T/dist.$1" $D; at "$(commit "$1")"
   (cd apps/viewer && node --import tsx --import ./src/test/vite-module-hooks.mjs src/store/slices/undo-bench.tmp.ts "$1" 2>&1 | grep -E "BENCH|ONEELEMENT|Error" | tee -a "$T/log"); }
 uptime
 echo "== edits of one element, undone and redone one by one"

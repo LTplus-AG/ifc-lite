@@ -19,7 +19,7 @@
 //! Interlocking disjoint regions whose intervals overlap remain unchanged: this
 //! is a narrow recovery, not a general partition into connected components.
 
-use super::conform::{PlanBucket, PlanRegion};
+use super::conform::{Corners, PlanBucket, PlanRegion};
 use super::plane_merge::PlaneTri;
 use super::ConsolidationUse;
 use crate::triangulation::project_to_2d_with_basis;
@@ -169,8 +169,10 @@ fn plan_one_with_usage(
     let mut subject: Vec<Vec<[f64; 2]>> = Vec::with_capacity(1);
     let mut clip: Vec<Vec<[f64; 2]>> = Vec::with_capacity(tris.len() - 1);
     let mut plane_area = 0.0_f64;
+    let mut corners = Vec::with_capacity(tris.len() * 3);
     for (idx, tri) in tris.iter().enumerate() {
         let pts_2d = project_to_2d_with_basis(&tri.v, &u_axis, &v_axis, &origin);
+        corners.extend(pts_2d.iter().copied().zip(tri.v));
         // Preserve the established NonZero union: all projected triangles CCW.
         let signed_area = (pts_2d[1].x - pts_2d[0].x) * (pts_2d[2].y - pts_2d[0].y)
             - (pts_2d[1].y - pts_2d[0].y) * (pts_2d[2].x - pts_2d[0].x);
@@ -196,6 +198,10 @@ fn plan_one_with_usage(
     let plane_area = original_noise_area.unwrap_or(plane_area);
     // Preserve main's context-aware contour topology guard for every ordinary/retry plan.
     plan.regions = PlanRegion::from_shapes(&shapes, plane_area, length_unit_scale);
+    let corners = std::rc::Rc::new(Corners::new(corners.into_iter()));
+    for region in &mut plan.regions {
+        region.corners = std::rc::Rc::clone(&corners);
+    }
     if original_noise_area.is_none() && retry_possible {
         plan.retry = Some(RetryGeometry {
             subject,

@@ -504,16 +504,14 @@ fn narrow_faces_in_a_row_survive_together() {
     }
 }
 
-/// Known limit: every face computes its corners on its own, so two that meet can
-/// store them a rounding step apart, wide faces too. A needle between two such faces
-/// shares no edge with them and stays out (#14824). The mesh is then as without it.
+/// #14824: the faces of this bar once computed their corners on their own and stored
+/// them a rounding step apart, so the needle on the narrow face matched no neighbour.
 #[test]
-fn corners_a_rounding_step_apart_keep_a_narrow_face_open() {
+fn issue_14824_faces_that_meet_store_the_same_corners() {
     for unit in [1.0, 1000.0] {
-        for (rise, closed) in [(600.0e-6, true), (449.0e-6, false)] {
+        for rise in [600.0e-6, 449.0e-6] {
             let output = consolidated(stepped_bar_of(0.1, rise, 1, unit), unit);
-            assert!(open_both_ways(&output)[0] > 0, "{rise} m, 1 m = {unit} units: the corners agree");
-            assert_eq!(strictly_paired_at(&output, MICROMETRES / unit), closed, "{rise} m, 1 m = {unit} units");
+            assert_eq!(open_both_ways(&output), [0, 0], "{rise} m, 1 m = {unit} units");
         }
     }
 }

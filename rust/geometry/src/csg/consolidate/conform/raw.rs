@@ -4,7 +4,7 @@
 
 //! Seam conforming for plane buckets that bypass the planar union round-trip.
 
-use super::{conform_ring, snap_near_duplicates, PlanBucket};
+use super::{conform_ring, snap_near_duplicates, Corners, PlanBucket};
 use nalgebra::{Point2, Point3};
 
 /// Split singleton/fallback triangles at peer seam vertices.
@@ -13,11 +13,12 @@ use nalgebra::{Point2, Point3};
 /// not insertion targets. A long raw edge opposite two shorter edges therefore
 /// survived phase B as a T-junction. Work on a copy so a rejected conformed
 /// candidate cannot alter the baseline output.
-pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<f64>]) -> bool {
+pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[(Point2<f64>, Point3<f64>)]) -> bool {
     if plan.raw.is_empty() || candidates.is_empty() {
         return false;
     }
 
+    let flat: Vec<Point2<f64>> = candidates.iter().map(|(p, _)| *p).collect();
     let mut changed = false;
     let mut conformed = Vec::with_capacity(plan.raw.len());
     for tri in &plan.raw {
@@ -28,19 +29,18 @@ pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<
                 Point2::new(d.dot(&plan.u_axis), d.dot(&plan.v_axis))
             })
             .collect();
+        let own: Vec<_> = ring.iter().copied().zip(*tri).collect();
         let mut triangle_changed =
-            snap_near_duplicates(&mut ring, candidates, plan.origin, plan.u_axis, plan.v_axis);
-        triangle_changed |= conform_ring(&mut ring, candidates);
+            snap_near_duplicates(&mut ring, &flat, plan.origin, plan.u_axis, plan.v_axis);
+        triangle_changed |= conform_ring(&mut ring, &flat);
         if !triangle_changed {
             conformed.push(*tri);
             continue;
         }
 
         changed = true;
-        let lifted: Vec<Point3<f64>> = ring
-            .iter()
-            .map(|p| plan.origin + plan.u_axis * p.x + plan.v_axis * p.y)
-            .collect();
+        let corners = Corners::new(own.into_iter().chain(candidates.iter().copied()));
+        let lifted: Vec<Point3<f64>> = ring.iter().map(|p| plan.lift(&corners, *p)).collect();
         // Pick the boundary apex whose fan has the strongest weakest triangle.
         // With one split edge this is the untouched opposite corner, preserving
         // the old two-triangle topology while avoiding a collinear fan triangle.

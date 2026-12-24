@@ -64,6 +64,7 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
                 outer_welded: r.outer_welded.clone(),
                 holes_welded: r.holes_welded.clone(),
                 changed: false,
+                corners: Rc::clone(&r.corners),
                 cached: r.cached.clone(),
             })
             .collect(),

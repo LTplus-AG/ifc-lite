@@ -77,6 +77,6 @@ impl super::super::conform::PlanRegion {
         clean_shapes(shapes,area,scale).into_iter().map(|s|Self{
             outer_conformed:s.outer.clone(),holes_conformed:s.holes.clone(),
             outer:s.outer,holes:s.holes,outer_welded:s.outer_welded,holes_welded:s.holes_welded,
-            changed:false,cached:None}).collect()
+            changed:false,cached:None,corners:Default::default()}).collect()
     }
 }

@@ -12,7 +12,7 @@ import { sharedMeshedIds } from '@/lib/object-count';
 import { whenSceneSettled } from '@/lib/scene-settled';
 
 import { collectPhotorealSceneAsync } from '@/lib/photoreal/photoreal-scene.js';
-import { readDrawnShapes } from '@/lib/photoreal/photoreal-stored-shapes.js';
+import { drawnModelsRead, readDrawnShapes } from '@/lib/photoreal/photoreal-stored-shapes.js';
 import { createPhotorealPresetLookup } from '@/lib/photoreal/photoreal-viewer-lookups.js';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { objectIdentity } from '@/utils/objectIdentity.js';
@@ -74,6 +74,7 @@ function daylightElements(scene: DaylightJob['scene']): ReadonlySet<number> | nu
 
 async function bakeSceneDaylight({ scene, hiddenIds, isolatedIds }: DaylightJob, signal: AbortSignal, publish: Publish) {
   if (!await whenSceneSettled(() => !signal.aborted)) return;
+  await drawnModelsRead(signal);
   const elements = daylightElements(scene);
   if (!elements) return;
   const data = await collectPhotorealSceneAsync(await readDrawnShapes(scene, signal), {

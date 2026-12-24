@@ -79,6 +79,7 @@ export const noticesEn = {
   'notices.export.models': { one: 'Exported {models} models ({count} change)', other: 'Exported {models} models ({count} changes)' },
   'notices.export.emptySets': { one: '{count} empty property set left out (IFCX cannot represent an empty set)', other: '{count} empty property sets left out (IFCX cannot represent an empty set)' },
   'notices.export.sharedNames': { one: '{count} property shared a name across property sets, and only one value was kept', other: '{count} properties shared a name across property sets, and only one value was kept' },
+  'notices.export.roundedIntegers': { one: '{count} integer beyond 2^53 was written rounded', other: '{count} integers beyond 2^53 were written rounded' },
   'notices.export.quantitiesUnnamed': { one: '{count} quantity left out because IFC5 has no official name for it ({names}). Turn off “{option}” to include it', other: '{count} quantities left out because IFC5 has no official names for them ({names}). Turn off “{option}” to include them' },
   'notices.export.quantitiesLeftOut': { one: '{count} quantity could not be written ({names})', other: '{count} quantities could not be written ({names})' },
   'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },

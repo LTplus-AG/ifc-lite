@@ -1303,6 +1303,25 @@ says what is missing, with a `reason` and the IFC attributes:
   edited, and a well-known text whenever the source has one.
 - The latitude and longitude of `IfcSite` are not written, and not listed.
 
+A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
+digit; a bounded value is written as `null`. Under a pset-qualified key
+(`onlyKnownProperties: false`) the file holds the integer as text,
+`{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
+`bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
+all digits. `JSON.parse` rounds such a number, so `result.stats.roundedIntegers`
+lists each one; `valueLost: true` marks an integer that the session itself held
+only as a rounded number.
+
+`parseIfcxJson` from `@ifc-lite/ifcx` reads such integers with all digits, where
+`JSON.parse` rounds them. It does so for properties: `bsi::ifc::prop::*` and
+`user::*` keys, and integer records under pset-qualified keys. Quantities, also
+those under a flat key such as `bsi::ifc::prop::Count`, and values under any
+other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
+`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
+`ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
+keeps the digits of a pset-qualified property, but not those of a flat one
+([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.
 

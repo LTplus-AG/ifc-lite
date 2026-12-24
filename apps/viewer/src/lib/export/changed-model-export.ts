@@ -122,6 +122,17 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
+/**
+ * Toast suffix for integers beyond 2^53 whose session value was already
+ * rounded, so the file does not have the exact integer (#14585). One written
+ * with every digit is not a loss, so it is not counted.
+ */
+export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
+  const lost = rounded.filter((r) => r.valueLost).length;
+  if (lost === 0) return '';
+  return ` — ${translate('notices.export.roundedIntegers', { count: lost })}`;
+}
+
 /** How many elements or quantities a note names; it always gives the full number. */
 const NAMED_ELEMENTS = 5;
 

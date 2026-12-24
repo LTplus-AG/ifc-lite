@@ -11,7 +11,7 @@
  */
 
 import type { IfcxFile, IfcxNode, ParamDiagnostic } from '@ifc-lite/ifcx';
-import { storedBakeDiagnostics } from '@ifc-lite/ifcx';
+import { parseIfcxJson, storedBakeDiagnostics } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import {
   createEntity,
@@ -63,15 +63,15 @@ export type IfcxInput = ArrayBuffer | Uint8Array | string | IfcxFile;
 /** Decode whatever the caller hands us into a parsed IfcxFile. */
 export function parseIfcxInput(input: IfcxInput): IfcxFile {
   if (typeof input === 'string') {
-    return JSON.parse(input) as IfcxFile;
+    return parseIfcxJson(input) as IfcxFile;
   }
   if (input instanceof ArrayBuffer) {
     const text = new TextDecoder().decode(new Uint8Array(input));
-    return JSON.parse(text) as IfcxFile;
+    return parseIfcxJson(text) as IfcxFile;
   }
   if (input instanceof Uint8Array) {
     const text = new TextDecoder().decode(input);
-    return JSON.parse(text) as IfcxFile;
+    return parseIfcxJson(text) as IfcxFile;
   }
   return input;
 }

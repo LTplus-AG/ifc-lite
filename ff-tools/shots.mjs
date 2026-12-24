@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(process.cwd() + '/package.json')('@playwright/test');
 const [port, tag] = process.argv.slice(2), out = 'ff-out/shots';
 const ids = ['properties','compare','validation','bcf','lens','clash','extensions','layers','zones','changes','changeSets','appearance','assistant','semantic','render','site'];
-const b = await chromium.launch({ channel: process.env.IFCLITE_BROWSER_CHANNEL || 'chrome', headless: true, args: ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-vulkan=swiftshader','--use-angle=swiftshader','--disable-vulkan-surface','--ignore-gpu-blocklist','--enable-gpu'] });
+const b = await chromium.launch({ executablePath: process.env.FF_CHROME, headless: true, args: ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-vulkan=swiftshader','--use-angle=swiftshader','--disable-vulkan-surface','--ignore-gpu-blocklist','--enable-gpu'] });
 let bad = 0;
 await Promise.all([['de','narrow'],['ru','narrow']].map(async ([loc, size]) => { try {
   const p = await (await b.newContext({ viewport: size === 'wide' ? { width: 1440, height: 900 } : { width: 900, height: 800 }, deviceScaleFactor: 2 })).newPage(); p.setDefaultTimeout(8000);

@@ -105,6 +105,16 @@ describe('runRuleSet — element requirement, nine issue operators (#5138)', () 
     assert.equal(c.requirementResults[0].actualValue, '""');
   });
 
+  it.each(['property', 'quantity'] as const)('gte and lte: a %s of `Q:X` and one of `Q` whose joined names are the same are no range (#14841)', async kind => {
+    const rules = kind === 'property'
+      ? [Rule.property('Q', 'X:A', 'gte', '1'), Rule.property('Q:X', 'A', 'lte', '5')]
+      : [Rule.quantity('Q', 'X:A', 'gte', 1), Rule.quantity('Q:X', 'A', 'lte', 5)];
+    const report = await run(await parseWalls(), elementRuleSet(rules[0], {
+      requirement: { kind: 'element', block: { groups: [{ rules, combinator: 'AND' }], authoredAs: 'chips' } },
+    }));
+    assert.equal(entityByName(report.specificationResults[0], 'Wall A').requirementResults[0].expectedValue, '>= 1');
+  });
+
   it('ne: Wall B matches, Wall A fails (equal), absent Wall C FAILS (not vacuously true)', async () => {
     const store = await parseWalls();
     const report = await run(store, elementRuleSet(Rule.property('Pset_WallCommon', 'FireRating', 'ne', '2HR')));

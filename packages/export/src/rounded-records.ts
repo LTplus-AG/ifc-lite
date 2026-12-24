@@ -58,8 +58,8 @@ export function retypeRoundedSlots(rounded: RoundedSlots, from: string, to: stri
 }
 
 /** Notes the rounded values of a record this export writes. `type` is its class as written, in the source schema. */
-export function noteRoundedRecord(pass: ExportPass, id: number, type: string, rounded: RoundedSlots): void {
-  if (rounded.size === 0) return;
+export function noteRoundedRecord(pass: ExportPass, id: number, type: string, rounded: RoundedSlots | undefined): void {
+  if (!rounded?.size) return;
   const names = attributeNames(type, pass.sourceSchema);
   for (const [index, values] of rounded) {
     const attribute = names[index] ?? String(index);

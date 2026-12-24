@@ -20,7 +20,7 @@
  * at serialization time — no caller change, no `{ real }` marker required.
  */
 
-import type { IfcAttributeValue } from '@ifc-lite/parser';
+import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -57,12 +57,13 @@ export function serializeAttributeSlot(
   version: IfcSchemaVersion,
   note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeSlotValue(value, { note });
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, note);
+  const form = { note, registry: typeRegistry(version) };
+  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   try {
     return serializeSlotValue(value, {
-      real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index), note,
+      ...form, real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index),
     });
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
@@ -128,24 +129,45 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   return slots;
 }
 
-const wholeSlotCache = new Map<string, ReadonlySet<number>>();
+/**
+ * The types a `{ typed }` value is read with in a file of `version`: IFC4X3
+ * made `IfcCountMeasure` an INTEGER. Undefined: IFC4's, which the other
+ * versions agree with on every type an attribute can name.
+ */
+export function typeRegistry(version: IfcSchemaVersion): SchemaRegistry | undefined {
+  return version === 'IFC4X3' ? getSchemaRegistryForVersion(version) : undefined;
+}
+
+/** Whether `type` is INTEGER in `registry`, or a list of them: `IfcPositiveInteger[]`, `LIST [3:4] OF INTEGER`. */
+function wholeForm(type: string, isList: boolean, registry: SchemaRegistry): 'scalar' | 'list' | null {
+  const member = type.replace(/(\[\])+$/, '');
+  if (member.toUpperCase() === 'INTEGER' || resolveExpressBase(member, registry) === 'INTEGER') {
+    return isList || member !== type ? 'list' : 'scalar';
+  }
+  const aggregate = /^(?:LIST|ARRAY|SET|BAG)\b.* OF (\w+)$/.exec(registry.types[member] ?? '');
+  return aggregate && wholeForm(aggregate[1], true, registry);
+}
+
+const wholeSlotCache = new Map<string, ReadonlyMap<number, 'scalar' | 'list'>>();
 
 /**
- * The slots of `entityType` that `version` declares as INTEGER, scalar or list
- * (`IfcOwnerHistory.CreationDate`, IFC4X3's `IfcQuantityCount.CountValue`): a
+ * The slots of `entityType` that `version` declares as INTEGER
+ * (`IfcOwnerHistory.CreationDate`, IFC4X3's `IfcQuantityCount.CountValue`) or as
+ * a list of them, nested or not (`IfcSite.RefLatitude`, `CoordIndex`): a
  * fraction there is rounded (#14819). Read from the schema of the file, as the
  * XSD types also allow a dateTime or a REAL for some.
  */
-export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlySet<number> {
+export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlyMap<number, 'scalar' | 'list'> {
   const schema = version === 'IFC2X3' || version === 'IFC4X3' ? version : 'IFC4';
   const key = `${schema}|${entityType.toUpperCase()}`;
   const cached = wholeSlotCache.get(key);
   if (cached) return cached;
   const registry = getSchemaRegistryForVersion(schema);
   const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
-  const slots = new Set<number>();
-  (entity?.allAttributes ?? entity?.attributes ?? []).forEach(({ type }, i) => {
-    if (type.toUpperCase() === 'INTEGER' || resolveExpressBase(type, registry) === 'INTEGER') slots.add(i);
+  const slots = new Map<number, 'scalar' | 'list'>();
+  (entity?.allAttributes ?? entity?.attributes ?? []).forEach(({ type, isArray, isList, isSet }, i) => {
+    const form = wholeForm(type, isArray || isList || isSet, registry);
+    if (form) slots.set(i, form);
   });
   wholeSlotCache.set(key, slots);
   return slots;

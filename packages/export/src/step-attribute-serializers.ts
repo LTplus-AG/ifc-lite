@@ -14,8 +14,9 @@ import type { NoteWhole } from './rounded-records.js';
 import { isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { getWholeTypedSlots, isTypedMarker } from './attribute-real-slots.js';
+import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
+import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import {
   toStepReal,
   serializeAttributeValue,
@@ -54,6 +55,8 @@ export function serializeNamedAttribute(
   realSlots: ReadonlySet<number>,
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
+  /** The attribute that was set, if `index` may be the place of another one in this schema; that one is not rounded. */
+  attrName?: string,
 ): string | null {
   if (getEnumTypedSlots(entityType).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType).has(index)) return serializeStringSlot(value);
@@ -76,7 +79,8 @@ export function serializeNamedAttribute(
     // rather than inferred from absence.
     return null;
   }
-  if (getWholeTypedSlots(entityType, schemaVersion).has(index) && isCompleteStepNumericLiteral(value.trim())) {
+  if (getWholeTypedSlots(entityType, schemaVersion).get(index) === 'scalar' && isCompleteStepNumericLiteral(value.trim())
+    && (attrName === undefined || attrIndex(entityType, attrName, stepSourceSchema(schemaVersion)) === index)) {
     const digits = stepIntegerDigits(value.trim());
     if (digits !== null) {
       note?.(value, digits);
@@ -103,9 +107,10 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeSlotValue(value, { note });
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, note);
+  const form = { note, registry: typeRegistry(schemaVersion) };
+  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   const whole = getWholeTypedSlots(entityType, schemaVersion).has(index);
-  return serializeSlotValue(value, { real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole, note });
+  return serializeSlotValue(value, { ...form, real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole });
 }

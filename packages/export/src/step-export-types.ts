@@ -283,7 +283,7 @@ export type SourceLineMutations = SourceLineDelivery & {
    * exactly how an edit lands on the wrong attribute while reporting success
    * (#2470, #4125).
    */
-  unreadable: boolean; type: string; rounded: RoundedSlots; // the class written and, by slot, the values rounded in it (#14819)
+  unreadable: boolean; type: string; rounded?: RoundedSlots; // the class written and, by slot, the values rounded in it (#14819)
 };
 
 /**

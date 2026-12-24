@@ -76,7 +76,7 @@ export function currentSetRecord(ctx: PropertySetContext, id: number): Pick<Sour
   if (!edited) {
     const line = entityLineText(ctx, id);
     // A retype alone still goes through the overlay; an unreadable source stays null.
-    if (line === null || !view?.getEntityTypeMutation?.(id)) return line === null ? null : { text: line, rounded: new Map() };
+    if (line === null || !view?.getEntityTypeMutation?.(id)) return line === null ? null : { text: line };
   }
   return nativeSetRecord(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
 }

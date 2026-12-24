@@ -717,8 +717,8 @@ a fraction, such as `IfcCountMeasure` in an IFC4 file, keeps it.
 
 The same holds for a value set directly on a record (`setAttribute`,
 `setPositionalAttribute`, `createEntity`), if the attribute holds whole numbers
-only, such as `CreationDate` of `IfcOwnerHistory`, or if the value is given with
-such a type: `{ typed: { type: 'IfcInteger', value: 2.5 } }`. With a type, a value
+only, such as `CreationDate` of `IfcOwnerHistory`, or a list of them, such as
+`RefLatitude` of `IfcSite`, or if the value is given with such a type: `{ typed: { type: 'IfcInteger', value: 2.5 } }`. With a type, a value
 that cannot be written as a whole number is an error.
 
 Every value changed this way has its own line in `result.stats.warnings`, with
@@ -735,8 +735,9 @@ for (const { entityId, message } of edited.stats.changedValues ?? []) console.wa
 of a property, or the record itself for a value set directly on one. `recordId`,
 `attribute` and `written` say where the value is and what was written (`null` if
 it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
-see them. A merged export puts the name of the model in front of each line, and
-lists only values that are in the merged file.
+see them. A merged export (`MergedExporter`) has these lines in `stats.warnings`
+only, without `changedValues`. It puts the name of the model in front of each line,
+and lists only values that are in the merged file.
 
 #### Save with source bytes preserved
 

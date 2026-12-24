@@ -92,7 +92,8 @@ export function applySourceLineMutations(
   /** What was rounded in `entityText` already: a created record's own values. */
   authoredRounded?: RoundedSlots,
 ): SourceLineMutations {
-  let rounded: RoundedSlots = authoredRounded ?? new Map();
+  // Made only for a record with edits: this runs for every record of the source.
+  let rounded = authoredRounded;
   let text = entityText;
   let workingType = recordType.toUpperCase();
 
@@ -110,7 +111,7 @@ export function applySourceLineMutations(
       sourceSchema,
     );
     retyped = text !== beforeRetype;
-    rounded = retypeRoundedSlots(rounded, recordType, typeMutation.newType, sourceSchema);
+    if (rounded) rounded = retypeRoundedSlots(rounded, recordType, typeMutation.newType, sourceSchema);
     // Set even for a no-op retype: the entity IS the target class from here
     // on, so the named and positional edits below must resolve against it.
     workingType = typeMutation.newType.toUpperCase();
@@ -123,6 +124,7 @@ export function applySourceLineMutations(
   let attributed = false;
   if (attributeMutations && attributeMutations.size > 0) {
     const beforeAttributes = text;
+    rounded ??= new Map();
     text = applyAttributeMutations(
       text,
       workingType,
@@ -140,6 +142,7 @@ export function applySourceLineMutations(
   let positional = false;
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;
+    rounded ??= new Map();
     text = applyPositionalMutations(text, positionals, workingType, sourceSchema, rounded);
     positional = text !== beforePositionals;
   }

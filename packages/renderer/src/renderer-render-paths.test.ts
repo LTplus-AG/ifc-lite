@@ -2657,6 +2657,58 @@ describe('hydrated selection meshes across renders', () => {
     });
 });
 
+describe('the copies a pick makes of a small model are not drawn (#14925)', () => {
+    const GLASS: [number, number, number, number] = [0.5, 0.7, 0.9, 0.3];
+    function smallModel(): Harness {
+        const h = makeHarness();
+        const scene = sceneOf(h);
+        scene.appendToBatches([triangle(1, GREY), triangle(2, GREY), triangle(3, GLASS), triangle(4, GLASS)],
+            h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+        for (const b of scene.getBatchedMeshes()) b.bounds = undefined;
+        h.renderer['pickingManager'].setPicker(new Picker(h.renderer['device'], 256, 256));
+        return h;
+    }
+    const drawn = (h: Harness, options: RenderOptions): { buffers: unknown[]; calls: number } => {
+        h.stats.draws.length = 0;
+        h.render(options);
+        return { buffers: [...h.stats.draws], calls: h.renderer.getFrameStats()!.drawCalls };
+    };
+
+    for (const [name, options] of [
+        ['glass', {}],
+        ['X-Ray', { ghostExceptIds: new Set([2]) }],
+        ['X-Ray with a selected element', { ghostExceptIds: new Set([2]), selectedId: 1 }],
+        ['X-Ray with hidden elements', { ghostExceptIds: new Set([2]), hiddenIds: new Set([4]) }],
+    ] as [string, RenderOptions][]) {
+        it(`a frame after a pick draws what it drew before: ${name}`, async () => {
+            const h = smallModel();
+            drawn(h, options); // makes the highlight of a selected element
+            const before = drawn(h, options);
+            await h.renderer.pick(10, 10, { hiddenIds: options.hiddenIds });
+            assert.ok(sceneOf(h).getMeshes().filter((m) => m.hydrated).length >= 3, 'setup: the pick made its copies');
+            assert.deepEqual(drawn(h, options), before);
+        });
+    }
+
+    it('see-through meshes added by the caller are still drawn beside batches', () => {
+        const h = smallModel();
+        const own = makeHarness();
+        own.renderer.createMeshFromData(triangle(9, GLASS));
+        const { hydrated: _copy, ...authored } = sceneOf(own).getMeshes()[0]!;
+        const before = drawn(h, {}).calls;
+        h.renderer.addMesh(authored);
+        const after = drawn(h, {});
+        assert.equal(after.calls, before + 1);
+        assert.ok(after.buffers.includes(authored.vertexBuffer));
+    });
+
+    it('a scene of copies alone, without batches, is still drawn', () => {
+        const h = makeHarness();
+        h.renderer.createMeshFromData(triangle(9, GLASS));
+        assert.equal(drawn(h, {}).calls, 1);
+    });
+});
+
 describe('drawables outside the RTE eye envelope (#6128)', () => {
     /**
      * One mesh at the camera and one 3,000 km away (a stray element, or a

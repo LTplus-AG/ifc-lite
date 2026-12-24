@@ -183,6 +183,8 @@ export function encodeGeometryPasses(f: GeometryPassFrame): GeometryPassResult {
 function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly BatchedMesh[]): GeometryPassResult {
     const { device, pipeline, scene, camera, options, main, counters, frustum, rteCullCamera, relativeToEyeFrame, xray, instancePool } = f;
     let stream: StreamFrameStats | undefined;
+    // Copies made for picking or highlighting repeat what the batches draw: blended again, it would look stronger (#14925).
+    const transparentMeshes = f.transparentMeshes.filter((mesh) => !mesh.hydrated);
     // Contribution culling (issue #1682): skip batches whose world AABB projects
     // below a pixel threshold; opt-in, and raised while interacting.
     const contribThresholdPx = resolveContributionThresholdPx(options.contributionCull, f.interacting);
@@ -312,7 +314,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         partiallyVisibleBatches, scene, device, pipeline, partialBatchEpoch: f.partialBatchEpoch,
         alphaForBatch: f.alphaForBatch, colorOverrides: f.colorOverrides, xrayFades: xray.fades,
         bindPipeline: main.bind, pipeFor, drawBatch: renderBatch, holdGlass: main.holdGlass, relativeToEyeFrame,
-        transparentBatches, transparentMeshes: f.transparentMeshes,
+        transparentBatches, transparentMeshes,
         transparentInstances: scene.hasTransparentInstances() ? transparentInstanced : [],
     });
 
@@ -321,8 +323,8 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
     // buffer. Runs only when an override made some occurrence translucent.
     const instancedTransparentPipeline = pipeline.getInstancedTransparentPipeline();
     const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
-    main.holdGlass(transparentBatches.length + f.transparentMeshes.length > 0 || instancedTransparent,
-        computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, f.transparentMeshes, instancedTransparent ? transparentInstanced : []));
+    main.holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent,
+        computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? transparentInstanced : []));
     if (instancedTransparent) {
         counters.drawCalls += drawInstancedTransparentSubpass({
             pass: main.pass, device, pipeline, instancedPipeline: instancedTransparentPipeline,
@@ -337,7 +339,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         renderBatch(batch, true);
     }
 
-    counters.drawCalls += drawTransparentIndividualMeshes(f.transparentMeshes, {
+    counters.drawCalls += drawTransparentIndividualMeshes(transparentMeshes, {
         pass: main.pass, device, pipeline, bindPipeline: main.bind, tpl, tplFlags,
         overrideU32, viewProj: f.viewProj, alphaForMesh: f.alphaForMesh,
         section: f.sectionPlaneData, sectionFlipped,

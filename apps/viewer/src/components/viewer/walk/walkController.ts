@@ -15,15 +15,13 @@
  */
 
 import type { Renderer, SceneContents } from '@ifc-lite/renderer';
-import { resolve as t } from '@/i18n/registry';
-import { assertBoundInPlace, ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { WalkCollisionWorld, type WalkGeometrySource } from './walkCollisionWorld.js';
 import { prefetchAround } from './walkPrefetch.js';
 import { NO_INPUT, WalkSession, type Vec3, type WalkInput, type WalkSpawn } from './walkSession.js';
 import { WALK_STAND_EYE } from './walkCharacter.js';
 import { walkStatusStore } from './walkStatusStore.js';
 import type { WalkStart } from './walkStart.js';
-import { combinedWalkSource, hasStoredWalkModels, loadStoredWalkMeshes, storedWalkSignature, type LoadedStoredWalk } from './walkStoredSource.js';
+import { combinedWalkSource, hasStoredWalkModels, StoredWalkLoader } from './walkStoredSource.js';
 import { flySpeedStore } from '../flySpeedStore.js';
 import { flyHeading } from '../flyNavigation.js';
 
@@ -90,15 +88,17 @@ export function createWalkController(
   let session: WalkSession | null = null;
   let pendingJump = false;
   let pendingPhysicsToggle = false;
+  let pendingStart: WalkStart | null = start ?? null;
+  let needsSpawn = true;
+  let recoveredPhysics: boolean | null = null;
   let signature = '';
-  let lastStoredSig = '';
-  let inFlightStoredSig = '';
-  let storedData: LoadedStoredWalk | null = null;
-  let storedLoadSeq = 0;
-  let storedLoading = false;
-  let storedLoadFailed = false;
-  let hasSpawned = false;
   let builtAt = -Infinity;
+  const storedLoader = new StoredWalkLoader(scene, () => {
+    if (session) recoveredPhysics = session.physics;
+    world = null;
+    session = null;
+    needsSpawn = true;
+  });
   let lastEye: Vec3 | null = null;
   let lastSpawn: { outcome: WalkSpawn | 'float'; eye: Vec3; look: Vec3 } | null = null;
   /** While someone else moves the camera: where it was last frame. */
@@ -149,12 +149,10 @@ export function createWalkController(
     apply(session.frame(0, NO_INPUT, dir), { x: hx * distance, y: 0, z: hz * distance });
   };
 
-  const currentSignature = (): string => `${sceneSignature(scene, editVersion())}|${storedWalkSignature()}`;
-
   const build = (): void => {
     const startMs = performance.now();
     const base = sceneWalkSource(scene, entityType);
-    const source = storedData ? combinedWalkSource(base, storedData) : base;
+    const source = storedLoader.current ? combinedWalkSource(base, storedLoader.current) : base;
     world = new WalkCollisionWorld(source, { collidable });
     const previous = session;
     session = new WalkSession(world);
@@ -164,66 +162,36 @@ export function createWalkController(
       const c = previous.character;
       session.resume(c.feetX, c.feetY, c.feetZ, c.crouching);
     }
-    signature = currentSignature();
-    lastStoredSig = storedWalkSignature();
+    signature = sceneSignature(scene, editVersion());
+    storedLoader.markBuilt();
     builtAt = performance.now();
     console.log(`[Walk] indexed ${world.stats.entities} entities in ${(builtAt - startMs).toFixed(1)} ms`);
   };
 
   const finishInitialSpawn = (): void => {
-    if (start) spawnPlaced(start);
-    else spawn();
-    if (session && pendingPhysicsToggle) {
-      pendingPhysicsToggle = false;
-      session.physics = false;
-      walkStatusStore.set({ physics: false });
+    if (!session) return;
+    if (recoveredPhysics !== null) {
+      session.physics = recoveredPhysics;
+      recoveredPhysics = null;
+      walkStatusStore.set({ physics: session.physics });
     }
-    if (session && pendingJump) {
+    if (pendingStart) {
+      const placed = pendingStart;
+      pendingStart = null;
+      spawnPlaced(placed);
+    } else {
+      spawn();
+    }
+    needsSpawn = false;
+    if (pendingPhysicsToggle) {
+      pendingPhysicsToggle = false;
+      session.physics = !session.physics;
+      walkStatusStore.set({ physics: session.physics });
+    }
+    if (pendingJump) {
       pendingJump = false;
       session.queueJump();
     }
-  };
-
-  const startStoredLoad = (retries = 1): void => {
-    const seq = ++storedLoadSeq;
-    const targetSig = currentSignature();
-    const targetStoredSig = storedWalkSignature();
-    inFlightStoredSig = targetStoredSig;
-    storedLoading = true;
-    storedLoadFailed = false;
-    walkStatusStore.set({ loading: true, error: null });
-    void loadStoredWalkMeshes(scene).then((loaded) => {
-      if (disposed || seq !== storedLoadSeq) return;
-      if (loaded) assertBoundInPlace(loaded.bound);
-      storedLoading = false;
-      storedData = loaded;
-      walkStatusStore.set({ loading: false, error: null });
-      build();
-      if (!hasSpawned) {
-        hasSpawned = true;
-        finishInitialSpawn();
-      }
-    }).catch((error: unknown) => {
-      if (disposed || seq !== storedLoadSeq) return;
-      if (error instanceof ModelShapesChangedError && retries > 0) {
-        startStoredLoad(retries - 1);
-        return;
-      }
-      storedLoading = false;
-      storedLoadFailed = true;
-      storedData = null;
-      world = null;
-      session = null;
-      signature = targetSig;
-      lastStoredSig = targetStoredSig;
-      const message = error instanceof ModelShapesUnreadableError
-        ? error.message
-        : t('sheetsPdf.pdfView.releasedUnavailable');
-      if (!(error instanceof ModelShapesUnreadableError)) {
-        console.error('[Walk] Stored geometry could not be read back', error);
-      }
-      walkStatusStore.set({ loading: false, error: message });
-    });
   };
 
   /** Move the camera to the eye, keeping the look direction (or using `dir`). */
@@ -255,36 +223,13 @@ export function createWalkController(
     // (the external-move check below).
     if (flySpeedStore.get().active) return;
 
-    const storedSig = storedWalkSignature();
-    if (!world) {
-      if (hasStoredWalkModels()) {
-        if (!storedLoading && (!storedLoadFailed || storedSig !== lastStoredSig || currentSignature() !== signature)) {
-          startStoredLoad();
-        }
-        return;
-      }
-      storedData = null;
-      storedLoadFailed = false;
-      walkStatusStore.set({ loading: false, error: null });
+    const storedState = storedLoader.sync(world !== null);
+    if (storedState === 'wait') return;
+    if (storedState === 'rebuild') {
       build();
-      // `world` stays set until dispose, so this branch runs once.
-      hasSpawned = true;
-      finishInitialSpawn();
-    } else if (storedSig !== lastStoredSig) {
-      if (hasStoredWalkModels()) {
-        if (!storedLoading || storedSig !== inFlightStoredSig) startStoredLoad();
-        return;
-      }
-      storedData = null;
-      storedLoadFailed = false;
-      walkStatusStore.set({ loading: false, error: null });
-      build();
-    } else if (frame % SCENE_CHECK_FRAMES === 0 && now - builtAt > MIN_REBUILD_MS && currentSignature() !== signature) {
+      if (needsSpawn) finishInitialSpawn();
+    } else if (frame % SCENE_CHECK_FRAMES === 0 && now - builtAt > MIN_REBUILD_MS && sceneSignature(scene, editVersion()) !== signature) {
       // Geometry was added, removed or edited: re-index in place.
-      if (hasStoredWalkModels()) {
-        if (!storedLoading) startStoredLoad();
-        return;
-      }
       build();
     }
     if (!session || !world) return;
@@ -353,10 +298,8 @@ export function createWalkController(
     },
     dispose() {
       disposed = true;
-      storedLoadSeq++;
-      storedLoading = false;
-      storedLoadFailed = false;
-      storedData = null;
+      storedLoader.dispose();
+      recoveredPhysics = null;
       cancelAnimationFrame(raf);
       window.removeEventListener('blur', clearKeys);
       delete host.__ifc_lite_walk__;

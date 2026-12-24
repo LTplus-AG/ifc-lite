@@ -98,7 +98,7 @@ export const noticesFr = {
   'notices.reload.editedMeanwhile': 'Les modèles ont changé pendant l’actualisation, rien n’a donc été remplacé. Actualisez de nouveau.',
   'notices.reload.failed': 'Impossible de recharger {files}. Réessayez ou rouvrez les fichiers.',
   'notices.reload.discarded': 'Les modifications non exportées de {edited} sont abandonnées.',
-  'notices.reload.onlyRetry': 'Seul « Réessayer » peut rétablir les modifications non exportées de {edited}. Rouvrir les fichiers ne les rétablit pas.',
+  'notices.reload.onlyRetry': 'Seul « Réessayer » peut rétablir les modifications non exportées de {edited}. Rouvrir les fichiers ne les rétablit pas. Si vous fermez ce message, elles sont perdues.',
   'notices.reload.retryFirst': 'Un modèle qui n’a pas été rechargé contient encore des modifications non exportées. Utilisez « Réessayer » dans le message, ou fermez ce message pour renoncer aux modifications. Actualisez ensuite.',
   'notices.reload.discardConfirm': 'Abandonner et actualiser',
   'notices.reload.discardDescription': {

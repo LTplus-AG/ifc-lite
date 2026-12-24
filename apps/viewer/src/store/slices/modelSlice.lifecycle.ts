@@ -8,6 +8,7 @@ import { clearModelLayouts } from '@/lib/rooms/room-layout';
 import { endChartVisibilityPresentation } from '@/lib/charts/visibility-ownership';
 import { endClashScenePresentation } from '@/lib/clash/visibility-ownership';
 import { endIdsRowFocusPresentation } from '../../lib/ids/visibility-ownership.js';
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { resetStructuralModeWithoutData } from '@/lib/visibility/structural-view';
 import type { ViewerState } from '../index.js';
 import { viewerTeardown } from '../teardown-registry.js';
@@ -151,7 +152,8 @@ export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet,
   // already established it, and nothing between can add or remove a model.
   // Keeping it read as a live condition when it is a tautology.
   if (get().models.size <= 1) {
-    cross.clearGeneratedSchedule?.();
+    // Not the one of a model that waits for Retry: its owner can come back (#14860).
+    if (!modelsAwaitingRefreshRetry().some((id) => id === get().scheduleSourceModelId)) cross.clearGeneratedSchedule?.();
     // Removing the final model empties the federation. Any surviving report
     // (e.g. one whose stored target is the '__legacy__' sentinel, which can
     // never match a real model id above) now references nothing loaded, so

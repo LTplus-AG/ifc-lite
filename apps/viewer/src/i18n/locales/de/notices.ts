@@ -98,7 +98,7 @@ export const noticesDe = {
   'notices.reload.editedMeanwhile': 'Die Modelle haben sich während der Aktualisierung geändert, deshalb wurde nichts ersetzt. Bitte erneut aktualisieren.',
   'notices.reload.failed': 'Konnte nicht erneut geladen werden: {files}. Bitte erneut versuchen oder die Dateien neu öffnen.',
   'notices.reload.discarded': 'Die nicht exportierten Änderungen an {edited} sind verworfen.',
-  'notices.reload.onlyRetry': 'Nur „Erneut versuchen“ kann die nicht exportierten Änderungen an {edited} zurückbringen, das neue Öffnen der Dateien nicht.',
+  'notices.reload.onlyRetry': 'Nur „Erneut versuchen“ kann die nicht exportierten Änderungen an {edited} zurückbringen, das neue Öffnen der Dateien nicht. Wird diese Meldung geschlossen, gehen die Änderungen verloren.',
   'notices.reload.retryFirst': 'Ein Modell, das nicht erneut geladen wurde, enthält weiterhin nicht exportierte Änderungen. Zuerst in der Meldung „Erneut versuchen“ wählen oder die Meldung schließen, um die Änderungen aufzugeben. Danach aktualisieren.',
   'notices.reload.discardConfirm': 'Verwerfen und aktualisieren',
   'notices.reload.discardDescription': {

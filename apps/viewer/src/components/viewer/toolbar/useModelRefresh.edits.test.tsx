@@ -80,6 +80,13 @@ const DISCARD = 'Discard and refresh';
 function button(label: string): HTMLButtonElement | undefined {
   return [...document.body.querySelectorAll('button')].find((b) => b.textContent === label);
 }
+/** Close a message the way a person does. */
+function closeMessage(text: RegExp): void {
+  const row = [...document.body.querySelectorAll('[data-toast-seq]')].find(({ textContent }) => text.test(textContent ?? ''));
+  const close = row?.querySelector<HTMLButtonElement>('[aria-label="Dismiss notification"]');
+  assert.ok(close, `the message ${text} can be closed`);
+  act(() => close.click());
+}
 function editProperty(modelId: string, expressId = 1, value = 'EI60'): void {
   act(() => {
     if (!state().mutationViews.has(modelId)) state().registerMutationView(modelId, new MutablePropertyView(null, modelId));
@@ -144,13 +151,13 @@ describe('Refresh from the edit to the exported file (#14860)', () => {
 describe('An edited schedule with the Gantt panel open (#14860)', () => {
   const tasks = () => state().scheduleData?.tasks.map(({ name }) => name);
 
-  /** Two models with the Gantt panel open, the second active and with an edited schedule. */
-  async function openWithSchedule(): Promise<void> {
+  /** Two models with the Gantt panel open, the second active and with an edited schedule, from its file (42) or generated here (0). */
+  async function openWithSchedule(expressId = 42): Promise<void> {
     save('a.ifcx'); save('b.ifcx');
     await open(['a.ifcx', 'b.ifcx'], { gantt: true });
     act(() => {
       state().setActiveModel('b.ifcx');
-      state().setScheduleData({ hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [], tasks: [{ expressId: 42, globalId: 'task', name: 'Pour',
+      state().setScheduleData({ hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [], tasks: [{ expressId, globalId: 'task', name: 'Pour',
         isMilestone: false, childGlobalIds: [], productExpressIds: [1], productGlobalIds: [], controllingScheduleGlobalIds: [] }] });
       state().updateTask('task', { name: 'Cast' });
     });
@@ -158,8 +165,8 @@ describe('An edited schedule with the Gantt panel open (#14860)', () => {
   }
 
   /** Refresh, where the model with the edited schedule fails to load, and the other one has a schedule of its own. */
-  async function refreshWithoutTheSecond(): Promise<File> {
-    await openWithSchedule();
+  async function refreshWithoutTheSecond(expressId?: number): Promise<File> {
+    await openWithSchedule(expressId);
     const file = disk.get('b.ifcx')!;
     const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
     await refresh();
@@ -210,14 +217,43 @@ END-ISO-10303-21;`;
     assert.deepEqual(tasks(), ['Excavate'], 'the panel follows the active model again');
   });
 
-  it('makes room for the schedule of the other model once the message is closed', async () => {
+  it('goes when the message is closed, and the panel shows the schedule of the other model', async () => {
     await refreshWithoutTheSecond();
-    act(() => { for (const { id } of getToasts()) dismiss(id); });
-    act(() => state().setActiveModel(null));
-    await settle();
-    act(() => state().setActiveModel('a.ifcx'));
+    closeMessage(/Could not load again/);
     await settle();
     assert.deepEqual(tasks(), ['Excavate']);
+    assert.equal(state().scheduleIsEdited, false);
+    assert.equal(state().scheduleUndoStack.length, 0);
+  });
+
+  it('waits for Retry also when the last open model is removed', async () => {
+    const file = await refreshWithoutTheSecond(0);
+    act(() => { for (const id of [...state().models.keys()].filter(isOpen)) state().removeModel(id); });
+    await settle();
+    assert.deepEqual(tasks(), ['Cast']);
+
+    reads(file, SAMPLE);
+    act(() => button('Retry')!.click());
+    await waitFor(() => isOpen('b.ifcx') && !state().loading, 'the file is loaded');
+    await settle();
+    assert.deepEqual(tasks(), ['Cast']);
+    assert.equal(state().scheduleSourceModelId, 'b.ifcx');
+  });
+
+  it('highlights no element of another model while its own is not open', async () => {
+    await refreshWithoutTheSecond();
+    act(() => state().setSelectedTaskGlobalIds(['task']));
+    await settle();
+    assert.deepEqual([...state().selectedEntityIds], []);
+  });
+
+  it('counts on its own, next to the other edits of its model', async () => {
+    await openWithSchedule();
+    editProperty('b.ifcx');
+    save('b.ifcx', `${SAMPLE} `);
+    await refresh();
+    assert.match(document.body.textContent ?? '', /Refreshing discards 2 unexported changes/);
+    await answer('Cancel');
   });
 
   it('is kept, with its undo history, when its file did not change', async () => {
@@ -275,6 +311,16 @@ describe('Refresh in a shared room (#14860)', () => {
       assert.equal(state().georefMutations.has('a.ifcx'), false, 'the edit is gone here');
       assert.equal(shared(), before);
       assert.equal(sent, 0, 'nothing was sent');
+
+      act(() => state().setGeorefField('b.ifcx', 'mapConversion', 'eastings', 7));
+      const file = disk.get('b.ifcx')!;
+      const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
+      await refresh();
+      assert.equal(state().georefMutations.has('b.ifcx'), true, 'the edit waits for Retry');
+      sent = 0;
+      closeMessage(/Could not load again/);
+      assert.equal(state().georefMutations.has('b.ifcx'), false, 'and goes with the message');
+      assert.equal(sent, 0, 'nothing was sent then either');
     } finally { detach(); session.dispose(); doc.destroy(); }
   });
 });
@@ -309,6 +355,45 @@ describe('When a model does not load again (#14860)', () => {
     });
   }
 
+  it('closing the message gives the edits up, and Retry on the error card with them', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    act(() => useViewerStore.setState({ georefMutations: new Map([['b.ifcx', { mapConversion: { eastings: 5 } }]]) }));
+    assert.ok(state().lastLoadRetry, 'the error card offers Retry');
+    closeMessage(/Closing this message discards them/);
+    assert.deepEqual(edited(), []);
+    assert.equal(state().mutationViews.has('b.ifcx'), false);
+    assert.equal(state().georefMutations.has('b.ifcx'), false);
+    assert.equal(state().undoStacks.get('b.ifcx')?.length ?? 0, 0);
+    assert.equal(state().lastLoadRetry, null, 'nothing is left to bring back');
+  });
+
+  it('later errors do not push the offer off the screen', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    const { toast } = await import('@/components/ui/toast');
+    act(() => { for (const error of ['one', 'two', 'three', 'four']) toast.error(error); });
+    assert.ok(button('Retry'), 'Retry is still offered');
+    assert.deepEqual(messages().slice(1), ['three', 'four']);
+    assert.deepEqual(edited(), ['b.ifcx']);
+  });
+
+  it('opening another file ends the offer, and nothing is loaded into its session', async () => {
+    const file = await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    act(() => useViewerStore.setState({ georefMutations: new Map([['b.ifcx', { mapConversion: { eastings: 5 } }]]) }));
+    const retry = state().lastLoadRetry;
+    assert.ok(retry, 'the error card offers Retry');
+    reads(file, SAMPLE);
+    save('c.ifcx');
+    await act(async () => { await loadFile(disk.get('c.ifcx')!, { kind: 'primary', modelId: 'c.ifcx' }, { sourceHandle: handle('c.ifcx') }); });
+    await waitFor(() => state().models.get('c.ifcx')?.sourceContentHash !== undefined, 'the other file is open');
+    assert.equal(button('Retry'), undefined, 'the offer is gone');
+
+    await act(async () => { retry(); });
+    await waitFor(() => !state().loading, 'nothing is loading');
+    assert.deepEqual([...state().models.keys()], ['c.ifcx']);
+    await refresh();
+    assert.ok(messages().includes('Refreshed "c.ifcx"'), 'Refresh is not held up by the other session');
+  });
+
   it('Refresh works again when the message was closed, and nothing waits for a Retry that is not offered', async () => {
     await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     const { modelsAwaitingRefreshRetry } = await import('@/lib/refresh-retry');
@@ -340,7 +425,7 @@ describe('When a model does not load again (#14860)', () => {
     const file = await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     assert.equal(isOpen('b.ifcx'), false);
     assert.match(messages().join(' '), /Refreshed 1 model(?!s)/);
-    assert.match(messages().join(' '), /Could not load again: "b\.ifcx".*Opening the files again does not/);
+    assert.match(messages().join(' '), /Could not load again: "b\.ifcx".*Opening the files again does not\. Closing this message discards them/);
     assert.deepEqual(edited(), ['b.ifcx']);
 
     reads(file, SAMPLE);

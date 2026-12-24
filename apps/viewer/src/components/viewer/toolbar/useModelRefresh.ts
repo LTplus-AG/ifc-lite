@@ -11,16 +11,17 @@ import type { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useTranslation } from '@/i18n';
 import { collectChangedModels } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
-import { isNativeWorkflowBusy, startWorkflowRun } from '@/lib/flow/run-session';
+import { isFederationRebuilding, isNativeWorkflowBusy, startWorkflowRun } from '@/lib/flow/run-session';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
-import { modelsAwaitingRefreshRetry, offerRefreshRetry, reportRefreshRetried } from '@/lib/refresh-retry';
+import { modelsAwaitingRefreshRetry, offerRefreshRetry, refreshSession, reportRefreshRetried } from '@/lib/refresh-retry';
 import { readFreshFile } from '@/services/file-system-access';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { modelHasMutationFootprint } from '@/store/slices/modelSlice.lifecycle';
 import { hasPendingScheduleEdits } from '@/store/slices/pending-outside-view';
+import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
 
 type Target = FederatedModel & { sourceHandle: FileSystemFileHandle };
 interface Read { model: Target; fresh: File }
@@ -30,10 +31,12 @@ const quoted = (reads: readonly { model: Target }[]) => reads.map(({ model }) =>
 /** Unsaved changes per model: property edits, georeference edits and the schedule, edited or generated. */
 function unsavedChanges(): Map<string, number> {
   const state = useViewerStore.getState();
-  const counts = new Map(collectChangedModels(state).models.map(({ id, changeCount }) => [id, changeCount]));
+  const { models, scheduleTargetModelId } = collectChangedModels(state);
+  const counts = new Map(models.map(({ id, changeCount }) => [id, changeCount]));
   // Work that no export can write is not counted there, but it is lost all the same.
   for (const id of state.models.keys()) {
-    if (!counts.has(id) && (state.mutationViews.get(id)?.hasPendingChanges() || hasPendingScheduleEdits(state, id))) counts.set(id, 1);
+    if (!counts.has(id) && state.mutationViews.get(id)?.hasPendingChanges()) counts.set(id, 1);
+    if (id !== scheduleTargetModelId && hasPendingScheduleEdits(state, id)) counts.set(id, (counts.get(id) ?? 0) + (countGeneratedTasks(state.scheduleData) || 1));
   }
   return counts;
 }
@@ -72,19 +75,35 @@ function isLoaded(modelId: string): boolean {
 }
 
 /**
- * Close every model, and drop what names the elements of these ones by record number: their edits, the undo
- * history and their schedule. In this order: a discarded georeference of an open model would be sent to a shared room.
+ * Drop what names the elements of these models by record number: their edits, the undo history and their schedule.
+ * Only once they are closed: a discarded georeference of an open model would be sent to a shared room.
  */
+function dropEdits(modelIds: readonly string[], scheduleOwner: string | null): void {
+  const state = useViewerStore.getState();
+  // As a whole: `clearMutations` drops the generated tasks of a schedule, but not the edits of one from the file.
+  if (modelIds.some((id) => id === scheduleOwner)) state.setScheduleData(null);
+  for (const id of modelIds) {
+    state.clearMutations(id);
+    state.clearMutationView(id);
+  }
+}
+
+/** Close every model, and drop the edits of these ones. */
 function closeModels(withoutEdits: readonly { model: Target }[]): void {
   const state = useViewerStore.getState();
   const owner = state.scheduleSourceModelId ?? collectChangedModels(state).scheduleTargetModelId;
   state.clearAllModels();
-  // As a whole: `clearMutations` drops the generated tasks of a schedule, but not the edits of one from the file.
-  if (withoutEdits.some(({ model }) => model.id === owner)) state.setScheduleData(null);
-  for (const { model } of withoutEdits) {
-    state.clearMutations(model.id);
-    state.clearMutationView(model.id);
-  }
+  dropEdits(withoutEdits.map(({ model }) => model.id), owner);
+}
+
+/** The person closed the message with Retry: the work that waited for it goes, and with it Retry on the error card. */
+function giveUp(waiting: readonly string[], retry: () => void): void {
+  const { models, scheduleSourceModelId, lastLoadRetry, setLastLoadRetry } = useViewerStore.getState();
+  const closed = waiting.filter((id) => !models.get(id)?.ifcDataStore);
+  // A retry that runs has the work already, and says itself what became of it.
+  if (closed.length === 0 || isFederationRebuilding()) return;
+  dropEdits(closed, scheduleSourceModelId);
+  if (lastLoadRetry === retry) setLastLoadRetry(null);
 }
 
 /**
@@ -175,9 +194,10 @@ export function useModelRefresh(
       const message = [
         t('notices.reload.failed', { files: quoted(failed) }),
         losing.length > 0 && t('notices.reload.discarded', { edited: quoted(losing) }),
-        waiting.length > 0 && t('notices.reload.onlyRetry', { edited: quoted(waiting) }),
+        retry && waiting.length > 0 && t('notices.reload.onlyRetry', { edited: quoted(waiting) }),
       ].filter(Boolean).join(' ');
-      if (retry) offerRefreshRetry(message, t('common.retry'), waiting.map(({ model }) => model.id), retry);
+      const waitingIds = waiting.map(({ model }) => model.id);
+      if (retry) offerRefreshRetry(message, t('common.retry'), waitingIds, retry, () => giveUp(waitingIds, retry));
       else toast.error(message);
     };
     if (targets.length === 1) {
@@ -206,11 +226,15 @@ export function useModelRefresh(
     }
 
     const { activeModelId } = useViewerStore.getState();
+    const session = refreshSession();
     /** Load these files under the ids their models had, so the edits that are left apply to them again. */
     const load = async (list: readonly Read[], close?: () => void): Promise<void> => {
       const failed: Read[] = [];
       // Also of the error card, so that every retry holds the lease and has one outcome.
-      const retry = () => { if (!refuseWhileWorkflowBusy(t)) void load(failed.filter(({ model }) => !isLoaded(model.id))); };
+      const retry = () => {
+        if (refreshSession() !== session) return; // another file was opened, and these models do not belong with it
+        if (!refuseWhileWorkflowBusy(t)) void load(failed.filter(({ model }) => !isLoaded(model.id)));
+      };
       // Rebuild from fresh bytes (id + order + state kept), holding the lease like Re-align so a flow run cannot refuse the remaining adds.
       const lease = startWorkflowRun('refresh');
       try {
@@ -224,7 +248,7 @@ export function useModelRefresh(
           if (id === activeModelId && isLoaded(id)) useViewerStore.getState().setActiveModel(id);
         }
       } finally { lease.release(); }
-      reportFailed(failed, retry);
+      reportFailed(failed, refreshSession() === session ? retry : undefined);
       const count = list.filter(({ model }) => isLoaded(model.id)).length;
       if (count === 0) return;
       const message = t('notices.reload.models', { count });

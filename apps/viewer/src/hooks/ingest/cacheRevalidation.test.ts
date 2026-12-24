@@ -80,6 +80,18 @@ it('stands down silently when the newer load already replaced the stale model (L
   assert.deepEqual(notices, [], 'nothing stale is on screen to explain');
 });
 
+it('does not know the contents to be the ones of the file when none was stored with the entry (#14860)', async () => {
+  const model = fixtureModel('tower');
+  getViewerStoreApi().getState().addModel(model);
+  const { hit, hashed } = staleHit();
+  const reloads: string[] = [];
+  const done = revalidateServedCache({ ...hit, expectedHash: undefined }, { reload: async (file) => { reloads.push(file.name); } });
+  hashed('hash-now');
+  await done;
+  assert.equal(isUnconfirmedCacheContent(model.ifcDataStore), true);
+  assert.deepEqual(reloads, [], 'nothing says that the file changed');
+});
+
 for (const [what, hash, unconfirmed] of [['the file is the same', 'hash-at-write', false], ['the file changed', 'hash-now', true], ['the file could not be hashed', undefined, true]] as const) {
   it(`${unconfirmed ? 'does not know' : 'knows'} the contents to be the ones of the file when ${what} (#14860)`, async () => {
     const model = fixtureModel('tower');

@@ -38,8 +38,10 @@ import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { waitFor } from '../test/render.js';
 import { fixtureModel, fixtureModels } from '../test/store-fixture.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
+import type { ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
 
@@ -171,7 +173,7 @@ END-ISO-10303-21;`;
 }
 
 /** Open the same file again: served from the stored copy, into an empty scene. */
-async function reopen(): Promise<Scene> {
+async function reopen(revalidate: (hit: ServedCacheHit) => void = () => {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
   useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null });
@@ -181,7 +183,7 @@ async function reopen(): Promise<Scene> {
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: g => { geometry = g; }, updateModel() {},
     finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
-    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    settleLoadUi() {}, revalidateServedCacheHit: async (hit) => { revalidate(hit); },
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   assert.equal(outcome, 'served', 'the stored copy was used');
@@ -215,6 +217,14 @@ it('#14760 clash detection gets the same shapes, and #14759 the total the same t
   const again = await reopen();
   assert.deepEqual(triangles(again), counted);
   assert.deepEqual(await clashInput(), expected);
+});
+
+it('#14860 a stored copy without a full hash is not taken for the contents of the file', async () => {
+  await firstOpening();
+  const hits: ServedCacheHit[] = [];
+  await reopen((hit) => { hits.push(hit); });
+  await waitFor(() => hits.length > 0, 'the served copy is handed on to be confirmed');
+  assert.equal(hits[0].expectedHash, undefined);
 });
 
 it('#14760 a stored copy that cannot be read refuses the run instead of reporting no clashes', async () => {

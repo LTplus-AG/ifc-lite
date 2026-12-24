@@ -97,7 +97,7 @@ export const noticesEn = {
   'notices.reload.editedMeanwhile': 'The models changed during the refresh, so nothing was replaced. Refresh again.',
   'notices.reload.failed': 'Could not load again: {files}. Retry, or open the files again.',
   'notices.reload.discarded': 'The unexported changes of {edited} are discarded.',
-  'notices.reload.onlyRetry': 'Only "Retry" can bring back the unexported changes of {edited}. Opening the files again does not.',
+  'notices.reload.onlyRetry': 'Only "Retry" can bring back the unexported changes of {edited}. Opening the files again does not. Closing this message discards them.',
   'notices.reload.retryFirst': 'A model that did not load again still has unexported changes. Use "Retry" in the message, or close that message to give the changes up. Then refresh.',
   'notices.reload.discardConfirm': 'Discard and refresh',
   'notices.reload.discardDescription': {

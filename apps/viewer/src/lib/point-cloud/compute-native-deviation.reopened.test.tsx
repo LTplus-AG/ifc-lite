@@ -318,29 +318,25 @@ it('#14770 model changes during async readback refuse with ModelShapesChangedErr
   assert.equal(run.result.bvhTriangles, 72, 'shapeless property edit during readback still succeeds');
 });
 
-it('#14770 respects model visibility for reopened models and federates visible stored models', async () => {
+it('#14770 federates all loaded stored models regardless of visibility, matching first-opening scene meshes', async () => {
   await firstOpening();
   const scene = await reopen();
   const harness = installDeviationRenderer(scene);
-  // A hidden corrupt stored model must neither contribute nor refuse.
-  addStoredModel('broken-hidden', null, false);
-  const withHidden = await computeNativeDeviation(harness.renderer, 1.0);
-  assert.equal(withHidden.result.bvhTriangles, 72);
 
-  // A visible second stored model contributes its triangles.
-  addStoredModel('annex', [wall(1, 30, [1, 0, 0, 1])], true);
-  const withAnnex = await computeNativeDeviation(harness.renderer, 1.0);
-  assert.equal(withAnnex.result.bvhTriangles, 84);
-  assert.deepEqual(withAnnex.result.bounds, { min: [-0.5, 0, -1], max: [31, 1, 1] });
+  // A second stored model contributes its triangles whether shown or hidden, matching collectAllSceneMeshes.
+  addStoredModel('annex', [wall(1, 30, [1, 0, 0, 1])], false);
+  const withHiddenAnnex = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(withHiddenAnnex.result.bvhTriangles, 84);
+  assert.deepEqual(withHiddenAnnex.result.bounds, { min: [-0.5, 0, -1], max: [31, 1, 1] });
 
-  // Hiding every reopened model yields no mesh triangles rather than leaking instanced shapes.
+  // Hiding the primary model to inspect the scan still computes the same complete triangles.
   useViewerStore.getState().setModelVisibility(MODEL, false);
-  useViewerStore.getState().setModelVisibility('annex', false);
-  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), (err: unknown) => {
-    assert.ok(err instanceof NativeDeviationError);
-    assert.equal(err.key, 'deviationPanel.noMeshError');
-    return true;
-  });
+  const allHidden = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(allHidden.result.bvhTriangles, 84);
+
+  // A corrupt loaded stored model refuses cleanly rather than silently computing partial triangles.
+  addStoredModel('broken', null, false);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), UNREADABLE);
 });
 
 it('#14770 COPC LOD chunk refresh reuses the cached complete BVH on a reopened model instead of dropping stored flat meshes', async () => {
@@ -433,39 +429,74 @@ it('#14770 pointclouds.computeDeviation operation succeeds on reopen and refuses
   });
 });
 
-it('#14770 COPC LOD settle refuses to reuse a cached BVH after hiding a contributing model, including queued refreshes', async () => {
+it('#14770 COPC LOD settle keeps reusing the cached BVH after hiding a model, and invalidates to rgb on real changes', async () => {
   await firstOpening();
   const scene = await reopen();
   addStoredModel('annex', [wall(1, 30, [0, 0, 1, 1])], true);
   const harness = installDeviationRenderer(scene);
 
   const initial = await computeNativeDeviation(harness.renderer, 1.0);
-  assert.equal(initial.result.bvhTriangles, 84, 'primary (72) + visible annex (12)');
+  assert.equal(initial.result.bvhTriangles, 84, 'primary (72) + annex (12)');
   assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
 
-  // Hide annex (only changes visibility); a subsequent settled scan chunk must NOT reuse the A+B BVH.
-  const hiddenAnnex = { ...state().models.get('annex')!, visible: false };
-  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', hiddenAnnex) }));
+  // Hide annex (and primary) to inspect the coloured scan: the next settled COPC pass keeps reusing the same BVH.
+  useViewerStore.getState().setModelVisibility('annex', false);
+  useViewerStore.getState().setModelVisibility(MODEL, false);
 
   const sink = createCopcLodSink({ renderer: harness.renderer, handle: { id: 1 } });
-  const revBefore = state().pointCloudDeviationRevision;
-  const dispatchesBefore = harness.bvhUploads;
+  const revAfterInitial = state().pointCloudDeviationRevision;
+  const uploadsAfterInitial = harness.bvhUploads;
   sink.append(
     { id: '3-0-0-0', entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
     { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
   );
   sink.passSettled();
-  // Queue a second refresh immediately behind the first.
-  sink.append(
-    { id: '3-0-0-1', entry: { key: { d: 3, x: 0, y: 0, z: 1 } } } as unknown as CopcLodNode,
-    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
-  );
-  sink.passSettled();
   await new Promise((resolve) => setTimeout(resolve, 25));
 
-  assert.equal(state().pointCloudDeviationRevision, revBefore, 'stale A+B distances are never stamped as current');
-  assert.equal(state().pointCloudDeviationComputed, false, 'stale run is invalidated rather than advertised');
-  assert.equal(harness.bvhUploads, dispatchesBefore);
+  assert.equal(state().pointCloudDeviationRevision, revAfterInitial + 1, 'hiding models keeps the heat map live across COPC refreshes');
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.equal(harness.bvhUploads, uploadsAfterInitial, 'same BVH reused without rebuilding');
+  assert.equal(harness.lastResult?.bvhTriangles, 84);
+
+  // Now perform real changes (edit, placement move, model list change): each must refuse reuse,
+  // clear pointCloudDeviationComputed and reset pointCloudColorMode back to rgb (queued refreshes included).
+  const realChanges: Record<string, () => void> = {
+    'shape edit': () => SHAPE_EDITS['a deletion'](editable()),
+    'placement move': () => place(25, 0),
+    'model list change': () => useViewerStore.setState(({ models }) => { const next = new Map(models); next.delete('annex'); return { models: next }; }),
+  };
+  for (const [what, mutate] of Object.entries(realChanges)) {
+    await firstOpening();
+    const freshScene = await reopen();
+    addStoredModel('annex', [wall(1, 30, [0, 0, 1, 1])], true);
+    const freshHarness = installDeviationRenderer(freshScene);
+    await computeNativeDeviation(freshHarness.renderer, 1.0);
+    assert.equal(state().pointCloudDeviationComputed, true, `${what}: computed before change`);
+    assert.equal(state().pointCloudColorMode, 'deviation', `${what}: colorMode is deviation before change`);
+
+    mutate();
+    const revBefore = state().pointCloudDeviationRevision;
+    const uploadsBefore = freshHarness.bvhUploads;
+    const freshSink = createCopcLodSink({ renderer: freshHarness.renderer, handle: { id: 1 } });
+    freshSink.append(
+      { id: '3-1-0-0', entry: { key: { d: 3, x: 1, y: 0, z: 0 } } } as unknown as CopcLodNode,
+      { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+    );
+    freshSink.passSettled();
+    freshSink.append(
+      { id: '3-1-0-1', entry: { key: { d: 3, x: 1, y: 0, z: 1 } } } as unknown as CopcLodNode,
+      { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+    );
+    freshSink.passSettled();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.equal(state().pointCloudDeviationRevision, revBefore, `${what}: stale distances are never stamped current`);
+    assert.equal(state().pointCloudDeviationComputed, false, `${what}: stale run is invalidated`);
+    assert.equal(state().pointCloudColorMode, 'rgb', `${what}: color mode returns to rgb on invalidation`);
+    assert.equal(freshHarness.bvhUploads, uploadsBefore);
+  }
 });
 
 it('#14770 explicit recompute rebuilds BVH when a remeshed wall keeps vertex 0, origin, IDs and lengths but moves its opposite end', async () => {

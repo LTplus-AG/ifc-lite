@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
 import { OpfsRequestError, OpfsSilenceError } from './opfs-storage-error.js';
 import { STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
@@ -10,7 +11,7 @@ import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
 
 type Kind = OpfsWorkerRequest['kind'];
 type Command = { [K in Kind]: Omit<Extract<OpfsWorkerRequest, { kind: K }>, 'id'> }[Kind];
-type Result<K extends Kind> = Awaited<ReturnType<OpfsStorageController[K]>>;
+type Result<K extends Exclude<Kind, 'makeRoom'>> = Awaited<ReturnType<OpfsStorageController[K]>>;
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
@@ -40,6 +41,7 @@ const TICK_MS = 5_000;
 export class OpfsStorageClient implements UnboundedOpfsLookup {
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
+  private requiredBytes = 0;
   private failure?: Error;
   private closing?: Promise<void>;
   private readonly abort = () => this.dispose();
@@ -134,9 +136,16 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
 
   probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }
   checkWarm(key: string, fileSize: number, lastModified: number) {
+    this.requiredBytes = estimateRequiredOpfsBytes(fileSize);
     return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
   }
-  beginCold(key: string) { return this.request({ kind: 'beginCold', key }); }
+  /** Never fails: a file opens also when no old folder could be removed. */
+  async makeRoom(key: string, requiredBytes: number, full = false): Promise<void> {
+    await this.request({ kind: 'makeRoom', key, requiredBytes, full }).catch((error: unknown) => {
+      if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
+    });
+  }
+  beginCold(key: string) { return this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }); }
 
   /** Only explicitly transferred buffers are relinquished by the caller. */
   async appendScan(batch: AppendScanPayload, transfers: Transferable[] = []): Promise<void> {

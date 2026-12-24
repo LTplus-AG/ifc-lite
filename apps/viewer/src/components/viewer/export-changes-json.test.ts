@@ -209,6 +209,23 @@ test('#14717 a saved overlay that replaces the edits of a view ends its marks', 
   assert.deepEqual(exported(view), [101, 102]);
 });
 
+test('#14806 an edit undone before the edits were saved stays out of both exports after a restore', () => {
+  const view = new MutablePropertyView(null, 'A'), source = { sourceContentHash: '0'.repeat(64) };
+  view.setExpressIdWatermark(ADDED - 1);
+  openA(view);
+  edit(101); undo(); // replaced by the next edit, so no stack knows it any more
+  edit(102); edit(103); undo();
+  add(view); undo();
+  assert.deepEqual(exported(view), [102]);
+  const saved = snapshotOverlay(view, source), again = new MutablePropertyView(null, 'A');
+  restoreOverlay(again, saved, source);
+  openA(again); // a new session: without stacks or marks
+  assert.deepEqual(exported(again), [102]);
+  assert.equal(again.getPropertyValue(103, 'Pset_Test', 'Code'), null);
+  edit(103);
+  assert.deepEqual(exported(again), [102, 103]);
+});
+
 test('#14717 an undo in one model leaves the same saved edit in another model', () => {
   const [a, b] = ['A', 'B'].map(id => new MutablePropertyView(null, id));
   useViewerStore.setState({ models: new Map(['A', 'B'].map(id => [id, fixtureModel(id)])), activeModelId: 'A',

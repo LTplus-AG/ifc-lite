@@ -80,10 +80,11 @@ const readableModels = (models: ViewerState['models'], only?: string) =>
  * the offsets were recorded before. `read` must not publish: only its last, undisturbed attempt returns.
  *
  * The rules were resolved for the models in `since`, by default those on entry, and may name the elements
- * of one that is gone. So a model that is replaced or removed, or whose id range changes, ends the run at once, and no read starts after an edit, a
- * placement change or a model that was added: a ClashRunInterruptedError says so. It also ends a run whose
- * storeys moved during every one of `MAX_READS` reads. A model that is only added does not end a read that
- * is under way. `modelId` names the only model `read` takes elements from; without it, it reads them all.
+ * of one that is gone. So a model that is replaced or removed, whose id range changes, or that gets a new
+ * shape for an element, ends the run at once, and no read starts after an edit, a placement change or a model
+ * that was added: a ClashRunInterruptedError says so. It also ends a run whose storeys moved during every one
+ * of `MAX_READS` reads. A model that is only added does not end a read that is under way. `modelId` names the
+ * only model `read` takes elements from; without it, it reads them all.
  * A ModelShapesUnreadableError stands, whatever else changed, while the model it names is still there.
  */
 export async function atOneStoreyHeight<T>(
@@ -96,6 +97,10 @@ export async function atOneStoreyHeight<T>(
     || [...readable.keys()].some((id) => now.models.get(id)!.maxExpressId !== models.get(id)!.maxExpressId));
   const changed = (now: ViewerState) => now.mutationVersion !== mutationVersion || now.modelPlacement.revision !== revision
     || replaced(now) || (now.models !== models && readableModels(now.models, modelId).size !== readable.size);
+  // An edit made before the run can deliver its new shape during it (#14840). Only that queues a mesh edit; a release or new
+  // colours do not. Reading again would not do: until the viewport swaps it, an old instance still stands beside the new mesh.
+  const reshaped = (now: ViewerState, before: ViewerState) => now.pendingMeshEdits !== null && now.pendingMeshEdits !== before.pendingMeshEdits
+    && [...readable.keys()].some((id) => now.models.get(id)?.geometryResult !== before.models.get(id)?.geometryResult);
   const unreadable = (err: unknown, now: ViewerState) => err instanceof ModelShapesUnreadableError && now.models.has(err.modelId)
     && federationIsCurrent(new Map([...readable].filter(([id]) => id === err.modelId)), now.models);
   for (let reads = 1; ; reads += 1) {
@@ -113,8 +118,8 @@ export async function atOneStoreyHeight<T>(
     let moved = false;
     let gone = false;
     let compared = start.appliedEntityLevelOffsets;
-    const unsubscribe = useViewerStore.subscribe((now) => {
-      if (replaced(now)) { gone = true; return abort(); }
+    const unsubscribe = useViewerStore.subscribe((now, before) => {
+      if (replaced(now) || reshaped(now, before)) { gone = true; return abort(); }
       const drained = waiting && !movesPending(now, modelId);
       const still = sameOffsets(compared, now.appliedEntityLevelOffsets, modelId);
       // The same storeys in a new Map: the next change in the store need not compare them again.

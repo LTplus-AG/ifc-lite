@@ -21,6 +21,7 @@ import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { historyBefore, historyForEntity, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
 import { readPropertyMutation, readPropertyValue, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { statesUnit } from './quantity-explicit-unit.js';
 import { readQuantitiesForEntity, type QuantityOverlayContext } from './quantity-overlay-ops.js';
 import { attributeKey, quantityKey } from './types.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
@@ -56,9 +57,14 @@ function propertyState(row: PropertyMutation | undefined): State {
   return row.operation === 'DELETE' ? ABSENT : set(row.value ?? null, row.valueType, row.unit, row.dataType);
 }
 
-function quantityState(row: QuantityMutation | undefined): State {
+/** Whether an edit took away a unit that the file states. A quantity without one in the file is the same with and without the mark. */
+function unitTaken(overlay: Overlay, entityId: number, setName: string, name: string, removed: boolean | undefined): boolean {
+  return removed === true && statesUnit(findQuantityInBaseSets(overlay.getBaseQuantitiesForEntity(entityId), setName, name));
+}
+
+function quantityState(overlay: Overlay, entityId: number, setName: string, name: string, row: QuantityMutation | undefined): State {
   if (!row) return NONE;
-  return row.operation === 'DELETE' ? ABSENT : set(row.value, row.quantityType, row.unit);
+  return row.operation === 'DELETE' ? ABSENT : set(row.value, row.quantityType, row.unit, unitTaken(overlay, entityId, setName, name, row.unitRemoved));
 }
 
 function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: string, name: string): Slot {
@@ -77,7 +83,7 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
   };
   return {
     key: name,
-    row: () => quantityState(overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
+    row: () => quantityState(overlay, entityId, setName, name, overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
     shown: once(() => {
       const quantity = findQuantityInBaseSets(overlay.quantities?.() ?? readQuantitiesForEntity(overlay, entityId), setName, name);
       return quantity ? set(quantity.value) : ABSENT;
@@ -107,7 +113,7 @@ function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['se
   }];
   const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(side.kind === 'property'
     ? side.entries.map(([key, row]) => [key, propertyState(row)])
-    : side.entries.map(([key, row]) => [key, quantityState(row)]));
+    : side.entries.map(([key, row]) => [key, quantityState(overlay, entityId, setName, key.slice(maskKey.length + 1), row)]));
   const old = rows(before), next = rows(after);
   const others = new Set([...before.otherSets ?? [], ...after.otherSets ?? []].map(([key]) => key));
   for (const key of new Set([...old.keys(), ...next.keys()])) {
@@ -146,15 +152,15 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   // A quantity that keeps the unit of the file has no unit in its row, though the record names it (#14755).
   // A deletion names the type and unit of what it deleted as its own.
   const deleted = type === 'DELETE_PROPERTY' && record.valueType !== undefined;
-  const rows = record.rows;
+  const rows = record.rows, taken = (removed: boolean | undefined) => unitTaken(overlay, entityId, psetName, propName, removed);
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
     before: type.startsWith('CREATE') || (kind === 'quantity' && oldValue === null) ? ABSENT // only a deleted quantity has no old value
       : deleted ? set(oldValue ?? null, record.valueType, record.oldUnit === null ? undefined : record.unit, record.dataType)
       : record.oldValueType !== undefined ? set(oldValue ?? null, record.oldValueType, record.oldUnit ?? undefined, record.oldDataType)
-        : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined),
+        : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined, taken(record.oldUnitRemoved)),
     after: type.startsWith('DELETE') ? ABSENT
-      : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit)
+      : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit, taken(record.unitRemoved))
         : set(newValue ?? null, record.valueType, record.unit, record.dataType),
     file: record.oldFromFile,
     ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),
@@ -252,9 +258,10 @@ export function replayRecorded<T>(
 /** Run a write that is not recorded, and mark the edits it undoes or redoes. With `forgets` it removes all rows of the set. */
 export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, forgets = false): T {
   const [kind, , member] = scope, current = context(), shown = new Map<string, State>();
-  let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined;
+  let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined, baseQuantities: QuantitySet[] | undefined;
   const overlay: Overlay = { ...current, shown,
-    getBasePropertiesForEntity: id => base ??= current.getBasePropertiesForEntity(id), quantities: () => quantities ??= readQuantitiesForEntity(current, entityId) };
+    getBasePropertiesForEntity: id => base ??= current.getBasePropertiesForEntity(id),
+    getBaseQuantitiesForEntity: id => baseQuantities ??= current.getBaseQuantitiesForEntity(id), quantities: () => quantities ??= readQuantitiesForEntity(current, entityId) };
   const edits = recordsOf(overlay, entityId, scope).map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
   if (!edits.length) return write();
 
@@ -282,7 +289,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
   const redoable = candidates(true).filter(edit => at('before', edit)).reverse();
   const result = write();
   shown.clear();
-  base = quantities = undefined;
+  base = quantities = baseQuantities = undefined;
 
   const mark = (rows: Edit[], undone: boolean) => {
     for (const { row } of rows) setMark(overlay.mutationHistory, row, undone);

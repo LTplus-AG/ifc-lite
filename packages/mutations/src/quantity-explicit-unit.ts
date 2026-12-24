@@ -25,7 +25,7 @@ export function keptExplicitUnit(base: Quantity, mutation: QuantityMutation): Pi
   };
 }
 
-const statesUnit = (own: Quantity | undefined): own is Quantity =>
+export const statesUnit = (own: Quantity | undefined): own is Quantity =>
   own !== undefined && (own.explicitUnit !== undefined || own.explicitUnitUnresolved === true);
 
 /**

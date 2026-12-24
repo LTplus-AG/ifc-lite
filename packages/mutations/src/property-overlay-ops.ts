@@ -195,7 +195,7 @@ export function writePropertyOverlay(
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {
     dataType ??= prior.dataType; // kept and named like the unit
-    const original = givenUnit === null ? withFileUnit(prior.renamedFrom, basePsets) : prior.renamedFrom;
+    const original = givenUnit === null ? withFileUnit(prior.renamedFrom, [...basePsets, ...ctx.originalPropertySets(entityId)]) : prior.renamedFrom;
     const property = overlayProperty(original.property.name, { operation: 'SET', value, valueType, unit, dataType }, original.property);
     renamedFrom = { ...original, property, edited: true, unitChanged: original.unitChanged || unit !== undefined };
   }

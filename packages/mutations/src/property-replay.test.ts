@@ -58,6 +58,18 @@ it('brings back the file\'s unit of a renamed property', () => {
   expect(row?.renamedFrom?.unitChanged).not.toBe(true);
 });
 
+it('gives a renamed property the unit of the file again after its source set was detached', () => {
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor(() => [{ name: 'A', globalId: 'a', properties: [
+    { name: 'Gap', type: Real, value: 20, unit: 'mm', unitSiScale: 1e-3 }, { name: 'Note', type: Label, value: 'n' }] }]);
+  view.renameProperty([1], { psetName: 'A', propName: 'Gap' }, { psetName: 'B', propName: 'Space' });
+  view.setProperty(1, 'B', 'Space', 1, Real, 'm');
+  view.deletePropertySet(1, 'A', { globalId: 'a' });
+  view.setProperty(1, 'B', 'Space', 20, Real, null);
+  const space = view.getForEntity(1).flatMap(set => set.properties).find(p => p.name === 'Space');
+  expect(space).toMatchObject({ value: 20, unit: 'mm', unitSiScale: 1e-3 });
+});
+
 it('undoes a record of an earlier version with the type of the edit, also on a target without the new method', () => {
   const view = open(), { oldFromFile, oldValueType, oldUnit, ...record }: Mutation = view.setProperty(1, 'A', 'Count', 6, Integer);
   expect({ oldFromFile, oldValueType, oldUnit }).toEqual({ oldFromFile: true, oldValueType: Integer, oldUnit: null });

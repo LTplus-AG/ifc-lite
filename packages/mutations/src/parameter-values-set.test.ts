@@ -134,7 +134,7 @@ describe('the IfcxParam_Values set', () => {
 
   describe('#14963 with a stored deletion of an ordinary set of the name', () => {
     const install = (v: MutablePropertyView, ...globalIds: string[]) => v.setOnDemandExtractor(() => globalIds.map(globalId =>
-      ({ name: PARAMETER_VALUES_SET, globalId, properties: [{ name: 'length', type: PropertyValueType.Real, value: 2 }] })));
+      ({ name: PARAMETER_VALUES_SET, globalId, properties: [{ name: 'length', type: PropertyValueType.Real, value: globalId === PARAMETER_VALUES_SET ? 2 : 7 }] })));
     const recorded = () => {
       const v = new MutablePropertyView(null, 'm');
       install(v, 'own-gid');

@@ -180,6 +180,21 @@ const FOOT = `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#57);
 #81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#80);
 `;
 
+it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s says that it loses a unit whose record was deleted', async how => {
+  // Without the record, `ft` alone would be read as 0.3048 m, and no unit as metres.
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
+    .replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace("'Length',$,#30,30.", "'Length',$,#81,30."));
+  model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  model.view.deleteEntity(81);
+  const copy = HOW[how](model);
+  const { stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  for (const member of ['Pset_Own.Length', 'Qto_Own.Length']) {
+    const lost = (stats.warnings ?? []).filter(warning => warning.includes('ft (0.3048006 in SI units)') && warning.includes(member));
+    expect(lost, member).toEqual([expect.stringContaining(`(#${copy})`)]);
+  }
+});
+
 it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s takes a unit from the set that has the value, not from a detached namesake', async how => {
   // Both kinds have a second set of the same name: `Length` in millimetres in the first, in that foot in the second.
   const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));

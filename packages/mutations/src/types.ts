@@ -77,8 +77,8 @@ export interface Mutation {
   /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
   oldUnitFromFile?: true | 'unused';
   unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; // SI factor of `oldUnit` and `unit`, when that is the file's unit.
-  /** Unit (for quantities) */
-  unit?: string;
+  oldUnitRemoved?: true; // An edit had removed the unit before this write.
+  unit?: string; // Unit (for quantities)
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */

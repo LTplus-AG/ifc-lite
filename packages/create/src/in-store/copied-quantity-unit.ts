@@ -56,8 +56,8 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
     const record = single(findFileUnit(fileUnits().filter(unit => (unit.siOffset ?? 0) === siOffset), { name, unitType, siScale }));
     // A file can call another size `FOOT`, or two of its units by one name.
     if (record) return !isStandard && !isReference && single(findFileUnit(fileUnits(), { name, unitType })) ? name : `#${record.id}`;
-    // The record is gone or not the only one. Such a name would now give another unit; any other is reported by the export.
-    return isStandard || isReference ? undefined : name;
+    // The record is gone or not the only one. A name with the size in it fits no unit, so the export reports it as lost.
+    return isStandard || isReference ? `${name} (${siScale} in SI units)` : name;
   };
   const unresolved = unresolvedUnits(store, view, owner);
   return {

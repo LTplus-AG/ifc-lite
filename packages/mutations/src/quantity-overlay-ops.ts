@@ -234,6 +234,7 @@ export function writeQuantityOverlay(
     oldUnit: before.oldUnit,
     ...(before.oldUnitFromFile ? { oldUnitFromFile: before.oldUnitFromFile } : {}),
     ...(before.oldUnitSiScale !== undefined ? { oldUnitSiScale: before.oldUnitSiScale } : {}),
+    ...(before.oldUnitRemoved ? { oldUnitRemoved: true } : {}),
     newValue: value,
     quantityType: qType,
     unit: recordedUnit,

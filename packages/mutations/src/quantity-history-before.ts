@@ -17,7 +17,7 @@ export function quantityHistoryBefore(
   quantName: string,
   /** The quantity as the file states it; none when its set was deleted. */
   own: Quantity | undefined,
-): { oldValue: number | null; isUpdate: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; namedUnit?: string } {
+): { oldValue: number | null; isUpdate: boolean; oldQuantityType?: number; oldUnit: string | null; oldUnitFromFile?: Mutation['oldUnitFromFile']; oldUnitSiScale?: number; oldUnitRemoved?: true; namedUnit?: string } {
   // Get old value for undo and to determine CREATE vs UPDATE. An overlay
   // mutation (a prior edit this session) wins; otherwise fall back to the
   // base quantity's own value — `qsetExistsInBase` alone is not enough,
@@ -40,6 +40,7 @@ export function quantityHistoryBefore(
     oldUnit,
     oldUnitSiScale: ownUnitSize(own, oldQuantityType, oldUnit),
     ...(inherited ? { oldUnitFromFile: inherited.fromFile } : {}),
+    ...(existingMutation?.unitRemoved ? { oldUnitRemoved: true } : {}),
     namedUnit,
   };
 }

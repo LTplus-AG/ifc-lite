@@ -10,6 +10,7 @@ import type { PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../types.js';
+import type { AppliedEntityLevelOffsets } from './levelDisplaySlice.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
 import { backupWithout, modelDataPatch, modelGeometry, recolouredGeometry, recolouredModelsPatch } from './dataSlice.modelWrites.js';
 
@@ -128,7 +129,11 @@ export interface DataSlice {
    * lives in the action that produces the entry.
    */
   pendingMeshTranslations: Map<number, [number, number, number]> | null;
+  /** The Exploded lifts the scene still holds while new ones wait in `pendingMeshTranslations`; null when none wait. Read by `sceneLevelY`. */
+  levelOffsetsBeforePending: AppliedEntityLevelOffsets | null;
   setPendingMeshTranslations: (updates: Map<number, [number, number, number]>) => void;
+  /** Queue the moves from the lifts `before` to newly recorded ones. */
+  queueLevelMoves: (moves: Map<number, [number, number, number]>, before: AppliedEntityLevelOffsets) => void;
   clearPendingMeshTranslations: () => void;
   /**
    * Pending per-entity yaw rotations for the renderer. `globalId → {angle
@@ -161,7 +166,7 @@ export interface DataSlice {
   updateCoordinateInfo: (modelId: string | null, coordinateInfo: CoordinateInfo) => void;
 }
 
-export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], [], DataSlice> = (set, _get) => ({
+export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], [], DataSlice> = (set, get) => ({
   // Initial state
   ifcDataStore: null,
   geometryResult: null,
@@ -175,6 +180,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   pendingMeshRemovals: null,
   pendingMeshEdits: null,
   pendingMeshTranslations: null,
+  levelOffsetsBeforePending: null,
   pendingMeshRotations: null,
 
   // Actions
@@ -288,7 +294,11 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     return { pendingMeshTranslations: merged };
   }),
 
-  clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null }),
+  queueLevelMoves: (moves, before) => {
+    set((state) => ({ levelOffsetsBeforePending: state.levelOffsetsBeforePending ?? before }));
+    get().setPendingMeshTranslations(moves);
+  },
+  clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null, levelOffsetsBeforePending: null }),
 
   setPendingMeshRotations: (updates) => set((state) => {
     // Accumulate angles across calls (a drag may bump rotateEntity many times

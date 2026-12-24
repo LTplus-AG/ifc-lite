@@ -128,7 +128,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   useMeshEditDrain({
     rendererRef, isInitialized, gpuRecoveryEpoch, isStreaming, geometry, pendingMeshRemovals, clearPendingMeshRemovals,
     pruneGeometryMeshes, lastGeometryLengthRef, lastGeometryRef, processedMeshIdsRef,
-    geometryReplacementVersion, lastReplacementVersionRef,
+    geometryReplacementVersion, lastReplacementVersionRef, currentLevelY,
   });
 
   // ─── Main geometry effect ────────────────────────────────────────────

@@ -15,6 +15,7 @@
  * length, and this is the same rule.
  */
 
+import { copyLiftedPositions, replacePositions } from '../held-lift.js';
 import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/geometry';
 import { rebaseOriginByRtcDelta } from '@ifc-lite/geometry/rtc-rebase';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
@@ -51,7 +52,7 @@ export interface RotationBaseline {
 
 function captureMesh(mesh: MeshData): MeshBaseline {
   return {
-    positions: new Float32Array(mesh.positions),
+    positions: copyLiftedPositions(mesh.positions),
     normals: mesh.normals && mesh.normals.length > 0 ? new Float32Array(mesh.normals) : undefined,
     origin: mesh.origin ? [...mesh.origin] : undefined,
     localToWorld: mesh.localToWorld ? [...mesh.localToWorld] : undefined,
@@ -371,7 +372,7 @@ export function restore(geometry: Geometry, baseline: RotationBaseline): void {
     // cannot undo, because the baseline is dropped at zero and the mesh is
     // re-streamed with pristine vertices under a rotated origin.
     if (mesh.positions.length === pristine.positions.length) {
-      mesh.positions = new Float32Array(pristine.positions);
+      replacePositions(mesh, copyLiftedPositions(pristine.positions));
       if (pristine.normals) mesh.normals = new Float32Array(pristine.normals);
     }
     // Absent stays absent: a mesh that never carried an origin must not gain a

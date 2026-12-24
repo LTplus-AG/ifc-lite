@@ -487,7 +487,7 @@ describe('a unit named by an edit', () => {
       .map(([name, unit]) => expect.stringContaining(`The unit "${unit}" could not be written for Qto_New.${name} of IfcBeam "Beam" (#${BEAM}).`)));
   });
 
-  it.each([['IFC4X3_ADD2', 'IFC4X3'], ['IFC4', 'IFC4X3'], ['IFC4', 'IFC4']] as const)('gives a number quantity no unit with a dimension (from %s to %s)', async (from, schema) => {
+  it.each([['IFC4X3_ADD2', 'IFC4X3'], ['IFC4', 'IFC4X3']] as const)('gives a number quantity no unit with a dimension (from %s to %s)', async (from, schema) => {
     const model = await open(file().replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${from}'))`));
     for (const [name, unit] of Object.entries({ Record: '#2', Symbol: 'mm' })) model.view.setQuantity(BEAM, 'Qto_New', name, 3, QuantityType.Number, unit);
     const saved = await save(model, { schema });

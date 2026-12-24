@@ -201,7 +201,7 @@ export function generateTypeQuantityCopy(
     const sameKind = entity.type.toUpperCase() === targetType;
     // An edit that repeats the symbol of the quantity's own unit means that unit.
     const named = mutation?.unit !== undefined && !(sameKind && mutation.unit === symbol) ? mutation.unit : undefined;
-    const use = { subject: `${qset.name}.${quantity.name}`, entityId };
+    const use = { subject: `${qset.name}.${quantity.name}`, entityId, quantityType: targetType };
     let copy = replaced(line, 3, quantityValueToken(quantity, pass.countSchema));
     if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
     else if (named !== undefined) {

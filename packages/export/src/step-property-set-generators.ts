@@ -313,7 +313,7 @@ export function generateQuantityAtom(
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
 ): { id: number; line: string } {
   const ifcType = quantityTypeToIfcType(q.type);
-  const use = { subject: `${owner.setName}.${q.name}`, entityId: owner.entityId };
+  const use = { subject: `${owner.setName}.${q.name}`, entityId: owner.entityId, quantityType: ifcType };
   // The unit of a quantity from the file is its `explicitUnit`; `unit` is one an edit named (#14672).
   const unitName = q.unit ?? q.explicitUnit;
   let unitId = keptUnit?.(q, ifcType) ?? null;

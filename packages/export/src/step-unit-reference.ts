@@ -22,6 +22,7 @@ import { decodeNativeSetLine, currentSetLine } from './step-native-set-record.js
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { findLengthUnitReference } from './step-map-unit.js';
+import { omitsQuantityNumber } from './quantity-number-omission.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { escapeStepString, toStepReal } from './step-serialization.js';
 
@@ -32,6 +33,8 @@ export interface UnitUse {
   /** The set and member, for the warning. */
   subject: string;
   entityId: number;
+  /** The class of a quantity. One the finished file leaves out loses no unit; a warning of its own names it (#14882). */
+  quantityType?: string;
   /** The unit's SI factor, when the name was read from a record that gave one. */
   siScale?: number;
   /** A count has no unit, so none is looked for. */
@@ -40,13 +43,15 @@ export interface UnitUse {
   namedOnly?: boolean;
 }
 
+type ReportedUse = Pick<UnitUse, 'subject' | 'entityId' | 'quantityType'>;
+
 export interface UnitWriter {
   /** The express id to write as `Unit`, or `null` for `$`. */
   reference(name: string, use: UnitUse): number | null;
   /** The file's own unit of a value that changed its kind and so lost it. `null` is a unit that is no reference, or cannot be told. */
-  reportDropped(id: number | null, use: Pick<UnitUse, 'subject' | 'entityId'>): void;
+  reportDropped(id: number | null, use: ReportedUse): void;
   /** A unit the source states but nothing can read a name from, so no other record can stand in for it. */
-  reportUnreadable(use: Pick<UnitUse, 'subject' | 'entityId'>): void;
+  reportUnreadable(use: ReportedUse): void;
   /** The records of the units written since the last call. */
   takeLines(): string[];
   /** One warning for each unit that was not written, naming the first few values it belongs to. */
@@ -188,10 +193,12 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
     return null;
   };
 
+  const leftOut = (quantityType: string | undefined) => quantityType !== undefined && omitsQuantityNumber(quantityType, pass.countSchema);
+
   return {
-    reference(name, { measure, subject, entityId, siScale, countOnly, namedOnly }) {
+    reference(name, { measure, subject, entityId, quantityType, siScale, countOnly, namedOnly }) {
       const text = name.trim();
-      if (text === '') return null;
+      if (text === '' || leftOut(quantityType)) return null;
       // Without its project a file has no unit context; the Rust writer leaves the unit out too (#14048).
       if (countOnly || !effective.byType.get('IFCPROJECT')?.length) return lose(text, subject, entityId);
       const unitType = neededUnitType(measure);
@@ -236,11 +243,12 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
       }
       return lose(text, subject, entityId);
     },
-    reportDropped(id, { subject, entityId }) {
+    reportDropped(id, { subject, entityId, quantityType }) {
+      if (leftOut(quantityType)) return;
       const symbol = id === null ? undefined : readFileUnits(ctx.dataStore, [id], asMetadataReadView(ctx.mutationView))[0]?.symbol;
       lose(symbol ?? UNREADABLE, subject, entityId);
     },
-    reportUnreadable({ subject, entityId }) { lose(UNREADABLE, subject, entityId); },
+    reportUnreadable({ subject, entityId, quantityType }) { if (!leftOut(quantityType)) lose(UNREADABLE, subject, entityId); },
     takeLines() {
       const lines = pending;
       pending = [];
@@ -354,7 +362,7 @@ export function keptQuantityUnits(
         return source.unit !== null && pass.willBeEmitted(source.unit) && !pass.withheldRefIds.has(source.unit) ? source.unit : undefined;
       }
       if (!edit) return undefined;
-      ctx.units?.reportDropped(source.unit, { subject: `${setName}.${quantity.name}`, entityId });
+      ctx.units?.reportDropped(source.unit, { subject: `${setName}.${quantity.name}`, entityId, quantityType: ifcType });
       return undefined;
     };
   };

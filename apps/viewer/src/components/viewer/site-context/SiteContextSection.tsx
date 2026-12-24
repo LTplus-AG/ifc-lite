@@ -46,14 +46,49 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
   const inputs = captureSiteContextAnchorInputs(modelId);
   const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
   const [result, setResult] = useState<{ inputs: typeof inputs; starts: number; anchor: SiteContextAnchor | null } | null>(null);
+  const latestRef = useRef({ modelId, starts });
+  latestRef.current = { modelId, starts };
+  const inFlightRef = useRef(false);
+  const rerunPendingRef = useRef(false);
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let live = true;
-    const captured = captureSiteContextAnchorInputs(modelId);
-    void resolveSiteContextAnchor(modelId).then(
-      (anchor) => { if (live) setResult({ inputs: captured, starts, anchor: !anchor.ok && anchor.reason === 'stale' ? null : anchor }); },
-      (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
-    );
-    return () => { live = false; };
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  useEffect(() => {
+    const run = (targetModelId: string, targetStarts: number) => {
+      const captured = captureSiteContextAnchorInputs(targetModelId);
+      inFlightRef.current = true;
+      void resolveSiteContextAnchor(targetModelId).then(
+        (anchor) => {
+          inFlightRef.current = false;
+          if (!mountedRef.current) return;
+          if (rerunPendingRef.current) {
+            rerunPendingRef.current = false;
+            run(latestRef.current.modelId, latestRef.current.starts);
+            return;
+          }
+          setResult({ inputs: captured, starts: targetStarts, anchor: !anchor.ok && anchor.reason === 'stale' ? null : anchor });
+        },
+        (error: unknown) => {
+          inFlightRef.current = false;
+          console.warn('[site-context] anchor resolution failed:', error);
+          if (!mountedRef.current) return;
+          if (rerunPendingRef.current) {
+            rerunPendingRef.current = false;
+            run(latestRef.current.modelId, latestRef.current.starts);
+            return;
+          }
+          setResult({ inputs: captured, starts: targetStarts, anchor: null });
+        },
+      );
+    };
+    if (inFlightRef.current) {
+      rerunPendingRef.current = true;
+      return;
+    }
+    rerunPendingRef.current = false;
+    run(modelId, starts);
   }, [modelId, models, mutations, modelPlacement, override, inputs.placement, starts]);
   if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
   const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';

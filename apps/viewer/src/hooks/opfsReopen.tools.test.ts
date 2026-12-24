@@ -12,11 +12,16 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, it } from 'node:test';
+import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { act, createElement } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MapConversion } from '@ifc-lite/parser';
+import type { Renderer } from '@ifc-lite/renderer';
 import type { ContextSnapshot, SiteContextLayer } from '@ifc-lite/site-context';
+import { dismiss, getToasts } from '../components/ui/toast-store.js';
 import { activeChangesJsonMutations, buildChangesJson } from '../components/viewer/export-changes-json.js';
+import { resetFitForNewGeometry } from '../components/viewer/sceneSnapshotOwnership.js';
+import { SiteContextSection } from '../components/viewer/site-context/SiteContextSection.js';
 import { canonicalRendererPlacement } from '../hooks/ingest/federationCanonicalReference.js';
 import { ensureExactSourceGeometry } from '../lib/appearance/exact-source-geometry.js';
 import { appearanceOwners } from '../lib/appearance/scope.js';
@@ -30,8 +35,10 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { resolveSiteContextAnchor } from '../lib/site-context/site-context-anchor.js';
 import { modelFootprint } from '../lib/site-context/site-context-subject.js';
 import { markWorldwideSubject } from '../lib/site-context/worldwide-context-subject.js';
+import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { cleanup, render, waitFor } from '../test/render.js';
 import {
   disk,
   editable,
@@ -42,19 +49,23 @@ import {
   reopen,
   restoreBrowser,
   roomAndOpening,
+  wall,
 } from '../test/reopened-model-fixture.js';
 import { installScriptedMesher, triangleFor } from '../test/scripted-mesher.js';
 
 before(installBrowser);
 after(restoreBrowser);
+afterEach(() => { cleanup(); });
 beforeEach(() => {
   discardInstancedShards();
   modelRotationBaker.clear();
+  for (const item of getToasts()) dismiss(item.id);
   useViewerStore.setState({
     mutationViews: new Map(),
     modelPlacement: emptyPlacementState(),
     georefMutations: new Map(),
     anchorModelIdOverride: null,
+    siteContextModels: new Map(),
     undoStacks: new Map(),
     redoStacks: new Map(),
     mutationBatchTags: new Map(),
@@ -194,6 +205,75 @@ it('#14770 site-context outline refuses cleanly when stored shapes are unreadabl
   }
 });
 
+it('#14770 site-context anchor serializes repeated placement changes and coalesces concurrent stored reads', async () => {
+  await firstOpening();
+  await reopen();
+  const ref = georeferenceSwiss();
+  const backing = getOpfsAnalysisBacking(ref.model.ifcDataStore);
+  assert.ok(backing);
+
+  let readCalls = 0;
+  let releaseRead!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+  setOpfsAnalysisBacking(ref.model.ifcDataStore, {
+    ...backing,
+    async readMeshes() {
+      readCalls++;
+      await gate;
+      return backing.readMeshes();
+    },
+  });
+
+  const ui = render(createElement(SiteContextSection, { modelId: MODEL }));
+  await waitFor(() => readCalls === 1, 'initial anchor resolution starts one stored read');
+
+  // Repeated placement updates while the read is blocked must not launch extra disk reads.
+  act(() => { rotateModel(Math.PI / 8); });
+  act(() => { rotateModel(Math.PI / 6); });
+  act(() => { rotateModel(Math.PI / 4); });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(readCalls, 1, 'repeated placement updates wait on the in-flight read without starting new disk reads');
+
+  releaseRead();
+  await waitFor(
+    () => ui.querySelector('[data-testid="site-context-refusal"][data-reason="shapes-unreadable"]') !== null,
+    'latest rotated placement is processed once the blocked read settles',
+  );
+  assert.match(ui.textContent ?? '', DISPLACED);
+  assert.equal(readCalls, 1, 'displaced latest placement refuses without a second whole-model disk read');
+  cleanup();
+
+  // Direct concurrent modelFootprint calls on the same reopened model share one stored read.
+  await firstOpening();
+  await reopen();
+  const freshRef = georeferenceSwiss();
+  const freshBacking = getOpfsAnalysisBacking(freshRef.model.ifcDataStore);
+  assert.ok(freshBacking);
+  let sharedCalls = 0;
+  let releaseShared!: () => void;
+  const sharedGate = new Promise<void>((resolve) => { releaseShared = resolve; });
+  setOpfsAnalysisBacking(freshRef.model.ifcDataStore, {
+    ...freshBacking,
+    async readMeshes() {
+      sharedCalls++;
+      await sharedGate;
+      return freshBacking.readMeshes();
+    },
+  });
+  const [p1, p2, p3] = [
+    modelFootprint(freshRef.model, freshRef.frame),
+    modelFootprint(freshRef.model, freshRef.frame),
+    modelFootprint(freshRef.model, freshRef.frame),
+  ];
+  await waitFor(() => sharedCalls === 1, 'concurrent callers enter one shared stored read');
+  releaseShared();
+  const [f1, f2, f3] = await Promise.all([p1, p2, p3]);
+  assert.equal(sharedCalls, 1, 'three concurrent footprint calls share one disk read');
+  assert.ok(f1 && f1.length >= 3);
+  assert.deepEqual(f2, f1);
+  assert.deepEqual(f3, f1);
+});
+
 it('#14770 re-meshing a reopened model hydrates flat shapes, retires the direct snapshot, and keeps instanced shapes', async () => {
   await firstOpening();
   const scene = await reopen();
@@ -245,41 +325,95 @@ it('#14770 re-meshing refuses when a reopened model cannot read its stored copy 
   }
 });
 
-it('#14770 appearance scope and preparation include flat shapes on a reopened model and wait for the scene swap', async () => {
+it('#14770 re-meshing returns stale without posting a toast if the model is removed before a stored read rejects', async () => {
   await firstOpening();
+  await reopen();
+  attachWasmRtcFrame();
+  const current = model();
+  const backing = getOpfsAnalysisBacking(current.ifcDataStore);
+  assert.ok(backing);
+
+  let started = false;
+  let rejectRead!: (error: Error) => void;
+  setOpfsAnalysisBacking(current.ifcDataStore, {
+    ...backing,
+    readMeshes: () => {
+      started = true;
+      return new Promise<MeshData[]>((_resolve, reject) => { rejectRead = reject; });
+    },
+  });
+
+  const pending = requestRemesh(useViewerStore.getState, MODEL, [1], 'shape');
+  await waitFor(() => started, 're-mesh started reading stored shapes');
+
+  useViewerStore.setState({ models: new Map(), geometryResult: null });
+  rejectRead(new Error('disk closed'));
+
+  assert.deepEqual(await pending, { status: 'stale' });
+  assert.equal(getToasts().length, 0, 'no persistent toast is posted for a removed model');
+});
+
+it('#14770 appearance scope, multi-piece scene swap, and camera preservation work on a reopened model', async () => {
+  // Give wall 1 two flat submeshes so partial scene arrival (1 of 2 pieces) is exercised.
+  await firstOpening(OCCURRENCES, [wall(1, 10, [0, 1, 1, 1])]);
   useViewerStore.setState({ selectedEntityId: 1, selectedEntityIds: new Set([1]) });
   const firstOwners = appearanceOwners(state(), MODEL);
   assert.deepEqual(firstOwners.productIds, [1, 2, 5]);
   assert.deepEqual(firstOwners.selectedProductIds, [1]);
 
   const scene = await reopen();
+  const renderer = getGlobalRenderer()!;
+  const device = renderer.getGPUDevice()!;
+  const pipeline = renderer.getPipeline()!;
   assert.equal(scene.hasDirectSnapshot(), true);
   useViewerStore.setState({ selectedEntityId: 1, selectedEntityIds: new Set([1]) });
   const reopenedOwners = appearanceOwners(state(), MODEL);
   for (const id of [1, 2, 5]) assert.ok(reopenedOwners.productIds.includes(id), `flat wall ${id} is in appearance scope after reopen`);
   assert.deepEqual(reopenedOwners.selectedProductIds, [1], 'selected flat wall 1 is eligible for appearance after reopen');
 
-  // Mirror how Viewport's geometry effect publishes hydrated store meshes into the scene on a later commit.
-  let polls = 0;
-  const origGetPieces = scene.getMeshDataPieces.bind(scene);
-  scene.getMeshDataPieces = (id: number): MeshData[] | undefined => {
-    const resident = model().geometryResult.meshes.filter((mesh) => mesh.expressId === id);
-    if (resident.length === 0) return undefined;
-    return ++polls > 2 ? resident : undefined;
-  };
-  try {
-    await ensureExactSourceGeometry(MODEL, [1], new AbortController().signal);
-  } finally {
-    scene.getMeshDataPieces = origGetPieces;
-  }
-  assert.ok(polls > 2, 'waited until the hydrated flat wall entered the scene');
+  const firstAbort = new AbortController();
+  let firstDone = false;
+  const firstPrep = ensureExactSourceGeometry(MODEL, [1], firstAbort.signal).then(() => { firstDone = true; });
+  await waitFor(() => model().geometryResult.meshes.length === 4, 'hydration promotes all flat pieces into the store');
   assert.equal(scene.hasDirectSnapshot(), false, 'direct snapshot flat batches were retired');
   assert.equal(scene.isInstancedEntity(3), true, 'instanced templates stayed intact');
-  assert.deepEqual(
-    model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b),
-    [1, 2, 5],
-    'all flat shapes of the model are resident for preview binding and companions',
+
+  // Real camera-preservation check: the viewport's new-geometry fit reset must keep the reopened camera.
+  let cameraResets = 0;
+  const fitRefs: Parameters<typeof resetFitForNewGeometry>[1] = {
+    cameraFittedRef: { current: true },
+    finalBoundsRefittedRef: { current: true },
+    cameraSnapshotRef: { current: null },
+    geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } } },
+  };
+  resetFitForNewGeometry(
+    { getCamera: () => ({ reset() { cameraResets++; } }) as unknown as ReturnType<Renderer['getCamera']> },
+    fitRefs,
   );
+  assert.equal(cameraResets, 0, 'hydrating a direct snapshot does not reset the camera');
+  assert.equal(fitRefs.cameraFittedRef.current, true);
+  assert.equal(fitRefs.finalBoundsRefittedRef.current, true);
+
+  // Upload only the first of wall 1's two pieces into the real scene: neither the initial run nor a
+  // cancelled-and-retried run may return until the second piece arrives.
+  const wall1Pieces = model().geometryResult.meshes.filter((mesh) => mesh.expressId === 1);
+  assert.equal(wall1Pieces.length, 2);
+  scene.appendToBatches([wall1Pieces[0]], device, pipeline, false);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(firstDone, false, 'preparation waits while only 1 of 2 pieces is in the scene');
+
+  firstAbort.abort();
+  await assert.rejects(() => firstPrep, { name: 'AbortError' });
+
+  let retryDone = false;
+  const retryPrep = ensureExactSourceGeometry(MODEL, [1], new AbortController().signal).then(() => { retryDone = true; });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(retryDone, false, 'a retried preparation still waits for the second piece');
+
+  scene.appendToBatches([wall1Pieces[1]], device, pipeline, false);
+  await retryPrep;
+  assert.equal(retryDone, true);
+  assert.equal(scene.getMeshDataPieces(1)?.length, 2, 'both pieces are in the real scene before binding');
 
   // Unreadable stored copy refuses with the localized message instead of succeeding with empty meshes.
   await firstOpening();
@@ -295,6 +429,16 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
     const artifacts = await buildChangedArtifacts(state(), defaultBuildArtifactsDeps);
     const mutations = activeChangesJsonMutations(MODEL, view.getMutations(), useViewerStore);
     const delta = buildChangesJson(MODEL, 'house.ifc', mutations);
+    const parsedDelta = JSON.parse(delta.content) as {
+      version: number; modelId: string; modelName: string; exportedAt: string;
+      mutations: Array<Record<string, unknown>>;
+    };
+    const normalizedDelta = {
+      version: parsedDelta.version,
+      modelId: parsedDelta.modelId,
+      modelName: parsedDelta.modelName,
+      mutations: parsedDelta.mutations.map(({ id: _id, timestamp: _ts, ...rest }) => rest),
+    };
     const raw = typeof artifacts.files[0]?.content === 'string' ? artifacts.files[0].content : '';
     const dataSection = raw.slice(raw.indexOf('DATA;'));
     return {
@@ -302,8 +446,8 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
       fileCount: artifacts.files.length,
       ext: artifacts.files[0]?.ext,
       dataSection,
-      mutationCount: mutations.length,
-      deltaHasEdit: delta.content.includes('EI60'),
+      deltaFilename: delta.filename,
+      delta: normalizedDelta,
     };
   };
 
@@ -312,7 +456,7 @@ it('#14770 export changes writes the same STEP file and JSON delta after reopeni
   assert.equal(first.skipped.length, 0);
   assert.equal(first.fileCount, 1);
   assert.equal(first.ext, 'ifc');
-  assert.equal(first.deltaHasEdit, true);
+  assert.equal(first.delta.mutations.length, 1);
   assert.match(first.dataSection, /EI60/);
 
   await reopen();

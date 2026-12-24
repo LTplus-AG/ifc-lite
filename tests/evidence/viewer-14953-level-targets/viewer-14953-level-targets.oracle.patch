@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/level-targets.ts b/apps/viewer/src/lib/level-targets.ts
+--- a/apps/viewer/src/lib/level-targets.ts
++++ b/apps/viewer/src/lib/level-targets.ts
+@@ -30,6 +30,7 @@ function geometryRefsOf(model: FederatedModel): Map<number, object> {
+   const meshes = model.geometryResult?.meshes, repeated = model.geometryResult?.instancedGeometryHashes, gpu = getGpuParametricEntityIds(model.id);
+   const inputs = [model.idOffset, meshes, meshes?.length, repeated, repeated?.size, gpu, gpu?.size, gpuParametricRevision(model.id)];
+   const last = keptRefs.get(model);
++  if (last && sameInputs(last.inputs, inputs)) return last.refs;
+   const refs = modelGeometryRefs(model);
+   keptRefs.set(model, { inputs, refs });
+   return refs;

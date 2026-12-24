@@ -48,7 +48,8 @@ export function captureSettledGeometry(state: ViewerState) {
   }
 
   const preserve = (buffer: Float32Array) => {
-    if (buffers.has(buffer)) return;
+    // Nothing is written to an empty one, and a released mesh is known by it (#14908).
+    if (buffer.length === 0 || buffers.has(buffer)) return;
     buffers.set(buffer, buffer.slice());
     bufferRevision++;
   };

@@ -169,7 +169,7 @@ export function bindTileLayerIndex(args: {
     onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
   });
-  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal);
+  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost);
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

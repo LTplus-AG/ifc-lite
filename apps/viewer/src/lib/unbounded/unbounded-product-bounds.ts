@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isStorageLost } from './opfs-storage-error.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
 import { isPermanentTileBudgetError, type MeasuredBounds, type ProductBounds, type TileDemand } from './unbounded-tile-demand.js';
 
@@ -32,10 +33,12 @@ function union(a: ProductBounds | null, b: ProductBounds | null): ProductBounds 
   };
 }
 
-/** Offer the bounds of elements on `store` for as long as `session` lives. */
+/** Offer the bounds of elements on `store` for as long as `session` lives. Measuring looks up references in
+ * the stored index, so it can be the first to find that gone: `onStorageLost` then has to end `session`. */
 export function bindProductBounds(
   store: Pick<UnboundedDataStore, 'productBounds'>, demand: Pick<TileDemand, 'meshProductBounds'>,
   originYup: readonly [number, number, number], session: AbortSignal,
+  onStorageLost: (error: Error) => void,
 ): void {
   // The demand queues one bounds job at a time, so a request waits for the one it replaces.
   let last: Promise<unknown> = Promise.resolve();
@@ -55,6 +58,13 @@ export function bindProductBounds(
           measured = await demand.meshProductBounds(part, originYup, either);
         } catch (error) {
           if (signal.aborted || session.aborted) throw error;
+          if (error instanceof Error && isStorageLost(error)) {
+            // The session names the reason. Until it has ended, the caller would take this for a fault of the selection.
+            const ended = new Promise(resolve => { session.addEventListener('abort', resolve, { once: true }); });
+            onStorageLost(error);
+            await ended;
+            throw session.reason;
+          }
           if (deadline.aborted) {
             if (!found.box) throw error;
             return { ...found, unread: found.unread + left };

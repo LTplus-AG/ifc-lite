@@ -10,6 +10,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../../packages/renderer/src/camera.js';
 import { toast } from '@/components/ui/toast.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
+import { OpfsRequestError } from '@/lib/unbounded/opfs-storage-error.js';
 import { encodeTilePayload } from '@/lib/unbounded/tile-codec.js';
 import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js';
 import { bindTileLayerIndex } from '@/lib/unbounded/unbounded-layer-binding.js';
@@ -134,17 +135,19 @@ function streamedModel(selected: { id: number | null; ids: Set<number> }, option
   const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
     lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
   });
-  const session = new AbortController();
+  const session = new AbortController(), lost: Error[] = [];
   if (options.indexed !== false) {
     store.updateIndex(new EntityBlockIndex(64), 1000, 1);
     bindTileLayerIndex({
       layer: { setHlodBoxes() {}, setOnCameraFrame() {}, hasTile: () => false }, renderer: { requestRender() {} },
       isActiveLayer: () => true, store, tiles: [], boundsMinYup: CITY.min, boundsMaxYup: CITY.max, meshers, opfs: {},
       signal: session.signal, onWarning: assert.fail,
+      // The real session ends a moment later too, not within this call.
+      onStorageLost: (error: Error) => { lost.push(error); void Promise.reject(error).catch(() => session.abort()); },
     } as unknown as Parameters<typeof bindTileLayerIndex>[0]);
   }
   useViewerStore.getState().updateModel('large', { ifcDataStore: store });
-  return { ...view, meshed, session };
+  return { ...view, meshed, session, lost };
 }
 
 function toasts() {
@@ -318,6 +321,19 @@ for (const [name, ids, message] of [
     assert.deepEqual(view.settledTarget(), ids[0] === 448 ? [102, 2, 50] : before);
   });
 }
+
+it('stored files that are gone end the session instead of blaming the selection (#14750, #14704)', async () => {
+  const shown = toasts(), logged = mock.method(console, 'error', () => {});
+  const gone = new OpfsRequestError('A requested file could not be found', 'lookupTileSideData', 'NotFoundError');
+  const view = streamedModel({ id: 448, ids: new Set() }, { mesh: async () => { throw gone; } });
+  const before = view.settledTarget();
+  assert.equal(await view.callbacks.frameSelection?.(), false);
+  assert.deepEqual(view.lost, [gone], 'the session hears of it once');
+  assert.ok(view.session.signal.aborted);
+  assert.deepEqual(shown, [], 'the session shows its own message with Retry');
+  assert.equal(logged.mock.callCount(), 0);
+  assert.deepEqual(view.settledTarget(), before);
+});
 
 for (const end of ['the model or its 3D view goes away', 'something else is selected'] as const) {
   it(`Frame ends without a message when ${end} (#14750)`, async () => {

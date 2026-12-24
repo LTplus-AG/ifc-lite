@@ -71,7 +71,7 @@ it('measures a moved and turned instance while its tile is being loaded (#14750)
     },
   );
   const store: Pick<UnboundedDataStore, 'productBounds'> = { productBounds: null };
-  bindProductBounds(store, demand, [50, 1, -25], session.signal);
+  bindProductBounds(store, demand, [50, 1, -25], session.signal, assert.fail);
   demand.update([0, 1, 20], 800);
   await setImmediate();
   assert.deepEqual(tasks, [[100, 101]], 'its tile is being read');

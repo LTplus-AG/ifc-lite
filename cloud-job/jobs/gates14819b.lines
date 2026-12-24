@@ -1,0 +1,7 @@
+pnpm --filter @ifc-lite/export exec vitest run
+pnpm --filter @ifc-lite/cli exec vitest run
+pnpm exec turbo typecheck --filter=@ifc-lite/export --filter=@ifc-lite/cli
+node scripts/check-api-surface.mjs
+node scripts/check-source-text-assertions.mjs --base a789fdadff71018fa4ca7d69fefd6230a441608e
+pnpm lint
+CI=1 node scripts/check-test-revert-oracle.mjs --base a789fdadff71018fa4ca7d69fefd6230a441608e --ci

@@ -410,3 +410,72 @@ fn a_triangle_without_area_is_not_crossed() {
         assert_eq!(crossings(&[*t], origin, PARITY_RAY_DIR, 1e-9), 0, "{t:?}");
     }
 }
+
+/// A 25 mm panel `y` metres from the origin, snapped to the kernel grid as the router
+/// hands it over, and an opening that ends `short` metres before its outer face.
+fn panel_and_opening(y: f64, short: f64) -> (Mesh, Mesh) {
+    let solid = |min: [f64; 3], max: [f64; 3], place: fn(f64) -> f64| {
+        crate::GeometryRouter::make_box_mesh(Point3::from(min.map(place)), Point3::from(max.map(place)))
+    };
+    let single = |c: f64| f64::from(c as f32);
+    (
+        solid([0.0, y, 0.0], [5.07, y + 0.025, 2.39], |c| crate::kernel::mesh_bridge::snap(f64::from(c as f32))),
+        solid([0.0, y - 0.05, 0.0], [5.07, y + 0.025 - short, 2.39], single),
+    )
+}
+
+/// #14594: at 43.9775 m the panel's face lies halfway between two grid planes, so the
+/// snap moves it half a cell off the opening's face, and half a cell back ends on it.
+#[test]
+fn an_opening_engulfs_a_panel_whose_face_snapped_half_a_cell_away() {
+    let half_cell = crate::kernel::mesh_bridge::SNAP_GRID * 0.5;
+    let (panel, opening) = panel_and_opening(43.9525, 0.0);
+    let gap = f64::from(panel.bounds().1.y) - f64::from(opening.bounds().1.y);
+    assert_eq!(gap, half_cell, "premise: a tie between two grid planes");
+    let near = 0.475 + half_cell; // A tie close to the origin.
+    // Far out the f32 step takes over from the cell: 7.8 mm at 100 km, where the
+    // retry reaches almost to the middle of the panel.
+    for y in [0.0, near, 33.0, 43.9525, 44.0, 50.0, 60.0, 70.0, 100.0, 200.0, 1.0e3, 1.0e4, 1.0e5] {
+        let (panel, opening) = panel_and_opening(y, 0.0);
+        assert!(opening_engulfs_host_solid(&panel, &opening), "{y} m from the origin");
+    }
+}
+
+/// The wider retry must not swallow a strip the opening leaves.
+#[test]
+fn an_opening_that_leaves_a_thin_strip_engulfs_nothing() {
+    let strips = [(0.0, 1.0e-4), (33.0, 1.0e-4), (43.9525, 1.0e-4), (100.0, 1.0e-4), (1.0e3, 1.0e-3), (1.0e4, 5.0e-3)];
+    for (y, strip) in strips {
+        let (panel, opening) = panel_and_opening(y, strip);
+        assert!(!opening_engulfs_host_solid(&panel, &opening), "{strip} m strip, {y} m from the origin");
+    }
+}
+
+/// Two placements of one face can round to neighbouring f32, on top of the snap. Together
+/// that stays below a whole cell up to 64 m from the origin, where the f32 step is a quarter of it.
+#[test]
+fn an_opening_one_f32_step_short_of_the_panel_still_engulfs_it() {
+    for y in [1.0, 10.0, 33.0, 43.9525, 63.0] {
+        let (panel, mut opening) = panel_and_opening(y, 0.0);
+        let face = opening.bounds().1.y;
+        for p in opening.positions.chunks_exact_mut(3).filter(|p| p[1] == face) {
+            p[1] = face.next_down();
+        }
+        assert!(opening_engulfs_host_solid(&panel, &opening), "{y} m from the origin");
+    }
+}
+
+/// Both faces on the kernel's grid and one cell apart: no snap moved them, so the strip
+/// between them is real. Beyond 64 m a cell is two f32 steps or fewer.
+#[test]
+fn a_strip_of_one_whole_grid_cell_is_not_swallowed_14594() {
+    let cell = crate::kernel::mesh_bridge::SNAP_GRID;
+    for y in [0.0, 1.0, 32.0, 43.0, 64.0, 100.0, 127.0, 128.0, 200.0] {
+        let host = crate::GeometryRouter::make_box_mesh(Point3::new(0.0, y, 0.0), Point3::new(5.0, y + 0.125, 2.0));
+        let opening = |top: f64| crate::GeometryRouter::make_box_mesh(Point3::new(-1.0, y - 1.0, -1.0), Point3::new(6.0, top, 3.0));
+        let short = opening(y + 0.125 - cell);
+        assert_eq!(f64::from(host.bounds().1.y) - f64::from(short.bounds().1.y), cell, "premise: both faces are exact");
+        assert!(!opening_engulfs_host_solid(&host, &short), "{y} m from the origin");
+        assert!(opening_engulfs_host_solid(&host, &opening(y + 0.125)), "{y} m: a flush opening covers it");
+    }
+}

@@ -219,9 +219,10 @@ function onOneSide(box: ArrayLike<number>, limit: number): boolean {
  * two-vertex stand-in spanning its box (`origin` = box minimum in f64, so the
  * corners are exact), every other mesh itself. A shell that reaches across one
  * of the `limits` the pass filters by is stood in for by its decoded positions,
- * which the shell does not keep. Returns `meshes` when it holds no shell.
+ * which the shell does not keep. Without `limits` every shell is stood in for by
+ * its box. Returns `meshes` when it holds no shell.
  */
-export function boundsView(meshes: MeshData[], limits: readonly number[]): MeshData[] {
+export function boundsView(meshes: MeshData[], limits: readonly number[] = []): MeshData[] {
   if (!meshes.some((mesh) => mesh.compact)) return meshes;
   return meshes.map((mesh) => {
     if (!mesh.compact) return mesh;
@@ -243,8 +244,8 @@ export function boundsView(meshes: MeshData[], limits: readonly number[]): MeshD
 /** The part of `CoordinateHandler` a streamed batch goes through. */
 interface BatchBoundsHandler {
   processMeshesIncremental(batch: MeshData[]): void;
-  /** The limits the handler leaves vertices out by, for the next batch. */
-  boundsLimits(): readonly number[];
+  /** The limits the handler leaves vertices out by, for the next batch; none when absent. */
+  boundsLimits?(): readonly number[];
   getOriginShift(): { x: number; y: number; z: number };
   shiftPositions(positions: Float32Array, shift: { x: number; y: number; z: number }): void;
 }
@@ -256,7 +257,7 @@ interface BatchBoundsHandler {
  * shells become ordinary f32 meshes and are shifted like the rest.
  */
 export function processBatchBounds(handler: BatchBoundsHandler, meshes: MeshData[]): void {
-  const view = boundsView(meshes, handler.boundsLimits());
+  const view = boundsView(meshes, handler.boundsLimits?.());
   handler.processMeshesIncremental(view);
   if (view === meshes) return;
   const shift = handler.getOriginShift();

@@ -351,6 +351,22 @@ describe('bounds without decoding', () => {
     expect(standIn({ x: 2_600_000, y: 1_200_000, z: 0 }), 'its three vertices').toBe(3);
   });
 
+  it('stands every shell in by its box for a caller that names no limits', () => {
+    const across = () => adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1]],
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2]] }]);
+    const box = [99_998, 0, 0, 100_001, 5, 1];
+    const world = ([view]: MeshData[]) => Array.from(view.positions, (v, i) => v + view.origin![i % 3]);
+    expect(world(boundsView(across()))).toEqual(box);
+
+    const seen: MeshData[][] = [];
+    processBatchBounds({
+      processMeshesIncremental: (batch) => { seen.push(batch); },
+      getOriginShift: () => ({ x: 0, y: 0, z: 0 }),
+      shiftPositions: () => undefined,
+    }, across());
+    expect(seen.map(world)).toEqual([box]);
+  });
+
   it('decodes each used record once for a bounds pass, and none that no triangle uses', () => {
     const [shell] = adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1], [100_002, 9, 9]],
       normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2], [2, 1, 0]] }]);

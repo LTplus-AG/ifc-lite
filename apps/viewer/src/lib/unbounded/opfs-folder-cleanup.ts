@@ -117,12 +117,12 @@ async function listFolders(base: Directory): Promise<StoredFolder[]> {
  * A tab on an older version takes no lock. When it begins to index the same file again in the middle of a removal, it
  * may lose the files it has already closed. Its model stays whole, and the next visit indexes the file once more.
  */
-async function removeUnused(base: Directory, locks: LockManager, folder: StoredFolder): Promise<void> {
+async function removeUnused(base: Directory, locks: LockManager, folder: StoredFolder, late?: AbortSignal): Promise<void> {
   await locks.request(folderLock(folder.name), { ifAvailable: true }, async lock => {
     if (!lock) return;
     try {
       const dir = await base.getDirectoryHandle(folder.name) as Directory;
-      if ((await inspect(dir))?.lastUsed !== folder.lastUsed) return;
+      if ((await inspect(dir))?.lastUsed !== folder.lastUsed || late?.aborted) return;
       for (const file of CACHE_FILES) {
         await dir.removeEntry(file).catch((error: unknown) => {
           if ((error as { name?: string } | null)?.name !== 'NotFoundError') throw error;
@@ -161,23 +161,28 @@ async function survey(env: StorageEnv, base: Directory): Promise<Survey> {
 
 const sizeOf = (list: StoredFolder[]) => list.reduce((total, folder) => total + folder.bytes, 0);
 
-/** `bytes` have to go, counted from when all folders together had `before` bytes. `choose` tells which, from the front. */
-interface Plan { bytes: number; before: number; choose: (idle: StoredFolder[]) => StoredFolder[] }
+/**
+ * `missing` tells how many bytes still have to go when all folders together have `now` bytes, and `choose` which folders
+ * may, from the front. `own` is the file of a load that has not opened its folder yet.
+ */
+interface Plan { missing: (now: number) => number; choose: (idle: StoredFolder[]) => StoredFolder[]; own?: string }
 
 /**
  * Remove folders until enough has gone, whoever removed it. Everything is looked at again before each folder, so what
- * a removal freed before it failed counts too. Nothing (more) goes once it is clear that it will not be enough.
+ * a removal freed before it failed counts too. Nothing (more) goes once it is clear that it will not be enough, or that
+ * another tab has opened the file of this load.
  */
-async function carryOut(env: StorageEnv, base: Directory, { bytes, before, choose }: Plan, late?: AbortSignal): Promise<void> {
+async function carryOut(env: StorageEnv, base: Directory, { missing, choose, own }: Plan, late?: AbortSignal): Promise<void> {
   const tried = new Set<string>();
-  while (!late?.aborted) {
-    const { all, idle } = await survey(env, base);
-    const missing = bytes - (before - sizeOf(all));
+  for (;;) {
+    const { all, idle, inUse } = await survey(env, base);
+    if (late?.aborted || (own !== undefined && inUse.has(folderLock(own)))) return;
+    const bytes = missing(sizeOf(all));
     const left = choose(idle).filter(folder => !tried.has(folder.name));
-    if (missing <= 0 || sizeOf(left) < missing) return;
+    if (bytes <= 0 || sizeOf(left) < bytes) return;
     const next = left[0]!;
     tried.add(next.name);
-    await removeUnused(base, env.locks, next);
+    await removeUnused(base, env.locks, next, late);
   }
 }
 
@@ -192,40 +197,43 @@ async function planRoom(
   if (quota === undefined || usage === undefined) return null;
   // The storage check comes again after this. It asks the browser for the space, and then writes.
   const short = requiredBytes - (quota - usage), before = sizeOf(all);
+  const missing = (bytes: number) => (now: number) => bytes - (before - now);
   const others = (list: StoredFolder[]) => list.filter(folder => folder.name !== own);
   // Its own finished index is worth keeping: it opens without a scan.
   const forIndex = Math.max(short, full ? OPEN_BYTES : 0);
   if (all.some(folder => folder.name === own && folder.finished) && sizeOf(others(idle)) >= forIndex) {
-    return { bytes: forIndex, before, choose: others };
+    return { missing: missing(forIndex), choose: others, own };
   }
   const bytes = Math.max(short, full ? requiredBytes : 0);
   const ownFirst = (list: StoredFolder[]) => [...list.filter(folder => folder.name === own), ...others(list)];
-  return sizeOf(idle) >= bytes ? { bytes, before, choose: ownFirst } : null;
-}
-
-/** Whether `makeRoom` would do any good. Only looks, so it is safe to ask before anything else about the load is known. */
-export async function canMakeRoom(env: StorageEnv, rootDir: string, own: string, requiredBytes: number, full: boolean): Promise<boolean> {
-  if (!env.locks) return false;
-  return limited(late => Promise.race([
-    openBase(env, rootDir).then(async base => base !== null && await planRoom(env, base, own, requiredBytes, full) !== null),
-    new Promise<boolean>(resolve => { late.addEventListener('abort', () => resolve(false)); }),
-  ]));
+  return sizeOf(idle) >= bytes ? { missing: missing(bytes), choose: ownFirst, own } : null;
 }
 
 /**
- * One tab at a time, or two would each remove a folder where one is enough. A load waits `WAIT_MS` for it. Then it goes
- * on, so nothing more is removed for it but the folder that was begun.
+ * `work` for a load, which waits `WAIT_MS` for it. Then it goes on with `otherwise`, and nothing more is removed for it
+ * but the folder that was begun.
  */
-async function forLoad(env: StorageEnv, rootDir: string, work: (base: Directory, late: AbortSignal) => Promise<void>): Promise<void> {
-  if (!env.locks) return;
-  await limited(late => {
-    const done = env.locks.request(CLEANUP_LOCK, { signal: late }, async () => {
-      const base = await openBase(env, rootDir);
-      if (base) await work(base, late);
-    });
-    return Promise.race([done, new Promise<void>(resolve => { late.addEventListener('abort', () => resolve()); })]);
-  });
+async function forLoad<T>(
+  env: StorageEnv, rootDir: string, otherwise: T, work: (base: Directory, late: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (!env.locks) return otherwise;
+  return limited(late => Promise.race([
+    new Promise<T>(resolve => { late.addEventListener('abort', () => resolve(otherwise)); }),
+    openBase(env, rootDir).then(base => (base ? work(base, late) : otherwise)),
+  ]));
 }
+
+/** One tab at a time, or two would each remove a folder where one is enough. */
+const alone = async <T>(env: StorageEnv, late: AbortSignal, work: () => Promise<T>): Promise<T> =>
+  await env.locks.request(CLEANUP_LOCK, { signal: late }, work);
+
+/**
+ * Whether `makeRoom` would do any good. Only looks, so it is safe to ask before anything else about the load is known.
+ * While another tab removes folders it waits, since that may be all this load needs.
+ */
+export const canMakeRoom = (env: StorageEnv, rootDir: string, own: string, requiredBytes: number, full: boolean): Promise<boolean> =>
+  forLoad(env, rootDir, false, (base, late) =>
+    alone(env, late, async () => await planRoom(env, base, own, requiredBytes, full) !== null));
 
 /**
  * Make `requiredBytes` available for a load of the file `own` by removing the folders that were opened longest ago, or
@@ -233,27 +241,24 @@ async function forLoad(env: StorageEnv, rootDir: string, work: (base: Directory,
  */
 export const makeRoom = (
   env: StorageEnv, rootDir: string, own: string, requiredBytes: number, isFull: () => Promise<boolean>,
-): Promise<void> => forLoad(env, rootDir, async (base, late) => {
+): Promise<void> => forLoad(env, rootDir, undefined, (base, late) => alone(env, late, async () => {
   const plan = await planRoom(env, base, own, requiredBytes, await isFull());
   if (plan) await carryOut(env, base, plan, late);
-});
+}));
 
 /** Make room for the next try of a scan that has just run out of space. It has filled the folder `own` up to there. */
-export async function makeRoomAfterScan(env: StorageEnv, rootDir: string, own: string, requiredBytes: number): Promise<void> {
-  const base = env.locks && await openBase(env, rootDir);
-  if (!base) return;
-  // Now, and not when it is this tab's turn: what others remove until then counts.
-  const all = await listFolders(base), written = all.find(folder => folder.name === own)?.bytes ?? 0;
-  const bytes = written < requiredBytes ? requiredBytes - written : requiredBytes;
-  await forLoad(env, rootDir, (_, late) => carryOut(env, base, { bytes, before: sizeOf(all), choose: idle => idle }, late));
-}
+export const makeRoomAfterScan = (env: StorageEnv, rootDir: string, own: string, requiredBytes: number): Promise<void> =>
+  forLoad(env, rootDir, undefined, async (base, late) => {
+    // Now, and not when it is this tab's turn: what others remove until then counts.
+    const all = await listFolders(base), written = all.find(folder => folder.name === own)?.bytes ?? 0;
+    const goal = sizeOf(all) - (written < requiredBytes ? requiredBytes - written : requiredBytes);
+    await alone(env, late, () => carryOut(env, base, { missing: now => now - goal, choose: idle => idle }, late));
+  });
 
 /** Keep all folders together below `STORED_FOLDERS_TARGET_BYTES`, as far as the ones in use allow. No load waits for this. */
 export async function trimFolders(env: StorageEnv, rootDir: string, own: string): Promise<void> {
   await env.locks?.request(CLEANUP_LOCK, async () => {
     const base = await openBase(env, rootDir);
-    if (!base) return;
-    const before = sizeOf(await listFolders(base));
-    await carryOut(env, base, { bytes: before - STORED_FOLDERS_TARGET_BYTES, before, choose: idle => idle.filter(folder => folder.name !== own) });
+    if (base) await carryOut(env, base, { missing: now => now - STORED_FOLDERS_TARGET_BYTES, choose: idle => idle.filter(folder => folder.name !== own) });
   });
 }

@@ -14,6 +14,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import type { InstanceFrame } from '@ifc-lite/renderer/core';
 import { liftNewInstancedOccurrences } from '@/lib/level-arrival';
 
 export type Move = readonly [number, number, number];
@@ -84,10 +85,11 @@ export function noteInstancesLifted(modelId: string, ids: Iterable<number>, curr
 /**
  * Put a newly decoded `shard` where its elements are: at their storey lift, and a later part of an element that was
  * moved before at the place of the other parts. The stored copy has one move per element, so both must agree.
+ * `frame` is the alignment it is about to be drawn in (`liftNewInstancedOccurrences`).
  */
-export function placeArrivingShard(modelId: string, shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number>): DecodedInstancedShard {
+export function placeArrivingShard(modelId: string, shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number>, frame?: InstanceFrame | null): DecodedInstancedShard {
   const moves = [...listeners].map((listener) => listener.movesOf(modelId)).find(Boolean) ?? new Map<number, Move>();
-  liftNewInstancedOccurrences(shard, currentLevelY, moves);
+  liftNewInstancedOccurrences(shard, currentLevelY, frame, moves);
   return movedShard(shard, moves);
 }
 

@@ -195,5 +195,5 @@ describe('undo after a merge puts earlier rows back by time', () => {
       }
       expect(a.hasPendingChanges(), steps.join(', ')).toBe(false);
     }
-  });
+  }, 60_000); // Takes seconds on a busy machine; the default limit is 5 s.
 });

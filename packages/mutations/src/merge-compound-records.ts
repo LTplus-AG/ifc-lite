@@ -7,6 +7,7 @@
 import type { CompoundInverse } from './compound-inverse.js';
 import type { CompoundRecord } from './compound-recording.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
+import { assertUndoCompatible } from './merge-conflicts.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import type { Mutation } from './types.js';
 
@@ -103,24 +104,26 @@ function rebased(record: CompoundRecord, other: OverlaySnapshot, scales?: Readon
   return { ...record, reindex: [...reindex], inverse: { maps, sets, ...(places && { places }), history, historyLength: null } };
 }
 
-/** The records of both views for the merged one. `scales` moves the positions of the other view's records. */
+/** The records of both views for the merged one. `scales` moves the positions of the other view's records.
+ * Records that an earlier merge brought are in both views: they are the same edits, not overlapping ones. */
 export function mergeCompoundRecords(
   preferred: { state: OverlaySnapshot; records: readonly CompoundRecord[] },
   other: { state: OverlaySnapshot; records: readonly CompoundRecord[] },
   scales: Readonly<Record<PositionField, ReadonlyMap<number, number>>>,
-): CompoundRecord[] {
-  for (const record of other.records) assertSeparate(record, preferred.state);
-  for (const record of preferred.records) assertUndoKeeps(record, preferred.state, other.state);
-  const own = preferred.records.map(record => rebased(record, other.state));
-  const known = new Set(own.flatMap(record => record.written));
-  return [...own, ...other.records.filter(record => !record.written.some(id => known.has(id)))
-    .map(record => rebased(record, preferred.state, scales))];
+): { own: CompoundRecord[]; added: CompoundRecord[] } {
+  const without = (records: readonly CompoundRecord[], known: ReadonlySet<string>) => records.filter(record => !record.written.some(id => known.has(id)));
+  const written = (records: readonly CompoundRecord[]) => new Set(records.flatMap(record => record.written));
+  const added = without(other.records, written(preferred.records)), distinct = without(preferred.records, written(other.records));
+  for (const record of added) assertSeparate(record, preferred.state);
+  for (const record of distinct) assertUndoKeeps(record, preferred.state, other.state);
+  assertUndoCompatible({ state: preferred.state, records: distinct }, { state: other.state, records: added });
+  return { own: preferred.records.map(record => rebased(record, other.state)), added: added.map(record => rebased(record, preferred.state, scales)) };
 }
 
 interface Block { rows: Mutation[]; timestamp: number }
 
 /** The journal in runs that nothing may come between: undo needs the rows of a compound edit next to each other. */
-function journalBlocks(rows: readonly Mutation[], records: readonly CompoundRecord[]): Block[] {
+export function journalBlocks(rows: readonly Mutation[], records: readonly CompoundRecord[]): Block[] {
   const present = new Set(rows.map(row => row.id)), owners = new Map<string, CompoundRecord>();
   // A later edit removed some rows of this one, and its undo puts them back beside a neighbour.
   const incomplete = new Set<CompoundRecord>();
@@ -148,16 +151,24 @@ export function mergeJournals(
   other: readonly Mutation[], otherRecords: readonly CompoundRecord[],
   preferred: readonly Mutation[], preferredRecords: readonly CompoundRecord[],
 ): Mutation[] {
-  const own = new Map(preferred.map(row => [row.id, row]));
+  const own = new Map(preferred.map(row => [row.id, row])), follows = new Map<string, string>();
+  let shared: string | undefined;
   const added = other.filter(row => {
     const known = own.get(row.id);
     if (known && !sameOverlayValue(row, known)) throw new Error('Conflicting overlay history entries.');
+    if (known) shared = row.id;
+    else if (shared !== undefined) follows.set(row.id, shared);
     return !known;
   });
   const left = journalBlocks(added, otherRecords), right = journalBlocks(preferred, preferredRecords), rows: Mutation[] = [];
+  // A row that the other view wrote after a shared one stays behind it, also with the same time.
+  const placed = new Set<string>(), ready = (block: Block) => {
+    const after = follows.get(block.rows[block.rows.length - 1].id);
+    return after === undefined || placed.has(after);
+  };
   for (let i = 0, j = 0; i < left.length || j < right.length;) {
-    const next = j >= right.length || (i < left.length && left[i].timestamp <= right[j].timestamp) ? left[i++] : right[j++];
-    for (const row of next.rows) rows.push(row);
+    const next = j >= right.length || (i < left.length && left[i].timestamp <= right[j].timestamp && ready(left[i])) ? left[i++] : right[j++];
+    for (const row of next.rows) { rows.push(row); placed.add(row.id); }
   }
   return rows;
 }

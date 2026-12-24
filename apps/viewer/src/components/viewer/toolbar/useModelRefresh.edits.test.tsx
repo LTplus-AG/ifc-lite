@@ -424,6 +424,24 @@ describe('When a model does not load again (#14860)', () => {
     assert.doesNotMatch(messages().join(' '), /Could not load again/);
   });
 
+  it('Retry keeps the edits when the file was saved again while the question was open', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    save('b.ifcx', `${SAMPLE} `);
+    await clickRetry();
+    assert.ok(button(DISCARD), 'the person is asked');
+    reads(disk.get('b.ifcx')!, null);
+    act(() => button(DISCARD)!.click());
+    await waitFor(() => !isFederationRebuilding(), 'Retry is done');
+    assert.equal(isOpen('b.ifcx'), false);
+    assert.deepEqual(edited(), ['b.ifcx'], 'the edits still wait');
+    assert.equal(state().undoStacks.get('b.ifcx')?.length, 1, 'with their undo history');
+
+    save('b.ifcx');
+    await clickRetry();
+    assert.ok(isOpen('b.ifcx'), 'with the earlier version back, the file is loaded');
+    assert.deepEqual(edited(), ['b.ifcx']);
+  });
+
   it('closing the message gives the edits up, and Retry on the error card with them', async () => {
     await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     act(() => useViewerStore.setState({ georefMutations: new Map([['b.ifcx', { mapConversion: { eastings: 5 } }]]) }));

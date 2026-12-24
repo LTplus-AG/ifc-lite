@@ -225,6 +225,8 @@ export function useModelRefresh(
               confirmLabel: t('notices.reload.discardConfirm'),
               destructive: true,
             })) return null;
+            // As above: the question can stay open for long, and the edits go only if the file can still be read.
+            if (!await readable(fresh, 1) || refreshSession() !== session) return null;
             losing.push({ ...read, contents });
           }
           if (refreshSession() !== session) return null;

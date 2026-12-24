@@ -12,11 +12,13 @@ import type { ZoneSet } from '@/lib/zones/types';
 import { evictOldest, retainCandidate } from './host-handles';
 import { boundedPage } from './result-limit';
 import { stateRevision } from './state-revision';
-import { invalidInput, stale } from './refusals';
+import { invalidInput, stale, unavailable } from './refusals';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { mutationRefusal } from './mutation-refusal';
 import { findZoneSet } from './authoring-zone-set';
 import { captureZoneExportInputs, sameGeometry, sameModels } from './zone-operation-inputs';
 import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
+import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
 
 const WRITEBACK_STALE = 'Zone/model inputs changed after review.';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
@@ -73,7 +75,13 @@ export const zoneWriteOperations = [
       import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
     assertToolActive(c);
-    await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+    try {
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+    } catch (err) {
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
+    }
     assertToolActive(c);
     const before = useViewerStore.getState();
     const currentModels = (s: ViewerState) => [...s.models].filter(([, model]) => model.ifcDataStore).map(([id]) => id).sort();
@@ -82,12 +90,20 @@ export const zoneWriteOperations = [
     const initialSet = zoneSet(i.set_id);
     if (i.action === 'write') {
       const beforeRev = zoneSetRevision(initialSet);
-      await ensureZoneApportionmentAsync(initialSet);
+      const beforeAssignSig = zoneAssignmentSignature(before.zoneAssignments, initialSet.id);
+      try {
+        await ensureZoneApportionmentAsync(initialSet);
+      } catch (err) {
+        if (err instanceof ModelShapesChangedError) throw stale(err.message);
+        if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+        throw err;
+      }
       assertToolActive(c);
       const after = useViewerStore.getState();
       const liveSet = findZoneSet(i.set_id);
       if (!liveSet || zoneSetRevision(liveSet) !== beforeRev || liveSet.name !== initialSet.name
-        || after.zoneAssignments !== before.zoneAssignments || !sameModels(after.models, before.models)
+        || zoneAssignmentSignature(after.zoneAssignments, initialSet.id) !== beforeAssignSig
+        || !sameModels(after.models, before.models)
         || !sameGeometry(after.geometryResult, before.geometryResult)
         || after.mutationVersion !== before.mutationVersion || after.geometryContentVersion !== before.geometryContentVersion
         || after.modelPlacement.revision !== before.modelPlacement.revision
@@ -116,7 +132,13 @@ export const zoneWriteOperations = [
     if (candidate.action === 'write') {
       const liveSet = findZoneSet(candidate.setId);
       if (!liveSet) throw stale(WRITEBACK_STALE);
-      await ensureZoneApportionmentAsync(liveSet);
+      try {
+        await ensureZoneApportionmentAsync(liveSet);
+      } catch (err) {
+        if (err instanceof ModelShapesChangedError) throw stale(err.message);
+        if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+        throw err;
+      }
       assertToolActive(c);
     }
     validate(candidate);
@@ -133,7 +155,17 @@ export const zoneWriteOperations = [
   viewerOperation<{ set_id: string; zone_id: string }>(meta('zones.geometry.export', 'Build a native GLB geometric section using the same proved-solid exact split service as the panel. Cancellation suppresses artifact publication; an already dispatched native worker may finish.', 'artifact'), {
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, zone_id: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['set_id', 'zone_id'], additionalProperties: false,
   }, async (i, c) => {
-    const { exportZoneGeometry } = await import('@/hooks/useZoneGeometrySplit'); assertToolActive(c);
+    const [{ exportZoneGeometry }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
+      import('@/hooks/useZoneGeometrySplit'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
+    ]); assertToolActive(c);
+    try {
+      await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+    } catch (err) {
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
+    }
+    assertToolActive(c);
     const set = zoneSet(i.set_id), index = set.zones.findIndex(zone => zone.id === i.zone_id); if (index < 0) throw invalidInput('unknown-target', 'Unknown native zone.');
     const { current, release } = captureZoneExportInputs(set);
     try {
@@ -143,6 +175,10 @@ export const zoneWriteOperations = [
       if (!current()) throw stale('Geometry or zones changed during native export. Discarded result.');
       if (!result.ok || !captured) return out({ result, artifact: null });
       const artifact = await c.artifacts.create({ filename: captured.filename, mimeType: 'model/gltf-binary', data: captured.bytes }); return out({ result, artifact });
+    } catch (err) {
+      if (err instanceof ModelShapesChangedError) throw stale(err.message);
+      if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
+      throw err;
     } finally { release(); }
   }),
 ];

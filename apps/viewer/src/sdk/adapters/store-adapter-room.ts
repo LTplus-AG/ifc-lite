@@ -17,6 +17,7 @@ import { roomLayoutCache, undoHead } from '@/lib/rooms/room-layout';
 import { storeyWalls, storeySpaces, storeyOccupancy, storeyRoomGeometryIds } from '@/lib/rooms/storey-rooms';
 import { readRoomModelMeshes } from '@/lib/rooms/stored-room-meshes';
 import { assertBoundInPlace, bindStoredModels, keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { awaitStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
 import { expandAffectedSet } from '@/lib/remesh/affected-set';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
@@ -120,6 +121,7 @@ function createNativeRoomService(store: StoreApi) {
     },
   });
   const prepare = async (modelId: string, storeyId: number, command: RoomCommand): Promise<PreparedRoomCommand> => {
+    await awaitStoredSceneRead();
     const normalized = normalizeMutationModelId(store.getState(), modelId);
     const prepared = await service.prepareRoomCommand(normalized, storeyId, command);
     return { ...prepared, commit: () => {

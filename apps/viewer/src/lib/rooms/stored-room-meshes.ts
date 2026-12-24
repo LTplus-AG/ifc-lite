@@ -23,6 +23,12 @@ import {
   ModelShapesUnreadableError,
   readStoredFlatMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import {
+  awaitStoredSceneRead,
+  storedSceneRead,
+  storedSceneReadRevision,
+  subscribeStoredSceneRead,
+} from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
@@ -137,6 +143,7 @@ function filterRoomFlatMeshes(
 export async function readRoomModelMeshes(
   modelId: string,
 ): Promise<{ storedFlat: readonly MeshData[]; meshes: readonly MeshData[] } | null> {
+  await awaitStoredSceneRead();
   const initial = getViewerState().models.get(modelId);
   if (!initial || !keepsFlatMeshesStored(initial)) return null;
   const stored = await readStoredFlatMeshes(initial);
@@ -170,11 +177,15 @@ function notifyCache(): void {
 
 export function subscribeStoredRoomMeshes(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  const unsubRead = subscribeStoredSceneRead(listener);
+  return () => {
+    listeners.delete(listener);
+    unsubRead();
+  };
 }
 
 export function storedRoomMeshesRevision(): number {
-  return cacheRevision;
+  return cacheRevision + storedSceneReadRevision();
 }
 
 export function clearStoredRoomMeshesCache(): void {
@@ -203,6 +214,9 @@ export type StoredRoomMeshesResult =
  */
 export function resolveStoredRoomMeshes(state: ViewerState, modelId: string): StoredRoomMeshesResult {
   const model = state.models.get(modelId);
+  if (storedSceneRead() && (!model || !model.ifcDataStore || !model.geometryResult)) {
+    return { status: 'loading' };
+  }
   if (!model || !keepsFlatMeshesStored(model)) return { status: 'resident' };
   if (storedShapesDisplaced(state, model)) {
     return { status: 'unavailable', reason: new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced').message };

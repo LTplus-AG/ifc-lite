@@ -11,6 +11,24 @@ import { ModelShapesChangedError } from './stored-flat-meshes';
  */
 
 const reads = new Map<string, Promise<void>>();
+let readRevision = 0;
+const readListeners = new Set<() => void>();
+
+function notifyReadChange(): void {
+  readRevision += 1;
+  for (const listener of readListeners) listener();
+}
+
+/** Subscribe to start/end transitions of in-flight stored-scene reads. */
+export function subscribeStoredSceneRead(listener: () => void): () => void {
+  readListeners.add(listener);
+  return () => { readListeners.delete(listener); };
+}
+
+/** Monotonic revision bumped whenever a stored-scene read begins or settles. */
+export function storedSceneReadRevision(): number {
+  return readRevision;
+}
 
 /** Whether the model's data was published. If not, its scene was withdrawn, and the file may be loaded instead. */
 type EndRead = (published: boolean) => void;
@@ -18,12 +36,17 @@ type EndRead = (published: boolean) => void;
 /** The stored scene of model `id` is drawn. Call the result when the reopen ends; only the first call counts. */
 export function storedSceneDrawn({ id, name }: { id: string; name: string }): EndRead {
   let end!: EndRead;
+  let settled = false;
   const read = new Promise<void>((resolve, reject) => { end = (published) => (published ? resolve() : reject(new ModelShapesChangedError({ id, name }))); });
   read.catch(() => { /* swallow-ok: whoever waits gets it from storedSceneRead */ });
   reads.set(id, read);
+  notifyReadChange();
   return (published) => {
+    if (settled) return;
+    settled = true;
     if (reads.get(id) === read) reads.delete(id); // a later opening keeps its own
     end(published);
+    notifyReadChange();
   };
 }
 
@@ -43,4 +66,10 @@ export function storedSceneRead(signal?: AbortSignal): Promise<unknown> | undefi
     signal.addEventListener('abort', stop, { once: true });
     void all.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
   });
+}
+
+/** Wait until every drawn stored scene has published its data; resolves immediately when none is reading. */
+export async function awaitStoredSceneRead(signal?: AbortSignal): Promise<void> {
+  const pending = storedSceneRead(signal);
+  if (pending) await pending;
 }

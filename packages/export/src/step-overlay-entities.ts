@@ -39,6 +39,7 @@
  */
 
 import { createdRowsSnapshot } from './effective-index-created-rows.js';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -73,6 +74,7 @@ export interface OverlayEntitiesContext {
     schemaVersion: ExportPass['sourceSchema'],
     onRejected?: OnRejected,
     rounded?: RoundedSlots,
+    countSchema?: ExportPass['countSchema'],
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -146,7 +148,7 @@ export function writeOverlayCreatedEntities(
       // Serialize against the AUTHORED layout (`entity.type`); retypeArgTokens
       // then re-lays the tokens out by name up to the effective class.
       const srcTokens = entity.attributes.map(
-        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note)),
+        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note, pass.countSchema)),
       );
       const { tokens } = retypeArgTokens(
         srcTokens,
@@ -158,7 +160,7 @@ export function writeOverlayCreatedEntities(
       argsText = tokens.join(',');
       rounded = retypeRoundedSlots(rounded, entity.type, effectiveType, pass.sourceSchema);
     } else {
-      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded);
+      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded, pass.countSchema);
     }
     // Edits made AFTER the create live in the overlay, never in the
     // authored payload (#2006). The source-iteration pass applies them to
@@ -201,6 +203,7 @@ export function writeOverlayCreatedEntities(
         // prevent, surviving in the one path that had no test.
         (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
         rounded,
+        pass.countSchema,
       );
     }
     // Same copy-on-write narrowing as a source relation (#5794).
@@ -221,7 +224,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(upperType)) {
@@ -232,7 +235,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {

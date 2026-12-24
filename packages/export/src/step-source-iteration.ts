@@ -228,7 +228,7 @@ export function writeSourceEntityLines(
         entityRef.type,
         pass.modifiedAttributes.get(expressId),
         pass.sourceSchema,
-        pass.overlayActive,
+        pass.overlayActive, undefined, pass.countSchema,
       );
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their

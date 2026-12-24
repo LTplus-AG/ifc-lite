@@ -69,6 +69,8 @@ export interface PropertySetContext {
     overlayActive: boolean,
     onRejected?: (attrName: string, reason: string) => void,
   ) => SourceLineMutations;
+  /** `ExportPass.countSchema`: whether a count set directly on a member is whole (#15053). */
+  readonly countSchema?: IfcSchemaVersion;
 }
 
 /**

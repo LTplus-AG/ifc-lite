@@ -69,6 +69,7 @@ impl IfcAPI {
             &mut decoder,
         );
         let (meta, site_origin) = ifc_lite_processing::stream_meta::resolve_full_meta(
+            ifc_lite_processing::stream_meta::MetaMode::SmallFileSingle,
             content,
             pre_pass.project_id,
             pre_pass.site_position,

@@ -23,7 +23,7 @@ impl GeometryRouter {
         content: &[u8],
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        self.sample_rtc_offset(content, decoder)
+        self.sample_rtc_offset(content, None, decoder)
     }
 
     /// Sample RTC translations for an explicit file-ordered list of geometry
@@ -58,26 +58,57 @@ impl GeometryRouter {
         (anchor, count)
     }
 
-    /// The median sampler behind both detectors here, over the canonical window.
+    /// The median sampler behind every whole-file detector here, over the
+    /// canonical window. `units` is set for a file whose projects use different
+    /// units (#14634); each sample is then read in those of its own project, and
+    /// `decoder` is handed back with the scales it came with.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn sample_rtc_offset(
         &self,
         content: &[u8],
+        units: Option<&ProjectUnitMap>,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        // Cap on USABLE samples, not raw jobs: `take` follows `filter_map` so
-        // elements that abstain (origin-placed curve/axis-only reps such as
-        // IfcAlignmentSegment, which return None) do not consume the sample
-        // budget. Otherwise a file that emits 50+ alignment segments before its
-        // real large-coordinate solids would fill the window with abstentions,
-        // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(_id, start, end)| {
-                let entity = decoder.decode_at_uncached(start, end).ok()?;
-                self.sample_element_translation(&entity, decoder)
-            })
-            .take(MAX_SAMPLES)
-            .collect();
-        (!translations.is_empty()).then(|| Self::rtc_offset_from_translations(&translations))
+        // The decoder's own scales, and per other unit group a router. Not
+        // drained: these mesh nothing.
+        let own = units.map(|_| (decoder.length_unit_scale(), decoder.plane_angle_to_radians()));
+        let groups = units.map_or(&[][..], ProjectUnitMap::groups);
+        let routers: Vec<Self> = groups.iter().map(Self::for_units).collect();
+        let mut seeded = None;
+        let mut samples: Vec<(f64, f64, f64)> = Vec::new();
+        for (id, start, end) in file_geometry_spans(content) {
+            let mut router = self;
+            if let (Some(units), Some((length, angle))) = (units, own) {
+                let group = units.group_of(id);
+                if group != seeded {
+                    match group {
+                        Some(group) => groups[group].seed(decoder),
+                        None => decoder.seed_unit_scales(length, angle),
+                    }
+                    seeded = group;
+                }
+                router = group.map_or(self, |group| &routers[group]);
+                if router.length_unit_refused() {
+                    continue;
+                }
+            }
+            if let Ok(entity) = decoder.decode_at_uncached(start, end) {
+                samples.extend(router.sample_element_translation(&entity, decoder));
+            }
+            // Cap on USABLE samples, not raw jobs: elements that abstain
+            // (origin-placed curve/axis-only reps such as IfcAlignmentSegment,
+            // which return None) do not consume the sample budget. Otherwise a
+            // file that emits 50+ alignment segments before its real
+            // large-coordinate solids would fill the window with abstentions,
+            // sample zero positions, and miss the re-basing the solids need.
+            if samples.len() == MAX_SAMPLES {
+                break;
+            }
+        }
+        if let (Some((length, angle)), Some(_)) = (own, seeded) {
+            decoder.seed_unit_scales(length, angle);
+        }
+        (!samples.is_empty()).then(|| Self::rtc_offset_from_translations(&samples))
     }
 
     /// The RTC verdict for `content`: the median over the canonical sample
@@ -106,67 +137,24 @@ impl GeometryRouter {
     /// `None` means neither ladder found a coordinate to judge; `MeshFrame::select`
     /// in `ifc_lite_processing` decides what that means.
     pub fn detect_rtc_offset_for_file(&self, content: &[u8], decoder: &mut EntityDecoder) -> Option<RtcVerdict> {
-        let scale = self.unit_scale();
-        self.detect_rtc_anchor_for_file(content, decoder)
-            .map(RtcVerdict::of_anchor)
-            .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
+        self.detect_rtc_offset_for_projects(content, None, decoder)
     }
 
-    /// [`Self::detect_rtc_offset_for_file`] for a file whose projects use
-    /// different units (#14634): the same window and the same vote, with every
-    /// sample read in the units of its own project. A millimetre project read
-    /// in metres would vote for an origin a thousand times too far out, and
+    /// [`Self::detect_rtc_offset_for_file`] with the `units` of a file whose
+    /// projects differ in them (#14634): the same window and the same vote, with
+    /// every sample read in the units of its own project. A millimetre project
+    /// read in metres would vote for an origin a thousand times too far out, and
     /// every mesh of the file would lose its precision to it.
-    ///
-    /// Leaves `decoder` seeded with the scales it came with.
     pub fn detect_rtc_offset_for_projects(
         &self,
         content: &[u8],
-        units: &ProjectUnitMap,
+        units: Option<&ProjectUnitMap>,
         decoder: &mut EntityDecoder,
     ) -> Option<RtcVerdict> {
-        // Not drained: these mesh nothing.
-        let routers: Vec<Self> = units
-            .groups()
-            .iter()
-            .map(|scales| {
-                let mut router = Self::with_scale(scales.geometry_length_scale());
-                if scales.length_unit_refused.is_some() {
-                    router.refuse_length_unit();
-                }
-                router
-            })
-            .collect();
-        let own = (decoder.length_unit_scale(), decoder.plane_angle_to_radians());
-        let mut seeded = None;
-        let mut samples: Vec<(f64, f64, f64)> = Vec::new();
-        for (id, start, end) in file_geometry_spans(content) {
-            if samples.len() == MAX_SAMPLES {
-                break;
-            }
-            let group = units.group_of(id);
-            if group != seeded {
-                let (length, angle) = group.map_or(own, |group| {
-                    let scales = &units.groups()[group];
-                    (scales.geometry_length_scale(), scales.plane_angle_to_radians)
-                });
-                decoder.seed_unit_scales(length, angle);
-                seeded = group;
-            }
-            let router = group.map_or(self, |group| &routers[group]);
-            if router.length_unit_refused() {
-                continue;
-            }
-            if let Ok(entity) = decoder.decode_at_uncached(start, end) {
-                samples.extend(router.sample_element_translation(&entity, decoder));
-            }
-        }
-        decoder.seed_unit_scales(own.0, own.1);
-        if !samples.is_empty() {
-            return Some(RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&samples)));
-        }
         let scale = self.unit_scale();
-        ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale)
+        self.sample_rtc_offset(content, units, decoder)
+            .map(RtcVerdict::of_anchor)
+            .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
     }
 }
 

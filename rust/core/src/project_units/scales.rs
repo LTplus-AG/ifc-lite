@@ -35,6 +35,11 @@ impl UnitScales {
         if self.length_unit_refused.is_some() { 1.0 } else { self.length_unit_scale }
     }
 
+    /// Have `decoder` read lengths and angles in these units, as geometry does.
+    pub fn seed(&self, decoder: &mut EntityDecoder) {
+        decoder.seed_unit_scales(self.geometry_length_scale(), self.plane_angle_to_radians);
+    }
+
     /// The length unit as [`LengthUnit`]: the data reader's value (main's, an
     /// overflowing factor reading as infinity) plus the refusal geometry must
     /// follow. Never refuses itself.

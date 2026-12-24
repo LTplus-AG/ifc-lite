@@ -8,7 +8,7 @@ use super::{
 };
 use crate::api::IfcAPI;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner, ProjectUnitMap};
-use ifc_lite_processing::stream_meta::{resolve_full_meta, resolve_site_origin, resolve_stream_meta, MetaMode};
+use ifc_lite_processing::stream_meta::{resolve_full_meta, MetaMode};
 use js_sys::Function;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -24,6 +24,7 @@ pub(super) struct ScannedPrepass {
     pub(super) external_styles: bool,
 }
 
+#[inline(never)]
 fn emit_meta(
     api: &IfcAPI,
     content: &[u8],
@@ -33,14 +34,8 @@ fn emit_meta(
     mode: MetaMode,
     units: Option<&ProjectUnitMap>,
 ) -> Result<f64, JsValue> {
-    let (project, site) = (discovery.project_id, discovery.site_position);
-    let (meta_res, site_origin) = match mode {
-        MetaMode::SmallFileSingle => resolve_full_meta(content, project, site, units, decoder),
-        MetaMode::StreamingPartial { .. } => {
-            let meta = resolve_stream_meta(mode, content, project, site, decoder);
-            (meta, resolve_site_origin(&meta, site, decoder))
-        }
-    };
+    let (meta_res, site_origin) =
+        resolve_full_meta(mode, content, discovery.project_id, discovery.site_position, units, decoder);
     api.collect_pipeline_refusals(decoder);
     super::prepass_events::emit_meta(on_event, &meta_res, site_origin)?;
     Ok(meta_res.plane_angle_to_radians)

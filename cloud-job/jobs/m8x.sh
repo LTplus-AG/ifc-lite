@@ -8,6 +8,10 @@ fell() { sed -E "s/$(printf '\033')\[[0-9;]*m//g" "$L/r-$1" | grep -aE '^ *(×|F
 red() { local n=$1 d=$2; shift 2; if git diff --quiet HEAD -- $SRC; then echo "RESULT without-$n: NOTHING WAS CHANGED"; return; fi
   (cd "$d" && "$@") > "$L/r-$n" 2>&1; local c=$?; echo "RESULT without-$n exit=$c (must not be 0) $(pick "$L/r-$n")"; git checkout -q HEAD -- $SRC; }
 B=db3bea1b14160e0d53e9be9a7a6675aab11807be; O=beb8d9457a42dce35526e3f1eca060ba1cf84e58; has $B; has $O; E=packages/export; Q=$E/src/quantity-count-value.ts
+# Three tests as corrected in the bundle, so that each is green with the fix.
+KT=9a4ad8d8675ae2a4a22c5a09b5b7b2ec62d4f6d7; has $KT
+git checkout -q $KT -- apps/viewer/src/sdk/adapters/export-adapter-step.warnings.test.ts $E/src/quantity-count-value.test.ts packages/sdk/src/headless/export-warnings.test.ts \
+  && git -c user.name=cloud-check -c user.email=cloud-check@invalid -c core.hooksPath=/dev/null commit -q -m tests && echo "RESULT with 3 tests of the bundle: $(git diff --name-only HEAD~1 | wc -l) files" || { echo "RESULT tests of the bundle not taken"; exit 1; }
 for p in export sdk cli; do green types-$p packages/$p pnpm run typecheck; done
 green tests-export $E pnpm exec vitest run src/quantity src/step src/merged src/changed src/rounded src/schema-converter
 green tests-sdk packages/sdk pnpm exec vitest run src/headless

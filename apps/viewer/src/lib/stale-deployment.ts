@@ -34,10 +34,17 @@ let offlineChunkFailure = false;
 let missingFile = false;
 const listeners = new Set<() => void>();
 
-/** Raise the reload notice. Idempotent; the notice stays up until the page reloads. */
+/** Raise the reload notice. Idempotent; the notice stays up until the page reloads or {@link retractStaleDeployment}. */
 export function reportStaleDeployment(): void {
   if (reported) return;
   reported = true;
+  notifyListeners();
+}
+
+/** The site went back to the version of this tab: a reload cannot help any more. Only for a version known to be this one. */
+export function retractStaleDeployment(): void {
+  if (!reported) return;
+  reported = false;
   notifyListeners();
 }
 

@@ -90,7 +90,7 @@ test('a worker that crashes without a text does not blame a missing file (#14702
   const budget=ledger();let worker:ControlledWorker|undefined;
   const job=start(budget,new AbortController(),()=>worker=new ControlledWorker(budget));
   worker?.onerror?.(new ErrorEvent('error'));
-  await assert.rejects(job,(error:Error)=>!error.message.includes(resolve('viewerShell.missingFile.message')));empty(budget);
+  await assert.rejects(job,{message:'Worker failed'});empty(budget);
 });
 
 test('#13091 worker constructor failure and already stale abort cannot leak a pending reservation',async()=>{

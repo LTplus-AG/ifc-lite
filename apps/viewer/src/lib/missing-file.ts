@@ -20,8 +20,8 @@
 import { isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { resolve as translate } from '@/i18n/registry';
 import { isChunkLoadError } from './chunk-load-error.js';
-import { checkLiveVersion } from './live-version.js';
-import { isStaleDeploymentError, reportMissingFile, reportOfflineChunkFailure, reportStaleDeployment } from './stale-deployment.js';
+import { checkLiveVersion, lastLiveVersion } from './live-version.js';
+import { isStaleDeploymentError, reportMissingFile, reportOfflineChunkFailure, reportStaleDeployment, retractStaleDeployment } from './stale-deployment.js';
 
 /** `reload`: the page reloads or its refusal is shown. `newer`, `offline`: a notice says what to do. */
 export type MissingFileOutcome = 'reload' | 'newer' | 'unavailable' | 'offline';
@@ -47,6 +47,14 @@ export function setOpenWorkSource(read: () => boolean): void {
   readOpenWork = read;
 }
 
+/**
+ * Whether a missing file ends in an automatic reload: a newer version is known to be live and nothing is open.
+ * `false` as well before the first check, when nobody knows yet.
+ */
+export function willReloadByItself(): boolean {
+  return lastLiveVersion() === 'newer' && !readOpenWork();
+}
+
 /** One failure often arrives twice, thrown to its caller and broadcast by the engine. The caller's message is enough. */
 const shownByCallers = new Set<{ failure: unknown }>();
 
@@ -63,14 +71,19 @@ function isSameFailure(a: unknown, b: unknown): boolean {
 }
 
 export async function recoverMissingFile({ failure, reload, shownByCaller = false, silent = false }: MissingFileOptions = {}): Promise<MissingFileOutcome> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  const offline = (): boolean => {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) return false;
     if (!silent) reportOfflineChunkFailure();
-    return 'offline';
-  }
+    return true;
+  };
+  if (offline()) return 'offline';
   const shown = { failure };
   if (shownByCaller) shownByCallers.add(shown);
   try {
     const live = await checkLiveVersion();
+    // Asked again: the connection may have dropped during the check, which then found out nothing.
+    if (offline()) return 'offline';
+    if (live === 'same') retractStaleDeployment();
     if (live !== 'newer') {
       if (!silent && !shownByCaller && ![...shownByCallers].some((other) => isSameFailure(failure, other.failure))) reportMissingFile();
       return 'unavailable';

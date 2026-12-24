@@ -203,13 +203,13 @@ export function handlePreloadError(
 /** The check that decides whether a reload follows. */
 let deciding: Promise<unknown> | null = null;
 
-/** A lazy chunk did not load. Reloads, asks, or says it is unavailable (./missing-file.ts). */
-export function recoverChunkLoad(failure: unknown): void {
-  decideReload(failure, true, () => { reloadWithinBudget(defaultDeps, true); });
+/** A lazy chunk did not load. Reloads, asks, or says it is unavailable, unless the caller says that itself (./missing-file.ts). */
+export function recoverChunkLoad(failure: unknown, shownByCaller = false): void {
+  decideReload(failure, true, () => { reloadWithinBudget(defaultDeps, true); }, shownByCaller);
 }
 
-function decideReload(failure: unknown, needsNotice: boolean, reload: () => void): void {
-  const decision = recoverMissingFile({ failure, reload, silent: !needsNotice })
+function decideReload(failure: unknown, needsNotice: boolean, reload: () => void, shownByCaller = false): void {
+  const decision = recoverMissingFile({ failure, reload, shownByCaller, silent: !needsNotice })
     .finally(() => { if (deciding === decision) deciding = null; });
   deciding = decision;
 }

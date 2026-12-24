@@ -32,8 +32,7 @@ import {
 } from '@ifc-lite/geometry';
 import { pendingReload } from './chunk-version-skew.js';
 import { reloadKeepingOpenModels } from './reload-resume.js';
-import { lastLiveVersion } from './live-version.js';
-import { MISSING_WORKER_SCRIPT, recoverMissingFile } from './missing-file.js';
+import { MISSING_WORKER_SCRIPT, willReloadByItself, recoverMissingFile } from './missing-file.js';
 import { reportStaleDeployment } from './stale-deployment.js';
 
 /** sessionStorage key holding the epoch-ms of the last skew-triggered reload. */
@@ -191,6 +190,8 @@ export function __resetWasmVersionSkewForTests(): void {
 // growing error-tracking issue for a class of failure the user never actually
 // experiences.
 //
+// A page that stays (open work, or no newer version known yet, #14702) recovers nothing: its failures are reported.
+//
 // We drop that noise WITHOUT hiding a genuinely-stuck deploy (new assets also
 // unreachable — CSP-blocked worker, a proxy rewriting every wasm to text/plain).
 // The distinguisher is recurrence: a recovered skew fires once or twice then is
@@ -231,15 +232,15 @@ export interface SkewNoiseDeps {
   now: () => number;
   read: (key: string) => string | null;
   write: (key: string, value: string) => void;
-  /** Has a skew-recovery reload already run recently, or is there nothing to reload onto? */
+  /** Has a skew-recovery reload already run recently, or will none follow? */
   hasRecentReload: (now: number) => boolean;
 }
 
 const defaultNoiseDeps: SkewNoiseDeps = {
   now: () => Date.now(),
   read: (key) => safeStorageGet(key, 'sessionStorage'),
-  // The live version itself lacks the file: no reload is coming, so nothing recovers.
-  hasRecentReload: (now) => recentlyReloaded(now) || lastLiveVersion() === 'same',
+  // No reload is coming, so nothing recovers and the user sees the failure.
+  hasRecentReload: (now) => recentlyReloaded(now) || !willReloadByItself(),
   write: (key, value) => { safeStorageSet(key, value, 'sessionStorage'); },
 };
 

@@ -10,9 +10,11 @@ import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { Mutation } from './types.js';
 
-interface CompoundRecord {
+export interface CompoundRecord {
   inverse: CompoundInverse;
   written: string[];
+  /** Elements that a merged view edited too: undo derives their reference candidates anew (#14779). */
+  reindex?: number[];
 }
 const records = new WeakMap<MutablePropertyView, Map<string, CompoundRecord>>();
 
@@ -51,6 +53,27 @@ export function adoptCompoundRecords(draft: MutablePropertyView, view: MutablePr
   let map = records.get(view);
   if (!map) records.set(view, map = new Map());
   for (const [id, record] of adopted) map.set(id, record);
+}
+
+/** The records that undo can still reach: their rows are in the journal, or an undo brings them back. */
+export function compoundRecords(view: MutablePropertyView): CompoundRecord[] {
+  const pending = new Set(records.get(view)?.values()), reached: CompoundRecord[] = [];
+  if (!pending.size) return reached;
+  const state = cooperativeOverlay(view).capture(), rows = new Set(Array.from(state.mutationHistory, row => row.id));
+  for (const stash of state.forgottenEntityOverlay.values()) for (const row of stash.historyEntries) rows.add(row.id);
+  for (let found = true; found;) {
+    found = false;
+    for (const record of pending) if (record.written.some(id => rows.has(id))) {
+      for (const { mutation } of record.inverse.history) rows.add(mutation.id);
+      pending.delete(record); reached.push(record); found = true;
+    }
+  }
+  return reached;
+}
+
+/** Give a merged view the records of both views. */
+export function replaceCompoundRecords(view: MutablePropertyView, merged: readonly CompoundRecord[]): void {
+  records.set(view, new Map(merged.flatMap(record => record.written.map(id => [id, record] as const))));
 }
 
 /** The rows of `prior` that still exist, without the undone one. Rows restored
@@ -114,6 +137,7 @@ export function undoRecordedMutationOperations(
         restoreCompoundInverse(state, record.inverse, record.written.length);
         for (const row of hidden) state.mutationHistory.push(row);
         access.publish(state);
+        if (record.reindex) access.reindex(record.reindex);
         consumed.add(record);
         reverted += record.written.length;
       } else {

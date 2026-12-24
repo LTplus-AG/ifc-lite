@@ -32,6 +32,7 @@ import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, rowsOfSource, sourceGlobalIds } from './ifc5-changes-only.js';
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
+import { writeSystemMembers } from './ifc5-systems.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -251,6 +252,7 @@ export class Ifc5Exporter {
     }
 
     if (!options.changesOnly) nodes.push(...writeSpaceBoundaries(this.dataStore, maps, emittedNodes));
+    const groupMembersLeftOut = writeSystemMembers(this.dataStore, options.applyMutations !== false ? this.mutationView : null, rows, maps, emittedNodes, options.changesOnly === true, nodes);
 
     // Add a document root node that contains the project (IFCX convention).
     const rootChildren: Record<string, string> = Object.create(null);
@@ -327,6 +329,7 @@ export class Ifc5Exporter {
         propertyCollisions: sinks.propertyCollisions,
         leftOutElements,
         parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
+        groupMembersLeftOut,
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
       },
     };

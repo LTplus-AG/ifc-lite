@@ -57,7 +57,7 @@ END-ISO-10303-21;`;
     getOrCreateMutationView(useViewerStore, model.id);
     assert.ok(useViewerStore.getState().setProperty(model.id, 1, 'Pset_Test', 'Code', 'x'));
   }
-  const exported = mock.method(Ifc5Exporter.prototype, 'export', () => ({ content: '{}', stats: { skippedCount: 0, propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } }) as never);
+  const exported = mock.method(Ifc5Exporter.prototype, 'export', () => ({ content: '{}', stats: { skippedCount: 0, propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } }) as never);
   const ui = render(<ExportDialog surface="ribbon" initialChangesOnly={mode === 'changes'} />);
   const trigger = [...ui.querySelectorAll('button')].find((button) => button.textContent?.includes('Export IFC'));
   assert.ok(trigger);

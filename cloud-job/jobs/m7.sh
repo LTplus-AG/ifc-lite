@@ -1,6 +1,6 @@
 #!/bin/bash
 # Types and tests of the mutations package and the touched viewer tests, for the first and then the second commit.
-SECOND=de923480ac6e985e086f4677a1f1ba06b04a08d4
+SECOND=83accdbb415ed14354f120092d4a1d8c3f3bb629
 ROOT=$PWD
 run() { # name, command
   local n=$1 rc; shift; "$@" > "$HOME/job/m7-$n.log" 2>&1; rc=$?

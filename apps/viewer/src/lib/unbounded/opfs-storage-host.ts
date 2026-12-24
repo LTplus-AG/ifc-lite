@@ -18,8 +18,11 @@ export const folderOf = (key: string) => `m_${key}`;
  * 3: the manifest names its `geometryRevision` (#14048). A version-2 viewer (a rollback, a tab still open) does not
  * compare that field: it would add its own tiles to the entry and write the revision it read back unchanged.
  * Later geometry revisions need no raise here, because this build compares the field.
+ * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
+ * for each such product, at the origin.
+ * 5: products without a known position share tiles that are marked as such.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 3;
+export const UNBOUNDED_MANIFEST_VERSION = 5;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

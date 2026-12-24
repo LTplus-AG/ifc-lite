@@ -88,7 +88,11 @@ export interface StepScanOptions {
   initialPagePrefix?: Uint8Array;
   initialInComment?: boolean;
   initialAtRecordBoundary?: boolean;
-  onRecord: (rec: DecodedStepRecord) => boolean | void;
+  /** The slice begins at a record or behind one. A quote before its first record then opens no string. */
+  initialInData?: boolean;
+  onRecord?: (rec: DecodedStepRecord) => boolean | void;
+  /** Where a record begins and ends, its `;` included. Takes the place of `onRecord`, without decoding anything. `true` stops. */
+  onSpan?: (expressId: number, start: number, end: number) => boolean;
 }
 
 export interface StepScanStateResult {
@@ -115,8 +119,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
   const header = opts.captureHeaderSchema ? readStepHeader(bytes) : null;
   const schema = header?.schema ?? null;
   // Set behind the header and behind each record: no string stands there.
-  let inData = header !== null && header.dataStart >= 0;
-  let i = inData ? header!.dataStart : 0;
+  let inData = opts.initialInData || (header !== null && header.dataStart >= 0);
+  let i = Math.max(0, header?.dataStart ?? 0);
   let inQuote = Boolean(opts.initialInQuote);
   let unquotedPageOperand = false;
   let strayQuotes = 0;
@@ -192,10 +196,11 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
         }
         i = end.at + 1;
         if (bytes[p] !== 40 /* ( */ || digits > 10 || idVal === 0 || (opts.targetIds && !opts.targetIds.has(idVal))) continue;
+        if (opts.onSpan) { if (opts.onSpan(idVal, start, i)) return result(); continue; }
         const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, typeEnd)).toUpperCase();
         if (opts.targetTypes && !opts.targetTypes.has(upperType)) continue;
         const body = UTF8_DECODER.decode(bytes.subarray(p, end.at));
-        if (opts.onRecord({ expressId: idVal, upperType, body, localOffset: start }) === true) return result();
+        if (opts.onRecord?.({ expressId: idVal, upperType, body, localOffset: start }) === true) return result();
         continue;
       }
     }

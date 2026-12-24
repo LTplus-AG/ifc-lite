@@ -47,7 +47,7 @@ export function streamTiles(client: OpfsStorageClient, tileCount: number) {
   const abort = new AbortController();
   const demand = new TileDemand(tiles, {
     cache: client, meshers, signal: abort.signal,
-    layer: { hasTile: id => shown.has(id), evictTile: id => { shown.delete(id); }, uploadTile: tile => { shown.add(tile.tileId); return true; } },
+    layer: { hasTile: id => shown.has(id), evictTile: id => { shown.delete(id); }, uploadTile: tile => { shown.add(tile.tileId); return true; }, fitsBeside: () => true, isFull: () => false, memoryFreed: async () => false },
     onWarning: error => { warnings.push(error.message); },
     onUpload: () => {},
   });

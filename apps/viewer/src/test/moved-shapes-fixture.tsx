@@ -74,7 +74,7 @@ function Drains({ renderer, modelId, lift, epoch = 0 }: { renderer: Renderer; mo
   return null;
 }
 
-/** A stored model with an ordinary mesh and a repeated shape, both drawn. `lift`: the height the repeated shape arrived at. */
+/** A stored model with an ordinary mesh and a repeated shape, both drawn. Each mesh gets its own chunk. `lift`: the height the repeated shape arrived at. */
 export async function load(t: TestContext, lift = 0, instancedAt?: [number, number, number]) {
   const id = `moved-${++ids}`, scene = new Scene(), gpu = { scene, device: device as GPUDevice | null }, mesh = triangle(FLAT);
   const model = { id, name: id, ifcDataStore: {}, idOffset: 0, maxExpressId: 9, visible: true,
@@ -83,7 +83,7 @@ export async function load(t: TestContext, lift = 0, instancedAt?: [number, numb
   scene.rebuildPendingBatches = () => { scene.pendingBatchKeys.clear(); }; // no GPU to rebuild on
   useViewerStore.setState({ models: new Map([[id, model]]), geometryResult: null, removedMeshes: new Map() } as never);
   setGlobalRendererRef({ current: renderer });
-  const tap = await startGeometryBacking(store, { database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
+  const tap = await startGeometryBacking(store, { chunkBytes: 64, database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
   scene.addMeshData(mesh);
   enqueueInstancedShards(id, [buildShardBytes(INSTANCED, instancedAt)], instancedShardSupplyToken(id));
   root = createRoot(document.body.appendChild(document.createElement('div')));

@@ -87,7 +87,7 @@ export function noteInstancesLifted(modelId: string, ids: Iterable<number>, curr
  */
 export function placeArrivingShard(modelId: string, shard: DecodedInstancedShard, currentLevelY: ReadonlyMap<number, number>): DecodedInstancedShard {
   const moves = [...listeners].map((listener) => listener.movesOf(modelId)).find(Boolean) ?? new Map<number, Move>();
-  liftNewInstancedOccurrences(shard, moves.size === 0 ? currentLevelY : new Map([...currentLevelY].filter(([id]) => !moves.has(id))));
+  liftNewInstancedOccurrences(shard, currentLevelY, moves);
   return movedShard(shard, moves);
 }
 

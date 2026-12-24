@@ -75,14 +75,16 @@ export function placeNewMeshesAtCurrentLevel(
 
 /** Apply Exploded lifts to instances in a newly decoded shard. IFNS transforms
  * are row-major IFC Z-up matrices; adding to translation[11] raises renderer Y.
- * IDs must be globalized before this is called.
+ * IDs must be globalized before this is called. Instances of `except` are left where they are.
  */
 export function liftNewInstancedOccurrences(
   shard: DecodedInstancedShard,
   currentLevelY: ReadonlyMap<number, number>,
+  except?: { has(id: number): boolean },
 ): void {
   if (currentLevelY.size === 0) return;
   for (const instance of shard.instances) {
+    if (except?.has(instance.entityId)) continue;
     const dy = currentLevelY.get(instance.entityId);
     if (dy !== undefined && dy !== 0) instance.transform[11] += dy;
   }

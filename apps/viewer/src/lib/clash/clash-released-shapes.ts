@@ -110,7 +110,7 @@ export async function gatherReleasedElements(): ReturnType<typeof gatherClashEle
   try {
     if (modelsToReadBack().size === 0) return await gatherClashElements();
     const begun = useViewerStore.getState();
-    return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context, begun), undefined, undefined, { stored: 'skip' });
+    return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context, begun), undefined, undefined, { stored: 'skip', once: true });
   } catch (err) {
     if (err instanceof GeometryUnavailableError) return refuseReleasedShapes(err);
     throw err;

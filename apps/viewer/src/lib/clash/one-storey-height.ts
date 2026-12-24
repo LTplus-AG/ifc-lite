@@ -4,6 +4,7 @@
 
 import { resolve as t } from '@/i18n/registry';
 import { captureFederationIdentity, federationIsCurrent } from '@/lib/federation/federation-identity';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useViewerStore, type ViewerState } from '@/store';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
@@ -135,6 +136,7 @@ export async function atOneStoreyHeight<T>(
     } catch (err) {
       if (signal.aborted) throw err;
       const now = useViewerStore.getState();
+      moved ||= err instanceof ShapesMovedError; // the read back of released shapes saw it
       // A model that was taken away and put back ended the read all the same.
       if (gone || (moved && changed(now))) throw unreadable(err, now) ? err : new ClashRunInterruptedError('modelsChanged');
       // Whatever a disturbed attempt failed with, it is not this run's answer.

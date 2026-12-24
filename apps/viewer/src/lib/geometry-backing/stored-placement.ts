@@ -14,7 +14,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { bringToLevel, copyLiftedPositions, missingLift } from '@/lib/held-lift';
-import { sceneLevelY, type SceneLevelState } from '@/lib/level-arrival';
+import { sceneLevelY } from '@/lib/level-arrival';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
 import type { Move } from './moved-shapes';
@@ -40,16 +40,24 @@ export const newPlacement = (members: () => readonly MeshData[]): StoredPlacemen
 const NO_LEVEL: LevelY = new Map();
 const sameLevel = (a: LevelY, b: LevelY) => a.size === b.size && [...a].every(([id, y]) => b.get(id) === y);
 
-let known: { state: SceneLevelState; level: LevelY } | undefined;
-/** The lifts the scene holds now. The same map as long as no lift changes, so it can be compared by identity. */
+/** The answer for these three objects. They lead to the parsed files, so they are held weakly: closed models must go. */
+let known: { of: readonly (WeakRef<object> | null)[]; level: LevelY } | undefined;
+/** Raised whenever `currentLevel` gives another map: after a switch there and back it gives the first one again. */
+let levelChanges = 0;
+/**
+ * The lifts the scene holds now. The same map as long as no lift changes, so it can be compared by identity. That needs
+ * offsets that are never changed in place: only `useLevelDisplayEffect` makes them, and it installs a new map each time.
+ */
 export function currentLevel(): LevelY {
   const state = peekViewerStore()?.getState();
   if (!state) return NO_LEVEL;
   const { models, appliedEntityLevelOffsets, levelOffsetsBeforePending } = state;
-  if (known?.state.models === models && known.state.appliedEntityLevelOffsets === appliedEntityLevelOffsets
-    && known.state.levelOffsetsBeforePending === levelOffsetsBeforePending) return known.level;
+  const from = [models, appliedEntityLevelOffsets, levelOffsetsBeforePending];
+  if (known?.of.every((ref, i) => (ref ? ref.deref() : null) === from[i])) return known.level;
   const level = appliedEntityLevelOffsets.size === 0 && !levelOffsetsBeforePending?.size ? NO_LEVEL : sceneLevelY(state);
-  known = { state: { models, appliedEntityLevelOffsets, levelOffsetsBeforePending }, level: known && sameLevel(known.level, level) ? known.level : level };
+  const same = known && sameLevel(known.level, level);
+  if (!same) levelChanges++;
+  known = { of: from.map((value) => value && new WeakRef<object>(value)), level: same ? known!.level : level };
   return known.level;
 }
 
@@ -87,8 +95,9 @@ export function noteUploaded(placement: StoredPlacement, meshes: Iterable<MeshDa
 /** Asks whether the shapes of these models still stand where they stood when this was called. */
 export function stillInPlace(placements: Iterable<StoredPlacement | undefined>, height: StoredHeight): () => boolean {
   const before = [...placements].filter((placement) => placement !== undefined)
-    .map((placement) => ({ placement, revision: placement.revision, level: levelAt(placement, height) }));
-  return () => before.every(({ placement, revision, level }) => placement.revision === revision && levelAt(placement, height) === level);
+    .map((placement) => ({ placement, revision: placement.revision, level: levelAt(placement, height), changes: levelChanges }));
+  return () => before.every(({ placement, revision, level, changes }) =>
+    placement.revision === revision && levelAt(placement, height) === level && levelChanges === changes);
 }
 
 /** `meshes` at `level`. The ones that stand elsewhere are copied, as others may be reading them. */

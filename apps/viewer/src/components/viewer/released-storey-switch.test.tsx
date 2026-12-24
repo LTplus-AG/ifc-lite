@@ -107,10 +107,11 @@ async function mount(released = WALL) {
       clash: elements.filter(({ model: owner }) => owner === id).map(({ bounds }) => bounds.min[1]), exported: await exported(id, wall) });
     return { released: await of('m', WALL), other: await of('other', OTHER), box: releasedGeometryMetadata()?.bounds('m', WALL)?.min[1] };
   };
-  /** Add a mesh of the released wall that stays in memory, further along X. */
+  /** Add a mesh of the released wall that stays in memory, further along X: a new geometry object around the same list, as when loading. */
   const addPiece = async (x: number) => {
-    model.geometryResult.meshes.push(triangle(released, x));
-    act(() => useViewerStore.setState((s) => ({ models: new Map(s.models) })));
+    const now = state().models.get('m')!;
+    now.geometryResult!.meshes.push(triangle(released, x));
+    act(() => useViewerStore.setState((s) => ({ models: new Map([...s.models, ['m', { ...now, geometryResult: { ...now.geometryResult! } }]]) })));
     await idle();
   };
   const redrawAll = async () => { act(() => useViewerStore.setState((s) => ({ geometryContentVersion: s.geometryContentVersion + 1 }))); await idle(); };

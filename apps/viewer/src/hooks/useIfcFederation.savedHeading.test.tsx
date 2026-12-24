@@ -610,6 +610,127 @@ it('#14889 a loading model without a saved place, or with one that was only move
   }
 });
 
+/** What the notices on screen say, and that of an old record whose frame is not known, for the models `ids`. */
+const notices = () => getToasts().map(({ message, count }) => [message, count]);
+const uncertain = (...ids: string[]) => [[translate('notices.placement.frameUnknown', { models: ids.map((id) => state().models.get(id)!.name).join(', ') }), 1]];
+/** `ids` cannot be moved, and an earlier viewer saved a heading of each beside the far model, about a point in its own frame. */
+async function oldRecords(...ids: string[]) {
+  ids.forEach(noteInstancedShardModel);
+  await open('far', ...ids);
+  const records = ids.map((id) => { storeOldRecord(id, OWN); return saved(id)!; });
+  localStorage.setItem(key(), JSON.stringify({ ...JSON.parse(localStorage.getItem(key())!), models: records }));
+}
+
+for (const [id, ...order] of [['lamp', 'lamp', 'far'], ['bench', 'far', 'bench']]) {
+  it(`#14889 the user is told once, until it is dismissed, that a model with an old record may stand in the wrong place (${order.join(', ')})`, async () => {
+    await oldRecords(id);
+    await open(...order);
+    assert.deepEqual(notices(), uncertain(id));
+    for (const locked of [true, false]) for (const one of [id, 'far']) state().setModelPositionLocked(one, locked);
+    await add('third', 3);
+    assert.deepEqual(notices(), uncertain(id), 'not again with every change');
+    dismiss(getToasts()[0].id);
+    state().setModelPositionLocked(id, true);
+    await add('fourth', 4);
+    assert.deepEqual(notices(), [], 'nor once it is dismissed');
+  });
+}
+
+it('#14889 the user is told that a model may stand in the wrong place as soon as it has loaded, not before', async () => {
+  await openOldRecord('ramp');
+  assert.deepEqual(notices(), []);
+  await finishUnmovable('ramp');
+  assert.deepEqual(notices(), uncertain('ramp'));
+});
+
+for (const [name, id, settle] of [
+  ['turned', 'kerb', () => state().setModelRotation(['kerb'], { angle: 1, pivot: [1, 1, 0] })],
+  ['reset', 'pier', () => state().resetModelTranslations(['pier'])],
+] as const) {
+  it(`#14889 the notice about a model that may stand in the wrong place is gone once it is ${name}, and does not come back`, async () => {
+    await oldRecords(id);
+    await open(id, 'far');
+    assert.deepEqual(notices(), uncertain(id));
+    settle();
+    assert.deepEqual(notices(), []);
+    state().undoModelTranslation();
+    await wait();
+    assert.deepEqual([notices(), corners(id)], [[], TURNED]);
+  });
+}
+
+it('#14889 one notice names every model that may stand in the wrong place, and only as long as it may', async () => {
+  await oldRecords('tank', 'pump');
+  await open('far', 'tank', 'pump');
+  assert.deepEqual(notices(), uncertain('tank', 'pump'));
+  state().resetModelTranslations(['tank']);
+  assert.deepEqual(notices(), uncertain('pump'));
+  state().clearAllModels();
+  assert.deepEqual(notices(), []);
+});
+
+it('#14889 there is no notice for a new record, without a rotation, or for a model that can be moved', async () => {
+  noteInstancedShardModel('sign');
+  await open('far', 'sign');
+  state().setModelRotation(['sign'], { angle: QUARTER, pivot: PIVOT });
+  await wait();
+  for (const order of [['sign', 'far'], ['far', 'sign']]) {
+    await open(...order);
+    assert.deepEqual([notices(), corners('sign')], [[], TURNED], 'a new record');
+  }
+  state().resetModelTranslations(['sign']);
+  state().setModelPositionLocked('sign', true);
+  await wait();
+  await open('sign', 'far');
+  assert.deepEqual([notices(), placementFor(state().modelPlacement, 'sign').locked], [[], true], 'no rotation');
+  localStorage.clear();
+  await open('far', 'house');
+  storeOldRecord('house', PIVOT);
+  for (const order of [['house', 'far'], ['far', 'house']]) {
+    await open(...order);
+    assert.deepEqual([notices(), corners()], [[], TURNED], 'it can be moved');
+  }
+});
+
+it('#14889 the old record of a model that gives the workspace its frame is certain: there is no notice, and a lock is saved', async () => {
+  noteInstancedShardModel('tower');
+  const openTower = async () => { await open(); state().addModel(model('tower', 1, FAR)); await wait(); };
+  for (const alone of [true, false]) {
+    await openTower();
+    storeOldRecord('tower', PIVOT);
+    await openTower();
+    if (!alone) await add('house');
+    assert.deepEqual([notices(), corners('tower')], [[], TURNED]);
+    state().setModelPositionLocked('tower', true);
+    await wait();
+    assert.deepEqual([saved('tower')?.locked, saved('tower')?.pivotOffset], [true, [FAR.x, FAR.y, FAR.z]]);
+  }
+});
+
+for (const [name, id, confirm] of [
+  ['turned', 'crane', () => state().setModelRotation(['crane'], heading('crane'))],
+  ['imported', 'fence', () => state().importModelPlacements(manifestOf('fence', heading('fence')))],
+] as const) {
+  it(`#14889 an old record is settled when its model is ${name} exactly as it stands`, async () => {
+    await oldRecords(id);
+    await open(id, 'far');
+    confirm();
+    await wait();
+    assert.deepEqual([notices(), corners(id), saved(id)?.pivotOffset], [[], TURNED, [0, 0, 0]]);
+    await standsWhenReopened(id, 'new');
+  });
+}
+
+it('#14889 a place imported exactly as it stands after a failed load replaces the record that could not be read', async () => {
+  await openOldRecord('attic');
+  state().updateModel('attic', { loadState: 'error', loadError: 'broken' });
+  await wait();
+  assert.equal(saved('attic')?.pivotOffset, undefined);
+  state().importModelPlacements(manifestOf('attic', heading('attic')));
+  await wait();
+  assert.deepEqual([placementFor(state().modelPlacement, 'attic').unread, saved('attic')?.pivotOffset], [undefined, [0, 0, 0]]);
+});
+
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {
   // An earlier viewer saved the point in the house's own frame, and only a part of it says that it cannot be moved.

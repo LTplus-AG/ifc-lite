@@ -107,6 +107,18 @@ describe('a change saved from a room is laid over the original file (#14937)', (
     it(`IFCX: ${path}`, () => check(ifcx, (doc) => { seedFromIfcx(doc, ifcx, { slot: roomSlotRef(0) }); seedFromIfcx(doc, ifcx, { slot }); }, path));
   }
 
+  it('a complete model exported from the room has every path of the original, once', async () => {
+    const doc = createCollabDoc();
+    seedFromIfcx(doc, ifcx, { slot: roomSlotRef(0) });
+    seedFromIfcx(doc, ifcx, { slot });
+    const store = await read(JSON.stringify(snapshotToIfcx(doc, { slot })));
+    const { content } = new Ifc5Exporter(store).export({ stripPathPrefix: slot.pathPrefix });
+    const paths = (JSON.parse(content) as { data: { path: string }[] }).data.map((entry) => entry.path);
+    assert.equal(new Set(paths).size, paths.length);
+    assert.deepEqual(paths.filter((path) => !['project', '/storey', ...walls].includes(path)).length, 1, 'the document root');
+    assert.deepEqual(elements(await read(content)), elements(await read(ifcx)));
+  });
+
   it('STEP: over the full IFCX export of the original', async () => {
     const guid = (n: number): string => `0aBcDeFgHiJkLmNoPqRsT${n}`;
     const store = await new IfcParser().parseColumnar(bytes(`ISO-10303-21;

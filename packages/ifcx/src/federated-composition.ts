@@ -24,12 +24,16 @@ import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLos
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
-import { leaveOutNamedOverrides } from './named-overrides.js';
+import { namedOverrides, possibleNames, reportNamedOverrides } from './named-overrides.js';
 import type {
   ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult, PreComposedNode,
 } from './federated-types.js';
 
 export type { ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult } from './federated-types.js';
+
+const NONE: ReadonlySet<string> = new Set();
+/** Leaving entries out can change what others inherit, and so which names lead somewhere. One more pass settles all but contrived files. */
+const MAX_NAME_PASSES = 8;
 
 /**
  * Compose multiple IFCX layers into a unified stage.
@@ -68,40 +72,19 @@ export function composeFederated(
   onProgress?.('indexing', 100);
   onProgress?.('merging', 0);
 
-  // Phase 1: Collect and merge all nodes by path
-  const preComposed = new Map<string, PreComposedNode>();
-  const lostEdges = noLostEdges();
   const allPaths = layerStack.getAllPaths();
-  let pathCount = 0;
-  const totalPaths = allPaths.size;
-
-  for (const path of allPaths) {
-    const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
-    rememberOwn(pre, pre);
-    preComposed.set(path, pre);
-
-    pathCount++;
-    if (pathCount % 100 === 0) {
-      onProgress?.('merging', Math.round((pathCount / totalPaths) * 100));
-    }
+  let merged = mergeAndInherit(allPaths, NONE, layers, retainOpinions, maxInheritDepth, onProgress);
+  // An entry made of child names is no node. Which ones are shows once the children are
+  // inherited, so merge again without them: they have no effect, not even on removals.
+  const { candidates } = merged;
+  let named: ReadonlySet<string> = NONE;
+  for (let pass = 0; candidates.size && pass < MAX_NAME_PASSES; pass++) {
+    const found = namedOverrides(merged.preComposed, candidates);
+    if (found.size === named.size && [...found].every((path) => named.has(path))) break;
+    named = found;
+    merged = mergeAndInherit(allPaths, named, layers, retainOpinions, maxInheritDepth);
   }
-
-  onProgress?.('merging', 100);
-  onProgress?.('inheritance', 0);
-
-  const composed = new Map<string, ComposedNodeWithSources>();
-  leaveOutNamedOverrides(preComposed, composed, maxInheritDepth);
-  noteLostAliases(preComposed, lostEdges);
-
-  // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
-  const { inheritanceResolutions, crossLayerReferences } = composeInheritance(
-    preComposed, maxInheritDepth, path => {
-      // The lost edges are noted already, and settled for aliases.
-      const pre = mergeNodesForPath(path, layers, retainOpinions, noLostEdges());
-      rememberOwn(pre, pre);
-      return pre;
-    },
-  );
+  const { preComposed, lostEdges, inheritanceResolutions, crossLayerReferences } = merged;
 
   // Resolve child aliases from the actual merged fields, including masks.
   // Walking raw templates again would bypass maxInheritDepth.
@@ -110,6 +93,8 @@ export function composeFederated(
   onProgress?.('tree', 0);
 
   // Phase 3: Build composed tree
+  const composed = new Map<string, ComposedNodeWithSources>();
+  reportNamedOverrides(composed, named);
   for (const [path] of preComposed) {
     if (!composed.has(path)) {
       composeNode(path, preComposed, composed, new Set(), layers);
@@ -140,6 +125,46 @@ export function composeFederated(
       crossLayerReferences,
     },
   };
+}
+
+/** Merge the nodes of every path but `without` over all layers, and give each what it inherits. */
+function mergeAndInherit(
+  allPaths: ReadonlySet<string>, without: ReadonlySet<string>, layers: IfcxLayer[], retainOpinions: boolean, maxInheritDepth: number,
+  onProgress?: ComposeOptions['onProgress'],
+) {
+  // Phase 1: Collect and merge all nodes by path
+  const preComposed = new Map<string, PreComposedNode>();
+  const lostEdges = noLostEdges();
+  let pathCount = 0;
+
+  for (const path of allPaths) {
+    if (without.has(path)) continue;
+    const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
+    rememberOwn(pre, pre);
+    preComposed.set(path, pre);
+
+    pathCount++;
+    if (pathCount % 100 === 0) {
+      onProgress?.('merging', Math.round((pathCount / allPaths.size) * 100));
+    }
+  }
+
+  onProgress?.('merging', 100);
+  onProgress?.('inheritance', 0);
+
+  noteLostAliases(preComposed, lostEdges);
+
+  // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
+  const candidates = without === NONE ? possibleNames(preComposed) : NONE;
+  const { inheritanceResolutions, crossLayerReferences } = composeInheritance(
+    preComposed, maxInheritDepth, path => {
+      // The lost edges are noted already, and settled for aliases.
+      const pre = mergeNodesForPath(path, layers, retainOpinions, noLostEdges());
+      rememberOwn(pre, pre);
+      return pre;
+    },
+  );
+  return { preComposed, lostEdges, candidates, inheritanceResolutions, crossLayerReferences };
 }
 
 /**

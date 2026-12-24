@@ -9,11 +9,17 @@
  * under the newer supply, whatever the caller's optional staleness check says.
  */
 
+import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
-import { decodeInstancedShard } from '@ifc-lite/geometry';
+import { decodeInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import { createLoadTracer, NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
-import { discardInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { createStore } from 'zustand/vanilla';
+import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { hasInstancedShards, noteInstancedShardsWithdrawn } from '@/store/instancedShardModels';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { StoreGeometryBackingTap } from '@/lib/geometry-backing/store-backing-tap';
+import type { TapState } from '@/lib/geometry-backing/store-backing-tap-model';
 import { adoptedSceneOutlivesEmptyGeometry } from '@/components/viewer/sceneSnapshotOwnership';
 import { BufferWriter } from '@ifc-lite/cache';
 import { writeInstancedShards } from '../../../../packages/cache/src/sections/instanced-shards.js';
@@ -21,6 +27,7 @@ import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { sceneSnapshotKey } from '@/components/viewer/sceneSnapshotOwnership';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { loseInstancedPart } from '@/test/instanced-shard-fixture';
+import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from './useBCF';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { TypeHiddenIndex } from '@/components/viewer/type-hidden-index';
@@ -284,4 +291,144 @@ it('#12980 announces the opaque occurrences still to upload, so the scene can en
   const renderer = { getScene: () => adopted, clearCaches() {}, requestRender() {} };
   assert.ok(commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards }, 'opfs-upcoming', NOOP_LOAD_TRACE));
   assert.deepEqual(upcoming, [1, 1, 0]);
+});
+
+const flatMesh: MeshData = { expressId: 1, positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1] };
+
+/** The browser cache's stored scene, drawn for `modelId`: one part, which `fails` to upload or not. */
+async function drawnFromBrowserCache(modelId: string, fails = false): Promise<AdoptedSceneSnapshot> {
+  const writer = new BufferWriter();
+  writeInstancedShards(writer, [shardBytes(77)]);
+  const entry = new Blob([writer.build()]);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const snapshot = await encodeSceneSnapshot({ policy: 'p', pieceCount: 0, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
+    hostData: { fitBounds: bounds, sceneBounds: bounds, shards: { offset: 0, size: entry.size }, typeIndex: TypeHiddenIndex.metadataOf([]) } }).arrayBuffer();
+  const scene = { sceneSnapshotPolicy: () => 'p', adoptSceneSnapshot: () => ({}), abandonSceneSnapshot() {}, addInstancedShard: () => { if (fails) throw new Error('Fixture lost the GPU'); } };
+  const renderer = { getGPUDevice: () => ({}), getPipeline: () => ({}), getScene: () => scene, getCamera: () => ({ reset() {}, fitBoundsAdaptive() {}, setSceneBounds() {}, setOrbitAnchorBounds() {} }),
+    getCanvas: () => ({ clientWidth: 800, clientHeight: 600 }), clearCaches() {}, requestRender() {} };
+  setGlobalRendererRef({ current: renderer as never });
+  Object.assign(globalThis.navigator ?? Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true }).navigator, { gpu: {} });
+  const stopViewport = subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex()));
+  const adopted = await adoptCachedSceneSnapshot({ sceneSnapshot: { arrayBuffer: async () => snapshot }, sceneSnapshotKey: sceneSnapshotKey('p'), buffer: entry } as never,
+    modelId, undefined, NOOP_LOAD_TRACE).finally(stopViewport);
+  assert.ok(adopted);
+  return adopted;
+}
+
+/** The offline copy's stored scene, which the graphics card refuses (this fixture has no picking pipelines) after its part is uploaded, or while it is. */
+function refusedOfflineCopy(modelId: string, fails = false): void {
+  const { scene, device, pipeline } = appearanceInstanceScene([]);
+  if (fails) scene.addInstancedShard = () => { throw new Error('Fixture lost the GPU'); };
+  const snapshot: SceneSnapshot = { policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [] };
+  assert.equal(commitOpfsSceneSnapshot({ getScene: () => scene, clearCaches() {}, requestRender() {} }, device, pipeline, { snapshot, decodedShards: [decodeInstancedShard(shardBytes(77))] }, modelId, NOOP_LOAD_TRACE), null);
+}
+
+const drawQueued = () => drainInstancedShards((shards, settle) => { for (const shard of shards) settle(shard, 'uploaded'); });
+/** The file supplies all its parts, as the load that takes over from the stored scene does, and the viewport draws them. */
+function supplyFromFile(modelId: string, ids = [40, 41]): void {
+  const token = instancedShardSupplyToken(modelId);
+  for (const id of ids) enqueueInstancedShards(modelId, [shardBytes(id)], token);
+  completeInstancedShardSupply(modelId, ids.length, token);
+  drawQueued();
+}
+let taps = 0;
+const startTap = (modelId: string) => StoreGeometryBackingTap.start(createStore<TapState>(() => ({ models: new Map([[modelId, { geometryResult: { meshes: [flatMesh] }, idOffset: 0 }]]), geometryContentVersion: 0 })),
+  { database: { name: `withdrawn-${process.pid}-${taps++}`, locks: null } });
+/** The ids of the instanced shapes the model's geometry may be released against, or null when it has to stay in memory. */
+async function releasable(tap: StoreGeometryBackingTap, modelId: string): Promise<number[] | null> {
+  await tap.seal();
+  const candidate = tap.releaseCandidate(modelId);
+  if (!candidate) return null;
+  const ids: number[] = [];
+  for await (const shard of candidate.backing.reader.instancedShards()) ids.push(...shard.instances.map((instance) => instance.entityId));
+  return ids;
+}
+
+const WITHDRAWN: [string, (modelId: string) => void | Promise<void>][] = [
+  ['no stored scene', () => {}],
+  ['a browser cache scene whose data cannot be read', async (id) => abandonAdoptedSceneSnapshot(await drawnFromBrowserCache(id))],
+  ['a browser cache scene without a part that failed to upload', async (id) => abandonAdoptedSceneSnapshot(await drawnFromBrowserCache(id, true))],
+  ['an offline copy the graphics card refuses', (id) => refusedOfflineCopy(id)],
+  ['an offline copy with a part that failed to upload', (id) => refusedOfflineCopy(id, true)],
+];
+for (const [what, withdraw] of WITHDRAWN) for (const tapFirst of [true, false]) {
+  it(`#14711 after ${what}, the file's parts let the geometry leave memory (backing started ${tapFirst ? 'before' : 'after'})`, async () => {
+    const id = `withdrawn-${what}-${tapFirst}`;
+    let tap = tapFirst ? await startTap(id) : null;
+    await withdraw(id);
+    assert.equal(hasInstancedShards(id), false);
+    tap ??= await startTap(id);
+    supplyFromFile(id);
+    assert.deepEqual(await releasable(tap, id), [40, 41], 'exactly what the file supplied');
+    await tap.stop();
+  });
+
+  it(`#14711 after ${what}, a part the backing really missed keeps the geometry in memory (backing started ${tapFirst ? 'before' : 'after'})`, async () => {
+    const id = `missed-${what}-${tapFirst}`;
+    let tap = tapFirst ? await startTap(id) : null;
+    if (tap) supplyFromFile(id, [30]); // seen, and gone with the stored scene that replaces it: it must not make up for the missed one
+    await withdraw(id);
+    tap ??= await startTap(id);
+    await drawnFromBrowserCache(id); // on the scene, and never announced
+    supplyFromFile(id);
+    assert.equal(await releasable(tap, id), null);
+    await tap.stop();
+  });
+}
+
+it('#14711 a stored scene that was on screen when the backing started, and is withdrawn then, does not hold the file back', async () => {
+  const id = 'withdrawn-across';
+  const adopted = await drawnFromBrowserCache(id);
+  const tap = await startTap(id);
+  assert.equal(await releasable(tap, id), null, 'the backing has not seen its part');
+  abandonAdoptedSceneSnapshot(adopted);
+  supplyFromFile(id);
+  assert.deepEqual(await releasable(tap, id), [40, 41]);
+  await tap.stop();
+});
+
+it('#14711 a stored scene that is given up late leaves alone the parts a later load drew under the same model id', async () => {
+  const id = 'withdrawn-late';
+  const tap = await startTap(id);
+  const adopted = await drawnFromBrowserCache(id);
+  supplyFromFile(id);
+  assert.equal(await releasable(tap, id), null, 'the stored part still counts');
+  abandonAdoptedSceneSnapshot(adopted);
+  assert.equal(hasInstancedShards(id), true);
+  assert.deepEqual(await releasable(tap, id), [40, 41]);
+  await tap.stop();
+});
+
+for (const seen of [true, false]) it(`#14711 what was moved in a withdrawn stored scene stands where the file has it afterwards (the backing had ${seen ? '' : 'not '}seen the scene)`, async () => {
+  const placesAfter = async (id: string, moved: boolean) => {
+    const tap = await startTap(id);
+    if (seen) supplyFromFile(id, [40]); else await drawnFromBrowserCache(id);
+    if (moved) moveShapes({ isInstancedEntity: () => true }, new Map([[40, [0, 3, 0]]]), () => {}, () => 1);
+    noteInstancedShardsWithdrawn(id);
+    supplyFromFile(id);
+    await tap.seal();
+    const places: unknown[] = [], candidate = tap.releaseCandidate(id);
+    assert.ok(candidate);
+    for await (const { instances } of candidate.backing.reader.instancedShards()) for (const { entityId, transform, offset } of instances) places.push([entityId, transform, offset]);
+    await tap.stop();
+    return places;
+  };
+  const places = await placesAfter(`unmoved-${seen}`, false);
+  assert.equal(places.length, 2);
+  assert.deepEqual(await placesAfter(`moved-${seen}`, true), places);
+});
+
+for (const [refused, late] of [[true, false], [true, true], [false, true]]) it(`#14711 a browser cache scene that ${refused ? 'does not fit its meshes hands its parts to the viewport, which' : 'is kept'} counts them once${late ? ', also when it is given up later' : ''}`, async () => {
+  const id = `settled-${refused}-${late}`;
+  const tap = await startTap(id);
+  const adopted = await drawnFromBrowserCache(id);
+  useViewerStore.setState({ models: new Map([[id, { id } as never]]) });
+  await publishAdoptedSceneMeshes(adopted, { chunks: [], readChunk: async () => [], coordinateInfo: undefined } as never, id, {} as never, undefined, undefined, NOOP_LOAD_TRACE, () => {});
+  adoptedSceneOutlivesEmptyGeometry({ isSceneSnapshotHydrating: () => true, hydrateSceneSnapshot: () => !refused, removeInstancedTemplatesForModel: () => {} } as never);
+  drawQueued();
+  if (late) abandonAdoptedSceneSnapshot(adopted); // too late to take back what the scene has
+  useViewerStore.setState({ models: new Map() });
+  assert.equal(hasInstancedShards(id), true);
+  assert.deepEqual(await releasable(tap, id), [77]);
+  await tap.stop();
 });

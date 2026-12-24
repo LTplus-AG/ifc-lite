@@ -524,6 +524,21 @@ describe('alignGeometryToReference — the world AABB rides with the vertices (#
     assertBoxClose(mesh.geometryAabb, expected, 0.05, 'reprojected');
   });
 
+  it('turns the normals with the faces when the models\' axes differ across coordinate systems (#14914)', async () => {
+    const mesh = boxMesh(36, [0, 0, 0], [10, 10, 10]);
+    mesh.normals = Float32Array.from({ length: mesh.positions.length }, (_, i) => (i % 3 === 0 ? 1 : 0)); // the face towards +x
+    const before = mesh.normals;
+    const source = georef({ eastings: 500_000, northings: 5_000_000, xAxisAbscissa: 0, xAxisOrdinate: 1 }, 'EPSG:32632');
+    assert.equal(await alignGeometryToReference(geometry([mesh]), source, georef({ eastings: 300_000, northings: 5_000_000 }, 'EPSG:32633')), 'reprojected');
+    const p = mesh.positions, edge = (corner: number) => [0, 1, 2].map((a) => p[corner * 3 + a] - p[a]);
+    const y = edge(2), z = edge(1); // boxMesh: corner 1 is +z, corner 2 is +y
+    const face = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]];
+    const length = Math.hypot(...face);
+    assert.ok(Math.abs(face[0] / length) < 0.2, 'the alignment turns the model by about a right angle');
+    for (let i = 0; i < mesh.normals.length; i++) assert.ok(Math.abs(mesh.normals[i] - face[i % 3] / length) < 1e-4, `normal ${[...mesh.normals.slice(0, 3)]}, face ${face.map((c) => c / length)}`);
+    assert.deepEqual([...before.slice(0, 3)], [1, 0, 0], 'the pre-alignment array is left for a re-align to restore');
+  });
+
   it('admits a validated cross-CRS frame for a mesh-free spatial source (#5048)', async () => {
     const geom = geometry([]);
     const source = georef({ eastings: 500_000, northings: 5_000_000 }, 'EPSG:32632');

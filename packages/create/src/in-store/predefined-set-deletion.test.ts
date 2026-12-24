@@ -144,3 +144,74 @@ describe('replaying a deletion by name beside a predefined set of the same name 
     expect(text).toContain(ORDINARY_ID);
   });
 });
+
+/** A session with the reader installed, as the viewer has it, and an import of its journal into another one. */
+async function open(owner: Owner) {
+  const store = await parse(file(owner)), view = new MutablePropertyView(null, 'm');
+  installReader(store, view);
+  return { store, view, editor: new StoreEditor(store, view) };
+}
+type Session = Awaited<ReturnType<typeof open>>;
+
+async function importInto(owner: Owner, from: Session): Promise<Session> {
+  const fresh = await open(owner);
+  for (const entity of from.view.getNewEntities()) fresh.view.restoreNewEntity(structuredClone(entity));
+  fresh.view.importMutations(from.view.exportMutations());
+  return fresh;
+}
+const listed = ({ view }: Session, id: number) => view.getForEntity(id).map(set => [set.predefined ?? false, set.properties.map(p => p.value)]);
+const deleteOrdinary = ({ view }: Session, id = DOOR) => { view.deletePropertySet(id, SET, { besidePredefined: true }); };
+
+describe('the journal of a deletion beside a predefined set, imported with the reader installed (#14924)', () => {
+  it.each<[string, Owner, (session: Session) => number]>([
+    ['the deletion itself on an element', 'element', session => (deleteOrdinary(session), DOOR)],
+    ['the deletion itself on a type', 'type', session => (deleteOrdinary(session, TYPE), TYPE)],
+    ['a copy', 'element', session => (deleteOrdinary(session), copyProductInStore(createCopyContext(session.store, session.editor), DOOR).copyId)],
+    ['metadata carried to another element', 'element', session => {
+      deleteOrdinary(session);
+      cloneElementMetadata(session.store, session.view, session.editor, DOOR, [OTHER]);
+      return OTHER;
+    }],
+    ['a copy after the last member was deleted', 'element', session => {
+      session.view.deleteProperty(DOOR, SET, 'LiningDepth');
+      return copyProductInStore(createCopyContext(session.store, session.editor), DOOR).copyId;
+    }],
+  ])('gives the sets and the file of the session for %s, also when exported again', async (_what, owner, edit) => {
+    const session = await open(owner), id = edit(session), source = owner === 'type' ? TYPE : DOOR;
+    const sets = (text: string) => owner === 'type' ? typeSets(text) : [DOOR, id].map(element => relatedSets(text, element));
+    const saved = sets(save(session.store, session.view));
+    expect(JSON.stringify(saved)).toContain(owner === 'type' ? `#${LINING}` : 'IFCDOORLININGPROPERTIES');
+    const once = await importInto(owner, session), twice = await importInto(owner, once);
+    for (const replay of [once, twice]) {
+      for (const element of [source, id]) expect(listed(replay, element)).toEqual(listed(session, element));
+      expect(sets(save(replay.store, replay.view))).toEqual(saved);
+      const marks = replay.view.getMutations().filter(row => row.type === 'DELETE_PROPERTY_SET').map(row => row.besidePredefined);
+      expect(marks.length).toBeGreaterThan(0);
+      expect(new Set(marks)).toEqual(new Set([true]));
+    }
+  });
+
+  it('imports the journal of a copy that is read through its source', async () => {
+    const session = await open('element');
+    deleteOrdinary(session);
+    const { copyId } = copyProductInStore(createCopyContext(session.store, session.editor), DOOR);
+    const fresh = await open('element');
+    for (const { view } of [session, fresh]) view.setEntityAlias(copyId, DOOR);
+    for (const entity of session.view.getNewEntities()) fresh.view.restoreNewEntity(structuredClone(entity));
+    fresh.view.importMutations(session.view.exportMutations());
+    expect([listed(session, copyId), listed(fresh, copyId)]).toEqual([[], []]);
+    expect(relatedSets(save(fresh.store, fresh.view), copyId)).toEqual(['IFCDOORLININGPROPERTIES']);
+  });
+
+  it.each<[Owner, number]>([['element', DOOR], ['type', TYPE]])('undoes and redoes the imported deletion on the %s', async (owner, id) => {
+    const session = await open(owner), untouched = listed(session, id);
+    deleteOrdinary(session, id);
+    const replay = await importInto(owner, session), row = replay.view.getMutations().at(-1)!;
+    const has = () => save(replay.store, replay.view).includes(ORDINARY_ID);
+    expect(has()).toBe(false);
+    replay.view.restoreSetOverlay(row.setOverlay!.before);
+    expect([listed(replay, id), has(), replay.view.hasChanges()]).toEqual([untouched, true, false]);
+    replay.view.restoreSetOverlay(row.setOverlay!.after);
+    expect([listed(replay, id), has()]).toEqual([listed(session, id), false]);
+  });
+});

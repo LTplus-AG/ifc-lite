@@ -364,7 +364,7 @@ export function createPropertySetOverlay(
 /** Delete an entire property set from in-session newPsets and mask any base occurrences.
  * `besidePredefined` accepts a name that a predefined set also has, which then stays. */
 export function deletePropertySetOverlay(
-  ctx: PropertyOverlayContext, entityId: number, psetName: string, besidePredefined = false,
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, besidePredefined?: true,
 ): Mutation {
   if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'delete');
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
@@ -392,7 +392,7 @@ export function deletePropertySetOverlay(
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,
-    psetName,
+    psetName, ...(besidePredefined && { besidePredefined }),
   };
   ctx.stampSetOverlay(mutation, before);
   ctx.pushHistory(mutation);

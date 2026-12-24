@@ -33,7 +33,7 @@ export interface MutationApplyTarget extends SetReplayTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
-  deletePropertySet(entityId: number, psetName: string): unknown;
+  deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
   setQuantity(
@@ -215,7 +215,9 @@ export function applyMutationsBatch(
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
           const { entityId, psetName } = mutation;
-          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => target.deletePropertySet(entityId, psetName));
+          // The session chose to delete beside a predefined set. Without that mark the name is refused (#14924).
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => mutation.besidePredefined === true
+            ? target.deletePropertySet(entityId, psetName, { besidePredefined: true }) : target.deletePropertySet(entityId, psetName));
         }
         break;
 

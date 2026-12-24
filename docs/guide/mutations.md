@@ -69,7 +69,9 @@ Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 selected element. Omitting the option removes all ordinary sets of that name. A
 predefined set such as `IfcDoorLiningProperties` is read-only: a deletion by name
 throws if one has the name. With `{ besidePredefined: true }` it removes the
-ordinary sets and keeps the predefined one. The view
+ordinary sets and keeps the predefined one. The journal record then carries
+`besidePredefined: true`; keep it when you store or pass on the journal, because a
+replay refuses the deletion without it. The view
 built in the quick start reads no quantities, so install a quantity extractor
 before reading quantity set GlobalIds.
 

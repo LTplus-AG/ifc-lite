@@ -1,0 +1,648 @@
+diff --git a/packages/export/src/zz-identity-14624.test.ts b/packages/export/src/zz-identity-14624.test.ts
+new file mode 100644
+index 0000000..026d08c
+--- /dev/null
++++ b/packages/export/src/zz-identity-14624.test.ts
+@@ -0,0 +1,57 @@
++import { createHash } from 'node:crypto';
++import { expect, it, vi } from 'vitest';
++import { IfcParser } from '@ifc-lite/parser';
++import { MutablePropertyView } from '@ifc-lite/mutations';
++import { StepExporter } from './step-exporter.js';
++
++// Both versions of the writer in one process: main's (72406e20ce) and this branch's.
++const use = vi.hoisted(() => ({ v: 'branch' as 'main' | 'branch' }));
++vi.mock('./step-source-iteration.js', async (load) => {
++  const branch = await load<typeof import('./step-source-iteration.js')>();
++  const all = { branch, main: await import('./zz-main-source-iteration.js') };
++  return { ...branch, writeSourceEntityLines: (...a: Parameters<typeof branch.writeSourceEntityLines>) => all[use.v].writeSourceEntityLines(...a) };
++});
++
++it('writes the records main writes, each at its place in the opened file', async () => {
++  const guid = (id: number) => String(id).padStart(22, '0');
++  const out = ["ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('b.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;",
++    `#1=IFCPROJECT('${guid(1)}',$,'P',$,$,$,$,$,$);`];
++  let id = 2;
++  for (let wall = 0; wall < 50_000; wall++) {
++    const host = id++;
++    out.push(`#${host}=IFCWALL('${guid(host)}',$,'W',$,$,$,$,$,$);`);
++    for (let set = 0; set < 2; set++) {
++      const atoms: string[] = [];
++      for (let k = 0; k < 10; k++) { atoms.push(`#${id}`); out.push(`#${id++}=IFCPROPERTYSINGLEVALUE('N${k}',$,IFCLABEL('v'),$);`); }
++      const pset = id++;
++      out.push(`#${pset}=IFCPROPERTYSET('${guid(pset)}',$,'S${set}',$,(${atoms.join(',')}));`);
++      out.push(`#${id}=IFCRELDEFINESBYPROPERTIES('${guid(id++)}',$,$,$,(#${host}),#${pset});`);
++    }
++  }
++  out.push('ENDSEC;\nEND-ISO-10303-21;\n');
++  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(out.join('\n')).buffer as ArrayBuffer, { disableWorkerScan: true, deferPropertyAtomIndex: true });
++  expect(store.deferredEntityIndex?.size).toBe(1_000_000);
++  const saved = (v: 'main' | 'branch') => {
++    use.v = v;
++    const text = new TextDecoder().decode(new StepExporter(store, new MutablePropertyView(null, 'm')).export({ schema: 'IFC4', applyMutations: true }).content);
++    const at = text.indexOf('DATA;');
++    expect(at).toBeGreaterThan(0);
++    const lines = text.slice(at).split('\n');
++    return { header: text.slice(0, at).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/g, 'TIME'), records: lines.filter(l => l.startsWith('#')), other: lines.filter(l => !l.startsWith('#')) };
++  };
++  const source = out.filter(l => l.startsWith('#')), main = saved('main'), branch = saved('branch');
++  const sha = (a: string[]) => createHash('sha256').update(a.join('\n')).digest('hex').slice(0, 16);
++  const atom = (l: string) => l.includes('=IFCPROPERTYSINGLEVALUE(');
++  const facts = {
++    counts: [source.length, main.records.length, branch.records.length],
++    headerSame: main.header === branch.header, otherLinesSame: main.other.join('|') === branch.other.join('|'),
++    sortedMainEqualsSortedBranch: sha([...main.records].sort()) === sha([...branch.records].sort()),
++    branchEqualsOpenedFile: sha(branch.records) === sha(source),
++    mainEqualsOpenedFile: sha(main.records) === sha(source),
++    mainIsOthersThenPropertyValues: sha(main.records) === sha([...source.filter(l => !atom(l)), ...source.filter(atom)]),
++    firstDifference: main.records.findIndex((l, i) => l !== branch.records[i]),
++    mainThere: main.records.slice(1, 5), branchThere: branch.records.slice(1, 5),
++  };
++  console.log('IDENTITY', JSON.stringify(facts, null, 1));
++  expect(facts).toMatchObject({ headerSame: true, otherLinesSame: true, sortedMainEqualsSortedBranch: true, branchEqualsOpenedFile: true, mainEqualsOpenedFile: false, mainIsOthersThenPropertyValues: true });
++}, 600_000);
+diff --git a/packages/export/src/zz-main-entity-iteration.ts b/packages/export/src/zz-main-entity-iteration.ts
+new file mode 100644
+index 0000000..6134a6e
+--- /dev/null
++++ b/packages/export/src/zz-main-entity-iteration.ts
+@@ -0,0 +1,175 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++/**
++ * Complete entity iteration for STEP exporters.
++ *
++ * The parser can defer high-cardinality property *atoms*
++ * (IfcPropertySingleValue, IfcQuantity*, IfcPropertyEnumeratedValue, …) out of
++ * `entityIndex.byId` and into a secondary `deferredEntityIndex` to cap memory
++ * on huge files (the `deferPropertyAtomIndex` parse option). Those atoms are
++ * still referenced by the IfcPropertySet / IfcElementQuantity *containers* that
++ * remain in `byId`.
++ *
++ * Any exporter that copies source entities by walking `entityIndex.byId` alone
++ * therefore silently drops every deferred atom while keeping the references to
++ * them — producing STEP output with dangling `#`-references that strict viewers
++ * (e.g. BIM Vision) reject, and that makes lenient viewers fall geometry back to
++ * the origin when a placement/type/material chain resolves to a dropped entity.
++ *
++ * `getCompleteEntityIndex` exposes a single Map-like view over BOTH indexes so
++ * exporters preserve referential integrity regardless of how the source was
++ * parsed. When nothing was deferred it returns the primary index unchanged, so
++ * the common path keeps its existing behaviour and cost.
++ */
++
++import type { IfcDataStore } from '@ifc-lite/parser';
++import type { EffectiveEntityIndex } from './effective-index.js';
++
++/** The subset of an entity reference the exporters read. */
++export interface ExportEntityRef {
++  type: string;
++  byteOffset: number;
++  byteLength: number;
++}
++
++/**
++ * Map-like view over a set of entities. Matches the slice of the
++ * `Map` / `CompactEntityIndex` surface the exporters depend on.
++ */
++export interface CompleteEntityIndex {
++  get(id: number): ExportEntityRef | undefined;
++  has(id: number): boolean;
++  readonly size: number;
++  [Symbol.iterator](): IterableIterator<[number, ExportEntityRef]>;
++}
++
++/**
++ * Returns a view over the COMPLETE set of source entities — the primary
++ * `entityIndex.byId` plus any `deferredEntityIndex`. The two indexes are
++ * disjoint by construction (deferred atoms are removed from `byId`), so the
++ * merged view never yields a duplicate id.
++ *
++ * Fast path: when there is no deferred index the primary index is returned
++ * directly (no wrapper allocation, identical iteration order and cost).
++ */
++export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityIndex' | 'deferredEntityIndex'>): CompleteEntityIndex {
++  // @raw-entity-enumeration-ok combines primary and deferred SOURCE records; createEffectiveEntityIndex folds in the overlay afterward
++  const byId: CompleteEntityIndex = dataStore.entityIndex.byId;
++  const deferred: CompleteEntityIndex | undefined = dataStore.deferredEntityIndex;
++  if (!deferred || deferred.size === 0) {
++    return byId;
++  }
++
++  return {
++    get: (id: number) => byId.get(id) ?? deferred.get(id),
++    has: (id: number) => byId.has(id) || deferred.has(id),
++    get size() {
++      return byId.size + deferred.size;
++    },
++    *[Symbol.iterator](): IterableIterator<[number, ExportEntityRef]> {
++      yield* byId;
++      yield* deferred;
++    },
++  };
++}
++
++/**
++ * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
++ * iterates by ascending express id, which differs when a model's DATA section
++ * is not in ascending id order; the merged writers emit, and mint re-stamped
++ * GlobalIds, in source order (#12719). An index already in order is returned
++ * as is. One already sorted for a single drop in offsets (the primary index,
++ * then deferred atoms) is merged as two runs without a copy.
++ */
++export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
++  let prev = -1, descents = 0, split = 0, position = 0;
++  for (const [, ref] of index) {
++    if (ref.byteOffset < prev && descents++ === 0) split = position;
++    prev = ref.byteOffset;
++    position++;
++  }
++  if (descents === 0) return index;
++  return descents === 1 ? mergedRuns(index, split) : sortedBySource(index);
++}
++
++/** The ascending runs `[0, split)` and `[split, size)` of `index`, merged by byte offset. */
++function mergedRuns(index: CompleteEntityIndex, split: number): Iterable<[number, ExportEntityRef]> {
++  return {
++    *[Symbol.iterator]() {
++      const first = index[Symbol.iterator](), second = index[Symbol.iterator]();
++      for (let skip = 0; skip < split; skip++) second.next();
++      let a = first.next(), b = second.next(), left = split;
++      while (left > 0 || !b.done) {
++        if (left > 0 && (b.done || a.value[1].byteOffset < b.value[1].byteOffset)) { yield a.value; a = first.next(); left--; }
++        else { yield b.value; b = second.next(); }
++      }
++    },
++  };
++}
++
++/** `index` sorted by byte offset, held as columns rather than one ref object per record. */
++function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
++  const n = index.size, ids = new Uint32Array(n), offsets = new Float64Array(n), lengths = new Float64Array(n), types = new Array<string>(n);
++  let i = 0;
++  for (const [id, ref] of index) { ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type; }
++  const order = new Uint32Array(n).map((_, k) => k).sort((x, y) => offsets[x] - offsets[y]);
++  return {
++    *[Symbol.iterator]() {
++      for (const k of order) yield [ids[k], { type: types[k], byteOffset: offsets[k], byteLength: lengths[k] }];
++    },
++  };
++}
++
++/**
++ * The records of `index` that `read` yields (ascending by id), with each
++ * `IfcRelDefinesByProperties` in the place of the one the file has at that
++ * turn. Everything else stays put. `read` runs a second time, with a list of
++ * warnings that is thrown away, when the relations are not in order already.
++ *
++ * A reader takes an element's property sets in the order of their relations,
++ * and a relation an earlier save split off stands right beside its original
++ * under a high number. Written by number it would move behind later relations,
++ * and an edit by name would reach another of two sets with one name (#14588).
++ */
++export function propertyRelationsInFileOrder(
++  index: EffectiveEntityIndex,
++  read: (index: EffectiveEntityIndex, warnings: string[]) => Iterable<[number, ExportEntityRef]>,
++  warnings: string[],
++): Iterable<[number, ExportEntityRef]> {
++  const records = read(index, warnings);
++  // Nearly every file has them in order already, which takes no copy to see.
++  let lastId = -1, lastOffset = -1;
++  const inOrder = (index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []).every(id => {
++    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
++    if (!ref) return true;
++    const follows = id > lastId && ref.byteOffset > lastOffset;
++    lastId = id;
++    lastOffset = ref.byteOffset;
++    return follows;
++  });
++  if (inOrder) return records;
++  // Taken from the records themselves: for a number the file repeats, the list
++  // above can name a record that is not written, or one written as a wall.
++  const isRelation = ([id, ref]: [number, ExportEntityRef]) =>
++    index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' && !index.isOverlayCreated(id);
++  const inFile: [number, ExportEntityRef][] = [];
++  for (const record of read(index, [])) if (isRelation(record)) inFile.push(record);
++  inFile.sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
++  return {
++    *[Symbol.iterator]() {
++      let turn = 0;
++      for (const record of records) yield isRelation(record) ? inFile[turn++] : record;
++    },
++  };
++}
++
++/** Largest EXPRESS id across a (complete) entity index. */
++export function getMaxExpressId(index: CompleteEntityIndex): number {
++  let max = 0;
++  for (const [id] of index) {
++    if (id > max) max = id;
++  }
++  return max;
++}
+diff --git a/packages/export/src/zz-main-source-iteration.ts b/packages/export/src/zz-main-source-iteration.ts
+new file mode 100644
+index 0000000..c9502c6
+--- /dev/null
++++ b/packages/export/src/zz-main-source-iteration.ts
+@@ -0,0 +1,398 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++/**
++ * The source-iteration phase of `StepExporter.export()` (#2475 step 2d): the
++ * pass that writes one line per record the SOURCE file already holds, plus the
++ * shared-atom retention that has to run before it decides what to skip.
++ *
++ * This phase reads more of the export's shared state than any other — 16 of
++ * {@link ExportPass}'s members — and it consumes what three earlier phases
++ * wrote: `modifiedAttributes` and `inPlaceNominees.georeferencing` from the
++ * georeferencing phase (`step-georeferencing.ts`), and `rewrittenEntityIds` /
++ * `skipPropertySetIds` / `allowedEntityIds` from the collection and setup
++ * phases. It writes `pass.entities`, which `assembleStepBytes` turns into
++ * bytes at the end of `export()`, and `pass.modifications`, which `settle()`
++ * reads. Nothing pulls the other way, which is why it moves last.
++ *
++ * What is injected rather than moved, and why: the
++ * `applySourceLineMutations` pipeline (and its `applyAttributeMutations` /
++ * `applyPositionalMutations` — free functions in `step-attribute-
++ * mutations.ts`, with the two per-slot serialize helpers they share with the
++ * overlay-created path in `step-attribute-serializers.ts` — #2475's
++ * "remaining private helpers" step, split further by #3184) is shared
++ * verbatim with the type-object `HasPropertySets` rewrite in
++ * `step-property-sets.ts` and with `step-overlay-entities.ts`, so it belongs
++ * to no single phase; `isGeometryEntity` is likewise read by the setup
++ * closure and by that module. `applyOverlayEntityOverrides` is NOT a
++ * dependency of this phase at all — it is reached only from
++ * `step-overlay-entities.ts` — and is injected there instead, though it too
++ * now lives in its own file, `step-overlay-attribute-overrides.ts`.
++ *
++ * Unlike `step-georeferencing.ts` this phase needs no `allocateExpressId`
++ * callback: it never allocates an id, it only rewrites lines that already have
++ * one.
++ *
++ * No test file travelled with this module, and that is a measured result, not
++ * an omission. Disabling the loop at its call site kills 106 tests across 22
++ * files — but that is the count of tests that need SOME source-backed line to
++ * exist for their assertion to mean anything, not the count of tests of this
++ * phase's logic (8 of them are in `step-georeferencing.test.ts`, a phase
++ * already extracted). Mutating each of the phase's 27 individual sites instead
++ * puts every narrow kill set in a file whose name already points at the code:
++ * `shared-atom` for the retention pass, `source-ref-bounds` for the unreadable
++ * ref guard, `includegeometry-header-count` for the geometry skip,
++ * `visible-only-dangling-refs` for the relationship-ref filter,
++ * `rewritten-type-line-attributes` for the rewritten-entity skip,
++ * `overlay-effective-model` for the effective-type classification and
++ * `delta-modification-count` for the two ledger writes. Every test file in this
++ * package lives in one flat directory, so those names need no move — and unlike
++ * step 2b/2c, `step-exporter.test.ts` holds no test that dies to a NARROW site
++ * here, only ones that die because the file would otherwise be empty.
++ */
++
++import type { IfcDataStore } from '@ifc-lite/parser';
++import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
++import { propertyRelationsInFileOrder } from './zz-main-entity-iteration.js';
++import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
++import { STYLE_RESCUE_TYPES } from './style-closure.js';
++import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
++import { isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
++import { styleEntityWithheldWarning } from './step-export-types.js';
++import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
++import type { IfcSchemaVersion } from './schema-converter.js';
++import { convertStepLineFlattening } from './schema-style-flatten.js';
++import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
++import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
++import type { PropertySetContext } from './step-property-set-readers.js';
++import { retainSharedAtoms } from './step-shared-atom-retention.js';
++import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
++import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
++import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
++
++/**
++ * The exporter state this phase cannot read off the {@link ExportPass}.
++ *
++ * `propertySetContext` is a thunk rather than a value because
++ * {@link retainSharedAtoms} returns before it needs one when nothing is being
++ * skipped, and because the exporter rebuilds that context per call — hoisting
++ * a built one here would change when it is constructed, not merely where it is
++ * named.
++ */
++export interface SourceIterationContext {
++  readonly dataStore: IfcDataStore;
++  /** `step-attribute-mutations.ts`'s `applySourceLineMutations`: the ONE
++   *  pipeline this pass and the type-object rewrite share, so it belongs to
++   *  neither and is injected. */
++  readonly applySourceLineMutations: (
++    expressId: number,
++    entityText: string,
++    recordType: string,
++    attributeMutations: Map<string, string> | undefined,
++    sourceSchema: IfcSchemaVersion,
++    overlayActive: boolean,
++    onRejected?: (attrName: string, value: string) => void,
++  ) => SourceLineMutations;
++  /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
++   *  the overlay-created-entities block. */
++  readonly isGeometryEntity: (type: string) => boolean;
++  /** `StepExporter.propertySetContext`, for the byte readers
++   *  {@link retainSharedAtoms} reaches through `getPropertyIdsInSet`. */
++  readonly propertySetContext: () => PropertySetContext;
++  /** The `relationshipWithheldWarning` message builder (`step-exporter.ts`):
++   *  a pure string formatter with no pass dependency, but a second reader —
++   *  the still-inline overlay-created-entities / type-rewrite block — so it
++   *  is injected here rather than duplicated or moved. */
++  readonly relationshipWithheldWarning: (expressId: number, type: string) => string;
++}
++
++/**
++ * Write every source-backed record this export keeps, into `pass.entities`.
++ *
++ * Mutates the pass in place and returns nothing: three later readers take its
++ * output at a distance — the assembly step reads `pass.entities`, `settle()`
++ * reads `pass.modifications`, and the header count reads both.
++ *
++ * `mayNameOmittedRefs` is passed rather than read off the pass because it is
++ * deliberately not a pass member: it folds in `hiddenProductIds`, which the
++ * visible-only closure walk only assigns after the pass is constructed, so
++ * hoisting it would change what it computes rather than where it is named. The
++ * overlay-created-entities block reads the same local. `isOmittedFromOutput`
++ * is passed alongside it for the same reason — it closes over `pass` but is
++ * built once by the caller (`step-exporter.ts`), not re-derived here.
++ */
++export function writeSourceEntityLines(
++  pass: ExportPass,
++  options: StepExportOptions,
++  mayNameOmittedRefs: boolean,
++  isOmittedFromOutput: (id: number) => boolean,
++  ctx: SourceIterationContext,
++): void {
++  // A modified pset is replaced wholesale, which skips ALL of its member atoms.
++  // But IFC exporters deduplicate identical Pset_*Common atoms (e.g. one
++  // IsExternal IfcPropertySingleValue shared by dozens of psets), so skipping a
++  // shared atom would orphan every OTHER pset that still references it, leaving
++  // dangling refs and an invalid file. Keep any atom a surviving container needs.
++  if (pass.skipPropertySetIds.size > 0) {
++    retainSharedAtoms(pass.skipPropertySetIds, pass.allowedEntityIds, pass.effective, ctx.propertySetContext());
++  }
++
++  // Export original entities from source buffer, SKIPPING modified property sets
++  if (!options.deltaOnly && ctx.dataStore.source) {
++    const source = ctx.dataStore.source;
++    if (pass.converting) pass.enums.tessellation.ids = ctx.propertySetContext().allocateExpressId;
++    // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
++    if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
++    if (pass.converting) pass.enums.georef.ids = ctx.propertySetContext().allocateExpressId;
++    if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611, the polylines' points
++    // Converted to the target schema when the export writes another one.
++    const write = (line: string): void => {
++      const text = pass.converting
++        ? convertStepLineFlattening(pass.styleFlatten, line, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums)
++        : line;
++      if (text !== null) pass.entities.push(text);
++    };
++    // Extract existing entities from source. The effective index has already
++    // dropped everything the overlay tombstoned, so there is no separate
++    // deleted check to forget here.
++    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass.warnings)) {
++      // Skip overlay-only entities — emitted by the overlay-created-entities
++      // block back in `export()`.
++      // A ref this source cannot address is skipped by the same test rather
++      // than decoded: `decodeUtf8` clamps such a range and the empty string
++      // it returns used to be pushed into the file as a blank line, leaving
++      // every generated record that names the host dangling (#2491).
++      if (!pass.isReadableSourceRef(entityRef)) {
++        continue;
++      }
++
++      // Skip entities outside the visible closure
++      if (pass.allowedEntityIds !== null && !pass.allowedEntityIds.has(expressId)) {
++        continue;
++      }
++
++      // Skip property sets/relationships that are being replaced
++      if (pass.skipPropertySetIds.has(expressId) || pass.skipRelationshipIds.has(expressId)) {
++        continue;
++      }
++
++      // Skip type entities whose HasPropertySets attribute will be rewritten
++      if (pass.rewrittenEntityIds.has(expressId)) {
++        continue;
++      }
++
++      // Skip geometry if not included. Classified via `isGeometryExcluded`
++      // (which reads the EFFECTIVE type, `effective.effectiveType`) rather
++      // than `entityRef.type` directly: a retype can move a record across
++      // the geometry boundary in either direction, and this check has to
++      // agree with `hasEmittableHostBytes`/`willBeEmitted`'s use of the
++      // same predicate — otherwise a wall retyped to `IfcCartesianPoint`
++      // still ships its (rewritten) geometry line under
++      // `includeGeometry: false`, the exact "predicate must agree" failure
++      // this file already guards for the non-retyped case (#2414).
++      if (pass.isGeometryExcluded(expressId, entityRef.type)) {
++        continue;
++      }
++
++      const entityText = decodeTypedPropertyRecord(source, entityRef, pass.sourceSchema, pass.schema);
++      // Retype, named attribute edits and positional edits, in that order.
++      // Shared verbatim with the type-object `HasPropertySets` rewrite in
++      // `step-property-sets.ts`, which writes the line this pass would
++      // otherwise have written — hence injected rather than moved here.
++      // Through `applySourceLineMutationsReported` rather than the injected
++      // pipeline directly, so this pass and the type-object rewrite cannot end
++      // up reporting different halves of the same refusal.
++      //
++      // Into a per-entity buffer, NOT straight into `pass.warnings`: both
++      // reports the pipeline makes are about the line this iteration is about
++      // to write, and the `IFCREL*` and style-rescue branches below can still
++      // `continue` — withholding that line entirely and pushing their own
++      // warning for it. Reported here, the unreadable-record warning would name
++      // an entity whose edits were dropped beside a warning saying that entity
++      // has no line in the export at all: two warnings for one outcome, and the
++      // reader has to guess which one is about the record they asked for. So the
++      // buffer is flushed once the withholding branches have had their say and
++      // this line is going out.
++      //
++      // The flush point is the LAST branch that can withhold, not the last thing
++      // that can change the line: `convertStepLine` below still runs on the text
++      // this produces. That is deliberate, and it is why the warning itself no
++      // longer describes what was written — see
++      // `unreadableRecordEditsDroppedWarning` (#4213).
++      const mutationWarnings: string[] = [];
++      const mutated = applySourceLineMutationsReported(
++        ctx.applySourceLineMutations,
++        mutationWarnings,
++        expressId,
++        entityText,
++        entityRef.type,
++        pass.modifiedAttributes.get(expressId),
++        pass.sourceSchema,
++        pass.overlayActive,
++      );
++      let nextEntityText = mutated.text;
++      // A shared IfcRelDefinesByProperties loses the elements that got their
++      // own copy of its set this export; the rest keep the original (#5794).
++      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText, nextEntityText !== entityText);
++      if (narrowed === null) continue;
++      nextEntityText = narrowed;
++
++      // A hidden PRODUCT's own line is already out of the export via
++      // `allowedEntityIds`, and a TOMBSTONED entity's via `effective` — this
++      // is the relationship that NAMED either one. `IFCREL*` is an
++      // unconditional root (see `getVisibleEntityIds`), so its bytes reach
++      // here unfiltered even when one of the ids they name was just
++      // excluded; left alone that ships a `#N` with no `#N=` line, whether
++      // the exclusion came from `visibleOnly` or from a plain deletion
++      // (#2398). Checked before the nomination below: a relationship this
++      // withholds must not also be counted as a delivered modification.
++      //
++      // Classified by the EFFECTIVE type (`effective.effectiveType`), not
++      // the source's authored type: a retype can move a record across
++      // the `IFCREL*` boundary in either direction (`applySourceLineMutations`
++      // already rewrote `nextEntityText` to the new class), and this check
++      // has to agree with what actually got written, the same way
++      // `getVisibleEntityIds` already does for the visibility walk itself.
++      const effectiveRelType = pass.effective.effectiveType(expressId, entityRef.type).toUpperCase();
++      // UPPERCASE is load-bearing for the `startsWith('IFCREL')` and
++      // `STYLE_RESCUE_TYPES` matching below, but a warning is read by a person,
++      // so it gets the canonical IFC EXPRESS spelling (#5533).
++      const displayRelType = IFC_ENTITY_NAMES[effectiveRelType] ?? effectiveRelType;
++      if (mayNameOmittedRefs && effectiveRelType.startsWith('IFCREL')) {
++        const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
++        if (filtered === null) {
++          pass.enums.boundaries.noteWithheldReferrer(expressId);
++          pass.warnings.push(ctx.relationshipWithheldWarning(expressId, displayRelType));
++          continue;
++        }
++        nextEntityText = filtered;
++      } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(effectiveRelType)) {
++        // A rescued IFCSTYLEDITEM/IFCSTYLEDREPRESENTATION/
++        // IFCPRESENTATIONLAYERASSIGNMENT/IFCPRESENTATIONLAYERWITHSTYLE
++        // (`style-closure.ts`) can legitimately name BOTH a kept item and one
++        // this export omits — e.g. a layer assignment shared by a visible and
++        // a hidden product's geometry, rescued because the visible one is in
++        // the closure. Unlike `IFCREL*`, these lines are otherwise never
++        // touched (`step-omission-predicates.ts` documents that as a general
++        // gap for non-relationship lines), so left alone this would ship the
++        // exact #2398 dangling-`#N` shape on a line the rescue itself just
++        // introduced into the closure. Same filter, same withhold-vs-narrow
++        // rule, applied to this line for the same reason. `pass.sourceSchema`
++        // is passed (unlike the `IFCREL*` branch above) so a narrowed list is
++        // held to its OWN declared lower bound — `IfcTextureMap.Vertices` is
++        // `LIST [3:?]`, and narrowing it without that check produced a
++        // 2-vertex list, a different invalid file than the dangling ref it
++        // replaced (#5262).
++        const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
++        if (filtered === null) {
++          pass.enums.boundaries.noteWithheldReferrer(expressId);
++          pass.warnings.push(styleEntityWithheldWarning(expressId, displayRelType));
++          continue;
++        }
++        nextEntityText = filtered;
++      } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(effectiveRelType)) {
++        // `IfcCostItem.CostValues`, `IfcPropertySet.HasProperties`,
++        // `IfcElementQuantity.Quantities`, … (`nonrel-ref-list-types.ts`,
++        // derived from the schema registries — #5181): direct LIST/SET
++        // attributes on a non-relationship class that name other entities, outside both
++        // branches above. A session deletion of a listed member reaches this
++        // line exactly as it reaches an `IFCREL*` line's list attributes.
++        //
++        // NOT the same function as the two branches above: these classes also
++        // carry bare, single-valued positional refs inherited from `IfcRoot`
++        // (`OwnerHistory`) or their own attributes (`IfcAppliedValue
++        // .UnitBasis`), and `filterHiddenRefsFromRelationshipLine`'s bare-ref
++        // rule withholds the WHOLE line for those — correct for an `IFCREL*`
++        // association, wrong here: it would delete the cost item itself over
++        // an unrelated deleted OwnerHistory and dangle every OTHER entity
++        // that names it, a regression against the untouched line
++        // `upstream/main` ships today. `narrowNonRelPositionalRefLists`
++        // (`nonrel-positional-ref-narrowing.ts`) is the narrow sibling that only ever
++        // narrows a list — never withholds — for exactly this reason; see its
++        // doc for the full argument, including why an emptied list becomes
++        // `$` (optional attribute), or is left untouched (mandatory attribute
++        // — e.g. `HasQuantities`), rather than withholding the record. It
++        // needs `effectiveRelType` and `pass.sourceSchema` to answer that: the
++        // optional/mandatory distinction is schema- and version-dependent
++        // (`IfcCostItem` does not even declare these attributes in IFC2X3).
++        nextEntityText = narrowNonRelPositionalRefLists(
++          nextEntityText,
++          isOmittedFromOutput,
++          effectiveRelType,
++          pass.sourceSchema,
++        );
++      } else if (mayNameOmittedRefs && isTypeClass(effectiveRelType)) {
++        // Canonical owner (`type-owned-psets.ts`): narrow omitted `HasPropertySets`
++        // members (subset exclusions, deletions, truncated walks) to survivors or `$`,
++        // leaving already-redacted `$` slots and effective overlay edits intact.
++        nextEntityText = narrowTypeOwnedPsetLine(nextEntityText, isOmittedFromOutput);
++      }
++
++      if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {
++        const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass.warnings);
++        if (filtered === null) {
++          pass.omittedTypeAssignments.add(expressId);
++          continue;
++        }
++        nextEntityText = filtered;
++      }
++
++      // Past every branch that can withhold this line, so the pipeline's own
++      // reports are now true statements about a record this pass is writing.
++      pass.warnings.push(...mutationWarnings);
++
++      // A retype or a positional edit that CHANGED the line is what makes
++      // this entity count; a named attribute edit was already nominated by
++      // the collection pass. Both flags report effect, so retyping an entity
++      // to the class it already is — or writing a slot the token it already
++      // holds — no longer claims a modification over a line the export left
++      // byte-identical. This pass is full-export-only (`deltaOnly` skips it
++      // wholesale), so nomination IS emission here and the kinds only have to
++      // be right for the entity count — which is per entity, hence unchanged.
++      if (mutated.retyped || mutated.positional) pass.modifiedEntities.add(expressId);
++      if (mutated.retyped) pass.modifications.nominate(expressId, 'retype');
++      if (mutated.positional) pass.modifications.nominate(expressId, 'positional');
++      // The named-attribute kinds join them here rather than at their
++      // collection sites, for the same reason and on the same signal (#2483).
++      // This pass is full-export-only, so there is nothing to gate.
++      nominateDeliveredInPlaceEdits(pass.modifications, expressId, mutated, pass.inPlaceNominees);
++
++      write(nextEntityText);
++      // Its elements that left only some of its sets, right beside it (#14583).
++      if (pass.relationSplits.has(expressId)) {
++        splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);
++      }
++    }
++    for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes
++    // IFC2X3 requires an OwnerHistory on the rooted records added there.
++    pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
++    for (const line of pass.enums.curves.added()) pass.entities.push(line); // #12611: the points the polylines name
++    pass.entities.push(...pass.enums.georef.added().map((line) => pass.slotFill.apply(line))); // #12564: IFC2X3 only
++  }
++}
++
++/**
++ * The entries of `entries` with a repeated express id collapsed to the LAST
++ * record with that id, the one core's index resolves it to (#7682,
++ * EXPORT-STEP-11; the Rust twin is `step_index::RecordIndex`). The source index
++ * is sorted by id with file order kept among equal ids, so repeats are
++ * adjacent and the last of a run is the last in the file. Each record dropped
++ * is reported in `warnings`, in the Rust writer's words.
++ */
++function* lastRecordPerId<T>(entries: Iterable<[number, T]>, warnings: string[]): Generator<[number, T]> {
++  let held: [number, T] | undefined;
++  for (const entry of entries) {
++    if (held !== undefined) {
++      if (held[0] === entry[0]) {
++        warnings.push(
++          `Entity #${held[0]} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
++        );
++      } else {
++        yield held;
++      }
++    }
++    held = entry;
++  }
++  if (held !== undefined) yield held;
++}

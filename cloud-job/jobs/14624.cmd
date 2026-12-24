@@ -1,0 +1,1 @@
+pnpm --filter @ifc-lite/export exec vitest run src/zz-identity-14624.test.ts 

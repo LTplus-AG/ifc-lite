@@ -108,7 +108,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const empty = zipSync({ 'xl/sharedStrings.xml': new Uint8Array(4096).fill(65) });
     const cd = new TextDecoder('latin1').decode(empty).lastIndexOf('PK\x01\x02');
     empty.fill(0, cd + 20, cd + 24);
-    assert.deepEqual(unzipSync(await boundedXlsx(empty)), { 'xl/sharedStrings.xml': new Uint8Array(0) });
+    assert.deepEqual({ ...unzipSync(await boundedXlsx(empty)) }, { 'xl/sharedStrings.xml': new Uint8Array(0) });
   });
 
   it('feeds the inflater no slice past the budget', () => {

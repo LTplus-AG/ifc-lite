@@ -66,6 +66,11 @@ export function pendingScheduleRefusal(
   return scheduleRefusal(targetSchema, source, state.scheduleIsEdited, view);
 }
 
+/** Whether an export of this model has pending schedule changes and writes them. */
+export function writesScheduleChanges(...[modelId, schema, source, state, view]: Parameters<typeof pendingScheduleRefusal>): boolean {
+  return hasScheduleChangesForModel(modelId, state, source, view) && !pendingScheduleRefusal(modelId, schema, source, state, view);
+}
+
 /** Why a merged export of these models leaves pending schedule changes out, or null when there are none: it never writes them. */
 export function mergedScheduleRefusal(
   models: readonly { id: string; dataStore: IfcDataStore | null | undefined; mutationView?: ExportView }[],
@@ -75,6 +80,12 @@ export function mergedScheduleRefusal(
   const changed = models.find(({ id, dataStore, mutationView }) => dataStore && hasScheduleChangesForModel(id, state, dataStore, mutationView));
   // Where an export of the model on its own cannot write them either, that is the reason to give.
   return changed ? pendingScheduleRefusal(changed.id, targetSchema, changed.dataStore, state, changed.mutationView) ?? 'notices.export.scheduleNotInMerged' : null;
+}
+
+/** Says after a merged export what it left out. As for a single model, the message stays until it is dismissed. */
+export function reportMergedScheduleRefusal(...args: Parameters<typeof mergedScheduleRefusal>): void {
+  const refusal = mergedScheduleRefusal(...args);
+  if (refusal) toast.error(scheduleRefusalNotice(refusal));
 }
 
 /**

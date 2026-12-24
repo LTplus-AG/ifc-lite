@@ -5,8 +5,9 @@ import '@/test/setup-dom.js';
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
-import { zipSync, strToU8 } from 'fflate';
+import { strToU8 } from 'fflate';
 import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
+import { zipWithExtraField } from '@/test/zip-extra-field.js';
 import { createLocalIfcLoadAdmission } from './confirmLocalIfcAdmission.js';
 
 const step = 'ISO-10303-21;\nHEADER;\nFILE_SCHEMA((\'IFC4\'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;';
@@ -19,7 +20,7 @@ async function archive(layout: 'unicode' | 'zip64'): Promise<Uint8Array<ArrayBuf
   }
   const size = strToU8(step).length, extra = new Uint8Array(16), sizes = new DataView(extra.buffer);
   sizes.setUint32(0, size, true); sizes.setUint32(8, size, true);
-  const bytes = new Uint8Array(zipSync({ 'model.ifc': strToU8(step), 'wall.png': image }, { level: 0, extra: { 0x0001: extra } }));
+  const bytes = zipWithExtraField({ 'model.ifc': strToU8(step), 'wall.png': image }, 0x0001, extra, { level: 0 });
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), directory = view.getUint32(bytes.length - 22 + 16, true);
   // Model sizes use the actual ZIP64 extra; EOCD remains within ordinary small-file limits.
   for (const offset of [18, 22, directory + 20, directory + 24]) view.setUint32(offset, 0xffffffff, true);

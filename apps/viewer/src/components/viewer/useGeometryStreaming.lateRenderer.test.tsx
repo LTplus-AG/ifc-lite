@@ -167,12 +167,14 @@ describe('a load that streams around the renderer start (#14598)', () => {
       cleanup();
     }
 
-    endedBeforeDevice();
-    clock.advance(29_000);
-    assert.equal(isSceneSettled(), false, 'still within the limit');
-    clock.advance(2_000);
-    assert.equal(isSceneSettled(), true, 'hung');
-    cleanup();
+    for (const device of [false, true]) {
+      endedBeforeDevice(device);
+      clock.advance(29_000);
+      assert.equal(isSceneSettled(), false, 'still within the limit');
+      clock.advance(2_000);
+      assert.equal(isSceneSettled(), true, `hung ${device ? 'after' : 'before'} it got its GPU device`);
+      cleanup();
+    }
 
     const { viewport } = endedBeforeDevice();
     assert.equal(isSceneSettled(), false);

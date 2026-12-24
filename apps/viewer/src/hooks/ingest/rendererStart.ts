@@ -35,8 +35,8 @@ async function mountedRenderer(cancelled: () => boolean, deadline: number): Prom
  */
 export function rendererExpected(renderer: Renderer | null, since: number): boolean {
   if (!renderer || globalRendererFailure(renderer) !== undefined) return false;
-  if (renderer.getGPUDevice()) return true;
-  return !isGlobalRendererConfigured(renderer) && performance.now() - since < RENDERER_START_MS;
+  if (isGlobalRendererConfigured(renderer)) return renderer.getGPUDevice() !== null;
+  return performance.now() - since < RENDERER_START_MS; // also with a GPU device: the rest of the start can hang too
 }
 
 type RendererStart = { state: 'ready' } | { state: 'failed'; error: unknown } | { state: 'pending' };

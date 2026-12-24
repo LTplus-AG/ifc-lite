@@ -17,6 +17,8 @@ export interface RoomSymbolicSource {
   placements: ReadonlyMap<number, LocalPlacement>;
   /** Mesh-bake placements used as the origin for room move/rotation deltas. */
   baselines: ReadonlyMap<number, LocalPlacement>;
+  /** Every move is along the model's axes. Otherwise some may be along those of the element's parent placement. */
+  movesAlongModel?: boolean;
   /** Canonical CRDT property groups, separate from IFCX display projections. */
   structuredPsets: ReadonlyMap<number, Readonly<Record<string, Record<string, CollabPropertyValue>>>>;
   /** Canonical CRDT quantity groups, keyed in portable STEP id space. */

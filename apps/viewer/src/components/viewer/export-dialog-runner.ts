@@ -13,6 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -246,7 +247,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings], t);
+      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...[...portableByModel.values()].flatMap(({ omittedPlacements }) => omittedPlacementsWarning(omittedPlacements))], t);
     }
 
     if (!selectedModel) {

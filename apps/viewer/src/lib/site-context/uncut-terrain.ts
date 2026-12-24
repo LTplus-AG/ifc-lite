@@ -15,7 +15,8 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { ContextVisualStyle } from './context-lookdev';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainTriangle } from './terrain-replacement-geometry';
-import { stripTexture, terrainInStyle } from './terrain-style';
+import { terrainInStyle } from './terrain-style';
+import { fitPlane, stripTexture, uvsFor } from './terrain-undraped';
 
 type Vec3 = [number, number, number];
 
@@ -74,27 +75,6 @@ export function* uncutTerrainMeshes(): Generator<readonly MeshData[]> {
 }
 
 const originOf = (mesh: Pick<MeshData, 'origin'>): Vec3 => [mesh.origin?.[0] ?? 0, mesh.origin?.[1] ?? 0, mesh.origin?.[2] ?? 0];
-
-type Plane = (x: number, z: number) => number;
-
-/** The plane `value = a·x + b·z + c` through all samples, or null when one is further off than `tolerance`. */
-function fitPlane(xs: Float64Array, zs: Float64Array, values: Float64Array, tolerance: number): (Plane & { a: number; b: number }) | null {
-  const n = xs.length;
-  if (n < 3) return null;
-  let mx = 0, mz = 0, mv = 0;
-  for (let i = 0; i < n; i += 1) { mx += xs[i]! / n; mz += zs[i]! / n; mv += values[i]! / n; }
-  let xx = 0, xz = 0, zz = 0, xv = 0, zv = 0;
-  for (let i = 0; i < n; i += 1) {
-    const x = xs[i]! - mx, z = zs[i]! - mz, v = values[i]! - mv;
-    xx += x * x; xz += x * z; zz += z * z; xv += x * v; zv += z * v;
-  }
-  const det = xx * zz - xz * xz;
-  if (!(det > 1e-9 * (xx + zz) ** 2)) return null; // Points on one line do not say how the ground lies.
-  const a = (xv * zz - zv * xz) / det, b = (zv * xx - xv * xz) / det;
-  const at = (x: number, z: number) => a * (x - mx) + b * (z - mz) + mv;
-  for (let i = 0; i < n; i += 1) if (!(Math.abs(at(xs[i]!, zs[i]!) - values[i]!) <= tolerance)) return null;
-  return Object.assign(at, { a, b });
-}
 
 /** One coordinate of all vertices, origin included. */
 function coordinates(meshes: ReadonlyArray<Pick<MeshData, 'positions' | 'origin'>>, axis: number): Float64Array {
@@ -224,9 +204,10 @@ export function uncutTerrain(
     const mesh: MeshData = { ...look, ...place(uncut, originOf(today)), indices: uncut.indices };
     let uvs = shownUvs && uncut.uvs;
     if (shownUvs && shownUvs !== record.uvs) {
-      const at = imagePlacing(today);
-      if (!at) return null;
-      uvs = placeImage(mesh, at);
+      const known = uncut.uvs && uvsFor(uncut.uvs, record.textureRef, today.textureRef);
+      const at = known ? null : imagePlacing(today);
+      if (!known && !at) return null;
+      uvs = known ?? placeImage(mesh, at!);
     }
     pieces.push({ mesh: uvs ? { ...mesh, uvs } : mesh, piece, shown, whole: true });
   }

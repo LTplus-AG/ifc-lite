@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
+import { drapeRasterOnTerrains } from '@/hooks/ingest/terrainImageryDrape';
 import { measureCpuGeometryHeld } from '@/lib/perf/cpuGeometryHeld';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -22,6 +23,7 @@ import { fixtureModel } from '@/test/store-fixture';
 import { applySiteContextVisualStyle, clearSavedSiteContextDrapes } from './apply-lookdev-style';
 import { cutAnchorFootprintFromTerrain } from './cut-terrain-footprint';
 import { drapeSiteContextTerrain } from './site-context-imagery';
+import { siteContextSpatialReference } from './site-context-model';
 import { uncutTerrainMeshes } from './uncut-terrain';
 
 const initial = useViewerStore.getState();
@@ -90,7 +92,8 @@ function open(house: Box) {
       coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false } } }] as const;
   };
   useViewerStore.setState({
-    models: new Map([model('house', [], house), model('terrain', PIECES.map((mesh) => ({ ...mesh })), [-HALF, -HALF, HALF, HALF])]),
+    models: new Map([model('house', [], house), model('terrain', PIECES.map((mesh) => ({ ...mesh })), [-HALF, -HALF, HALF, HALF])].map(([id, loaded]) => [id, { ...loaded,
+      ...(id === 'terrain' ? { spatialReference: siteContextSpatialReference({ crs: 'EPSG:2056', verticalCrs: null, origin: [EAST, NORTH, 0] }, 'terrain') } : {}) }] as const)),
     siteContextModels: new Map([['terrain', { kind: 'terrain' as const, attribution: [], issues: [], complete: true, origin: [EAST, NORTH, 0] as [number, number, number], planBox: SITE }]]),
     siteContextVisualStyle: 'satellite-natural',
   });
@@ -150,6 +153,50 @@ test('an image put on again after a pad cut shows the ground where it is (#14906
   await drape();
   inPlace('put on again after Clay');
 });
+
+for (const [crs, east, north] of [['EPSG:2056', EAST, NORTH], ['EPSG:32632', 462_999, 5_250_714]] as const) {
+  test(`an aerial image put on after an image file of the user's own in ${crs} shows the ground where it is (#14919)`, async () => {
+    const { cut } = open(MIDDLE);
+    const raster = async () => {
+      // 200 x 160 m, turned a little, somewhere on the site: it covers a part of the ground.
+      const [outcome] = await drapeRasterOnTerrains({
+        name: 'own.tif', source: 'file',
+        placement: { width: 400, height: 320, affine: { a: 0.5, b: 0.02, c: east - 100, d: 0.02, e: -0.5, f: north + 80 }, crs, crsSource: 'test', placement: 'GeoTIFF' },
+        texture: async () => ({ bitmap: { width: 402, height: 322, box: [], request: 0, close() {} } as never, imageWidth: 400, imageHeight: 320 }),
+      });
+      assert.ok(outcome!.result.ok, outcome!.result.ok ? '' : outcome!.result.message);
+    };
+    await raster();
+    applySiteContextVisualStyle('architectural-clay');
+    await drape();
+    inPlace('after Clay');
+    await raster();
+    await cut();
+    applySiteContextVisualStyle('architectural-clay');
+    await drape();
+    inPlace('after a second file, a pad cut and Clay');
+  });
+}
+
+// Such a sliver is nearly a line: from its points alone, 0.5 mm do not tell where the image lies, and 3 mm only roughly.
+for (const millimetres of [0.5, 3]) for (const what of ['a change to Clay', 'a new image']) {
+  test(`after ${what} the ground closes where a pad had left ${millimetres} mm of a piece (#14919)`, async () => {
+    const { cut, moveAway } = open([-310, -310, -150.25 - millimetres / 1000, -140]);
+    await drape();
+    await cut();
+    const xs = meshes().find((mesh) => mesh.expressId === 1)!.positions.filter((_, i) => i % 3 === 0);
+    assert.ok(Math.max(...xs) - Math.min(...xs) < 0.004, 'setup: a sliver is left');
+    if (what === 'a new image') await drape();
+    else applySiteContextVisualStyle('architectural-clay');
+    moveAway();
+    await cut();
+    const size = (mesh: MeshData) => mesh.indices.length;
+    assert.deepEqual(meshes().map(size), PIECES.map(size), 'all of the ground is back');
+    if (what === 'a new image') inPlace('the ground that came back');
+    await drape();
+    inPlace('one more image');
+  });
+}
 
 test('ground under a pad that covered the whole terrain comes back with its image (#14906)', async () => {
   const { cut, moveAway } = open(ALL);

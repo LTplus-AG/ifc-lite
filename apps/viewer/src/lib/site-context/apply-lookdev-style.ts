@@ -20,7 +20,8 @@ import { modelIndices } from '@/lib/model-placement/model-indices';
 import { buildingColour, surfaceColour } from './context-materials';
 import { resolveContextPalette, type ContextVisualStyle } from './context-lookdev';
 import { baselineTerrainForCut, reconcileTerrainReplacement, releaseTerrainReplacementForCut } from './terrain-replacement';
-import { isSkirtMesh, joinElevationBands, snapshotForMeshes, stripTexture, terrainInStyle } from './terrain-style';
+import { isSkirtMesh, joinElevationBands, snapshotForMeshes, terrainInStyle } from './terrain-style';
+import { stripTexture } from './terrain-undraped';
 import { forgetCoveredImages } from './uncut-terrain';
 
 /** Preserve un-banded base meshes, draped textured meshes, and imagery attribution per terrain model. */

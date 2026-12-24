@@ -31,6 +31,7 @@ import { projectionRefusalText, type ProjectionRefusal } from '@/lib/terrain-ima
 import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
+import { fitUvs, rememberUndraped, undrapedMesh } from '@/lib/site-context/terrain-undraped.js';
 import { computeFullSourceHash } from '@/utils/sourceContentHash.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import { isLandXmlSchema } from './landXmlSemantics.js';
@@ -159,19 +160,28 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   const geometry = model.geometryResult!;
   const meshes = [...geometry.meshes];
   const gpu: MeshData[] = [];
+  // One reference for all pieces: they share the way back to the terrain without the image.
+  const textureRef = { textureId: drape.textureId, url: drape.sourceName, repeatS: false, repeatT: false };
+  const points: Array<{ image: Float32Array; terrain: Float32Array }> = [];
+  let color: MeshData['color'] | undefined;
   for (const { index, uvs } of plan.meshes) {
     const mesh = meshes[index];
+    const before = undrapedMesh(mesh);
+    color ??= before?.color;
     const draped: MeshData = {
       ...mesh,
       uvs: borderedGpuUvs(uvs, texture.imageWidth, texture.imageHeight),
-      textureRef: { textureId: drape.textureId, url: drape.sourceName, repeatS: false, repeatT: false },
+      textureRef,
       textureBitmap: texture.bitmap,
       // `texture(uv) × baseColor`: white passes the image through untinted.
       color: [1, 1, 1, mesh.color[3]],
     };
     meshes[index] = draped;
     gpu.push({ ...draped, modelIndex });
+    if (before?.uvs) points.push({ image: draped.uvs!, terrain: before.uvs });
   }
+  const back = fitUvs(points);
+  if (color) rememberUndraped(textureRef, { color, ...(back ? { uvs: back } : {}) });
   renderer.getScene().removeMeshesForEntities(gpu.map((mesh) => mesh.expressId));
   const uploaded = renderer.addMeshes(gpu, false);
   if (!uploaded.ok) throw new Error(translate('terrainImagery.failure.uploadFailed', { reason: uploaded.reason }));

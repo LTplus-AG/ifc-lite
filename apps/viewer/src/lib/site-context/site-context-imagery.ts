@@ -41,7 +41,7 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { createSiteContextResponseCache } from './response-cache';
 import { assertHazardShowsSomething, composeLayers } from './site-context-layer-compose';
 import { swisstopoFetch } from './swisstopo-fetch';
-import { rememberUndraped, undrapedMesh } from './terrain-style';
+import { rememberUndraped, undrapedMesh } from './terrain-undraped';
 
 /** Ground sample distance of the drape over the whole site; 25 cm reads well from the air. */
 const COARSE_GSD = 0.25;
@@ -353,18 +353,18 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
     if (!mesh.uvs) return;
     const level = fineLevel && fine?.indices.has(index) ? fineLevel : coarseLevel;
     if (!level?.texture) return;
-    const uvs = level.box === site ? mesh.uvs : remapUvs(mesh.uvs, site, level.box);
     const { imageWidth, imageHeight } = level.texture;
+    const toImage = (uvs: Float32Array) => siteContextGpuUvs(level.box === site ? uvs : remapUvs(uvs, site, level.box), imageWidth, imageHeight);
     const textureRef = { textureId: level.textureId, url: label, repeatS: false, repeatT: false };
     const draped: MeshData = {
       ...mesh,
-      uvs: siteContextGpuUvs(uvs, imageWidth, imageHeight),
+      uvs: toImage(mesh.uvs),
       textureRef,
       textureBitmap: level.texture.bitmap,
       // `texture(uv) × baseColor`: white passes the image through untinted.
       color: [1, 1, 1, mesh.color[3]],
     };
-    rememberUndraped(textureRef, { color: mesh.color, uvs: (image) => coreUvs(image, imageWidth, imageHeight, level.box, site) });
+    rememberUndraped(textureRef, { color: mesh.color, uvs: { toImage, toTerrain: (image) => coreUvs(image, imageWidth, imageHeight, level.box, site) } });
     meshes[index] = draped;
     changed.push(draped);
   });

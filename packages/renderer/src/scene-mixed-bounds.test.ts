@@ -12,7 +12,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeInstancedShard, encodeInstancedShard, type MeshData } from '@ifc-lite/geometry';
+import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { RenderPipeline } from './pipeline.js';
 import { Scene } from './scene.js';
 
@@ -66,11 +66,17 @@ function plainMesh(expressId: number, x: number): MeshData {
   };
 }
 
-function repeatedShard(expressId: number, x: number) {
-  return decodeInstancedShard(encodeInstancedShard(
-    [{ positions: boxPositions(0), normals: boxNormals(), indices: BOX_INDICES, origin: [0, 0, 0] }],
-    [{ templateIndex: 0, entityId: expressId, color: [0, 1, 0, 1], transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }],
-  ));
+function repeatedShard(expressId: number, x: number): DecodedInstancedShard {
+  return {
+    templates: [{ positions: boxPositions(0), normals: boxNormals(), indices: BOX_INDICES, origin: [0, 0, 0] }],
+    instances: [{
+      templateIndex: 0,
+      entityId: expressId,
+      color: [0, 1, 0, 1],
+      transform: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    }],
+    carriesItemIds: false,
+  };
 }
 
 async function buildMixedScene(order: 'plain-first' | 'repeated-first', finalize = true): Promise<Scene> {

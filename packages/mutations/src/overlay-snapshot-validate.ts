@@ -103,7 +103,8 @@ function journal(value: unknown): void {
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);
       for (const side of [overlay.before, overlay.after]) if (side !== undefined) {
-        const { otherSets } = record(side);
+        const { otherSets, ownRows } = record(side);
+        if (ownRows !== undefined && ownRows !== true) throw new TypeError('Invalid snapshot journal row mark.');
         checkDetachedFields(record(side));
         for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
       }

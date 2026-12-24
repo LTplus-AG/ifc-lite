@@ -4,7 +4,8 @@
 
 import { PropertyValueType } from '@ifc-lite/data';
 import { removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
-import { propertyKey, type Mutation, type PropertyValue } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import type { Mutation, PropertyValue } from './types.js';
 
 type PropertyReplayTarget = {
   setProperty(entityId: number, psetName: string, propName: string, value: PropertyValue,
@@ -59,7 +60,7 @@ function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, directi
 export function restorePropertyRow(ctx: PropertyOverlayContext, { entityId, psetName, propName, rows }: Mutation, side: 'before' | 'after'): void {
   const row = rows?.[side];
   if (row === undefined || !psetName || !propName) return;
-  const key = propertyKey(entityId, psetName, propName);
+  const key = overlayRowKey(entityId, psetName, propName);
   if (row?.operation === 'SET') {
     ctx.deletePropertyMutation(entityId, key);
     // Also writes the member of a set that was added in the session.

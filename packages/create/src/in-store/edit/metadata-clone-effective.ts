@@ -40,8 +40,9 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
   }
   const deletedProperties = new Set<string>();
+  const pathOf = (set: string, name: string) => JSON.stringify([set, name]); // `A:B` with `C` is not `A` with `B:C`
   for (const change of changes) if (change.kind === 'property' && change.deleted && change.setName !== undefined && change.name !== undefined) {
-    deletedProperties.add(propertyKey(source, change.setName, change.name));
+    deletedProperties.add(pathOf(change.setName, change.name));
   }
   const properties = namedMembers(view.getForEntity(source).filter(set => propertyNames.has(set.name)), set => set.properties)
     .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedValue(store, view, source, set.name, property) })) }));
@@ -69,7 +70,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The constructor preserves empty/null members; typed values also retain
       // their native declared data type through the normal mutation writer.
-      for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(propertyKey(source, set.name, property.name))) {
+      for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(pathOf(set.name, property.name))) {
         view.setProperty(target, set.name, property.name, property.value, property.type, property.unit, false, property.dataType);
       }
       existingProperties.add(set.name);

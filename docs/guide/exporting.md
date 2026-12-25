@@ -1329,7 +1329,7 @@ it with `reason: 'host-excluded'`. With `changesOnly` each edited element counts
 for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
-digit; a bounded value is written as `null`. Under a pset-qualified key
+digit. Under a pset-qualified key
 (`onlyKnownProperties: false`) the file holds the integer as text,
 `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
 `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
@@ -1349,6 +1349,10 @@ the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
 records, and non-round-trippable unquoted typed integers while preserving
 unquoted typed numbers whose JSON spelling already round-trips through JS
 `Number` so existing stored layers keep their `blake3` layer IDs.
+
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.

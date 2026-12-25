@@ -131,7 +131,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     };
     const { attachRemoteApply, createRemoteSetDeleter, noteTheirs, watchUnsentEdits } = rt;
-    const deleteRemoteSet = createRemoteSetDeleter(api);
+    const remoteSetDeleter = createRemoteSetDeleter(api);
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
@@ -154,8 +154,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-      onPsetDelete: (modelId, entityId, pset) => deleteRemoteSet(modelId, entityId, 'property', pset),
-      onQsetDelete: (modelId, entityId, qset) => deleteRemoteSet(modelId, entityId, 'quantity', qset),
+      onPsetDelete: (modelId, entityId, pset) => remoteSetDeleter.deleteSet(modelId, entityId, 'property', pset),
+      onQsetDelete: (modelId, entityId, qset) => remoteSetDeleter.deleteSet(modelId, entityId, 'quantity', qset),
       onAttribute: (modelId, entityId, attrName, value) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
@@ -179,7 +179,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
-    attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
+    attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); remoteSetDeleter.stop(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);
 
     set({

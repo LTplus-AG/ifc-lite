@@ -33,6 +33,7 @@ import { noteOrigin, unsentEdits } from './sent-edits.js';
 
 const SLOT = roomSlotRef(0);
 const WALL = '0wall00000000000000000';
+const WALL2 = '0wall20000000000000000';
 const STEP = [
   'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
   "FILE_NAME('walls.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
@@ -42,8 +43,9 @@ const STEP = [
   '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));', '#20=IFCLOCALPLACEMENT($,#6);',
   "#30=IFCBUILDINGSTOREY('0storey0000000000000000',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);",
   `#50=IFCWALL('${WALL}',$,'Wall',$,$,$,$,$,$);`,
+  `#51=IFCWALL('${WALL2}',$,'Other wall',$,$,$,$,$,$);`,
   "#40=IFCRELAGGREGATES('0relagg0000000000000000',$,$,$,#1,(#30));",
-  "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon0000000000000000',$,$,$,(#50),#30);",
+  "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon0000000000000000',$,$,$,(#50,#51),#30);",
   "#60=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
   "#63=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('Initial'),$);",
   "#61=IFCPROPERTYSET('0pset00000000000000000',$,'Pset_Own',$,(#60,#63));",
@@ -51,6 +53,10 @@ const STEP = [
   "#64=IFCPROPERTYSINGLEVALUE('Tag',$,IFCLABEL('T1'),$);",
   "#65=IFCPROPERTYSET('0pset20000000000000000',$,'Pset_Second',$,(#64));",
   "#66=IFCRELDEFINESBYPROPERTIES('0relps2000000000000000',$,$,$,(#50),#65);",
+  "#67=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+  "#68=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('OtherInitial'),$);",
+  "#69=IFCPROPERTYSET('0psetw2000000000000000',$,'Pset_Own',$,(#67,#68));",
+  "#74=IFCRELDEFINESBYPROPERTIES('0relpsw200000000000000',$,$,$,(#51),#69);",
   "#70=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
   "#71=IFCQUANTITYLENGTH('Width',$,$,0.2,$);",
   "#72=IFCELEMENTQUANTITY('0qto000000000000000000',$,'Qto_Own',$,$,(#70,#71));",
@@ -317,6 +323,121 @@ describe('#15110 remote property-set deletion with unsent edits in the set', () 
     assert.deepEqual(lost, ['Wall (Pset_Own.Note)']);
     assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'unsent Note was not carried onto rebuilt view');
     assert.equal(room.propValue('Pset_Other', 'Keep'), 'StillHere', 'sibling set edit was carried');
+  });
+
+  it('keeps the dropped-edits notice when another element with local history is edited in the same catch-up update', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+
+    recordRun(state, room.modelId)([room.view().setProperty(wall1, 'Pset_Own', 'Note', 'Local1')] as Mutation[]);
+    state().setProperty(room.modelId, wall2, 'Pset_Own', 'Status', 'Mine2', PropertyValueType.Label);
+
+    // Peer edits Wall 2 first, then deletes Pset_Own on Wall 1 as a separate edit; both arrive as one catch-up update.
+    // Yjs delivers shorter path [W1, 'psets'] before [W2, 'psets', 'Pset_Own'], so W2's history-cleared notice runs second.
+    const peerB: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerB, roomYjs.encodeStateAsUpdate(room.docA));
+    peerB.transact(() => {
+      collab.setPropertyValue(peerB, room.path(WALL2), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Peer2' });
+    });
+    peerB.transact(() => {
+      collab.deletePropertyValue(peerB, room.path(WALL), 'Pset_Own', 'Status');
+      collab.deletePropertyValue(peerB, room.path(WALL), 'Pset_Own', 'Note');
+    });
+    roomYjs.applyUpdate(room.docA, roomYjs.encodeStateAsUpdate(peerB));
+
+    assert.equal(room.psetNames().includes('Pset_Own'), false);
+    assert.equal(
+      state().collabGeometryNotice,
+      droppedEditsNotice(['Wall (Pset_Own.Note)']),
+      'generic history-cleared notice on Wall 2 must not overwrite the dropped-edits notice for Wall 1',
+    );
+  });
+
+  it('keeps both sets named when another element edit with history arrives between two set deletions before consumption', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+
+    recordRun(state, room.modelId)([
+      room.view().setProperty(wall1, 'Pset_Own', 'Note', 'Local1'),
+      room.view().setProperty(wall1, 'Pset_Second', 'Extra', 'Local2'),
+    ] as Mutation[]);
+    state().setProperty(room.modelId, wall2, 'Pset_Own', 'Status', 'Mine2', PropertyValueType.Label);
+
+    // Three remote updates arrive before the UI consumes collabGeometryNotice.
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+    room.peerBTransact((peerB) => {
+      collab.setPropertyValue(peerB, room.path(WALL2), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Peer2' });
+    });
+    room.peerBDeletesPset('Pset_Second', ['Tag']);
+
+    assert.equal(
+      state().collabGeometryNotice,
+      droppedEditsNotice(['Wall (Pset_Own.Note)', 'Wall (Pset_Second.Extra)']),
+      'both dropped sets stay merged across the intervening generic history-cleared notice',
+    );
+  });
+
+  it('reports both the dropped edits and a rejected write in the same update', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+
+    recordRun(state, room.modelId)([room.view().setProperty(wall1, 'Pset_Own', 'Note', 'Local1')] as Mutation[]);
+    room.view().deleteEntity(wall2); // Tombstone Wall 2 so peer edit to Wall 2 is rejected.
+    useViewerStore.setState({ collabGeometryNotice: null });
+
+    room.peerBTransact((peerB) => {
+      collab.deletePropertyValue(peerB, room.path(WALL), 'Pset_Own', 'Status');
+      collab.deletePropertyValue(peerB, room.path(WALL), 'Pset_Own', 'Note');
+      collab.setPropertyValue(peerB, room.path(WALL2), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Peer2' });
+    });
+
+    const notice = state().collabGeometryNotice ?? '';
+    assert.ok(notice.includes(droppedEditsNotice(['Wall (Pset_Own.Note)'])), `dropped edit must be named: ${notice}`);
+    assert.match(notice, /could not be applied.*deleted/i, `rejection must not be lost either: ${notice}`);
+  });
+
+  it('keeps the same set name on a second element untouched live and after rebuild', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+
+    recordRun(state, room.modelId)([
+      room.view().setProperty(wall1, 'Pset_Own', 'Note', 'DropW1'),
+      room.view().setProperty(wall2, 'Pset_Own', 'Note', 'KeepW2'),
+    ] as Mutation[]);
+
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.equal(room.view().getPropertyValue(wall2, 'Pset_Own', 'Note'), 'KeepW2');
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Own.Note)']));
+
+    await room.rebuildFromRoom();
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Own', 'Note'), 'KeepW2');
+  });
+
+  it('keeps peer re-created set values and later unsent edits after peer deletes then re-creates the set', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+
+    recordRun(state, room.modelId)([room.view().setProperty(wall1, 'Pset_Own', 'Note', 'OldLocal')] as Mutation[]);
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Own.Note)']));
+
+    // Peer creates Pset_Own again with a new property, and A makes a new unsent edit inside it.
+    room.peerBTransact((peerB) => {
+      collab.setPropertyValue(peerB, room.path(WALL), 'Pset_Own', 'Status', { type: 'IfcLabel', value: 'Reborn' });
+    });
+    recordRun(state, room.modelId)([room.view().setProperty(wall1, 'Pset_Own', 'Fresh', 'NewLocal')] as Mutation[]);
+
+    await room.rebuildFromRoom();
+    assert.equal(room.propValue('Pset_Own', 'Note'), null, 'old pre-delete unsent Note stays gone');
+    assert.equal(room.propValue('Pset_Own', 'Status'), 'Reborn', 'peer re-created property stays');
+    assert.equal(room.propValue('Pset_Own', 'Fresh'), 'NewLocal', 'post-recreate unsent edit survives rebuild');
   });
 });
 

@@ -23,9 +23,11 @@ import { copyMeshShell, meshTriangleCount, meshVertexCount } from '@ifc-lite/geo
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { clearDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership';
+import { toast } from '@/components/ui/toast';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
-import { useViewerStore } from '@/store';
+import type { FederatedModel } from '@/store/types';
+import { useViewerStore, type ViewerState } from '@/store';
 import type { RemovedMeshStash } from '@/store/slices/mutation-mesh-stash';
 import {
   assertBoundInPlace,
@@ -33,6 +35,7 @@ import {
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
   ModelShapesChangedError,
+  ModelShapesUnreadableError,
   readStoredFlatMeshes,
 } from './stored-flat-meshes';
 import { storedSceneRead } from './stored-scene-read';
@@ -145,4 +148,68 @@ export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSi
   const forget = () => { if (inFlight.get(store) === run) inFlight.delete(store); };
   void run.then(forget, forget);
   return run;
+}
+
+export type StoredRemeshStep =
+  | { ok: true; state: ViewerState; model: FederatedModel }
+  | { ok: false; outcome: { status: 'stale' } | { status: 'failed'; message: string } };
+
+/**
+ * Return `null` synchronously when no early-draw stored-scene read (`#14752`)
+ * is active (keeping remesh's synchronous fast path intact), or a promise that
+ * resolves once the read publishes / returns `'stale'` if withdrawn.
+ */
+export function awaitStoredSceneForRemesh(): Promise<'ok' | 'stale'> | null {
+  const unread = storedSceneRead();
+  if (!unread) return null;
+  return unread.then(
+    () => 'ok' as const,
+    (error) => {
+      if (error instanceof ModelShapesChangedError) return 'stale' as const;
+      throw error;
+    },
+  );
+}
+
+/**
+ * Return `null` synchronously when `modelId` is already resident (keeping
+ * remesh's synchronous fast path intact), or hydrate its OPFS stored flat
+ * shapes, reporting unreadable/failed notices once per `(modelId, reason)`,
+ * and return the live post-hydration `(state, model)` or terminal failure.
+ */
+export function hydrateStoredForRemesh(
+  get: () => ViewerState,
+  modelId: string,
+  store: IfcDataStore,
+  noticed: Set<string>,
+  onFailed: (message: string) => void,
+): Promise<StoredRemeshStep> | null {
+  const initialModel = get().models.get(modelId);
+  if (!initialModel || !keepsFlatMeshesStored(initialModel)) return null;
+  return (async (): Promise<StoredRemeshStep> => {
+    try {
+      await hydrateStoredModelMeshes(modelId);
+    } catch (error) {
+      if (error instanceof ModelShapesChangedError || get().models.get(modelId)?.ifcDataStore !== store) {
+        return { ok: false, outcome: { status: 'stale' } };
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof ModelShapesUnreadableError) {
+        const key = `${modelId}:stored:${message}`;
+        if (!noticed.has(key)) {
+          noticed.add(key);
+          toast.error(message);
+        }
+      } else {
+        onFailed(message);
+      }
+      return { ok: false, outcome: { status: 'failed', message } };
+    }
+    const state = get();
+    const model = state.models.get(modelId);
+    if (!model || model.ifcDataStore !== store) {
+      return { ok: false, outcome: { status: 'stale' } };
+    }
+    return { ok: true, state, model };
+  })();
 }

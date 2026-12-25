@@ -26,8 +26,6 @@
 import type { StoreApi } from 'zustand';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { serializeEntitySubgraph } from '@ifc-lite/export';
-import { hostsOtherEntities } from '@ifc-lite/renderer/core';
-import type { MeshData } from '@ifc-lite/geometry';
 import { RemeshClient, filterStyleWire, type RemeshConfig, type RemeshRequest, type RemeshResult, type StyleWire } from '@ifc-lite/geometry/remesh';
 import type { ViewerState } from '@/store';
 import { holdSettledState } from '@/store/settled-store';
@@ -42,9 +40,8 @@ import { movesInFile } from '@/lib/model-placement/move-element';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
 import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, sameLoadFrame, sourceCoordinateInfo, type RenderFrameResult } from './render-frame';
-import { hydrateStoredModelMeshes } from '@/lib/geometry-backing/hydrate-stored-model';
-import { keepsFlatMeshesStored, ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { colourMergedAmong, groupByGlobalId } from './remesh-mesh-groups';
+import { awaitStoredSceneForRemesh, hydrateStoredForRemesh } from '@/lib/geometry-backing/hydrate-stored-model';
 
 export type { RemeshCause } from './affected-set';
 type Get = () => ViewerState;
@@ -199,15 +196,6 @@ function refuse(modelId: string, reason: RemeshRefusal): RemeshOutcome {
   return { status: 'refused', reason };
 }
 
-/** Those of `globalIds` with a live mesh that also hosts other entities' geometry. */
-function colourMergedAmong(model: FederatedModel, globalIds: ReadonlySet<number>): Set<number> {
-  const merged = new Set<number>();
-  for (const mesh of model.geometryResult?.meshes ?? []) {
-    if (globalIds.has(mesh.expressId) && hostsOtherEntities(mesh)) merged.add(mesh.expressId);
-  }
-  return merged;
-}
-
 function stamp(modelId: string, ids: Iterable<number>): Map<string, number> {
   const stamps = new Map<string, number>();
   for (const id of ids) {
@@ -227,23 +215,6 @@ function isCurrent(get: Get, modelId: string, store: IfcDataStore, stamps: Map<s
   const tombstones = state.mutationViews.get(modelId)?.getTombstones();
   for (const id of ids) if (tombstones?.has(id)) return false;
   return true;
-}
-
-/**
- * `values` grouped by their mesh's entity, for the requested entities only.
- * An entity the mesher produced nothing for is left out, so it keeps the mesh
- * it has: an edit that leaves an element unmeshable (an unset extrusion depth)
- * must not make it vanish.
- */
-function groupByGlobalId<T>(globalIds: ReadonlySet<number>, meshes: readonly MeshData[], values: readonly T[]): Map<number, T[]> {
-  const out = new Map<number, T[]>();
-  meshes.forEach((mesh, i) => {
-    if (!globalIds.has(mesh.expressId)) return;
-    const list = out.get(mesh.expressId);
-    if (list) list.push(values[i]);
-    else out.set(mesh.expressId, [values[i]]);
-  });
-  return out;
 }
 
 /** Requests still in flight per loaded model, by what they ask for and the edit state they asked it of. */
@@ -294,25 +265,23 @@ async function remeshHeld(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const start = performance.now();
-  const unread = storedSceneRead();
-  if (unread) { try { await unread; } catch (error) { if (error instanceof ModelShapesChangedError) return { status: 'stale' }; throw error; } }
+  const waitScene = awaitStoredSceneForRemesh();
+  if (waitScene && await waitScene === 'stale') return { status: 'stale' };
   const state = get(), model = state.models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return { status: 'stale' };
   if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource');
   const frame = loadRtcFrame(model), madeIn = sourceCoordinateInfo(model);
   if (!frame) return refuse(modelId, 'noFrame');
-  if (keepsFlatMeshesStored(model)) {
-    try { await hydrateStoredModelMeshes(modelId); } catch (error) {
-      if (error instanceof ModelShapesChangedError || get().models.get(modelId)?.ifcDataStore !== store) return { status: 'stale' };
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof ModelShapesUnreadableError) {
-        const key = `${modelId}:stored:${message}`; if (!noticed.has(key)) { noticed.add(key); toast.error(message); }
-      } else notice(modelId, 'remesh.failed', { message });
-      return { status: 'failed', message };
-    }
+  let liveState = state, liveModel = model;
+  const hydrateJob = hydrateStoredForRemesh(
+    get, modelId, store, noticed, (message) => notice(modelId, 'remesh.failed', { message }),
+  );
+  if (hydrateJob) {
+    const hydrated = await hydrateJob;
+    if (!hydrated.ok) return hydrated.outcome;
+    liveState = hydrated.state;
+    liveModel = hydrated.model;
   }
-  const liveState = get(), liveModel = liveState.models.get(modelId);
-  if (!liveModel || liveModel.ifcDataStore !== store) return { status: 'stale' };
   const view = liveState.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
   const targets = expandAffectedSet(store, view, fallbackIds ?? expressIds, cause === 'gpu-fallback' ? 'shape' : cause);

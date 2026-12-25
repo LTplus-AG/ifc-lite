@@ -17,9 +17,24 @@ import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 // Audited local invariants only. These have no workspace runtime dependencies,
-// model fixtures, GPU, network, real WASM, or enabled Vitest typecheck. Adding a
-// suite requires an input/side-effect audit; plugin-api's typecheck is deferred.
-export const CACHE_SUITES = ['embed-protocol', 'report-contract', 'wasm-lifecycle'];
+// external fixtures/files, GPU, real network, real WASM, or enabled Vitest typecheck.
+// Adding a suite requires an input/side-effect audit; excluded zero-dep suites:
+// encoding (reads rust/core fixtures), oci (local HTTP + viewer sample IFC),
+// plugin-api (Vitest typecheck enabled).
+export const CACHE_SUITES = [
+  'brand',
+  'embed-protocol',
+  'host-protocol',
+  'load-trace',
+  'oauth-pkce',
+  'opencde-foundation',
+  'provenance',
+  'regex-guard',
+  'report-contract',
+  'solar',
+  'timing-ladder',
+  'wasm-lifecycle',
+];
 const IDENTITY_ENV = 'IFC_LITE_TEST_CACHE_IDENTITY';
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 

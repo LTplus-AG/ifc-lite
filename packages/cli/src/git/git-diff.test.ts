@@ -14,7 +14,7 @@ import { renumberStepIds } from '@ifc-lite/export';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseGitDiffArgs } from '../commands/git-diff.js';
 import { buildCommandHelp, buildHelp } from '../help.js';
@@ -26,6 +26,7 @@ import {
   type GitDiffResult,
 } from './index.js';
 import { describeGeometryDiff } from './element-geometry-diff.js';
+import { readBoundedIfcBytes } from './errors.js';
 
 beforeAll(async () => {
   await initDiff();
@@ -766,5 +767,93 @@ describe('runGitDiff', () => {
     expect(added.counts.modified).toBe(1);
     expect(added.modified[0].geometry).toBeDefined();
     expect(formatGitDiffReport(added, { color: false })).toMatch(/geometry:/);
+  });
+
+  it('reports OverallHeight changes on a re-GUIDed door matched by content (--no-geometry) and ignores sibling textures in .ifczip', async () => {
+    const dir = await makeTempDir();
+    const doorBase = [
+      'ISO-10303-21;', 'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('door.ifc','2026-01-01',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      `#1= IFCPROJECT('${guid('PROJ')}',$,'Proj',$,$,$,$,(#20),#30);`,
+      "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,#23);",
+      '#21= IFCAXIS2PLACEMENT3D(#22,$,$);', '#22= IFCCARTESIANPOINT((0.,0.,0.));', '#23= IFCDIRECTION((0.,1.));',
+      '#30= IFCUNITASSIGNMENT((#31));', '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#40= IFCLOCALPLACEMENT($,#21);',
+      `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'L1',$,$,#40,$,$,.ELEMENT.,0.);`,
+      `#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41));`,
+      '#50= IFCLOCALPLACEMENT(#40,#21);',
+      `#70= IFCDOOR('${guid('DOR1')}',$,'Main Door',$,$,#50,$,'D-01',2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('C1')}',$,$,$,(#70),#41);`,
+      'ENDSEC;', 'END-ISO-10303-21;', '',
+    ].join('\n');
+    const doorHead = doorBase
+      .replace(guid('DOR1'), guid('DOR2'))
+      .replace(',2.1,0.9,', ',2.4,0.9,');
+    const [aPath, bPath] = [join(dir, 'door-a.ifc'), join(dir, 'door-b.ifc')];
+    await writeFile(aPath, doorBase, 'utf-8');
+    await writeFile(bPath, doorHead, 'utf-8');
+
+    const res = await runGitDiff({ displayPath: 'door.ifc', oldPath: aPath, newPath: bPath, geometry: false });
+    expect(res.contentMatches).toHaveLength(1);
+    expect(res.modified).toHaveLength(1);
+    expect(res.modified[0].attributes).toContainEqual({ name: 'OverallHeight', from: '2.1', to: '2.4' });
+    const text = formatGitDiffReport(res, { color: false });
+    expect(text).toContain('OverallHeight');
+    expect(text).toContain('2.1');
+    expect(text).toContain('2.4');
+
+    // .ifczip containing a small DEFLATE .ifc plus a 2 MiB sibling texture PNG:
+    // model-only bounded extraction ignores sibling textures completely instead of inflating them.
+    const buildMultiEntryZip = (entries: Array<{ name: string; raw: Buffer; method: 0 | 8 }>): Buffer => {
+      const locals: Buffer[] = [];
+      const centrals: Buffer[] = [];
+      let offset = 0;
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf-8');
+        const data = e.method === 8 ? deflateRawSync(e.raw) : e.raw;
+        const crc = crc32(e.raw) >>> 0;
+        const lh = Buffer.alloc(30 + nameBuf.length);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(e.method, 8);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(data.length, 18);
+        lh.writeUInt32LE(e.raw.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(lh, 30);
+        const cd = Buffer.alloc(46 + nameBuf.length);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(e.method, 10);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(data.length, 20);
+        cd.writeUInt32LE(e.raw.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        nameBuf.copy(cd, 46);
+        locals.push(lh, data);
+        centrals.push(cd);
+        offset += lh.length + data.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+    const zipBytes = buildMultiEntryZip([
+      { name: 'textures/huge.png', raw: Buffer.alloc(2 * 1024 * 1024), method: 8 },
+      { name: 'door.ifc', raw: Buffer.from(doorBase, 'utf-8'), method: 8 },
+    ]);
+    const zipPath = join(dir, 'with-tex.ifczip');
+    await writeFile(zipPath, zipBytes);
+    const extracted = await readBoundedIfcBytes(zipPath, 'with-tex.ifczip', 64 * 1024);
+    expect(new TextDecoder().decode(extracted)).toContain('Main Door');
   });
 });

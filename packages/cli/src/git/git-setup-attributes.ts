@@ -9,6 +9,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 
 export interface ParsedIfcDiffAttr {
@@ -163,4 +164,24 @@ export function checkGitDiffAttr(repoRoot: string, samplePath: string): string |
     // swallow-ok: git check-attr confirmation is best-effort
     return null;
   }
+}
+
+/**
+ * Resolve the user's global Git attributes file (`core.attributesfile`, or
+ * `$XDG_CONFIG_HOME/git/attributes` / `~/.config/git/attributes` when unset).
+ */
+export function resolveGlobalAttributesFile(cwd: string): { readonly path: string; readonly configured: boolean } {
+  try {
+    const configured = execFileSync('git', ['config', '--global', '--path', '--get', 'core.attributesfile'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    if (configured !== '') return { path: configured, configured: true };
+  } catch {
+    // swallow-ok: git config --get exits 1 when core.attributesfile is unset
+  }
+  const xdg = process.env.XDG_CONFIG_HOME?.trim();
+  const baseDir = xdg && xdg.length > 0 ? xdg : join(homedir(), '.config');
+  return { path: join(baseDir, 'git', 'attributes'), configured: false };
 }

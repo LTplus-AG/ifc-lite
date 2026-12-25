@@ -10,13 +10,14 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { appendFile, lstat, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { GitIfcInputError } from './errors.js';
 import {
   checkGitDiffAttr,
   findExistingGitDiffAttrConflicts,
   inspectIfcAttributesRule,
+  resolveGlobalAttributesFile,
   scanSubfolderGitattributes,
   type ParsedIfcDiffAttr,
 } from './git-setup-attributes.js';
@@ -200,7 +201,8 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
 
   const cwd = options.repoDir ?? process.cwd();
   const repoRoot = plan.scope === 'local' ? resolveGitRepoRoot(cwd) : undefined;
-  const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : undefined);
+  const globalAttrTarget = plan.scope === 'global' && !options.attributesPath ? resolveGlobalAttributesFile(cwd) : null;
+  const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : globalAttrTarget?.path);
   const warnings: string[] = [];
 
   // Validate `.gitattributes` and check for existing rules/config before mutating
@@ -278,15 +280,30 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
   let attributesStatus: GitSetupResult['attributesStatus'] = 'skipped';
   if (attributesPath) {
     if (existingRaw === null) {
+      await mkdir(dirname(attributesPath), { recursive: true });
       await writeFile(attributesPath, `${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'created';
-    } else if (existingAttr.effectiveDriver === 'ifc') {
+    } else if (existingAttr.effectiveDriver === 'ifc' && checkAttrConflicts.length === 0) {
       attributesStatus = 'unchanged';
     } else {
       // Append raw bytes so any non-UTF-8 bytes already in `.gitattributes` stay untouched.
       const needsNewline = existingRaw.length > 0 && existingRaw[existingRaw.length - 1] !== 0x0a;
       await appendFile(attributesPath, `${needsNewline ? '\n' : ''}${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'updated';
+    }
+    if (globalAttrTarget && !globalAttrTarget.configured) {
+      try {
+        execFileSync('git', ['config', '--global', 'core.attributesfile', attributesPath], {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (error) {
+        throw new GitIfcInputError(
+          'unreadable',
+          `Failed to set global core.attributesfile to "${attributesPath}": ${(error as Error).message.trim()}`,
+        );
+      }
     }
   }
 
@@ -300,6 +317,11 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
           `git check-attr diff -- sample.ifc reported "${checked}" instead of "ifc" (a global or info/attributes rule may still take precedence).`,
         );
       }
+    }
+    const remaining = findExistingGitDiffAttrConflicts(repoRoot).conflicts;
+    if (remaining.length > 0) {
+      const shown = remaining.slice(0, 5).map((c) => `${c.path} (diff=${c.attr})`).join(', ');
+      warnings.push(`Some tracked .ifc files still resolve to a different diff attribute: ${shown}.`);
     }
   }
 

@@ -51,11 +51,7 @@ async function main(): Promise<void> {
     (
       (
         rawArgv.length === 2 &&
-        Boolean(process.env.GIT_DIFF_PATH_COUNTER) &&
-        rawArgv[1] !== '--help' &&
-        rawArgv[1] !== '-h' &&
-        rawArgv[1] !== '--version' &&
-        rawArgv[1] !== '-v'
+        Boolean(process.env.GIT_DIFF_PATH_COUNTER)
       ) ||
       (
         (rawArgv.length === 8 || rawArgv.length === 10) &&

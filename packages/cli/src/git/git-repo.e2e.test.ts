@@ -390,4 +390,59 @@ describe('git-setup and git-diff temporary Git repository end-to-end', () => {
     expect(cachedDiff.stdout).toContain('* Unmerged path m.ifc');
     expect(cachedDiff.stdout).toContain('Other Staged');
   }, 60_000);
+
+  it('installs global attributes with --write --global, appends on --force over glob conflicts, and treats --help as path when GIT_DIFF_PATH_COUNTER is set', async () => {
+    const workRoot = await makeTempDir('ifc-git-greptile-');
+    const wrapper = await createDriverWrapper(workRoot);
+
+    // 1. r5057176348: --write --global writes core.attributesfile + *.ifc diff=ifc in isolated global env.
+    const fakeXdg = join(workRoot, 'xdg');
+    const fakeGlobalCfg = join(workRoot, 'global.gitconfig');
+    const globalEnv = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: fakeGlobalCfg,
+      XDG_CONFIG_HOME: fakeXdg,
+    };
+    const globalSetup = spawnSync(wrapper, ['git-setup', '--write', '--global', '--command', wrapper, '--json'], {
+      cwd: workRoot, encoding: 'utf8', env: globalEnv,
+    });
+    expect(globalSetup.status, globalSetup.stderr).toBe(0);
+    const globalParsed = JSON.parse(globalSetup.stdout);
+    expect(globalParsed.attributesStatus).toBe('created');
+    expect(globalParsed.attributesPath).toBe(join(fakeXdg, 'git', 'attributes'));
+    expect(existsSync(globalParsed.attributesPath)).toBe(true);
+    const globalRepo = join(workRoot, 'no-local-attrs');
+    execFileSync('git', ['init', '-b', 'main', globalRepo], { encoding: 'utf8', env: globalEnv });
+    const checkedGlobal = execFileSync('git', ['check-attr', 'diff', '--', 'sample.ifc'], {
+      cwd: globalRepo, encoding: 'utf8', env: globalEnv,
+    });
+    expect(checkedGlobal).toContain('diff: ifc');
+
+    // 2. r5057176352: *.ifc diff=ifc followed by models/*.ifc -diff -> --force appends *.ifc diff=ifc so models/a.ifc resolves to ifc.
+    const globRepo = join(workRoot, 'glob-override');
+    execFileSync('git', ['init', '-b', 'main', globRepo], { encoding: 'utf8' });
+    await mkdir(join(globRepo, 'models'), { recursive: true });
+    await writeFile(join(globRepo, 'models', 'a.ifc'), modelText({ wallAName: 'M1' }), 'utf-8');
+    await writeFile(join(globRepo, '.gitattributes'), '*.ifc diff=ifc\nmodels/*.ifc -diff\n', 'utf-8');
+    expect(git(globRepo, ['add', '.gitattributes', 'models/a.ifc']).status).toBe(0);
+    const refused = runCli(wrapper, ['git-setup', '--write', '--repo', globRepo, '--command', wrapper]);
+    expect(refused.status).toBe(2);
+    const forced = runCli(wrapper, ['git-setup', '--write', '--force', '--repo', globRepo, '--command', wrapper, '--json']);
+    expect(forced.status, forced.stderr).toBe(0);
+    expect(JSON.parse(forced.stdout).attributesStatus).toBe('updated');
+    const checkedGlob = execFileSync('git', ['check-attr', 'diff', '--', 'models/a.ifc'], { cwd: globRepo, encoding: 'utf8' });
+    expect(checkedGlob).toContain('diff: ifc');
+
+    // 3. r5057176362: conflicted tracked path named --help prints `* Unmerged path --help` when GIT_DIFF_PATH_COUNTER is set.
+    const unmergedHelp = spawnSync(wrapper, ['git-diff', '--help'], {
+      cwd: workRoot, encoding: 'utf8', env: { ...process.env, GIT_DIFF_PATH_COUNTER: '1' },
+    });
+    expect(unmergedHelp.status, unmergedHelp.stderr).toBe(0);
+    expect(unmergedHelp.stdout).toContain('* Unmerged path --help');
+    const normalHelp = spawnSync(wrapper, ['git-diff', '--help'], {
+      cwd: workRoot, encoding: 'utf8', env: { ...process.env, GIT_DIFF_PATH_COUNTER: '' },
+    });
+    expect(normalHelp.status, normalHelp.stderr).toBe(0);
+    expect(normalHelp.stdout).toContain('ifc-lite git-diff');
+  }, 60_000);
 });

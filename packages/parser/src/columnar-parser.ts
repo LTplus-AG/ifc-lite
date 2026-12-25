@@ -131,18 +131,24 @@ export interface IfcDataStore extends IfcStoreBase {
     sourceGeoreferencing?: GeoreferenceInfo | null;
 }
 
+const ON_DEMAND_READER_MARKER = Symbol.for('ifc-lite.onDemandReader');
+
 /** Attach main-thread on-demand property/quantity readers to a store built by `buildColumnarStore`. */
 export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     // Same contract as before the split: the maps captured here decide, reads go through `this`.
     const { onDemandPropertyMap, onDemandQuantityMap } = store;
-    store.getProperties = function getProperties(this: IfcDataStore, expressId) {
+    const getProperties = function getProperties(this: IfcDataStore, expressId: number) {
         if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
         return this.properties.getForEntity(expressId);
     };
-    store.getQuantities = function getQuantities(this: IfcDataStore, expressId) {
+    const getQuantities = function getQuantities(this: IfcDataStore, expressId: number) {
         if (onDemandQuantityMap && onDemandQuantityMap.size > 0) return extractQuantitiesOnDemand(this, expressId) as QuantitySet[];
         return this.quantities.getForEntity(expressId);
     };
+    Object.defineProperty(getProperties, ON_DEMAND_READER_MARKER, { value: getProperties });
+    Object.defineProperty(getQuantities, ON_DEMAND_READER_MARKER, { value: getQuantities });
+    store.getProperties = getProperties;
+    store.getQuantities = getQuantities;
     return store;
 }
 

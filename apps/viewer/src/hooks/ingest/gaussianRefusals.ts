@@ -5,8 +5,13 @@
 import { resolve } from '@/i18n/registry';
 import { getLocale, formatLocaleNumber } from '@/i18n';
 import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
+import { captureValidationRefusal } from '@/lib/capture-validation-refusals';
 import { shownRefusal } from '@/lib/refusal';
-import { GAUSSIAN_FAILURE, GaussianFailure, type GaussianFailureCode } from './gaussianFailure.js';
+import {
+  formatGaussianFailure, GAUSSIAN_FAILURE, GaussianFailure,
+  type GaussianCoreFailureCode, type GaussianDecodeFailureCode, type GaussianFailureCode, type GaussianFailureParams,
+} from './gaussianFailure.js';
+import { GltfSplatError, type GltfSplatFailureCode, type GltfSplatFailureParams } from './gaussianGltfFailure.js';
 import { GAUSSIAN_LAUNCH_LIMITS, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
 /** A capture refused before decoding: the user's translated reason and its fixed diagnostic id. */
@@ -61,11 +66,34 @@ export function captureRefusal(reason: CaptureRefusalReason): CaptureRefusal {
 }
 
 /** What was wrong with the file: its code in the user's language, else the decoder's or renderer's own words. */
-export const captureFailureText = (reason: string, code?: GaussianFailureCode): string =>
-  code ? shownRefusal({ reason: GAUSSIAN_FAILURE[code], message: { labelKey: `featureRefusal.gaussian.${code}` } }) : reason;
+export function captureFailureText(
+  reason: string,
+  code?: GaussianFailureCode,
+  gltfCode?: GltfSplatFailureCode,
+  params?: GaussianFailureParams | GltfSplatFailureParams,
+): string {
+  if (gltfCode) {
+    const resolved = params && typeof params.valueType === 'string'
+      ? { ...params, value: shownRefusal(captureValidationRefusal('gltf.valueOfType', { type: params.valueType })) }
+      : params;
+    return shownRefusal(captureValidationRefusal(`gltf.${gltfCode}`, resolved));
+  }
+  if (!code) return reason;
+  if (Object.hasOwn(GAUSSIAN_FAILURE, code)) {
+    return shownRefusal({
+      reason: formatGaussianFailure(code, params),
+      message: { labelKey: `featureRefusal.gaussian.${code as GaussianCoreFailureCode}` },
+    });
+  }
+  return shownRefusal(captureValidationRefusal(`gaussian.${code as GaussianDecodeFailureCode}`, params));
+}
 
 /** A failure after decoding started. */
 export function captureLoadFailure(error: unknown): string {
-  const reason = captureFailureText(error instanceof Error ? error.message : String(error), error instanceof GaussianFailure ? error.code : undefined);
+  const reason = error instanceof GaussianFailure
+    ? captureFailureText(error.message, error.code, undefined, error.params)
+    : error instanceof GltfSplatError
+      ? captureFailureText(error.message, undefined, error.code, error.params)
+      : captureFailureText(error instanceof Error ? error.message : String(error));
   return resolve('gaussianCapture.error.loadFailed', { reason });
 }

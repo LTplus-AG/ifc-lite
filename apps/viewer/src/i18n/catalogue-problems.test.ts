@@ -259,3 +259,14 @@ it('startup metadata matches every lazy storage refusal and its placeholders (#1
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every lazy capture and validation refusal and its placeholders (#14777)', async () => {
+  const { captureValidationRefusalsEn } = await requiredModule(
+    () => import('./catalogues/capture-validation-refusals.en'),
+    'the capture and validation refusals have a catalogue',
+  );
+  for (const [key, value] of Object.entries(captureValidationRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('captureValidationRefusal.unknown'), null);
+});

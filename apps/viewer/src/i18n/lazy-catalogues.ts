@@ -25,6 +25,7 @@ import type { storageRefusalsEn } from './catalogues/storage-refusals.en';
 import type { workflowRefusalsEn } from './catalogues/workflow-refusals.en';
 import type { readingRefusalsEn } from './catalogues/reading-refusals.en';
 import type { panelHintsEn } from './catalogues/panel-hints.en';
+import type { captureValidationRefusalsEn } from './catalogues/capture-validation-refusals.en';
 
-export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn | keyof typeof workflowRefusalsEn | keyof typeof readingRefusalsEn | keyof typeof panelHintsEn;
+export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof paramDefinitionEn | keyof typeof editRefusalsEn | keyof typeof featureRefusalsEn | keyof typeof startupRefusalsEn | keyof typeof storageRefusalsEn | keyof typeof workflowRefusalsEn | keyof typeof readingRefusalsEn | keyof typeof panelHintsEn | keyof typeof captureValidationRefusalsEn;
 

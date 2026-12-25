@@ -63,8 +63,8 @@ const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
   // IDS and model checks (#14777); eligibility reasons in idsCorrection are never shown
   'lib/validation/', 'lib/check-authoring/(save|dry-run)', 'store/slices/(validationDraft|idsStudio)Slice', 'hooks/validation/', 'hooks/ids/(?!idsCorrection)', 'hooks/useIDS', 'lib/ids/',
   'lib/actions/(table-cells|table-changes|ids-changes)',
-  // Gaussian captures (#14777); gaussianFailure holds the English of the codes a worker reports
-  'hooks/ingest/gaussian(?!Failure)',
+  // Gaussian captures (#14777); gaussianFailure and gaussianGltfFailure hold the English of the codes a worker reports
+  'hooks/ingest/gaussian(?!Failure|GltfFailure)',
   // Site context and maps (#14777)
   'lib/geo/(custom-|site-location-write)', 'lib/site-context/(shown-issue|site-context-fetch|terrain-replacement|cut-terrain-footprint|worldwide-context-load)',
   // BCF server queue and comparison (#14777)
@@ -85,6 +85,8 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   // (of `lib/flow`, three files only write to the log or into a published layer)
   'lib/flow/(?!persistence\\.|startup-preference\\.|publish-provenance\\.)', 'components/viewer/flow/', 'lib/document/(document-file|build-report-document)\\.', 'lib/search/selector-',
   'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
+  // Gaussian captures, IDS BCF viewpoints, and edited-model information check (#14777)
+  'hooks/ingest/gaussian(?!Failure|GltfFailure)', 'hooks/ids/idsBcfViewpoints\\.', 'lib/validation/run-information-check\\.',
 ].join('|')})`);
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;

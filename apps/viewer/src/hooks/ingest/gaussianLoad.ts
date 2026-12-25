@@ -89,7 +89,7 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
   if (!gaussianAdmissionEnabled()) return refuse(captureRefusal({ kind: 'disabled' }));
   if (ctx.admission.kind === 'invalid') {
     return refuse(ctx.admission.breach ? captureRefusal({ kind: 'limit', breach: ctx.admission.breach })
-      : { message: captureFailureText(ctx.admission.reason, ctx.admission.code), code: 'gaussian_invalid_input' });
+      : { message: captureFailureText(ctx.admission.reason, ctx.admission.code, ctx.admission.gltfCode, ctx.admission.params), code: 'gaussian_invalid_input' });
   }
   // Wait out initialization only; loss and disposal are reported, not awaited. A hung or failed start stays `initializing`.
   const { renderer } = await startedRenderer(() => cancelled(ctx), (mounted) => mounted.getGaussianReadiness().state === 'initializing');

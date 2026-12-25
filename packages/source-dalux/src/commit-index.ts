@@ -7,9 +7,10 @@
  * not a generic source-control API: the consumer is listRevisions. */
 
 import type { DaluxFile } from './dalux-types.js';
-import { BrowserDaluxApiClient, fetchAllPages } from './http-client.js';
+import { BrowserDaluxApiClient, DaluxHttpError, fetchAllPages } from './http-client.js';
 import { enc, nonEmptyString, unwrapDaluxEnvelope } from './mapping.js';
 import { getPinnedModels } from './version-set-browse.js';
+import { sweepWithBackoff, type Refusal } from './version-set-sweep.js';
 import { commitTimestamp, decodeVersionSet, type DaluxVersionSet } from './version-sets.js';
 
 /** Maximum sets whose files we will sweep. An oversized undated listing is
@@ -107,6 +108,15 @@ interface Accumulator {
   }>;
 }
 
+/** A busy server (429, 503) or a dropped connection: worth another try. Every other error stays as it is. */
+function refusalOf(error: unknown): Refusal | undefined {
+  if (error instanceof DaluxHttpError) {
+    return error.status === 429 || error.status === 503 ? { retryAfterMs: error.retryAfterMs } : undefined;
+  }
+  // `fetch` rejects with a TypeError when the connection fails.
+  return error instanceof TypeError ? {} : undefined;
+}
+
 /**
  * Sweeps `projectId`'s version sets and builds the per-model histories.
  *
@@ -142,21 +152,25 @@ async function buildCommitIndex(client: BrowserDaluxApiClient, projectId: string
   const swept = sets;
   const accumulators = new Map<string, Accumulator>();
 
+  const outcomes = await sweepWithBackoff(
+    swept,
+    (versionSet) => getPinnedModels(client, projectId, versionSet.versionSetId),
+    refusalOf,
+  );
+
   for (let sweepIndex = 0; sweepIndex < swept.length; sweepIndex++) {
     const versionSet = swept[sweepIndex];
-    let rows: readonly DaluxFile[];
-    try {
-      const pinned = await getPinnedModels(client, projectId, versionSet.versionSetId);
-      rows = pinned.models;
-      partial ||= pinned.partial;
-    } catch (error) {
+    const outcome = outcomes[sweepIndex];
+    if (!outcome.ok) {
       partial = true;
       client.warn('skipping a version set whose files could not be listed', {
         versionSetId: versionSet.versionSetId,
-        error: String(error),
+        error: String(outcome.error),
       });
       continue;
     }
+    const rows = outcome.value.models;
+    partial ||= outcome.value.partial;
 
     for (const file of rows) {
       // Non-null by construction: `getPinnedModels` drops a row without one,

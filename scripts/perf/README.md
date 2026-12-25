@@ -8,6 +8,19 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Requesting Dalux version sets four at a time (#15259)
+
+**Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
+request after another before. Up to four now run at once, and the lists are still merged in the order of
+the sets. After the first refusal (429, 503) or dropped connection the rest runs one at a time.
+
+**Lesson:** limit the retries of the whole action, not of each request. Three waits per request look
+bounded, but a server that refuses everything and asks for 30 seconds would hold up a history of 180
+sets for hours, where the serial code failed at once.
+
+**Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
+way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

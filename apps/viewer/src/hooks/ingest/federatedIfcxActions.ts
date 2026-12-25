@@ -15,6 +15,7 @@ import type {
 } from '../modelLoadOptions.js';
 import type { IfcxDataStore } from './federatedIfcxComposition.js';
 import { refusal, shownRefusal } from '@/lib/refusal';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 export type CanonicalLoadFile = (
   file: File,
@@ -80,8 +81,9 @@ export async function loadFederatedIfcxFiles(
   { requireIdle, onPrimaryReset, retry }: CompositionReplacement = {},
 ): Promise<CompositionOutcome> {
   if (files.length === 0) {
-    reportFederationError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
-    onLoadError?.('No files provided for federated loading');
+    const message = fileOpeningText('ifcx.noFiles');
+    reportFederationError(message, 'ifcx_federated_no_files', null); // no retry: empty list
+    onLoadError?.(message);
     return 'failed';
   }
 
@@ -96,7 +98,7 @@ export async function loadFederatedIfcxFiles(
     const buffer = await file.arrayBuffer();
     const format = detectFormat(buffer);
     if (format !== 'ifcx') {
-      const message = `File "${file.name}" is not an IFCX file. Federated loading only supports IFCX files.`;
+      const message = fileOpeningText('ifcx.onlyIfcx', { name: file.name });
       reportFederationError(message, 'ifcx_federated_not_ifcx', null); // no retry: still not IFCX
       onLoadError?.(message);
       return 'failed';
@@ -166,7 +168,7 @@ export async function addIfcxOverlayFiles(
     base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
   } else {
     reportFederationError(
-      'Cannot add overlays: no IFCX model loaded',
+      fileOpeningText('ifcx.noBase'),
       'ifcx_overlay_no_base',
       offerRetry && !beforePrimaryReset
         ? retryComposition(() => addIfcxOverlayFiles(loadFile, files, { offerRetry, requireIdle, onPrimaryReset }))
@@ -185,7 +187,7 @@ export async function addIfcxOverlayFiles(
     const buffer = await file.arrayBuffer();
     const format = detectFormat(buffer);
     if (format !== 'ifcx') {
-      reportFederationError(`File "${file.name}" is not an IFCX file.`, 'ifcx_overlay_not_ifcx', null); // no retry: still not IFCX
+      reportFederationError(fileOpeningText('ifcx.notIfcx', { name: file.name }), 'ifcx_overlay_not_ifcx', null); // no retry: still not IFCX
       return 'failed';
     }
     newBuffers.push({ buffer, name: file.name });

@@ -24,6 +24,7 @@ import { LandXmlProvisionalTransaction } from './landXmlProvisionalTransaction.j
 import { LandXmlProvisionalUploadError } from './landXmlGpuTransactions.js';
 import { markLandXmlGpuUploaded } from './landXmlGpuOwnership.js';
 import { type FederatedLandXmlStreamingFinalization, FederatedLandXmlStreamingPlan } from './federatedLandXmlStreaming.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export { openFederatedLandXmlStreamingPlan, openPrimaryLandXmlProvisional } from './landXmlGpuTransactions.js';
 
@@ -240,7 +241,7 @@ export function reframeLandXmlGeometry(
 
 /** Own the format-specific branch while `loadFile` retains lifecycle ownership. */
 export async function loadLandXmlModel(options: LandXmlLoadOptions): Promise<void> {
-  options.setProgress({ phase: 'Parsing LandXML TIN surfaces', percent: 10 });
+  options.setProgress({ ...loadPhase('landXml'), percent: 10 });
   // The callbacks run after this stack frame has yielded to the worker. Keep
   // their mutable state in cells so both TypeScript and the error finalizer
   // observe the same live transaction.
@@ -257,7 +258,7 @@ export async function loadLandXmlModel(options: LandXmlLoadOptions): Promise<voi
       (loadedBytes, totalBytes) => {
         if (!options.isCurrent()) return;
         options.setProgress({
-          phase: 'Streaming LandXML TIN surfaces',
+          ...loadPhase('landXmlStreaming'),
           percent: Math.min(90, 10 + Math.round((loadedBytes / totalBytes) * 80)),
         });
       },

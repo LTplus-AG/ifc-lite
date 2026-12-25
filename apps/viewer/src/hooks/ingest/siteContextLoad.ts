@@ -54,6 +54,7 @@ import { siteContextPlacementReference } from '@/lib/site-context/site-context-a
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
 import type { SiteContextArrival } from '../modelLoadOptions.js';
 import type { ViewerModelPayload } from './viewerModelIngest.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface SiteContextLoadOptions {
   buffer: ArrayBuffer | SharedArrayBuffer;
@@ -229,7 +230,7 @@ export function siteRadiusFor(doc: ViewerContextDocument): number {
 export async function loadSiteContextModel(options: SiteContextLoadOptions): Promise<void> {
   const { isStale, setProgress, settleLoadUi } = options;
   const started = performance.now();
-  setProgress({ phase: 'Reading site context', percent: 10 });
+  setProgress({ ...loadPhase('siteContext'), percent: 10 });
   let lease: ContextSnapshotLease | undefined;
   let siblingDecodeLease: { release(): void } | undefined;
   let adopted = false;
@@ -259,7 +260,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     }
     for (const layer of plan.empty) toast.info(emptyCategoryMessage(layer));
     if (!plan.here) {
-      options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || 'This site context holds no categories.');
+      options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || fileOpeningText('siteContext.noCategories'));
       settleLoadUi();
       return;
     }
@@ -296,7 +297,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (isStale()) return;
     lease?.adopt(payload.geometryResult);
     if (options.targetKind === 'primary') options.onPrimary(payload);
-    setProgress({ phase: 'Placing site context', percent: 80 });
+    setProgress({ ...loadPhase('placingSiteContext'), percent: 80 });
     await options.finalize(payload.dataStore, payload.geometryResult, 'IFC4', {
       loadPath: 'site-context', spatialReference: payload.spatialReference,
     });

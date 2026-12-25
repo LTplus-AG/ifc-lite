@@ -1,0 +1,87 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { fileOpeningEn } from './catalogues/file-opening.en';
+
+/** Startup validation metadata for the lazy texts of opening files (#14777); checked against the catalogue in tests. */
+const shape = {
+  'phase.loadingFile': [],
+  'phase.cancelled': [],
+  'phase.complete': [],
+  'phase.completeFromCache': [],
+  'phase.checkingCache': [],
+  'phase.fromCache': [],
+  'phase.geometryFromCache': [],
+  'phase.connecting': [],
+  'phase.onServer': [],
+  'phase.batch': ['number'],
+  'phase.convertingMeshes': [],
+  'phase.renderingGeometry': [],
+  'phase.serverProperties': [],
+  'phase.startingGeometry': [],
+  'phase.processingGeometry': [],
+  'phase.processedMeshes': ['count'],
+  'phase.partialModel': ['count'],
+  'phase.finalizing': [],
+  'phase.aligning': [],
+  'phase.openingModels': ['settled', 'total'],
+  'phase.glb': [],
+  'phase.rhino': [],
+  'phase.cityGml': [],
+  'phase.cityJson': [],
+  'phase.regionalContext': [],
+  'phase.siteContext': [],
+  'phase.placingSiteContext': [],
+  'phase.landXml': [],
+  'phase.landXmlStreaming': [],
+  'phase.ifcx': [],
+  'phase.ifcxParse': [],
+  'phase.ifcxCompose': [],
+  'phase.ifcxEntities': [],
+  'phase.ifcxProperties': [],
+  'phase.ifcxGeometry': [],
+  'phase.ifcxHierarchy': [],
+  'phase.ifcxRelationships': [],
+  'phase.pointCloud': ['format'],
+  'phase.points': ['points'],
+  'phase.pointsDownsampled': ['points', 'stride'],
+  'phase.pointsLoaded': ['loaded', 'total'],
+  'phase.pointsComplete': [],
+  'theModel': [],
+  'error.unknown': [],
+  'error.outOfMemory': ['subject'],
+  'error.workerCrash': ['subject'],
+  'error.stalled': ['subject'],
+  'error.unreadable': ['subject'],
+  'error.engineGone': [],
+  'error.engineCrash': ['subject'],
+  'error.cancelled': ['subject'],
+  'error.network': ['subject'],
+  'error.failed': ['reason', 'subject'],
+  'error.parsing': ['format', 'reason'],
+  'ifcx.overlayOnly': ['name'],
+  'ifcx.federatedFailed': ['reason'],
+  'ifcx.noFiles': [],
+  'ifcx.onlyIfcx': ['name'],
+  'ifcx.notIfcx': ['name'],
+  'ifcx.noBase': [],
+  'pointCloud.deviceLost': [],
+  'pointCloud.reinitialised': [],
+  'gltf.sidecars': [],
+  'gltf.sidecarsOrWorldFile': [],
+  'siteContext.noCategories': [],
+  'unsupported.blender': [],
+  'unsupported.zip': [],
+  'unsupported.recap': [],
+  'unsupported.sketchup': [],
+  'unsupported.faro': [],
+  'unsupported.bcf': [],
+} as const satisfies Record<keyof typeof fileOpeningEn extends `fileOpening.${infer Tail}` ? Tail : never, readonly string[]>;
+
+/** Parameters of a key of this catalogue, null for an unknown one, undefined when the key belongs to another catalogue. */
+export function fileOpeningMessageParameters(key: string): readonly string[] | null | undefined {
+  if (!key.startsWith('fileOpening.')) return undefined;
+  const tail = key.slice(12);
+  return Object.hasOwn(shape, tail) ? shape[tail as keyof typeof shape] : null;
+}

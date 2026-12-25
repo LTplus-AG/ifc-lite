@@ -127,6 +127,9 @@ export function buildHelp(version: string): string {
               assets [--profile F] [--artifact schema|context|shapes|vocabulary|profile]  Generate profile artifacts
     flow      <run|resume|review|describe|validate|digest> <graph.flow.json> [<file.ifc>] [--input k=v] [--grant capability] [--out F] [--checkpoint F]  Evaluate a node graph headlessly; pause and resume reviewed AI proposals
               bcf list [--page-size N] [--after CURSOR] | check <entryId> --allow-host HOST [--token-env NAME] [--confirm-owner-stopped] [--confirm-full-read-access] | reconcile <entryId> --guid GUID | confirm-absent <entryId>  Inspect and reconcile durable BCF writes
+    git-diff  <old.ifc> <new.ifc> [--json] [--no-geometry]  Git diff driver for .ifc: element-level attribute, property and geometry changes
+    git-merge <base> <ours> <theirs> [%L] [%P] [--out F] [--resolve ours|theirs]  Git three-way merge driver for .ifc by GlobalId and content, with ID renumbering
+    git-setup [--write] [--local|--global] [--repo D] [--command C] [--json]  Print (or with --write, apply) Git diff and merge driver config for .ifc
 
   Options:
     --help, -h           Show help

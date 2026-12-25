@@ -2025,6 +2025,32 @@ ifc-lite flow run columns.flow.json v1.ifc --input column.height=4 --out v2.ifc
 ifc-lite diff v1.ifc v2.ifc --by-entity --json   # 0 added, 0 removed
 ```
 
+### Git Diff and Merge Drivers (`git-setup`, `git-diff`, `git-merge`)
+
+Configure Git to diff and three-way merge `.ifc` files semantically by `GlobalId` and content instead of raw STEP lines:
+
+```bash
+# Print recommended .gitattributes and git config settings (writes nothing)
+ifc-lite git-setup
+
+# Apply settings to the current Git repository (.git/config + .gitattributes)
+ifc-lite git-setup --write
+
+# Run the element-level diff driver directly (or let `git diff` invoke it)
+ifc-lite git-diff model-v1.ifc model-v2.ifc
+ifc-lite git-diff model-v1.ifc model-v2.ifc --json
+
+# Run a semantic three-way merge directly (or let `git merge` invoke it as `%O %A %B %L %P`)
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
+ifc-lite git-merge base.ifc ours.ifc theirs.ifc --resolve ours --out merged.ifc
+```
+
+- `git-diff` reports added, deleted, and modified elements broken down by IFC EXPRESS attributes (`Name`, `Description`, `ObjectType`, `PredefinedType`, `Tag`), property sets, quantity sets, type assignments, classifications, spatial container, and geometry/placement changes. Renumbering STEP `#id`s produces zero spurious changes.
+- `git-merge` aligns `base`, `ours`, and `theirs` by `GlobalId` and content (`@ifc-lite/diff`), plans the three-way merge (`@ifc-lite/merge`), isolates shared property/quantity sets via copy-on-write, renumbers the merged STEP IDs cleanly `#1..#N`, and uses standard Git exit codes (`0` clean merge, `1` conflicts reported on stderr while keeping the working-tree IFC file valid and parseable, `2` fatal input/schema/unit/limit refusal without modifying `%A`).
+- Colours, textures, layers, material properties, representation contexts, and predefined property sets (such as door linings) are merged along with the elements they describe. A change that cannot be carried over safely is reported as a conflict, and branches that declare different project units are refused because values are not converted.
+- `--resolve theirs` deletes what theirs deleted, but keeps elements that only your branch has and names them in a warning. An opening or projection your branch added to a deleted element is deleted with it, because IFC requires a host; a door or window in that opening stays. The warning names both. A few conflicts on indirectly attached records stay reported (exit code `1`) and need a manual edit.
+- `git-setup` is dry-run by default and only edits `.git/config` / `.gitattributes` when `--write` is passed.
+
 ## Output Modes
 
 Every command supports structured output:
@@ -2187,6 +2213,9 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `check` | Run a .rules.json information-validation rule set (same engine as the viewer) |
 | `semantic` | Shared semantic profiles, SHACL and JSON/SPARQL providers |
 | `flow` | Evaluate a node graph headlessly; pause and resume reviewed AI proposals |
+| `git-diff` | Git diff driver for .ifc: element-level attribute, property and geometry changes |
+| `git-merge` | Git three-way merge driver for .ifc by GlobalId and content, with ID renumbering |
+| `git-setup` | Print (or with --write, apply) Git diff and merge driver config for .ifc |
 <!-- END GENERATED: cli-commands -->
 
 

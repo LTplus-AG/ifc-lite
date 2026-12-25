@@ -1,0 +1,404 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Tests for `ifc-lite git-diff`: element-level attribute, property, quantity,
+ * classification, container, and geometry diffs, Git 7-arg & direct 2-arg
+ * parsing, ID-renumbering invariance, wrong-input/limit refusals, and a
+ * large-ish multi-element model.
+ */
+
+import { initDiff } from '@ifc-lite/diff';
+import { renumberStepIds } from '@ifc-lite/export';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { parseGitDiffArgs } from '../commands/git-diff.js';
+import { buildCommandHelp, buildHelp } from '../help.js';
+import {
+  GitIfcInputError,
+  GitIfcLimitError,
+  formatGitDiffReport,
+  runGitDiff,
+} from './index.js';
+
+beforeAll(async () => {
+  await initDiff();
+});
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-git-diff-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function guid(tag: string): string {
+  return (tag + '0'.repeat(22)).slice(0, 22);
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+interface WallFixtureSpec {
+  readonly wallAGuid?: string;
+  readonly wallAName?: string;
+  readonly wallADesc?: string;
+  readonly wallAHeight?: number;
+  readonly wallAFireRating?: string;
+  readonly wallAIsExternal?: boolean;
+  readonly wallALength?: number;
+  readonly wallAExtraProp?: string;
+  readonly includeWallB?: boolean;
+  readonly includeWallC?: boolean;
+  readonly wallAMovedToStorey2?: boolean;
+}
+
+function buildWallFixture(spec: WallFixtureSpec = {}): string {
+  const wallAGuid = spec.wallAGuid ?? guid('WALA');
+  const wallAName = spec.wallAName ?? 'Wall A';
+  const wallADesc = spec.wallADesc !== undefined ? `'${spec.wallADesc}'` : '$';
+  const wallAHeight = spec.wallAHeight ?? 3.0;
+  const fireRating = spec.wallAFireRating ?? '1HR';
+  const isExternal = spec.wallAIsExternal ?? true;
+  const wallALength = spec.wallALength ?? 5.0;
+  const includeWallB = spec.includeWallB ?? true;
+  const includeWallC = spec.includeWallC ?? false;
+
+  const lines: string[] = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('model.ifc','2026-01-01',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    `#1= IFCPROJECT('${guid('PROJ')}',$,'Project',$,$,$,$,(#20),#30);`,
+    "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);",
+    '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+    '#30= IFCUNITASSIGNMENT((#31));',
+    '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#40= IFCLOCALPLACEMENT($,#21);',
+    `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+    `#42= IFCBUILDINGSTOREY('${guid('STR2')}',$,'Level 2',$,$,#40,$,$,.ELEMENT.,3.);`,
+    `#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41,#42));`,
+    '#50= IFCLOCALPLACEMENT(#40,#21);',
+    '#60= IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,2.,0.2);',
+    '#62= IFCDIRECTION((0.,0.,1.));',
+    `#61= IFCEXTRUDEDAREASOLID(#60,#21,#62,${wallAHeight.toFixed(3)});`,
+    "#63= IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#61));",
+    '#64= IFCPRODUCTDEFINITIONSHAPE($,$,(#63));',
+    `#70= IFCWALL('${wallAGuid}',$,'${wallAName}',${wallADesc},$,#50,#64,'tagA',.STANDARD.);`,
+    `#81= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('${fireRating}'),$);`,
+    `#82= IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.${isExternal ? 'T' : 'F'}.),$);`,
+  ];
+
+  const psetMembers = ['#81', '#82'];
+  if (spec.wallAExtraProp !== undefined) {
+    lines.push(`#83= IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('${spec.wallAExtraProp}'),$);`);
+    psetMembers.push('#83');
+  }
+  lines.push(`#80= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_WallCommon',$,(${psetMembers.join(',')}));`);
+  lines.push(`#84= IFCRELDEFINESBYPROPERTIES('${guid('RLPA')}',$,$,$,(#70),#80);`);
+  lines.push(`#85= IFCQUANTITYLENGTH('Length',$,$,${wallALength.toFixed(3)});`);
+  lines.push(`#86= IFCELEMENTQUANTITY('${guid('QSTA')}',$,'Qto_WallBaseQuantities',$,$,(#85));`);
+  lines.push(`#87= IFCRELDEFINESBYPROPERTIES('${guid('RLQA')}',$,$,$,(#70),#86);`);
+
+  const storey1Members: string[] = [];
+  const storey2Members: string[] = [];
+  if (spec.wallAMovedToStorey2) storey2Members.push('#70');
+  else storey1Members.push('#70');
+
+  if (includeWallB) {
+    lines.push('#72= IFCEXTRUDEDAREASOLID(#60,#21,#62,3.000);');
+    lines.push("#73= IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#72));");
+    lines.push('#74= IFCPRODUCTDEFINITIONSHAPE($,$,(#73));');
+    lines.push(`#71= IFCWALL('${guid('WALB')}',$,'Wall B',$,$,#50,#74,'tagB',.STANDARD.);`);
+    storey1Members.push('#71');
+  }
+  if (includeWallC) {
+    lines.push('#76= IFCEXTRUDEDAREASOLID(#60,#21,#62,4.200);');
+    lines.push("#77= IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#76));");
+    lines.push('#78= IFCPRODUCTDEFINITIONSHAPE($,$,(#77));');
+    lines.push(`#75= IFCWALL('${guid('WALC')}',$,'Wall C',$,$,#50,#78,'tagC',.STANDARD.);`);
+    storey1Members.push('#75');
+  }
+
+  if (storey1Members.length > 0) {
+    lines.push(`#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(${storey1Members.join(',')}),#41);`);
+  }
+  if (storey2Members.length > 0) {
+    lines.push(`#91= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT2')}',$,$,$,(${storey2Members.join(',')}),#42);`);
+  }
+
+  lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+  return lines.join('\n');
+}
+
+function buildLargeWallModel(count: number, editedIndex?: number, editedFireRating = '2HR'): string {
+  const lines: string[] = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('large.ifc','2026-01-01',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    `#1= IFCPROJECT('${guid('PROJ')}',$,'Large Project',$,$,$,$,(#20),#30);`,
+    "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);",
+    '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+    '#30= IFCUNITASSIGNMENT((#31));',
+    '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#40= IFCLOCALPLACEMENT($,#21);',
+    `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+    `#42= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41));`,
+    '#60= IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,2.,0.2);',
+    '#62= IFCDIRECTION((0.,0.,1.));',
+  ];
+
+  const wallRefs: string[] = [];
+  let nextId = 100;
+  for (let i = 0; i < count; i++) {
+    const ptId = nextId++;
+    const axId = nextId++;
+    const plId = nextId++;
+    const solidId = nextId++;
+    const repId = nextId++;
+    const shapeId = nextId++;
+    const wallId = nextId++;
+    const propId = nextId++;
+    const psetId = nextId++;
+    const relId = nextId++;
+    const tag = `W${String(i).padStart(4, '0')}`;
+    const fire = editedIndex === i ? editedFireRating : '1HR';
+    lines.push(`#${ptId}= IFCCARTESIANPOINT((${(i * 3).toFixed(1)},0.,0.));`);
+    lines.push(`#${axId}= IFCAXIS2PLACEMENT3D(#${ptId},$,$);`);
+    lines.push(`#${plId}= IFCLOCALPLACEMENT(#40,#${axId});`);
+    lines.push(`#${solidId}= IFCEXTRUDEDAREASOLID(#60,#21,#62,3.000);`);
+    lines.push(`#${repId}= IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#${solidId}));`);
+    lines.push(`#${shapeId}= IFCPRODUCTDEFINITIONSHAPE($,$,(#${repId}));`);
+    lines.push(`#${wallId}= IFCWALL('${guid(tag)}',$,'Wall ${i}',$,$,#${plId},#${shapeId},'${tag}',.STANDARD.);`);
+    lines.push(`#${propId}= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('${fire}'),$);`);
+    lines.push(`#${psetId}= IFCPROPERTYSET('${guid(`P${String(i).padStart(4, '0')}`)}',$,'Pset_WallCommon',$,(#${propId}));`);
+    lines.push(`#${relId}= IFCRELDEFINESBYPROPERTIES('${guid(`R${String(i).padStart(4, '0')}`)}',$,$,$,(#${wallId}),#${psetId});`);
+    wallRefs.push(`#${wallId}`);
+  }
+  lines.push(`#${nextId}= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(${wallRefs.join(',')}),#41);`);
+  lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+  return lines.join('\n');
+}
+
+describe('parseGitDiffArgs', () => {
+  it('parses direct two-file arguments and Git 7-argument external diff calls', () => {
+    const direct = parseGitDiffArgs(['a.ifc', 'b.ifc', '--json', '--no-geometry']);
+    expect(direct.input.oldPath).toBe('a.ifc');
+    expect(direct.input.newPath).toBe('b.ifc');
+    expect(direct.input.geometry).toBe(false);
+    expect(direct.json).toBe(true);
+
+    const gitCall = parseGitDiffArgs([
+      'models/building.ifc',
+      '/tmp/old.ifc',
+      'a'.repeat(40),
+      '100644',
+      '/tmp/new.ifc',
+      'b'.repeat(40),
+      '100644',
+    ]);
+    expect(gitCall.input.displayPath).toBe('models/building.ifc');
+    expect(gitCall.input.oldPath).toBe('/tmp/old.ifc');
+    expect(gitCall.input.newPath).toBe('/tmp/new.ifc');
+    expect(gitCall.input.geometry).toBe(true);
+
+    const addedCall = parseGitDiffArgs([
+      'models/new.ifc',
+      '/dev/null',
+      '0'.repeat(40),
+      '.',
+      '/tmp/new.ifc',
+      'c'.repeat(40),
+      '100644',
+    ]);
+    expect(addedCall.input.oldPath).toBeNull();
+    expect(addedCall.input.newPath).toBe('/tmp/new.ifc');
+
+    // Working-tree diffs pass an all-zero hex with a real path and mode 100644.
+    const worktreeCall = parseGitDiffArgs([
+      'models/building.ifc',
+      '/tmp/old.ifc',
+      'a'.repeat(40),
+      '100644',
+      'models/building.ifc',
+      '0'.repeat(40),
+      '100644',
+    ]);
+    expect(worktreeCall.input.oldPath).toBe('/tmp/old.ifc');
+    expect(worktreeCall.input.newPath).toBe('models/building.ifc');
+  });
+
+  it('refuses wrong argument counts with a named usage error', () => {
+    expect(() => parseGitDiffArgs(['only-one.ifc'])).toThrow(GitIfcInputError);
+    expect(() => parseGitDiffArgs(['a.ifc', 'b.ifc', 'c.ifc'])).toThrow(GitIfcInputError);
+    expect(() => parseGitDiffArgs(['a.ifc', 'b.ifc', '--max-bytes', 'zero'])).toThrow(GitIfcInputError);
+  });
+
+  it('is documented in CLI help output', () => {
+    expect(buildHelp('test')).toContain('git-diff');
+    expect(buildCommandHelp('test', 'git-diff')).toContain('element-level');
+  });
+});
+
+describe('runGitDiff', () => {
+  it('reports per-element attribute, property, quantity, container, and geometry changes', async () => {
+    const dir = await makeTempDir();
+    const oldPath = join(dir, 'v1.ifc');
+    const newPath = join(dir, 'v2.ifc');
+    await writeFile(oldPath, buildWallFixture(), 'utf-8');
+    await writeFile(
+      newPath,
+      buildWallFixture({
+        wallAName: 'Wall A Revised',
+        wallADesc: 'Fire-rated partition',
+        wallAHeight: 4.5,
+        wallAFireRating: '2HR',
+        wallALength: 6.25,
+        wallAExtraProp: '52dB',
+        includeWallB: false,
+        includeWallC: true,
+        wallAMovedToStorey2: true,
+      }),
+      'utf-8',
+    );
+
+    const result = await runGitDiff({ displayPath: 'building.ifc', oldPath, newPath });
+    expect(result.status).toBe('modified');
+    expect(result.counts.added).toBe(1);
+    expect(result.counts.deleted).toBe(1);
+    expect(result.counts.modified).toBe(1);
+    expect(result.added.map((e) => e.globalId)).toEqual([guid('WALC')]);
+    expect(result.deleted.map((e) => e.globalId)).toEqual([guid('WALB')]);
+
+    const wallA = result.modified.find((m) => m.globalId === guid('WALA'));
+    expect(wallA).toBeDefined();
+    expect(wallA!.attributes).toContainEqual({ name: 'Name', from: 'Wall A', to: 'Wall A Revised' });
+    expect(wallA!.attributes).toContainEqual({ name: 'Description', from: null, to: 'Fire-rated partition' });
+    expect(wallA!.properties).toContainEqual({
+      set: 'Pset_WallCommon',
+      name: 'FireRating',
+      kind: 'changed',
+      from: '1HR',
+      to: '2HR',
+    });
+    expect(wallA!.properties).toContainEqual({
+      set: 'Pset_WallCommon',
+      name: 'AcousticRating',
+      kind: 'added',
+      to: '52dB',
+    });
+    expect(wallA!.quantities).toContainEqual({
+      set: 'Qto_WallBaseQuantities',
+      name: 'Length',
+      kind: 'changed',
+      from: 5,
+      to: 6.25,
+    });
+    expect(wallA!.containerChange).toEqual({ from: 'Project/Level 1', to: 'Project/Level 2' });
+    expect(wallA!.geometry).toBeDefined();
+
+    const text = formatGitDiffReport(result, { color: false });
+    expect(text).toContain('diff --ifc a/building.ifc b/building.ifc');
+    expect(text).toContain('attr Name: "Wall A" -> "Wall A Revised"');
+    expect(text).toContain('prop Pset_WallCommon.FireRating: "1HR" -> "2HR"');
+    expect(text).toContain('geometry:');
+    expect(text).not.toContain('#70=');
+  });
+
+  it('reports zero semantic changes when STEP entity IDs are completely renumbered', async () => {
+    const dir = await makeTempDir();
+    const oldPath = join(dir, 'orig.ifc');
+    const newPath = join(dir, 'renumbered.ifc');
+    const original = buildWallFixture();
+    const permuted = renumberStepIds(original, { random: seededRandom(42), reorder: true }).text;
+    await writeFile(oldPath, original, 'utf-8');
+    await writeFile(newPath, permuted, 'utf-8');
+
+    const result = await runGitDiff({ displayPath: 'model.ifc', oldPath, newPath });
+    expect(result.status).toBe('unchanged');
+    expect(result.counts.added).toBe(0);
+    expect(result.counts.deleted).toBe(0);
+    expect(result.counts.modified).toBe(0);
+  });
+
+  it('handles added and deleted files signaled as null sides by Git', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'model.ifc');
+    await writeFile(filePath, buildWallFixture(), 'utf-8');
+
+    const added = await runGitDiff({ displayPath: 'model.ifc', oldPath: null, newPath: filePath });
+    expect(added.status).toBe('added');
+    expect(added.counts.added).toBeGreaterThanOrEqual(4);
+
+    const deleted = await runGitDiff({ displayPath: 'model.ifc', oldPath: filePath, newPath: null });
+    expect(deleted.status).toBe('deleted');
+    expect(deleted.counts.deleted).toBe(added.counts.added);
+  });
+
+  it('refuses invalid STEP input and files exceeding size limits with named errors', async () => {
+    const dir = await makeTempDir();
+    const validPath = join(dir, 'valid.ifc');
+    const badPath = join(dir, 'bad.ifc');
+    await writeFile(validPath, buildWallFixture(), 'utf-8');
+    await writeFile(badPath, 'not an IFC file at all\n', 'utf-8');
+
+    await expect(
+      runGitDiff({ displayPath: 'bad.ifc', oldPath: validPath, newPath: badPath }),
+    ).rejects.toBeInstanceOf(GitIfcInputError);
+
+    await expect(
+      runGitDiff({ displayPath: 'valid.ifc', oldPath: validPath, newPath: validPath, maxBytes: 64 }),
+    ).rejects.toBeInstanceOf(GitIfcLimitError);
+  });
+
+  it('handles a large-ish 250-wall model and isolates the single modified wall', async () => {
+    const dir = await makeTempDir();
+    const v1 = join(dir, 'large-v1.ifc');
+    const v2 = join(dir, 'large-v2.ifc');
+    await writeFile(v1, buildLargeWallModel(250), 'utf-8');
+    await writeFile(v2, buildLargeWallModel(250, 137, '3HR'), 'utf-8');
+
+    const result = await runGitDiff({
+      displayPath: 'large.ifc',
+      oldPath: v1,
+      newPath: v2,
+      geometry: false,
+    });
+    expect(result.status).toBe('modified');
+    expect(result.counts.modified).toBe(1);
+    expect(result.counts.unchanged).toBeGreaterThanOrEqual(250);
+    expect(result.modified[0].globalId).toBe(guid('W0137'));
+    expect(result.modified[0].properties).toContainEqual({
+      set: 'Pset_WallCommon',
+      name: 'FireRating',
+      kind: 'changed',
+      from: '1HR',
+      to: '3HR',
+    });
+  }, 60_000);
+});

@@ -108,6 +108,10 @@ export const HELP_EXAMPLES = `
     ifc-lite gym --model model.ifc --checks schema,clash
     ifc-lite gym --model model.ifc --checks schema,clash,ids --ids rules.ids
     ifc-lite gym --seed 42 --checks schema,clash
+    ifc-lite git-setup
+    ifc-lite git-setup --write
+    ifc-lite git-diff model-v1.ifc model-v2.ifc
+    ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
 `;
 
 export const HELP_FOOTER = `

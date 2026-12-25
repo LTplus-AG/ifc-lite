@@ -249,6 +249,17 @@ async function main(): Promise<void> {
     case 'flow':
       await (await import('./commands/flow.js')).flowCommand(commandArgs);
       break;
+    case 'git-diff':
+      routeConsoleDiagnosticsToStderr();
+      await (await import('./commands/git-diff.js')).gitDiffCommand(commandArgs);
+      break;
+    case 'git-merge':
+      routeConsoleDiagnosticsToStderr();
+      await (await import('./commands/git-merge.js')).gitMergeCommand(commandArgs);
+      break;
+    case 'git-setup':
+      await (await import('./commands/git-setup.js')).gitSetupCommand(commandArgs);
+      break;
     default:
       process.stderr.write(`Unknown command: ${command}\n`);
       process.stderr.write(`Run 'ifc-lite --help' for usage.\n`);

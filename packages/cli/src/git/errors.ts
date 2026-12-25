@@ -1,0 +1,219 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Shared limits, named errors, and bounded STEP input loading for the
+ * `ifc-lite git-diff`, `git-merge`, and `git-setup` commands.
+ */
+
+import { readFile, stat } from 'node:fs/promises';
+import { unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
+import { parseStep, type ParsedStep } from '@ifc-lite/export';
+import { parseIfcBytes } from '../loader.js';
+
+/** Default maximum file size (compressed or unwrapped) for Git driver runs (256 MiB). */
+export const DEFAULT_MAX_GIT_IFC_BYTES = 256 * 1024 * 1024;
+
+/** Default maximum STEP entity record count accepted by Git driver runs. */
+export const DEFAULT_MAX_GIT_ENTITIES = 2_000_000;
+
+/** Maximum STEP graph nodes visited per canonical subgraph walk (cycle/DAG budget). */
+export const MAX_STEP_GRAPH_NODES = 100_000;
+
+export type GitIfcErrorCode =
+  | 'usage'
+  | 'unreadable'
+  | 'invalid-step'
+  | 'schema-mismatch'
+  | 'unit-mismatch'
+  | 'size-limit'
+  | 'entity-limit'
+  | 'graph-budget';
+
+/** Base error for Git IFC driver refusals with structured code and exit status. */
+export class GitIfcError extends Error {
+  constructor(
+    readonly code: GitIfcErrorCode,
+    message: string,
+    readonly exitCode = 2,
+  ) {
+    super(message);
+    this.name = 'GitIfcError';
+  }
+}
+
+/** Input, format, schema, unit, or usage refusal. Never silent loss. */
+export class GitIfcInputError extends GitIfcError {
+  constructor(
+    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step' | 'schema-mismatch' | 'unit-mismatch'>,
+    message: string,
+    exitCode = 2,
+  ) {
+    super(code, message, exitCode);
+    this.name = 'GitIfcInputError';
+  }
+}
+
+/** File-size, entity-count, or reference-walk budget refusal. */
+export class GitIfcLimitError extends GitIfcError {
+  constructor(
+    code: Extract<GitIfcErrorCode, 'size-limit' | 'entity-limit' | 'graph-budget'>,
+    message: string,
+    exitCode = 2,
+  ) {
+    super(code, message, exitCode);
+    this.name = 'GitIfcLimitError';
+  }
+}
+
+/** Parse `--max-bytes` or `IFC_LITE_GIT_MAX_BYTES`, rejecting non-positive or non-integer values. */
+export function resolveMaxBytes(flagValue?: string): number {
+  const raw = flagValue ?? process.env.IFC_LITE_GIT_MAX_BYTES;
+  if (raw === undefined) return DEFAULT_MAX_GIT_IFC_BYTES;
+  const trimmed = raw.trim();
+  if (trimmed === '' || !/^\d+$/.test(trimmed)) {
+    throw new GitIfcInputError('usage', `Invalid max-bytes limit: "${raw}" (must be a positive integer).`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new GitIfcInputError('usage', `Invalid max-bytes limit: "${raw}" (must be a positive integer).`);
+  }
+  return value;
+}
+
+/** Parse `--max-entities` or `IFC_LITE_GIT_MAX_ENTITIES`. */
+export function resolveMaxEntities(flagValue?: string): number {
+  const raw = flagValue ?? process.env.IFC_LITE_GIT_MAX_ENTITIES;
+  if (raw === undefined) return DEFAULT_MAX_GIT_ENTITIES;
+  const trimmed = raw.trim();
+  if (trimmed === '' || !/^\d+$/.test(trimmed)) {
+    throw new GitIfcInputError('usage', `Invalid max-entities limit: "${raw}" (must be a positive integer).`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new GitIfcInputError('usage', `Invalid max-entities limit: "${raw}" (must be a positive integer).`);
+  }
+  return value;
+}
+
+const ZERO_HEX_RE = /^0{40}(?:0{24})?$/;
+
+/**
+ * True when Git signals an absent side (added or deleted file).
+ * Note: for unstaged working-tree files in `git diff`, Git passes an all-zero
+ * blob hash alongside the real path and a real mode (e.g. `100644`); only a
+ * null path (`/dev/null`, `nul`), missing mode (`.`), or all-zero hash without
+ * a file mode signals an absent side.
+ */
+export function isGitNullPath(filePath: string, hex?: string, mode?: string): boolean {
+  if (filePath === '/dev/null' || filePath.toLowerCase() === 'nul') return true;
+  if (mode === '.') return true;
+  if (mode === undefined && hex !== undefined && ZERO_HEX_RE.test(hex)) return true;
+  return false;
+}
+
+/** Read a local IFC file with upfront size checks on both compressed and unwrapped bytes. */
+export async function readBoundedIfcBytes(
+  filePath: string,
+  label: string,
+  maxBytes = DEFAULT_MAX_GIT_IFC_BYTES,
+): Promise<Uint8Array> {
+  let info: { size: number };
+  try {
+    info = await stat(filePath);
+  } catch (error) {
+    throw new GitIfcInputError('unreadable', `Cannot read ${label} (${filePath}): ${(error as Error).message}`);
+  }
+  if (info.size > maxBytes) {
+    throw new GitIfcLimitError(
+      'size-limit',
+      `${label} (${filePath}) is ${info.size} bytes, exceeding the ${maxBytes}-byte limit (set --max-bytes or IFC_LITE_GIT_MAX_BYTES to raise it).`,
+    );
+  }
+
+  let raw: Buffer;
+  try {
+    raw = await readFile(filePath);
+  } catch (error) {
+    throw new GitIfcInputError('unreadable', `Cannot read ${label} (${filePath}): ${(error as Error).message}`);
+  }
+  if (raw.byteLength > maxBytes) {
+    throw new GitIfcLimitError(
+      'size-limit',
+      `${label} (${filePath}) is ${raw.byteLength} bytes, exceeding the ${maxBytes}-byte limit.`,
+    );
+  }
+
+  let unwrapped: Uint8Array;
+  try {
+    unwrapped = new Uint8Array(await unwrapIfcZipView(raw));
+  } catch (error) {
+    throw new GitIfcInputError('invalid-step', `Cannot unpack ${label} (${filePath}): ${(error as Error).message}`);
+  }
+  if (unwrapped.byteLength > maxBytes) {
+    throw new GitIfcLimitError(
+      'size-limit',
+      `${label} (${filePath}) expands to ${unwrapped.byteLength} bytes, exceeding the ${maxBytes}-byte limit.`,
+    );
+  }
+  return unwrapped;
+}
+
+export interface LoadedGitStepModel {
+  readonly label: string;
+  readonly bytes: Uint8Array;
+  readonly text: string;
+  readonly store: IfcDataStore;
+  readonly parsed: ParsedStep;
+}
+
+const UTF8_DECODER = new TextDecoder('utf-8');
+
+/** Validate, parse, and bound-check one IFC STEP file into both `IfcDataStore` and `ParsedStep`. */
+export async function loadGitStepModel(
+  filePath: string,
+  label: string,
+  options: { maxBytes?: number; maxEntities?: number } = {},
+): Promise<LoadedGitStepModel> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_GIT_IFC_BYTES;
+  const maxEntities = options.maxEntities ?? DEFAULT_MAX_GIT_ENTITIES;
+  const bytes = await readBoundedIfcBytes(filePath, label, maxBytes);
+  return parseGitStepBytes(bytes, label, maxEntities);
+}
+
+/** Parse already-loaded unwrapped STEP bytes into both `IfcDataStore` and `ParsedStep`. */
+export async function parseGitStepBytes(
+  bytes: Uint8Array,
+  label: string,
+  maxEntities = DEFAULT_MAX_GIT_ENTITIES,
+): Promise<LoadedGitStepModel> {
+  let store: IfcDataStore;
+  try {
+    store = await parseIfcBytes(bytes, label);
+  } catch (error) {
+    throw new GitIfcInputError('invalid-step', `${label}: ${(error as Error).message}`);
+  }
+  if (store.entityCount > maxEntities) {
+    throw new GitIfcLimitError(
+      'entity-limit',
+      `${label} contains ${store.entityCount} entities, exceeding the ${maxEntities}-entity limit.`,
+    );
+  }
+
+  const text = UTF8_DECODER.decode(bytes);
+  let parsed: ParsedStep;
+  try {
+    parsed = parseStep(text);
+  } catch (error) {
+    throw new GitIfcInputError('invalid-step', `${label}: ${(error as Error).message}`);
+  }
+  if (parsed.instances.size > maxEntities) {
+    throw new GitIfcLimitError(
+      'entity-limit',
+      `${label} contains ${parsed.instances.size} STEP records, exceeding the ${maxEntities}-entity limit.`,
+    );
+  }
+
+  return { label, bytes, text, store, parsed };
+}

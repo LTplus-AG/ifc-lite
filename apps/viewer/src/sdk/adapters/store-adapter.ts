@@ -45,7 +45,7 @@ import { getMutationViewForModel, getOrCreateMutationView, isLegacyMutationRef, 
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import type { AuthoredElement } from '../../store/slices/mutationSlice.js';
 import { referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
-import { entityForPath, pathForEntity, pathForGuid } from '@/lib/collab/entity-paths.js';
+import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
 import { ensureSourceRoomEntities, initialRoomAttributes, setSharedPositionalAttribute } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
@@ -249,10 +249,21 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       }
       return withWallAutojoinAppend(dataStore, editor.getMutationView(), def.type, () => {
         const ref = editor.addEntity(def.type, def.attributes as Parameters<StoreEditor['addEntity']>[1]);
-        mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
-        if (pathForEntity(dataStore, ref.expressId)) {
-          mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
-        }
+        const publish = () => {
+          mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
+          if (!pathForEntity(dataStore, ref.expressId)) return;
+          try {
+            mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), { relations: new Map([[ref.expressId, null]]), deleted: [] });
+          } catch (error) {
+            store.getState().mirrorEntityRemove(modelId, ref.expressId);
+            unregisterEntityPath(dataStore, ref.expressId);
+            editor.getMutationView().deleteEntity(ref.expressId);
+            throw error;
+          }
+        };
+        const session = isSharedRoomModel(modelId) ? store.getState().collabSession : null;
+        if (session) session.transact(publish);
+        else publish();
         return { modelId: normalizedId, expressId: ref.expressId };
       });
     },
@@ -290,8 +301,14 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
         store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
       }
       if (removed && roomEntityReady) {
-        store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
-        if (tree) mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree);
+        const publish = () => {
+          const takeBack = tree ? mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree) : null;
+          try { store.getState().mirrorEntityRemove(ref.modelId, ref.expressId); }
+          catch (error) { takeBack?.(); throw error; }
+        };
+        const session = shared ? store.getState().collabSession : null;
+        if (session) session.transact(publish);
+        else publish();
       }
       return removed;
     },

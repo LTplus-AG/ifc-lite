@@ -129,6 +129,8 @@ function moveEdges(
             undo.push(() => {
               // A storey that is gone cannot take it back: then it keeps its new place, rather than none.
               if (left.length > 0 && !left.some(({ holder }) => entities.get(holder))) return;
+              // One that had no edge before goes back to no storey without leaving the model.
+              if (left.length === 0) api.setChild(doc, to, name, to);
               api.removeChild(doc, to, name);
             });
           }

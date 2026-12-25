@@ -401,6 +401,55 @@ describe('elements of the file that move to another storey in a shared room (#14
     assert.equal(state().mutationViews.get(room.modelId)!.getPositionalMutationsForEntity(41)?.get(5), undefined);
   });
 
+  it('roll back the local overlay on a script preflight error or first-materialization refusal', async () => {
+    const { room, everyone, script } = await sharedRoom(), { mirrorAttributeEdit } = state();
+    assert.throws(() => script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 5, '#999'), /refers to #999/);
+    const view = state().mutationViews.get(room.modelId)!;
+    assert.equal(view.getPositionalMutationsForEntity(41)?.get(5), undefined, 'preflight refusal leaves no local slot');
+    assert.equal(view.getMutations().length, 0, 'preflight refusal leaves no local mutation');
+    assert.equal(collab.getEntity(room.doc, RECORD), undefined);
+    await everyone('000', 'after preflight error');
+    // Refuse #41.RelatingStructure on its very first materialization.
+    let refused = 0;
+    useViewerStore.setState({
+      mirrorAttributeEdit: (modelId, id, name, value) => {
+        if (id === 41 && name === 'bsi::ifc::prop::RelatingStructure') { refused += 1; return false; }
+        return mirrorAttributeEdit(modelId, id, name, value);
+      },
+    });
+    try {
+      assert.throws(() => script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 5, `#${UPPER}`));
+    } finally {
+      useViewerStore.setState({ mirrorAttributeEdit });
+    }
+    assert.equal(refused, 1, 'first materialization was refused');
+    assert.equal(collab.getEntity(room.doc, RECORD), undefined, 'no shell left behind');
+    assert.equal(view.getPositionalMutationsForEntity(41)?.get(5), undefined, 'local overlay rolled back');
+    await everyone('000', 'after first-materialization refusal');
+  });
+
+  it('keep unplaced elements in the model and download when restoring them fails midway', async () => {
+    const { room, everyone, script } = await sharedRoom();
+    script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50']);
+    await everyone('0--', 'B and C unplaced');
+    const tree = liveCollabAttempt()?.apis?.tree;
+    assert.ok(tree, 'room tree API is available');
+    const { setChild } = tree;
+    let calls = 0;
+    tree.setChild = (...args) => {
+      if (++calls === 2) throw new Error('the room refused the second edge');
+      return setChild(...args);
+    };
+    try {
+      assert.throws(() => script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50', '#51', '#52']));
+    } finally {
+      tree.setChild = setChild;
+    }
+    assert.ok(calls >= 3, 'placed first, failed second, displaced first on rollback');
+    assert.deepEqual(state().mutationViews.get(room.modelId)!.getPositionalMutationsForEntity(41)?.get(4), ['#50']);
+    await everyone('0--', 'B and C stay unplaced, in the model and in every download');
+  });
+
   it('are not looked for when an element is added, which has no place to leave', async () => {
     const { room, everyone, script } = await sharedRoom(), entities = room.doc.getMap('entities');
     const each = entities.forEach.bind(entities);

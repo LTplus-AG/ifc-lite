@@ -114,6 +114,9 @@ function hasAllItRefersTo(value: unknown, resolvePath: (expressId: number) => st
   return true;
 }
 
+/** Shell registration failed (collaboration not ready yet), distinct from an explicit attribute or move refusal. */
+class RoomShellUnavailableError extends Error {}
+
 /** Materialize every unregistered reference before an outbound store mutation is published. */
 export function ensureSourceRoomEntities(
   store: StoreApi,
@@ -128,6 +131,8 @@ export function ensureSourceRoomEntities(
   },
   /** Creation metadata shares the graph's transaction and shell rollback. */
   afterPublish?: () => void,
+  /** Called when publication fails for a reason other than an unavailable shell. */
+  onRefusal?: (error: unknown) => void,
 ): boolean {
   const pending = Array.from(roots), further: number[] = [];
   const visited = new Set<number>();
@@ -211,7 +216,7 @@ export function ensureSourceRoomEntities(
       for (const entry of entries) {
         store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId);
         if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
-          throw new Error('A room entity shell was not registered');
+          throw new RoomShellUnavailableError('A room entity shell was not registered');
         }
         registered.push(entry.expressId);
       }
@@ -233,6 +238,7 @@ export function ensureSourceRoomEntities(
         store.getState().mirrorEntityRemove(modelId, expressId);
         unregisterEntityPath(dataStore, expressId);
       }
+      if (!(error instanceof RoomShellUnavailableError)) onRefusal?.(error);
       console.error('[collab] room graph publication refused', error);
       return false;
     }
@@ -266,36 +272,42 @@ export function setSharedPositionalAttribute(
   }, 'edit');
   prepared.commit();
   let refusal: unknown;
-  const published = ensureSourceRoomEntities(
-    store, ref.modelId, editor, referenced, dataStore,
-    { expressId: ref.expressId, index, value },
-    () => {
-      if (!name) return;
-      const state = store.getState();
-      const putBack = wasMaterialized ? rememberRoomAttributes(state.collabSession, dataStore, ref.expressId) : null;
-      let takeBackMoves = () => {};
-      try {
-        if (wasMaterialized) {
-          const ok = state.mirrorAttributeEdit(
-            ref.modelId,
-            ref.expressId,
-            `bsi::ifc::prop::${name}`,
-            encodeRoomAttributeValue(dataStore, value ?? null, mayRefer),
-          );
-          if (ok === false) {
-            throw new Error(`bim.store.setPositionalAttribute: the edit on #${ref.expressId}.${name} could not be published to the room`);
+  let published: boolean;
+  try {
+    published = ensureSourceRoomEntities(
+      store, ref.modelId, editor, referenced, dataStore,
+      { expressId: ref.expressId, index, value },
+      () => {
+        if (!name) return;
+        const state = store.getState();
+        const putBack = wasMaterialized ? rememberRoomAttributes(state.collabSession, dataStore, ref.expressId) : null;
+        let takeBackMoves = () => {};
+        try {
+          if (wasMaterialized) {
+            const ok = state.mirrorAttributeEdit(
+              ref.modelId,
+              ref.expressId,
+              `bsi::ifc::prop::${name}`,
+              encodeRoomAttributeValue(dataStore, value ?? null, mayRefer),
+            );
+            if (ok === false) {
+              throw new Error(`bim.store.setPositionalAttribute: the edit on #${ref.expressId}.${name} could not be published to the room`);
+            }
           }
+          takeBackMoves = mirrorTreeMoves(state, normalizeMutationModelId(state, ref.modelId), dataStore, view, tree);
+        } catch (error) {
+          try { takeBackMoves(); }
+          catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+          putBack?.();
+          throw error;
         }
-        takeBackMoves = mirrorTreeMoves(state, normalizeMutationModelId(state, ref.modelId), dataStore, view, tree);
-      } catch (error) {
-        refusal = error;
-        try { takeBackMoves(); }
-        catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
-        putBack?.();
-        throw error;
-      }
-    },
-  );
+      },
+      (error) => { refusal = error; },
+    );
+  } catch (error) {
+    prepared.rollback();
+    throw error;
+  }
   if (!published && refusal !== undefined) {
     prepared.rollback();
     throw refusal;

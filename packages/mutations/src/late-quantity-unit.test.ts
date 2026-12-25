@@ -293,4 +293,101 @@ describe('#15109 late-connected quantity file units: A-before-B vs B-before-A', 
     replayed.setQuantityExtractor(() => open(FOOT));
     expect(() => replayed.importMutations(view.exportMutations())).toThrow('the recorded "ft" is 0.3 in SI units');
   });
+
+  it('retains recorded unitSiScale after settling against another file so reimport refuses changed unit size', () => {
+    const source = connected(FOOT);
+    source.setQuantity(1, SET, 'L', 31, QuantityType.Length);
+    const journal = source.exportMutations();
+
+    // Order B: disconnected -> settle against cm -> exportMutations -> reimport into 0.3 m ft must refuse.
+    const late = new MutablePropertyView(null, 'm');
+    late.importMutations(journal);
+    late.setQuantityExtractor(() => open(CM));
+    const exportedLate = late.exportMutations();
+    expect(JSON.parse(exportedLate).mutations[0]).toMatchObject({ unit: 'ft', unitSiScale: 0.3048 });
+    expect(() => connected(ODD).importMutations(exportedLate)).toThrow('the recorded "ft" is 0.3048 in SI units');
+    const okOnFoot = connected(FOOT);
+    okOnFoot.importMutations(exportedLate);
+    expect(okOnFoot.getQuantitiesForEntity(1)[0].quantities[0]).toMatchObject({ value: 31, explicitUnit: 'ft', explicitUnitSiScale: 0.3048 });
+
+    // Order A: connected cm -> importMutations -> exportMutations -> reimport into 0.3 m ft must also refuse.
+    const early = connected(CM);
+    early.importMutations(journal);
+    const exportedEarly = early.exportMutations();
+    expect(JSON.parse(exportedEarly).mutations[0]).toMatchObject({ unit: 'ft', unitSiScale: 0.3048 });
+    expect(() => connected(ODD).importMutations(exportedEarly)).toThrow('the recorded "ft" is 0.3048 in SI units');
+
+    // Override to mm AFTER settlement on cm, then undo, then export/reimport into 0.3 m ft — both connection orders.
+    for (const [order, view] of [['late', late], ['early', early]] as const) {
+      const override = view.setQuantity(1, SET, 'L', 40, QuantityType.Length, 'mm');
+      expect(override, order).toMatchObject({ oldValue: 31, oldUnit: 'ft', oldUnitSiScale: 0.3048 });
+      expect(() => replayQuantityMutation(connected(ODD), JSON.parse(JSON.stringify(override)), 'undo')).toThrow(
+        'the recorded "ft" is 0.3048 in SI units',
+      );
+      for (const skipHistory of [false, true] as const) {
+        const clone = order === 'late' ? new MutablePropertyView(null, 'm') : connected(CM);
+        clone.importMutations(journal);
+        if (order === 'late') clone.setQuantityExtractor(() => open(CM));
+        const mmEdit = clone.setQuantity(1, SET, 'L', 40, QuantityType.Length, 'mm');
+        replayQuantityMutation(clone, JSON.parse(JSON.stringify(mmEdit)), 'undo', skipHistory);
+        expect(() => connected(ODD).importMutations(clone.exportMutations())).toThrow('the recorded "ft" is 0.3048 in SI units');
+        const okFoot = connected(FOOT);
+        okFoot.importMutations(clone.exportMutations());
+        expect(okFoot.getQuantitiesForEntity(1)[0].quantities[0]).toMatchObject({ value: 31, explicitUnit: 'ft', explicitUnitSiScale: 0.3048 });
+      }
+    }
+  });
+
+  it.each([true, false] as const)('undoing a disconnected unit override restores the pending unit requirement and journal round-trip (skipHistory=%s)', (skipHistory) => {
+    // 1. Unreadable file unit -> write mm -> undo -> connect cm must still refuse; journal round-trip must also refuse cm.
+    const srcUnreadable = connected(UNREADABLE);
+    srcUnreadable.setQuantity(1, SET, 'L', 31, QuantityType.Length);
+    const unreadableJournal = srcUnreadable.exportMutations();
+
+    const view = new MutablePropertyView(null, 'm');
+    view.importMutations(unreadableJournal);
+    const override = view.setQuantity(1, SET, 'L', 40, QuantityType.Length, 'mm');
+    expect(override).toMatchObject({ oldValue: 31, oldUnit: null, oldUnitFromFile: true });
+    expect(override.oldUnitRemoved).toBeUndefined();
+
+    replayQuantityMutation(view, JSON.parse(JSON.stringify(override)), 'undo', skipHistory);
+    expect(() => view.setQuantityExtractor(() => open(CM))).toThrow(
+      'Cannot restore the unit of quantity "Q.L" on #1: the record has no symbol for it, and this file does not state such a unit there.',
+    );
+    expect(view.hasQuantityBase()).toBe(false);
+
+    const exported = view.exportMutations();
+    expect(() => connected(CM).importMutations(exported)).toThrow('the record has no symbol for it');
+    const okUnreadable = connected(UNREADABLE);
+    okUnreadable.importMutations(exported);
+    expect(okUnreadable.getQuantitiesForEntity(1)[0].quantities[0]).toMatchObject({ ...UNREADABLE, value: 31 });
+
+    // Connecting cm while mm override is active, then undoing the mm override, must also refuse instead of clearing cm.
+    const connectedThenUndo = new MutablePropertyView(null, 'm');
+    connectedThenUndo.importMutations(unreadableJournal);
+    const activeOverride = connectedThenUndo.setQuantity(1, SET, 'L', 40, QuantityType.Length, 'mm');
+    connectedThenUndo.setQuantityExtractor(() => open(CM));
+    expect(() => replayQuantityMutation(connectedThenUndo, JSON.parse(JSON.stringify(activeOverride)), 'undo', skipHistory)).toThrow(
+      'Cannot restore the unit of quantity "Q.L" on #1: the record has no symbol for it, and this file does not state such a unit there.',
+    );
+
+    // 2. 0.3 m FOOT (both inherited and repeated symbol) -> write mm -> undo -> connect standard 0.3048 m ft must still refuse.
+    for (const unitArg of [undefined, 'ft'] as const) {
+      const srcOdd = connected(ODD);
+      srcOdd.setQuantity(1, SET, 'L', 31, QuantityType.Length, unitArg);
+      const oddView = new MutablePropertyView(null, 'm');
+      oddView.importMutations(srcOdd.exportMutations());
+      const oddOverride = oddView.setQuantity(1, SET, 'L', 40, QuantityType.Length, 'mm');
+      expect(oddOverride).toMatchObject({ oldValue: 31, oldUnit: 'ft', oldUnitSiScale: 0.3 });
+      if (unitArg === undefined) expect(oddOverride.oldUnitFromFile).toBe(true);
+      else expect(oddOverride.oldUnitFromFile).toBeUndefined();
+
+      replayQuantityMutation(oddView, JSON.parse(JSON.stringify(oddOverride)), 'undo', skipHistory);
+      expect(() => oddView.setQuantityExtractor(() => open(FOOT))).toThrow('the recorded "ft" is 0.3 in SI units');
+      expect(oddView.hasQuantityBase()).toBe(false);
+      expect(() => connected(FOOT).importMutations(oddView.exportMutations())).toThrow('the recorded "ft" is 0.3 in SI units');
+      oddView.setQuantityExtractor(() => open(ODD));
+      expect(oddView.getQuantitiesForEntity(1)[0].quantities[0]).toMatchObject({ value: 31, explicitUnit: 'ft', explicitUnitSiScale: 0.3 });
+    }
+  });
 });

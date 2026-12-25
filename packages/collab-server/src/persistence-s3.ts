@@ -179,17 +179,16 @@ export class S3Persistence implements Persistence {
   }
 
   async load(roomId: string): Promise<Uint8Array | null> {
-    // Another server may compact the room meanwhile: it writes the new snapshot
-    // first and deletes the log after that. So the log is listed before the
-    // snapshot is read, and the snapshot is read again if a listed frame is
-    // gone. Then nothing is missing: frames the snapshot already has do no harm.
+    // Snapshot first, then the log frames after it, in key order. If a listed
+    // frame is gone, another server has compacted the room since: its snapshot
+    // holds that frame, so the snapshot is read again.
     const load = {};
     const release = await this.loadSlots.take(load);
     let snap: Uint8Array | null;
     let keys: string[];
     try {
-      keys = (await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`)).sort();
       snap = await this.getObjectBytes(this.snapKey(roomId));
+      keys = (await this.listAllKeys(`${this.prefix}${this.safeRoom(roomId)}.log/`)).sort();
     } finally {
       release();
     }

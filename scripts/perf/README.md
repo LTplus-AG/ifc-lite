@@ -603,6 +603,20 @@ and after engines emitted identical STEP bytes for the Archicad house and
 the indexed-curve and attribute-edit cases. Size-optimizing the entire
 export crate more aggressively also fit, but slowed the house export.
 
+## Linear deduplication when reading 4D schedules (`perf/schedule-reading`)
+
+**Shipped: replace per-link `.includes()` scans in `extractScheduleOnDemand` with call-local `Set`s.**
+Walking `IfcRelNests`, `IfcRelAssignsToControl`, and `IfcRelAssignsToProduct` previously checked
+`Array.prototype.includes` on growing `childGlobalIds`, `taskGlobalIds`, `childScheduleGlobalIds`,
+`outputProductExpressIds`, and `calendarGlobalIds` lists for every link, making schedule extraction
+quadratic on large master schedules. A call-local `Map<owner, Set<id>>` keeps exact insertion order
+and frees all state on return with no cross-call cache.
+
+- **Lesson:** removing the quadratic `.includes()` scans alone delivers the order-of-magnitude win
+  with zero semantic drift; bypassing `CostEntityReader.get` for product `GlobalId` reads was
+  deliberately skipped because the columnar entity table does not share `EntityExtractor`'s STEP
+  string unescaping, refused-record checks, or host-object/overlay semantics.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh

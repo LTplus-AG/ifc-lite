@@ -270,6 +270,30 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
 }
 
 #[test]
+fn merged_export_with_undone_only_log_uses_source_records_and_diagnostics_15105() {
+    let fx = fixture();
+    let source = fx.sources["replay-overlay"].join("\n").replacen(
+        "#22=IFCPROPERTYSET",
+        "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('last'),$);\n#22=IFCPROPERTYSET",
+        1,
+    );
+    let mut model = MergedModel::new(source.as_bytes());
+    model.id = "west".into();
+    let models = [model];
+    let opts = MergedOptions::default();
+    let log = MutationLog::from_json(r#"{
+        "mutations": [{"type":"DELETE_PROPERTY_SET","entityId":1,"psetName":"Pset_A","undone":true}]
+    }"#).expect("raw journal parses");
+
+    let (original, original_stats) = export_merged_models_with_logs(&models, &[None], &opts).expect("direct merge");
+    let (with_undo, undo_stats) = export_merged_models_with_logs(&models, &[Some(&log)], &opts).expect("merge with undone edit");
+    // A needless bake consumes the repeated record before the direct merge can report it.
+    assert!(original_stats.warnings.iter().any(|warning| warning.starts_with("Model 0: Entity #21 appears more than once")));
+    assert_eq!(undo_stats.warnings, original_stats.warnings);
+    assert_eq!(with_undo.split_once("DATA;\n").unwrap().1, original.split_once("DATA;\n").unwrap().1);
+}
+
+#[test]
 fn logs_the_typescript_replay_would_save_without_an_edit_are_refused() {
     let fx = fixture();
     assert!(!fx.refused_cases.is_empty(), "the fixture must carry refused cases");

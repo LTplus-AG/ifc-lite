@@ -220,7 +220,7 @@ export class Engine implements World {
   private move(now: number, dt: number): boolean {
     const { hand, follow, scroll } = this;
     let busy = false;
-    const before = this.position;
+    const [before, from] = [this.position, follow.value];
     if (this.flight) {
       const flight = this.flight;
       const { p, nudge } = flight.step(dt);
@@ -249,9 +249,10 @@ export class Engine implements World {
     this.settle = settle;
     this.refine = refine;
     this.time += this.still ? 0 : dt;
-    const change = this.position - before;
+    // Not that of the position: it is drawn to the nearest stop, and falls back from it when the visitor goes on.
+    const change = follow.value - from;
     if (Math.abs(change) > 1e-7) this.heading = Math.sign(change);
-    return busy || change !== 0;
+    return busy || this.position !== before;
   }
 
   /** Something will start on its own soon, such as settling: keep going until then. Always ends by itself. */

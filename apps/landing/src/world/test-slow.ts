@@ -11,8 +11,11 @@ import { testPage, withoutVite } from './test-page.js';
 
 /** Milliseconds the files of a level take, by its name. */
 export const FILES = new Map<string, number>();
+/** The levels that were asked for, by name, one entry for each time. */
+export const asked: string[] = [];
 const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
   load: async () => {
+    asked.push(id);
     const wait = FILES.get(id);
     if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
     const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id, map: new Texture({ width: 1, height: 1 }) }));
@@ -91,6 +94,7 @@ export function slow(renderer: WebGLRenderer, never: (name: string) => boolean =
 const failures = { warn: mock.fn(), error: mock.fn() };
 beforeEach(() => {
   FILES.clear();
+  asked.length = 0;
   driver.takes = 100;
   driver.sideBySide = false;
   driver.now = 1000;

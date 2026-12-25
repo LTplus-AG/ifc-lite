@@ -109,6 +109,49 @@ export function createCachedAccessor(accessor: IFCDataAccessor): IFCDataAccessor
   if (accessor.getTypeEntityType) {
     cached.getTypeEntityType = memoById((id) => accessor.getTypeEntityType!(id));
   }
+  if (accessor.getEntitiesWithProperties) {
+    let result: number[] | undefined;
+    let computed = false;
+    cached.getEntitiesWithProperties = () => {
+      if (!computed) {
+        computed = true;
+        result = accessor.getEntitiesWithProperties!();
+      }
+      return result;
+    };
+  }
+  if (accessor.getEntitiesWithClassifications) {
+    let result: number[] | undefined;
+    let computed = false;
+    cached.getEntitiesWithClassifications = () => {
+      if (!computed) {
+        computed = true;
+        result = accessor.getEntitiesWithClassifications!();
+      }
+      return result;
+    };
+  }
+  if (accessor.getEntitiesWithMaterials) {
+    let result: number[] | undefined;
+    let computed = false;
+    cached.getEntitiesWithMaterials = () => {
+      if (!computed) {
+        computed = true;
+        result = accessor.getEntitiesWithMaterials!();
+      }
+      return result;
+    };
+  }
+  if (accessor.getEntitiesWithPartOf) {
+    const partOfCache = new Map<string, number[] | undefined>();
+    cached.getEntitiesWithPartOf = (relation: PartOfRelation, anyRelation?: boolean) => {
+      const key = anyRelation ? '*' : relation;
+      if (partOfCache.has(key)) return partOfCache.get(key);
+      const value = accessor.getEntitiesWithPartOf!(relation, anyRelation);
+      partOfCache.set(key, value);
+      return value;
+    };
+  }
 
   return cached;
 }

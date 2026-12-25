@@ -39,7 +39,7 @@ import { checkAggregate, checkUnique, type SetCheckOutcome } from './rule-engine
 import { checkCompare } from './rule-engine-compare.js';
 import { checkUnit } from './rule-engine-unit.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
-import { applicabilityCacheKey, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
+import { applicabilityCacheKey, didScanYield, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
 
 export type { RuleEngineProgress };
 
@@ -283,10 +283,20 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
   const targetsDeclared = (ruleSet.targets?.modelFingerprints?.length ?? 0) > 0 || (ruleSet.targets?.modelTagIds?.length ?? 0) > 0;
   const targetsUnresolved = targetsDeclared && targetModels.length === 0;
   const hasMutationView = targetModels.some((m) => m.mutationView !== undefined);
-  const runCache: RunCache | undefined = !hasMutationView && !targetsUnresolved && ruleSet.rules.length > RUN_CACHE_MIN_RULES
-    ? new Map()
-    : undefined;
-  const appCache = runCache ? new Map<string, CachedApplicability>() : undefined;
+  const canCache = !hasMutationView && !targetsUnresolved && ruleSet.rules.length > RUN_CACHE_MIN_RULES;
+  const appKeys = canCache ? ruleSet.rules.map((r) => applicabilityCacheKey(r, r.caseSensitive ?? true)) : undefined;
+  const appRemaining = new Map<string, number>();
+  let hasRepeatedApp = false;
+  if (appKeys) {
+    for (const k of appKeys) {
+      if (k === null) continue;
+      const count = (appRemaining.get(k) ?? 0) + 1;
+      appRemaining.set(k, count);
+      if (count >= 2) hasRepeatedApp = true;
+    }
+  }
+  const runCache: RunCache | undefined = hasRepeatedApp ? new Map() : undefined;
+  const appCache = hasRepeatedApp ? new Map<string, CachedApplicability>() : undefined;
 
   const specificationResults: SpecificationResult[] = [];
   for (let ruleIndex = 0; ruleIndex < ruleSet.rules.length; ruleIndex++) {
@@ -306,27 +316,27 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
     // check threw — `0` is reserved for when applicability never resolved.
     let applicableCount = 0;
 
+    const appKey = appKeys ? appKeys[ruleIndex] : null;
     try {
-      const appKey = appCache ? applicabilityCacheKey(rule, opts.caseSensitive) : null;
       const cachedApp = appKey !== null ? appCache?.get(appKey) : undefined;
       let applicable: readonly FilteredElement[];
       if (cachedApp !== undefined) {
-        replayApplicabilityProgress(cachedApp, ruleIndex, signal, onProgress);
+        await replayApplicabilityProgress(cachedApp, ruleIndex, signal, onProgress);
         applicable = cachedApp.elements;
       } else {
-        let firstTick: readonly [number, number] | null = null;
-        let lastTick: readonly [number, number] | null = null;
+        const shouldCacheApp = appKey !== null && (appRemaining.get(appKey) ?? 0) >= 2;
+        const ticks: Array<readonly [number, number]> = [];
         const applicableRaw = await evaluateFilterGroupsFederated(targetModels, rule.applicability.groups, {
           limit: Number.MAX_SAFE_INTEGER,
           signal,
           definedModelTagIds,
-          onProgress: onProgress ? (done, total) => {
-            firstTick ??= [done, total]; lastTick = [done, total];
-            onProgress({ ruleIndex, phase: 'applicability', done, total });
+          onProgress: shouldCacheApp || onProgress ? (done, total) => {
+            if (shouldCacheApp) ticks.push([done, total]);
+            onProgress?.({ ruleIndex, phase: 'applicability', done, total });
           } : undefined,
         });
         applicable = applyExactClassFilter(applicableRaw, exactClassRulesOf(rule.applicability), modelsById, opts);
-        if (appKey !== null) appCache?.set(appKey, { elements: applicable, firstTick, lastTick });
+        if (shouldCacheApp) appCache?.set(appKey, { elements: applicable, ticks, yielded: didScanYield(ticks) });
       }
       applicableCount = applicable.length;
       const cardinalityResult = checkCardinality(rule.cardinality, applicableCount);
@@ -359,6 +369,12 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       const message = err instanceof Error ? err.message : String(err);
       specificationResults.push(finalizeSpecification(rule, applicableCount, undefined, { entityResults: [] }, message));
+    } finally {
+      if (appKey !== null && appCache) {
+        const rem = (appRemaining.get(appKey) ?? 1) - 1;
+        if (rem <= 0) { appRemaining.delete(appKey); appCache.delete(appKey); }
+        else appRemaining.set(appKey, rem);
+      }
     }
   }
 

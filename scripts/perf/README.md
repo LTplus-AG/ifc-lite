@@ -11,18 +11,21 @@ bundles left the tree in #9054.
 ## Run-scoped rule-engine applicability and entity read cache (#15259)
 
 **Shipped win, identical validation output.** Above a small rule-count threshold
-(and when no target model carries a live `mutationView`), `runRuleSet` keeps a
-single-run cache of equal applicability results (skipping host-callback and
-non-serializable blocks) and per-entity on-demand reads (merged property sets,
-own/merged quantities, type-level sets, attributes, materials, and
-classifications), keyed per `IfcDataStore` and discarded when the run ends.
-Failed reads are never stored, so repeated failing rules report the same errors.
+when at least one applicability block repeats (and no target model carries a
+live `mutationView`), `runRuleSet` keeps a single-run cache of repeated
+applicability results (skipping host-callback and non-serializable blocks,
+replaying exact progress events, and yielding on multi-chunk hits so timer
+cancellation stays responsive) and per-entity on-demand reads (merged property
+sets, type-level quantities, attributes, materials, and classifications), keyed
+per `IfcDataStore` and discarded when the run ends. Type property sets and own
+quantities were dropped after ablation showed no net gain. Failed reads are
+never stored, so repeated failing rules report the same errors.
 
 Lesson: caching extracted per-entity object graphs unconditionally slows down
-small, disjoint rule sets through extra old-space GC promotion; gating the
-run cache on a plain rule-count threshold keeps small runs on the exact
-uncached path while capturing the full speedup on larger rule packs without a
-separate planner.
+small or non-overlapping rule sets through extra old-space GC promotion;
+requiring both a small rule-count threshold and at least one repeated
+applicability block keeps non-overlapping runs on the exact uncached path while
+capturing the full speedup on repeated packs without a separate planner.
 
 ## Detaching the five-schema attribute registries from core WASM
 

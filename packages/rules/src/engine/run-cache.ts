@@ -10,7 +10,7 @@ import type {
 } from '@ifc-lite/parser';
 import type { AttrRows } from '../filter/filter-match.js';
 import type { FilteredElement } from '../filter/filter-evaluate.js';
-import { throwAbort } from '../filter/filter-evaluate-yield.js';
+import { throwAbort, yieldToEventLoop } from '../filter/filter-evaluate-yield.js';
 import type { InformationRule } from '../rule-set/rule-set.js';
 import type { RuleEngineProgress } from './rule-engine-chunk.js';
 
@@ -20,10 +20,14 @@ type QtySets = ReturnType<typeof extractQuantitiesOnDemand>;
 /** Enable the run cache only above this rule count so small sets run the exact uncached path. */
 export const RUN_CACHE_MIN_RULES = 10;
 
+/** Matches `filter-evaluate.ts`'s `DEFAULT_CHUNK_SIZE` so cached hits yield when the scan did. */
+const SCAN_CHUNK_SIZE = 20_000;
+
 export interface StoreReadCache {
-  typePsets: Map<number, PsetSets>; mergedPsets: Map<number, PsetSets>;
-  typeQtys: Map<number, QtySets>; ownQtys: Map<number, QtySets>; mergedQtys: Map<number, QtySets>;
-  attrs: Map<number, AttrRows>; materials: Map<number, readonly MaterialInfo[]>;
+  mergedPsets: Map<number, PsetSets>;
+  typeQtys: Map<number, QtySets>;
+  attrs: Map<number, AttrRows>;
+  materials: Map<number, readonly MaterialInfo[]>;
   classifications: Map<number, readonly ClassificationInfo[]>;
 }
 
@@ -31,8 +35,8 @@ export type RunCache = Map<IfcDataStore, StoreReadCache>;
 
 export interface CachedApplicability {
   elements: readonly FilteredElement[];
-  firstTick: readonly [number, number] | null;
-  lastTick: readonly [number, number] | null;
+  ticks: ReadonlyArray<readonly [number, number]>;
+  yielded: boolean;
 }
 
 export function storeCacheOf(cache: RunCache | undefined, store: IfcDataStore): StoreReadCache | undefined {
@@ -40,8 +44,8 @@ export function storeCacheOf(cache: RunCache | undefined, store: IfcDataStore): 
   let sc = cache.get(store);
   if (!sc) {
     sc = {
-      typePsets: new Map(), mergedPsets: new Map(), typeQtys: new Map(), ownQtys: new Map(),
-      mergedQtys: new Map(), attrs: new Map(), materials: new Map(), classifications: new Map(),
+      mergedPsets: new Map(), typeQtys: new Map(),
+      attrs: new Map(), materials: new Map(), classifications: new Map(),
     };
     cache.set(store, sc);
   }
@@ -83,16 +87,29 @@ export function applicabilityCacheKey(rule: InformationRule, caseSensitive: bool
   }
 }
 
-export function replayApplicabilityProgress(
+export function didScanYield(ticks: ReadonlyArray<readonly [number, number]>): boolean {
+  for (let i = 1; i < ticks.length - 1; i++) {
+    if (ticks[i][0] - ticks[i - 1][0] >= SCAN_CHUNK_SIZE) return true;
+  }
+  return false;
+}
+
+export async function replayApplicabilityProgress(
   cached: CachedApplicability, ruleIndex: number,
   signal: AbortSignal | undefined, onProgress: ((p: RuleEngineProgress) => void) | undefined,
-): void {
-  if (!onProgress || !cached.lastTick) return;
-  const [first, last] = [cached.firstTick, cached.lastTick];
-  if (first && (first[0] !== last[0] || first[1] !== last[1])) {
-    onProgress({ ruleIndex, phase: 'applicability', done: first[0], total: first[1] });
+): Promise<void> {
+  const { ticks, yielded } = cached;
+  if (onProgress) {
+    for (let i = 0; i < ticks.length; i++) {
+      if (yielded && i > 0 && i === ticks.length - 1) {
+        await yieldToEventLoop();
+        if (signal?.aborted) throwAbort(signal);
+      }
+      onProgress({ ruleIndex, phase: 'applicability', done: ticks[i][0], total: ticks[i][1] });
+      if (signal?.aborted) throwAbort(signal);
+    }
+  } else if (yielded) {
+    await yieldToEventLoop();
     if (signal?.aborted) throwAbort(signal);
   }
-  onProgress({ ruleIndex, phase: 'applicability', done: last[0], total: last[1] });
-  if (signal?.aborted) throwAbort(signal);
 }

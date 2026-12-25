@@ -177,40 +177,71 @@ describe('runRuleSet run-scoped cache — regression work counters', () => {
     assert.ok(byIdGets < 70, `expected cached entity reads (< 70 byId.get calls), got ${byIdGets}`);
   });
 
-  it('caches type-level property sets across instances and rules above the small-set threshold', async () => {
+  it('caches type-level quantity sets and merged property sets above the small-set threshold, and stays uncached when no applicability repeats', async () => {
     const store = await parseStep(RICH_IFC);
-    let typePropReads = 0;
+    let typeQtyReads = 0;
+    let propReads = 0;
     const fakeStore: IfcDataStore = {
       ...store,
       source: asSourceBytes(new Uint8Array(0)),
       properties: {
         ...store.properties,
         getForEntity: (id: number) => {
-          if (id === 200) typePropReads++;
-          return id === 200
+          if (id === 401) propReads++;
+          return id === 401
             ? [{ name: 'Pset_WallCommon', globalId: 'g', properties: [{ name: 'FireRating', value: '2HR', type: PropertyValueType.String }] }]
             : [];
         },
       },
+      quantities: {
+        ...store.quantities,
+        getForEntity: (id: number) => {
+          if (id === 200) typeQtyReads++;
+          return id === 200
+            ? [{ name: 'Qto_WallBaseQuantities', globalId: 'qg', quantities: [{ name: 'NominalThickness', value: 250, type: QuantityType.Length }] }]
+            : [];
+        },
+      },
     };
-    const makeRule = (i: number): InformationRule => ({
-      id: `r-${i}`,
-      name: `type pset check ${i}`,
+    const makePropRule = (i: number): InformationRule => ({
+      id: `rp-${i}`,
+      name: `prop check ${i}`,
       applicability: appBlock([Rule.ifcType(['IfcWall'])]),
       requirement: { kind: 'element', block: appBlock([Rule.property('Pset_WallCommon', 'FireRating', 'eq', '2HR')]) },
     });
-    // Small set (<= 10 rules): runs the exact uncached path (3 walls × 1 rule = 3 reads).
-    const small = await runRuleSet({ ruleSet: { version: 1, name: 'small', rules: [makeRule(0)] }, models: [{ id: 'm1', store: fakeStore }] });
-    assert.equal(small.specificationResults[0].passedCount, 3);
-    assert.equal(typePropReads, 3, `expected uncached small set (3 reads), got ${typePropReads}`);
+    const makeQtyRule = (i: number): InformationRule => ({
+      id: `rq-${i}`,
+      name: `type qty check ${i}`,
+      applicability: appBlock([Rule.ifcType(['IfcWall'])]),
+      requirement: { kind: 'element', block: appBlock([{ ...Rule.quantity('Qto_WallBaseQuantities', 'NominalThickness', 'eq', 250), inherit: 'type' }]) },
+    });
 
-    // Above threshold (> 10 rules): all 3 walls × 12 rules share IfcWallType #200 -> 1 type read total (main does 36).
-    typePropReads = 0;
-    const rules = Array.from({ length: 12 }, (_, i) => makeRule(i));
+    // Small set (<= 10 rules): runs the exact uncached path (3 walls × 1 rule = 3 typeQty reads).
+    const small = await runRuleSet({ ruleSet: { version: 1, name: 'small', rules: [makeQtyRule(0)] }, models: [{ id: 'm1', store: fakeStore }] });
+    assert.equal(small.specificationResults[0].passedCount, 3);
+    assert.equal(typeQtyReads, 3, `expected uncached small set (3 typeQty reads), got ${typeQtyReads}`);
+
+    // 11 rules with NO repeated applicability: stays uncached so non-overlapping sets pay no cache overhead.
+    propReads = 0;
+    const disjointRules: InformationRule[] = Array.from({ length: 11 }, (_, i) => ({
+      id: `disj-${i}`,
+      name: `disjoint ${i}`,
+      applicability: appBlock([Rule.ifcType(['IfcWall']), Rule.name('contains', i === 0 ? 'Wall 1' : `Wall ${i + 99}`)]),
+      requirement: { kind: 'element', block: appBlock([Rule.property('Pset_WallCommon', 'FireRating', 'eq', '2HR')]) },
+    }));
+    await runRuleSet({ ruleSet: { version: 1, name: 'disjoint 11', rules: disjointRules }, models: [{ id: 'm1', store: fakeStore }] });
+    assert.equal(propReads, 1);
+
+    // Above threshold (> 10 rules) with repeated applicability: 6 prop rules + 6 type-qty rules on 3 walls
+    // -> 1 mergedPset read for #401 (main does 6) and 1 typeQty read for #200 (main does 18).
+    typeQtyReads = 0;
+    propReads = 0;
+    const rules = [...Array.from({ length: 6 }, (_, i) => makePropRule(i)), ...Array.from({ length: 6 }, (_, i) => makeQtyRule(i))];
     const report = await runRuleSet({ ruleSet: { version: 1, name: '12 rules', rules }, models: [{ id: 'm1', store: fakeStore }] });
-    assert.equal(report.specificationResults[0].passedCount, 3);
+    assert.equal(report.specificationResults[0].passedCount, 1);
     assert.equal(report.specificationResults[11].passedCount, 3);
-    assert.equal(typePropReads, 1, `expected 1 cached type pset read across 12 rules × 3 walls, got ${typePropReads}`);
+    assert.equal(propReads, 1, `expected 1 cached mergedPset read for #401 across 6 rules, got ${propReads}`);
+    assert.equal(typeQtyReads, 1, `expected 1 cached typeQty read for #200 across 6 rules × 3 walls, got ${typeQtyReads}`);
   });
 });
 
@@ -587,5 +618,67 @@ describe('runRuleSet run-scoped cache — equivalence & adversarial edge cases',
     assert.equal(combined.specificationResults[1].passedCount, 3);
     assert.equal(combined.specificationResults[2].passedCount, 0);
     assert.equal(combined.specificationResults[3].passedCount, 3);
+  });
+
+  it('replays the exact progress event list and honors timer-driven AbortSignal on multi-chunk cached applicability', async () => {
+    // 25,000 walls > DEFAULT_CHUNK_SIZE (20,000) so applicability scans span 2 chunks and yield.
+    const lines = [
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('big','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1= IFCPROJECT('0Proj000000000000000001',$,'Proj',$,$,$,$,(#20),#30);",
+      "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);",
+      '#21= IFCAXIS2PLACEMENT3D(#22,$,$);', '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+      '#30= IFCUNITASSIGNMENT((#31));', '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#40= IFCLOCALPLACEMENT($,#21);',
+    ];
+    for (let i = 0; i < 25_000; i++) {
+      lines.push(`#${100 + i}= IFCWALL('0W${String(i).padStart(20, '0')}',$,'Wall ${i}',$,$,#40,$,'T${i}',.STANDARD.);`);
+    }
+    lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+    const store = await parseStep(lines.join('\n'));
+
+    // 1. Exact progress event list parity against the uncached path (single-group + multi-group).
+    const multiGroupBlock = {
+      groups: [
+        { rules: [Rule.ifcType(['IfcWall']), Rule.name('eq', 'Wall 0')], combinator: 'AND' as const },
+        { rules: [Rule.ifcType(['IfcWall']), Rule.name('eq', 'Wall 1')], combinator: 'AND' as const },
+      ],
+      authoredAs: 'chips' as const,
+    };
+    const progressRules: InformationRule[] = Array.from({ length: 14 }, (_, i) => ({
+      id: `p-${i}`,
+      name: `P ${i}`,
+      applicability: i % 2 === 0
+        ? appBlock([Rule.ifcType(['IfcWall']), Rule.name('eq', 'Wall 0')])
+        : multiGroupBlock,
+      requirement: { kind: 'element', block: appBlock([Rule.name('contains', 'Wall')]) },
+    }));
+    const ruleSet: RuleSetFile = { version: 1, name: 'progress parity', rules: progressRules };
+    const cachedEvents: unknown[] = [];
+    const uncachedEvents: unknown[] = [];
+    const uncachedView = new MutablePropertyView(null, 'm1');
+
+    await runRuleSet({ ruleSet, models: [{ id: 'm1', store }], onProgress: (p) => cachedEvents.push({ ...p }) });
+    await runRuleSet({ ruleSet, models: [{ id: 'm1', store, mutationView: uncachedView }], onProgress: (p) => uncachedEvents.push({ ...p }) });
+    assert.deepStrictEqual(cachedEvents, uncachedEvents, 'cached progress events must match uncached event list exactly');
+
+    // 2. Timer-driven abort mid-run across 500 cached rules that match ~1,111 walls (< ENTITY_CHUNK_SIZE=2000,
+    //    so requirement checking never yields — only applicability-hit yielding allows the timer to fire).
+    const abortRules: InformationRule[] = Array.from({ length: 500 }, (_, i) => ({
+      id: `a-${i}`,
+      name: `A ${i}`,
+      applicability: appBlock([Rule.ifcType(['IfcWall']), Rule.name('startsWith', 'Wall 10')]),
+      requirement: { kind: 'element', block: appBlock([Rule.name('contains', 'Wall')]) },
+    }));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10);
+    try {
+      await assert.rejects(
+        runRuleSet({ ruleSet: { version: 1, name: 'timer abort', rules: abortRules }, models: [{ id: 'm1', store }], signal: controller.signal }),
+        (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   });
 });

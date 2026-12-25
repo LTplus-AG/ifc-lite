@@ -59,16 +59,13 @@ export interface MeasureValue {
 }
 
 /** `expressId`'s type-level property sets via `IfcRelDefinesByType`, the type's edits on top when `mutationView` has any. */
-function inheritedTypePsets(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, runCache?: RunCache) {
+function inheritedTypePsets(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined) {
   if (!store.relationships) return [];
   const typeIds = store.relationships.getRelated(expressId, RelationshipType.DefinesByType, 'inverse');
   if (typeIds.length === 0) return [];
-  const sc = mutationView ? undefined : storeCacheOf(runCache, store);
-  const base = cachedGet(sc?.typePsets, typeIds[0], () => (
-    store.source && store.source.length > 0
-      ? extractTypePropertiesOnDemand(store, expressId)?.properties ?? []
-      : (store.properties?.getForEntity?.(typeIds[0]) ?? []) as ReturnType<typeof extractPropertiesOnDemand>
-  ));
+  const base = store.source && store.source.length > 0
+    ? extractTypePropertiesOnDemand(store, expressId)?.properties ?? []
+    : (store.properties?.getForEntity?.(typeIds[0]) ?? []) as ReturnType<typeof extractPropertiesOnDemand>;
   return typePropertySetsFor(base, typeIds[0], mutationView);
 }
 
@@ -104,7 +101,7 @@ function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, st
   const sc = view ? undefined : storeCacheOf(runCache, store);
   const merged = cachedGet(sc?.mergedPsets, expressId, () => mergeInheritedPropertySets(
     ownPropertySetsFor(store, expressId, editsOf(view, expressId)),
-    inheritedTypePsets(store, expressId, view, view ? undefined : runCache),
+    inheritedTypePsets(store, expressId, view),
   ));
   const values: string[] = [];
   const valueUnits: Array<string | undefined> = [];
@@ -146,12 +143,13 @@ function inheritedTypeQsets(store: IfcDataStore, expressId: number, runCache?: R
 }
 
 function readQuantity(subject: Extract<MeasureSubject, { kind: 'quantity' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, runCache?: RunCache): MeasureValue {
-  const sc = mutationView ? undefined : storeCacheOf(runCache, store);
-  const inheritType = subject.inherit === 'type' || subject.inherit === 'aggregation';
-  const sets = cachedGet(inheritType ? sc?.mergedQtys : sc?.ownQtys, expressId, () => {
-    const own = sc?.ownQtys.get(expressId) ?? quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
-    return inheritType ? mergeInheritedQuantitySets(own, inheritedTypeQsets(store, expressId, mutationView ? undefined : runCache)) : own;
-  });
+  const own = quantitySetsFor(store, expressId, editsOf(mutationView, expressId));
+  // Both options read the type's quantities: 'aggregation' falls back to
+  // the aggregate parent only when neither the element nor its type has
+  // the value, the same "own (type included) first" rule as properties.
+  const sets = subject.inherit === 'type' || subject.inherit === 'aggregation'
+    ? mergeInheritedQuantitySets(own, inheritedTypeQsets(store, expressId, mutationView ? undefined : runCache))
+    : own;
   const values: number[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];

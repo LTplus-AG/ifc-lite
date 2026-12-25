@@ -27,6 +27,7 @@ import { resolveSlabEditChain } from '@/lib/slab-edit';
 import { readModelEditTarget, type ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { effectiveSpatialContext } from '@/lib/effective-storey';
 import type { Point2D } from '@/lib/polygon-clip';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { hostPlanFrame, pointInPolygon, resolveHostAnchor } from '@ifc-lite/create';
 import { effectiveStoreyId, type IfcDataStore } from '@ifc-lite/parser';
 import type { SnapResult, Vec2 } from '@/lib/snap/types';
@@ -34,7 +35,7 @@ import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
 import type { ViewerState } from '@/store';
 import type { CommandContext, Vec3 } from '../types.js';
-import { inConvexOutline, wallOutline } from './hosted-wall-outline.js';
+import { inWallOutline, wallOutline, type WallOutlineRings } from './hosted-wall-outline.js';
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
@@ -76,15 +77,27 @@ const NEAREST = 4;
  * `mutationVersion`) never reads another's walls; entries die with the store.
  */
 interface ModelCache { axes: { key: string; axes: readonly WallAxis[] } | null; hosts: HostCache; slabs?: { key: string; hosts: readonly HostHit[] }; cold?: ModelEditTarget }
-/** Hosts, and the wall outlines asked for, as of one `mutationVersion`. */
-interface HostCache { version: number; hosts: Map<number, HostHit | null>; outlines: Map<number, readonly Vec2[] | null> }
+/** Hosts, and the wall outlines asked for, as of one `mutationVersion` and overlay revision. */
+interface HostCache {
+  version: number;
+  view: WeakRef<MutablePropertyView> | null;
+  revision: number;
+  hosts: Map<number, HostHit | null>;
+  outlines: Map<number, WallOutlineRings | null>;
+}
 const caches = new WeakMap<IfcDataStore, ModelCache>();
 
-const emptyHosts = (version: number): HostCache => ({ version, hosts: new Map(), outlines: new Map() });
+const emptyHosts = (version: number, view: MutablePropertyView | null): HostCache => ({
+  version,
+  view: view ? new WeakRef(view) : null,
+  revision: view?.getMutationRevision() ?? -1,
+  hosts: new Map(),
+  outlines: new Map(),
+});
 
 function cacheFor(store: IfcDataStore): ModelCache {
   let cache = caches.get(store);
-  if (!cache) caches.set(store, cache = { axes: null, hosts: emptyHosts(-1) });
+  if (!cache) caches.set(store, cache = { axes: null, hosts: emptyHosts(-1, null) });
   return cache;
 }
 
@@ -123,24 +136,30 @@ function storeyAxes(s: ViewerState, modelId: string, storeyId: number): readonly
 export function readHost(s: ViewerState, modelId: string, expressId: number): HostHit | null {
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
-  const { hosts } = hostCache(s, store);
+  const { hosts } = hostCache(s, store, modelId);
   if (hosts.has(expressId)) return hosts.get(expressId)!;
   const host = readHostUncached(s, modelId, expressId);
   hosts.set(expressId, host);
   return host;
 }
 
-function hostCache(s: ViewerState, store: IfcDataStore): HostCache {
+function hostCache(s: ViewerState, store: IfcDataStore, modelId: string): HostCache {
   const cache = cacheFor(store);
-  if (cache.hosts.version !== s.mutationVersion) cache.hosts = emptyHosts(s.mutationVersion);
+  const view = s.mutationViews.get(modelId) ?? null;
+  const revision = view?.getMutationRevision() ?? -1;
+  const sameView = view === null ? cache.hosts.view === null : cache.hosts.view?.deref() === view;
+  if (cache.hosts.version !== s.mutationVersion || !sameView || cache.hosts.revision !== revision) {
+    cache.hosts = emptyHosts(s.mutationVersion, view);
+  }
   return cache.hosts;
 }
 
-/** The host's plan outline in its own frame, or null when it has none that says what is in the wall; read when first asked for. */
-function outlineOf(s: ViewerState, modelId: string, host: HostHit): readonly Vec2[] | null {
+/** The host's plan outline ring(s) in its own frame, or null when none says what is in the wall; read when first asked for. */
+function outlineOf(s: ViewerState, modelId: string, host: HostHit): WallOutlineRings | null {
+  if (host.outlines && host.outlines.length > 0) return host.outlines;
   const store = s.models.get(modelId)?.ifcDataStore;
   if (!store) return null;
-  const { outlines } = hostCache(s, store);
+  const { outlines } = hostCache(s, store, modelId);
   let outline = outlines.get(host.expressId);
   if (outline === undefined) {
     outline = wallOutline(store, readTarget(s, modelId)?.view ?? null, host.expressId, host.unitScale);
@@ -217,11 +236,11 @@ function over(host: HostHit, p: Vec2, reach: number): boolean {
   return u >= host.x[0] - reach && u <= host.x[1] + reach && v >= host.y[0] - reach && v <= host.y[1] + reach;
 }
 
-/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a convex outline. */
+/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a readable outline. */
 function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
   if (!over(host, p, FACE_EPS)) return false;
   const outline = outlineOf(s, modelId, host);
-  return outline !== null && inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
+  return outline !== null && inWallOutline(outline, toHostLocal(host, p), FACE_EPS);
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {

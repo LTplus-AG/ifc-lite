@@ -151,10 +151,10 @@ export class ExtensionHostService {
         this.emit();
         return statuses;
       } catch (err) { this.initialized = false; throw err; }
-      finally { if (this.initializing === run) this.initializing = null; }
     })();
-    this.initializing = run;
-    return run;
+    const tracked: Promise<LoadedExtensionStatus[]> = run.finally(() => { if (this.initializing === tracked) this.initializing = null; });
+    this.initializing = tracked;
+    return tracked;
   }
 
   /** Inspect a `.iflx` byte string without installing it. */
@@ -374,22 +374,21 @@ export class ExtensionHostService {
     const activeInit = this.initializing;
     const pending = (async () => {
       try {
-        try {
-          if (activeInit) await activeInit.catch(() => { /* swallow-ok: init() surfaced its error to its caller */ });
-          // Flush debounced log writes (~250 ms window) before teardown so entries aren't lost.
-          await this.logStorage.flush();
-          await this.runtime.disposeAll();
-        } finally {
-          for (const id of this.dispatcher.listExtensions()) this.dispatcher.unregister(id);
-          this.slotRegistry.clear();
-        }
+        if (activeInit) await activeInit.catch(() => { /* swallow-ok: init() surfaced its error to its caller */ });
+        // Flush debounced log writes (~250 ms window) before teardown so entries aren't lost.
+        await this.logStorage.flush();
+        await this.runtime.disposeAll();
       } finally {
-        this.initialized = false;
-        if (this.disposing === pending) this.disposing = null;
+        for (const id of this.dispatcher.listExtensions()) this.dispatcher.unregister(id);
+        this.slotRegistry.clear();
       }
     })();
-    this.disposing = pending;
-    return pending;
+    const tracked: Promise<void> = pending.finally(() => {
+      this.initialized = false;
+      if (this.disposing === tracked) this.disposing = null;
+    });
+    this.disposing = tracked;
+    return tracked;
   }
 
   private emit(): void {

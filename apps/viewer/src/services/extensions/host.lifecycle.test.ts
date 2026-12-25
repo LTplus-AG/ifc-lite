@@ -459,4 +459,76 @@ describe('ExtensionHostService lifecycle (#15240)', () => {
       IDBDatabase.prototype.transaction = origTransaction;
     }
   });
+
+  it('surfaces the real error and clears initializing when init() throws synchronously before its first await', async () => {
+    const host = createHost();
+    let loadAllCalls = 0;
+    const realLoadAll = host.loader.loadAll.bind(host.loader);
+    host.loader.loadAll = async () => {
+      loadAllCalls += 1;
+      return realLoadAll();
+    };
+
+    const realActionLog = host.actionLog;
+    let failOnce = true;
+    Object.defineProperty(host, 'actionLog', {
+      configurable: true,
+      get() {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('sync init boom');
+        }
+        return realActionLog;
+      },
+    });
+
+    try {
+      await assert.rejects(() => host.init(), /sync init boom/);
+      await host.init();
+      assert.equal(loadAllCalls, 1, 'retry after a synchronous init() throw must run loadAll()');
+    } finally {
+      Object.defineProperty(host, 'actionLog', {
+        configurable: true,
+        writable: true,
+        value: realActionLog,
+      });
+    }
+  });
+
+  it('surfaces the real error and clears disposing when dispose() throws synchronously before its first await', async () => {
+    const host = createHost();
+    let loadAllCalls = 0;
+    const realLoadAll = host.loader.loadAll.bind(host.loader);
+    host.loader.loadAll = async () => {
+      loadAllCalls += 1;
+      return realLoadAll();
+    };
+
+    await host.init();
+    assert.equal(loadAllCalls, 1);
+
+    const origFlush = IdbLogStorage.prototype.flush;
+    let failOnce = true;
+    IdbLogStorage.prototype.flush = function () {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('sync flush boom');
+      }
+      return origFlush.call(this);
+    };
+
+    try {
+      const d1 = host.dispose();
+      await assert.rejects(() => d1, /sync flush boom/);
+
+      const d2 = host.dispose();
+      assert.notStrictEqual(d2, d1, 'a synchronously failing dispose() must clear disposing');
+      await d2;
+
+      await host.init();
+      assert.equal(loadAllCalls, 2, 'host must restart after a synchronous dispose() throw');
+    } finally {
+      IdbLogStorage.prototype.flush = origFlush;
+    }
+  });
 });

@@ -143,7 +143,7 @@ fn signed_volume(verts: &[[f64; 3]], indices: &[u32]) -> f64 {
             hi[k] = hi[k].max(p[k]);
         }
     }
-    let c = std::array::from_fn(|k| 0.5 * (lo[k] + hi[k]));
+    let c: [f64; 3] = std::array::from_fn(|k| 0.5 * (lo[k] + hi[k]));
     let mut sum6 = 0.0f64;
     for tri in indices.chunks_exact(3) {
         let a = verts[tri[0] as usize];

@@ -12,6 +12,7 @@ import { roomCandidatesFromFaces, occupancyTest } from './room-candidates.js';
 import { existingSpaceFootprintEntriesByStorey } from './space-footprints.js';
 import { planRoomCreation } from './room-creation-plan.js';
 import { storeyFootprintFaceInStore } from './room-footprint-native.js';
+import { readSplitSource } from './split-identity.js';
 import { createRoomsInStore, syncRoomLayoutInStore, updateRoomOutlineInStore, roomChainInStore } from './room-store.js';
 
 // #6232 D5 invariant: a native DCEL rectangle split partitions its original
@@ -176,5 +177,20 @@ it.skipIf(!available)('native Auto/Pick/footprint policy preserves occupancy, na
     expect(() => planRoomCreation(occupied, { ...options, action: 'pick', point: [22, 21] })).toThrow(/already/);
     const footprint = storeyFootprintFaceInStore({ fromWallRects: fromRects }, rects.map(corners => ({ corners, centreline: [corners[0], corners[1]], thickness: .2 })), .05);
     expect(footprint?.centre).toEqual(rooms[0].centre);
+  } finally { plate.free(); }
+});
+
+it.skipIf(!available)('a split room carries its edited name, description, type and long name to the new room (#14568)', async () => {
+  const { store, view, editor } = await session();
+  const plate = fromRects(flattenRoomRects(rects), .05, Number.MIN_VALUE);
+  try {
+    const [face] = candidates(store, editor, plate);
+    const [id] = createRoomsInStore(store, editor, 42, [{ outline: face.inner, height: 3, z: 0, Name: 'Native room', grossArea: face.grossArea, netArea: face.netArea, derived: true }]);
+    const now = { Name: 'Edited room', Description: 'Edited text', ObjectType: 'Edited type', LongName: 'Edited long name' };
+    for (const [name, value] of Object.entries(now)) view.setAttribute(id, name, value);
+    const before = candidates(store, editor, plate);
+    expect(applyLayoutOp(plate, { kind: 'split', a: [21, 20], b: [21, 23] }, .01)).toBe(true);
+    const { created: [added] } = syncRoomLayoutInStore(store, editor, before, readFaces(plate));
+    for (const room of [id, added]) expect(readSplitSource(store, editor, room)?.identity).toEqual(now);
   } finally { plate.free(); }
 });

@@ -15,14 +15,14 @@ import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { writableLengthUnitScale } from './project-measure-scales.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readPlacementAttributes } from './edit/placement-core.js';
+import { readSplitSource } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
 import { moveSpaceBoundaries, type MergedArea } from './edit/space-boundaries.js';
 import { moveSpaceMemberships, roomContents } from './edit/space-memberships.js';
 import { joinSplitMemberships } from './edit/split-memberships.js';
-import { deriveSplitGlobalId, globalIdTakenIn, keepAsText, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
+import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
 import { roomAt, interiorPoint, roomOutline, type RoomBoundary, type RoomCandidate, type RoomLink } from './room-candidates.js';
@@ -188,9 +188,9 @@ function mergedAreas(before: readonly RoomCandidate[], after: readonly LayoutFac
 /** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
 function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
   const { link, chain, cut } = plan, view = draft.getMutationView();
-  const attrs = readPlacementAttributes(store, view, draft, link.expressId);
-  if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
-  const classification = attrs[9];
+  const source = readSplitSource(store, draft, link.expressId);
+  if (!source) throw new Error('Room layout refuses unreadable source attributes');
+  const attrs = source.attributes, classification = attrs[9];
   if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
   const schema = store.schemaVersion;
   const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
@@ -199,14 +199,12 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
   const added = cut.map(face => {
     const id = addSpaceToStore(draft, anchor, {
       Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(face, link), Height: chain.thickness,
-      ...(typeof attrs[2] === 'string' ? { Name: attrs[2] } : {}),
+      ...source.identity,
       ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
-      ...(typeof attrs[4] === 'string' ? { ObjectType: attrs[4] } : {}),
       // Read the ids in use again for each piece: they include the piece before it.
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
     }).spaceId;
     if (classification == null) draft.setPositionalAttribute(id, 9, null);
-    for (const index of [2, 4]) keepAsText(draft, id, index, attrs[index]);
     return id;
   });
   rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));

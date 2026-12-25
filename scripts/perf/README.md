@@ -8800,6 +8800,10 @@ less than ~180 ms on a 0.5 s load cannot be accepted by a timed A/B. Size the
 expected gain against the A/A floor before spending a slot, and give a unit's
 cap room for every arm it plans to run.
 
+## Rejected: extras WASM compiled for speed
+
+The lazy bundle for exports, clash and 2D tools is compiled for size. Compiling its engine crates for speed made the download about a fifth larger, and clash detection became slower, not faster. Also compiling the clash crate for speed only brought clash back to where it was. Exports gained too little on a small model to pay for that. The output was the same in all variants. Larger models were not measured.
+
 ## Camera-fit bounds folded as streamed meshes commit (#9948, closed)
 
 **Rejected: no gain.** The stream-end camera refit scanned every streamed vertex

@@ -31,6 +31,7 @@ import { isInvalidInputError } from './invalid-input-errors.js';
 import { isInvalidArchiveError } from './invalid-archive-errors.js';
 import { isWebglUnavailable } from './webgl-unavailable.js';
 import { isWasmSimdUnsupportedMessage } from './wasm-simd-support.js';
+import { isScriptLoadFailure } from './chunk-load-error.js';
 import { isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 
 /** Stable, analytics-friendly classification of a load failure. */
@@ -44,6 +45,8 @@ export type LoadErrorKind =
    */
   | 'wasm_engine_load'
   | 'wasm_simd_unsupported' // no WebAssembly SIMD, the binary cannot compile (#10784)
+  /** A dynamically imported JS module script failed to load (Safari/Chrome/Firefox). */
+  | 'chunk_load_failed'
   /** Out-of-memory / WASM heap exhaustion during processing. */
   | 'out_of_memory'
   /**
@@ -282,7 +285,7 @@ function isWasmRuntimeCrashError(err: unknown, message: string): boolean {
  * ignored by every other bucket, so omitting it can only cost that one Safari
  * wording its kind. It can never change any other answer.
  */
-export function classifyLoadError(err: unknown, context?: unknown): LoadErrorKind {
+export function classifyLoadError(err: unknown, context?: unknown, meta?: { type?: unknown; synthetic?: boolean }): LoadErrorKind {
   // #7955: the retained host names its failure; the message is only the engine's raw trap text.
   const retained = errorNameOf(err) === 'RetainedHostError' ? (err as { code?: unknown }).code : undefined;
   if (retained === 'out_of_memory') return 'out_of_memory';
@@ -320,13 +323,8 @@ export function classifyLoadError(err: unknown, context?: unknown): LoadErrorKin
   if (isWebglUnavailable(err, message)) return 'webgl_unavailable';
   if (isWasmSimdUnsupportedMessage(message)) return 'wasm_simd_unsupported'; // before the worker/OOM buckets
   if (isWasmEngineLoadError(message)) return 'wasm_engine_load';
-  // BEFORE the worker-crash bucket (#4886): "Geometry worker failed: worker
-  // script failed to load" matched it, so a stale tab was told the model was
-  // too big for its memory and burned a lowest-tier retry that fails the same way.
   if (isWorkerScriptSkewMessage(message)) return 'wasm_engine_load';
-  // BEFORE the OOM bucket (#4885): a failed mapped createBuffer used to be
-  // folded into out_of_memory, mislabeling the common case — device-loss
-  // fallout — as host memory pressure. See the `gpu_alloc_failed` doc.
+  if (isScriptLoadFailure(err, meta)) return 'chunk_load_failed';
   if (isGpuAllocFailedError(message)) return 'gpu_alloc_failed';
   // Explicit memory-exhaustion signals win over the worker-crash bucket so a
   // worker that died with a clear OOM message is grouped as out_of_memory.

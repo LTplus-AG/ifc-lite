@@ -29,6 +29,7 @@ import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '.
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
+import { toRenderTranslation } from '../lib/model-placement/translation.js';
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
 import { clearModelLayouts } from '../lib/rooms/room-layout.js';
 import { ensureSpaceWasm } from '../lib/rooms/space-wasm.js';
@@ -158,32 +159,44 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult, edi
   });
 }
 
-async function openFirstTime(): Promise<void> {
-  file = new File([IFC_TEXT], 'rooms-reopen.ifc');
+async function openFirstTime(opts: { ifcText?: string; flatCount?: number; wallTypes?: readonly string[] } = {}): Promise<void> {
+  const ifcText = opts.ifcText ?? IFC_TEXT;
+  const flatCount = opts.flatCount ?? 3;
+  file = new File([ifcText], 'rooms-reopen.ifc');
   const buffer = await file.arrayBuffer();
   const store = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
-  // Walls 21..23 are flat (stored in cpu.bin on reopen); wall 24 is GPU-instanced.
-  const walls = allWalls();
-  const flatMeshes = walls.slice(0, 3);
-  const instancedWall = walls[3];
+  const walls = allWalls().map((w, i) => (opts.wallTypes?.[i] ? { ...w, ifcType: opts.wallTypes[i] } : w));
+  const flatMeshes = walls.slice(0, flatCount);
+  const instancedWalls = walls.slice(flatCount);
   // Instanced shards store template geometry in producer-native IFC Z-up; the
   // renderer applies SWAP_ZUP_TO_YUP `(x, y, z) -> (x, z, -y)` on upload.
-  const zUpPositions = new Float32Array(instancedWall.positions.length);
-  for (let i = 0; i < instancedWall.positions.length; i += 3) {
-    zUpPositions[i] = instancedWall.positions[i];
-    zUpPositions[i + 1] = -instancedWall.positions[i + 2];
-    zUpPositions[i + 2] = instancedWall.positions[i + 1];
-  }
-  const shards = [encodeInstancedShard(
-    [{ positions: zUpPositions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] }],
-    [{ templateIndex: 0, entityId: instancedWall.expressId, color: [0.8, 0.8, 0.8, 1], transform: [...IDENTITY] }],
-  )];
+  const shards = instancedWalls.length > 0
+    ? [encodeInstancedShard(
+        instancedWalls.map((instancedWall) => {
+          const zUpPositions = new Float32Array(instancedWall.positions.length);
+          for (let i = 0; i < instancedWall.positions.length; i += 3) {
+            zUpPositions[i] = instancedWall.positions[i];
+            zUpPositions[i + 1] = -instancedWall.positions[i + 2];
+            zUpPositions[i + 2] = instancedWall.positions[i + 1];
+          }
+          return { positions: zUpPositions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] as [number, number, number] };
+        }),
+        instancedWalls.map((instancedWall, idx) => ({
+          templateIndex: idx,
+          entityId: instancedWall.expressId,
+          color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
+          transform: [...IDENTITY],
+        })),
+      )]
+    : [];
   const scene = newScene();
   let snapshot: SceneSnapshot | undefined;
   scene.captureNextFinalize((captured) => { snapshot = captured; });
   scene.clearFlatGeometry();
-  scene.queueMeshes(flatMeshes);
-  scene.flushPending(device, pipeline, 1000);
+  if (flatMeshes.length > 0) {
+    scene.queueMeshes(flatMeshes);
+    scene.flushPending(device, pipeline, 1000);
+  }
   for (const part of shards) scene.addInstancedShard(device, decodeInstancedShard(part), 0);
   await scene.finalizeStreamingAsync(device, pipeline);
   assert.ok(snapshot, 'the finished scene was captured');
@@ -513,5 +526,142 @@ it('#14770/#14752 room tools clear loading and refuse cleanly when an in-flight 
     assert.equal(storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status, 'noWalls');
   } finally {
     endRead(false);
+  }
+});
+
+it('#14770 all-instanced reopened model keeps exact room outlines when rotated about a pivot and translated', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime({ flatCount: 0 });
+  const basePlane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in basePlane));
+  const firstRooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, basePlane);
+  assert.equal(firstRooms.status, 'ready');
+  assert.equal(firstRooms.rooms.length, 1);
+  const expectedCorners = corners(firstRooms.rooms[0].inner);
+
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+  const angle = Math.PI / 2;
+  const pivot: [number, number, number] = [2, 1, 0];
+  const translation: [number, number, number] = [3, -2, 0];
+  const { getGlobalRenderer } = await import('../lib/renderer-ref.js');
+  const scene = getGlobalRenderer()!.getScene();
+  scene.setModelRotation(0, angle, toRenderTranslation(pivot));
+  scene.setModelTranslation(0, toRenderTranslation(translation));
+  useViewerStore.setState({
+    modelPlacement: importPlacements(
+      emptyPlacementState(),
+      new Map([[MODEL, { translation, rotation: { angle, pivot }, locked: false }]]),
+    ),
+  });
+
+  const turnedPlane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in turnedPlane));
+  let turned = storeyRooms(useViewerStore.getState(), MODEL, STOREY, turnedPlane);
+  for (let i = 0; i < 40 && turned.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    turned = storeyRooms(useViewerStore.getState(), MODEL, STOREY, turnedPlane);
+  }
+  assert.equal(turned.status, 'ready');
+  assert.equal(turned.walls, 4);
+  assert.equal(turned.rooms.length, 1);
+  assert.deepEqual(corners(turned.rooms[0].inner), expectedCorners);
+
+  const prepared = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  try {
+    assert.equal(prepared.result.candidates.length, 1);
+    assert.deepEqual(corners(prepared.result.candidates[0].inner), expectedCorners);
+  } finally {
+    prepared.dispose();
+  }
+});
+
+it('#14770 reassigning a stored flat proxy to IfcWall refreshes the cached room subset without remeshing', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  const proxyWallIfc = IFC_TEXT.replace(
+    "#24=IFCWALL('0000000000000000000024',$,'Wall 4',$,$,#7,$,$,.STANDARD.);",
+    "#24=IFCBUILDINGELEMENTPROXY('0000000000000000000024',$,'Wall 4',$,$,#7,$,$,.ELEMENT.);",
+  );
+  await openFirstTime({
+    ifcText: proxyWallIfc,
+    flatCount: 4,
+    wallTypes: ['IfcWall', 'IfcWall', 'IfcWall', 'IfcBuildingElementProxy'],
+  });
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  let beforeRetype = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  for (let i = 0; i < 40 && beforeRetype.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    beforeRetype = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  }
+  assert.equal(beforeRetype.status, 'ready');
+  assert.equal(beforeRetype.walls, 3, 'proxy wall is initially excluded');
+  assert.equal(beforeRetype.rooms.length, 0);
+
+  const store = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const view = new MutablePropertyView(null, MODEL);
+  view.setExpressIdWatermark(100);
+  configureMutationView(view, store);
+  view.setEntityType(24, 'IfcWall');
+  useViewerStore.setState((s) => ({
+    mutationViews: new Map([[MODEL, view]]),
+    mutationVersion: s.mutationVersion + 1,
+  }));
+
+  let afterRetype = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  for (let i = 0; i < 40 && afterRetype.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    afterRetype = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  }
+  assert.equal(afterRetype.status, 'ready');
+  assert.equal(afterRetype.walls, 4, 'reassigned stored flat wall is included after cache refresh');
+  assert.equal(afterRetype.rooms.length, 1);
+});
+
+it('#14770 editing a non-product source geometry record remeshes storey room inputs instead of reusing stale OPFS walls', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await openFirstTime();
+  await reopenFromOpfs();
+
+  const store = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const view = new MutablePropertyView(null, MODEL);
+  view.setExpressIdWatermark(100);
+  configureMutationView(view, store);
+  // Positional edit on a source IfcCartesianPoint (#6) is shape-changing but expandAffectedSet does not map it to walls.
+  view.setPositionalAttribute(6, 0, [1, 0, 0]);
+  useViewerStore.setState((s) => ({
+    mutationViews: new Map([[MODEL, view]]),
+    mutationVersion: s.mutationVersion + 1,
+  }));
+
+  const resizedBox: Array<[[number, number], [number, number]]> = [
+    [[0, 0], [10, 0]],
+    [[10, 0], [10, 5]],
+    [[10, 5], [0, 5]],
+    [[0, 5], [0, 0]],
+  ];
+  const resizedWalls = resizedBox.map(([a, b], i) => wallMesh(21 + i, a, b, 0, 3, 0.2));
+  const remeshedIds: number[] = [];
+  setRemeshClientFactory(async () => ({
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async (req) => {
+      remeshedIds.push(...req.entityIds);
+      return { meshes: resizedWalls, csgFailures: 0, ms: { prepass: 0, produce: 0 } };
+    },
+  }));
+
+  const prepared = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  try {
+    assert.deepEqual([...new Set(remeshedIds)].sort((a, b) => a - b), [21, 22, 23, 24], 'storey walls were remeshed');
+    assert.equal(prepared.result.candidates.length, 1);
+    assert.ok(prepared.result.candidates[0].grossArea > 40, 'room uses remeshed 10x5 wall dimensions instead of old OPFS walls');
+  } finally {
+    prepared.dispose();
   }
 });

@@ -982,6 +982,27 @@ describe('IDS applicability broadphase — differential parity & order preservat
     expect(ids).toEqual(expect.arrayContaining([10, 11, 12, 13, 14, 33, 34]));
   });
 
+  it.each([
+    ['a relationship that lists its definitions', "#35=IFCRELDEFINESBYPROPERTIES('0000000000000000000035',$,'R',$,(#10),(#31));"],
+    ['a relationship of another kind', "#35=IFCRELCOVERSBLDGELEMENTS('0000000000000000000035',$,'R',$,#10,(#31));"],
+    ['an element with a list where its placement belongs', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,(#31),$,$,$);"],
+    ['a typed number that names the set', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,IFCINTEGER(31),$,$,$);"],
+    ['commas, quotes and brackets in strings', "#35=IFCWALL('0000000000000000000035',$,'a,(''b,',$,'),',(#31),$,$,$);"],
+    ['an escaped quote', "#35=IFCWALL('0000000000000000000035',$,'a\\S\\',$,$'')',$,$,(#31),$,$,$);"],
+    ['a comment between the attributes', "#35=IFCWALL('0000000000000000000035',$,'W',/* , */$,$,\n (#31),$,$,$);"],
+    ['a comment before the attributes', "#35=IFCWALL/* ( , , , , , $ */('0000000000000000000035',$,'W',$,$,(#31),$,$,$);"],
+  ])('selects the same entities as the full scan: %s', async (_what, record) => {
+    const step = buildWorkCountModel(5).replace('#40=IFCCLASS', () => `${record}\n#40=IFCCLASS`);
+    const bytes = new TextEncoder().encode(step);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const accessor = createDataAccessor(store);
+    const candidates = accessor.getEntitiesWithProperties?.();
+    const withSets = accessor.getAllEntityIds().filter((id) => accessor.getPropertySets(id).length > 0);
+    expect(withSets).toEqual(expect.arrayContaining([10, 35]));
+    expect(candidates).toEqual(accessor.getAllEntityIds().filter((id) => candidates?.includes(id)));
+    expect(candidates).toEqual(expect.arrayContaining(withSets));
+  });
+
   const fzkPath = resolve(process.cwd(), '../../tests/models/ara3d/AC20-FZK-Haus.ifc');
   it.skipIf(!existsSync(fzkPath))(
     'produces byte-identical report including entityResults order on real fixture AC20-FZK-Haus.ifc',

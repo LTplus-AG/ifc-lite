@@ -20,7 +20,7 @@
  * store replacement can never observe stale buckets.
  */
 
-import { isKnownType, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import {
   RelationshipType,
   sourceEntityClasses,
@@ -32,6 +32,7 @@ import { PARTOF_REL_MAP } from './ancestors.js';
 import type { ExternalReferenceContext } from './classifications.js';
 import type { EntityVisibilityView } from './entity-visibility.js';
 import { isTypeObjectClass } from './properties.js';
+import { addRecordsThatMayListPropertySets } from './property-list-records.js';
 import type { PropertyOverlayResolver } from './property-overlay-resolver.js';
 
 const ALL_PARTOF_REL_TYPES: readonly RelationshipType[] = [
@@ -47,13 +48,6 @@ const PROPERTY_REL_TYPES: readonly RelationshipType[] = [
   RelationshipType.DefinesByProperties,
   RelationshipType.DefinesByType,
 ];
-
-/**
- * Relationships whose list at attribute 5 may name property sets. The property
- * read falls back to `extractTypeEntityOwnProperties`, which reads that list on
- * any class: `IfcRelDeclares.RelatedDefinitions` may hold them by schema.
- */
-const PROPERTY_LIST_REL_CLASSES = new Set(['IFCRELDECLARES', 'IFCRELAGGREGATES', 'IFCRELNESTS']);
 
 type BroadphaseMethods = Pick<
   IFCDataAccessor,
@@ -309,20 +303,14 @@ export function createApplicabilityBroadphase(
       collectEntitiesWithInverseRel(inv, PROPERTY_REL_TYPES, candidates);
 
       if (hasSource && store.entityIndex) {
-        // Type objects can own HasPropertySets (ordinary, quantity, predefined)
-        // directly without IfcRelDefinesByProperties, and IfcMaterial can own
-        // IfcMaterialProperties / IfcExtendedMaterialProperties directly.
-        // A class no schema knows may be a type object under another name.
+        // Any record can own property sets through the list at attribute 5.
+        // Type objects can also own predefined sets, and IfcMaterial can own
+        // IfcMaterialProperties / IfcExtendedMaterialProperties.
+        addRecordsThatMayListPropertySets(store, candidates);
         // @raw-entity-enumeration-ok narrows to type-object and material classes; visibility is applied in orderEffectiveCandidates
         const byType = store.entityIndex.byType;
         for (const typeName of sourceEntityClasses(store)) {
-          const upper = typeName.toUpperCase();
-          if (
-            upper === 'IFCMATERIAL'
-            || PROPERTY_LIST_REL_CLASSES.has(upper)
-            || isTypeObjectClass(typeName)
-            || !isKnownType(typeName)
-          ) {
+          if (typeName.toUpperCase() === 'IFCMATERIAL' || isTypeObjectClass(typeName)) {
             const ids = byType.get(typeName);
             if (!ids) continue;
             for (let i = 0; i < ids.length; i++) candidates.add(ids[i]);

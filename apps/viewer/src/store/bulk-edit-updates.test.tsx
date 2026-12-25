@@ -253,6 +253,13 @@ function countNotifications<T>(run: () => T): { result: T; notifications: number
   }
 }
 
+/** The store's `editTogether`, as an assertion that it is there. */
+function editTogether(action: () => void): void {
+  const run = useViewerStore.getState().editTogether;
+  assert.equal(typeof run, 'function', 'the store can hold the history of one action');
+  run(action);
+}
+
 /**
  * Runs `act` twice from the same start, as it is and with one store update per
  * edit, and compares history, change sets and exported file after it, after
@@ -261,13 +268,13 @@ function countNotifications<T>(run: () => T): { result: T; notifications: number
 function assertSameAsOneByOne(start: () => IfcDataStore, act: () => void, modelIds = [MODEL_ID]): void {
   const run = (oneByOne: boolean) => {
     const dataStore = start();
-    const { editTogether } = useViewerStore.getState();
+    const held = useViewerStore.getState().editTogether;
     if (oneByOne) useViewerStore.setState({ editTogether: (action) => action() });
     let notifications: number;
     try {
       ({ notifications } = countNotifications(act));
     } finally {
-      useViewerStore.setState({ editTogether });
+      useViewerStore.setState({ editTogether: held });
     }
     const look = () => modelIds.map((id) => ({ ...snapshotState(id),
       file: normalizedStepHash(editedModelBytes(dataStore, useViewerStore.getState().mutationViews.get(id)!)) }));
@@ -448,7 +455,7 @@ describe('same result as one store update per edit', () => {
         if (view.getEffectiveChanges().length > 0) assert.ok(state.undoStacks.get(id)?.length && state.dirtyModels.has(id), `${id} shows an edit without history`);
       }
       // Throws while edits are held.
-      state.editTogether(() => {});
+      editTogether(() => {});
     });
     try {
       act();
@@ -473,7 +480,7 @@ describe('same result as one store update per edit', () => {
     withoutViews();
     const changes = entities.map((e): ModelChange => ({ op: 'attribute.set', target: { globalId: e.globalId, modelId: MODEL_ID }, name: 'Name', expected: e.name, value: 'New' }));
     const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'First', changes });
-    assert.ok(assertCompleteAtEveryUpdate(() => { 
+    assert.ok(assertCompleteAtEveryUpdate(() => {
       assert.ok(commitModelChanges(useViewerStore, preview, new Set([0, 1, 2, 3]), 'test').ok);
     }) > 0);
   });
@@ -499,7 +506,7 @@ describe('same result as one store update per edit', () => {
     const { rows, revisions } = previewWallProjections(entities.map((e) => ({ ...e, modelId: MODEL_ID })));
     const plans = rows.map((row) => { if (row.status !== 'ready') throw new Error(row.reason); return row.plan; });
 
-    useViewerStore.getState().editTogether(() => {
+    editTogether(() => {
       useViewerStore.getState().setProperty(MODEL_ID, entities[0].expressId, 'Pset_Own', 'Outer', 'x', PropertyValueType.Label);
       assert.throws(() => commitModelChanges(useViewerStore, preview, new Set([0, 1, 2]), 'test'), /cannot run inside editTogether/);
       assert.throws(() => applyProjections(plans, revisions), /cannot run inside editTogether/);
@@ -519,11 +526,11 @@ describe('same result as one store update per edit', () => {
     const edit = (modelId: string, name: string) => useViewerStore.getState().setProperty(modelId, entities[0].expressId, 'Pset_Own', name, 'x', PropertyValueType.Label);
     const off = useViewerStore.subscribe(() => { throw new Error('subscriber'); });
     try {
-      assert.throws(() => useViewerStore.getState().editTogether(() => { edit(MODEL_ID, 'A'); edit(OTHER_ID, 'B'); }), /subscriber/);
+      assert.throws(() => editTogether(() => { edit(MODEL_ID, 'A'); edit(OTHER_ID, 'B'); }), /subscriber/);
     } finally {
       off();
     }
-    assert.throws(() => useViewerStore.getState().editTogether(() => { edit(OTHER_ID, 'C'); throw new Error('action'); }), /action/);
+    assert.throws(() => editTogether(() => { edit(OTHER_ID, 'C'); throw new Error('action'); }), /action/);
     assert.deepEqual(snapshotState(MODEL_ID).undo.map((m) => m.propName), ['A']);
     assert.deepEqual(snapshotState(OTHER_ID).undo.map((m) => m.propName), ['B', 'C']);
     assert.ok(snapshotState(OTHER_ID).dirty);

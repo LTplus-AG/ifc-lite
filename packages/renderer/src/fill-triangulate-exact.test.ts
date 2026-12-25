@@ -471,6 +471,70 @@ describe('fill triangulation exact byte-for-byte equivalence', () => {
     }
   });
 
+  it('groupRingsByNesting matches the plain definition on shared vertices, flush edges, mixed scales and non-finite points', () => {
+    const inRing = (p: Pt, ring: readonly Pt[]): boolean => {
+      let odd = false;
+      ring.forEach((a, i) => {
+        const b = ring[(i + ring.length - 1) % ring.length];
+        if (a.z > p.z !== b.z > p.z && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x) odd = !odd;
+      });
+      return odd;
+    };
+    const onRing = (p: Pt, ring: readonly Pt[]): boolean =>
+      ring.some((a, i) => pointOnSegment(p, a, ring[(i + ring.length - 1) % ring.length], true));
+    const within = (inner: readonly Pt[], outer: readonly Pt[]): boolean => {
+      const free = inner.find((p) => !onRing(p, outer));
+      return free !== undefined && inRing(free, outer);
+    };
+    const reference = (rings: readonly (readonly Pt[])[]) => {
+      const kept = rings.filter((ring) => ring.length >= 3);
+      const depth = kept.map((ring, i) => kept.filter((other, j) => j !== i && within(ring, other)).length);
+      return kept.flatMap((outer, i) => depth[i] % 2 !== 0 ? [] : [{
+        outer, holes: kept.filter((ring, j) => j !== i && depth[j] === depth[i] + 1 && within(ring, outer)),
+      }]);
+    };
+
+    let seed = 0x2f6e2b1;
+    const rnd = (n: number): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 4294967296) * n);
+    };
+    const scales = [1, 1, 1e-3, 1e-9, 1e6, 1e12, 1e160];
+    let holes = 0, islands = 0, broken = 0;
+    for (let round = 0; round < 6000; round++) {
+      const scale = scales[rnd(scales.length)];
+      const mixed = rnd(4) === 0;
+      const shift = [0, 0, 1e5 + 0.1, 5e6][rnd(4)];
+      const rings: Pt[][] = [];
+      for (let i = 1 + rnd(7); i > 0; i--) {
+        // Whole numbers from a small grid: shared corners and flush edges are frequent.
+        const x = rnd(8), z = rnd(8), w = 1 + rnd(10), h = 1 + rnd(10);
+        const corners: Array<[number, number]> = [
+          [[x, z], [x + w, z], [x + w, z + h], [x, z + h]] as Array<[number, number]>,
+          [[x, z], [x + w, z], [x, z + h]] as Array<[number, number]>,
+          [[x, z], [x + w, z], [x + w, z + h], [x + w / 2, z + h / 3], [x, z + h]] as Array<[number, number]>,
+          [[x, z], [x + w, z]] as Array<[number, number]>,
+        ][rnd(16) === 0 ? 3 : rnd(3)];
+        const own = mixed ? scales[rnd(scales.length)] : scale;
+        const ring = corners.map(([px, pz]) => ({ x: (px + shift) * own, z: (pz - shift) * own }));
+        if (rnd(2) === 0) ring.reverse();
+        if (rnd(12) === 0) {
+          const bad = [Number.NaN, Infinity, -Infinity][rnd(3)];
+          const at = ring[rnd(ring.length)];
+          if (rnd(2) === 0) at.x = bad; else at.z = bad;
+          broken++;
+        }
+        rings.push(ring);
+        if (rnd(10) === 0) rings.push(ring.map((p) => ({ ...p })));
+      }
+      const expected = reference(rings);
+      assert.deepStrictEqual(groupRingsByNesting(rings), expected, `round ${round}: ${JSON.stringify(rings)}`);
+      for (const group of expected) holes += group.holes.length;
+      if (expected.length > 1 && expected.some((group) => group.holes.length > 0)) islands++;
+    }
+    assert.ok(holes > 1000 && islands > 500 && broken > 500, `${holes} holes, ${islands} mixed, ${broken} broken`);
+  });
+
   it('does not mutate caller rings or point objects in place', () => {
     const ring = makeCurvedWallRing(32);
     const snapshot = ring.map((p) => ({ ...p }));

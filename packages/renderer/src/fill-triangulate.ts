@@ -182,15 +182,11 @@ export function groupRingsByNesting(rings: readonly (readonly Pt[])[]): RingGrou
   if (k === 1) return [{ outer: usable[0], holes: [] }];
 
   const boxes = usable.map(computeRingAabb);
-  const inside = new Uint8Array(k * k);
   const depth = new Int32Array(k);
   for (let i = 0; i < k; i++) {
     let d = 0;
     for (let j = 0; j < k; j++) {
-      if (j !== i && ringInsideRing(usable[i], usable[j], boxes[j])) {
-        inside[i * k + j] = 1;
-        d++;
-      }
+      if (j !== i && ringInsideRing(usable[i], usable[j], boxes[j])) d++;
     }
     depth[i] = d;
   }
@@ -201,7 +197,8 @@ export function groupRingsByNesting(rings: readonly (readonly Pt[])[]): RingGrou
     const holes: Pt[][] = [];
     const childDepth = depth[i] + 1;
     for (let j = 0; j < k; j++) {
-      if (j !== i && depth[j] === childDepth && inside[j * k + i]) holes.push(usable[j]);
+      if (j === i || depth[j] !== childDepth) continue;
+      if (ringInsideRing(usable[j], usable[i], boxes[i])) holes.push(usable[j]);
     }
     groups.push({ outer: usable[i], holes });
   }

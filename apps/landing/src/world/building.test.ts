@@ -4,30 +4,37 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Camera, type Object3D, Scene, WebGLRenderTarget } from 'three';
-import { allBuilt, build, isBuilding, Leaving } from './building.js';
+import { BufferGeometry, Camera, type Material, Mesh, MeshBasicMaterial, type Object3D, Scene, WebGLRenderTarget } from 'three';
+import { allBuilt, build, isBuilding, Leaving, LONGEST } from './building.js';
 
 interface Level { index: number; abort: AbortController }
 
-/** A graphics card whose shaders are done when we say so. */
+/** A graphics card whose shaders are done when we say so. A mesh brings as many shaders as its material's name has letters. */
 function card() {
   const screen = new WebGLRenderTarget(1, 1);
   let target: WebGLRenderTarget | null = screen;
-  const waiting: { done(): void; fail(error: Error): void; into: WebGLRenderTarget | null }[] = [];
+  const programs = new Map<unknown, Map<string, object>>();
+  const waiting: { done(shader?: number): void; into: WebGLRenderTarget | null }[] = [];
   return {
     waiting,
     screen,
     getRenderTarget: () => target,
     setRenderTarget: (next: WebGLRenderTarget | null) => { target = next; },
-    compileAsync: (scene: Object3D) => new Promise<Object3D>((resolve, reject) => {
-      waiting.push({ done: () => resolve(scene), fail: reject, into: target });
-    }),
+    properties: { get: (material: unknown) => ({ programs: programs.get(material) }), has: () => true, remove: () => undefined, update: () => undefined, dispose: () => undefined },
+    compile: (scene: Object3D) => {
+      const { material } = scene as Mesh<BufferGeometry, Material>;
+      const ready = [...material.name].map(() => false);
+      programs.set(material, new Map(ready.map((_, i) => [`${i}`, { isReady: () => ready[i] }])));
+      waiting.push({ done: (shader) => { if (shader === undefined) ready.fill(true); else ready[shader] = true; }, into: target });
+      return new Set([material]);
+    },
   };
 }
+const thing = (name = 'a'): Mesh => new Mesh(new BufferGeometry(), Object.assign(new MeshBasicMaterial(), { name }));
 
 test('a scene counts as building until its shaders are done, and is built for its own target', async () => {
   const renderer = card();
-  const [scene, target] = [new Scene(), new WebGLRenderTarget(2, 2)];
+  const [scene, target] = [thing(), new WebGLRenderTarget(2, 2)];
   const built = build(renderer, scene, new Camera(), target);
   assert.equal(renderer.waiting[0].into, target);
   assert.equal(renderer.getRenderTarget(), renderer.screen, 'the target before was not put back');
@@ -39,34 +46,57 @@ test('a scene counts as building until its shaders are done, and is built for it
   assert.equal(isBuilding(scene), false);
 });
 
-test('a scene is not done while a shader three does not wait for is still being built', async () => {
-  let done = false;
-  const back = { isReady: () => done };
-  const renderer = { ...card(), info: { programs: [{ isReady: () => true }, back] } };
-  const scene = new Scene();
+test('glass drawn from both sides has two shaders, and both have to be done', async () => {
+  const renderer = card();
+  const scene = thing('ab');
   const built = build(renderer, scene, new Camera(), renderer.screen);
-  renderer.waiting[0].done();
+  renderer.waiting[0].done(1);
   await new Promise((resolve) => { setTimeout(resolve, 40); });
   assert.equal(isBuilding(scene), true, 'the glass seen from behind is not there yet');
-  done = true;
+  renderer.waiting[0].done(0);
+  await built;
+});
+
+test('a level does not wait for the shaders of another one', async () => {
+  const renderer = card();
+  const [slow, quick] = [thing(), thing()];
+  const rest = build(renderer, slow, new Camera(), renderer.screen);
+  const built = build(renderer, quick, new Camera(), renderer.screen);
+  renderer.waiting[1].done();
+  await built;
+  assert.deepEqual([slow, quick].map(isBuilding), [true, false]);
+  renderer.waiting[0].done();
+  await rest;
+});
+
+test('a shader that never says it is done holds a level back for ten seconds, whatever the timers do', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const renderer = card();
+  const scene = thing();
+  const built = build(renderer, scene, new Camera(), renderer.screen);
+  now = LONGEST - 1;
+  await new Promise((resolve) => { setTimeout(resolve, 40); });
+  assert.equal(isBuilding(scene), true);
+  now = LONGEST;
   await built;
   assert.equal(isBuilding(scene), false);
 });
 
 test('shaders that fail are told to who asked, and hold nothing back', async () => {
-  const renderer = card();
-  const scene = new Scene();
-  const built = build(renderer, scene, new Camera(), renderer.screen);
+  const renderer = { ...card(), compile: () => { throw new Error('no shader'); } };
+  const scene = thing();
+  const built = build(renderer, scene, new Camera(), new WebGLRenderTarget(2, 2));
   const over = allBuilt();
-  renderer.waiting[0].fail(new Error('no shader'));
   await assert.rejects(built, /no shader/);
   assert.equal(isBuilding(scene), false);
+  assert.equal(renderer.getRenderTarget(), renderer.screen, 'the target before was not put back');
   await over;
 });
 
 test('closing the page waits for every build, also for one that begins meanwhile', async () => {
   const renderer = card();
-  const start = (): Promise<unknown> => build(renderer, new Scene(), new Camera(), renderer.screen);
+  const start = (): Promise<unknown> => build(renderer, thing(), new Camera(), renderer.screen);
   void start();
   let over = false;
   const end = allBuilt().then(() => { over = true; });
@@ -81,9 +111,9 @@ test('closing the page waits for every build, also for one that begins meanwhile
 
 test('a level that is left while its own shaders or those of its life are built stays, then it is freed', async () => {
   const renderer = card();
-  const level = { index: 4, abort: new AbortController(), scene: new Scene(), life: new Scene() };
+  const level = { index: 4, abort: new AbortController(), scene: thing(), life: thing() };
   const leaving = new Leaving<typeof level>(({ scene, life }) => isBuilding(scene) || isBuilding(life));
-  const other = { index: 5, abort: new AbortController(), scene: new Scene(), life: new Scene() };
+  const other = { index: 5, abort: new AbortController(), scene: thing(), life: thing() };
   const builds = [build(renderer, level.scene, new Camera(), renderer.screen), build(renderer, level.life, new Camera(), renderer.screen)];
   leaving.add(level);
   leaving.add(other);

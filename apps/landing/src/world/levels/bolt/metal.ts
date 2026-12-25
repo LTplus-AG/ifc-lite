@@ -4,6 +4,7 @@
 
 /** Materials for the bolt and the steel it holds, shared by the stops `bolt` and `mesh`. */
 import {
+  type Camera,
   Color,
   DataTexture,
   DataUtils,
@@ -12,8 +13,10 @@ import {
   HalfFloatType,
   LinearFilter,
   LinearSRGBColorSpace,
+  type Material,
   Matrix4,
   MeshStandardMaterial,
+  type Object3D,
   PMREMGenerator,
   RGBAFormat,
   ShaderChunk,
@@ -75,16 +78,40 @@ interface Surroundings { room: WebGLRenderTarget; studio: WebGLRenderTarget }
 /** What the steel mirrors, once per renderer: `bolt` and `mesh` see the same two pictures, and filtering them holds the page up. */
 const surroundings = new WeakMap<WebGLRenderer, Promise<Surroundings>>();
 
+/**
+ * Has the filter's shaders built in the background. three offers that for the first of them only and would build the
+ * others while the page waits, so this goes through a whole filtering with a renderer that builds where it should draw.
+ * What it returns must be kept until the real filtering is done: with it the shaders would go.
+ */
+export async function rehearse(renderer: WebGLRenderer): Promise<PMREMGenerator> {
+  const materials = new Set<Material>();
+  const building: WebGLRenderer = Object.create(renderer, {
+    render: { value: (scene: Object3D, camera: Camera) => { for (const material of renderer.compile(scene, camera)) materials.add(material); } },
+  });
+  const rehearsal = new PMREMGenerator(building);
+  const blank = new WebGLRenderTarget(1, 1);
+  try {
+    await buildBy(renderer, rehearsal, blank, () => {
+      prefilter(rehearsal, equirect(4, () => undefined)).dispose();
+      return materials;
+    });
+  } catch (error) {
+    rehearsal.dispose();
+    throw error;
+  } finally {
+    blank.dispose();
+  }
+  return rehearsal;
+}
+
 async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surroundings> {
   const one = DataUtils.toHalfFloat(1);
+  const rehearsal = await rehearse(renderer);
   // One generator for both, so its shaders are built once.
   const generator = new PMREMGenerator(renderer);
+  let room: WebGLRenderTarget | undefined;
   try {
-    // three builds another variant for the screen than for a target.
-    const target = new WebGLRenderTarget(1, 1);
-    await buildBy(renderer, generator, target, () => generator.compileEquirectangularShader());
-    target.dispose();
-    const room = prefilter(generator, equirect(ROOM_WIDTH, (into) => {
+    room = prefilter(generator, equirect(ROOM_WIDTH, (into) => {
       for (let i = 0, j = 0; i < into.length; i += 4, j += 3) {
         into[i] = raw[j];
         into[i + 1] = raw[j + 1];
@@ -92,8 +119,9 @@ async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surrou
         into[i + 3] = one;
       }
     }));
-    // The page goes on between the two.
+    // The page goes on between the two, and may lose the graphics card.
     await yieldForPaint();
+    if (renderer.getContext().isContextLost()) throw new Error('The graphics context was lost.');
     const studio = prefilter(generator, equirect(STUDIO_WIDTH, (into) => {
       for (let y = 0; y < STUDIO_WIDTH / 2; y += 1) {
         for (let x = 0; x < STUDIO_WIDTH; x += 1) {
@@ -104,8 +132,12 @@ async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surrou
       }
     }));
     return { room, studio };
+  } catch (error) {
+    room?.dispose();
+    throw error;
   } finally {
     generator.dispose();
+    rehearsal.dispose();
   }
 }
 

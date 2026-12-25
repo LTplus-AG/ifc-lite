@@ -917,8 +917,8 @@ for (const failure of ['update', 'refresher', 'listener', 'listener-refusal'] as
 
 it('clamped hydration loads properties while retained creations stay unpublishable (#10139)', async () => {
   try {
-    federationRegistry.registerModel('server', 300);
-    useViewerStore.getState().updateModel('server', { maxExpressId: 300, ifcDataStore: serverStoreAt(2_000_000) });
+    federationRegistry.registerModel('server', 2_000_000);
+    useViewerStore.getState().updateModel('server', { maxExpressId: 2_000_000, ifcDataStore: serverStoreAt(2_000_000) });
     const view = getOrCreateMutationView(useViewerStore, 'server')!;
     assert.equal(view.createEntity('IfcMaterial', ['Retained']).expressId, 2_000_001);
     useViewerStore.getState().clearAllModels();

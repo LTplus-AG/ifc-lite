@@ -139,6 +139,9 @@ export function renamePropertyOverlay(
   if (readPropertyValue(ctx, id, source.name, property.name) === undefined) {
     throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: source property cannot be removed`);
   }
+  const rowAt = (set: string, name: string) =>
+    structuredClone(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, set, name)) ?? null;
+  const before = { source: rowAt(source.name, property.name), target: rowAt(to.psetName, to.propName) };
   const original = origin(property);
   // Write first so a one-member in-session set keeps its identity when
   // renaming in place. Replacing a previously deleted set needs a new row.
@@ -147,8 +150,9 @@ export function renamePropertyOverlay(
       origins: new Map([[to.propName, original]]),
     }).renamedPath = renamedPath;
   } else {
-    writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
-      property.unit, false, property.dataType, original, true).renamedPath = renamedPath;
+    const write = writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
+      property.unit, false, property.dataType, original, true);
+    Object.assign(write, { renamedPath, rows: { before: before.target, after: rowAt(to.psetName, to.propName) } });
   }
   const vacated = source.name !== to.psetName && source.properties.length === 1;
   const removal = removePropertyOverlay(
@@ -158,5 +162,5 @@ export function renamePropertyOverlay(
   if (!removal) {
     throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: failed to record source removal`);
   }
-  removal.renamedPath = renamedPath;
+  Object.assign(removal, { renamedPath, rows: { before: before.source, after: rowAt(source.name, property.name) } });
 }

@@ -37,9 +37,10 @@ impl GeometryRouter {
 
         // Every sample is finite (`sample_element_translation` returns `None`
         // otherwise); the NaN-last order keeps the sort total regardless (#7674).
-        x.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
-        y.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
-        z.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+        let by_coordinate = |a: &f64, b: &f64| crate::cmp_f64_nan_last(*a, *b);
+        x.sort_by(by_coordinate);
+        y.sort_by(by_coordinate);
+        z.sort_by(by_coordinate);
 
         let mid = x.len() / 2;
         let centroid = (

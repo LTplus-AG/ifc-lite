@@ -10,9 +10,15 @@ const TYPED_UNITS = new Set(['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSI
 export const cleanEnum = (v: unknown): string | null =>
   typeof v === 'string' ? v.replace(/\./g, '').trim().toUpperCase() : null;
 
+type UnitRecord = { readonly type: string; readonly attributes: readonly unknown[] };
+
+/** The unit type a unit record states, `null` when it states none. */
+export function statedUnitType(unit: UnitRecord | null): string | null {
+  return unit && TYPED_UNITS.has(unit.type.toUpperCase()) ? cleanEnum(unit.attributes?.[1]) : null;
+}
+
 /** Whether a unit record says that it is of none of these unit types. */
-export function isOtherUnit(unit: { readonly type: string; readonly attributes: readonly unknown[] } | null, types: ReadonlySet<string>): boolean {
-  const type = unit?.type.toUpperCase();
-  const kind = type && TYPED_UNITS.has(type) ? cleanEnum(unit?.attributes[1]) : null;
-  return type === 'IFCMONETARYUNIT' || (!!kind && !types.has(kind));
+export function isOtherUnit(unit: UnitRecord | null, types: ReadonlySet<string>): boolean {
+  const kind = statedUnitType(unit);
+  return unit?.type.toUpperCase() === 'IFCMONETARYUNIT' || (!!kind && !types.has(kind));
 }

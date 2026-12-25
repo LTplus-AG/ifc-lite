@@ -3,11 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Cross-CRS reprojection alignment and shared bounds helpers for federation.
+ * Cross-CRS reprojection alignment. Only models in different map systems need it, so `federationAlign.ts` loads it on demand.
  */
 
-import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
-import type { FederatedModel } from '../../store/index.js';
 import { atLoadedHeight, copyLiftedPositions, replacePositions } from '../../lib/held-lift.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { alignNormals, linearMapAt } from './alignment-normals.js';
@@ -20,6 +18,8 @@ import {
   toAbsoluteFrameMap,
   type EntityBoundsAccumulator,
 } from './federationAlignAabb.js';
+import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-alignment.js';
+import { emptyBounds, updateBounds, type FederatedGeometryResult, type ModelSpatialPlacement } from './federationBounds.js';
 import { emptyAlignedCoordinateInfo } from './federationEmptyFrame.js';
 import {
   captureInlineClouds,
@@ -27,39 +27,6 @@ import {
   restoreInlineClouds,
   stageInlineClouds,
 } from './federationAlignClouds.js';
-
-export type FederatedGeometryResult = NonNullable<FederatedModel['geometryResult']>;
-
-/** One format-neutral model placement record used by every federation path. */
-export interface ModelSpatialPlacement {
-  spatialReference: ModelSpatialReference;
-  coordinateInfo?: CoordinateInfo;
-}
-
-export function emptyBounds() {
-  return {
-    min: { x: Infinity, y: Infinity, z: Infinity },
-    max: { x: -Infinity, y: -Infinity, z: -Infinity },
-  };
-}
-
-export function zeroBounds() {
-  return {
-    min: { x: 0, y: 0, z: 0 },
-    max: { x: 0, y: 0, z: 0 },
-  };
-}
-
-export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, y: number, z: number): boolean {
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
-  bounds.min.x = Math.min(bounds.min.x, x);
-  bounds.min.y = Math.min(bounds.min.y, y);
-  bounds.min.z = Math.min(bounds.min.z, z);
-  bounds.max.x = Math.max(bounds.max.x, x);
-  bounds.max.y = Math.max(bounds.max.y, y);
-  bounds.max.z = Math.max(bounds.max.z, z);
-  return true;
-}
 
 /**
  * Reproject every vertex from a source model's georeference into the reference
@@ -85,7 +52,8 @@ export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, 
  * models' own axes (XAxisAbscissa / XAxisOrdinate) by anything up to 180.
  */
 export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, source: ModelSpatialPlacement,
-  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy): Promise<boolean> {
+  reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy,
+  instances?: InstanceAlignmentPass): Promise<boolean> {
   // Before anything is read: during this wait a switch to Exploded can move the vertices (#14935).
   const pointMap = await buildCrossCrsPointMap(source, reference, unknownVertical);
   if (!pointMap) return false;
@@ -218,6 +186,15 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
     console.warn(`[ifc-lite] Cross-CRS alignment refused: an inline point cloud's origin or a point could not be reprojected, or its f32 residual would overflow (${projFailures}/${attempts} vertex transforms failed).`, pointMap.firstError());
     return false;
   }
+  // A repeated part has no vertices here: it is measured under the same map and moves with the
+  // model's instance frame. A model may consist of nothing else.
+  const instanced = instances?.stage(toReferenceFrame);
+  if (instanced === null) {
+    restoreSourceFrame();
+    console.warn('[ifc-lite] Cross-CRS alignment refused: a repeated part could not be reprojected.', pointMap.firstError());
+    return false;
+  }
+  if (instanced) found = growBounds(bounds, instanced) || found;
   if (!found) {
     if (allowEmptyGeometry && attempts === 0) {
       geometry.coordinateInfo = emptyAlignedCoordinateInfo(originalCoordinateInfo, reference.coordinateInfo);

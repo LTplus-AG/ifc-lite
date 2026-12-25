@@ -29,8 +29,13 @@ import {
 } from '@/lib/site-context/worldwide-context-plan';
 import { PLAN_SOURCE_EPSG } from '@/lib/site-context/streetscape-plan';
 import { datumGridCredits } from '@/lib/geo/datum-grid-credits';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
-import { OVERTURE_BUILDINGS_EMPTY, OVERTURE_BUILDINGS_UNDERGROUND_ONLY } from '@/lib/site-context/site-context-snapshot';
+import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import {
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from '@/lib/site-context/site-context-snapshot';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
@@ -225,7 +230,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       data-testid="worldwide-footprints-unplaced-notice"
                       className="rounded border border-border p-1.5 space-y-1 text-2xs text-muted-foreground break-words"
                     >
-                      <output className="block text-foreground">{unplacedIssue.message}</output>
+                      <output className="block text-foreground">{shownIssue(unplacedIssue, t)}</output>
                       <p>{t(loaded ? 'siteContext.worldwide.sourceHeightsKeptPreviousHint' : 'siteContext.worldwide.sourceHeightsEmptyHint')}</p>
                       <div className="flex flex-wrap gap-1">
                         <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" data-testid="worldwide-try-estimated-3d" disabled={busy} onClick={() => loadFootprintsAs('estimated')}>
@@ -237,7 +242,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       </div>
                     </div>
                   )}
-                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue && issue !== emptyAreaIssue).map(issue => issue.message) ?? []} />
+                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue && issue !== emptyAreaIssue).map(issue => shownIssue(issue, t)) ?? []} />
                   {credits.size > 0 && (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.attribution')}</summary>

@@ -17,6 +17,9 @@ import { render, cleanup } from '@/test/render';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { editedModelBytes } from '@/lib/export/edited-model-bytes';
 import { inheritedSource, parse, net } from '@/test/inherited-quantities-native-fixture';
+import { parseStep, seedModel } from '@/test/properties-panel-harness';
+import { zoneQuantitySources } from '@/lib/assistant/adapters/zone-volume-bases';
+import { declaredVolumeBases } from '@/lib/zones/volume-basis';
 const original = useViewerStore.getState();
 afterEach(() => { cleanup(); setGlobalRendererRef({ current: null }); useViewerStore.setState(original, true); });
 for (const skipHistory of [true, false]) test(`#7355 current Type quantity reader/card matches native export for exact skipHistory=${skipHistory} write`, async t => {
@@ -171,7 +174,7 @@ for (const explicitIntent of [false, true]) test(`#7355 supported explicit Volum
   assert.match(render(<PropertiesPanel />).textContent ?? '', /netNetVolume35 m³/);
 });
 
-for (const overlayUnit of [false, true]) test(`#7355 current unit replacement refuses native unassigned unit overlay=${overlayUnit}`, async t => {
+for (const overlayUnit of [false, true]) test(`#7355 #14672 a unit replacement outside the project assignment is written and read alike overlay=${overlayUnit}`, async t => {
   const f = await inheritedSource(t); if (!f) return;
   const editor = new StoreEditor(f.store, f.view);
   const metre = editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId;
@@ -186,9 +189,10 @@ for (const overlayUnit of [false, true]) test(`#7355 current unit replacement re
   if (overlayUnit) new StoreEditor(source, current).addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', '.MILLI.', '.METRE.']);
   current.setQuantity(f.a.type, 'Qto_WallBaseQuantities', 'NetVolume', 35, QuantityType.Length, 'MILLIMETRE');
   const read = readCurrentTypeQuantities(source, f.f.id, current);
-  assert.throws(() => editedModelBytes(source, current), /unit/i, 'native writer refuses replacement outside its source project assignment');
-  console.log('WRITER_UNASSIGNED_UNIT_CURRENT_BEFORE', JSON.stringify({ overlayUnit, read }));
-  assert.equal(read.status, 'unavailable', 'unsupported native replacement cannot be shown as current available physical facts');
+  const native = extractTypeQuantitiesOnDemand(await parse(editedModelBytes(source, current)), f.f.id)?.quantities[0]?.quantities[0]; assert.ok(native);
+  assert.equal(native.value, 35); assert.equal(native.explicitUnitSiScale, 0.001);
+  assert.equal(read.status, 'available');
+  assert.deepEqual(read.value?.quantities[0]?.quantities[0], native, 'the card shows what the export writes');
 });
 
 test('#7355 distinct named Type sets preserve native precedence after editing the first set', async t => {
@@ -216,23 +220,31 @@ test('#7355 distinct named Type sets preserve native precedence after editing th
 });
 
 
+/** The current reader and the exported file state the new quantity alike: 35 in a unit of `scale`. */
+async function sameAsExported(f: NonNullable<Awaited<ReturnType<typeof inheritedSource>>>, name: string, scale: number): Promise<void> {
+  const find = (sets: readonly { quantities: readonly { name: string; value: number; explicitUnitSiScale?: number }[] }[] | undefined) =>
+    sets?.flatMap(set => [...set.quantities]).find(quantity => quantity.name === name);
+  const native = find(extractTypeQuantitiesOnDemand(await parse(editedModelBytes(f.store, f.view)), f.f.id)?.quantities);
+  assert.ok(native);
+  assert.equal(native.value, 35);
+  assert.ok(Math.abs((native.explicitUnitSiScale ?? 0) / scale - 1) < 1e-9);
+  const read = readCurrentTypeQuantities(f.store, f.f.id, f.view);
+  assert.equal(read.status, 'available');
+  assert.deepEqual(find(read.value?.quantities), native);
+}
+
 // #7378 review: both new-set and copied-member paths share scalar unit admission.
-for (const newSet of [true, false]) test(`#7355 new Length unassigned MILLIMETRE refuses newSet=${newSet}`, async t => {
+for (const newSet of [true, false]) test(`#7355 #14672 new Length in an unassigned MILLIMETRE is written and read alike newSet=${newSet}`, async t => {
   const f = await inheritedSource(t); if (!f) return;
   const setName = newSet ? 'New length quantities' : 'Qto_WallBaseQuantities';
   f.view.setQuantity(f.a.type, setName, 'NewLength', 35, QuantityType.Length, 'MILLIMETRE');
-  assert.equal(readCurrentTypeQuantities(f.store, f.f.id, f.view).status, 'unavailable');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
-  assert.equal(f.store.getEntity(f.a.volume)?.attributes[3], 10, 'refusal retains native source value');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
+  await sameAsExported(f, 'NewLength', 0.001);
 });
 
-test('#7355 newly added explicit cm³ Volume refuses instead of emitting project m³', async t => {
+test('#7355 #14672 a newly added explicit cm³ Volume is written in cm³, not in the project m³', async t => {
   const f = await inheritedSource(t); if (!f) return;
   f.view.setQuantity(f.a.type, 'Qto_WallBaseQuantities', 'NewVolume', 35, QuantityType.Volume, 'cm³');
-  assert.equal(readCurrentTypeQuantities(f.store, f.f.id, f.view).status, 'unavailable');
-  assert.throws(() => editedModelBytes(f.store, f.view), /explicit unit cannot resolve a native reference/);
-  assert.equal(f.store.getEntity(f.a.volume)?.attributes[3], 10);
+  await sameAsExported(f, 'NewVolume', 1e-6);
 });
 
 test('#7355 sole native set missing GlobalId refuses live edit and export consistently', async t => {
@@ -497,4 +509,72 @@ test('#7378 dual-attached Type quantity copies owned identity and preserves the 
   for (const id of [f.a.qto, f.a.volume, relation]) assert.deepEqual(saved.getEntity(id)?.attributes, source.getEntity(id)?.attributes,
     'the independent native relationship keeps its original definition and scalar atoms');
   assert.equal(saved.getEntity(relation)?.attributes[5], f.a.qto);
+});
+
+const WALL = 10, TYPE = 20;
+/** A metre file. The span is a unit of its own, and it and the litre are not in the project's unit assignment. */
+const statedUnits = () => parseStep(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3,#4,#5));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#5=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#6=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#7=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.2286),#3);
+#8=IFCCONVERSIONBASEDUNIT(#6,.LENGTHUNIT.,'SPAN',#7);
+#9=IFCSIUNIT(*,.VOLUMEUNIT.,.DECI.,.CUBIC_METRE.);
+#${WALL}=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);
+#${TYPE}=IFCWALLTYPE('0000000000000000000020',$,'WT',$,$,(#21),$,$,$,.STANDARD.);
+#21=IFCELEMENTQUANTITY('0000000000000000000021',$,'Qto_WallBaseQuantities',$,$,(#22,#23,#24));
+#22=IFCQUANTITYLENGTH('Width',$,#25,30.,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#24=IFCQUANTITYAREA('NetSideArea',$,$,6.,$);
+#25=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#30=IFCRELDEFINESBYTYPE('0000000000000000000030',$,$,$,(#${WALL}),#${TYPE});
+ENDSEC;
+END-ISO-10303-21;`);
+
+/** What the panel shows for the type's three quantities, without the labels of the copy buttons. */
+function quantityCard(): string {
+  useViewerStore.setState({ propertiesActiveTab: 'quantities', unitDisplayOverrides: {} });
+  const text = (render(<PropertiesPanel />).textContent ?? '').replace(/Copy \w+ \([^)]*\)/g, '');
+  cleanup();
+  assert.doesNotMatch(text, /Inherited type quantities are unavailable/);
+  return /Width.*NetVolume\D*[\d.]+.*NetSideArea6 m²/.exec(text)?.[0] ?? text;
+}
+
+for (const [what, name, kind, unit, shown] of [
+  ['a record outside the unit assignment', 'NetVolume', QuantityType.Volume, '#9', 'Width30 mmNetVolume35 dm³NetSideArea6 m²'],
+  ['a unit only the file defines', 'Width', QuantityType.Length, 'SPAN', 'Width35 SPANNetVolume8 m³NetSideArea6 m²'],
+  ['no unit for a new kind', 'Width', QuantityType.Area, undefined, 'Width35 m²NetVolume8 m³NetSideArea6 m²'],
+] as const) test(`#14775 the card shows an edit naming ${what} as the saved file does`, async () => {
+  const store = await statedUnits();
+  seedModel('m', 0, store, WALL);
+  useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map() });
+  const view = getOrCreateMutationView(useViewerStore, 'm'); assert.ok(view);
+  view.setQuantity(TYPE, 'Qto_WallBaseQuantities', name, 35, kind, unit);
+  assert.equal(quantityCard(), shown);
+  const saved = await parse(editedModelBytes(store, view));
+  seedModel('m', 0, saved, WALL);
+  useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map() });
+  assert.equal(quantityCard(), shown);
+});
+
+for (const unit of ['furlong', 'mm']) test(`#14775 a volume edited in ${unit} shows no unit, keeps its siblings and gives no volume`, async () => {
+  const store = await statedUnits();
+  seedModel('m', 0, store, WALL);
+  useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map() });
+  const view = getOrCreateMutationView(useViewerStore, 'm'); assert.ok(view);
+  view.setQuantity(TYPE, 'Qto_WallBaseQuantities', 'NetVolume', 35, QuantityType.Volume, unit);
+  assert.equal(quantityCard(), 'Width30 mmNetVolume35NetSideArea6 m²');
+  const source = zoneQuantitySources(useViewerStore.getState())({ modelId: 'm', expressId: WALL });
+  assert.equal(source.status, 'available');
+  assert.equal(source.unitStatus, 'unavailable');
+  assert.deepEqual(declaredVolumeBases(source.quantities, source.scale), []);
 });

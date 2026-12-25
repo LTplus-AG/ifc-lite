@@ -37,6 +37,7 @@ import {
 } from '@ifc-lite/extensions';
 import { createSandbox, type Sandbox, type SemanticRuleRunner } from '@ifc-lite/sandbox';
 import type { BimContext } from '@ifc-lite/sdk';
+import { showExportWarnings } from '@/sdk/adapters/export-warnings-notice';
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
 import { describeSandboxAbort, SANDBOX_MODULE_RETIRED_MESSAGE } from '../../lib/sandboxAbort.js';
 
@@ -79,6 +80,7 @@ export function createBimSandboxFactory(opts: SandboxFactoryOptions): RuntimeSan
           grants: createOpts.grants ?? [],
           runner: opts.semanticRunner ?? lazyDefaultSemanticRuleRunner,
         },
+        onExportWarnings: showExportWarnings,
       });
       return new BimSandboxHandle(sandbox);
     },

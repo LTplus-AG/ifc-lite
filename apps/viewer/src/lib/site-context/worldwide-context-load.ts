@@ -10,15 +10,19 @@ import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { isKeptLayer, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
-import { OVERTURE_BUILDINGS_EMPTY, OVERTURE_BUILDINGS_UNDERGROUND_ONLY } from './site-context-snapshot';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
+import {
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+} from './site-context-snapshot';
+import { viewerIssue } from './shown-issue';
 import { endsAtLimit } from './request-boxes';
 import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
-
-/** Issue code recorded inline when source-heights mode omits 0/N footprints without triggering a global model failure. */
-export const FOOTPRINT_SOURCE_HEIGHTS_EMPTY = 'footprint-source-heights-empty';
 
 const INLINE_EMPTY_FOOTPRINT_CODES = new Set([
   FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
@@ -26,10 +30,7 @@ const INLINE_EMPTY_FOOTPRINT_CODES = new Set([
   OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
 ]);
 
-const RADIUS_CUT = {
-  code: 'site-context-radius-cut', severity: 'warning' as const,
-  message: 'The surroundings end at 180° longitude, 84° north or 80° south, so part of the chosen radius may be missing.',
-};
+const RADIUS_CUT = viewerIssue('site-context-radius-cut', 'warning', featureRefusal('site.radiusCut'));
 
 export async function loadWorldwideContext(
   modelId: string,
@@ -74,13 +75,13 @@ export async function loadWorldwideContext(
         stage: layer.kind === 'terrain' ? 'terrain-grid' : 'buildings',
         message: layer.kind === 'terrain' ? 'Loading terrain…' : 'Loading buildings…',
       });
-      const failures: string[] = [];
+      const failures: Refusal[] = [];
       // A measured layer that covers this area stays: a source that is down now is no reason to draw it less exactly.
       const keepsLayer = () => isKeptLayer(store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.worldwideAnchor,
         modelId, declaration, radius);
-      if (layer.approximatePreview && keepsLayer()) failures.push('The detailed source is unavailable. The detailed layer already loaded stays.');
+      if (layer.approximatePreview && keepsLayer()) failures.push(featureRefusal('site.detailedKept'));
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
-        let failure = '';
+        let failure: Refusal | null = null;
         let emptyFootprints: EmptyFootprintPreviewDetail | null = null;
         const isFootprintChoice =
           choice.kind === 'buildings'
@@ -103,7 +104,7 @@ export async function loadWorldwideContext(
                 }
                 : {}),
             },
-            onError: message => { failure = message; },
+            onError: message => { failure = message ? { reason: message } : null; },
             retryOperation: null,
           });
           if (!isCurrent()) {
@@ -138,10 +139,11 @@ export async function loadWorldwideContext(
                   code: FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
                   severity: 'warning' as const,
                   message: detail.message,
+                  count: detail.unplacedCount,
                 };
             // The preferred source failed before this fallback came back empty: say so, or the user only reads about footprints.
             const sourceFailures = failures.length
-              ? [{ code: 'site-context-load-failed', severity: 'warning' as const, message: failures.join(' ') }]
+              ? [viewerIssue('site-context-load-failed', 'warning', ...failures)]
               : [];
             if (prevModel && prevModelId) {
               const priorIssues = prevModel.issues.filter(issue => !INLINE_EMPTY_FOOTPRINT_CODES.has(issue.code));
@@ -166,7 +168,7 @@ export async function loadWorldwideContext(
             const isCut = choice.bounds === plan.bounds && endsAtLimit(plan.bounds);
             if (failures.length || isCut) {
               const issues = [
-                ...(failures.length ? [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') }] : []),
+                ...(failures.length ? [viewerIssue('site-context-fallback', 'warning', ...failures)] : []),
                 ...(isCut ? [RADIUS_CUT] : []),
                 ...store().siteContextCategories[layer.kind]?.issues ?? [],
               ];
@@ -176,16 +178,16 @@ export async function loadWorldwideContext(
             }
             continue categories;
           }
-          failure ||= 'The source could not be loaded at this location.';
+          failure ??= featureRefusal('site.sourceFailed');
         } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
+          failure = refusalFrom(error);
         }
         failures.push(failure);
         if (!isCurrent()) break categories;
         if (keepsLayer()) break;
       }
       if (isCurrent()) store().setSiteContextCategory(run, layer.kind, {
-        status: 'error', issues: [{ code: 'site-context-load-failed', severity: 'error', message: failures.join(' ') },
+        status: 'error', issues: [viewerIssue('site-context-load-failed', 'error', ...failures),
           // The layer that stays in the scene keeps its known gaps.
           ...store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.issues ?? []],
       });

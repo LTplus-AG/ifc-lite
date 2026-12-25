@@ -134,6 +134,36 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+it('says on stderr that IFC2X3 relations without their OwnerHistory took the one of the host (#15018)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ifc-extract-owner-'));
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  try {
+    const src = join(dir, 'in.ifc');
+    const out = join(dir, 'sub.ifc');
+    await writeFile(src, `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2024',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);
+#30=IFCELEMENTASSEMBLY('ASSEMBLY0000000000000X',#5,'Host',$,$,$,$,$,$,$);
+#40=IFCBEAM('BEAM00000000000000000X',#5,'Member',$,$,$,$,$);
+#60=IFCRELAGGREGATES('REL000000000000000000X',#888,$,$,#30,(#40));
+ENDSEC;
+END-ISO-10303-21;
+`, 'latin1');
+    await extractEntitiesCommand([src, '--product', '#30', '--out', out]);
+    expect(await readFile(out, 'latin1')).toContain("#60=IFCRELAGGREGATES('REL000000000000000000X',#5,$,$,#30,(#40));");
+    expect(stderr.mock.calls.map(([text]) => String(text)).filter((text) => text.startsWith('Warning:')))
+      .toEqual([expect.stringMatching(/1 relation\(s\).*OwnerHistory of their host/)]);
+  } finally {
+    stderr.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 it('extracts the same grid-placed storey members via CLI and MCP in IFC4X3_ADD2 (#11583)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ifc-extract-grid-storey-'));
   try {

@@ -225,6 +225,41 @@ describe('convergeFederationRtcFrame - load order and overlapping loads', () => 
   });
 });
 
+/** Lines without a surface, aligned to A while A was drawn around zero. */
+function alignedLines(): FederatedModel {
+  const own = model('L', 3, geometry([]));
+  const line = { points: [[0, 100, 0]], renderedPoints: [[5, 6, 7]], renderedPointState: 'aligned' };
+  const point = { northing: 0, easting: 0, elevation: 0, renderedPoint: [1, 2, 3], renderedPointState: 'aligned' };
+  return { ...own, sourceSchema: 'LandXML-1.2', federationAlignmentStatus: 'same-crs',
+    alignmentReference: { spatialReference: { source: 'A' }, coordinateInfo: coordInfo() },
+    landXmlDocument: { surfaces: [{ boundaries: [], breaklines: [line], contours: [] }],
+      alignments: [{ segments: [{ renderedPoints: [[8, 9, 10]] }] }],
+      plan: { cogoPoints: [{ point }], resolvedMonuments: [], resolvedGeometry: [{ renderedPoints: [[11, 12, 13]] }] } } } as unknown as FederatedModel;
+}
+const SHIFT = { x: 1000, y: 20, z: -3000 };
+
+for (const [what, far, by] of [
+  ['a far model with an RTC offset', () => anchoredModel(2), DELTA_YUP],
+  ['a model with an origin shift only', () => model('B', 1, geometry([mesh([4, 0.5, -1])], { coordinateInfo: coordInfo({ originShift: SHIFT }) })), SHIFT],
+] as const) it(`moves the reference and the lines of a document without surfaces onto the origin of ${what} (#14950)`, () => {
+  const former = alignedLines().alignmentReference!;
+  seed([alignedLines(), far()]);
+  convergeFederationRtcFrame();
+  const { geometryResult, alignmentReference, landXmlDocument } = liveModel('L');
+  assert.deepStrictEqual(alignmentReference!.coordinateInfo, geometryResult!.coordinateInfo, 'both name the new origin');
+  assert.deepStrictEqual(alignmentReference!.spatialReference, former.spatialReference);
+  const moved = (x: number, y: number, z: number) => [x - by.x, y - by.y, z - by.z];
+  const document = landXmlDocument!;
+  assert.deepStrictEqual(document.surfaces[0].breaklines[0].renderedPoints, [moved(5, 6, 7)]);
+  assert.deepStrictEqual(document.surfaces[0].breaklines[0].points, [[0, 100, 0]], 'the authored record stays');
+  assert.deepStrictEqual(document.alignments[0].segments[0].renderedPoints, [moved(8, 9, 10)]);
+  assert.deepStrictEqual(document.plan!.cogoPoints[0].point!.renderedPoint, moved(1, 2, 3));
+  assert.deepStrictEqual(document.plan!.resolvedGeometry[0].renderedPoints, [moved(11, 12, 13)]);
+  convergeFederationRtcFrame();
+  assert.strictEqual(liveModel('L').alignmentReference, alignmentReference, 'nothing moves twice');
+  assert.deepStrictEqual(document.surfaces[0].breaklines[0].renderedPoints, [moved(5, 6, 7)]);
+});
+
 describe('convergeFederationRtcFrame - spatial index', () => {
   beforeEach(() => seed([]));
 

@@ -20,34 +20,9 @@
 
 import { exactTypeName, RelationshipType } from '@ifc-lite/data';
 import { expandTypes, type IfcDataStore } from '@ifc-lite/parser';
-import type { ClassificationOp, TextKind } from './filter-rules.js';
 import { matchStringAnyNone } from './filter-ops.js';
-
-export interface GroupRule {
-  kind: 'group';
-  /** Only groups of this IFC class or a subclass, e.g. `IfcSystem`. Absent = any `IfcGroup`. */
-  groupClass?: string;
-  op: ClassificationOp;
-  /** Matched against each group's Name. Ignored for `isSet` / `isNotSet`. */
-  value: string;
-  /** How `value` reads. Only consulted by the `matches` / `notMatches` ops. */
-  valueKind?: TextKind;
-}
-
-export function groupRule(
-  op: ClassificationOp,
-  value: string,
-  groupClass?: string,
-  valueKind?: TextKind,
-): GroupRule {
-  return {
-    kind: 'group',
-    ...(groupClass ? { groupClass } : {}),
-    op,
-    value,
-    ...(valueKind ? { valueKind } : {}),
-  };
-}
+import type { GroupRule } from './filter-group-rule-shape.js';
+export { groupRule, type GroupRule } from './filter-group-rule-shape.js';
 
 const classSetCache = new Map<string, ReadonlySet<string>>();
 

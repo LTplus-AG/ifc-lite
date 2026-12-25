@@ -15,12 +15,12 @@
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
-import { resolvedTypeName } from '@ifc-lite/data';
+import { IfcTypeEnumFromString, isSpatialStructureType, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 
 /**
  * Rel types whose `RelatedObjects` list is replayed against a
@@ -107,6 +107,10 @@ export function resolveDuplicateSource(
   if (!sourceEntity) {
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} not found`);
   }
+  const sourceUpper = sourceEntity.type.toUpperCase();
+  if (sourceUpper === 'IFCEXTERNALSPATIALELEMENT' || isSpatialStructureType(IfcTypeEnumFromString(sourceUpper))) {
+    throw new Error(`resolveDuplicateSource: spatial structure entity #${sourceExpressId} (${sourceEntity.type}) cannot be duplicated`);
+  }
 
   const attrs = [...sourceEntity.attributes] as IfcAttributeValue[];
   // OwnerHistory is optional in IFC4, so null is a valid round-trip
@@ -177,8 +181,9 @@ export function resolveDuplicateSource(
 
   // Metres per native unit (0.001 for a millimetre file) — lets the
   // duplicate flow convert its metre offset onto the native-unit
-  // sourceLocation. Falls back to 1 (metres) on extraction failure.
-  const lengthUnitScale = safeLengthUnitScale(store.source, store.entityIndex, 'resolveDuplicateSource') ?? 1.0;
+  // sourceLocation. Falls back to 1 (metres) on extraction failure, except
+  // in a shared model that says its unit is not known.
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveDuplicateSource');
 
   // Canonical PascalCase, or the raw STEP type as parsed (#4933).
   const type = resolvedTypeName(store.entities, sourceExpressId) ?? sourceEntity.type;

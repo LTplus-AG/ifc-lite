@@ -37,8 +37,7 @@ import type { GeometryKernelLoad } from './geometryEventSource.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { FirstPaintMarks, StreamFacts } from './geometryStreamState.js';
 import type { createResourceRetry } from './geometryStreamLoop.js';
-import { inspectGaussianAdmission } from './gaussianAdmission.js';
-import { loadGaussianCapture } from './gaussianLoad.js';
+import { mayBeGaussianCapture } from './gaussianCandidate.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
@@ -173,9 +172,12 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (preflightHead === null || isStale()) return;
   const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;
   const headFormat = detectFormat(headBuf);
-  const gaussianAdmission = headFormat === 'ifc' ? ({ kind: 'ordinary' } as const) : await inspectGaussianAdmission(file, headBuf); if (isStale()) return;
-  if (gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
-    const outcome = await loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
+  // Loaded on demand, both at once: if they cannot be, the load ends here, before it has replaced anything.
+  const gaussian = headFormat !== 'ifc' && mayBeGaussianCapture(file, headBuf)
+    ? await Promise.all([import('./gaussianAdmission.js'), import('./gaussianLoad.js')]) : null; if (isStale()) return;
+  const gaussianAdmission = gaussian && await gaussian[0].inspectGaussianAdmission(file, headBuf); if (isStale()) return;
+  if (gaussian && gaussianAdmission && gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
+    const outcome = await gaussian[1].loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
       signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
     options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
   }

@@ -173,6 +173,9 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       editor.className = className;
       const scroller = document.createElement('div');
       scroller.className = 'cm-scroller';
+      // CodeMirror sets this inline while it corrects a scroll and leaves it empty
+      // otherwise, which means no transform. Use its active state, like the surfaces below.
+      scroller.style.setProperty('--scroll-offset', '0px');
       const gutters = document.createElement('div');
       gutters.className = 'cm-gutters';
       const gutter = document.createElement('div');

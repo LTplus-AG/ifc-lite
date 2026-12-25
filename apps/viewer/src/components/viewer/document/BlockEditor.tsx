@@ -24,7 +24,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { CHART_FONT_SIZE } from '@ifc-lite/charts';
-import { readImageFile } from '@/lib/document/persistence';
+import { readImageFile } from '@/lib/document/document-file';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import type { BindingContext } from '@/lib/document/bindings';
 import { idsReportBlockFromReport, replaceIdsReportSnapshot } from '@/lib/document/ids-report';
 import { TAB_SIZE, tabEdit } from '@/lib/document/text-tabs';
@@ -231,7 +232,7 @@ export function BlockEditor({ block, index, count, bindings, topics, charts, ids
     try {
       onChange({ ...block, dataUrl: await readImageFile(file) });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('document.block.imageReadError'));
+      toast.error(shownRefusal(refusalFrom(err), t));
     } finally {
       setBusy(false);
     }

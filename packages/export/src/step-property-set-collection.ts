@@ -269,10 +269,10 @@ export function collectPropertyAndQuantitySetMutations(
       installed.store = ctx.dataStore;
     } else if (!quantityView.hasQuantityBase()) {
       const box = { store: ctx.dataStore };
-      exporterQuantityBase.set(quantityView, box);
       // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
       quantityView.setQuantityExtractor((id: number) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
         ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id));
+      exporterQuantityBase.set(quantityView, box);
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {
@@ -383,7 +383,7 @@ export function collectPropertyAndQuantitySetMutations(
         }
       }
     }
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText });
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText, definitions: rels });
   }
 
   // Both loops have named every shared relation they reached; only now is it

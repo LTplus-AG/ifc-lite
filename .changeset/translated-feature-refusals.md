@@ -1,0 +1,5 @@
+---
+"@ifc-lite/viewer": patch
+---
+
+When a zone file, a federation setup or a comparison sidecar is refused, the viewer's own reasons now appear in the chosen language. So do the reasons and progress messages of IDS checks, rule sets, checklists, value corrections, the check library and table corrections. A Gaussian capture that cannot be read says why in that language too. So are the summary and warnings of a schedule import and the reasons why a lens or CSV file was not read. The BCF server queue explains a failed or unclear entry in the chosen language, and a comparison says there why it did not run or why its setup file was refused. The hints on your own map and 3D Tiles addresses, on writing the site location, and on layers of the surroundings that load only in part are translated as well. The same goes for chart filters that cannot be read, imagery left out of a LandXML export, extensions that cannot be installed or run, error reports that could not be sent, and the reason why WebGPU is unavailable. Reasons from the comparison, rule and IDS engines are still in English.

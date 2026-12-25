@@ -56,6 +56,8 @@ export interface StreamedFinalizeContext {
   /** Another model's offset this one was meshed against (`sharedRtcOffsetForAdd`), if any. */
   sharedRtcOffset: Vec3 | undefined;
   cachePlan: { tier: string; shouldCache: boolean };
+  /** Resolves to false when this load has no lock on its file's stored copies (`holdStoredModel`): then it writes none. */
+  copyHeld: Promise<boolean>;
   cacheKeyFor(compactRecords: boolean): string;
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   /** The load's source buffer, read when the cache write runs. */
@@ -101,14 +103,14 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${loadedModelData(modelId).geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
 
     // Neither cache format carries surface textures (#1781) or generated IFGP batches (#13182).
-    // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341).
+    // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341, #14546).
     const { hasTexturedMeshes, finalCoordinateInfo, totalInstancedShardCount } = outcome.state;
     const { skippedHungElements, omittedTypeRecords } = ctx.facts;
     if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
     const cacheCoordinateInfo = finalCoordinateInfo;
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
-      && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+      && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && !scanOutcome.refusedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
     const cacheable = cachePlan.shouldCache && cacheableGeometry;
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,
@@ -160,7 +162,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then(async (settled) => settled && await ctx.copyHeld && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -176,7 +178,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       }, allInstancedShards));
       if (isStale()) return; // finalize awaited the identity pass (#7022)
 
-      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && partsReadable()) {
+      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && await ctx.copyHeld && partsReadable()) {
         applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
         let opfsWritten = false;
         const opfsCapturedScene = ctx.opfsCapturedScene();

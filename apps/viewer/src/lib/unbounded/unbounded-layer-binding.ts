@@ -5,6 +5,7 @@
 import type { Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { UnboundedStorageCheckResult } from './opfs-quota-guard.js';
+import { RefusalError, type Refusal } from '../refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
@@ -17,15 +18,16 @@ import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { TileDemand } from './unbounded-tile-demand.js';
 import { center, completeTile } from './unbounded-tile-mesh.js';
+import type { UnshownCounts, UnshownObjects } from './unbounded-unshown-objects.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
-export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
+export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys'>;
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
-export class UnboundedPreAdmissionError extends Error {
-  constructor(message: string, readonly storage?: UnboundedStorageCheckResult) {
-    super(message);
+export class UnboundedPreAdmissionError extends RefusalError {
+  constructor(refusal: Refusal, readonly storage?: UnboundedStorageCheckResult) {
+    super(refusal);
     this.name = 'UnboundedPreAdmissionError';
   }
 }
@@ -35,6 +37,8 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
+  /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
+  onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & {
     tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
   }) => void;
@@ -95,6 +99,7 @@ export interface BoundIndexState<TCallbacks> {
   boundsMinYup: Point3;
   boundsMaxYup: Point3;
   callbacks: TCallbacks;
+  unshown: UnshownObjects;
 }
 
 export interface CameraPoseSnapshot {
@@ -165,6 +170,7 @@ export function bindTileLayerIndex(args: {
   meshers: RecyclingMesherPool;
   opfs: OpfsStorageClient;
   signal: AbortSignal;
+  unshown?: UnshownObjects;
   onWarning: (error: Error) => void;
   /** Tiles, or the index behind a lookup, can no longer be read. The session has to end, or parts of the model stay missing without a word. */
   onStorageLost: (error: Error) => void;
@@ -176,7 +182,7 @@ export function bindTileLayerIndex(args: {
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
   const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
-    layer, meshers, cache: opfs, signal, onWarning: report,
+    layer, meshers, cache: opfs, signal, unshown: args.unshown, onWarning: report,
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
     onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },

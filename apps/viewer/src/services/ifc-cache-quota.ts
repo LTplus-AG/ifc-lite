@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { heldLocks, whenUnused } from '../lib/storage/in-use-lock.js';
 import { STORE_NAME } from './ifc-cache-connection.js';
+import { forgetLockedUse, storedModelLock } from './stored-model-lock.js';
 
 export interface CacheEntry {
   key: string;
@@ -16,6 +19,8 @@ export interface CacheEntry {
   fileName: string;
   fileSize: number;
   createdAt: number;
+  /** Per-write token so a same-millisecond replacement never matches a planned eviction or clear (#14851). Absent on legacy entries. */
+  writeId?: string;
   /**
    * The source File's `lastModified` (ms epoch) at write. On a mesh-only hit,
    * a differing fresh mtime means the on-disk file changed → treat as a miss.
@@ -34,6 +39,8 @@ export interface CacheEntry {
   sourceContentKey?: string;
   /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
   ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
   /** The finished scene, attached after finalize (`putSceneSnapshot`). A second Blob, so deleting the record purges both and old readers ignore it. */
   sceneSnapshot?: Blob;
   /** The renderer policy `sceneSnapshot` was built under. */
@@ -83,7 +90,8 @@ export async function availableQuotaBytes(): Promise<number> {
 
 /**
  * Free at least `targetBytes` by evicting least-recently-created entries (oldest
- * `createdAt` first), skipping `keepKey` (the entry we're about to (over)write).
+ * `createdAt` first), skipping `keepKey` (the entry we're about to (over)write)
+ * and the entries of models that are open in any tab.
  *
  * NON-DESTRUCTIVE ON FAILURE: it first walks the eligible entries oldest-first
  * and only deletes them if their combined size actually reaches `targetBytes`.
@@ -91,36 +99,74 @@ export async function availableQuotaBytes(): Promise<number> {
  * returns `false`. This matters for a large model on a tight-quota device (e.g.
  * mobile Safari): without it, we would throw away the user's other cached models
  * to make room for a write that can't fit anyway — a pure loss. Returns whether
- * enough room was freed (all deletions commit in one transaction).
+ * enough room was freed. All deletions commit in one transaction, and until then nobody can open their models: a load
+ * waits for the lock (`holdStoredModel`) before it reads.
  */
-export function evictToFree(db: IDBDatabase, targetBytes: number, keepKey: string): Promise<boolean> {
+export async function evictToFree(db: IDBDatabase, targetBytes: number, keepKey: string): Promise<boolean> {
+  const locks = globalThis.navigator?.locks;
+  // A model may be opened after its lock was looked at. Then this plans again without it.
+  for (let round = 0; round < EVICTION_ROUNDS; round++) {
+    const held = locks && await heldLocks(locks);
+    const victims = await planEviction(db, targetBytes, key => key !== keepKey && !held?.has(storedModelLock(key)));
+    if (!victims) return false;
+    if (!victims.length) return true;
+    const remove = () => deleteVictims(db, victims, targetBytes);
+    // Browsers without Web Locks evict as before #14851: with no other way to free space, a full cache would never take
+    // a new entry again.
+    if (await (locks ? whenUnused(locks, [...new Set(victims.map(({ key }) => storedModelLock(key)))], remove) : remove())) return true;
+  }
+  return false;
+}
+
+const EVICTION_ROUNDS = 3;
+interface Victim { key: string; createdAt: number; writeId?: string }
+
+/** The oldest entries that together have `targetBytes`, or null when all that may go have less. */
+function planEviction(db: IDBDatabase, targetBytes: number, mayGo: (key: string) => boolean): Promise<Victim[] | null> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const cursorReq = tx.objectStore(STORE_NAME).index('createdAt').openCursor(); // ascending = oldest first
+    const victims: Victim[] = [];
+    let bytes = 0;
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor || bytes >= targetBytes) return;
+      const { key, createdAt, writeId, buffer, sourceBuffer, sceneSnapshot } = cursor.value as CacheEntry;
+      if (mayGo(key)) {
+        bytes += entryBytes(buffer, sourceBuffer, sceneSnapshot);
+        victims.push({ key, createdAt, writeId });
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(bytes >= targetBytes ? victims : null);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Delete all victims, or none when they are no longer the entries that were planned or no longer enough. */
+function deleteVictims(db: IDBDatabase, victims: readonly Victim[], targetBytes: number): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const cursorReq = store.index('createdAt').openCursor(); // ascending = oldest first
-    const victims: IDBValidKey[] = [];
-    let cumulative = 0;
-    let enough = false;
-
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (cursor && cumulative < targetBytes) {
-        const entry = cursor.value as CacheEntry;
-        if (entry.key !== keepKey) {
-          cumulative += entryBytes(entry.buffer, entry.sourceBuffer, entry.sceneSnapshot);
-          victims.push(cursor.primaryKey);
+    let bytes = 0, seen = 0, same = 0, deleted = false;
+    for (const { key, createdAt, writeId } of victims) {
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const entry = read.result as CacheEntry | undefined;
+        if (entry?.createdAt === createdAt && entry.writeId === writeId) {
+          same++;
+          bytes += entryBytes(entry.buffer, entry.sourceBuffer, entry.sceneSnapshot);
         }
-        cursor.continue();
-        return;
-      }
-      // Cursor exhausted or target reached: commit deletions only if they help.
-      enough = cumulative >= targetBytes;
-      if (enough) {
-        for (const key of victims) store.delete(key);
-      }
+        if (++seen < victims.length || same < seen || bytes < targetBytes) return;
+        for (const victim of victims) store.delete(victim.key);
+        deleted = true;
+      };
+    }
+    tx.oncomplete = () => {
+      if (deleted) for (const { key } of victims) forgetLockedUse(key);
+      resolve(deleted);
     };
-    cursorReq.onerror = () => reject(cursorReq.error);
-    tx.oncomplete = () => resolve(enough);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });

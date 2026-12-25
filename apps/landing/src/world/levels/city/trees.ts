@@ -12,6 +12,7 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, RepeatWrapping, ShaderMaterial, Vector3,
 } from 'three';
+import { fetchFile } from '../../again.js';
 import type { LevelContext } from '../../contract.js';
 import type { SunShadow } from './shadow.js';
 import { COMMON_GLSL } from './shading.js';
@@ -183,7 +184,7 @@ void main() {
     fine = texture2D(leafMap, at);
     if (vCard > 0.5 && fine.a < 0.40 * detail && length(vUv - 0.5) > 0.16) discard;
   }
-  vec3 normal = normalize(normalize(vOut) + vec3(0.0, 0.25, 0.0));
+  vec3 normal = normalize(headed(vOut, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.25, 0.0));
   float clump = texture2D(noiseMap, vMetres.xz * 0.37 + vMetres.y * 0.23).r;
   float dapple = texture2D(noiseMap, vMetres.xz * 0.93 - vMetres.y * 0.61).g;
   float tone = mix(0.42, 1.30, leaf.r) * (0.62 + 0.48 * clump + 0.30 * dapple);
@@ -214,9 +215,7 @@ export interface Trees {
 }
 
 export async function createTrees(context: LevelContext, uniforms: Uniforms, shadow: SunShadow): Promise<Trees> {
-  const response = await fetch(context.asset('city/trees.bin'), { signal: context.signal });
-  if (!response.ok) throw new Error(`trees: ${response.status}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await (await fetchFile(context.asset('city/trees.bin'), context)).arrayBuffer();
   const count = Math.floor(bytes.byteLength / STRIDE);
   const [wide, small] = [new Int16Array(bytes, 0, count * 6), new Uint8Array(bytes)];
   const tree = new Float32Array(count * 4);

@@ -16,7 +16,7 @@
 
 import { validateTable, type FlowDocument, type FlowInput, type InputKind, type NodeRegistry, type ParamKind } from '@ifc-lite/flow';
 import { validateFileSlots } from './file-values';
-import type { TranslatableMessage } from '@/i18n/types';
+import { refusalFrom, type RefusalMessage } from '@/lib/refusal';
 
 export interface PlayerField {
   /** `${nodeId}.${param}` — the key `runFlow`'s `inputs` option reads. */
@@ -81,10 +81,10 @@ export function seedPlayerValue(field: PlayerField): unknown {
   }
 }
 
-export type PlayerValidation = { readonly ok: true; readonly value: unknown } | ({ readonly ok: false } & TranslatableMessage);
+export type PlayerValidation = { readonly ok: true; readonly value: unknown } | ({ readonly ok: false } & RefusalMessage);
 
 const ok = (value: unknown): PlayerValidation => ({ ok: true, value });
-const err = (labelKey: TranslatableMessage['labelKey'], params?: Record<string, string>): PlayerValidation => ({ ok: false, labelKey, params });
+const err = (labelKey: RefusalMessage['labelKey'], params?: RefusalMessage['params']): PlayerValidation => ({ ok: false, labelKey, params });
 
 function validateScalar(field: PlayerField, raw: unknown): PlayerValidation {
   switch (field.paramKind) {
@@ -167,7 +167,7 @@ export function validatePlayerValue(field: PlayerField, raw: unknown): PlayerVal
     }
     case 'files': {
       try { return ok(validateFileSlots(field.input, raw)); }
-      catch (error) { return err('automationEditor.invalidFiles', { reason: error instanceof Error ? error.message : String(error) }); }
+      catch (error) { return err('automationEditor.invalidFiles', { reason: refusalFrom(error) }); }
     }
     case 'table':
       return validateTableField(raw);
@@ -199,9 +199,9 @@ export function initialPlayerValues(fields: readonly PlayerField[], stored: Read
 export function validatePlayerValues(
   fields: readonly PlayerField[],
   raw: Readonly<Record<string, unknown>>,
-): { readonly ok: true; readonly inputs: Record<string, unknown> } | { readonly ok: false; readonly errors: Record<string, TranslatableMessage> } {
+): { readonly ok: true; readonly inputs: Record<string, unknown> } | { readonly ok: false; readonly errors: Record<string, RefusalMessage> } {
   const inputs: Record<string, unknown> = {};
-  const errors: Record<string, TranslatableMessage> = {};
+  const errors: Record<string, RefusalMessage> = {};
   for (const field of fields) {
     const result = validatePlayerValue(field, raw[field.key]);
     if (!result.ok) errors[field.key] = { labelKey: result.labelKey, params: result.params };

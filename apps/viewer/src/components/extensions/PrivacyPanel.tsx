@@ -45,6 +45,7 @@ import { localizedFlavorName } from './localized-flavor-metadata';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { AnalyticsConsentSection } from '@/components/viewer/settings/AnalyticsConsentSection';
+import { StoredModelsSection } from '@/components/viewer/settings/StoredModelsSection';
 
 export function PrivacyPanel() {
   const { t, locale } = useTranslation();
@@ -228,6 +229,7 @@ export function PrivacyPanel() {
   return (
     <div className="space-y-4">
       <AnalyticsConsentSection />
+      <StoredModelsSection />
       {extensionsEnabled && (
         <>
           <div className="flex items-center justify-between border-b px-4 py-3">

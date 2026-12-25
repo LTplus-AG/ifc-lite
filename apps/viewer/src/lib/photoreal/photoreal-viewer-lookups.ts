@@ -99,12 +99,15 @@ interface MaterialEditState {
   edits: MaterialEdits;
   /** `IfcMaterial` ids whose name, category or existence the view currently changes. */
   renamed: ReadonlySet<number>;
+  /** The edits that reach materials, by content: equal while only other things are edited. */
+  reaching: string;
 }
 
 function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): MaterialEditState {
   const renamed = new Set<number>();
-  if (!view) return { edits: 'none', renamed };
+  if (!view) return { edits: 'none', renamed, reaching: '' };
   const retyped = view.getTypeMutations();
+  const reaching: unknown[] = [];
   let links = false, relabelled = false;
   for (const change of view.getEffectiveChanges()) {
     if (inert(change)) continue;
@@ -116,8 +119,10 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
     if (kind === 'names') renamed.add(entityId);
     else if (kind === 'relabel') relabelled = true;
     else if (kind === 'links') links = true;
+    // The change that adds a record does not tell what is in it.
+    if (kind !== 'none') reaching.push(change, view.readNewEntity(entityId)?.attributes);
   }
-  return { edits: links ? 'links' : renamed.size || relabelled ? 'names' : 'none', renamed };
+  return { edits: links ? 'links' : renamed.size || relabelled ? 'names' : 'none', renamed, reaching: JSON.stringify(reaching) };
 }
 
 /** Presets of one model at one mutation revision. A model without material edits keeps them across unrelated edits. */
@@ -127,11 +132,13 @@ interface PresetCache extends MaterialEditState {
   /** By element id, or by layer-material id for slices: one id space (#3525). */
   byId: Map<number, PhotorealPresetId | undefined>;
   warned: boolean;
+  /** The same object while no edit reaches a material: what `photorealPresetKey` tells apart. */
+  materials: object;
 }
 
 const caches = new WeakMap<object, PresetCache>();
 
-function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
+function cacheFor({ dataStore, view }: Pick<ViewerEntityStore, 'dataStore' | 'view'>): PresetCache {
   const revision = view?.getMutationRevision() ?? -1;
   let cache = caches.get(dataStore);
   if (cache?.view === view && cache.revision === revision) return cache;
@@ -141,7 +148,8 @@ function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
     cache.revision = revision;
     return cache;
   }
-  cache = { view, revision, ...state, byId: new Map(), warned: false };
+  const materials = cache?.view === view && cache.reaching === state.reaching ? cache.materials : {};
+  cache = { view, revision, ...state, byId: new Map(), warned: false, materials };
   caches.set(dataStore, cache);
   return cache;
 }
@@ -217,6 +225,11 @@ export function createPhotorealPresetLookup(
     cache.byId.set(key, preset);
     return preset;
   };
+}
+
+/** Stays the same over every edit that cannot change a material preset of `dataStore`'s elements. */
+export function photorealPresetKey(dataStore: IfcDataStore, view: MutablePropertyView | null): number {
+  return objectIdentity(cacheFor({ dataStore, view }).materials);
 }
 
 /**

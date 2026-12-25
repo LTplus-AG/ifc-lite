@@ -5,6 +5,7 @@ import { useViewerStore } from '@/store';
 import { isModelLoadPending, watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import type { NativeModelAdder } from '@/services/coordination-loader';
+import { carryEllipsoidalMark } from './ellipsoidal-mark';
 export class MissingAlignmentSourceError extends Error { constructor(readonly modelName: string) { super(`Model source unavailable: ${modelName}`); } }
 export class ModelLoadPendingError extends Error { constructor() { super('A model is still loading'); } }
 /** Drain ordinary add failures while this rebuild still owns the federation. */
@@ -16,6 +17,8 @@ export async function realignLoadedModels(addModel: NativeModelAdder) {
   const missing = snapshot.find(model => !model.sourceFile); if (missing) throw new MissingAlignmentSourceError(missing.name);
   // clearAllModels also empties sourceTags; a reloaded model gets its tag back so revision checks keep seeing it.
   const tags = new Map(state.sourceTags);
+  // The same goes for the mark that a model's heights are ellipsoidal (#14679).
+  const ellipsoidal = state.cesiumEllipsoidalModelIds;
   const workflow = startWorkflowRun('realign');
   const supersession = watchLoadSupersession('primary');
   const failed: string[] = [];
@@ -38,6 +41,7 @@ export async function realignLoadedModels(addModel: NativeModelAdder) {
           continue;
         }
         const tag = tags.get(model.id); if (tag) useViewerStore.getState().setSourceTag(reloaded.id, tag);
+        carryEllipsoidalMark(ellipsoidal, model.id);
         if (model.visible === false) useViewerStore.getState().setModelVisibility(model.id, false);
         loaded++;
       } catch (error) {

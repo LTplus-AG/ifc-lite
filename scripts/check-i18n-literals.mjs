@@ -58,9 +58,34 @@ const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
   // Element editing (#14777)
   'store/slices/mutation', 'lib/commands/modeling/', 'lib/scan-to-bim/create-elements', 'lib/storeys/', 'lib/model-placement/opfs-edit-admission',
   'components/viewer/model/storeys/', 'components/viewer/model-inspector/', 'components/viewer/properties/(raw-step-format|useInheritedTypeQuantities)',
+  // Zones, federation setup and comparison (#14777)
+  'lib/zones/', 'store/slices/zonesSlice', 'lib/federation/', 'lib/compare/', 'hooks/useZoneStoreyGeneration', 'hooks/useFederationSetup',
+  // IDS and model checks (#14777); eligibility reasons in idsCorrection are never shown
+  'lib/validation/', 'lib/check-authoring/(save|dry-run)', 'store/slices/(validationDraft|idsStudio)Slice', 'hooks/validation/', 'hooks/ids/(?!idsCorrection)', 'hooks/useIDS', 'lib/ids/',
+  'lib/actions/(table-cells|table-changes|ids-changes)',
+  // Gaussian captures (#14777); gaussianFailure holds the English of the codes a worker reports
+  'hooks/ingest/gaussian(?!Failure)',
+  // Site context and maps (#14777)
+  'lib/geo/(custom-|site-location-write)', 'lib/site-context/(shown-issue|site-context-fetch|terrain-replacement|cut-terrain-footprint|worldwide-context-load)',
+  // BCF server queue and comparison (#14777)
+  'lib/bcf-publication/outbox-', 'hooks/useCompare', 'components/viewer/compare/',
+  // Charts, exports, extensions, error reports and start-up (#14777)
+  'lib/charts/(source-filter|card-aggregation)', 'lib/export/(landXmlIfc(Imagery|Download)|step-records)', 'components/extensions/', 'services/extensions/(host-installer|runtime-errors)',
+  'services/error-reports/', 'components/error-report/', 'hooks/useWebGPU', 'components/viewer/Viewport\\.',
+  // Schedule, lens and CSV import (#14777)
+  'components/viewer/schedule/(import/|useScheduleFileImport)', 'components/viewer/(lens-import|data-connector-helpers|import-csv-draft|DataConnector\\.|useTableSuggestion)',
+  // Saving in the browser (#14777)
+  'lib/storage/(save-result|local-library-source)', 'lib/clash/(persistence|revision-baseline)', 'lib/(lens|lists|scripts)/persistence',
+  'lib/scripts/import-script', 'lib/unbounded/unbounded-(coordinator|layer-binding|tile-demand)', 'store/slices/clashSlice',
 ].join('|')})`);
-/** Code whose thrown errors the interface shows as they are. */
-const THROWN_RE = /^apps\/viewer\/src\/components\/viewer\/model-inspector\//;
+/** Code whose thrown errors and returned sentences the interface shows as they are. */
+const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
+  'components/viewer/model-inspector/',
+  // Workflow runs, document files, selector text, CSV imports and chart cards (#14911)
+  // (of `lib/flow`, three files only write to the log or into a published layer)
+  'lib/flow/(?!persistence\\.|startup-preference\\.|publish-provenance\\.)', 'components/viewer/flow/', 'lib/document/(document-file|build-report-document)\\.', 'lib/search/selector-',
+  'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
+].join('|')})`);
 /** Test support carries its own fixture strings, like the test files. */
 const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;
 

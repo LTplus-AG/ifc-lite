@@ -56,7 +56,7 @@ it('#13041 refuses a staged draft when hydration reveals 100 saved checks', asyn
     assert.deepEqual(restored.validationRuleSetDraft, savedRules.file);
     assert.equal(restored.validationRuleSetEditing, false);
     assert.ok(restored.validationDefinitionRevision > staged.validationDefinitionRevision);
-    assert.match(restored.validationDefinitionsError ?? '', /full \(100 checks\)/);
+    assert.match(restored.validationDefinitionsError?.reason ?? '', /full \(100 checks\)/);
     assert.equal(localStorage.getItem(key), saved, 'the rejected merge leaves all 100 saved checks intact');
   } finally {
     localStorage.removeItem(key);

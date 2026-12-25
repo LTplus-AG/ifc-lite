@@ -203,7 +203,7 @@ impl IfcAPI {
                 // `SparseIndex::lookup` records a miss when `site_id` is not installed.
                 let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
                 let mut decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
-                let (m, n) = resolve_stream_meta_sparse(pid, site_pos, rtc_candidate_ids, &mut decoder);
+                let (m, n) = self.hold_unit_reports(|| resolve_stream_meta_sparse(pid, site_pos, rtc_candidate_ids, &mut decoder));
                 let origin = resolve_site_origin(&m, site_pos, &mut decoder);
                 let pre = ifc_lite_core::build_sparse_preamble(&bytes, |id| index.lookup(id), closure_roots, record_roots);
                 let (t, r) = inverse_edges_from_ids(&bytes, &index, colour_map_ids, texture_map_ids);
@@ -272,6 +272,7 @@ impl IfcAPI {
         let plane_angle_to_radians = scalars_f64[0];
 
         let (bytes, index) = self.sparse_snapshot()?;
+        self.emit_unit_reports(); // stage 1 was accepted
         let spans = ifc_lite_processing::prepass::PrepassSpans {
             styled_items: spans_from_ids(&index, styled_ids),
             indexed_colour_maps: spans_from_ids(&index, colour_map_ids),
@@ -284,8 +285,7 @@ impl IfcAPI {
         };
         let mapped_spans = spans_from_ids(&index, mapped_item_ids);
 
-        let mut decoder =
-            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
+        let mut decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
         decoder.seed_unit_scales(1.0, plane_angle_to_radians); // stage 2 reads no lengths: layer thickness stays raw (caller scales)
 
         let resolved = ifc_lite_processing::prepass::resolve_prepass(
@@ -356,8 +356,7 @@ impl IfcAPI {
             instantiated_type_ids.iter().copied().collect(),
             ifc_lite_processing::element::TypeGeometryMode::EmitTagged,
         );
-        let mut decoder =
-            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
+        let mut decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
         decoder.seed_unit_scales(scalars_f64[0], scalars_f64[1]);
         let omitted = plan.decode_products_reporting(&bytes, &candidates, &mut decoder);
         let misses = self.take_sparse_misses();

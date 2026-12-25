@@ -6,7 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 
 import { extractProjectUnits, ProjectUnits, type EntityIndex, type EntityRef } from '@ifc-lite/parser';
-import { QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { propertyDisplayValue, quantityDisplayValue } from '@/components/viewer/properties/propertyDisplayValue';
 import { formatMeasureUnit, formatQuantityUnit, QUANTITY_TYPE_UNIT, resolveMeasureDisplay, resolveQuantityDisplay, formatConverted } from './display.js';
 
 // A minimal IFC4X3 unit assignment: length declared in mm, plus a derived
@@ -103,6 +104,37 @@ describe('formatQuantityUnit', () => {
     const units = extractProjectUnits(source, entityIndex);
     assert.strictEqual(formatQuantityUnit(QuantityType.Count, units), null);
     assert.strictEqual(QUANTITY_TYPE_UNIT[QuantityType.Count], null);
+  });
+
+  it('names no unit where the declared one has an unknown prefix', () => {
+    const { source, entityIndex } = indexIfc(IFC_SOURCE.replace('.MILLI.', '.BANANA.'));
+    const units = extractProjectUnits(source, entityIndex);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Length, units), null);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Weight, units), 'kg');
+    // A display unit the user chose converts nothing either: the size of the file's unit is not known.
+    assert.deepStrictEqual(resolveQuantityDisplay(2700, QuantityType.Length, units, { LENGTHUNIT: 'mm' }), { unit: null, converted: null });
+    assert.deepStrictEqual(resolveMeasureDisplay(2700, 'IFCLENGTHMEASURE', units, { LENGTHUNIT: 'mm' }), { unit: null, converted: null });
+  });
+
+  it('shows the raw number on the cards where the unit has an unknown prefix (#15057)', () => {
+    const { source, entityIndex } = indexIfc(IFC_SOURCE.replace('.MILLI.', '.BANANA.'));
+    const units = extractProjectUnits(source, entityIndex);
+    const property = { name: 'Height', value: 2700.1, type: PropertyValueType.Real, dataType: 'IFCLENGTHMEASURE' };
+    const quantity = { name: 'Height', value: 2700.1, type: QuantityType.Length };
+    const choices: Record<string, string>[] = [{}, { LENGTHUNIT: 'mm' }];
+    for (const chosen of choices) {
+      // A number without a unit is written the way the browser's language writes it.
+      assert.strictEqual(propertyDisplayValue(property, units, chosen).full, (2700.1).toLocaleString());
+      assert.strictEqual(quantityDisplayValue(quantity, units, chosen, 'en'), '2,700.1');
+    }
+  });
+
+  it('names no area or volume unit where only the length unit is declared, and unreadable', () => {
+    const units = new ProjectUnits(new Map([['LENGTHUNIT', null]]), null);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Area, units), null);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Volume, units), null);
+    const own = new ProjectUnits(new Map([['LENGTHUNIT', null], ['AREAUNIT', { symbol: 'm²', siScale: 1 }]]), null);
+    assert.strictEqual(formatQuantityUnit(QuantityType.Area, own), 'm²');
   });
 
   it('returns the SI default for an unrecognized quantity type', () => {

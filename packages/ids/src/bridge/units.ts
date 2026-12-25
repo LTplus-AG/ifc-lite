@@ -63,7 +63,7 @@ const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUn
 
 /**
  * The declared AREAUNIT/VOLUMEUNIT scale of `units`. One that is declared but
- * cannot be resolved (`unitForMeasure` null) gives 1: the value stays
+ * cannot be resolved gives 1: the value stays
  * unconverted, as `projectUnitConversion` does for other measures, rather
  * than being derived from the length scale or taken from another project.
  * `otherwise` answers a unit that is not declared at all.
@@ -75,8 +75,7 @@ function declaredScale(
 ): number | undefined {
   const resolved = units.resolvedForUnitType(unitType)?.siScale;
   if (resolved !== undefined) return resolved;
-  const measure = unitType === 'AREAUNIT' ? 'IFCAREAMEASURE' : 'IFCVOLUMEMEASURE';
-  return units.unitForMeasure(measure) === null ? 1 : otherwise;
+  return units.isUnreadable(unitType) ? 1 : otherwise;
 }
 
 /**
@@ -168,7 +167,7 @@ export function resolveEntityMeasureScales(
     // tells the two apart, so only a DECLARED length unit overrides the
     // store-wide scale; an undeclared one keeps the file-wide answer, which is
     // the same safe-miss direction the walk-failed fallback already takes.
-    const declaresLengthUnit = units.resolvedForUnitType('LENGTHUNIT') !== undefined;
+    const declaresLengthUnit = units.resolvedForUnitType('LENGTHUNIT') !== undefined || units.isUnreadable('LENGTHUNIT');
     if (!declaresLengthUnit) {
       // The owner's UnitsInContext is missing or declares no LENGTHUNIT at
       // all, so it has no AREAUNIT/VOLUMEUNIT either (both are read off that

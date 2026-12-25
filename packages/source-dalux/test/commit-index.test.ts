@@ -652,6 +652,7 @@ describe('bounded parallel sweep and throttling resilience', () => {
     let setFilesReqCount = 0;
     let maxInFlightAfterThrottle = 0;
     let throttledAt = 0;
+    let faults = 0;
     const windowTimestamps: number[] = [];
 
     const server = createServer(async (req, res) => {
@@ -661,6 +662,8 @@ describe('bounded parallel sweep and throttling resilience', () => {
         setFilesReqCount += 1;
         behavior.onSetFiles?.();
       }
+      // Taken before the delay: requests that wait together must not share a number.
+      const ordinal = setFilesReqCount;
       inFlight += 1;
       if (inFlight > maxInFlight) maxInFlight = inFlight;
       if (throttledAt > 0 && reqCount > throttledAt && inFlight > maxInFlightAfterThrottle) {
@@ -680,22 +683,24 @@ describe('bounded parallel sweep and throttling resilience', () => {
           res.end('busy');
           return;
         }
-        if (isSetFiles && behavior.malformedOnRequest === setFilesReqCount) {
+        if (isSetFiles && behavior.malformedOnRequest === ordinal) {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ items: [], links: {} }));
           return;
         }
-        if (isSetFiles && behavior.dropOnRequest && setFilesReqCount === behavior.dropOnRequest) {
+        if (isSetFiles && behavior.dropOnRequest && ordinal === behavior.dropOnRequest) {
           if (throttledAt === 0) throttledAt = reqCount;
+          faults += 1;
           res.destroy();
           return;
         }
-        if (isSetFiles && behavior.refuseEveryNth && setFilesReqCount % behavior.refuseEveryNth === 0) {
+        if (isSetFiles && behavior.refuseEveryNth && ordinal % behavior.refuseEveryNth === 0) {
           if (throttledAt === 0) throttledAt = reqCount;
           res.writeHead(behavior.refuseStatus ?? 429, {
             'content-type': 'text/plain',
             ...(behavior.retryAfterHeader !== undefined ? { 'retry-after': behavior.retryAfterHeader } : {}),
           });
+          faults += 1;
           res.end('rate limited');
           return;
         }
@@ -741,7 +746,7 @@ describe('bounded parallel sweep and throttling resilience', () => {
 
     return {
       client,
-      stats: () => ({ maxInFlight, reqCount, setFilesReqCount, maxInFlightAfterThrottle, throttledAt }),
+      stats: () => ({ maxInFlight, reqCount, setFilesReqCount, maxInFlightAfterThrottle, throttledAt, faults }),
       close: () => new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
@@ -768,7 +773,7 @@ describe('bounded parallel sweep and throttling resilience', () => {
     }
   });
 
-  it('drops to serial and loses no rows when a server enforces N requests/second with 429 + Retry-After', async () => {
+  it('loses no rows when a server enforces N requests/second with 429 + Retry-After', async () => {
     const world = makeMultiSetWorld(8);
     const srv = await startHttpDaluxServer(world, { delayMs: 10, maxReqPerSec: 4, retryAfterHeader: '1' });
     try {
@@ -798,7 +803,11 @@ describe('bounded parallel sweep and throttling resilience', () => {
         expect(index.models.get('file-structural')!.commits.map((c) => c.revisionId)).toEqual(
           Array.from({ length: 12 }, (_, i) => `rev-${12 - i}`),
         );
-        expect(srv.stats().maxInFlight).toBeLessThanOrEqual(4);
+        const s = srv.stats();
+        expect(s.maxInFlight).toBeLessThanOrEqual(4);
+        // Request 5 is refused with three others under way; from then on every fifth of a serial run.
+        expect(s.faults).toBeGreaterThanOrEqual(2);
+        expect(s.setFilesReqCount).toBe(12 + s.faults);
       } finally {
         await srv.close();
       }
@@ -812,6 +821,7 @@ describe('bounded parallel sweep and throttling resilience', () => {
       const index = await getCommitIndex(srv.client, 'p-alpha');
       expect(index.partial).toBe(false);
       expect(index.models.get('file-structural')!.commits).toHaveLength(10);
+      expect(srv.stats()).toMatchObject({ faults: 1, setFilesReqCount: 11 });
       expect(srv.stats().maxInFlight).toBeLessThanOrEqual(4);
     } finally {
       await srv.close();
@@ -883,8 +893,57 @@ describe('bounded parallel sweep and throttling resilience', () => {
     await vi.advanceTimersByTimeAsync(3_600_000);
     expect(String(await history)).toContain('Revision history is incomplete');
     // 30 s for the first four at once and 30 s for the one that is asked for again. One after another: 40 x 30 s.
-    expect(seconds).toBeLessThan(65);
-    expect(refusals).toBeLessThan(12);
+    expect(seconds).toBeGreaterThan(60);
+    expect(seconds).toBeLessThan(61);
+    // Two tries each within the host's 30 s: four lists, and the first of them once more.
+    expect(refusals).toBe(10);
+  });
+
+  it('starts no further try that would begin after the 30 seconds for trying again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    const mock = createDaluxApiMock(makeMultiSetWorld(1), { pageSize: 100 });
+    const starts: number[] = [];
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!/version_sets\/[^/]+\/files/.test(url)) return mock(input, init);
+        starts.push(performance.now());
+        await new Promise((resolve) => setTimeout(resolve, 29_600));
+        return new Response('busy', { status: 503 });
+      }),
+    );
+    const pending = getCommitIndex(client, 'p-alpha');
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect((await pending).partial).toBe(true);
+    // The second try takes 150 ms + 29.6 s; a third would start after 30.05 s.
+    expect(starts.map((at) => at - starts[0])).toEqual([0, 29_750]);
+  });
+
+  it('reads one list at a time once a refusal has reached the sweep', async () => {
+    const mock = createDaluxApiMock(makeMultiSetWorld(12), { pageSize: 100 });
+    let inFlight = 0, requests = 0, refused = false;
+    const underWay: number[] = [];
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!/version_sets\/[^/]+\/files/.test(url)) return mock(input, init);
+        const first = ++requests === 1;
+        inFlight += 1;
+        if (refused) underWay.push(inFlight);
+        await new Promise((resolve) => setTimeout(resolve, first ? 5 : 40));
+        inFlight -= 1;
+        if (!first) return mock(input, init);
+        refused = true;
+        return new Response('busy', { status: 429 });
+      }),
+    );
+    const index = await getCommitIndex(client, 'p-alpha');
+    expect(index.partial).toBe(false);
+    expect(index.models.get('file-structural')!.commits).toHaveLength(12);
+    // The refused list again and the eight that had not started.
+    expect(underWay).toEqual(Array.from({ length: 9 }, () => 1));
   });
 
   it('asks only once for a set that fails with another error, as before', async () => {

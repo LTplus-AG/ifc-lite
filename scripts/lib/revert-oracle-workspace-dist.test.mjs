@@ -89,8 +89,8 @@ function createFixtureRepo(t, { before, after, links, buildAtHead = [], seed = n
   return { dir, git };
 }
 
-function runOracle(repoDir) {
-  const env = { ...process.env };
+function runOracle(repoDir, extraEnv = null) {
+  const env = { ...process.env, ...extraEnv };
   delete env.NODE_TEST_CONTEXT;
   const res = spawnSync(
     process.execPath,
@@ -392,4 +392,193 @@ test('#15067 R1b: checks baseline executionFiles too when a stale dep fails at l
   assert.equal(run.record.verdict, 'INCONCLUSIVE');
   assert.match(run.record.reason, /packages\/c\/test\/calc\.test\.mjs/);
   assert.match(run.record.reason, /@fixture\/u/);
+});
+
+function makeFilteredPath(t, bins) {
+  const dir = mkdtempSync(join(tmpdir(), 'revert-oracle-path-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of bins) {
+    const which = spawnSync('which', [name], { encoding: 'utf8' });
+    assert.equal(which.status, 0, `expected ${name} on PATH`);
+    const target = which.stdout.trim().split('\n')[0];
+    symlinkSync(target, join(dir, name));
+  }
+  return dir;
+}
+
+test('#15067 G1a: root test discovers workspace dist loaded dynamically through a local helper via baseline executionFiles', (t) => {
+  const helperSrc = [
+    "import { join } from 'node:path';",
+    "import { pathToFileURL } from 'node:url';",
+    "export async function loadPkg(root, name) {",
+    "  return import(pathToFileURL(join(root, 'packages', name, 'dist/index.js')).href);",
+    '}',
+  ].join('\n') + '\n';
+  const rootTestSrc = [
+    "import { test } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import { loadPkg } from '../tests/lib/load-pkg.mjs';",
+    "test('observes via helper', async () => {",
+    "  const mod = await loadPkg(new URL('../', import.meta.url).pathname, 'p');",
+    '  assert.equal(mod.compute(21), 42);',
+    '});',
+  ].join('\n') + '\n';
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'tests/lib/load-pkg.mjs': helperSrc,
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'scripts/helper-probe.test.mjs': rootTestSrc,
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+  });
+  const run = runOracle(repo.dir);
+  assert.equal(run.status, 0, `expected OBSERVED (exit 0), got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'OBSERVED');
+});
+
+test('#15067 G1b: root test discovers workspace dep statically through a local helper even when baseline executionFiles omits it', (t) => {
+  const helperSrc = "import { compute } from '@fixture/p';\nif (process.env.RUN_CHECK === '1') console.log(compute(21));\n";
+  const rootTestSrc = [
+    "import { test } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import { spawnSync } from 'node:child_process';",
+    "import { resolve } from 'node:path';",
+    "const loadRef = () => import('../tests/helpers/static-load.mjs');",
+    "test('observes via clean-env helper', () => {",
+    "  assert.equal(typeof loadRef, 'function');",
+    "  const helper = resolve(import.meta.dirname, '../tests/helpers/static-load.mjs');",
+    "  const r = spawnSync(process.execPath, [helper], { encoding: 'utf8', env: { PATH: process.env.PATH, RUN_CHECK: '1' } });",
+    "  assert.equal(r.stdout.trim(), '42');",
+    '});',
+  ].join('\n') + '\n';
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'tests/helpers/static-load.mjs': helperSrc,
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'scripts/helper-static.test.mjs': rootTestSrc,
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+  });
+  const run = runOracle(repo.dir);
+  assert.equal(run.status, 0, `expected OBSERVED (exit 0), got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'OBSERVED');
+});
+
+test('#15067 G1c: root test with incomplete helper dependency search reports INCONCLUSIVE, never UNOBSERVED', (t) => {
+  const helperSrc = [
+    "import { readFileSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    "export async function loadOptional(spec) { return import(spec); }",
+    "export function readBuilt(root, name) {",
+    "  return readFileSync(join(root, 'packages', name, 'dist/index.js'), 'utf8');",
+    '}',
+  ].join('\n') + '\n';
+  const rootTestSrc = [
+    "import { test } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import { loadOptional, readBuilt } from '../tests/helpers/dynamic-load.mjs';",
+    "test('reads built dist via helper with dynamic loader', () => {",
+    "  assert.equal(typeof loadOptional, 'function');",
+    "  const text = readBuilt(new URL('../', import.meta.url).pathname, 'p');",
+    "  assert.match(text, /FIXED/);",
+    '});',
+  ].join('\n') + '\n';
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'tests/helpers/dynamic-load.mjs': helperSrc,
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'scripts/helper-dynamic.test.mjs': rootTestSrc,
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+  });
+  const run = runOracle(repo.dir);
+  assert.equal(run.status, 3, `expected INCONCLUSIVE (exit 3), got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'INCONCLUSIVE');
+  assert.match(run.record.reason, /scripts\/helper-dynamic\.test\.mjs/);
+  assert.match(run.record.reason, /dynamic import/);
+});
+
+test('#15067 G2a: falls back to npm when pnpm is missing from PATH (wrapper status 127)', (t) => {
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'packages/c/package.json': pkgManifest('c', { '@fixture/p': 'workspace:*' }),
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'packages/c/test/calc.test.mjs': consumerTest('p'),
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+  });
+  const npmOnlyPath = makeFilteredPath(t, ['node', 'npm', 'git', 'sh']);
+  const run = runOracle(repo.dir, { PATH: npmOnlyPath });
+  assert.equal(run.status, 0, `expected OBSERVED (exit 0) via npm fallback, got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'OBSERVED');
+});
+
+test('#15067 G2b: reports INCONCLUSIVE when both pnpm and npm are missing from PATH', (t) => {
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p'),
+      'packages/p/src/calc.js': BUGGY,
+      'packages/c/package.json': pkgManifest('c', { '@fixture/p': 'workspace:*' }),
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'packages/c/test/calc.test.mjs': consumerTest('p'),
+    },
+    links: ['p'],
+    buildAtHead: ['p'],
+  });
+  const noPkgMgrPath = makeFilteredPath(t, ['node', 'git', 'sh']);
+  const run = runOracle(repo.dir, { PATH: noPkgMgrPath });
+  assert.equal(run.status, 3, `expected INCONCLUSIVE (exit 3) when no package manager exists, got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+  assert.equal(run.record.verdict, 'INCONCLUSIVE');
+  assert.match(run.record.reason, /package manager.*unavailable/);
+});
+
+test('#15067 G3: failed cleanup of newly created *.tsbuildinfo reports RESTORE-FAILED and preserves backup', (t) => {
+  const buildWithDirBuildInfo = "node -e \"const fs=require('node:fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/index.js',fs.readFileSync('src/calc.js','utf8'));fs.mkdirSync('extra.tsbuildinfo',{recursive:true})\"";
+  const repo = createFixtureRepo(t, {
+    before: {
+      'packages/p/package.json': pkgManifest('p', {}, buildWithDirBuildInfo),
+      'packages/p/src/calc.js': BUGGY,
+      'packages/c/package.json': pkgManifest('c', { '@fixture/p': 'workspace:*' }),
+    },
+    after: {
+      'packages/p/src/calc.js': FIXED,
+      'packages/c/test/calc.test.mjs': consumerTest('p'),
+    },
+    links: ['p'],
+    seed: (dir) => {
+      mkdirSync(join(dir, 'packages/p/dist'), { recursive: true });
+      writeFileSync(join(dir, 'packages/p/dist/index.js'), FIXED);
+    },
+  });
+  const run = runOracle(repo.dir);
+  const match = run.stderr.match(/original built outputs preserved at: (\S+)/);
+  try {
+    assert.equal(run.status, 5, `expected RESTORE-FAILED (exit 5), got exit ${run.status} (${run.record.verdict}): ${run.record.reason}`);
+    assert.equal(run.record.verdict, 'RESTORE-FAILED');
+    assert.ok(match && existsSync(match[1]), `expected backup dir preserved and reported in stderr:\n${run.stderr}`);
+  } finally {
+    if (match) rmSync(match[1], { recursive: true, force: true });
+  }
 });

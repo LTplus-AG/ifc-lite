@@ -47,6 +47,15 @@ function untrackedTsBuildInfoFiles(root, pkg) {
   }
 }
 
+function isMissingCommand(bin, res) {
+  if (res.error?.code === 'ENOENT') return true;
+  if (res.status === 0 || res.status == null) return false;
+  const err = `${res.stderr ?? ''}`;
+  return err.includes(`spawn ${bin} ENOENT`)
+    || err.includes(`spawnSync ${bin} ENOENT`)
+    || (res.status === 127 && /\bENOENT\b/.test(err));
+}
+
 function runPackageBuild(pkg, timeoutMs) {
   const env = { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' };
   const preferred = process.env.IFC_LITE_ORACLE_PKG_MANAGER;
@@ -60,15 +69,16 @@ function runPackageBuild(pkg, timeoutMs) {
       timeout: timeoutMs,
       env,
     });
-    if (res.error?.code === 'ENOENT') {
+    if (isMissingCommand(bin, res)) {
       last = res;
       continue;
     }
     return { bin, ...res };
   }
   return {
-    bin: candidates[0],
-    ...(last ?? { error: Object.assign(new Error('package manager not found'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }),
+    bin: candidates.join('/'),
+    ...(last ?? { status: null, signal: null, stdout: '', stderr: '' }),
+    error: Object.assign(new Error(`package manager not found (tried ${candidates.join(', ')})`), { code: 'ENOENT' }),
   };
 }
 
@@ -93,31 +103,39 @@ function restoreEntries(entries) {
  * maps of build failures and unassessable stale dependencies so `measure()`
  * can keep valid witnesses (B2) while refusing to trust stale green passes.
  */
-export function syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot = null, timeoutMs, onRestore, log = console.log }) {
+export function syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot = null, baselineByPlan = null, timeoutMs, onRestore, log = console.log }) {
   const empty = { unassessableGaps: new Map(), buildFailures: new Map(), staleDirs: new Map(), rebuiltPackages: [] };
   if (!Array.isArray(plans) || plans.length === 0 || !Array.isArray(revertedPaths) || revertedPaths.length === 0) {
     return empty;
   }
 
-  const { root: realRootPath, ordered, planDeps, transitiveDeps } = planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnapshot });
-  if (ordered.length === 0) return empty;
+  const { root: realRootPath, ordered, planDeps, transitiveDeps, rootIncompleteGaps } = planRevertedWorkspaceDeps({
+    root,
+    plans,
+    revertedPaths,
+    preSnapshot,
+    baselineByPlan,
+  });
+  if (ordered.length === 0 && rootIncompleteGaps.size === 0) return empty;
 
   const backupRoot = mkdtempSync(join(tmpdir(), 'revert-oracle-dist-'));
   const backups = [];
   const createdTsBuildInfo = [];
-  let finishedRestore = false;
+  let restoreResult = null;
 
   function restoreBackups() {
-    if (finishedRestore) return true;
-    finishedRestore = true;
+    if (restoreResult !== null) return restoreResult;
+    let cleanupOk = true;
     for (const extraPath of createdTsBuildInfo) {
       try {
         rmSync(extraPath, { force: true });
       } catch (err) {
+        cleanupOk = false;
         console.error(`[revert-oracle] failed to remove temporary ${extraPath}: ${err?.message ?? err}`);
       }
     }
-    const ok = restoreEntries(backups);
+    const ok = restoreEntries(backups) && cleanupOk;
+    restoreResult = ok;
     if (ok) {
       rmSync(backupRoot, { recursive: true, force: true });
     } else {
@@ -228,23 +246,24 @@ export function syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnaps
     outcomes.set(pkg.name, { status: 'rebuilt', pkgName: pkg.name });
   }
 
-  if (backups.length === 0) restoreBackups();
+  if (backups.length === 0 && createdTsBuildInfo.length === 0) restoreBackups();
 
   const unassessableGaps = new Map();
   const buildFailures = new Map();
   const staleDirs = new Map();
   const safeReal = (p) => (existsSync(p) ? realpathSync(p) : resolve(p));
+  const addStaleDirs = (plan, pkgs) => {
+    const dirs = new Set(staleDirs.get(plan) ?? []);
+    for (const d of pkgs) {
+      dirs.add(safeReal(d.dir));
+      for (const outDir of d.outDirs) dirs.add(safeReal(join(d.dir, outDir)));
+    }
+    staleDirs.set(plan, [...dirs]);
+  };
 
   for (const [plan, deps] of planDeps.entries()) {
     const staleForPlan = deps.filter((d) => outcomes.get(d.name)?.status !== 'rebuilt');
-    if (staleForPlan.length > 0) {
-      const dirs = new Set();
-      for (const d of staleForPlan) {
-        dirs.add(safeReal(d.dir));
-        for (const outDir of d.outDirs) dirs.add(safeReal(join(d.dir, outDir)));
-      }
-      staleDirs.set(plan, [...dirs]);
-    }
+    if (staleForPlan.length > 0) addStaleDirs(plan, staleForPlan);
     const failedDep = deps.find((d) => outcomes.get(d.name)?.status === 'build-failed');
     if (failedDep) {
       const info = outcomes.get(failedDep.name);
@@ -272,6 +291,17 @@ export function syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnaps
       unassessableGaps.set(plan, {
         file: plan.file,
         reason: `cross-package test ${plan.file} loads stale built output from reverted workspace package(s) ${summary}; cannot judge without a matching rebuild`,
+      });
+    }
+  }
+
+  for (const [plan, info] of rootIncompleteGaps.entries()) {
+    addStaleDirs(plan, info.unrebuiltAffected);
+    if (!buildFailures.has(plan) && !unassessableGaps.has(plan)) {
+      const pkgs = info.unrebuiltAffected.map((d) => d.name).join(', ');
+      unassessableGaps.set(plan, {
+        file: plan.file,
+        reason: `root test ${plan.file} dependency discovery is incomplete (${info.reasons.join('; ')}); cannot prove it is unaffected by reverted workspace package(s) ${pkgs}`,
       });
     }
   }

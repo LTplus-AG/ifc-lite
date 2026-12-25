@@ -9,6 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { discoverRootPlanPackages } from './revert-oracle-root-deps.mjs';
 
 const DEFAULT_PARENTS = ['packages', 'apps', 'examples'];
 const SOURCE_TOP_DIRS = new Set(['.', '..', 'src', 'test', 'tests', 'node_modules']);
@@ -214,29 +215,6 @@ function transitiveWorkspaceDeps(startNames, byName, excludeName = null) {
   return visited;
 }
 
-function rootPlanReferencedPackages(plan, candidatePkgs) {
-  const hits = new Set();
-  const files = plan.relFiles?.length ? plan.relFiles : [plan.file];
-  for (const rel of files) {
-    const full = resolve(plan.dir, rel);
-    if (!existsSync(full)) continue;
-    let text;
-    try {
-      text = readFileSync(full, 'utf8');
-    } catch {
-      // swallow-ok: unreadable test file skipped for root static import scan
-      continue;
-    }
-    for (const pkg of candidatePkgs.values()) {
-      const mentionsName = text.includes(`'${pkg.name}'`) || text.includes(`"${pkg.name}"`)
-        || text.includes(`'${pkg.name}/`) || text.includes(`"${pkg.name}/`);
-      const mentionsDist = pkg.outDirs.some((outDir) => text.includes(`${pkg.relDir}/${outDir}/`));
-      if (mentionsName || mentionsDist) hits.add(pkg.name);
-    }
-  }
-  return hits;
-}
-
 /** Topological order using FULL transitive workspace edges (handles unreverted intermediates). */
 function topologicalSortTransitive(neededNames, byName) {
   const sorted = [];
@@ -264,10 +242,11 @@ function topologicalSortTransitive(neededNames, byName) {
  * packages between a consumer plan and a reverted leaf) expose built outputs
  * that must be rebuilt after revert, ordered by full transitive dependencies.
  */
-export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnapshot = null }) {
+export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnapshot = null, baselineByPlan = null }) {
   const postSnapshot = snapshotWorkspaceGraph(root);
   const workspace = mergeWorkspaceSnapshots(preSnapshot, postSnapshot);
   const normalizedReverted = revertedPaths.map(toPosix);
+  const empty = { root: workspace.root, ordered: [], planDeps: new Map(), transitiveDeps: new Map(), rootIncompleteGaps: new Map() };
 
   const revertedPkgs = new Set();
   for (const pkg of workspace.byName.values()) {
@@ -279,7 +258,7 @@ export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnaps
     });
     if (touchesSource) revertedPkgs.add(pkg.name);
   }
-  if (revertedPkgs.size === 0) return { root: workspace.root, ordered: [], planDeps: new Map() };
+  if (revertedPkgs.size === 0) return empty;
 
   // Any package that IS reverted OR transitively depends on a reverted package
   // can carry stale compiled/bundled output in its built dir (B4).
@@ -293,30 +272,45 @@ export function planRevertedWorkspaceDeps({ root, plans, revertedPaths, preSnaps
     const deps = transitiveWorkspaceDeps(pkg.workspaceDeps, workspace.byName, pkg.name);
     if ([...deps].some((d) => revertedPkgs.has(d))) affectedNames.add(pkg.name);
   }
-  if (affectedNames.size === 0) return { root: workspace.root, ordered: [], planDeps: new Map() };
+  if (affectedNames.size === 0) return empty;
 
-  const affectedMap = new Map([...affectedNames].map((n) => [n, workspace.byName.get(n)]));
   const planDeps = new Map();
+  const rootIncompleteGaps = new Map();
   const neededNames = new Set();
   for (const plan of plans) {
     if (plan.crate || plan.runner?.family === 'python') continue;
     const planDir = safeReal(plan.dir);
     const owner = workspace.byDir.get(planDir);
-    const directDeps = owner
-      ? [...owner.workspaceDeps]
-      : [...workspace.rootDeclaredDeps, ...rootPlanReferencedPackages(plan, affectedMap)];
+    let directDeps;
+    let incompleteReasons = [];
+    if (owner) {
+      directDeps = [...owner.workspaceDeps];
+    } else {
+      const discovered = discoverRootPlanPackages(plan, workspace, baselineByPlan?.get(plan));
+      directDeps = [...workspace.rootDeclaredDeps, ...discovered.hits];
+      incompleteReasons = discovered.incompleteReasons;
+    }
     const closure = transitiveWorkspaceDeps(directDeps, workspace.byName, owner?.name ?? null);
     const stale = [...closure].filter((name) => affectedNames.has(name)).map((name) => workspace.byName.get(name));
-    if (stale.length === 0) continue;
-    planDeps.set(plan, stale);
-    for (const pkg of stale) neededNames.add(pkg.name);
+    if (stale.length > 0) {
+      planDeps.set(plan, stale);
+      for (const pkg of stale) neededNames.add(pkg.name);
+    }
+    if (!owner && incompleteReasons.length > 0) {
+      const unrebuiltAffected = [...affectedNames]
+        .filter((name) => !closure.has(name))
+        .map((name) => workspace.byName.get(name));
+      if (unrebuiltAffected.length > 0) {
+        rootIncompleteGaps.set(plan, { reasons: incompleteReasons, unrebuiltAffected });
+      }
+    }
   }
-  if (neededNames.size === 0) return { root: workspace.root, ordered: [], planDeps };
+  if (neededNames.size === 0 && rootIncompleteGaps.size === 0) return empty;
 
   const ordered = topologicalSortTransitive(neededNames, workspace.byName);
   const transitiveDeps = new Map();
   for (const pkg of ordered) {
     transitiveDeps.set(pkg.name, [...transitiveWorkspaceDeps(pkg.workspaceDeps, workspace.byName, pkg.name)]);
   }
-  return { root: workspace.root, ordered, planDeps, transitiveDeps };
+  return { root: workspace.root, ordered, planDeps, transitiveDeps, rootIncompleteGaps };
 }

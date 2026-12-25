@@ -96,10 +96,11 @@ export function measure({ plans, root, revert, restore, assertClean, timeoutMs, 
   log('\n[1/3] baseline: running the branch\'s own tests, unmodified');
   if (cheap.length === 0) log('  (no node/cargo/pytest/typecheck plan; only the browser observer below can witness)');
   const rawCheapBaseline = cheap.map((plan) => runPlan(plan, root, 'baseline', log, timeoutMs));
+  const baselineByPlan = new Map(cheap.map((plan, i) => [plan, rawCheapBaseline[i]]));
   const preSnapshot = revertedPaths.length > 0 ? snapshotWorkspaceGraph(root) : null;
   log('\n[2/3] reverting the production change');
   revert();
-  const distSync = syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot, timeoutMs, onRestore, log });
+  const distSync = syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot, baselineByPlan, timeoutMs, onRestore, log });
   log('\n[3/3] re-running the same tests with production reverted');
   const rawCheapReverted = cheap.map((plan) => runPlan(plan, root, 'reverted', log, timeoutMs));
   const extraGaps = [];

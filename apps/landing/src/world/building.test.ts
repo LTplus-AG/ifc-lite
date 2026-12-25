@@ -69,7 +69,7 @@ test('a level does not wait for the shaders of another one', async () => {
   await rest;
 });
 
-test('a shader that never says it is done holds a level back for ten seconds, whatever the timers do', async (t) => {
+test('a shader that never says it is done holds a level back for a minute, whatever the timers do', async (t) => {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   const renderer = card();

@@ -12,7 +12,7 @@ import type { Camera, Material, Object3D, WebGLRenderer, WebGLRenderTarget } fro
 export type Card = Pick<WebGLRenderer, 'compile' | 'getRenderTarget' | 'setRenderTarget' | 'properties'>;
 
 /** Milliseconds a build is waited for. A shader that never says it is done must not keep a level from being shown. */
-export const LONGEST = 10_000;
+export const LONGEST = 60_000;
 
 const running = new Map<object, Promise<unknown>>();
 

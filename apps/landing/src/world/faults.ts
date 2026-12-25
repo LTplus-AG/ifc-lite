@@ -2,12 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** So many frames in a row may break before the picture is given up. */
+/** The picture is given up once so many frames in a row have broken, */
 export const ROW = 3;
+/** and for so many milliseconds. Whoever only passes a level that cannot be drawn comes out on its other side. */
+export const LONG = 2000;
 
 /** Errors while drawing. One bad frame may pass, but when every frame breaks the picture would stand frozen for good. */
 export class Faults {
   private row = 0;
+  private since = 0;
 
   constructor(private readonly onEnd: (reason: string) => void) {}
 
@@ -18,11 +21,14 @@ export class Faults {
       this.row = 0;
       return false;
     } catch (error) {
+      const now = performance.now();
+      if (this.row === 0) this.since = now;
       this.row += 1;
-      console.error('[world] a frame broke', error);
-      if (this.row < ROW) return true;
-      this.onEnd(`The picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`);
-      return false;
+      const over = this.row >= ROW && now - this.since >= LONG;
+      // Not every one of them: two seconds are more than a hundred frames.
+      if (this.row === 1 || over) console.error('[world] a frame broke', error);
+      if (over) this.onEnd(`The picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`);
+      return !over;
     }
   }
 }

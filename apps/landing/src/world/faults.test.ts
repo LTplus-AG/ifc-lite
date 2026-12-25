@@ -4,28 +4,43 @@
 
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
-import { Faults, ROW } from './faults.js';
+import { Faults, LONG, ROW } from './faults.js';
 
 const bad = (): void => { throw new Error('no draw'); };
 const good = (): void => undefined;
-beforeEach((t) => { mock.method(console, 'error', () => undefined); if ('after' in t) t.after(() => mock.restoreAll()); });
+let now = 0;
+beforeEach((t) => {
+  now = 5000;
+  mock.method(console, 'error', () => undefined);
+  mock.method(performance, 'now', () => now);
+  if ('after' in t) t.after(() => mock.restoreAll());
+});
 
-test('a frame that breaks is followed by another try, and the picture is given up after three in a row', () => {
+test('when every frame breaks the picture is given up, after two seconds and not before', () => {
   const told: string[] = [];
   const faults = new Faults((reason) => told.push(reason));
-  for (let i = 1; i < ROW; i += 1) assert.equal(faults.during(bad), true);
+  for (const end = now + LONG; now < end; now += 16) assert.equal(faults.during(bad), true);
   assert.deepEqual(told, []);
+  now = 5000 + LONG;
   assert.equal(faults.during(bad), false);
   assert.equal(told.length, 1);
   assert.match(told[0], /no draw/);
 });
 
-test('one good frame in between, and the count begins again', () => {
+test('on a slow machine two seconds are not enough, it takes three frames', () => {
+  const told: string[] = [];
+  const faults = new Faults((reason) => told.push(reason));
+  for (let i = 1; i < ROW; i += 1, now += LONG) assert.equal(faults.during(bad), true);
+  assert.deepEqual(told, []);
+  assert.equal(faults.during(bad), false);
+  assert.equal(told.length, 1);
+});
+
+test('whoever passes a level that cannot be drawn goes on: one good frame, and both counts begin again', () => {
   const told: string[] = [];
   const faults = new Faults((reason) => told.push(reason));
   for (let i = 0; i < 20; i += 1) {
-    faults.during(bad);
-    faults.during(bad);
+    for (const end = now + LONG; now < end; now += 16) faults.during(bad);
     assert.equal(faults.during(good), false);
   }
   assert.deepEqual(told, []);

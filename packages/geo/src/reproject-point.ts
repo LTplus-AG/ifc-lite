@@ -38,12 +38,13 @@ export interface PointReprojector {
  * or replaced later.
  */
 function namesForeignGrid(name: string, registered: unknown): boolean {
-  const grids: unknown = typeof registered === 'object' && registered !== null
-    ? Reflect.get(registered, 'nadgrids')
-    : /\+nadgrids=([^\s+]*)/i.exec(name)?.[1];
-  if (!grids) return false;
-  return typeof grids !== 'string'
-    || grids.split(',').some((grid) => grid !== '@null' && !isPrecisionGrid(grid.replace(/^@/, '')));
+  const own = (grids: string) => grids.split(',').every((grid) => grid === '@null' || isPrecisionGrid(grid.replace(/^@/, '')));
+  if (typeof registered === 'object' && registered !== null) {
+    const grids: unknown = Reflect.get(registered, 'nadgrids');
+    return Boolean(grids) && !(typeof grids === 'string' && own(grids));
+  }
+  // Repeated or unusual parameters count as foreign, whichever of them proj4 uses.
+  return /nadgrids/i.test(name.replace(/\+nadgrids=([^\s+]+)(?=\s|$)/g, (parameter, grids: string) => (own(grids) ? '' : parameter)));
 }
 
 /**

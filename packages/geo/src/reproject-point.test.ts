@@ -252,6 +252,18 @@ describe('compiled point projection: what is loaded between two runs', () => {
     });
   }
 
+  it('uses the replacement of a datum grid that a second parameter of a plain definition names', async () => {
+    const definition = '+proj=utm +zone=32 +ellps=bessel +nadgrids=@null +nadgrids=late-second-grid +units=m +no_defs';
+    await loadGrid('late-second-grid', 30);
+    const crs = await createCrsEngine({ loaders: { epsgDefinition: async () => definition } }).resolveCrs({ epsg: 999994 });
+    assert.ok(crs);
+    const first = crs.toWgs84(point);
+    Reflect.apply(Reflect.get(proj4, 'nadgrid'), proj4, ['late-second-grid', constantShiftGrid(60, 0)]);
+    const second = crs.toWgs84(point);
+    assert.deepEqual(second, proj4(definition, 'WGS84', point));
+    assert.ok(first && second && Math.abs(second[1] - first[1] - 30 / 3600) < 1e-6);
+  });
+
   it('uses a registered definition that is changed in place', async () => {
     await withRegistered('+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs', async (crs, expected, key) => {
       const before = crs.toWgs84(point);

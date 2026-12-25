@@ -8,27 +8,6 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Run-scoped rule-engine applicability and entity read cache (#15259)
-
-**Shipped win, identical validation output.** Above a small rule-count threshold
-when at least one applicability block repeats (and no target model carries a
-live `mutationView`), `runRuleSet` keeps a single-run cache of repeated
-applicability results (skipping host-callback and non-serializable blocks,
-replaying exact progress events, and yielding on multi-chunk hits so timer
-cancellation stays responsive) and per-entity on-demand reads (merged property
-sets, type-level quantities, attributes, materials, and classifications), keyed
-per `IfcDataStore` and discarded when the run ends. Type property sets and own
-quantities were dropped after ablation showed no net gain. Failed reads are
-never stored, so repeated failing rules report the same errors. Property sets are
-the largest reads and grow with the model, so the run keeps at most a
-fixed number of properties and list entries and reads the rest per rule, as before.
-
-Lesson: caching extracted per-entity object graphs unconditionally slows down
-small or non-overlapping rule sets through extra old-space GC promotion;
-requiring both a small rule-count threshold and at least one repeated
-applicability block keeps non-overlapping runs on the exact uncached path while
-capturing the full speedup on repeated packs without a separate planner.
-
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
@@ -1271,6 +1250,27 @@ Lessons:
   1.79 MB on FZK). Recovery and release now clear them, and a finalize after a loss rebuilds from CPU.
 - **What still falls back.** Buckets whose fragments are f32, mostly thin members that fail the #9068 collapse
   check (skolebygg: 105 of 426). They would need a per-entity collapse verdict carried with each fragment.
+
+## Run-scoped rule-engine applicability and entity read cache (#15259)
+
+**Shipped win, identical validation output.** Above a small rule-count threshold
+when at least one applicability block repeats (and no target model carries a
+live `mutationView`), `runRuleSet` keeps a single-run cache of repeated
+applicability results (skipping host-callback and non-serializable blocks,
+replaying exact progress events, and yielding on multi-chunk hits so timer
+cancellation stays responsive) and per-entity on-demand reads (merged property
+sets, type-level quantities, attributes, materials, and classifications), keyed
+per `IfcDataStore` and discarded when the run ends. Type property sets and own
+quantities were dropped after ablation showed no net gain. Failed reads are
+never stored, so repeated failing rules report the same errors. Property sets are
+the largest reads and grow with the model, so the run keeps at most a
+fixed number of properties and list entries and reads the rest per rule, as before.
+
+Lesson: caching extracted per-entity object graphs unconditionally slows down
+small or non-overlapping rule sets through extra old-space GC promotion;
+requiring both a small rule-count threshold and at least one repeated
+applicability block keeps non-overlapping runs on the exact uncached path while
+capturing the full speedup on repeated packs without a separate planner.
 
 ## LOD1 cell table on typed arrays (#9685)
 

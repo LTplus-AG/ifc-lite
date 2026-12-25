@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 import { act, useState } from 'react';
+import { PropertyValueType } from '@ifc-lite/data';
 import { buildImageManifest } from '@ifc-lite/oci';
 import { advance, cleanup, click, render, type, waitFor } from '@/test/render';
 import { editedRegistryModel } from '@/test/registry-model-fixture';
@@ -19,6 +20,7 @@ import { startServer, closeAll, send, sha256, type Handler } from '../../../../.
 import { pushRegistry } from '../../../../../packages/oci/test/push-registry.js';
 import { installRegistryPopup, registryCallback } from '@/test/registry-oauth-fixture';
 import { useViewerStore } from '@/store';
+import { toast } from '@/components/ui/toast';
 import { OciPushTo } from './OciPushTo';
 import { SourcesPanel } from './SourcesPanel';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
@@ -228,6 +230,37 @@ test('Push to confirms ambiguous uploads after target changes and remount withou
   assert.equal(ui.querySelectorAll('a[href^="/open-artifact"]').length, 2);
   assert(registry.requests.some(request => request.url === next));
   assert(registry.requests.every(request => request.url !== '/v2/_catalog'));
+});
+
+for (const confirmed of [true, false]) test(`Push to names a value the pushed file holds without its unit${confirmed ? '' : ', once a repeated confirmation succeeds'} (#14672)`, async t => {
+  const model = await editedRegistryModel();
+  model.view.setProperty(model.wall, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  const kept = t.mock.method(toast, 'persistentInfo', () => {});
+  const fixture = pushRegistry({ repository: 'project/model', accept: token => token === 'Bearer repository-token', manifestStatus: () => confirmed ? 201 : 502 });
+  const registry = await startServer(allowBrowser(fixture.handler));
+  const scope = 'repository:project/model:pull repository:project/model:push';
+  const connection = { name: 'Primary store', registry: registry.origin, authorization_server: 'https://identity.example.test', client_id: 'ifc-lite' };
+  saveRegistryConnection(connection);
+  useHandoffWorkspace.setState({ repositorySession: resourceSession({
+    access_token: 'repository-token', token_type: 'Bearer', expires_in: 300, scope,
+  }, connection, scope) });
+  const ui = render(<OciPushTo onBusyChange={() => {}} />);
+  const button = (label: string) => [...ui.querySelectorAll('button')].find(item => item.textContent === label);
+  await waitFor(() => button('Push to…') !== undefined, 'the file-store controls should load');
+  for (const [suffix, value] of [['-folder', 'project/model'], ['-version', 'model-v1']]) {
+    const field = ui.querySelector<HTMLInputElement>(`input[id$="${suffix}"]`);
+    assert(field);
+    type(field, value);
+  }
+  click(button('Push to…')!);
+  if (!confirmed) {
+    await waitFor(() => button('Retry confirmation') !== undefined, 'the acknowledgement should be ambiguous');
+    assert.equal(kept.mock.callCount(), 0, 'nothing is known to be saved yet');
+    click(button('Retry confirmation')!);
+  }
+  await waitFor(() => ui.textContent?.includes('Open saved version') === true, 'the push still completes');
+  assert.equal(kept.mock.callCount(), 1);
+  assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
 });
 
 test('browsing reauthorizes after the saved file store changes while Cloud Sources is closed (#9638)', async () => {

@@ -61,6 +61,7 @@ export {
 export { Ifc5Exporter, type Ifc5ExportOptions, type Ifc5ExportResult } from './ifc5-exporter.js';
 export type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
 export type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
+export { resolveIfc5Georeference, type Ifc5Georeference, type Ifc5GeoreferenceInput, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 export {
   exportIfcxToStep,
   type IfcxToStepOptions,

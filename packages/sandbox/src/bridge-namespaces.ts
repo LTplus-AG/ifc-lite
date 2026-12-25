@@ -115,6 +115,10 @@ export interface BridgeCallContext {
   sandboxSessionId: string;
   appendUiSurface?: AppendUiSurface;
   jsonBridgeArguments?: boolean;
+  /** Adds a warning to the script's own log, within its budget: a warning of the host is no use to it in the host's console. */
+  logWarning?: (message: string) => void;
+  /** The host's `SandboxConfig.onExportWarnings`. */
+  onExportWarnings?: (warnings: readonly string[]) => void;
   /**
    * Cancellation for host work this call starts (#2419), aborted when the run
    * stops waiting (`timeoutMs`) and when the sandbox is disposed. An async

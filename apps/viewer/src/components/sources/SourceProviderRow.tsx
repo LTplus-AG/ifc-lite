@@ -156,18 +156,18 @@ export function SourceProviderRow({
   return (
     <li className={`rounded-lg border bg-background ${expanded ? 'border-primary/40' : ''}`}>
       <div className="flex items-center gap-1 p-2">
-        <PlainButton className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1.5 text-left hover:bg-accent disabled:cursor-default"
+        <PlainButton className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-md p-1.5 text-left hover:bg-accent disabled:cursor-default"
           disabled={!canBrowse || browseDisabled} onClick={onBrowse} aria-expanded={expanded}
           aria-label={t('sources.sourceProviderRow.browseAria', { title: manifest.title })}>
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted">
             {iconUrl ? <img src={iconUrl} alt="" className="h-5 w-5 object-contain" />
               : <Cloud className="h-5 w-5 text-muted-foreground" aria-hidden />}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">{manifest.title}</span>
-            <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+          <span className="grow shrink basis-28 min-w-0">
+            <span className="block break-words wrap-anywhere text-sm font-medium">{manifest.title}</span>
+            <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               {canBrowse && <CheckCircle2 className="h-3 w-3 shrink-0 text-ok" aria-hidden />}
-              {identityLabel ?? t(canBrowse ? 'sources.workspace.ready' : 'sources.workspace.notConnected')}
+              <span className="min-w-0 truncate">{identityLabel ?? t(canBrowse ? 'sources.workspace.ready' : 'sources.workspace.notConnected')}</span>
             </span>
             <SourceLoadedBadge providerId={manifest.name} />
           </span>

@@ -45,6 +45,7 @@ export type {
 export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
+export { resolveNodePaths } from './composition-paths.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';
 export { bakeLayers, type BakeOptions } from './bake.js';
 export {
@@ -82,6 +83,7 @@ export {
 } from './pointcloud-extractor.js';
 export { buildHierarchy } from './hierarchy-builder.js';
 export { IFCX_LENGTH_UNIT_SCALE } from './units.js';
+export { checkIfcxGeoreference, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxGeoreference } from './georeference.js';
 export {
   findTraversalRoots,
   findTraversalSeeds,

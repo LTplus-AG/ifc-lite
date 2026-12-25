@@ -16,6 +16,7 @@ import type { PropertyValue } from '@ifc-lite/collab';
 import { mirrorRoofMeasurements } from './mutation-roof-measurements.js';
 import { roomPropertyApi } from '@/lib/collab/room-property-api.js';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { rememberRemesh } from '@/lib/remesh/remesh-registry.js';
@@ -73,7 +74,7 @@ function mirrorRoofHistoryDefinition(store: ModellingStore, modelId: string, id:
         { ...previous, type: previous?.type ?? (typeof value === 'string' ? 'IfcText' : 'IfcReal'), value });
     }
     const target = modelEditTarget(state, modelId);
-    if (target) mirrorRoofMeasurements(store, target, id, view);
+    if (target) noteSentTogether(() => mirrorRoofMeasurements(store, target, id, view));
   } catch (error) {
     // History has already restored the local view. Restore every shared field
     // touched so a partial Yjs publication cannot leave stale roof metadata.

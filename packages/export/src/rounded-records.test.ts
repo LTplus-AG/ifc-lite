@@ -211,6 +211,20 @@ describe('whole numbers in edited records of a STEP export (#14819)', () => {
     }
   });
 
+  it('names a refused edit, a rounded value and a lost unit of one set once each (#14672)', async () => {
+    const edit = (view: MutablePropertyView): void => {
+      view.setAttribute(LAYERS, 'Colour', 'red');
+      view.renameProperty([WALL], { psetName: 'Pset_A', propName: 'Layers' }, { psetName: 'Pset_A', propName: 'New' });
+      view.setProperty(WALL, 'Pset_A', 'Rows', 2.5, PropertyValueType.Integer);
+      view.setProperty(WALL, 'Pset_A', 'Long', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    };
+    for (const { stats } of [await exportEdited(edit), await mergeEdited('IFC4', edit)]) {
+      for (const text of ['attribute Colour not written', ' was written as ', 'The unit "furlong" could not be written']) {
+        expect(stats.warnings.filter((warning) => warning.includes(text)), text).toHaveLength(1);
+      }
+    }
+  });
+
   it('lists the change in a file of another IFC version', async () => {
     for (const schema of ['IFC2X3', 'IFC4X3'] as const) {
       const { file, changed } = await exportEdited((view) => view.setPositionalAttribute(LAYERS, 2, integer(2.5)), { schema });

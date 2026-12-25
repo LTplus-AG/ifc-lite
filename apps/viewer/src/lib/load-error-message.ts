@@ -47,6 +47,7 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
   const subject = fileName ? `"${fileName}"` : 'the model';
   switch (kind) {
     case 'wasm_engine_load':
+    case 'chunk_load_failed':
       return translate('viewerShell.missingFile.message');
     case 'wasm_simd_unsupported':
       return translate('viewportLighting.container.loadErrorCard.wasmSimdUnsupported');

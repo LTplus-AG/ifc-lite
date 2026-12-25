@@ -158,6 +158,11 @@ export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: nu
   return replaced;
 }
 
+/** What a writer reports for each record {@link replacedRecords} drops, in the words of the Rust writer. */
+export function repeatedIdWarning(id: number): string {
+  return `Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`;
+}
+
 /**
  * The records of a source `index` that `StepExporter` writes, in source order
  * ({@link inSourceOrder}): the order readers list an element's property sets in,
@@ -166,7 +171,7 @@ export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: nu
  * ordered index look unordered and be sorted.
  *
  * A repeated express id keeps its last record ({@link replacedRecords}), and each
- * record dropped is reported in `warnings`, in the words of the Rust writer.
+ * record dropped is reported in `warnings`.
  */
 export function* writtenSourceRecords(
   index: CompleteEntityIndex,
@@ -174,7 +179,7 @@ export function* writtenSourceRecords(
   warnings: string[],
 ): Generator<[number, ExportEntityRef]> {
   const replaced = replacedRecords(index, (id) => {
-    if (!isDeleted(id)) warnings.push(`Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`);
+    if (!isDeleted(id)) warnings.push(repeatedIdWarning(id));
   });
   for (const entry of inSourceOrder(index)) {
     if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;

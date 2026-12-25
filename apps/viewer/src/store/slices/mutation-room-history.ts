@@ -19,6 +19,7 @@ import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import type { ViewerState } from '../index.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { noteOrigin } from '@/lib/collab/sent-edits.js';
 
 interface ValueTypes { type: PropertyValueType; dataType?: string }
 type Session = NonNullable<ViewerState['collabSession']>;
@@ -67,10 +68,21 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
+/** Note a move the room took. It holds the element's placement, while the edits are on placement records of their own,
+ * several in one batch. */
+export function noteMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined, sent: boolean | void): void {
+  const view = state.getMutationView(modelId);
+  if (!sent || !mutation || !view) return;
+  const batch = state.mutationBatchTags.get(mutation.id);
+  const mates = batch === undefined ? [] : (state.undoStacks.get(modelId) ?? []).filter(({ id, type }) =>
+    type === 'UPDATE_POSITIONAL_ATTRIBUTE' && state.mutationBatchTags.get(id) === batch);
+  noteOrigin(view, [mutation, ...mates].map(({ id }) => id), 'sent');
+}
+
 /** Mirror a move into the room and record it against its mutation, so its undo and redo move the room's copy too. */
 export function publishMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
   entityId: number, delta: readonly [number, number, number]): void {
-  state.mirrorPlacementEdit(modelId, entityId, [delta[0], delta[1], delta[2]]);
+  noteMove(state, modelId, mutation, state.mirrorPlacementEdit(modelId, entityId, [delta[0], delta[1], delta[2]]));
   const session = mirroredSession(state, modelId);
   if (!session || !mutation) return;
   // History holds the committed copy of an atomic edit's mutation, so the record goes on that one, found by id from
@@ -103,6 +115,10 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     // entity's payload, a select or a reference slot. An unset prior publishes `$`, as clearing the attribute does.
     if (edit.attributePrior === undefined) return false;
     state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
+    return true;
+  }
+  if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {
+    if (psetName) state.mirrorPropertySet(modelId, entityId, psetName);
     return true;
   }
   if (!psetName || !propName) return true;

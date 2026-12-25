@@ -54,12 +54,13 @@ export const QUANTITY_TYPE_UNIT: Record<number, { unitType: string; defaultSymbo
 /**
  * Resolve the display unit symbol for a quantity's `QuantityType`. Returns
  * `null` for Count (and any unrecognized type); otherwise prefers the file's
- * declared unit for that unit-type and falls back to the SI default symbol.
+ * declared unit for that unit-type and falls back to the SI default symbol,
+ * unless the unit is known to be unreadable: then there is none to show.
  */
 export function formatQuantityUnit(quantityType: number, projectUnits: ProjectUnits): string | null {
   const entry = QUANTITY_TYPE_UNIT[quantityType];
   if (!entry) return null;
-  return projectUnits.resolvedForUnitType(entry.unitType)?.symbol ?? entry.defaultSymbol;
+  return projectUnits.unitForType(entry.unitType, entry.defaultSymbol)?.symbol ?? null;
 }
 
 /** Result of resolving a value's display: the unit symbol to render (the
@@ -142,7 +143,8 @@ export function resolveQuantityDisplay(
     if (option) {
       const fileUnit = explicit && quantity
         ? { symbol: quantity.explicitUnit!, siScale: quantitySiScale(quantity, projectUnits) }
-        : projectUnits.resolvedForUnitType(entry.unitType) ?? { symbol: entry.defaultSymbol, siScale: 1.0 };
+        : projectUnits.unitForType(entry.unitType, entry.defaultSymbol);
+      if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(entry.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };
     }

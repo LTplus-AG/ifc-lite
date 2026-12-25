@@ -57,6 +57,15 @@ export function referencedExpressIds(
   return ids;
 }
 
+/** A value of a file record as an edit writes it: the parser reads a reference as its bare number, `20` for `#20`. A
+ * number of its own is typed where references are allowed too, and stays: `['IFCMONETARYMEASURE', 5]`. */
+export function withStepReferences(value: unknown, mayRefer: boolean): unknown {
+  if (!mayRefer) return value;
+  if (typeof value === 'number') return `#${value}`;
+  if (!Array.isArray(value) || (typeof value[0] === 'string' && /^IFC/i.test(value[0]))) return value;
+  return value.map((item) => withStepReferences(item, true));
+}
+
 interface TransformFrame {
   value: unknown;
   depth: number;
@@ -127,6 +136,14 @@ export function encodeRoomAttributeEdit(
     ? referenceAttributeSlotsForStore(store, entityType)[index] ?? false
     : false;
   return encodeRoomAttributeValue(store, value, allowsReferences);
+}
+
+/** The room paths a reference attribute, or a list of references, points at. */
+export function roomReferencePaths(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).flatMap((item) => {
+    const path = item && typeof item === 'object' ? (item as Record<string, unknown>)[PATH_KEY] : undefined;
+    return typeof path === 'string' ? [path] : [];
+  });
 }
 
 /** Resolve stable room paths into this recipient's local STEP ID space. */

@@ -68,9 +68,14 @@ export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
+  resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
+export { measureUnitTypes } from './project-units-symbols.js';
+export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 export {
   extractProjectUnits,
   measureUnit,
@@ -293,6 +298,9 @@ export async function parseAuto(
 }
 
 export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
+export { editedQuantityUnit, quantityUnitNeed, unitChoices, type UnitChoice, type UnitChoices, type UnitNeed, type UnitScope } from './unit-choice.js';
+export { editsInSets, quantitySetsUnchanged, type QuantityUnitEdit } from './quantity-journal-match.js';
 export { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError, assertWasmSourceSize } from './wasm-source-limit.js';
 
 export { buildTabularDataStore, type TabularStoreMeta, type TabularStoreTables } from './tabular-data-store.js';

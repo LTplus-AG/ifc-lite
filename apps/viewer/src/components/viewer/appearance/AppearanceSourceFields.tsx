@@ -30,11 +30,11 @@ export function AppearanceSourceFields(props: Pick<AppearancePanelViewProps,
         const file = event.dataTransfer?.files[0];
         if (!disabled && file) props.onUpload(file);
       }}>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-background">
           {source?.thumbnailUrl ? <img src={source.thumbnailUrl} alt="" className="h-full w-full object-cover" /> : <ImagePlus className="h-5 w-5 text-muted-foreground" aria-hidden="true" />}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="grow shrink basis-32 min-w-0">
           <p className="truncate text-xs font-medium" title={source?.name}>{source?.name ?? (props.allowPdf ? t('appearance.sourceFields.addImageOrPdf') : t('appearance.sourceFields.addImageToBegin'))}</p>
           <p className="mt-0.5 text-2xs text-muted-foreground">{source ? t('appearance.sourceFields.dimensionsPx', { width: formatLocaleNumber(locale, source.width), height: formatLocaleNumber(locale, source.height) }) : props.allowPdf ? t('appearance.sourceFields.dropPdfHint') : t('appearance.sourceFields.dropImageHint')}</p>
           <Button type="button" variant="ghost" size="sm" className="mt-1 h-7 px-0 text-primary" disabled={disabled} onClick={() => picker.current?.click()}>

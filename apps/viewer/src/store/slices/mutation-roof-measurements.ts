@@ -6,6 +6,7 @@ import type { PropertyValue } from '@ifc-lite/collab';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { roomPropertyApi } from '@/lib/collab/room-property-api.js';
+import { noteSent, type SentPart } from '@/lib/collab/sent-edits.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import type { ModelEditTarget, ModellingStore } from './mutation-modelling-records.js';
 
@@ -18,6 +19,7 @@ export function mirrorRoofMeasurements(store: ModellingStore, target: ModelEditT
   if (!session || !roomSlotFor(state, target.modelId)) return;
   const api = roomPropertyApi(), saved: Saved[] = [];
   const parts = getFootprintRoofPlaneParts(target.dataStore, view, roofId);
+  const sent = (id: number, part: SentPart) => noteSent(() => store.getState().getMutationView(target.modelId), target.dataStore, id, part);
   const rollback = () => {
     for (const previous of [...saved].reverse()) {
       try {
@@ -39,11 +41,13 @@ export function mirrorRoofMeasurements(store: ModellingStore, target: ModelEditT
       for (const quantity of quantities) {
         saved.push({ path, kind: 'quantity', set, name: quantity.name, value: api.getQuantityValue(session.doc, path, set, quantity.name) });
         api.setQuantityValue(session.doc, path, set, quantity.name, quantity.value);
+        sent(id, { kind: 'quantity', set, name: quantity.name });
       }
       const netNames = id === roofId ? ['NetArea'] : ['NetArea', 'NetVolume'];
       for (const name of netNames) if (!quantities.some(quantity => quantity.name === name)) {
         saved.push({ path, kind: 'quantity', set, name, value: api.getQuantityValue(session.doc, path, set, name) });
         api.deleteQuantityValue(session.doc, path, set, name);
+        sent(id, { kind: 'quantity', set, name });
       }
       if (id === roofId) continue;
       const pitch = view.getForEntity(id).find(p => p.name === 'Pset_SlabCommon')?.properties.find(p => p.name === 'PitchAngle');
@@ -52,6 +56,7 @@ export function mirrorRoofMeasurements(store: ModellingStore, target: ModelEditT
         value: structuredClone(api.getPropertyValue(session.doc, path, 'Pset_SlabCommon', 'PitchAngle')) });
       api.setPropertyValue(session.doc, path, 'Pset_SlabCommon', 'PitchAngle',
         { type: 'IfcPlaneAngleMeasure', value: pitch.value, source: 'derived' });
+      sent(id, { kind: 'property', set: 'Pset_SlabCommon', name: 'PitchAngle' });
     }
   } catch (error) {
     rollback();

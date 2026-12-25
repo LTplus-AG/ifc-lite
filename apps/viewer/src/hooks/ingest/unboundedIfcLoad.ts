@@ -9,6 +9,7 @@ import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
 import { refusalFrom, shownRefusal } from '../../lib/refusal.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { lengthUnitFailure } from '../../lib/unbounded/length-unit-refusal.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
 import { captureCameraPose, UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
@@ -147,13 +148,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     session.dispose();
   };
   const fail = (error: Error) => {
-    const storage = storageFailure(error);
-    const message = storage ? resolve(storage.key) : shownRefusal(refusalFrom(error));
+    const unit = lengthUnitFailure(error);
+    const known = unit ?? storageFailure(error);
+    const message = known ? resolve(known.key) : shownRefusal(refusalFrom(error));
     if (owns()) {
       useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
         interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
     }
-    args.onError(message, storage?.code ?? 'unbounded_error');
+    args.onError(message, known?.code ?? 'unbounded_error', unit?.retry);
   };
   signal.addEventListener('abort', dispose, { once: true });
   try {
@@ -167,6 +169,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onProgress(phase, percent) {
         if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
+      },
+      onUnshown(streamingUnshown) {
+        if (owns()) useViewerStore.getState().updateModel(modelId, { streamingUnshown });
       },
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
         if ((!published && (!isCurrent() || signal.aborted)) || !owns()) return dispose();
@@ -188,6 +193,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none', mixedProjectUnits: undefined,
+          // A changed file is indexed anew, and what was known about the old one no longer holds.
+          streamingUnshown: undefined,
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         fittedPose = readPose();
@@ -198,7 +205,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds, frame }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -220,6 +227,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
+        if (unreadStoreys) toast.info(resolve('notices.load.unreadStoreys', { count: unreadStoreys }));
         activeRenderer.requestRender();
         if (streamedStore) {
           reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {
@@ -257,7 +265,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       return 'fallback';
     }
     if (!isCurrent() || signal.aborted) throw error;
-    if (error instanceof Error && storageFailure(error)) {
+    if (error instanceof Error && (lengthUnitFailure(error) || storageFailure(error))) {
       fail(error);
       args.settle();
       return 'handled';

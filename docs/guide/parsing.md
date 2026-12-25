@@ -115,6 +115,8 @@ try {
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
 
+`store.dropCensus` counts the records the load kept and skipped, per class. A store from `WorkerParser` carries the same census as a direct parse. When the field is absent, the counts are unknown: do not read that as "nothing was skipped".
+
 ## Client-Side Parsing
 
 ### Basic Parsing
@@ -526,6 +528,26 @@ stored inputs win. The IFCX exporters (`Ifc5Exporter` with
 `onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
 these values under a `user::` prefix, so their file reopens with an ordinary,
 editable `User IfcxParam_Values` set.
+
+Express ids are given in document order, so an entity can get another id when
+the document changes. An application that reads a changing document again and
+holds selections or meshes by id passes the ids given so far as `knownIds`:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+
+const knownIds = new Map<string, number>();
+async function read(buffer: ArrayBuffer) {
+  const result = await parseIfcx(buffer, { knownIds });
+  for (const [path, id] of result.pathToId) knownIds.set(path, id);
+  return result;
+}
+```
+
+A known path keeps its id, and every other entity gets a number above all of
+them, so the id of a deleted entity is not given out again. The parser throws a
+`RangeError` for an id that is given twice or is not a whole number from 1 to
+2147483647. `parseFederatedIfcx` takes the same option.
 
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
@@ -1090,6 +1112,8 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
 ## Error Handling
@@ -1242,7 +1266,11 @@ quantity classes or unreadable values also produce unavailable coverage. Explici
 quantity units use the same canonical resolver with current native records,
 including newly allocated unit entities. Unreadable/deleted/unsupported units,
 cycles, or more than 512 unit dependency reads refuse current coverage instead
-of falling back to an obsolete scale or default SI. Source-only reads retain
+of falling back to an obsolete scale or default SI. That concerns the units of
+the records. A unit that an edit of the type's own quantity names is read as STEP
+export writes it: the file's unit of that kind and size, or a standard unit. If
+the export cannot write it, only that quantity has `explicitUnitUnresolved`: its
+value is shown, but must not be used in a calculation. Source-only reads retain
 their existing unit conventions.
 
 ```typescript
@@ -1343,17 +1371,15 @@ The Type quantity journal projection preserves native quantity-set order when
 replacing an existing GUID-owned set, so the live volume basis and saved model
 use the same first matching quantity. New definitions follow existing sets.
 
-`findSourceProjectLengthUnit` and `normalizeMapUnitName` expose the STEP
-writer's existing replacement-unit eligibility to canonical reader consumers.
-The resolver uses the first effective source `IfcProject`, its source
+`findSourceProjectLengthUnit` finds a length unit of the project by its name in
+the file as it was read, without the session's edits. To find the unit an edit
+names, use `unitChoices`, which reads the project and its units as the session
+has them. `normalizeMapUnitName` spells a name the way both compare it.
+The source resolver uses the first effective source `IfcProject`, its source
 `UnitsInContext`, and source assigned length units. Deleted units, unassigned
 units, overlay-created units, and unsupported labels cannot supply a source
 replacement reference. Labels compare whole canonical unit names rather than
 substrings; the physical scale is retained.
-
-This lower layer shares the existing STEP writer resolver without changing
-its accepted replacement units. Type quantity journal projection consumes it
-in the subsequent fix for #7355.
 
 Pass current effective `IfcProject` ids as `projectIds`, excluding deleted or
 retyped projects with the canonical `iterateEffectiveEntities` inventory. The

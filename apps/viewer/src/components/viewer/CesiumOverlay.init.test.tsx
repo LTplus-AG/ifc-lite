@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { cleanup, render, waitFor } from '@/test/render';
+import { cleanup, render, renderCommits, waitFor } from '@/test/render';
+import { stubTerrainTiles } from '@/test/terrain-tiles';
 import {
   pendingCustomTilesets,
   pendingTerrain,
@@ -249,4 +250,144 @@ test('renders warning output chips when custom basemap or custom tileset URL is 
     'missing custom 3D tileset warning output rendered',
   );
   assert.match(hudHost!.querySelector('output')?.textContent ?? '', /No custom 3D Tiles URL is configured/);
+});
+
+test('the suggested ground height comes from the open terrain and stays the same in every view (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  const roof = () => 999;
+  try {
+    // Without an ion token the overlay reaches `ready` without waiting for a terrain provider.
+    useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: '', cesiumTerrainEnabled: false,
+      cesiumTerrainHeight: null, cesiumTerrainSaveHeight: null });
+    // The surface this view shows is a roof, which the suggestion must never read.
+    const push = stubViewers.push.bind(stubViewers);
+    stubViewers.push = (...added) => {
+      for (const viewer of added) {
+        Object.assign(viewer.scene, { sampleHeightSupported: true, sampleHeight: roof, sampleHeightMostDetailed: async () => [{ height: roof() }] });
+        Object.assign(viewer.scene.globe, { getHeight: roof });
+      }
+      return push(...added);
+    };
+    render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
+    const suggestion = () => {
+      const { cesiumTerrainHeight, cesiumTerrainSaveHeight } = useViewerStore.getState();
+      return { cesiumTerrainHeight, cesiumTerrainSaveHeight };
+    };
+    await waitFor(() => suggestion().cesiumTerrainHeight !== null, 'a ground height is suggested');
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+    act(() => useViewerStore.getState().setCesiumDataSource('custom'));
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 }, 'another view leaves it alone');
+    await waitFor(() => stubViewers.length === 2, 'the other view is built');
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+  } finally {
+    Reflect.deleteProperty(stubViewers, 'push');
+    tiles.restore();
+  }
+});
+
+/** The 3D world on a base map that needs no token, with nothing known about the ground. */
+function openWorld(conversion: MapConversion) {
+  useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: '', cesiumTerrainEnabled: false,
+    cesiumTerrainHeight: null, cesiumTerrainSource: null, cesiumTerrainSaveHeight: null, cesiumTerrainClipY: null, cesiumGlobePlacementStatus: null });
+  return <CesiumOverlay mapConversion={conversion} projectedCRS={TEST_PROJECTED_CRS} />;
+}
+
+test('a silent terrain host does not hold back the 3D world, and its height is filled in when it comes (#14679)', async () => {
+  let answer!: () => void;
+  const tiles = stubTerrainTiles(545.5, { zoom: 16, answer: new Promise<void>((done) => { answer = done; }) });
+  try {
+    render(openWorld({ ...TEST_MAP_CONVERSION, eastings: 2610000 }));
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== null, 'the model is placed without the height');
+    assert.ok(tiles.zooms.length > 0, 'the height has been asked for');
+    assert.equal(useViewerStore.getState().cesiumTerrainSource, null, 'and is still outstanding');
+    const placed = useViewerStore.getState().cesiumGlobePlacementStatus;
+    await act(async () => { answer(); });
+    await waitFor(() => useViewerStore.getState().cesiumTerrainHeight !== null, 'the height is filled in');
+    const { cesiumTerrainHeight, cesiumTerrainSaveHeight, cesiumTerrainClipY, cesiumGlobePlacementStatus } = useViewerStore.getState();
+    assert.deepEqual([cesiumTerrainHeight, cesiumTerrainSaveHeight], [545.5, 545.5]);
+    assert.ok(cesiumTerrainClipY !== null && Math.abs(cesiumTerrainClipY - 145.5) < 0.01, `ground 145.5 m above the model, not ${cesiumTerrainClipY}`);
+    assert.equal(cesiumGlobePlacementStatus, placed, 'the model is not placed a second time');
+  } finally {
+    tiles.restore();
+  }
+});
+
+test('a late ground height leaves the height the user set meanwhile alone (#14679)', async () => {
+  let answer!: () => void;
+  const tiles = stubTerrainTiles(545.5, { zoom: 16, answer: new Promise<void>((done) => { answer = done; }) });
+  const before = useViewerStore.getState().georefMutations;
+  try {
+    const conversion = { ...TEST_MAP_CONVERSION, eastings: 2620000 };
+    useViewerStore.setState({ georefMutations: new Map([['m', { mapConversion: { orthogonalHeight: 500 } }]]) });
+    const typed = useViewerStore.getState().georefMutations;
+    const { rerender } = renderCommits(openWorld(conversion), () => null);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== null, 'the model is placed');
+    const first = useViewerStore.getState().cesiumGlobePlacementStatus;
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, orthogonalHeight: 500 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== first, 'the model is placed at the typed height');
+    await act(async () => { answer(); });
+    await waitFor(() => useViewerStore.getState().cesiumTerrainHeight !== null, 'the height is filled in');
+    const state = useViewerStore.getState();
+    assert.equal(state.georefMutations, typed, 'nothing is written to the georeference');
+    assert.ok(state.cesiumTerrainClipY !== null && Math.abs(state.cesiumTerrainClipY - 45.5) < 0.01, `measured from the typed height, not ${state.cesiumTerrainClipY}`);
+  } finally {
+    useViewerStore.setState({ georefMutations: before });
+    tiles.restore();
+  }
+});
+
+const suggested = () => {
+  const { cesiumTerrainHeight, cesiumTerrainSource, cesiumTerrainSaveHeight } = useViewerStore.getState();
+  return [cesiumTerrainHeight, cesiumTerrainSource, cesiumTerrainSaveHeight];
+};
+
+test('a ground height is not offered at a place the model has moved to while the 3D world was off (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  try {
+    render(openWorld({ ...TEST_MAP_CONVERSION, eastings: 2630000 }));
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    act(() => useViewerStore.getState().setCesiumEnabled(false));
+    assert.deepEqual(suggested(), [null, null, null], 'the switch forgets it');
+    cleanup();
+  } finally {
+    tiles.restore();
+  }
+  useViewerStore.setState({ cesiumEnabled: true, cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+  act(() => useViewerStore.getState().toggleCesium());
+  assert.deepEqual(suggested(), [null, null, null], 'so does the shortcut');
+});
+
+test('a ground height is dropped as soon as the model moves, also when it cannot be placed there (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  const conversion = { ...TEST_MAP_CONVERSION, eastings: 2640000 };
+  try {
+    const { rerender } = renderCommits(openWorld(conversion), () => null);
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, orthogonalHeight: 410 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    assert.equal(suggested()[2], 545.5, 'another height of the model is the same place');
+    // No request is answered for this code, so the model cannot be placed.
+    rerender(<CesiumOverlay mapConversion={conversion} projectedCRS={{ ...TEST_PROJECTED_CRS, name: 'EPSG:999999' }} />);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus === null, 'the model has no place');
+    assert.deepEqual(suggested(), [null, null, null]);
+  } finally {
+    tiles.restore();
+  }
+});
+
+test('a height read close by stays the ground of the view when the exact place gives none, and is never offered (#14679)', async () => {
+  const conversion = { ...TEST_MAP_CONVERSION, eastings: 2650000 };
+  const { rerender } = renderCommits(openWorld(conversion), () => null);
+  let tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  try {
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    tiles.restore();
+    tiles = stubTerrainTiles(null, { status: 503 });
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, eastings: 2650200 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSource?.ok === false, 'the exact place gives no height');
+    assert.deepEqual(suggested(), [null, { ok: false, reason: 'unavailable' }, null]);
+    const { cesiumTerrainClipY } = useViewerStore.getState();
+    assert.ok(cesiumTerrainClipY !== null && Math.abs(cesiumTerrainClipY - 145.5) < 0.01, `the floor stays 145.5 m above the model, not ${cesiumTerrainClipY}`);
+  } finally {
+    tiles.restore();
+  }
 });

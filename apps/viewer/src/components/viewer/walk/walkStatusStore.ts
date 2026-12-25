@@ -14,16 +14,21 @@ export interface WalkStatus {
   /** Collision and gravity on; off is the float-through mode. */
   physics: boolean;
   crouching: boolean;
+  /** Reading stored flat shapes for a reopened model before spawning (#14770). */
+  loading: boolean;
+  /** Why Walk mode could not read the model's stored shapes; null when ready. */
+  error: string | null;
 }
 
-let state: WalkStatus = { active: false, physics: true, crouching: false };
+let state: WalkStatus = { active: false, physics: true, crouching: false, loading: false, error: null };
 const listeners = new Set<() => void>();
 
 export const walkStatusStore = {
   get: (): WalkStatus => state,
   set(patch: Partial<WalkStatus>): void {
     const next = { ...state, ...patch };
-    if (next.active === state.active && next.physics === state.physics && next.crouching === state.crouching) return;
+    if (next.active === state.active && next.physics === state.physics && next.crouching === state.crouching
+      && next.loading === state.loading && next.error === state.error) return;
     state = next;
     listeners.forEach((l) => l());
   },

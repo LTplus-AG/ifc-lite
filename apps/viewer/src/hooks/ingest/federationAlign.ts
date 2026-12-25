@@ -21,6 +21,7 @@ import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { buildSpatialAlignmentTransform, isIdentitySpatialTransform, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import { spatialReferenceFromIfc } from '../../lib/geo/ifc-spatial-reference.js';
 import {
+  affinePointMap,
   alignEntityWorldAabbs,
   applyAffineTransform,
   entityBoundsFor,
@@ -30,19 +31,13 @@ import {
   type AffineTransform3D,
   type EntityBoundsAccumulator,
 } from './federationAlignAabb.js';
+import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-alignment.js';
 import { alignNormals } from './alignment-normals.js';
 import { canonicalRendererPlacement } from './federationCanonicalReference.js';
 import { captureInlineClouds, commitInlineClouds, restoreInlineClouds, stageInlineClouds } from './federationAlignClouds.js';
-import {
-  alignGeometryAcrossCrs,
-  emptyBounds,
-  updateBounds,
-  zeroBounds,
-  type FederatedGeometryResult,
-  type ModelSpatialPlacement,
-} from './federationAlignCrossCrs.js';
+import { emptyBounds, updateBounds, zeroBounds, type FederatedGeometryResult, type ModelSpatialPlacement } from './federationBounds.js';
 
-export type { ModelSpatialPlacement } from './federationAlignCrossCrs.js';
+export type { ModelSpatialPlacement } from './federationBounds.js';
 
 /**
  * The record a model keeps of the placement its geometry was re-baked into
@@ -91,6 +86,7 @@ function applyAlignmentTransformAndUpdateBounds(
   transform: AffineTransform3D,
   sourceInfo?: CoordinateInfo,
   referenceInfo?: CoordinateInfo,
+  instances?: InstanceAlignmentPass,
 ): boolean {
   // Same-CRS alignment is just as destructive as a proj4 hop.  Stage the
   // entire result before publishing it: a NaN, f32 overflow, or an exception
@@ -218,6 +214,13 @@ function applyAlignmentTransformAndUpdateBounds(
     console.warn('[ifc-lite] Same-CRS alignment refused: an inline point cloud could not be aligned.');
     return false;
   }
+  const instanced = instances?.stage(affinePointMap(transform));
+  if (instanced === null) {
+    restoreSourceFrame();
+    console.warn('[ifc-lite] Same-CRS alignment refused: a repeated part could not be aligned.');
+    return false;
+  }
+  if (instanced) found = growBounds(bounds, instanced) || found;
   try {
     for (const [index, mesh] of geometry.meshes.entries()) {
       const staged = stagedMeshes[index];
@@ -267,8 +270,9 @@ export async function alignGeometryToReference(
   geometry: FederatedGeometryResult,
   source: ModelSpatialPlacement,
   reference: ModelSpatialPlacement,
-  /** `unknownVertical`: fail-closed unless the user assumed a shared vertical datum for this model. */
-  options: { allowEmptyGeometry?: boolean; unknownVertical?: UnknownVerticalPolicy } = {},
+  /** `instances`: the model's repeated parts, which have no mesh here and move with a record of their own (#14862).
+   * `unknownVertical`: fail-closed unless the user assumed a shared vertical datum for this model. */
+  options: { allowEmptyGeometry?: boolean; unknownVertical?: UnknownVerticalPolicy; instances?: InstanceAlignmentPass } = {},
 ): Promise<FederationAlignmentStatus> {
   const unknownVertical = options.unknownVertical ?? 'refuse';
   // Placement applies to the viewport channel as well. Keep the combined
@@ -289,11 +293,14 @@ export async function alignGeometryToReference(
       transform,
       source.coordinateInfo,
       reference.coordinateInfo,
+      options.instances,
     );
     if (applied) commitFrame();
     return applied ? 'same-crs' : 'failed';
   }
-  const ok = await alignGeometryAcrossCrs(target, source, reference, options.allowEmptyGeometry === true, unknownVertical);
+  // Like a projection that cannot be downloaded, a failed load rejects before the geometry is read or written.
+  const { alignGeometryAcrossCrs } = await import('./federationAlignCrossCrs.js');
+  const ok = await alignGeometryAcrossCrs(target, source, reference, options.allowEmptyGeometry === true, unknownVertical, options.instances);
   if (ok) commitFrame();
   return ok ? 'reprojected' : 'failed';
 }

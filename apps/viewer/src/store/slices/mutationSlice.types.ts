@@ -67,7 +67,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    */
   mutationBatchTags: Map<string, string>;
   /**
-   * Maps mutationId → the renderer-frame mesh translation that
+   * Maps mutationId → the mesh translation (metres, renderer axes, before
+   * the model's alignment and heading: see `displayedMove`) that
    * accompanied a placement-move mutation (`translateEntity` /
    * `setEntityPosition`). The mutation itself only records the
    * IfcCartesianPoint coordinate change; the rendered mesh moves
@@ -115,6 +116,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   /** Clear one model or a batch of models in one store commit. */
   /** Drop the views and their history. `keepGeoref` keeps georeference edits (outside the view) unsaved and undoable. */
   clearMutationView: (modelId: string | readonly string[], options?: { keepGeoref?: boolean }) => void;
+  /** Exchange a room model's data through `install`, keeping the edits the room does not hold. Names those that went. */
+  rebuildRoomModel: (modelId: string, install: () => void) => string[];
 
   // Actions - Property Mutations
   /** Set a property value */

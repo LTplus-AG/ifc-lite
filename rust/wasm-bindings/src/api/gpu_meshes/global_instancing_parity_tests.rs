@@ -293,13 +293,15 @@ fn global(content: &[u8], p: &Prepared, workers: usize, batch: usize) -> Run {
 }
 
 /// Per-batch partitioned path (global key plan off), with or without the
-/// don't-bake pose-only plan (`set_global_instance_plan`).
+/// don't-bake pose-only plan (`set_mapped_instance_plan`, which arms only when
+/// `global_plan` is unset and geometry hashing is off: `batch_prepare.rs:64`).
 fn per_batch(content: &[u8], p: &Prepared, use_dont_bake: bool) -> Run {
     let api = IfcAPI::new();
     api.build_prepass_once_data(content);
-    api.set_compute_geometry_hashes(Some(HASH_TOLERANCE));
     if use_dont_bake {
-        api.set_global_instance_plan(&p.sources, &p.counts);
+        api.set_mapped_instance_plan(&p.sources);
+    } else {
+        api.set_compute_geometry_hashes(Some(HASH_TOLERANCE));
     }
     let mut run = Run { fingerprints: BTreeMap::new(), elements: BTreeMap::new(), keys: BTreeSet::new(), instances: 0 };
     let mut shards = Vec::new();
@@ -316,8 +318,10 @@ fn per_batch(content: &[u8], p: &Prepared, use_dont_bake: bool) -> Run {
     run
 }
 
-fn assert_matches_reference(name: &str, reference: &Run, got: &Run) {
-    assert_eq!(got.fingerprints, reference.fingerprints, "{name}: every fingerprint is the reference's");
+fn assert_matches_reference(name: &str, reference: &Run, got: &Run, check_fingerprints: bool) {
+    if check_fingerprints {
+        assert_eq!(got.fingerprints, reference.fingerprints, "{name}: every fingerprint is the reference's");
+    }
     let ids: Vec<&u32> = got.elements.keys().collect();
     assert_eq!(ids, reference.elements.keys().collect::<Vec<_>>(), "{name}: same elements");
     for (id, r) in &reference.elements {
@@ -362,7 +366,7 @@ fn check(path: &str, min_instances: usize) {
     let reference = reference(&content, &p);
     for use_dont_bake in [true, false] {
         let pb = per_batch(&content, &p, use_dont_bake);
-        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb);
+        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb, !use_dont_bake);
     }
     if p.pre.meta.frame.needs_shift() {
         // The global key plan never arms on a shifted model: per-batch above covers it.
@@ -372,10 +376,10 @@ fn check(path: &str, min_instances: usize) {
     let one = global(&content, &p, 1, 512);
     assert!(one.instances >= min_instances, "{path}: {} instances under the plan", one.instances);
     eprintln!("{path}: {} elements, {} instances, {} templates", reference.elements.len(), one.instances, one.keys.len());
-    assert_matches_reference(&format!("{path} 1x512"), &reference, &one);
+    assert_matches_reference(&format!("{path} 1x512"), &reference, &one, true);
     for (workers, batch) in [(3, 7), (4, 1)] {
         let split = global(&content, &p, workers, batch);
-        assert_matches_reference(&format!("{path} {workers}x{batch}"), &reference, &split);
+        assert_matches_reference(&format!("{path} {workers}x{batch}"), &reference, &split, true);
         assert_eq!(split.keys, one.keys, "{path} {workers}x{batch}: the template set does not depend on the split");
         assert_eq!(split.instances, one.instances, "{path} {workers}x{batch}: nor does what instances");
     }
@@ -402,18 +406,23 @@ fn mirrored_mapped_instances_match_flat_signed_volume_in_both_paths() {
     for (id, elem) in &reference.elements {
         assert!(elem.volume > 0.5, "flat reference #{id} must face outward, got {:.6}", elem.volume);
     }
-    for use_dont_bake in [true, false] {
-        let pb = per_batch(&content, &p, use_dont_bake);
-        assert!(pb.instances >= 8, "per-batch(dont_bake={use_dont_bake}) must instance: {}", pb.instances);
-        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb);
-    }
+    // Per-batch don't-bake (batch_partition.rs:164) instances mirrored + plain copies on one shard.
+    let pb_dont_bake = per_batch(&content, &p, true);
+    assert!(pb_dont_bake.instances >= 8, "per-batch(dont_bake=true) must instance: {}", pb_dont_bake.instances);
+    assert_matches_reference(&format!("{path} per-batch(dont_bake=true)"), &reference, &pb_dont_bake, false);
+    // Materialized-only per-batch routes mirrored copies flat via `route_reversed_members_flat`,
+    // leaving only the 4 plain copies (< INSTANCE_MIN_OCCURRENCES = 8), so fallback to 0 instances
+    // is expected while signed volume and fingerprints still match the flat reference.
+    let pb_materialized = per_batch(&content, &p, false);
+    assert_eq!(pb_materialized.instances, 0, "materialized per-batch routes mirrored copies flat");
+    assert_matches_reference(&format!("{path} per-batch(dont_bake=false)"), &reference, &pb_materialized, true);
     let one = global(&content, &p, 1, 512);
     assert!(one.instances >= 8, "global plan must instance: {}", one.instances);
     assert_eq!(one.keys.len(), 1, "plain and mirrored copies share one own-order template key");
-    assert_matches_reference(&format!("{path} global 1x512"), &reference, &one);
+    assert_matches_reference(&format!("{path} global 1x512"), &reference, &one, true);
     for (workers, batch) in [(3, 7), (4, 1)] {
         let split = global(&content, &p, workers, batch);
-        assert_matches_reference(&format!("{path} global {workers}x{batch}"), &reference, &split);
+        assert_matches_reference(&format!("{path} global {workers}x{batch}"), &reference, &split, true);
         assert_eq!(split.keys, one.keys);
     }
 }

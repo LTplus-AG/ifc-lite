@@ -81,15 +81,34 @@ class ReplayTransaction {
     }
   }
 
-  /** Complete: union the staged bounds into the scene's (nothing after a clear() or recovery reset). */
+  /** Complete: union the staged bounds into the scene's, placed at each model's live translation (nothing after a clear() or recovery reset). */
   commit(): void {
     const { host } = this;
     if (this.currentEpoch() === this.epoch) {
-      for (const [id, box] of this.boxes) { const prior = boundsMap(host.boundingBoxes).get(id); boundsMap(host.boundingBoxes).set(id, prior ? unionBox(prior, box) : box); }
+      const placed = new Map<number, BoundingBox>();
       for (const [id, staged] of this.groups) {
-        const current = entityBoundsMap(host.modelTranslations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
-        for (const [index, box] of staged) { const prior = current.get(index); current.set(index, prior ? unionBox(prior, box) : box); }
+        const translations = host.modelTranslations;
+        const current = entityBoundsMap(translations.releasedEntities).get(id) ?? new Map<number, BoundingBox>();
+        let moved: BoundingBox | undefined;
+        let allMoved = true;
+        for (const [index, box] of staged) {
+          const prior = current.get(index);
+          current.set(index, prior ? unionBox(prior, box) : box);
+          const delta = translations.offset(index);
+          if (!delta) { allMoved = false; continue; }
+          const shifted: BoundingBox = {
+            min: { x: box.min.x + delta[0], y: box.min.y + delta[1], z: box.min.z + delta[2] },
+            max: { x: box.max.x + delta[0], y: box.max.y + delta[1], z: box.max.z + delta[2] },
+          };
+          moved = moved ? unionBox(moved, shifted) : shifted;
+        }
+        if (allMoved && moved) placed.set(id, moved);
         entityBoundsMap(host.modelTranslations.releasedEntities).set(id, current);
+      }
+      for (const [id, rawBox] of this.boxes) {
+        const box = placed.get(id) ?? rawBox;
+        const prior = boundsMap(host.boundingBoxes).get(id);
+        boundsMap(host.boundingBoxes).set(id, prior ? unionBox(prior, box) : box);
       }
     }
     this.fragments.clear(); this.boxes.clear(); this.groups.clear();

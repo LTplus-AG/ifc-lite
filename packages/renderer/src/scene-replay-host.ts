@@ -32,7 +32,7 @@ export interface SceneReplayHost {
   streamingFragments: unknown;
   batchedMeshes: unknown;
   boundingBoxes: unknown;
-  readonly modelTranslations: { releasedEntities: unknown };
+  readonly modelTranslations: { releasedEntities: unknown; offset(modelIndex: number): readonly [number, number, number] | undefined };
 }
 
 /** An object or a function: what a method call needs (a Proxy over a function is callable). */
@@ -49,6 +49,12 @@ class TranslationsView {
   constructor(private readonly target: unknown) {}
   get releasedEntities(): unknown { return read(this.target, 'releasedEntities'); }
   set releasedEntities(value: unknown) { write(this.target, 'releasedEntities', value); }
+  offset(modelIndex: number): readonly [number, number, number] | undefined {
+    const fn = read(this.target, 'get');
+    if (typeof fn !== 'function') return undefined;
+    const value: unknown = Reflect.apply(fn, this.target, [modelIndex]);
+    return Array.isArray(value) && value.length >= 3 ? [Number(value[0]), Number(value[1]), Number(value[2])] : undefined;
+  }
 }
 
 class SceneReplayView implements SceneReplayHost {

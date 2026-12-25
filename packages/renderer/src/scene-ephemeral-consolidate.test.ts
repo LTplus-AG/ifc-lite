@@ -640,11 +640,20 @@ describe('Ephemeral streaming replay consolidates fragments into bucket batches 
     assert.deepEqual(merged.bounds?.min, [10, 20, 30], 'consolidated batch must reflect live post-move min bounds');
     assert.deepEqual(merged.bounds?.max, [15, 21, 30], 'consolidated batch must reflect live post-move max bounds');
 
-    // Moving back to [0, 0, 0] proves registerDrawable stored the exact base placement with no baked-in offset error.
+    // Entity bounds, scene framing bounds, and released-geometry picking must also reflect the post-move position.
+    assert.deepEqual(h.scene.getEntityBoundingBox(1), { min: { x: 10, y: 20, z: 30 }, max: { x: 11, y: 21, z: 30 } });
+    assert.deepEqual(h.scene.getEntityBoundingBox(2), { min: { x: 14, y: 20, z: 30 }, max: { x: 15, y: 21, z: 30 } });
+    assert.deepEqual(h.scene.getBounds(), { min: { x: 10, y: 20, z: 30 }, max: { x: 15, y: 21, z: 30 } });
+    assert.equal(h.scene.raycast({ x: 10.25, y: 20.25, z: 35 }, { x: 0, y: 0, z: -1 })?.expressId, 1, 'picking must hit at the moved position');
+    assert.equal(h.scene.raycast({ x: 0.25, y: 0.25, z: 5 }, { x: 0, y: 0, z: -1 }), null, 'old position must no longer pick');
+
+    // Moving back to [0, 0, 0] proves registerDrawable and releasedEntities both stored exact base placements with no baked-in error.
     assert.equal(h.scene.setModelTranslation(0, [0, 0, 0]), true);
     assert.deepEqual(merged.origin, [0, 0, 0]);
     assert.deepEqual(merged.bounds?.min, [0, 0, 0]);
     assert.deepEqual(merged.bounds?.max, [5, 1, 0]);
+    assert.deepEqual(h.scene.getEntityBoundingBox(1), { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } });
+    assert.equal(h.scene.raycast({ x: 0.25, y: 0.25, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 1);
   });
 
   it('enforces the 16 MiB V+I wave budget even within a single colour and leaves oversized singletons unmerged', async () => {

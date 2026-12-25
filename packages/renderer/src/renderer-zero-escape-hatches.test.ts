@@ -558,9 +558,9 @@ const REPLAY_ACCESS_LOG: readonly string[] = [
   'get replayEpoch', 'get replayEpoch',
   'get batchedMeshes', 'get modelTranslations', 'set batchedMeshes', 'get replayEpoch',
   'get modelTranslations', 'get streamingFragments', 'get modelTranslations', 'set streamingFragments',
-  'get replayEpoch', 'get replayEpoch', 'get boundingBoxes', 'get boundingBoxes',
-  'get boundingBoxes', 'get boundingBoxes', 'get modelTranslations', 'get modelTranslations',
-  'get modelTranslations', 'get modelTranslations',
+  'get replayEpoch', 'get replayEpoch', 'get modelTranslations', 'get modelTranslations',
+  'get modelTranslations', 'get modelTranslations', 'get boundingBoxes', 'get boundingBoxes',
+  'get boundingBoxes', 'get boundingBoxes',
 ];
 
 /** The scene accesses origin/main's cast-based replay makes for the stateless adapter above, up to its TypeError. */

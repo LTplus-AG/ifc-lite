@@ -64,6 +64,11 @@ vec3 agx(vec3 light) {
 export const FINITE = /* glsl */ `
 bool broken(vec3 light) { return any(equal(floatBitsToUint(light) & 0x7f800000u, uvec3(0x7f800000u))); }
 vec3 finite(vec3 light) { return broken(light) ? vec3(0.0) : max(vec3(0.0), light); }
+/** Light where the picture is shown and not blurred: a broken pixel looks like the one two further on, not like a hole. */
+vec3 mended(sampler2D picture, vec2 uv) {
+  vec3 light = texture(picture, uv).rgb;
+  return finite(broken(light) ? texture(picture, uv + vec2(2.0 / float(textureSize(picture, 0).x), 0.0)).rgb : light);
+}
 `;
 
 /**

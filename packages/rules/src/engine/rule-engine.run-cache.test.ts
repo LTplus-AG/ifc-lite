@@ -243,6 +243,37 @@ describe('runRuleSet run-scoped cache — regression work counters', () => {
     assert.equal(propReads, 1, `expected 1 cached mergedPset read for #401 across 6 rules, got ${propReads}`);
     assert.equal(typeQtyReads, 1, `expected 1 cached typeQty read for #200 across 6 rules × 3 walls, got ${typeQtyReads}`);
   });
+
+  it('stops keeping property sets once a run holds half a million properties, so a large model cannot fill the heap', async () => {
+    const store = await parseStep(RICH_IFC);
+    const reads = new Map<number, number>();
+    const property = { name: 'Other', value: 'x', type: PropertyValueType.String };
+    const huge = new Array<typeof property>(500_000).fill(property);
+    const fakeStore: IfcDataStore = {
+      ...store,
+      source: asSourceBytes(new Uint8Array(0)),
+      properties: {
+        ...store.properties,
+        getForEntity: (id: number) => {
+          reads.set(id, (reads.get(id) ?? 0) + 1);
+          return [
+            { name: 'Pset_WallCommon', globalId: 'g', properties: [{ name: 'FireRating', value: '2HR', type: PropertyValueType.String }] },
+            ...(id === 401 ? [{ name: 'Pset_Huge', globalId: 'h', properties: huge }] : []),
+          ];
+        },
+      },
+    };
+    const rules: InformationRule[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `r-${i}`,
+      name: `prop check ${i}`,
+      applicability: appBlock([Rule.ifcType(['IfcWall'])]),
+      requirement: { kind: 'element', block: appBlock([Rule.property('Pset_WallCommon', 'FireRating', 'eq', '2HR')]) },
+    }));
+    const report = await runRuleSet({ ruleSet: { version: 1, name: '12 rules', rules }, models: [{ id: 'm1', store: fakeStore }] });
+    assert.deepEqual(report.specificationResults.map((r) => r.passedCount), new Array(12).fill(3));
+    // #401 takes all the room, so it is read once and the two walls after it once per rule.
+    assert.deepEqual([401, 402, 403].map((id) => reads.get(id)), [1, 12, 12]);
+  });
 });
 
 describe('runRuleSet run-scoped cache — equivalence & adversarial edge cases', () => {

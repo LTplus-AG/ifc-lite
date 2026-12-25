@@ -39,7 +39,7 @@ import { checkAggregate, checkUnique, type SetCheckOutcome } from './rule-engine
 import { checkCompare } from './rule-engine-compare.js';
 import { checkUnit } from './rule-engine-unit.js';
 import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-engine-chunk.js';
-import { applicabilityCacheKey, didScanYield, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
+import { applicabilityCacheKey, createRunCache, didScanYield, replayApplicabilityProgress, RUN_CACHE_MIN_RULES, type CachedApplicability, type RunCache } from './run-cache.js';
 
 export type { RuleEngineProgress };
 
@@ -295,7 +295,7 @@ export async function runRuleSet(options: RunRuleSetOptions): Promise<Validation
       if (count >= 2) hasRepeatedApp = true;
     }
   }
-  const runCache: RunCache | undefined = hasRepeatedApp ? new Map() : undefined;
+  const runCache: RunCache | undefined = hasRepeatedApp ? createRunCache() : undefined;
   const appCache = hasRepeatedApp ? new Map<string, CachedApplicability>() : undefined;
 
   const specificationResults: SpecificationResult[] = [];

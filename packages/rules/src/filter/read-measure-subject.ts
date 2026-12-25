@@ -43,7 +43,7 @@ import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
 import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
 import { ownPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
-import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
+import { cachedGet, cachedPsets, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 
 type MeasureSubject = Omit<PropertyRule, 'op' | 'value' | 'valueKind'> | Omit<QuantityRule, 'op' | 'value'>;
 
@@ -98,8 +98,7 @@ function complexMembers(property: ExtractedProperty, memberPath: readonly string
 function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, runCache?: RunCache): MeasureValue {
   // The overlay drops complex members, so a member read stays on the file.
   const view = subject.memberPath ? undefined : mutationView;
-  const sc = view ? undefined : storeCacheOf(runCache, store);
-  const merged = cachedGet(sc?.mergedPsets, expressId, () => mergeInheritedPropertySets(
+  const merged = cachedPsets(view ? undefined : runCache, store, expressId, () => mergeInheritedPropertySets(
     ownPropertySetsFor(store, expressId, editsOf(view, expressId)),
     inheritedTypePsets(store, expressId, view),
   ));

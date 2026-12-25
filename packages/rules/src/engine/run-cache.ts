@@ -31,7 +31,21 @@ export interface StoreReadCache {
   classifications: Map<number, readonly ClassificationInfo[]>;
 }
 
-export type RunCache = Map<IfcDataStore, StoreReadCache>;
+export interface RunCache {
+  stores: Map<IfcDataStore, StoreReadCache>;
+  /** Properties `mergedPsets` may still take in, over all models of the run. */
+  psetRoom: number;
+}
+
+/**
+ * Property sets are by far the largest reads (kilobytes per element). Once a run holds this many
+ * properties, further elements are read again for each rule, so a large model cannot fill the heap.
+ */
+const MAX_CACHED_PROPERTIES = 500_000;
+
+export function createRunCache(): RunCache {
+  return { stores: new Map(), psetRoom: MAX_CACHED_PROPERTIES };
+}
 
 export interface CachedApplicability {
   elements: readonly FilteredElement[];
@@ -41,13 +55,13 @@ export interface CachedApplicability {
 
 export function storeCacheOf(cache: RunCache | undefined, store: IfcDataStore): StoreReadCache | undefined {
   if (!cache) return undefined;
-  let sc = cache.get(store);
+  let sc = cache.stores.get(store);
   if (!sc) {
     sc = {
       mergedPsets: new Map(), typeQtys: new Map(),
       attrs: new Map(), materials: new Map(), classifications: new Map(),
     };
-    cache.set(store, sc);
+    cache.stores.set(store, sc);
   }
   return sc;
 }
@@ -60,6 +74,19 @@ export function cachedGet<T>(map: Map<number, T> | undefined, id: number, read: 
   const value = read();
   map.set(id, value);
   return value;
+}
+
+/** {@link cachedGet} for an element's merged property sets, within the room the run has for them. */
+export function cachedPsets(cache: RunCache | undefined, store: IfcDataStore, id: number, read: () => PsetSets): PsetSets {
+  const map = storeCacheOf(cache, store)?.mergedPsets;
+  const hit = map?.get(id);
+  if (hit !== undefined) return hit;
+  const sets = read();
+  if (cache && map && cache.psetRoom > 0) {
+    map.set(id, sets);
+    cache.psetRoom -= sets.reduce((sum, set) => sum + set.properties.length, 1);
+  }
+  return sets;
 }
 
 export function applicabilityCacheKey(rule: InformationRule, caseSensitive: boolean): string | null {

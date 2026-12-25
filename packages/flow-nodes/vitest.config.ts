@@ -2,7 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/');
+const BUILT_SIBLING = new RegExp(
+  `^${repoRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}packages/[^/]+/(dist|pkg(?:-[^/]+)?)/`,
+);
 
 // The native BCF publication tests write real records to disk. Each write
 // fsyncs its file and directories, so a test makes hundreds of fsync calls,
@@ -36,5 +42,6 @@ export default defineConfig({
         },
       },
     ],
+    server: { deps: { external: [BUILT_SIBLING] } },
   },
 });

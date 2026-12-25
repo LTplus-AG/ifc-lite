@@ -253,6 +253,8 @@ A list can be printed inside a [document](./documents.md): **Analyze → Documen
 
 `executeList` reads model data through the `ListDataProvider` interface, so the package has no hard dependency on how you parsed the model. Required methods include `getEntitiesByType`, `getEntityName`, `getEntityGlobalId`, `getPropertySets`, and `getQuantitySets`; optional methods (`getMaterialNames`, `getClassifications`, `getStoreyName`, `getProjectName`, `getZoneAssignment`, `getZoneSetNames`, `getZoneVolumeShares`, ...) unlock the `material`, `classification`, `spatial`, `model`, and `zone` column sources, and the engine degrades gracefully when they are absent (a `zone` column simply resolves to `null` on a provider without zone data). The two volume modes go through `getZoneVolumeShares` specifically, so a provider that implements `getZoneAssignment` but not `getZoneVolumeShares` still answers `Zone` and `Straddles` and returns `null` for the volumes.
 
+Providers can implement `getPropertySetsByName(expressId, setName)` and `getQuantitySetsByName(expressId, setName)` for inexpensive exact-name reads. Return each matching occurrence set in the same order as the corresponding full read. Lists use the full-read methods when these hooks are absent or the column set names include a `/regex/` pattern. Individual conditions with a pattern also use the full read.
+
 ## Discovering Columns
 
 To build a column picker UI (or just see what a model contains), use `discoverColumns`:

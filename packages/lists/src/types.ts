@@ -62,6 +62,10 @@ export interface ListDataProvider {
   getPropertySets(expressId: number): PropertySet[];
   /** Get all quantity sets for an entity (handles on-demand extraction) */
   getQuantitySets(expressId: number): QuantitySet[];
+  /** Optional exact-name lookup for occurrence property sets, in full-read order. */
+  getPropertySetsByName?(expressId: number, setName: string): PropertySet[];
+  /** Optional exact-name lookup for occurrence quantity sets, in full-read order. */
+  getQuantitySetsByName?(expressId: number, setName: string): QuantitySet[];
 
   /**
    * Property sets inherited from the element's IfcTypeProduct (via

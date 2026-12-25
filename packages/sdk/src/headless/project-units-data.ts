@@ -55,19 +55,21 @@ export function resolveModelProjectUnits(
   view?: MutablePropertyView | null,
 ): ProjectUnitsData {
   let units: ProjectUnits | null = null;
-  if (store.schemaVersion === 'IFC5') {
+  const stated = declaredProjectUnits(store.entityIndex);
+  if (stated) {
+    if (view?.hasPendingChanges()) {
+      const current = readCurrentProjectUnits(store, view);
+      units = current.status === 'available' ? current.value : null;
+    } else {
+      units = stated;
+    }
+  } else if (store.schemaVersion === 'IFC5') {
     units = ProjectUnits.empty();
   } else if (view?.hasPendingChanges()) {
-    // Check live overlay before stored declarations so UnitsInContext edits refuse stale units.
     const current = readCurrentProjectUnits(store, view);
     units = current.status === 'available' ? current.value : null;
-  } else {
-    const stated = declaredProjectUnits(store.entityIndex);
-    if (stated) {
-      units = stated;
-    } else if (store.source?.length) {
-      units = extractProjectUnits(store.source, store.entityIndex);
-    }
+  } else if (store.source?.length) {
+    units = extractProjectUnits(store.source, store.entityIndex);
   }
   if (!units) {
     return {

@@ -6,7 +6,7 @@
  * Project length, area and volume units for viewer `bim.model.units()`.
  */
 
-import { projectUnitSiScale, ProjectUnits, readCurrentProjectUnits } from '@ifc-lite/parser';
+import { declaredProjectUnits, projectUnitSiScale, ProjectUnits, readCurrentProjectUnits } from '@ifc-lite/parser';
 import type { ProjectUnitData, ProjectUnitsData } from '@ifc-lite/sdk';
 import { currentProjectUnitContext } from '../../lib/units/current-project-unit-context.js';
 import type { StoreApi } from './types.js';
@@ -35,13 +35,19 @@ export function readModelUnits(store: StoreApi, modelId?: string): ProjectUnitsD
   if (!resolvedId) return null;
   const model = getModelForRef(state, resolvedId);
   if (!model?.ifcDataStore) return null;
+  const dataStore = model.ifcDataStore;
   const view = getMutationViewForModel(store, resolvedId);
-  // Check live overlay before stored declarations so UnitsInContext edits refuse stale units.
-  const current = model.ifcDataStore.schemaVersion === 'IFC5'
-    ? { status: 'available' as const, value: ProjectUnits.empty() }
-    : view?.hasPendingChanges()
-      ? readCurrentProjectUnits(model.ifcDataStore, view)
-      : currentProjectUnitContext(model.ifcDataStore, null);
+  const stated = declaredProjectUnits(dataStore.entityIndex);
+  // Preserve stored declarations (including IFC5 shared rooms) and check live edits before SI default.
+  const current = stated
+    ? (view?.hasPendingChanges()
+      ? readCurrentProjectUnits(dataStore, view)
+      : { status: 'available' as const, value: stated })
+    : dataStore.schemaVersion === 'IFC5'
+      ? { status: 'available' as const, value: ProjectUnits.empty() }
+      : view?.hasPendingChanges()
+        ? readCurrentProjectUnits(dataStore, view)
+        : currentProjectUnitContext(dataStore, null);
   if (current.status !== 'available' || !current.value) {
     return {
       length: { unresolved: true },

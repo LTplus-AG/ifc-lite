@@ -72,6 +72,24 @@ export function extractWorkCalendars(
   return { workCalendars, calendarByExpressId };
 }
 
+/** Append `value` to `list` once per `key`, using a call-local `Set` to avoid O(N²) `.includes()` scans while preserving insertion order. */
+export function pushUnique<K, V>(
+  seenByKey: Map<K, Set<V>>,
+  key: K,
+  list: V[],
+  value: V,
+): boolean {
+  let seen = seenByKey.get(key);
+  if (!seen) {
+    seen = new Set(list);
+    seenByKey.set(key, seen);
+  }
+  if (seen.has(value)) return false;
+  seen.add(value);
+  list.push(value);
+  return true;
+}
+
 /**
  * Given one IfcRelAssignsToControl's already-decoded RelatingControl id and
  * RelatedObjects, check whether RelatingControl resolves to a calendar
@@ -92,6 +110,7 @@ export function tryAssignCalendar(
   calendarByExpressId: Map<number, WorkCalendarInfo>,
   taskByExpressId: Map<number, ScheduleTaskInfo>,
   scheduleByExpressId: Map<number, WorkScheduleInfo>,
+  seenCalendars: Map<ScheduleTaskInfo | WorkScheduleInfo, Set<string>> = new Map(),
 ): boolean {
   const calendar = calendarByExpressId.get(controlId);
   if (!calendar) return false;
@@ -99,13 +118,13 @@ export function tryAssignCalendar(
     const task = taskByExpressId.get(objId);
     if (task) {
       const ids = (task.calendarGlobalIds ??= []);
-      if (!ids.includes(calendar.globalId)) ids.push(calendar.globalId);
+      pushUnique(seenCalendars, task, ids, calendar.globalId);
       continue;
     }
     const schedule = scheduleByExpressId.get(objId);
     if (schedule) {
       const ids = (schedule.calendarGlobalIds ??= []);
-      if (!ids.includes(calendar.globalId)) ids.push(calendar.globalId);
+      pushUnique(seenCalendars, schedule, ids, calendar.globalId);
     }
   }
   return true;

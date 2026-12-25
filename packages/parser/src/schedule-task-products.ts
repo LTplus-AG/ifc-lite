@@ -15,6 +15,7 @@
  */
 
 import type { CostEntityReader } from './cost-reader.js';
+import { pushUnique } from './schedule-control-extractor.js';
 import { asRef, asRefList } from './schedule-types.js';
 import type { ScheduleTaskInfo } from './schedule-types.js';
 
@@ -40,6 +41,7 @@ export function assignTaskOutputProducts(
   taskByExpressId: ReadonlyMap<number, ScheduleTaskInfo>,
   globalIdByExpressId: Map<number, string>,
 ): void {
+  const seenOutputsByTask = new Map<ScheduleTaskInfo, Set<number>>();
   for (const relId of relIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -62,8 +64,7 @@ export function assignTaskOutputProducts(
       }
       const expressIds = (task.outputProductExpressIds ??= []);
       const globalIds = (task.outputProductGlobalIds ??= []);
-      if (expressIds.includes(productId)) continue;
-      expressIds.push(productId);
+      if (!pushUnique(seenOutputsByTask, task, expressIds, productId)) continue;
       globalIds.push(gid ?? '');
     }
   }

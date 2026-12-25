@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { LostFile } from './again.js';
+import { LONG, ROW } from './faults.js';
 import { STOPS } from './journey.js';
 import { testPage, withoutVite } from './test-page.js';
 
@@ -24,10 +25,14 @@ const errors = mock.method(console, 'error', () => undefined);
 const { Engine } = await import('./engine.js');
 const { Parts } = await import('./parts.js');
 
-/** Lets some frames pass, with whatever is loading in between. */
-async function run(frame: () => void): Promise<string[]> {
+let now = 0;
+mock.method(performance, 'now', () => now);
+
+/** Lets some frames pass, this many milliseconds apart, with whatever is loading in between. */
+async function run(frame: () => void, apart = 1): Promise<string[]> {
   const before = asked.length;
   for (let i = 0; i < 40; i += 1) {
+    now += apart;
     frame();
     await new Promise((resolve) => { setImmediate(resolve); });
   }
@@ -42,6 +47,10 @@ test('levels and stills that did not come are asked for again when the network i
   assert.deepEqual(await run(frame), [], 'without a sign from the network nothing is asked for twice');
   dispatchEvent(new Event('online'));
   assert.deepEqual(await run(frame), first);
+  await run(frame, 100);
+  assert.equal(frame(), false, 'the page is at rest and draws nothing');
+  dispatchEvent(new Event('online'));
+  assert.ok((await run(frame)).includes('level city'), 'the sign has to wake it');
   engine.dispose();
 });
 
@@ -76,4 +85,28 @@ test('levels go from the card before the targets they were built for', () => {
   for (const part of ['pipeline', 'plates', 'streamer'] as const) mock.method(parts[part], 'dispose', () => gone.push(part));
   parts.dispose();
   assert.deepEqual(gone, ['streamer', 'plates', 'pipeline']);
+});
+
+test('a pause between broken pictures does not count: hidden tab, or the index over the picture', () => {
+  const { canvas, renderer, frame } = testPage();
+  const told: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: 1, reducedMotion: true, onFail: (reason) => told.push(reason) });
+  const hide = (hidden: boolean): void => {
+    Object.assign(document, { hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  Object.defineProperty(canvas, 'clientWidth', { get: () => { throw new Error('no draw'); } });
+  for (const pause of [hide, (on: boolean) => engine.setCovered(on)]) {
+    for (let i = 0; i < ROW; i += 1) frame();
+    pause(true);
+    now += 2 * LONG;
+    pause(false);
+    for (let i = 0; i < ROW; i += 1) assert.ok(frame());
+    assert.deepEqual(told, []);
+  }
+  now += LONG;
+  frame();
+  assert.equal(told.length, 1, 'without a pause it does');
+  errors.mock.resetCalls();
+  engine.dispose();
 });

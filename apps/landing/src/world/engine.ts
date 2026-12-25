@@ -144,6 +144,7 @@ export class Engine implements World {
   private resume(): void {
     this.last = 0;
     this.governor.reset();
+    this.faults.restart();
     this.invalidate();
   }
 

@@ -14,6 +14,11 @@ export class Faults {
 
   constructor(private readonly onEnd: (reason: string) => void) {}
 
+  /** After a pause in which nothing was drawn, such as a hidden tab: its time says nothing about the picture. */
+  restart(): void {
+    this.row = 0;
+  }
+
   /** Runs one frame. True when it broke and the next one is worth a try. */
   during(frame: () => void): boolean {
     try {

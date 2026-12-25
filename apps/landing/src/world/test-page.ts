@@ -22,8 +22,8 @@ export function withoutVite(files: readonly string[], levels: Record<string, () 
   });
 }
 
-/** Stands in for `window` and `document`. Frames come when the test asks for them. */
-export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer; frame(): void } {
+/** Stands in for `window` and `document`. Frames come when the test asks for them, and `frame` tells whether one was wanted. */
+export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer; frame(): boolean } {
   const page = new EventTarget();
   const frames: FrameRequestCallback[] = [];
   const element = (): EventTarget => Object.assign(new EventTarget(), { style: {}, clientWidth: 900, clientHeight: 560, toggleAttribute: () => true });
@@ -44,5 +44,5 @@ export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer
   Object.assign(renderer, {
     info: { reset: nothing }, dispose: nothing, setPixelRatio: nothing, setSize: nothing, getContext: () => gl, readRenderTargetPixelsAsync: async () => undefined,
   });
-  return { canvas: element() as HTMLCanvasElement, renderer, frame: () => { for (const next of frames.splice(0)) next(performance.now()); } };
+  return { canvas: element() as HTMLCanvasElement, renderer, frame: () => frames.splice(0).map((next) => next(performance.now())).length > 0 };
 }

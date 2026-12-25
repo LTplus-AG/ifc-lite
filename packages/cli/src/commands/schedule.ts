@@ -46,7 +46,7 @@
  */
 
 import { localModelPath } from '../model-input.js';
-import { createReadOnlyInheritedContext } from '../type-inherited-values.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, printJson, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
 import { resolveColumnValue } from './export.js';
@@ -229,7 +229,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   const savePath = getFlag(args, '--save');
   guardOutputs([localModelPath(filePath)], { '--save': savePath });
 
-  const { bim } = await createReadOnlyInheritedContext(filePath);
+  const { bim } = await createReadContext(filePath);
 
   let entities = bim.query().byType(...type.split(',')).toArray();
 

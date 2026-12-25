@@ -9,11 +9,20 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { ags4ToIfc } from './index.js';
 import { WRITTEN_HEADINGS_BY_GROUP } from './extract-coverage.js';
 
 function ags(lines: readonly string[]): string {
   return lines.join('\n') + '\n';
+}
+
+async function parsePsetProps(content: string, expressId: number, psetName: string): Promise<Map<string, unknown>> {
+  const parser = new IfcParser();
+  const store = await parser.parseColumnar(new TextEncoder().encode(content).buffer);
+  const pset = extractPropertiesOnDemand(store, expressId).find((p) => p.name === psetName);
+  expect(pset, `expected pset ${psetName} on #${expressId}`).toBeDefined();
+  return new Map(pset!.properties.map((p) => [p.name, p.value]));
 }
 
 describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invariant)', () => {
@@ -64,7 +73,7 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
     expect(blankRes.content).not.toContain("'LOCA_LOCX_Unit'");
   });
 
-  it('D2: resolves SAMP_SDIA vs SAMP_DIA per row with each column unit and warns when both differ', () => {
+  it('D2: resolves SAMP_SDIA vs SAMP_DIA per row with each column unit and warns when both differ', async () => {
     const input = ags([
       '"GROUP","LOCA"',
       '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL"',
@@ -73,14 +82,15 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
       '"DATA","BH1","100","200","10.0"',
       '"GROUP","SAMP"',
       '"HEADING","LOCA_ID","SAMP_TOP","SAMP_SDIA","SAMP_DIA"',
-      '"UNIT","","m","mm","mm"',
+      '"UNIT","","m","cm","mm"',
       '"TYPE","ID","2DP","0DP","0DP"',
-      '"DATA","BH1","1.0","","100"',
-      '"DATA","BH1","2.0","100","75"',
+      '"DATA","BH1","1.0","","125"',
+      '"DATA","BH1","2.0","8","75"',
     ]);
     const res = ags4ToIfc(input);
-    expect(res.content).toContain("'Sample_1_Diameter'");
-    expect(res.content).toContain('IFCLENGTHMEASURE(0.1)');
+    const props = await parsePsetProps(res.content, res.boreholes[0].expressId, 'AGS4_Samples');
+    expect(props.get('Sample_1_Diameter')).toBeCloseTo(0.125, 6);
+    expect(props.get('Sample_2_Diameter')).toBeCloseTo(0.08, 6);
     expect(
       res.warnings.some((w) => w.code === 'AGS4_DUPLICATE_FIELD' && w.message.includes('SAMP_SDIA') && w.message.includes('SAMP_DIA')),
     ).toBe(true);
@@ -126,7 +136,7 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
     expect(noElevWarnings.some((w) => w.message.includes('WLEV') && w.message.includes('bar'))).toBe(true);
   });
 
-  it('D5: labels converted MOND readings with ReadingMeters, original Reading, and SourceUnit (never Unit beside metres)', () => {
+  it('D5: labels converted MOND readings with ReadingMeters, original Reading, and SourceUnit (never Unit beside metres)', async () => {
     const input = ags([
       '"GROUP","LOCA"',
       '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL"',
@@ -140,12 +150,11 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
       '"DATA","BH1","WDEP","350","mm"',
     ]);
     const res = ags4ToIfc(input);
-    expect(res.content).toContain("'Monitoring_1_ReadingMeters'");
-    expect(res.content).toMatch(/IFCLENGTHMEASURE\(0\.35/);
-    expect(res.content).toContain("'Monitoring_1_Reading'");
-    expect(res.content).toContain("'350'");
-    expect(res.content).toContain("'Monitoring_1_SourceUnit'");
-    expect(res.content).not.toContain("'Monitoring_1_Unit'");
+    const props = await parsePsetProps(res.content, res.boreholes[0].expressId, 'AGS4_WaterLevels');
+    expect(props.get('Monitoring_1_ReadingMeters')).toBeCloseTo(0.35, 6);
+    expect(props.get('Monitoring_1_Reading')).toBe('350');
+    expect(props.get('Monitoring_1_SourceUnit')).toBe('mm');
+    expect(props.has('Monitoring_1_Unit')).toBe(false);
   });
 
   it('F1: warns when HDIA declares multiple distinct borehole diameters for one LOCA_ID', () => {
@@ -166,7 +175,7 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
     expect(res.warnings.some((w) => w.code === 'AGS4_MULTIPLE_DIAMETERS' && w.message.includes('BH1'))).toBe(true);
   });
 
-  it('generic invariant: every heading in WRITTEN_HEADINGS_BY_GROUP reaches either the IFC file or a warning', () => {
+  it('generic invariant: every heading in WRITTEN_HEADINGS_BY_GROUP reaches either the IFC file or a warning', async () => {
     const markers = new Map<string, string>();
 
     const input = ags([
@@ -264,5 +273,11 @@ describe('AGS 4 silent-drop & mislabelling audit (D1–D5, F1, coverage invarian
       }
     }
     expect(markers.size).toBeGreaterThan(60);
+
+    // Also assert parsed payload values (not just property names) for MONG_DIS, MOND MONG_DIS, and MOND_UNIT.
+    const monProps = await parsePsetProps(res.content, res.boreholes[0].expressId, 'AGS4_WaterLevels');
+    expect(monProps.get('Pipe_1_Distance')).toBeCloseTo(0.57, 6);
+    expect(monProps.get('Monitoring_1_PipeDistance')).toBeCloseTo(0.57, 6);
+    expect(monProps.get('Monitoring_1_SourceUnit')).toBe('mm');
   });
 });

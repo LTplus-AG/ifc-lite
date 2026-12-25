@@ -883,13 +883,26 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
 
   it('validates and reserves explicit GlobalIds in geotechnical creator emitters', () => {
     const dupGuid = '0000000000000000000BH1';
+    const freshGuid = '0000000000000000000B99';
     let calls = 0;
+    let armCollision = false;
+    let collisionReturned = false;
+    let freshReturned = false;
     const creator = new IfcCreator({
       Name: 'Geo GUID Check',
       Schema: 'IFC4X3',
       GuidSource: () => {
+        if (armCollision) {
+          armCollision = false;
+          collisionReturned = true;
+          return dupGuid;
+        }
+        if (collisionReturned && !freshReturned) {
+          freshReturned = true;
+          return freshGuid;
+        }
         calls += 1;
-        return calls <= 8 ? `0000000000000000000A${String(calls).padStart(2, '0')}` : (calls === 9 ? dupGuid : `0000000000000000000B${String(calls).padStart(2, '0')}`);
+        return `0000000000000000000A${String(calls).padStart(2, '0')}`;
       },
     });
     const geo = creator.geotechnical();
@@ -897,9 +910,12 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     const first = geo.addBorehole({ Name: 'BH1', GlobalId: dupGuid, Location: [0, 0, 0] });
     expect(first.globalId).toBe(dupGuid);
     expect(() => geo.addBorehole({ Name: 'BH2', GlobalId: dupGuid, Location: [1, 0, 0] })).toThrow(/duplicate GlobalId/i);
-    // Next auto-generated borehole skips `dupGuid` when GuidSource returns it.
+    // Arm a one-shot `dupGuid` immediately before the auto-generated borehole so collision recovery actually fires.
+    armCollision = true;
     const auto = geo.addBorehole({ Name: 'BH3', Location: [2, 0, 0] });
-    expect(auto.globalId).not.toBe(dupGuid);
+    expect(collisionReturned).toBe(true);
+    expect(freshReturned).toBe(true);
+    expect(auto.globalId).toBe(freshGuid);
   });
 
   it('classifies GEOL rows with blank GEOL_GEOL and blank GEOL_DESC as NOTDEFINED', async () => {

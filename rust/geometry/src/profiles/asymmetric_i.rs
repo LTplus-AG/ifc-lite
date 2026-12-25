@@ -19,14 +19,16 @@ pub(crate) struct AsymmetricI {
 
 impl AsymmetricI {
     pub fn read(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Self> {
-        // Choose by declared schema attribute name, not slot presence: after
-        // #13806 unified the IFC2X3/IFC4+ bottom-flange slots at indices 3/6/7,
-        // `decoder.slot(Shape::BOTTOM_FLANGE_WIDTH)` is `Some` on IFC2X3 too.
+        // Choose by declared schema attribute name via a schema-varying slot,
+        // not `decoder.attribute_index(...)`: after #13806 unified the
+        // IFC2X3/IFC4+ bottom-flange slots at indices 3/6/7,
+        // `decoder.slot(Shape::BOTTOM_FLANGE_WIDTH)` is `Some` on IFC2X3 too,
+        // whereas `Shape::BOTTOM_FLANGE_EDGE_RADIUS` is absent on IFC2X3 and
+        // present on IFC4/IFC4X1/IFC4X2/IFC4X3 (and undeclared schemas, which
+        // default to IFC4X3) without pulling the five full schema registries
+        // into the core WASM bundle.
         let (width, thickness, radius, width_name, thickness_name, radius_name) =
-            if decoder
-                .attribute_index("IfcAsymmetricIShapeProfileDef", "BottomFlangeWidth")
-                .is_some()
-            {
+            if decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some() {
                 (
                     decoder.slot(Shape::BOTTOM_FLANGE_WIDTH),
                     decoder.slot(Shape::BOTTOM_FLANGE_THICKNESS),

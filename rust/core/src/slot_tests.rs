@@ -493,3 +493,24 @@ fn schema_slot_is_const_constructible() {
     );
     let _: SchemaSlot<kind::Enum> = slot::IfcAlignment::PREDEFINED_TYPE;
 }
+
+/// Exhaustive parity between `KNOWN_SCHEMA_MASKS` (used by two-arg
+/// `SchemaSlot::new` in `entity_declared_in`) and `SchemaVersion::attribute_names`
+/// across all 1,021 canonical `IfcType` variants and all 5 bundled schemas.
+#[test]
+fn legacy_schema_slot_declared_mask_matches_all_five_registries() {
+    for ty in crate::IFC_TYPES {
+        let slot = SchemaSlot::<kind::Ref>::new([0; 5], ty.id());
+        for schema in ALL_SCHEMAS {
+            assert_eq!(
+                slot.entity_declared_in(schema),
+                schema.attribute_names(ty.as_str()).is_some(),
+                "{ty:?} in {schema:?}",
+            );
+        }
+    }
+    let unknown_owner = SchemaSlot::<kind::Ref>::new([0; 5], 0xDEAD_BEEF);
+    for schema in ALL_SCHEMAS {
+        assert!(!unknown_owner.entity_declared_in(schema), "unknown owner in {schema:?}");
+    }
+}

@@ -8,6 +8,44 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Detaching the five-schema attribute registries from core WASM
+
+**Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
+Even after #12969 replaced per-class `IfcType` match arms with static tables and
+#14771 compacted `attribute_names()` / `attribute_flags()` into static layout
+tables, all five generated EXPRESS schema registries (`ifc2x3`, `ifc4`,
+`ifc4x1`, `ifc4x2`, and canonical `schema` layout tables) remained linked into
+the single-thread core WASM bundle through just two call sites:
+
+1. `SchemaSlot::entity_declared_in` (`rust/core/src/slot.rs`) fell back to
+   `SchemaVersion::attribute_names` for legacy two-argument `SchemaSlot::new`
+   values, and dynamic callers (`EntityDecoder::slot_or`) prevented LLVM from
+   constant-folding that branch away. Codegen now emits a compact per-`IfcType`
+   declaration bitmask table (`KNOWN_SCHEMA_MASKS` in `generated/slots.rs`,
+   indexed by `IfcType::known_tag()`), preserving exact parity across every
+   canonical type and bundled schema without referencing the five full
+   registries.
+2. `AsymmetricI::read` (`rust/geometry/src/profiles/asymmetric_i.rs`) called
+   `EntityDecoder::attribute_index` solely to choose IFC2X3 vs IFC4+ error
+   strings; checking `decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some()`
+   answers the same question through a const `SchemaSlot` without pulling in
+   `SchemaVersion::attribute`.
+
+The split reduced core WASM size with a small increase in extras. FZK mesh and
+triangle counts were unchanged. Instruction count rose slightly and interleaved
+timing was inconclusive.
+
+Lessons:
+
+- **Trace live call roots before compacting cold tables further.** Shrinking a
+  table saves part of its bytes; removing the last one or two dynamic fallback
+  references lets LTO drop the entire table family from the core bundle.
+- **Avoid dynamic `attribute_index` / `attribute_names` checks in geometry
+  readers.** Prefer generated `const` `Slot` / `SchemaSlot` lookups (or a
+  generated per-tag bitmask when legacy constructors need a runtime fallback)
+  so core geometry never pulls the full multi-schema attribute registries into
+  `wasm-core`.
+
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 
 **Shipped: `mixed::validate_one` checks supported seam endpoints with

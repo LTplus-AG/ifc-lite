@@ -181,6 +181,11 @@ export function subscribeStoredRoomMeshes(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
     unsubRead();
+    // Release detached stored room meshes once the Room tool unmounts completely.
+    if (listeners.size === 0) {
+      cache = new WeakMap<IfcDataStore, CacheEntry>();
+      cacheRevision += 1;
+    }
   };
 }
 
@@ -190,13 +195,6 @@ export function storedRoomMeshesRevision(): number {
 
 export function clearStoredRoomMeshesCache(): void {
   cache = new WeakMap<IfcDataStore, CacheEntry>();
-  notifyCache();
-}
-
-/** Release detached stored room meshes for one store (e.g. on Room tool exit). */
-export function releaseStoredRoomMeshes(store: IfcDataStore | null | undefined): void {
-  if (!store || !cache.has(store)) return;
-  cache.delete(store);
   notifyCache();
 }
 

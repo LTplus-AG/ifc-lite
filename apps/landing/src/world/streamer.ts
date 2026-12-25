@@ -4,6 +4,7 @@
 
 /** Keeps the levels around the visitor loaded: nearest first, then ahead. Everything else is let go. */
 import type { WebGLRenderer, WebGLRenderTarget } from 'three';
+import { isLeft } from './again.js';
 import { build, builtShare, carryOn, isBuilding, Leaving, type Step, type Turn } from './building.js';
 import { createContext } from './context.js';
 import type { Quality } from './contract.js';
@@ -176,7 +177,7 @@ export class Streamer {
           return;
         }
         if (this.slots.get(index) === slot) this.slots.delete(index);
-        const left = abort.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+        const left = abort.signal.aborted || isLeft(error);
         // Whatever this load has put on the graphics card already goes with it.
         this.free(slot);
         if (left) return;

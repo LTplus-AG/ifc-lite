@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 /** Draws a level's life into a layer over its picture, and says when the next picture is due. */
 import { HalfFloatType, LinearFilter, Color, NoColorSpace, type Texture, type Vector2, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { isLeft } from '../again.js';
 import { build } from '../building.js';
 import { drawFirst } from '../first-draw.js';
 import type { LevelScene } from '../scene.js';
@@ -105,7 +106,7 @@ export class LifeLayer {
         this.ages.set(life, 0);
         this.ready();
       },
-      (error: unknown) => { if (!turn?.signal?.aborted) console.warn('[life] shaders failed, the picture stays still', error); },
+      (error: unknown) => { if (!turn?.signal?.aborted && !isLeft(error)) console.warn('[life] shaders failed, the picture stays still', error); },
     );
   }
 

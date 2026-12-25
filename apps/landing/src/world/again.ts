@@ -12,6 +12,9 @@ export class GivenUp extends Error {
   override name = 'GivenUp';
 }
 
+/** Whether this only says that nobody wants it any more: the visitor has left the level, or the page is closed. */
+export const isLeft = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError';
+
 /** A file that three tries did not bring, or that the server says is not there. */
 export class LostFile extends GivenUp {
   override name = 'LostFile';

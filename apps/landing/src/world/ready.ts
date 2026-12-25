@@ -4,6 +4,7 @@
 
 /** Nothing is drawn with a shader that is not ready. Whoever wants to draw asks here first. */
 import type { WebGLRenderer } from 'three';
+import { isLeft } from './again.js';
 import { buildSteps, rehearse, type Step, type Turn } from './building.js';
 import { drawFirst } from './first-draw.js';
 
@@ -43,8 +44,9 @@ export class Ready {
       made.state = 'ready';
       this.again();
     }, (error: unknown) => {
-      // Given up because the visitor has left, not because it cannot be drawn: that would take a chosen way of drawing back.
-      if (turn.signal?.aborted) return;
+      // Given up because the visitor has left the level or the page, not because it cannot be drawn: that would take a
+      // chosen way of drawing back, or tell the page that there is no picture.
+      if (turn.signal?.aborted || isLeft(error)) return;
       made.state = 'failed';
       console.warn('[world] a part of the picture stays away, its shaders are not ready', error);
       failed?.(error);

@@ -53,7 +53,10 @@ export interface Step {
 const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
 const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
 
-/** Hands the shaders of one thing to the driver. Returns those that are not ready yet: glass seen from both sides has two. */
+/**
+ * Hands the shaders of one thing to the driver. Returns those that are not ready yet. It is one for everything on this
+ * page: three has two only for see-through things that are drawn from both sides, back and front apart.
+ */
 function hand(renderer: Card, { object, material, scene, camera, target }: Step): object[] {
   const [before, own, children] = [renderer.getRenderTarget(), object.material, object.children];
   renderer.setRenderTarget(target);

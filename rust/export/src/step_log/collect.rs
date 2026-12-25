@@ -11,14 +11,15 @@ use ifc_lite_core::slot;
 
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
-use super::base::{BaseSets, PSet, QSet};
-use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
-use super::effective::{psets_for, qsets_for};
+use super::base::{BaseSets, PSet};
+use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
+use super::effective::psets_for;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
+use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
@@ -30,8 +31,8 @@ pub(crate) struct Collected {
     /// Each host's regenerated sets, with the source atoms they may reuse and
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
-    /// Each host's regenerated quantity sets, with the source sets they replace (#12656).
-    pub(crate) new_qsets: Vec<(u32, Vec<QSet>, SourceSets<()>)>,
+    /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
+    pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
 }
 
 /// `isTypeClass`.
@@ -176,32 +177,15 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
-        let relevant: Vec<QSet> =
-            qsets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
-        let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        let mut replaces = SourceSets::<()>::default();
-        // TypeScript refuses an active edit that reaches a type object's
-        // related quantity set, so no GlobalId is kept for one here either.
-        let keeps_global_ids = !pass.type_of(entity).is_some_and(|t| is_type_class(&t));
-        for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
-            let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
-            let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
-            let replaced = regenerated.contains(&name);
-            if !name.is_empty() && (replaced || deleted) {
-                detachments.detach(rel, set, entity);
-                if replaced && keeps_global_ids {
-                    let _ = replaces.note(&name, set, Some(rel));
-                }
-                pass.ledger.record_withheld(entity, Kind::QuantitySet);
-            }
-        }
-        if !relevant.is_empty() {
-            out.new_qsets.push((entity, relevant, replaces));
+        let copies = collect_quantity_sets(pass, base, entity, names, rels.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
+        if !copies.is_empty() {
+            out.new_qsets.push((entity, copies));
         }
     }
 
     detachments.settle(pass, &related_by_rel, &rels)?;
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
+    retain_quantity_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

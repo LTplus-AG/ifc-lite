@@ -119,3 +119,42 @@ fn a_storey_that_aggregates_every_part_of_a_ring_holds_them_all() {
     assert_eq!(quick_metadata(&ifc), expected);
     assert_eq!(data_model(&ifc, 1700), (expected, Some(3)));
 }
+
+/// One element aggregated by many containers picks its first declared whole
+/// without quadratic parent re-scans.
+#[test]
+fn a_shared_part_under_many_containers_goes_to_the_first_in_linear_work() {
+    let rooms: Vec<u32> = (1000..3000).collect();
+    let mut records = beam(20);
+    for &room in &rooms {
+        records += &format!("#{room}=IFCSPACE('{room:022}',$,'R{room}',$,$,$,$,$,.ELEMENT.,$,$);\n");
+    }
+    records += &link(30, "aggregates", 3, &rooms);
+    for (at, &room) in rooms.iter().enumerate() {
+        records += &link(10_000 + at as u32, "aggregates", room, &[20]);
+    }
+    let ifc = file(&records);
+
+    let hierarchy = extract_data_model(ifc.as_bytes()).spatial_hierarchy;
+    let listed: Vec<(u32, Vec<u32>)> = hierarchy
+        .nodes
+        .into_iter()
+        .filter(|node| !node.element_ids.is_empty())
+        .map(|node| (node.entity_id, node.element_ids))
+        .collect();
+    assert_eq!(listed, vec![(1000, vec![20])]);
+    assert_eq!(
+        hierarchy.element_to_storey.into_iter().filter(|&(id, _)| id == 20).collect::<Vec<_>>(),
+        vec![(20, 3)],
+    );
+
+    fn collect_quick(node: &QuickMetadataSpatialNode, out: &mut Lists) {
+        if !node.elements.is_empty() {
+            out.insert(node.summary.express_id, node.elements.iter().map(|e| e.express_id).collect());
+        }
+        node.children.iter().for_each(|child| collect_quick(child, out));
+    }
+    let mut quick_lists = Lists::new();
+    collect_quick(tree(&bootstrap(&ifc)), &mut quick_lists);
+    assert_eq!(quick_lists, Lists::from([(1000, vec![20])]));
+}

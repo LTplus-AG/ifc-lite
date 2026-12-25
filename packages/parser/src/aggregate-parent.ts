@@ -17,13 +17,23 @@ export function aggregateParentChooser(
   parentsOf: (id: number) => readonly number[],
 ): (childId: number) => { parent: number | undefined; rejected: number[]; others: number[] } {
   const loopOf = aggregationLoops(parentsOf);
+  const chosen = new Map<number, { parent: number | undefined; rejected: number[]; others: number[] }>();
   return (childId) => {
+    const cached = chosen.get(childId);
+    if (cached) return cached;
     const parents = parentsOf(childId);
-    if (parents.length < 2) return { parent: parents[0], rejected: [], others: [] };
-    const outside = (parent: number) => loopOf(parent) !== loopOf(childId);
-    const at = parents.findIndex(outside);
-    if (at < 0) return { parent: parents[0], rejected: [], others: [] };
-    return { parent: parents[at], rejected: parents.slice(0, at), others: parents.slice(at + 1).filter(outside) };
+    let result: { parent: number | undefined; rejected: number[]; others: number[] };
+    if (parents.length < 2) {
+      result = { parent: parents[0], rejected: [], others: [] };
+    } else {
+      const outside = (parent: number) => loopOf(parent) !== loopOf(childId);
+      const at = parents.findIndex(outside);
+      result = at < 0
+        ? { parent: parents[0], rejected: [], others: [] }
+        : { parent: parents[at], rejected: parents.slice(0, at), others: parents.slice(at + 1).filter(outside) };
+    }
+    chosen.set(childId, result);
+    return result;
   };
 }
 

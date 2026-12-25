@@ -254,3 +254,25 @@ it('a room that aggregates every link of a chain is walked once (#14614)', async
     assert.ok(reads < 5 * CHAIN.length, `${what}: ${reads} reads for ${CHAIN.length} links`);
   }
 });
+
+it('isolating a room includes parts attached by an unsaved IfcRelNests, with nested sub-parts (#14614)', async () => {
+  const ROOM = 60, CHAIR = 61, PART = 62, SUBPART = 63;
+  open(await parse(SOURCE.replace('ENDSEC;\nEND-ISO', `${[
+    `#${ROOM}=IFCSPACE('${guid(ROOM)}',$,'R',$,$,$,$,$,.ELEMENT.,$,$);`,
+    ...[CHAIR, PART, SUBPART].map((id) => `#${id}=IFCBUILDINGELEMENTPROXY('${guid(id)}',$,'P${id}',$,$,$,$,$,$);`),
+    `#102=IFCRELAGGREGATES('${guid(102)}',$,$,$,#${STOREY_2},(#${ROOM}));`,
+    `#103=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(103)}',$,$,$,(#${CHAIR}),#${ROOM});`,
+  ].join('\n')}\nENDSEC;\nEND-ISO`)));
+  view.createEntity('IfcRelNests', [guid(300), null, null, null, `#${ROOM}`, [`#${PART}`]]);
+  view.createEntity('IfcRelNests', [guid(301), null, null, null, `#${PART}`, [`#${SUBPART}`]]);
+  const check = (when: string) => {
+    const { rows, eye, isolated, basket } = holds(ROOM);
+    assert.deepEqual(rows, sorted([CHAIR, PART, SUBPART]), `rows, ${when}`);
+    assert.deepEqual(eye, sorted([ROOM, CHAIR, PART, SUBPART]), `eye, ${when}`);
+    assert.deepEqual(isolated, sorted([ROOM, PART, SUBPART]), `isolation, ${when}`);
+    assert.deepEqual(basket, sorted([ROOM, PART, SUBPART]), `basket, ${when}`);
+  };
+  check('unsaved');
+  await reopen();
+  check('reopened');
+});

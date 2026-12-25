@@ -16,6 +16,9 @@ pub(crate) struct AggregateParents {
     /// Two nodes have the same loop only when each is above the other. Holds
     /// the children with several parents and everything above them.
     loops: FxHashMap<u32, u32>,
+    /// The one chosen parent for each contested child (`named.len() > 1`),
+    /// cached once so per-edge `parent()` calls stay O(1).
+    chosen: FxHashMap<u32, u32>,
 }
 
 impl AggregateParents {
@@ -27,7 +30,20 @@ impl AggregateParents {
         }
         let contested = parents.iter().filter(|(_, named)| named.len() > 1).map(|(&child, _)| child);
         let loops = aggregation_loops(&parents, contested);
-        Self { parents, loops }
+        let chosen: FxHashMap<u32, u32> = parents
+            .iter()
+            .filter(|(_, named)| named.len() > 1)
+            .map(|(&child, named)| {
+                let child_loop = loops.get(&child);
+                let picked = named
+                    .iter()
+                    .copied()
+                    .find(|parent| loops.get(parent) != child_loop)
+                    .unwrap_or(named[0]);
+                (child, picked)
+            })
+            .collect();
+        Self { parents, loops, chosen }
     }
 
     pub(super) fn children(&self) -> impl Iterator<Item = u32> + '_ {
@@ -56,7 +72,7 @@ impl AggregateParents {
         match self.named(child) {
             [] => None,
             [only] => Some(*only),
-            _ => self.in_order(child).first().copied(),
+            _ => self.chosen.get(&child).copied(),
         }
     }
 }

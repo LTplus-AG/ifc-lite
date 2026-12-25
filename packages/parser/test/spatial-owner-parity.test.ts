@@ -10,9 +10,10 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { RelationshipType } from '@ifc-lite/data';
 import { describe, expect, it } from 'vitest';
 import {
-  effectiveSpatialMemberIds, effectiveStoreyResolver, IfcParser, SpatialHierarchyBuilder, type EffectiveSpatialContext, type IfcDataStore,
+  effectiveSpatialMemberIds, effectiveSpatialMembersOf, effectiveStoreyResolver, IfcParser, SpatialHierarchyBuilder, type EffectiveSpatialContext, type IfcDataStore,
 } from '../src/index.js';
 
 const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
@@ -110,4 +111,39 @@ it('a storey that aggregates every part of a ring holds them all (#14614)', asyn
   const store = await parse([...ids.map(beam), ...ids.map((id, i) => holds(10_000 + id, id, ids[(i + 1) % ids.length])), holds(30, A, ...ids)]);
   expect(store.spatialHierarchy!.byStorey.get(A)).toEqual(ids);
   expect(effectiveSpatialMemberIds(store, A, renamed(store))).toEqual(ids);
+});
+
+it('a shared part aggregated by many containers resolves its whole once in an edited session (#14614)', async () => {
+  const rooms = Array.from({ length: 200 }, (_, i) => 1000 + i);
+  const store = await parse([
+    beam(20),
+    ...rooms.map((id) => `#${id}=IFCSPACE(${guid(id)},$,'R${id}',$,$,$,$,$,.ELEMENT.,$,$);`),
+    holds(30, A, ...rooms),
+    ...rooms.map((room, i) => holds(10_000 + i, room, 20)),
+  ]);
+  let decompositionReadsForBeam = 0;
+  const { inverse } = store.relationships;
+  const counted: IfcDataStore = {
+    ...store,
+    relationships: {
+      ...store.relationships,
+      inverse: {
+        ...inverse,
+        offsets: inverse.offsets,
+        getEdges: (id, type) => {
+          if (id === 20 && (type === RelationshipType.Aggregates || type === RelationshipType.Nests)) {
+            decompositionReadsForBeam++;
+          }
+          return inverse.getEdges(id, type);
+        },
+      },
+    },
+  };
+  const membersOf = effectiveSpatialMembersOf(counted, renamed(counted));
+  const owners = rooms.filter((room) => membersOf(room).includes(20));
+  expect(owners).toEqual([rooms[0]]);
+  // Two inverse lookups per decomposition kind (`Aggregates`, `Nests`) — once
+  // in `aggregateParentChooser` and once in `aggregationLoops` — cached across
+  // all 200 aggregating rooms rather than re-scanned once per room.
+  expect(decompositionReadsForBeam).toBe(4);
 });

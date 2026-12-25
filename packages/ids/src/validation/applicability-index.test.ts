@@ -931,6 +931,57 @@ describe('IDS applicability broadphase — differential parity & order preservat
     expect(sn.specificationResults.map((r) => r.applicableCount)).toEqual([1, 1]);
   });
 
+  /** Applicable ids of `specs`, asserted equal to the full scan's, order and repeats included. */
+  async function applicableIds(step: string, specs: string): Promise<number[][]> {
+    const store = await parseStep(step);
+    const doc = parseIDS(makeIdsDoc(specs));
+    const info = { modelId: 'm', schemaVersion: 'IFC4', entityCount: store.entityCount };
+    const narrowed = await validateIDS(doc, createDataAccessor(store), info);
+    const baseline = await validateIDS(doc, withoutBroadphase(createDataAccessor(store)), info);
+    expect(normalizeReport(narrowed)).toEqual(normalizeReport(baseline));
+    return narrowed.specificationResults.map((r) => r.entityResults.map((e) => e.expressId));
+  }
+  const nameRequired = '<requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>';
+
+  it('lists an entity once per record when the file repeats its record number, as the full scan does', async () => {
+    const repeated = buildWorkCountModel(5).replace(
+      '#10=IFCWALL',
+      "#10=IFCDOOR('0000000000000000000099',$,'First record',$,$,$,$,$,$,$,.DOOR.,$,$);\n#10=IFCWALL",
+    );
+    const [ids] = await applicableIds(repeated, `
+      <specification name="Contained" ifcVersion="IFC4">
+        <applicability minOccurs="0" maxOccurs="unbounded">
+          <partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE">
+            <entity><name><simpleValue>IFCBUILDINGSTOREY</simpleValue></name></entity>
+          </partOf>
+        </applicability>
+        ${nameRequired}
+      </specification>`);
+    expect([...ids].sort((a, b) => a - b)).toEqual([10, 10, 11, 12, 13, 14]);
+  });
+
+  it('keeps entities that are neither type objects nor occurrences but list property sets', async () => {
+    const step = buildWorkCountModel(5).replace(
+      '#40=IFCCLASS',
+      [
+        "#33=IFCRELDECLARES('0000000000000000000033',$,'Declared',$,#1,(#31));",
+        "#34=IFCVENDORWALLTYPE('0000000000000000000034',$,'Vendor type',$,$,(#31),$,$,$,.STANDARD.);",
+        '#40=IFCCLASS',
+      ].join('\n'),
+    );
+    const [ids] = await applicableIds(step, `
+      <specification name="HasFireRating" ifcVersion="IFC4">
+        <applicability minOccurs="0" maxOccurs="unbounded">
+          <property>
+            <propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+            <baseName><simpleValue>FireRating</simpleValue></baseName>
+          </property>
+        </applicability>
+        ${nameRequired}
+      </specification>`);
+    expect(ids).toEqual(expect.arrayContaining([10, 11, 12, 13, 14, 33, 34]));
+  });
+
   const fzkPath = resolve(process.cwd(), '../../tests/models/ara3d/AC20-FZK-Haus.ifc');
   it.skipIf(!existsSync(fzkPath))(
     'produces byte-identical report including entityResults order on real fixture AC20-FZK-Haus.ifc',

@@ -20,7 +20,7 @@
  * store replacement can never observe stale buckets.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { isKnownType, type IfcDataStore } from '@ifc-lite/parser';
 import {
   RelationshipType,
   sourceEntityClasses,
@@ -47,6 +47,13 @@ const PROPERTY_REL_TYPES: readonly RelationshipType[] = [
   RelationshipType.DefinesByProperties,
   RelationshipType.DefinesByType,
 ];
+
+/**
+ * Relationships whose list at attribute 5 may name property sets. The property
+ * read falls back to `extractTypeEntityOwnProperties`, which reads that list on
+ * any class: `IfcRelDeclares.RelatedDefinitions` may hold them by schema.
+ */
+const PROPERTY_LIST_REL_CLASSES = new Set(['IFCRELDECLARES', 'IFCRELAGGREGATES', 'IFCRELNESTS']);
 
 type BroadphaseMethods = Pick<
   IFCDataAccessor,
@@ -80,6 +87,23 @@ function readableInverseEdges(store: IfcDataStore): RelationshipEdges | undefine
     return undefined;
   }
   return inv;
+}
+
+/**
+ * Does the file use one record number twice? `byId` then answers with the last
+ * record only, while the full enumeration lists the entity once per record.
+ */
+function hasRepeatedIds(store: IfcDataStore): boolean {
+  // @raw-entity-enumeration-ok compares source record numbers only; no entity is selected here
+  const { byId, byType } = store.entityIndex;
+  if ('getColumns' in byId && typeof byId.getColumns === 'function') {
+    const ids = (byId as { getColumns(): { expressIds: Uint32Array } }).getColumns().expressIds; // sorted
+    for (let i = 1; i < ids.length; i++) if (ids[i] === ids[i - 1]) return true;
+    return false;
+  }
+  let records = 0;
+  for (const ids of byType.values()) records += ids.length;
+  return records !== byId.size;
 }
 
 /** Add every entity ID having at least one inverse edge in `relTypes`. */
@@ -148,7 +172,8 @@ function expandTypeInstances(store: IfcDataStore, seedSet: Set<number>): void {
 function orderEffectiveCandidates(
   store: IfcDataStore,
   entityVisibility: EntityVisibilityView | undefined,
-  candidates: ReadonlySet<number>
+  candidates: ReadonlySet<number>,
+  repeatedIds: () => boolean
 ): number[] {
   if (!store.entityIndex || candidates.size === 0) return [];
 
@@ -196,10 +221,10 @@ function orderEffectiveCandidates(
   // @raw-entity-enumeration-ok point lookup of each candidate's source class to avoid scanning untouched buckets; visibility is applied below
   const byId = store.entityIndex.byId;
   const touchedTypes = new Set<string>();
-  let needFullByTypeScan = false;
+  let needFullByTypeScan = repeatedIds();
 
-  for (const id of candidates) {
-    if (id === 0 || createdIds?.has(id) || entityVisibility?.isDeleted(id)) continue;
+  for (const id of needFullByTypeScan ? [] : candidates) {
+    if (id === 0 || entityVisibility?.isDeleted(id)) continue;
     const ref = byId?.get(id);
     if (ref && typeof ref.type === 'string' && ref.type.length > 0) {
       const upper = ref.type.toUpperCase();
@@ -249,6 +274,8 @@ export function createApplicabilityBroadphase(
   entityVisibility: EntityVisibilityView | undefined,
   getExternalReferences: () => ExternalReferenceContext
 ): BroadphaseMethods {
+  let repeated: boolean | undefined;
+  const repeatedIds = () => (repeated ??= hasRepeatedIds(store));
   return {
     getEntitiesWithProperties(): number[] | undefined {
       // An opaque property overlay can add properties to arbitrary entities
@@ -285,11 +312,17 @@ export function createApplicabilityBroadphase(
         // Type objects can own HasPropertySets (ordinary, quantity, predefined)
         // directly without IfcRelDefinesByProperties, and IfcMaterial can own
         // IfcMaterialProperties / IfcExtendedMaterialProperties directly.
+        // A class no schema knows may be a type object under another name.
         // @raw-entity-enumeration-ok narrows to type-object and material classes; visibility is applied in orderEffectiveCandidates
         const byType = store.entityIndex.byType;
         for (const typeName of sourceEntityClasses(store)) {
           const upper = typeName.toUpperCase();
-          if (upper === 'IFCMATERIAL' || isTypeObjectClass(typeName)) {
+          if (
+            upper === 'IFCMATERIAL'
+            || PROPERTY_LIST_REL_CLASSES.has(upper)
+            || isTypeObjectClass(typeName)
+            || !isKnownType(typeName)
+          ) {
             const ids = byType.get(typeName);
             if (!ids) continue;
             for (let i = 0; i < ids.length; i++) candidates.add(ids[i]);
@@ -297,7 +330,7 @@ export function createApplicabilityBroadphase(
         }
       }
 
-      return orderEffectiveCandidates(store, entityVisibility, candidates);
+      return orderEffectiveCandidates(store, entityVisibility, candidates, repeatedIds);
     },
 
     getEntitiesWithClassifications(): number[] | undefined {
@@ -329,7 +362,7 @@ export function createApplicabilityBroadphase(
       }
 
       expandTypeInstances(store, candidates);
-      return orderEffectiveCandidates(store, entityVisibility, candidates);
+      return orderEffectiveCandidates(store, entityVisibility, candidates, repeatedIds);
     },
 
     getEntitiesWithMaterials(): number[] | undefined {
@@ -346,7 +379,7 @@ export function createApplicabilityBroadphase(
       }
 
       expandTypeInstances(store, candidates);
-      return orderEffectiveCandidates(store, entityVisibility, candidates);
+      return orderEffectiveCandidates(store, entityVisibility, candidates, repeatedIds);
     },
 
     getEntitiesWithPartOf(
@@ -361,7 +394,7 @@ export function createApplicabilityBroadphase(
 
       const candidates = new Set<number>();
       collectEntitiesWithInverseRel(inv, relTypes, candidates);
-      return orderEffectiveCandidates(store, entityVisibility, candidates);
+      return orderEffectiveCandidates(store, entityVisibility, candidates, repeatedIds);
     },
   };
 }

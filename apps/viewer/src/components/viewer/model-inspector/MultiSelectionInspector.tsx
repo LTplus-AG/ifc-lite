@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { editRefusalError } from '@/lib/edit-refusals';
 import { useViewerStore } from '@/store';
+import { createDataMutationBatch } from '@/store/slices/mutation-data-batch';
 import { useTranslation } from '@/i18n';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { mutationDenial } from '@/store/mutation-permission';
@@ -44,8 +45,15 @@ export function MultiSelectionInspector({ onClose }: { onClose?: () => void }) {
     <div className="space-y-2 border-b border-border p-3">
       <CommitField value={common} ariaLabel={t('modelInspector.name.label')} readOnly={denied}
         onCommit={name => !denied && runInspectorEdit(items[0].modelId, tx => {
-          for (const item of items) {
-            if (!tx.store.setAttribute(item.modelId, item.expressId, 'Name', name, item.name)) throw editRefusalError('editRefusal.rename', { id: String(item.expressId) });
+          const batch = createDataMutationBatch(() => tx.store, items[0].modelId);
+          try {
+            for (const item of items) {
+              if (!batch.setAttribute(item.expressId, 'Name', name, item.name)) throw editRefusalError('editRefusal.rename', { id: String(item.expressId) });
+            }
+            batch.commit(tx.batchId);
+          } catch (error) {
+            batch.commit(tx.batchId, { mirror: false });
+            throw error;
           }
           return [];
         })} />

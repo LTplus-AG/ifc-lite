@@ -24,7 +24,7 @@
 import type { PropertyValue } from '@ifc-lite/mutations';
 import type { Property, PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '@/store';
-import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
+import { createDataMutationBatch } from '@/store/slices/mutation-data-batch';
 
 export interface AddedProperty {
   name: string;
@@ -85,16 +85,14 @@ export function addToPropertySet(state: ViewerState, target: AddToSetTarget, pse
     const refused = [...carried.values()].filter(uncopyable).map((p) => p.name);
     if (refused.length > 0) return { ok: false, uncopyable: refused };
   }
-  const ids: string[] = [];
+  const batch = createDataMutationBatch(() => state, modelId);
   for (const p of carried.values()) {
-    const m = state.setProperty(modelId, entityId, psetName, p.name, p.value, p.type, p.dataType);
-    if (m) ids.push(m.id);
+    batch.setProperty(entityId, psetName, p.name, p.value, p.type, p.dataType);
   }
   for (const p of added) {
-    const m = state.setProperty(modelId, entityId, psetName, p.name, p.value, p.type);
-    if (m) ids.push(m.id);
+    batch.setProperty(entityId, psetName, p.name, p.value, p.type);
   }
-  if (ids.length > 1) state.tagMutationBatch(ids, newMutationBatchId());
+  batch.commit(batch.count > 1 ? undefined : null);
   return { ok: true };
 }
 

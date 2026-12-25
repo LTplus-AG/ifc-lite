@@ -4,12 +4,16 @@
 
 import { sanitizeSource, type SemanticResource, type EntityAddress } from '@ifc-lite/semantic';
 import { validatePropertyDataType } from '@ifc-lite/export';
+import { propertyValueTypeOf } from '@ifc-lite/sdk';
 import { useViewerStore } from '@/store';
 import { useSemanticSession } from './session';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
-import { mutationPermission } from '@/store/mutation-permission';
+import { mutationDenial, mutationPermission } from '@/store/mutation-permission';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
-import { createMutateAdapter } from '@/sdk/adapters/mutate-adapter';
+import { trackBackendWrite } from '@/sdk/adapters/backend-write-capture';
+import { getOrCreateMutationView, normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
+import { createDataMutationBatch, type DataMutationBatch } from '@/store/slices/mutation-data-batch';
+import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { liveEntities } from './viewer';
 import { resolveResource } from './resolver';
 
@@ -86,21 +90,38 @@ export function applyProjections(plans: readonly ProjectionPlan[], revisions: Re
     if (targets.has(target)) throw new Error('Multiple projections target the same IFC property; choose one');
     targets.add(target);
   }
-  const mutation = createMutateAdapter(useViewerStore); const label = 'Semantic property projection';
-  mutation.batchBegin(label);
-  try {
-    for (const plan of plans) {
-      if (plan.skip) continue;
-    mutation.setProperty(plan.ref, plan.mapping.pset, plan.mapping.property, plan.value, plan.mapping.dataType);
+  const activePlans = plans.filter((plan) => !plan.skip);
+  if (activePlans.length === 0) return;
+
+  const batches = new Map<string, DataMutationBatch>();
+  for (const plan of activePlans) {
+    const denial = mutationDenial(useViewerStore.getState(), plan.ref.modelId);
+    if (denial) throw new Error(`bim.mutate.setProperty: ${denial}`);
+    const normalizedModelId = normalizeMutationModelId(useViewerStore.getState(), plan.ref.modelId);
+    let batch = batches.get(normalizedModelId);
+    if (!batch) {
+      if (!getOrCreateMutationView(useViewerStore, plan.ref.modelId)) continue;
+      batch = createDataMutationBatch(useViewerStore.getState, normalizedModelId);
+      batches.set(normalizedModelId, batch);
+    }
+    const targetDecl = validatePropertyDataType(plan.value, plan.mapping.dataType);
+    batch.setProperty(plan.ref.expressId, plan.mapping.pset, plan.mapping.property, plan.value, targetDecl.valueType, targetDecl.dataType);
     const provenance = { Source: plan.source, Profile: plan.profile, ProfileVersion: plan.profileVersion,
       ProductId: plan.product.id, InstallationId: plan.resource.id, GlobalId: plan.targetGlobalId, IdentityStrategy: plan.strategy,
       Mapping: plan.mapping.id, MappingVersion: plan.mapping.version, ModelRevision: plan.revision,
       RetrievedAt: plan.retrievedAt, ProjectedAt: new Date().toISOString(), SemanticProperty: plan.mapping.field,
       TargetProperty: `${plan.mapping.pset}.${plan.mapping.property}`, Unit: plan.mapping.unit,
       EvidenceKind: 'Source declaration' };
-    for (const [key, value] of Object.entries(provenance)) if (value !== undefined) mutation.setProperty(plan.ref, 'Pset_SemanticProjection', key, value, 'IfcText');
+    for (const [key, value] of Object.entries(provenance)) {
+      if (value !== undefined) {
+        batch.setProperty(plan.ref.expressId, 'Pset_SemanticProjection', key, value, propertyValueTypeOf(value), 'IfcText');
+      }
     }
-  } finally { mutation.batchEnd(label); }
+  }
+  const sharedBatchId = newMutationBatchId();
+  trackBackendWrite(useViewerStore, () => {
+    for (const batch of batches.values()) batch.commit(sharedBatchId);
+  });
 }
 
 /** Single-record UI uses the same native batch path. */

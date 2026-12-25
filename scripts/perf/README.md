@@ -1023,6 +1023,14 @@ Lesson: streaming removes the retained mesh set, while the data model and the ge
 
 Lesson: Size a gated hold from the real chain, not from stage arithmetic: publishing metadata earlier moved the panel commit in front of the chunk decode, so the hold was ~480 ms instead of the estimated 150-300 ms and the old mark moved later. Input replay during a short hold costs more than it saves: every input path needs its own replay semantics, and three review rounds found 17 bugs before the user chose to ignore held input.
 
+## One store notification for multi-element viewer edits
+
+Even after copying the viewer state by remembered key order (#15273), multi-element edit loops (`commitModelChanges`, `IDSCorrectionDialog` direct apply, `MultiSelectionInspector` rename, `applyProjections`, `addToPropertySet`, and bSDD attribute adds) still called `setProperty`, `deleteProperty`, `setQuantity`, or `setAttribute` once per element. Each call ran every store subscriber and copied the model's entire `undoStacks` and active `changeSets` arrays (`recordHistory`), making a bulk edit quadratic in the number of edited elements.
+
+The shared data-write primitives (`mutation-data-batch.ts`) now run directly against the model's `MutablePropertyView` and commit the whole run in one `recordMutationBatch` store update, keeping collaboration mirroring, rollback, and exact undo-step granularity (`batchId = null` preserves one undo step per element for IDS correction and bSDD attributes; a shared batch id keeps one undo step for reviewed changes, renames, projections, and multi-property adds). `tagMutationBatch` skips the trailing store write when every mutation already carries that batch id, and `withPlacementHistory` stamps `recordOperation` on every newly pushed mutation rather than only the stack top so interleaved workspace undo order stays exact.
+
+**Open:** `commitModelChanges` still re-runs `previewModelChanges` (which resolves every GlobalId and checks STEP conformance per row) and `applyProjections` still runs `assertCurrentProjection` (calling `liveEntities()` per plan); those preflight loops are now the remaining share of those two actions. `bim.mutate.batchAsync` stays unbuffered across awaits so manual store writes interleaved during async workflows keep their exact commit order.
+
 ## One store notification for a primary load's reset (#10196, closed)
 
 **Rejected before timing: holding store notifications through the synchronous reset at a primary load's pick saves about 5 ms, not the 25-35 ms the profile suggested.**

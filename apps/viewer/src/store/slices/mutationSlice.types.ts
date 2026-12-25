@@ -229,10 +229,12 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**
    * Record mutations a bulk writer already applied to the model's view
-   * (Bulk editor, CSV import) as ONE undo step: one batch id, redo cleared,
-   * model marked dirty, one store update. Returns the batch id (null if empty); pass it back for a later chunk.
+   * (Bulk editor, CSV import) in ONE store update: redo cleared, model marked
+   * dirty, change sets updated. Passing `batchId = null` keeps each mutation
+   * as its own undo step (no batch tags); omitting or passing a string tags
+   * the lot as one undo step and returns the batch id (null if empty).
    */
-  recordMutationBatch: (modelId: string, mutations: readonly Mutation[], batchId?: string) => string | null;
+  recordMutationBatch: (modelId: string, mutations: readonly Mutation[], batchId?: string | null) => string | null;
   /**
    * Tombstone an entity (existing source entity) or forget it (overlay-only).
    * Returns true if the entity was known to the store or overlay.

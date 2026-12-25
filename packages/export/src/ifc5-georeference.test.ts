@@ -279,6 +279,15 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     expect((await read(content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: orthogonalHeight ?? 0 });
   });
 
+  it('writes a renamed geographic source when the old height number is explicitly confirmed (#15192)', async () => {
+    const store = await load(GEOGRAPHIC);
+    const base = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight: 400 } };
+    expect(write(store, { georefMutations: base }).leftOut).toEqual([{ reason: 'geographic', attributes: ['OrthogonalHeight'] }]);
+    const confirmed = write(store, { georefMutations: { ...base, explicitMapConversion: ['orthogonalHeight'] } });
+    expect(confirmed.leftOut).toEqual([]);
+    expect((await read(confirmed.content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 400 });
+  });
+
   it('writes a factor of zero that was edited to 1', async () => {
     const store = await load({ schema: 'IFC4X3', operation: 'IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,0.,1.,1.)' });
     expect(extractGeoreferencingOnDemand(store)?.mapConversion?.factorX).toBeUndefined(); // the viewer places it as before

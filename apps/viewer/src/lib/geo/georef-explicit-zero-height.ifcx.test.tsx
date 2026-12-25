@@ -523,6 +523,20 @@ describe('IFCX export of explicit zero OrthogonalHeight vs undo (#15192)', () =>
         assert.deepEqual(pendingGeorefFields(dataStore, edits), []);
         const jsonRecords = activeChangesJsonMutations(MODEL_ID, [], useViewerStore);
         assert.deepEqual(jsonRecords.filter((m) => m.attributeName?.startsWith('georef.')), []);
+
+        // Renaming CRS locally after receiving unchanged room coordinates must NOT carry old degrees as explicit metres.
+        act(() => { store().setGeorefField(MODEL_ID, 'projectedCRS', 'name', 'EPSG:2056', 'EPSG:4326'); });
+        const published = doc.getMap('models').get(slot.slotId) as { spatialContext?: { georeferencing?: { mapConversion?: { unstated?: string[] } } } };
+        assert.deepEqual(
+          published?.spatialContext?.georeferencing?.mapConversion?.unstated,
+          ['eastings', 'northings', 'orthogonalHeight'],
+          'published room context marks old geographic coordinates unstated after rename',
+        );
+        for (const changesOnly of [false, true]) {
+          const res = await exportIfcx(dataStore, changesOnly);
+          assert.equal(res.georeferencing, undefined);
+          assert.equal(res.content.includes('ifclite::georeference'), false);
+        }
       } finally {
         detach();
         session.dispose();
@@ -530,4 +544,29 @@ describe('IFCX export of explicit zero OrthogonalHeight vs undo (#15192)', () =>
       }
     });
   }
+
+  it('explicitly confirming OrthogonalHeight equal to the old geographic height (400) exports cleanly and undo refuses', async () => {
+    const dataStore = await open(GEO_RIGID);
+    act(() => {
+      store().setGeorefField(MODEL_ID, 'projectedCRS', 'name', 'EPSG:2056', 'EPSG:4326');
+      store().setGeorefFields(MODEL_ID, 'mapConversion', [
+        { field: 'eastings', value: 2600000, oldValue: 0 },
+        { field: 'northings', value: 1200000, oldValue: 0 },
+      ]);
+      store().setGeorefField(MODEL_ID, 'mapConversion', 'orthogonalHeight', 400, 0);
+    });
+    for (const changesOnly of [false, true]) {
+      const res = await exportIfcx(dataStore, changesOnly);
+      assert.deepEqual(res.leftOut, []);
+      assert.deepEqual(
+        [res.georeferencing?.mapConversion?.eastings, res.georeferencing?.mapConversion?.northings, res.georeferencing?.mapConversion?.orthogonalHeight],
+        [2600000, 1200000, 400],
+      );
+    }
+
+    act(() => { store().undo(MODEL_ID); });
+    const afterUndo = await exportIfcx(dataStore, false);
+    assert.equal(afterUndo.georeferencing, undefined);
+    assert.deepEqual(afterUndo.leftOut, [{ reason: 'geographic', attributes: ['OrthogonalHeight'] }]);
+  });
 });

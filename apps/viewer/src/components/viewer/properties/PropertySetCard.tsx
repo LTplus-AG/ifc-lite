@@ -169,7 +169,11 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
                 labelCell={nameCell}
                 value={display.full}
                 mono={isNumericDisplay(display.value)}
-                rowProps={{ 'data-prop-key': propKey, ...(attachment ? { title: attachment.raw } : {}) }}
+                rowProps={{
+                  'data-prop-key': `${entityId ?? ''}:${pset.name}:${prop.name}`,
+                  'data-prop-focus-key': propKey,
+                  ...(attachment ? { title: attachment.raw } : {}),
+                }}
                 className={cn(
                   'group/prop transition-colors',
                   editing && 'items-start py-0.5',

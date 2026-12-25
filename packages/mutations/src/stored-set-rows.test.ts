@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
-import { quantityKey, type Mutation, type SetOverlaySnapshot } from './types.js';
+import { quantityKey, type Mutation, type QuantityMutation, type SetOverlaySnapshot } from './types.js';
 
 type Sets = Record<string, Record<string, number>>;
 type Kind = SetOverlaySnapshot['kind'];
@@ -229,6 +229,47 @@ describe('a record of an earlier version', () => {
       const dto = session();
       Object.assign(dto.journal.at(-1)!.setOverlay!.before, { otherSets });
       expect(() => reopen(dto)).toThrow(TypeError);
+    }
+  });
+
+  it('keeps a row for the latest writer when a set name repeats in the journal', () => {
+    const dto = session();
+    const first = dto.journal[0]!;
+    const createQ = dto.journal[1]!;
+    const row: QuantityMutation = { operation: 'SET', value: 9, quantityType, unit: 'm' };
+    if (createQ.setOverlay!.before.kind !== 'quantity') throw new Error('Expected a quantity set');
+    createQ.setOverlay!.before.entries = [['1:Q:X:A', row]];
+    dto.journal = [
+      { ...first, id: 'm-q-1', psetName: 'Q', propName: 'X:A', newValue: 9 },
+      { ...first, id: 'm-qx-2', psetName: 'Q:X', propName: 'A', newValue: 9, unit: 'm' },
+      { ...first, id: 'm-q-3', psetName: 'Q', propName: 'X:A', newValue: 9, unit: 'm' },
+      createQ,
+    ];
+    dto.state.quantities = [[1, 'Q', 'X:A', row]];
+    const view = reopen(dto);
+    view.restoreSetOverlay(sidesOf(view).before);
+    expect(view.getQuantityMutation(1, 'Q', 'X:A')?.value).toBe(9);
+  });
+
+  it('refuses non-string journal target names in live and forgotten journals without touching the view', () => {
+    for (const field of ['psetName', 'propName'] as const) {
+      const dto = session();
+      Object.assign(dto.journal[0]!, { [field]: 7 });
+      const live = open(file);
+      live.setQuantity(1, 'Q:X', 'A', 42);
+      const rev = live.getMutationRevision();
+      expect(() => restoreOverlay(live, JSON.stringify(dto), { ...options, replace: true })).toThrow(TypeError);
+      expect(live.getQuantityMutation(1, 'Q:X', 'A')?.value).toBe(42);
+      expect(live.getMutationRevision()).toBe(rev);
+
+      const { journal, state, ...rest } = session();
+      Object.assign(journal[0]!, { [field]: 7 });
+      const rows = {
+        properties: [], quantities: [], attributes: [], positional: [], retype: null,
+        deletedSets: { property: [], quantity: [] }, createdSets: { property: [], quantity: [] }, journal,
+      };
+      const withForgotten = { ...rest, journal: [], state: { ...state, quantities: [], createdSets: { property: [], quantity: [] }, forgotten: [{ expressId: 1, rows }] } };
+      expect(() => reopen(withForgotten)).toThrow(TypeError);
     }
   });
 });

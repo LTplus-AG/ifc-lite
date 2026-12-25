@@ -104,6 +104,7 @@ function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');

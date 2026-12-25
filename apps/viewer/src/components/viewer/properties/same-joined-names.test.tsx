@@ -77,16 +77,33 @@ it('offers a bSDD member that only another set has', async () => {
   assert.deepEqual(offered, [['Pset', false], ['Pset:X', true], ['Qto_Wall', false], ['Qto_Wall:X', true]]);
 });
 
-it('highlights only the property that the bSDD card added', () => {
+it('highlights and scrolls only the property that the bSDD card added', () => {
   const rows = () => [...document.querySelectorAll('[data-prop-key]')].map(row => [row.textContent?.startsWith('X:A') ? 'Q.X:A' : 'Q:X.A', row.className.includes('ring-foreground')]);
+  const scrolled: string[] = [];
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  const origScroll = Element.prototype.scrollIntoView;
+  const rafQueue: FrameRequestCallback[] = [];
   function Panel() {
     const focusedPropKey = usePendingPropertyFocus({ modelId: 'm1', expressId: 10 }, 'properties', '', () => {});
     return <TooltipProvider>{[['Q', 'X:A'], ['Q:X', 'A']].map(([name, member]) => <PropertySetCard key={name} modelId="m1" entityId={10} focusedPropKey={focusedPropKey} projectUnits={ProjectUnits.empty()}
       searchQuery={member} pset={{ name, properties: [{ name: member, value: 1, isMutated: false }] }} />)}</TooltipProvider>;
   }
-  useViewerStore.setState({ pendingPropertyFocus: { modelId: 'm1', entityId: 10, psetName: 'Q:X', propName: 'A' } });
-  render(<Panel />);
-  assert.deepEqual(rows(), [['Q.X:A', false], ['Q:X.A', true]]);
+  globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => rafQueue.push(cb)) as typeof requestAnimationFrame;
+  globalThis.cancelAnimationFrame = () => {};
+  Element.prototype.scrollIntoView = function () { scrolled.push(this.textContent?.startsWith('X:A') ? 'Q.X:A' : 'Q:X.A'); };
+  try {
+    useViewerStore.setState({ pendingPropertyFocus: { modelId: 'm1', entityId: 10, psetName: 'Q:X', propName: 'A' } });
+    render(<Panel />);
+    assert.deepEqual(rows(), [['Q.X:A', false], ['Q:X.A', true]]);
+    while (rafQueue.length > 0) rafQueue.shift()!(0);
+    assert.deepEqual(scrolled, ['Q:X.A']);
+    assert.deepEqual([...document.querySelectorAll('[data-prop-key]')].map(row => row.getAttribute('data-prop-key')), ['10:Q:X:A', '10:Q:X:A']);
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancel;
+    Element.prototype.scrollIntoView = origScroll;
+  }
 });
 
 it('makes a list column for each property and quantity of a filter', () => {

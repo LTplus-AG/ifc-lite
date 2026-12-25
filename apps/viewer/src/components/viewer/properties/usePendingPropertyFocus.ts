@@ -73,8 +73,8 @@ export function usePendingPropertyFocus(
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         let el: Element | null = null;
-        document.querySelectorAll('[data-prop-key]').forEach((node) => {
-          if (node.getAttribute('data-prop-key') === focusedPropKey) el = node;
+        document.querySelectorAll('[data-prop-focus-key]').forEach((node) => {
+          if (node.getAttribute('data-prop-focus-key') === focusedPropKey) el = node;
         });
         if (el) {
           const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

@@ -77,7 +77,9 @@ class RowOwners {
     const details = rowDetails(row), same = writers.filter(writer => alike(details, writer.details));
     const exact = same.filter(writer => alike(details, writer.details, true));
     const found = [exact, same, writers].find(({ length }) => length > 0) ?? [], wrote = found.filter(({ old }) => !old);
-    return new Set((wrote.length ? wrote : found).map(({ set }) => set));
+    const sets = new Set<string>();
+    for (const { set } of wrote.length ? wrote : found) { sets.delete(set); sets.add(set); }
+    return sets;
   }
 
   private write(text: string, set: string, value: string, details: Details): Map<string, Writer[]> {

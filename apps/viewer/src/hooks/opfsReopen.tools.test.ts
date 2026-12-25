@@ -16,20 +16,22 @@ import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act, createElement } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MapConversion } from '@ifc-lite/parser';
-import type { Renderer } from '@ifc-lite/renderer';
+import { federationRegistry, type Renderer } from '@ifc-lite/renderer';
 import type { ContextSnapshot, SiteContextLayer } from '@ifc-lite/site-context';
 import { dismiss, getToasts } from '../components/ui/toast-store.js';
 import { activeChangesJsonMutations, buildChangesJson } from '../components/viewer/export-changes-json.js';
 import { resetFitForNewGeometry } from '../components/viewer/sceneSnapshotOwnership.js';
 import { useSiteContextAnchor } from '../components/viewer/site-context/SiteContextSection.js';
 import { canonicalRendererPlacement } from '../hooks/ingest/federationCanonicalReference.js';
+import { applyFederationOffsetToMesh } from '../hooks/ingest/federationOffset.js';
 import { ensureExactSourceGeometry } from '../lib/appearance/exact-source-geometry.js';
 import { appearanceOwners } from '../lib/appearance/scope.js';
 import { defaultBuildArtifactsDeps } from '../lib/export/changed-model-export.js';
 import { buildChangedArtifacts } from '../lib/export/changed-artifacts.js';
 import { spatialReferenceFromIfc } from '../lib/geo/ifc-spatial-reference.js';
-import { ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
+import { mergeStoredFlatMeshes, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
+import { modelIndices } from '../lib/model-placement/model-indices.js';
 import { moveElementMesh } from '../lib/model-placement/move-element.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { settleQueuedMoves } from '../lib/model-placement/settle-moves.js';
@@ -40,9 +42,10 @@ import { resolveSiteContextAnchor } from '../lib/site-context/site-context-ancho
 import { modelFootprint } from '../lib/site-context/site-context-subject.js';
 import { markWorldwideSubject } from '../lib/site-context/worldwide-context-subject.js';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
+import { decodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { cleanup, renderCommits, waitFor } from '../test/render.js';
+import { cleanup, render, renderCommits, waitFor } from '../test/render.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import {
   disk,
@@ -948,5 +951,314 @@ it('#14770/#14752 resident model A posts synchronously and applies despite early
     endB3(false);
     endA3(false);
     endC3(false);
+  }
+});
+
+function sharedWallMesh(): MeshData {
+  return {
+    expressId: 1,
+    ifcType: 'IfcWall',
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 2, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+    color: [0.6, 0.6, 0.6, 1],
+    entityIds: new Uint32Array([1, 1, 1, 2, 2, 2]),
+  };
+}
+
+function taggedDedicatedWallMesh(): MeshData {
+  return {
+    expressId: 1,
+    ifcType: 'IfcWall',
+    positions: new Float32Array([4, 0, 0, 5, 0, 0, 4, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    color: [0.5, 0.5, 0.5, 1],
+    entityIds: new Uint32Array([1, 1, 1]),
+  };
+}
+
+it('#14770 hydration preserves shared colour-merged meshes when their host is deleted', async () => {
+  // Real OPFS encodeOpfsCpuGeometry -> decodeOpfsCpuGeometry round trip (no post-decode injection).
+  await firstOpening(OCCURRENCES, [...roomAndOpening(), sharedWallMesh()]);
+  await reopen();
+  attachWasmRtcFrame();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    assert.equal(state().removeEntity(MODEL, 1), true);
+    const out = await requestRemesh(useViewerStore.getState, MODEL, [5], 'shape');
+    assert.equal(out.status, 'applied', 're-meshing sibling wall 5 hydrates the reopened model');
+    const keptShared = model().geometryResult.meshes.find((m) => m.expressId === 1 && m.entityIds);
+    assert.ok(keptShared, 'shared colour-merged stored mesh survives OPFS round trip and hydration for live sibling 2');
+    assert.deepEqual(Array.from(keptShared.entityIds!), [1, 1, 1, 2, 2, 2], 'per-vertex entityIds survive OPFS cpu.bin round trip');
+    assert.equal(
+      state().removedMeshes.get(`${MODEL}:1`)?.meshes.some((m) => Boolean(m.entityIds)),
+      false,
+      'shared mesh is kept rather than duplicated into removedMeshes',
+    );
+    // Remeshing secondary owner 2 of the surviving shared mesh must be refused rather than duplicating triangles.
+    const secondary = await requestRemesh(useViewerStore.getState, MODEL, [2], 'shape');
+    assert.deepEqual(
+      secondary,
+      { status: 'refused', reason: 'colourMerged' },
+      're-meshing a secondary owner of a shared colour-merged mesh is refused as colourMerged',
+    );
+  } finally {
+    mesher.restore();
+  }
+});
+
+it('#14770 CPU readers filter deleted triangles from shared colour-merged meshes and keep live siblings under their own id', async () => {
+  // Wall 1 owns an outlier triangle at x=100..101; live sibling wall 2 owns a triangle at x=2..3.
+  const outlierShared: MeshData = {
+    expressId: 1,
+    ifcType: 'IfcWall',
+    positions: new Float32Array([100, 0, 0, 101, 0, 0, 100, 0, 1, 2, 0, 0, 3, 0, 0, 2, 0, 1]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+    color: [0.6, 0.6, 0.6, 1],
+    entityIds: new Uint32Array([1, 1, 1, 2, 2, 2]),
+  };
+  await firstOpening(OCCURRENCES, [...roomAndOpening(), outlierShared]);
+  await reopen();
+  attachWasmRtcFrame();
+  const ref = georeferenceSwiss();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  const before = await modelFootprint(ref.model, ref.frame);
+  assert.ok(before && Math.max(...before.map((p) => p[0])) >= 2_600_099, 'footprint includes wall 1 outlier before deletion');
+
+  // Existing pre-v6 cpu.bin snapshots (which discarded entityIds) must be invalidated by the v6 format version bump.
+  const priorVersionCpu = disk.files.get('cpu.bin')!.slice(0);
+  new DataView(priorVersionCpu).setUint32(4, 5, true);
+  await assert.rejects(() => decodeOpfsCpuGeometry(priorVersionCpu, 1), /Invalid OPFS CPU geometry frame/);
+
+  assert.equal(state().removeEntity(MODEL, 1), true);
+  const after = await modelFootprint(ref.model, ref.frame);
+  assert.ok(after && after.length >= 3, 'footprint still resolves from remaining live geometry');
+  assert.ok(
+    Math.max(...after.map((p) => p[0])) < 2_600_050,
+    'deleted owner 1 triangles in a shared colour-merged mesh do not inflate site-context footprint',
+  );
+
+  // CPU merge partitions surviving sibling 2 under its own expressId (not deleted host 1) for id-grouped readers like solar analysis.
+  const stored = await getOpfsAnalysisBacking(model().ifcDataStore)!.readMeshes();
+  const cpuMerged = mergeStoredFlatMeshes(state(), MODEL, stored, []);
+  assert.equal(cpuMerged.some((m) => m.expressId === 1), false, 'deleted primary host 1 is absent from CPU-merged meshes');
+  const siblingPart = cpuMerged.find((m) => m.expressId === 2 && m.indices.length === 3);
+  assert.ok(siblingPart, 'surviving sibling 2 keeps its own triangle under expressId 2');
+  assert.equal(siblingPart.entityIds, undefined, 'partitioned CPU sibling mesh is dedicated to its own owner');
+
+  // After hydration promotes the intact shared mesh into resident geometry for renderer undo, CPU readers must STILL filter deleted owner 1.
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    const out = await requestRemesh(useViewerStore.getState, MODEL, [5], 'shape');
+    assert.equal(out.status, 'applied', 're-meshing sibling wall 5 hydrates the reopened model');
+    assert.ok(
+      model().geometryResult.meshes.some((m) => m.expressId === 1 && m.entityIds),
+      'hydrated resident geometry retains intact shared mesh for renderer undo',
+    );
+    const afterHydration = await modelFootprint(model(), ref.frame);
+    assert.ok(afterHydration && afterHydration.length >= 3, 'footprint resolves after hydration');
+    assert.ok(
+      Math.max(...afterHydration.map((p) => p[0])) < 2_600_050,
+      'deleted owner 1 triangles do not return to site-context footprint after hydration',
+    );
+    const postHydrationCpu = mergeStoredFlatMeshes(state(), MODEL, [], model().geometryResult.meshes);
+    assert.equal(postHydrationCpu.some((m) => m.expressId === 1), false, 'deleted primary host 1 stays absent from CPU reads after hydration');
+    const postHydrationSibling = postHydrationCpu.find((m) => m.expressId === 2 && m.indices.length === 3);
+    assert.ok(postHydrationSibling, 'surviving sibling 2 stays under expressId 2 after hydration');
+    assert.equal(postHydrationSibling.entityIds, undefined);
+
+    // Combined federated merge: a peer model's resident shared mesh passed alongside MODEL's stored meshes
+    // must be partitioned under the peer's own mutation view and keep the peer's own modelIndex (1).
+    const currentModel = model();
+    useViewerStore.setState({ models: new Map() });
+    modelIndices(new Map());
+    federationRegistry.clear();
+    federationRegistry.registerModel(MODEL, 7);
+    const peerOffset = federationRegistry.registerModel('peer-b', 7);
+    const peerModel: FederatedModel = {
+      ...fixtureModel('peer-b', { idOffset: peerOffset }),
+      maxExpressId: 7,
+      ifcDataStore: currentModel.ifcDataStore,
+    };
+    useViewerStore.setState({
+      models: new Map<string, FederatedModel>([[MODEL, currentModel], ['peer-b', peerModel]]),
+    });
+    const peerView = editable();
+    useViewerStore.setState({
+      mutationViews: new Map([['peer-b', peerView]]),
+    });
+    assert.equal(modelIndices(state().models).get(MODEL), 0);
+    assert.equal(modelIndices(state().models).get('peer-b'), 1);
+    assert.equal(peerView.deleteEntity(1), true);
+    const peerG1 = state().toGlobalId('peer-b', 1);
+    const peerG2 = state().toGlobalId('peer-b', 2);
+    const peerShared: MeshData = {
+      ...outlierShared,
+      expressId: 1,
+      modelIndex: 1,
+      entityIds: new Uint32Array([1, 1, 1, 2, 2, 2]),
+    };
+    applyFederationOffsetToMesh(peerShared, peerOffset);
+    assert.deepEqual(Array.from(peerShared.entityIds!), [peerG1, peerG1, peerG1, peerG2, peerG2, peerG2]);
+    const combined = mergeStoredFlatMeshes(state(), MODEL, [], [peerShared]);
+    assert.equal(combined.some((m) => m.expressId === peerG1), false, 'peer deleted owner is filtered using peer mutation view');
+    const peerSibling = combined.find((m) => m.expressId === peerG2);
+    assert.ok(peerSibling, 'peer live sibling survives combined federated merge');
+    assert.equal(peerSibling.modelIndex, 1, 'peer live sibling preserves peer modelIndex (1), not MODEL index (0)');
+  } finally {
+    mesher.restore();
+    federationRegistry.clear();
+    useViewerStore.setState({ models: new Map() });
+    modelIndices(new Map());
+  }
+});
+
+it('#14770 hydration stamps current modelIndex on stashed undo meshes', async () => {
+  // Real OPFS round trip with both a shared colour-merged mesh and a dedicated mesh carrying single-entity entityIds.
+  await firstOpening(OCCURRENCES, [...roomAndOpening(), sharedWallMesh(), taggedDedicatedWallMesh()]);
+  await reopen();
+  attachWasmRtcFrame();
+  const current = model();
+  useViewerStore.setState({ models: new Map() });
+  modelIndices(new Map());
+  federationRegistry.clear();
+  federationRegistry.registerModel('peer-before', 7);
+  const idOffset = federationRegistry.registerModel(MODEL, 7);
+  const peerBefore = fixtureModel('peer-before', { idOffset: 0 });
+  const shiftedModel: FederatedModel = { ...current, idOffset };
+  useViewerStore.setState({
+    models: new Map<string, FederatedModel>([['peer-before', peerBefore], [MODEL, shiftedModel]]),
+    editEnabled: true,
+  });
+  assert.equal(modelIndices(state().models).get(MODEL), 1, 'reopened model holds current modelIndex 1 behind peer-before');
+  editable();
+
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    const g1 = state().toGlobalId(MODEL, 1);
+    const g2 = state().toGlobalId(MODEL, 2);
+    assert.ok(g1 > 1 && g2 > 2, 'second federated model has shifted global ids');
+    assert.equal(state().removeEntity(MODEL, 1), true);
+    const out = await requestRemesh(useViewerStore.getState, MODEL, [5], 'shape');
+    assert.equal(out.status, 'applied', 're-meshing sibling wall 5 hydrates the shifted reopened model');
+
+    const keptShared = model().geometryResult.meshes.find((m) => m.expressId === g1 && m.entityIds);
+    assert.ok(keptShared, 'shared colour-merged mesh survives shifted federation hydration');
+    assert.equal(keptShared.modelIndex, 1, 'shared colour-merged mesh carries current modelIndex (1)');
+    assert.deepEqual(
+      Array.from(keptShared.entityIds!),
+      [g1, g1, g1, g2, g2, g2],
+      'shared colour-merged mesh per-vertex entityIds are remapped to federated global ids',
+    );
+
+    const stashed = state().removedMeshes.get(`${MODEL}:1`);
+    assert.equal(stashed?.meshes.length, 2, 'both dedicated meshes for deleted wall 1 were stashed for undo');
+    for (const mesh of stashed.meshes) {
+      assert.equal(mesh.expressId, g1, 'stashed mesh carries current global id');
+      assert.equal(mesh.modelIndex, 1, 'stashed mesh carries current modelIndex (1), not stale saved 0');
+    }
+    const stashedTagged = stashed.meshes.find((m) => m.entityIds);
+    assert.ok(stashedTagged, 'dedicated deleted mesh with single-entity entityIds was stashed');
+    assert.deepEqual(
+      Array.from(stashedTagged.entityIds!),
+      [g1, g1, g1],
+      'stashed dedicated mesh per-vertex entityIds are remapped to federated global ids',
+    );
+  } finally {
+    mesher.restore();
+    federationRegistry.clear();
+    useViewerStore.setState({ models: new Map() });
+    modelIndices(new Map());
+  }
+});
+
+it('#14770 useSiteContextAnchor ignores lock toggles and unrelated peer moves', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  georeferenceSwiss();
+
+  const store = model().ifcDataStore;
+  const origBacking = getOpfsAnalysisBacking(store)!;
+  let reads = 0;
+  setOpfsAnalysisBacking(store, {
+    ...origBacking,
+    readMeshes: async () => {
+      reads += 1;
+      return origBacking.readMeshes();
+    },
+  });
+
+  const container = render(createElement(AnchorProbe, { modelId: MODEL }));
+  await waitFor(() => readProbeAnchor(container)?.ok === true, 'initial site-context anchor resolves');
+  assert.equal(reads, 1);
+
+  await act(async () => {
+    state().setModelPositionLocked(MODEL, true);
+    useViewerStore.setState({
+      modelPlacement: importPlacements(state().modelPlacement, new Map([
+        ['unrelated-peer', { translation: [5, 0, 0], locked: false }],
+      ])),
+    });
+  });
+  assert.equal(readProbeAnchor(container)?.ok, true, 'anchor stays resolved after lock toggle and unrelated move');
+  assert.equal(reads, 1, 'no extra OPFS read on lock toggle or unrelated model move');
+});
+
+it('#14770 useSiteContextAnchor restarts and recovers after a mid-read shape deletion', async () => {
+  await firstOpening(OCCURRENCES, roomAndOpening());
+  await reopen();
+  georeferenceSwiss();
+  useViewerStore.setState({ editEnabled: true });
+  editable();
+
+  const store = model().ifcDataStore;
+  const origBacking = getOpfsAnalysisBacking(store)!;
+  let reads = 0;
+  let holdSecondRead = false;
+  let releaseHeldRead: () => void = () => {};
+  let heldReadStarted: () => void = () => {};
+  const waitForHeldRead = new Promise<void>((resolve) => { heldReadStarted = resolve; });
+  setOpfsAnalysisBacking(store, {
+    ...origBacking,
+    readMeshes: async () => {
+      reads += 1;
+      if (holdSecondRead && reads === 2) {
+        heldReadStarted();
+        await new Promise<void>((resolve) => { releaseHeldRead = resolve; });
+      }
+      return origBacking.readMeshes();
+    },
+  });
+
+  try {
+    const container = render(createElement(AnchorProbe, { modelId: MODEL }));
+    await waitFor(() => readProbeAnchor(container)?.ok === true, 'initial site-context anchor resolves');
+    assert.equal(reads, 1);
+
+    holdSecondRead = true;
+    await act(async () => {
+      translateModel(2);
+    });
+    await waitForHeldRead;
+    await act(async () => {
+      assert.equal(state().removeEntity(MODEL, 1), true);
+    });
+    releaseHeldRead();
+    await waitFor(() => {
+      const anchor = readProbeAnchor(container);
+      return Boolean(anchor && anchor.ok && anchor.subject?.footprint);
+    }, 'anchor restarted and recovered after mid-read wall deletion', 2_000);
+  } finally {
+    releaseHeldRead();
   }
 });

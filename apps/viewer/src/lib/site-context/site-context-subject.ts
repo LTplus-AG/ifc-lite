@@ -25,6 +25,7 @@ import {
   assertBoundInPlace,
   bindStoredModels,
   keepsFlatMeshesStored,
+  liveFlatMeshesForCpu,
   mergeStoredFlatMeshes,
   ModelShapesChangedError,
   readStoredFlatMeshes,
@@ -137,7 +138,7 @@ async function buildingMeshesForFootprint(model: FederatedModel): Promise<readon
   const current = useViewerStore.getState().models.get(model.id);
   if (!current) throw new ModelShapesChangedError(model);
   const resident = current.geometryResult?.meshes ?? [];
-  if (!keepsFlatMeshesStored(current)) return resident;
+  if (!keepsFlatMeshesStored(current)) return liveFlatMeshesForCpu(useViewerStore.getState(), current.id, resident);
   const bound = bindStoredModels([current.id]);
   return whileBound(bound, async () => {
     const stored = await readStoredFlatMeshesShared(current);

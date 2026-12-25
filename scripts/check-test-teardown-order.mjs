@@ -178,12 +178,12 @@ function loadsNodeTest(root) {
 }
 
 /** Every violation in one file: `{ path, line, rule, message }`; `removals` counts what was seen. */
-export function scanSource(path, src) {
+export function scanSource(path, src, { createSourceFile = ts.createSourceFile } = {}) {
   if (!ASCII_UNICODE_ESCAPE_RE.test(src) && (!REMOVE_RE.test(src) || !TEARDOWN_RE.test(src))) {
     return { violations: [], removals: 0 };
   }
   const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : /\.[mc]?ts$/.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const sf = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, kind);
+  const sf = createSourceFile(path, src, ts.ScriptTarget.Latest, true, kind);
   const nodeTest = sf.statements.some((s) => ts.isImportDeclaration(s)
     && ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === 'node:test') || loadsNodeTest(sf);
   const hooks = [];

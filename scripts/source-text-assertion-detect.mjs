@@ -199,7 +199,7 @@ const ASCII_UNICODE_ESCAPE_RE = /\\u(?:00[2-7][0-9a-fA-F]|\{0*[2-7][0-9a-fA-F]\}
  * which `//` is a comment and which is inside a string or a regex literal, and
  * getting that wrong is what once blanked a whole file and left the gate quiet.
  */
-function markersByLine(sourceFile, text) {
+function markersByLine(sourceFile, text, getLeadingCommentRanges = ts.getLeadingCommentRanges) {
   const markers = new Map();
   const seen = new Set();
   const record = (range) => {
@@ -214,7 +214,7 @@ function markersByLine(sourceFile, text) {
   const visitToken = (node) => {
     const children = node.getChildren(sourceFile);
     if (children.length === 0) {
-      for (const r of ts.getLeadingCommentRanges(text, node.getFullStart()) ?? []) record(r);
+      for (const r of getLeadingCommentRanges(text, node.getFullStart()) ?? []) record(r);
       for (const r of ts.getTrailingCommentRanges(text, node.getEnd()) ?? []) record(r);
       return;
     }
@@ -250,7 +250,14 @@ function namesASourceFile(sourceFile) {
  *             marked: Array<{line: number, reason: string}>,
  *             unusedMarkers: number[] }}
  */
-export function analyze(original, fileName = 'source.tsx') {
+export function analyze(
+  original,
+  fileName = 'source.tsx',
+  {
+    createSourceFile = ts.createSourceFile,
+    getLeadingCommentRanges = ts.getLeadingCommentRanges,
+  } = {},
+) {
   // Sound pre-filter before paying for `ts.createSourceFile`:
   // - `markersByLine` matches only raw comment slices containing `MARKER_TOKEN`
   //   (comments have no escape decoding).
@@ -269,7 +276,7 @@ export function analyze(original, fileName = 'source.tsx') {
   // division in the PARSER, by calling `reScanSlashToken` when the grammar says
   // a regex is allowed; the scanner on its own never makes that call and gets
   // the same class of question wrong that the hand-rolled lexer did.
-  const sourceFile = ts.createSourceFile(
+  const sourceFile = createSourceFile(
     fileName,
     original,
     ts.ScriptTarget.Latest,
@@ -279,7 +286,7 @@ export function analyze(original, fileName = 'source.tsx') {
 
   // `markersByLine` calls `node.getChildren(sourceFile)` across the whole tree
   // to inspect comment trivia; skip it whenever no marker token is present.
-  const markers = hasMarkerToken ? markersByLine(sourceFile, original) : new Map();
+  const markers = hasMarkerToken ? markersByLine(sourceFile, original, getLeadingCommentRanges) : new Map();
 
   // `performsRead` over the whole file is the same question as "does this
   // file read anything at all", so it is the same function.

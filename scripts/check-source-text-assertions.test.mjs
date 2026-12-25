@@ -31,9 +31,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { registerHooks } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { analyze } from './source-text-assertion-detect.mjs';
 import { relocatedGateSource } from './lib/relocated-gate-source.mjs';
 
@@ -1664,83 +1664,53 @@ test('a planted .js source-text assertion in scripts/ is caught end to end, not 
 // 8. Sound pre-filtering before ts.createSourceFile / markersByLine.
 // ---------------------------------------------------------------------------
 
-test('pre-filter skips ts.createSourceFile and markersByLine when absent, and still catches every read/marker form', async () => {
-  const spyKey = '__staTsSpyCalls';
+test('pre-filter skips ts.createSourceFile and markersByLine when absent, and still catches every read/marker form', () => {
   const calls = { createSourceFile: 0, getLeadingCommentRanges: 0 };
-  globalThis[spyKey] = calls;
-  let realTsUrl = null;
-  const hooks = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === 'typescript' && context.parentURL?.includes('sta-ts-spy=1')) {
-        realTsUrl = nextResolve(specifier, context).url;
-        return { url: `${realTsUrl}?sta-ts-spy-proxy=1`, shortCircuit: true };
-      }
-      return nextResolve(specifier, context);
+  const spyOpts = {
+    createSourceFile: (...args) => {
+      calls.createSourceFile++;
+      return ts.createSourceFile(...args);
     },
-    load(url, context, nextLoad) {
-      if (url.endsWith('?sta-ts-spy-proxy=1')) {
-        return {
-          format: 'module',
-          shortCircuit: true,
-          source: `
-            import ts from ${JSON.stringify(realTsUrl)};
-            export default new Proxy(ts, {
-              get(target, prop, receiver) {
-                const val = Reflect.get(target, prop, receiver);
-                if (prop === 'createSourceFile' || prop === 'getLeadingCommentRanges') {
-                  return (...args) => { globalThis[${JSON.stringify(spyKey)}][prop]++; return val.apply(target, args); };
-                }
-                return val;
-              },
-            });
-          `,
-        };
-      }
-      return nextLoad(url, context);
+    getLeadingCommentRanges: (...args) => {
+      calls.getLeadingCommentRanges++;
+      return ts.getLeadingCommentRanges(...args);
     },
-  });
+  };
+  const spiedAnalyze = (src, fileName) => analyze(src, fileName, spyOpts);
 
-  try {
-    const detectUrl = new URL('./source-text-assertion-detect.mjs?sta-ts-spy=1', import.meta.url).href;
-    const { analyze: spiedAnalyze } = await import(detectUrl);
+  // Clean file (and one with non-ASCII / control Unicode escapes like \u001b, \u2014): zero AST parses.
+  for (const clean of [
+    `const x = 1;\nassert.equal(x, 1);`,
+    `const ansi = '\\u001b[31mhi\\u2014there\\u001b[0m';\nassert.ok(ansi.includes('hi'));`,
+  ]) {
+    const r = spiedAnalyze(clean, 'clean.test.ts');
+    assert.deepEqual(r, { flagged: false, hits: [], marked: [], unusedMarkers: [] });
+  }
+  assert.equal(calls.createSourceFile, 0, 'clean files without read tokens or markers must skip ts.createSourceFile');
+  assert.equal(calls.getLeadingCommentRanges, 0);
 
-    // Clean file (and one with non-ASCII / control Unicode escapes like \u001b, \u2014): zero AST parses.
-    for (const clean of [
-      `const x = 1;\nassert.equal(x, 1);`,
-      `const ansi = '\\u001b[31mhi\\u2014there\\u001b[0m';\nassert.ok(ansi.includes('hi'));`,
-    ]) {
-      const r = spiedAnalyze(clean, 'clean.test.ts');
-      assert.deepEqual(r, { flagged: false, hits: [], marked: [], unusedMarkers: [] });
-    }
-    assert.equal(calls.createSourceFile, 0, 'clean files without read tokens or markers must skip ts.createSourceFile');
-    assert.equal(calls.getLeadingCommentRanges, 0);
+  // File with a read and violation, but NO marker token: parses AST once, skips markersByLine trivia walk.
+  const violation = spiedAnalyze(
+    `import { readFileSync } from 'node:fs';\nconst src = readFileSync('Thing.ts', 'utf8');\nassert.ok(src.includes('x'));`,
+    'bad.test.ts',
+  );
+  assert.equal(violation.flagged, true);
+  assert.equal(violation.hits.length, 1);
+  assert.equal(calls.createSourceFile, 1);
+  assert.equal(calls.getLeadingCommentRanges, 0, 'files without @source-text-assertion-ok must skip markersByLine');
 
-    // File with a read and violation, but NO marker token: parses AST once, skips markersByLine trivia walk.
-    const violation = spiedAnalyze(
-      `import { readFileSync } from 'node:fs';\nconst src = readFileSync('Thing.ts', 'utf8');\nassert.ok(src.includes('x'));`,
-      'bad.test.ts',
-    );
-    assert.equal(violation.flagged, true);
-    assert.equal(violation.hits.length, 1);
-    assert.equal(calls.createSourceFile, 1);
-    assert.equal(calls.getLeadingCommentRanges, 0, 'files without @source-text-assertion-ok must skip markersByLine');
+  // File with a dead marker and NO reads: parses AST and runs markersByLine to report the unused marker.
+  const dead = spiedAnalyze(`// @source-text-assertion-ok stale reason\nconst x = 1;\n`, 'dead.test.ts');
+  assert.equal(dead.flagged, false);
+  assert.deepEqual(dead.unusedMarkers, [1]);
+  assert.equal(calls.createSourceFile, 2);
+  assert.ok(calls.getLeadingCommentRanges > 0, 'files containing the marker token must scan comment trivia');
 
-    // File with a dead marker and NO reads: parses AST and runs markersByLine to report the unused marker.
-    const dead = spiedAnalyze(`// @source-text-assertion-ok stale reason\nconst x = 1;\n`, 'dead.test.ts');
-    assert.equal(dead.flagged, false);
-    assert.deepEqual(dead.unusedMarkers, [1]);
-    assert.equal(calls.createSourceFile, 2);
-    assert.ok(calls.getLeadingCommentRanges > 0, 'files containing the marker token must scan comment trivia');
-
-    // Unicode-escaped read identifiers must still fall through to AST parsing and be flagged.
-    for (const escaped of [
-      `import fs from 'node:fs';\nconst s = fs.read\\u0046ileSync('Thing.ts', 'utf8');\nassert.ok(s.includes('x'));`,
-      `import fsp from 'node:fs/promises';\nconst s = await fsp.read\\u{0046}ile('Thing.ts', 'utf8');\nassert.ok(s.includes('x'));`,
-    ]) {
-      assert.equal(spiedAnalyze(escaped, 'escaped.test.ts').flagged, true, `missed escaped read: ${escaped}`);
-    }
-  } finally {
-    hooks.deregister();
-    delete globalThis[spyKey];
+  // Unicode-escaped read identifiers must still fall through to AST parsing and be flagged.
+  for (const escaped of [
+    `import fs from 'node:fs';\nconst s = fs.read\\u0046ileSync('Thing.ts', 'utf8');\nassert.ok(s.includes('x'));`,
+    `import fsp from 'node:fs/promises';\nconst s = await fsp.read\\u{0046}ile('Thing.ts', 'utf8');\nassert.ok(s.includes('x'));`,
+  ]) {
+    assert.equal(spiedAnalyze(escaped, 'escaped.test.ts').flagged, true, `missed escaped read: ${escaped}`);
   }
 });

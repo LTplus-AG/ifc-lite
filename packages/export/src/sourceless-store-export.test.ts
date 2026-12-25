@@ -19,9 +19,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { EMPTY_SOURCE_BYTES, asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView as LiveMutablePropertyView } from '@ifc-lite/mutations';
-import { StepExporter } from './step-exporter.js';
+import { StepExporter, exportToStep } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -321,5 +322,66 @@ describe('StepExporter over a store with no source bytes', () => {
 
       expect(content).toContain(`#${created.expressId}=IFCWALL`);
     }
+  });
+});
+
+function buildTabularStore(entries: Array<[number, string]>): IfcDataStore {
+  return {
+    ...buildSourcelessStore(entries),
+    sourceKind: 'tabular',
+  };
+}
+
+describe('tabular store STEP refusal (#15311)', () => {
+  const REFUSAL = /no IFC STEP source records/i;
+
+  it('refuses direct, async, delta-only and helper STEP exports on a tabular store instead of writing an empty file', async () => {
+    const store = buildTabularStore([[1, 'IFCWALL']]);
+    const view = new LiveMutablePropertyView(null, 'm1');
+    view.setQuantity(1, 'Qto_WallBaseQuantities', 'Height', 3000, QuantityType.Length);
+
+    expect(() => new StepExporter(store).export({ schema: 'IFC4' })).toThrow(REFUSAL);
+    expect(() => new StepExporter(store).export({ schema: 'IFC4', preserveSource: true })).toThrow(REFUSAL);
+    expect(() => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true })).toThrow(REFUSAL);
+    await expect(new StepExporter(store, view).exportAsync({ schema: 'IFC4', applyMutations: true })).rejects.toThrow(REFUSAL);
+    expect(() => new StepExporter(store, view).exportPropertiesOnly({ schema: 'IFC4', applyMutations: true })).toThrow(REFUSAL);
+    expect(() => exportToStep(store, { schema: 'IFC4' })).toThrow(REFUSAL);
+  });
+
+  it('refuses a type-owned quantity edit on a tabular store upfront instead of failing with the type-quantity reader error', async () => {
+    const store = buildTabularStore([
+      [10, 'IFCWALL'],
+      [20, 'IFCWALLTYPE'],
+    ]);
+    const view = new LiveMutablePropertyView(null, 'm1');
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'Width', 250, QuantityType.Length);
+
+    let syncErr: unknown;
+    try {
+      new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    } catch (err) {
+      syncErr = err;
+    }
+    expect(syncErr).toBeInstanceOf(Error);
+    expect((syncErr as Error).message).toMatch(REFUSAL);
+    expect((syncErr as Error).message).not.toMatch(/Current type quantity/i);
+
+    await expect(new StepExporter(store, view).exportAsync({ schema: 'IFC4', applyMutations: true })).rejects.toThrow(REFUSAL);
+  });
+
+  it('refuses MergedExporter sync, async and blob exports when any input is tabular and names that model', async () => {
+    const parsed = buildParsedStore([[1, 'IFCWALL', WALL_LINE]]);
+    const tabular = buildTabularStore([[2, 'IFCWALL']]);
+    const view = new LiveMutablePropertyView(null, 'server-m');
+    view.setQuantity(2, 'Qto_WallBaseQuantities', 'Height', 3000, QuantityType.Length);
+
+    const exporter = new MergedExporter([
+      { id: 'local', name: 'Local.ifc', dataStore: parsed },
+      { id: 'server', name: 'ServerModel.ifc', dataStore: tabular, mutationView: view, applyMutations: true },
+    ]);
+
+    expect(() => exporter.export({ schema: 'IFC4' })).toThrow(/ServerModel\.ifc.*no IFC STEP source records/i);
+    await expect(exporter.exportAsync({ schema: 'IFC4' })).rejects.toThrow(/ServerModel\.ifc.*no IFC STEP source records/i);
+    await expect(exporter.exportBlobAsync({ schema: 'IFC4' })).rejects.toThrow(/ServerModel\.ifc.*no IFC STEP source records/i);
   });
 });

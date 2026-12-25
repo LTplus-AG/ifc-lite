@@ -17,12 +17,15 @@ import type { Refused } from '@/lib/refusal';
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
+import { placementPoints } from '@/lib/collab/placement-point.js';
+import { moveInModelAxes } from '@/lib/model-placement/parent-axes.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { meshesForOwningModel } from '../owningModelMeshes.js';
 import { rotateProductYaw } from '@/lib/placement-edit.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
+import { noteMove } from './mutation-room-history.js';
 
 type Get = () => ViewerState;
 type RotateOutcome = { ok: true; newYawZ: number } | Refused;
@@ -47,16 +50,16 @@ export function presentEntityRotation(
   mutation: Mutation | null, continuingBatch?: string,
 ): void {
   if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, continuingBatch)) {
-    // Live-rotate the rendered mesh about its bbox centre (IFC yaw about Z
-    // = renderer yaw about +Y, same angle).
-    const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-    const c = getEntityCenter(meshesForOwningModel(get(), modelId), globalId);
+    // Live-rotate the rendered mesh about its placement point (falling back to bbox centre), in model axes (#14949).
+    const state = get(), globalId = toGlobalIdFromModels(state.models, modelId, expressId);
+    const c = getEntityCenter(meshesForOwningModel(state, modelId), globalId);
     if (c) {
-      get().setPendingMeshRotations(
-        new Map([[globalId, { angle: deltaYaw, pivot: [c.x, c.y, c.z] as [number, number, number] }]]),
-      );
+      const [tx, ty, tz] = state.pendingMeshTranslations?.get(globalId) ?? [0, 0, 0];
+      const pivot = placementPoints(state, modelId)(expressId) ?? [c.x + tx, c.y + ty, c.z + tz] as [number, number, number];
+      const angle = moveInModelAxes(state, modelId, expressId, [0, 0, 1])[1] < 0 ? -deltaYaw : deltaYaw;
+      state.setPendingMeshRotations(new Map([[globalId, { angle, pivot }]]));
     }
   }
   // Mirror to peers as the entity's placement (`usd::xformop` refDirection).
-  get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw);
+  noteMove(get(), modelId, mutation, get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw));
 }

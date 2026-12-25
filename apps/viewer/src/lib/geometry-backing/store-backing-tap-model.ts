@@ -10,13 +10,13 @@ import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/i
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
 import type { ResupplyState } from './instanced-resupply';
-import type { Move, ShapeMoveListener } from './moved-shapes';
+import type { Move, ShapeMoveListener } from './shape-moves';
 import { newPlacement, type StoredPlacement } from './stored-placement';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 /** The store fields the tap reads. */
 export interface TapState {
-  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
+  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number; loadState?: string }>;
   geometryContentVersion: number;
   /** How many of its bumps only turned models. */
   geometryTurns?: number;

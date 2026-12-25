@@ -183,6 +183,7 @@ export class StoredMeasureFeeder {
         }
         continue;
       }
+      const gen = this.generation;
       const promise = this.loadOnce(targetSig, session);
       const entry = { sig: targetSig, promise };
       this.inFlight = entry;
@@ -193,12 +194,26 @@ export class StoredMeasureFeeder {
         if (this.inFlight === entry) this.inFlight = null;
       }
       if (!active()) return this.finish('cancelled');
-      if (outcome !== 'cancelled' && storedMeasureSignature(this.renderer) === targetSig) {
+      if (outcome !== 'cancelled' && this.generation === gen && storedMeasureSignature(this.renderer) === targetSig) {
         return outcome;
       }
     }
     this.clear();
     return this.finish('cancelled');
+  }
+
+  /** Whether stored flat meshes for the current state are still installed on the renderer. */
+  isInstalled(): boolean {
+    if (!isMeasureActive() || storedSceneRead()) return false;
+    const targetSig = storedMeasureSignature(this.renderer);
+    if (!targetSig || !this.cached || this.cached.sig !== targetSig) return false;
+    try {
+      assertBoundInPlace(this.cached.bound);
+      return true;
+    } catch (error) {
+      if (error instanceof ModelShapesUnreadableError) return false;
+      throw error;
+    }
   }
 
   /** Drop cached stored meshes and clear readback pieces from the renderer. */
@@ -235,7 +250,8 @@ export class StoredMeasureFeeder {
         }
       };
 
-      const stored = await readStoredModels(bound);
+      const stopped = () => !isMeasureActive() || this.measureSession !== session || this.generation !== startGen;
+      const stored = await readStoredModels(bound, stopped);
       assertSameRoster();
       assertBoundInPlace(bound);
 

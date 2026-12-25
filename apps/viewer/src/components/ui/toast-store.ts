@@ -103,8 +103,8 @@ function clearTimer(id: number) {
 /**
  * Show a toast, or bump the count of an identical one already on screen and
  * make it the newest. `durationMs: null` keeps it until dismissed. Past
- * `MAX_VISIBLE` the oldest toasts are evicted, transient ones before errors:
- * an error stays until dismissed, so newer successes must not push it off.
+ * `MAX_VISIBLE` the oldest toasts are evicted, transient ones before errors and
+ * `persistentInfo`: these stay until dismissed, so newer successes must not push them off.
  * One that work waits for goes last.
  */
 function addToast(type: Toast['type'], message: string, durationMs: number | null, action?: Toast['action'], key?: string): number {
@@ -121,8 +121,8 @@ function addToast(type: Toast['type'], message: string, durationMs: number | nul
   const replaced = new Set(matching.map(t => t.id));
   const others = toasts.filter((t) => !replaced.has(t.id));
   const excess = Math.max(0, others.length - (MAX_VISIBLE - 1));
-  // `others` is oldest-first, so this is oldest transient, then oldest error.
-  const rank = (t: Toast) => givenUpWith(t).length > 0 ? 2 : t.type === 'error' ? 1 : 0;
+  // `others` is oldest-first, so this is oldest transient, then oldest lasting one.
+  const rank = (t: Toast) => givenUpWith(t).length > 0 ? 2 : t.type === 'error' || (!t.action && !timers.has(t.id)) ? 1 : 0;
   const evictOrder = [0, 1, 2].flatMap((wanted) => others.filter((t) => rank(t) === wanted));
   const evicted = new Set(evictOrder.slice(0, excess).map((t) => t.id));
   for (const evictedId of evicted) clearTimer(evictedId);

@@ -169,7 +169,7 @@ pub(super) fn cap_cdt_impl(
                 on_edge.push((tt, i));
             }
         }
-        on_edge.sort_by(|x, y| x.0.total_cmp(&y.0));
+        super::super::geom::sort_by_value(&mut on_edge);
         let mut prev = ia;
         for &(_, i) in &on_edge {
             if i != prev {
@@ -298,7 +298,7 @@ pub(super) fn resolve_crossings(
             continue;
         }
         let mut sp = std::mem::take(&mut splits[i]);
-        sp.sort_by(|x, y| x.0.total_cmp(&y.0));
+        super::super::geom::sort_by_value(&mut sp);
         let mut prev = a;
         for &(_, idx) in &sp {
             if idx != prev {

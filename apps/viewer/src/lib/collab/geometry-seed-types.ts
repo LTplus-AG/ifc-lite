@@ -20,6 +20,8 @@ export interface SeedGeometryOptions {
    * (no entity refs it) and so isn't hydrated.
    */
   replace?: boolean;
+  /** Runs with the replacement of an entity's refs, in the same transaction. */
+  onReplace?: (path: string) => void;
   /** Extra attempts per blob after the first one fails. Default 2. */
   retries?: number;
   /** Backoff before each retry, in ms. Default `[150, 600]` (index = attempt). */

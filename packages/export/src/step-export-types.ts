@@ -25,7 +25,7 @@ import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RoundedSlots } from './rounded-records.js';
+import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import type { RoundedSlots } from './rounded-records.js';
 import type { EffectiveEntityIndex } from './effective-index.js'; import type { SourceEnumeration } from './step-property-set-enumerations.js';
 // A function, referenced only in type position: `ExportPass.isReadableSourceRef`
 // is `ReturnType<typeof createSourceRefReader>` rather than a restatement of the
@@ -186,7 +186,7 @@ export interface StepExportResult {
      */
     warnings: string[];
     /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
-    /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[];
+    /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[]; /** The other `warnings` that are about single records, with their ids (#14968). A line in neither list is about the whole file, or counts records. */ recordWarnings?: RecordWarning[];
   };
 }
 
@@ -358,7 +358,7 @@ export interface ExportPass {
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
   readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; members?: readonly QuantitySetMember[]; editOf?: QuantityEdits }>; // set → the source set it replaces (#12656); its members in order, source records among them (#15056)
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; members?: readonly QuantitySetMember[]; editOf?: QuantityEdits; anchorRelId?: number; anchorBefore?: boolean }>; // set → the source set it replaces (#12656); its members in order, source records among them (#15056)
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;
@@ -368,9 +368,9 @@ export interface ExportPass {
   readonly overlayTypeOwnedPsets: Map<number, IfcAttributeValue>;
   readonly skipPropertySetIds: Set<number>;
   readonly skipRelationshipIds: Set<number>;
-  readonly relationSplits: Map<number, RelationSplit>; // shared rel → how it is written without the elements copied on write off its sets (#5794, #14583)
+  readonly relationSplits: Map<number, RelationSplit>; readonly anchoredQuantityRels: { readonly positions: Map<number, { before: number; after: number }>; readonly pending: Array<{ anchorRelId: number; index: number; before: boolean }> }; // shared rel splits (#5794, #14583) and same-name quantity rel order (#15056)
   readonly newGeorefLines: string[];
-  readonly warnings: string[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
+  readonly warnings: string[]; readonly recordWarnings: RecordWarning[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
   readonly georeferencingWarnings: string[]; readonly unitWarnings: string[]; // the `warnings` those phases added (same names in `stats`)
   /** The slots an IFC2X3 downgrade must settle: `OwnerHistory` by reuse
    *  (#4686), every other required slot from the generated table (#4714). The

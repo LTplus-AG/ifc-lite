@@ -90,7 +90,7 @@ impl HalfSpacePlan {
 
         let plane = Plane::new(self.point, clip_normal);
         let processor = ClippingProcessor::new();
-        let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane, false)?;
+        let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane)?;
         // The plane clip removes the half-space but leaves the cut cross-section
         // OPEN (the BSP kernel's polygon cap was deleted with the BSP port in
         // #1024). Re-close it. `cap_clipped_section` reports whether it closed
@@ -99,6 +99,31 @@ impl HalfSpacePlan {
         // output (see the fn's own doc).
         let _capped = cap_clipped_section(&mut clipped, self.point, clip_normal, clip_eps);
         Ok(clipped)
+    }
+
+    /// False when no corner of `mesh` lies further on the kept side than f32
+    /// rounding can lift it. A corner is rounded twice: in the solid's own
+    /// system, where its coordinates are about the solid's size, and in place.
+    /// Not covered: a profile that lies far from its own origin and is moved back
+    /// by the position. It is rounded more coarsely than this, and nothing in
+    /// `mesh` tells.
+    pub(crate) fn leaves_a_solid(self, mesh: &Mesh) -> bool {
+        let Some(normal) = self.normal.try_normalize(1e-12) else { return true };
+        let kept = if self.agreement { normal } else { -normal };
+        let half_step = |c: f32| 0.5 * f64::from(c.abs().next_up() - c.abs());
+        let (min, max) = mesh.bounds();
+        let own = 3.0_f64.sqrt() * half_step((max - min).norm());
+        mesh.indices.iter().any(|&i| {
+            let at = i as usize * 3;
+            mesh.positions.get(at..at + 3).is_some_and(|p| {
+                let (mut height, mut slack) = (0.0, own);
+                for axis in 0..3 {
+                    height += (f64::from(p[axis]) - self.point[axis]) * kept[axis];
+                    slack += half_step(p[axis]) * kept[axis].abs();
+                }
+                height > slack
+            })
+        })
     }
 
     pub(crate) fn components(self) -> (Point3<f64>, Vector3<f64>, bool) {

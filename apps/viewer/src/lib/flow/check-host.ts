@@ -19,6 +19,7 @@ import { resolveModels, resolveOneModel } from './model-targets';
 import { jobsWithFiles, prepareCheck, type PreparedCheck } from './check-resources';
 import { remapRuleTags } from './rule-tag-bindings';
 import type { WorkflowRun } from './run-session';
+import { flowError } from './flow-refusals';
 
 function provenance(run: WorkflowRun, workflowId: string, job: CheckJob, resource: Pick<PreparedCheck, 'name' | 'fingerprint'>, modelIds: readonly string[], session: SessionModels, options?: Record<string, AutomationJsonValue>): AutomationReportProvenance {
   const state = useViewerStore.getState();
@@ -43,7 +44,7 @@ export async function validateChecks(run: WorkflowRun, workflowId: string, model
     const input = await prepareCheck(run, job, 'validation');
     const state = useViewerStore.getState();
     const ids = targets(job, session);
-    if (!ids.size) throw new Error(`No validation models for ${job.id}`);
+    if (!ids.size) throw flowError('noCheckModels', { job: job.id });
     const retain = async ({ report, snapshot }: Awaited<ReturnType<typeof runInformationCheck>>) => {
       checkedModelSet(run, session);
       const metadata = provenance(run, workflowId, job, input, report.modelInfo.map((m) => m.modelId), session);
@@ -51,25 +52,25 @@ export async function validateChecks(run: WorkflowRun, workflowId: string, model
       const retained = await retainValidationReport(entry, useViewerStore);
       for (const warning of retained.warnings) run.warn(warning);
       results.push({ jobId: job.id, resultId: metadata.resultId, kind: 'validation', snapshot: entry.snapshot as typeof snapshot });
-      if (report.specificationResults.some((s) => s.error)) throw new Error(`${job.id}: evaluator error; completed diagnostic evidence was retained`);
+      if (report.specificationResults.some((s) => s.error)) throw flowError('checkError', { job: job.id });
       if (snapshot.summary.checked === 0) run.warn(`${job.id}: no applicable elements were checked; review applicability and model targets`);
       if (snapshot.checks.some((s) => s.setsTruncated)) run.warn(`${job.id}: native validation results were bounded`);
     };
     if (input.kind === 'rules') {
       const ruleSet = remapRuleTags(input.value, job.tagBindings ?? {}, state.modelTags);
       const models = evaluatorModelsFromState(state).filter((m) => ids.has(m.id));
-      if (!resolveTargetModels(models, ruleSet.targets).length) throw new Error(`${job.id}: no model matches the native rule set targets`);
+      if (!resolveTargetModels(models, ruleSet.targets).length) throw flowError('checkTargets', { job: job.id });
       await retain(await runInformationCheck({ ruleSet, models, definedModelTagIds: definedModelTagIdsOf(state),
         reportModels: state.models, signal: run.controller.signal }));
     } else if (input.kind === 'ids') {
       for (const id of ids) {
         checkedModelSet(run, session);
         const model = state.models.get(id);
-        if (!model?.ifcDataStore) throw new Error(`Missing IDS model ${id}`);
+        if (!model?.ifcDataStore) throw flowError('idsModel', { model: id });
         await retain(await runIdsCheck({ document: input.value, modelId: id, dataStore: model.ifcDataStore,
           mutationView: state.getMutationView(id), models: state.models, locale: state.idsLocale, signal: run.controller.signal }));
       }
-    } else throw new Error('Expected a validation resource');
+    } else throw flowError('needsCheck');
   }
   return run.put('reports', results);
 }
@@ -81,15 +82,15 @@ export async function compareChecks(run: WorkflowRun, workflowId: string, modelV
     if (!job.enabled) continue;
     run.progress(`Comparison: ${job.id}`);
     const input = await prepareCheck(run, job, 'comparison');
-    if (input.kind !== 'comparison') throw new Error('Expected a comparison recipe');
+    if (input.kind !== 'comparison') throw flowError('needsComparison');
     const recipe = input.value;
     const state = useViewerStore.getState();
     const allowed = targets(job, session);
     const selectedSession = { ...session, models: session.models.filter((model) => allowed.has(model.modelId)) };
     const base = resolveOneModel(recipe.base, state, selectedSession), head = resolveOneModel(recipe.head, state, selectedSession);
-    if (base === head) throw new Error(`${job.id}: base and head must be different models`);
+    if (base === head) throw flowError('sameModels', { job: job.id });
     const baseModel = state.models.get(base), headModel = state.models.get(head);
-    if (!baseModel || !headModel) throw new Error('Comparison model was removed');
+    if (!baseModel || !headModel) throw flowError('comparisonGone');
     const built = await prepareComparison({ baseModel, headModel, getMutationView: state.getMutationView,
       mutationVersion: state.mutationVersion, contentVersion: state.geometryContentVersion,
       keyProperty: recipe.options.keyProperty, signal: run.controller.signal });
@@ -98,7 +99,7 @@ export async function compareChecks(run: WorkflowRun, workflowId: string, modelV
       checkedModelSet(run, session);
       result = comparePreparedPair(built, recipe.options);
     } finally { built.dispose(); }
-    if (recipe.options.scope !== 'data' && (result.geometryUnavailable || result.placementOnlyGeometry)) throw new Error(`${job.id}: full geometry is unavailable; select data scope explicitly`);
+    if (recipe.options.scope !== 'data' && (result.geometryUnavailable || result.placementOnlyGeometry)) throw flowError('noGeometry', { job: job.id });
     const metadata = provenance(run, workflowId, job, input, [base, head], session, JSON.parse(JSON.stringify({ ...recipe.options, acceptedIdentity: [] })) as Record<string, AutomationJsonValue>);
     const saved = { ...snapshotComparison(result, state.models, recipe.name), automation: metadata };
     const retained = await retainComparisonReport(saved, useViewerStore);

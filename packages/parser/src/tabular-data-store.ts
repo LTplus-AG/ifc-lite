@@ -8,7 +8,8 @@
  */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
+import type { IfcStoreData } from './data-store-accessors.js';
+import { attachTableDataStoreAccessors } from './table-data-store-accessors.js';
 import { contiguousSourceBytes } from './source-bytes.js';
 import { declareLengthUnitScale } from './declared-length-unit.js';
 
@@ -70,7 +71,7 @@ export function buildTabularDataStore(tables: TabularStoreTables, meta: TabularS
     spatialHierarchy: tables.spatialHierarchy,
     georeferencing: meta.georeferencing,
   };
-  const dataStore = attachDataStoreAccessors(storeData);
+  const dataStore = attachTableDataStoreAccessors(storeData);
 
   // Consumers that derive the unit from `source` + `entityIndex` (extractLengthUnitScale) find no IFCPROJECT in a
   // store without STEP bytes and would warn on every call; hand them the scale the reader stated.

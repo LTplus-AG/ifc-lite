@@ -11,9 +11,12 @@
 
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useViewerStore } from '@/store';
+import { hasWorkplaneResolver } from './registry.js';
 import type { CommandId } from './types.js';
 import { sessionWorkplaneBlock, stepSessionStorey } from './workspace-storeys.js';
 import { copyShortcut, pasteShortcut } from './copy-keys.js';
+
+let pendingWorkplaneLaunchGeneration = 0;
 
 /**
  * Start a modeling command from the workspace (rail, key, palette, welcome
@@ -24,7 +27,29 @@ export function launchModelCommand(id: CommandId, opts: { drawsOnWorkplane?: boo
   const s = useViewerStore.getState();
   if (s.workspaceMode !== 'model' && !s.enterModelWorkspace()) return false;
   const now = useViewerStore.getState();
-  if ((opts.drawsOnWorkplane ?? true) && sessionWorkplaneBlock(now)) return false;
+  const drawsOnWorkplane = opts.drawsOnWorkplane ?? true;
+  if (drawsOnWorkplane && !hasWorkplaneResolver()) {
+    const entry = now.session?.entry;
+    if (entry === undefined || !now.session?.workplane) return false;
+    const initialTool = now.activeTool;
+    const generation = ++pendingWorkplaneLaunchGeneration;
+    void import('./builtin-resolvers.js').then(
+      () => {
+        if (generation !== pendingWorkplaneLaunchGeneration || !hasWorkplaneResolver()) return;
+        const latest = useViewerStore.getState();
+        if (latest.workspaceMode !== 'model' || latest.session?.entry !== entry) return;
+        if (latest.activeTool !== initialTool) return;
+        if (latest.session.activeCommandId !== null || latest.activeTool === 'command') return;
+        launchModelCommand(id, opts);
+      },
+      (error: unknown) => {
+        console.warn(`[modeling] Failed to load workplane resolver for ${id}:`, error);
+      },
+    );
+    return true;
+  }
+  ++pendingWorkplaneLaunchGeneration;
+  if (drawsOnWorkplane && sessionWorkplaneBlock(now)) return false;
   const started = now.startCommand(id);
   if (started instanceof Promise) return true;
   return useViewerStore.getState().session?.activeCommandId === id;

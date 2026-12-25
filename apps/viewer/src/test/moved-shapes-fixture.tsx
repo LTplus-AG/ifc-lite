@@ -26,7 +26,7 @@ import { GpuOnlyResidency, PRODUCT_DEPS, type GpuOnlyState } from '@/lib/geometr
 import { rebuildReleasedScene } from '@/lib/geometry-backing/released-device-recovery';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { enqueueInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { buildShardBytes } from './instanced-shard-fixture.js';
 
@@ -78,7 +78,7 @@ function Drains({ renderer, modelId, lift, epoch = 0 }: { renderer: Renderer; mo
 /** The controller behind `?perf.gpuOnly`, armed as at the start of a load. The returned release is the one it makes once the scene has settled. */
 function armGpuOnly(t: TestContext, model: FederatedModel, renderer: Renderer, startTap: typeof PRODUCT_DEPS.startTap): () => Promise<void> {
   let settled: ((ok: boolean) => void) | undefined;
-  useViewerStore.setState({ models: new Map([[model.id, { ...model, geometryResult: null, fileSize: 1, loadState: 'pending' }]]) } as never);
+  useViewerStore.setState({ models: new Map([[model.id, { ...model, geometryResult: null, fileSize: 1, loadState: 'streaming-geometry' }]]) } as never);
   const controller = new GpuOnlyResidency(useViewerStore as unknown as StoreApi<GpuOnlyState>, { ...PRODUCT_DEPS, requested: () => true, startTap,
     renderer: () => renderer, whenSettled: (done) => { settled = done; return () => {}; } });
   t.after(controller.install());
@@ -135,9 +135,10 @@ export async function load(t: TestContext, lift = 0, instancedAt?: [number, numb
   const release = async (): Promise<void> => { if (releaseInApp) await releaseInApp(); else await releaseVerifiedGeometry(tap, store, renderer); };
   return { scene, tap, mesh, model, renderer, redrawn, loseDevice, release };
 }
-/** A parsed file with one wall. */
-export const storeOf = (wall: number) => new IfcParser().parseColumnar(new TextEncoder().encode(['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
-  "FILE_NAME('','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', `#${wall}=IFCWALL('0aaaTW4LLX4xv5uCqZZG05',$,'Wall',$,$,#53,$,$,.STANDARD.);`,
+/** A parsed file with one wall per given id. */
+export const storeOf = (...walls: number[]) => new IfcParser().parseColumnar(new TextEncoder().encode(['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+  "FILE_NAME('','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+  ...walls.map((wall, i) => `#${wall}=IFCWALL('0aaaTW4LLX4xv5uCqZZG${String(i).padStart(2, '0')}',$,'Wall',$,$,#53,$,$,.STANDARD.);`),
   '#51=IFCCARTESIANPOINT((0.,0.,0.));', '#52=IFCAXIS2PLACEMENT3D(#51,$,$);', '#53=IFCLOCALPLACEMENT($,#52);',
   'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n')).buffer as ArrayBuffer, { disableWorkerScan: true });
 export type Loaded = Awaited<ReturnType<typeof load>>;
@@ -159,4 +160,29 @@ export async function exported({ model }: Loaded): Promise<Record<number, number
   const { meshes } = await withReleasedExportGeometry((context) =>
     withInstancedMeshes(model.geometryResult!, { modelId: model.id, idOffset: 0, maxExpressId: 9 }, context), [model.id]);
   return Object.fromEntries(meshes.map((mesh) => [mesh.expressId, at(mesh)]));
+}
+
+/** What the ids of the second model are moved by. */
+export const SECOND = 100;
+/** A second model joins: the viewport builds the ordinary shapes anew and uploads the second one's repeated shape, at `[3, 0, 0]`. */
+export async function addSecond({ model, scene }: Loaded, loadState = model.loadState): Promise<FederatedModel> {
+  const mesh = triangle(SECOND + FLAT);
+  const second = { ...model, id: `${model.id}-second`, idOffset: SECOND, loadState, geometryResult: { ...model.geometryResult!, meshes: [mesh] } as GeometryResult };
+  scene.clearFlatGeometry();
+  scene.addMeshData(mesh);
+  await act(async () => {
+    useViewerStore.setState((state) => ({ models: new Map([...state.models, [second.id, second]]) }));
+    enqueueInstancedShards(second.id, [buildShardBytes(INSTANCED, [3, 0, 0])], instancedShardSupplyToken(second.id));
+  });
+  // The viewport uploads it in a task of its own.
+  await act(async () => { for (let i = 0; i < 200 && hasPendingInstancedShards(second.id); i++) await new Promise((resolve) => setTimeout(resolve, 5)); });
+  assert.ok(scene.isInstancedEntity(SECOND + INSTANCED), 'setup: the repeated shape of the second model is drawn');
+  return second;
+}
+
+/** An element made in the session joins the first model. */
+export async function addMesh({ model, scene }: Loaded, made: MeshData): Promise<void> {
+  await act(async () => useViewerStore.setState((state) => ({ models: new Map([...state.models].map(([id, m]) => [id,
+    id === model.id ? { ...m, geometryResult: { ...m.geometryResult!, meshes: [...m.geometryResult!.meshes, made] } } : m])) })));
+  scene.addMeshData(made);
 }

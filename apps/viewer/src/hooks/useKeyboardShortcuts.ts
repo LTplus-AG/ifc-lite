@@ -4,6 +4,7 @@
 
 /** Live global and tool actions for the canonical keyboard table (#5841). */
 import { shownRefusal } from '@/lib/refusal';
+import { handleChunkImportError } from '@/lib/lazy-chunk';
 import { resolve as translate } from '@/i18n/registry';
 import { useEffect } from 'react';
 import { isPanelAvailable } from '@/lib/panels/availability';
@@ -58,7 +59,9 @@ function rotateSelected(event: KeyboardEvent): boolean {
     if (!live.editEnabled || live.selectedEntity?.modelId !== modelId || live.selectedEntity?.expressId !== expressId) return;
     const result = live.rotateEntity(modelId, expressId, angle);
     if (!result.ok) {
-      void import('@/components/ui/toast').then(({ toast }) => toast.error(translate('notices.edit.rotateFailed', { reason: shownRefusal(result) })));
+      void import('@/components/ui/toast')
+        .then(({ toast }) => toast.error(translate('notices.edit.rotateFailed', { reason: shownRefusal(result) })))
+        .catch((error: unknown) => handleChunkImportError(error, 'ui/toast'));
     }
   };
   if (isMutationAuthoringRuntimeLoaded()) run();

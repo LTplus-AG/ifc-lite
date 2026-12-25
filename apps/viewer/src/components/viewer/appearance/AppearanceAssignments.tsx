@@ -100,7 +100,7 @@ export function AppearanceAssignments({ controller: c, base, formValid = true }:
       <Button className="w-full" size="sm" variant="outline" disabled={c.busy || !!c.blockedReason || c.rows.some(row => !c.bound(row.id))}
         onClick={c.previewAll}>{t('appearance.assignments.previewAll')}</Button>
     </>}
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant="ghost" disabled={c.busy || !c.rows.length} onClick={c.download}>{t('appearance.assignments.saveRecipe')}</Button>
       <Button size="sm" variant="ghost" disabled={c.busy} onClick={() => recipeInput.current?.click()}>{t('appearance.assignments.restoreRecipe')}</Button>
       <HiddenFileInput ref={recipeInput} aria-label={t('appearance.assignments.restoreRecipeAriaLabel')} accept="application/json,.json"

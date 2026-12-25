@@ -35,8 +35,9 @@ import {
   REGISTRY_API_BASE,
   extractToken,
   handlePushError,
+  ifcxJson,
   json,
-  parseJson,
+  parseIfcxBody,
   readBody,
   type LayerRegistryRouteContext,
 } from './layer-registry-http.js';
@@ -190,12 +191,12 @@ export async function handleLayerRegistryRequest(
     if (method === 'GET' && segments.length === 2) {
       const id = segments[1].startsWith('blake3:') ? segments[1] : `blake3:${segments[1]}`;
       if (!registry.hasLayer(id)) return json(res, 404, { error: `no layer ${id}` });
-      return json(res, 200, registry.loadLayer(id));
+      return ifcxJson(res, 200, registry.loadLayer(id));
     }
     if (method === 'POST' && segments.length === 1) {
       const text = await readBody(req, maxBytes);
       if (text === null) return json(res, 413, { error: `body exceeds ${maxBytes} bytes` });
-      const parsed = parseJson(text);
+      const parsed = parseIfcxBody(text);
       if (parsed.error !== undefined) return json(res, 400, { error: `invalid JSON body: ${parsed.error}` });
       const file = parsed.value as IfcxFile | undefined;
       if (!file || typeof file.header !== 'object' || !Array.isArray(file.data)) {

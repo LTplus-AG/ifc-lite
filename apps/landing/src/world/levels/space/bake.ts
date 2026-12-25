@@ -4,6 +4,7 @@
 
 /** What the bakes of the room and of the connection have in common: the sheet of scales and the GLB with its groups. */
 import { Float32BufferAttribute, Group, Mesh, Vector3 } from 'three';
+import { fetchJson } from '../../again.js';
 import type { LevelContext } from '../../contract.js';
 import { bakedMaterial, followWires, ifcToLevel, NO_SECTION, type Room, type Sheen } from './baked.js';
 
@@ -53,10 +54,7 @@ function restoreCoordinates({ geometry }: Mesh): void {
 export async function loadBaked(context: LevelContext, options: BakeOptions): Promise<Baked> {
   const { stop } = options;
   const [sheet, gltf, probe] = await Promise.all([
-    fetch(context.asset(`${stop}/${stop}.json`), { signal: context.signal }).then((response) => {
-      if (!response.ok) throw new Error(`${stop}.json: ${response.status}`);
-      return response.json() as Promise<BakeSheet>;
-    }),
+    fetchJson<BakeSheet>(context.asset(`${stop}/${stop}.json`), context),
     context.gltf(`${stop}/${stop}.glb`),
     context.texture(`${stop}/probe.webp`, 'data'),
   ]);

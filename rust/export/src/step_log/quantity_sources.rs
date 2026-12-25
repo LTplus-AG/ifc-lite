@@ -26,8 +26,9 @@ use super::pass::Pass;
 use super::readers::{element_quantity_name, property_ids_in_set};
 use super::values::Unwritable;
 
-/// `IfcPhysicalQuantity.Name`, and the value of every simple quantity.
+/// `IfcPhysicalQuantity.Name`, `IfcPhysicalSimpleQuantity.Unit`, and the value of every simple quantity.
 const NAME_SLOT: usize = 0;
+const UNIT_SLOT: usize = 2;
 const VALUE_SLOT: usize = 3;
 
 /// One member of a regenerated set: a source record that stays (`id`), a row
@@ -44,6 +45,8 @@ pub(crate) struct QuantityCopy {
     pub(crate) text: Option<String>,
     pub(crate) members: Vec<QuantityMember>,
     pub(crate) replaces: Option<(u32, Vec<u32>)>,
+    /// Source relation whose file position this replacement's relation must keep before a surviving sibling (#15056).
+    pub(crate) anchor_rel: Option<u32>,
 }
 
 struct SourceSet {
@@ -235,10 +238,18 @@ fn members_of(
             }
             continue;
         };
-        let untouched = match edit_of(&row.name) {
-            Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value == Some(row.value),
-            None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
-        };
+        let numeric = record.as_ref().and_then(|(_, attrs)| attrs.get(VALUE_SLOT)).and_then(JsVal::as_num);
+        let unit_deleted = record
+            .as_ref()
+            .and_then(|(_, attrs)| attrs.get(UNIT_SLOT))
+            .and_then(JsVal::as_num)
+            .filter(|&n| n.is_finite() && n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64)
+            .is_some_and(|n| pass.is_deleted(n as u32));
+        let untouched = !unit_deleted
+            && match edit_of(&row.name) {
+                Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
+                None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
+            };
         changed |= !untouched;
         members.push(QuantityMember { id: untouched.then_some(id), row: Some(row.clone()) });
     }
@@ -306,6 +317,7 @@ pub(crate) fn collect_quantity_sets(
     let written = pass.will_be_emitted(entity);
     let text_of = |id: u32| set_text(pass, id).or_else(|error| if written { Err(error) } else { Ok(None) });
     let mut copies = Vec::new();
+    let mut copy_sources: Vec<Option<usize>> = Vec::new();
     let mut replaced: HashSet<usize> = (0..sources.len()).filter(|&s| sources[s].deleted).collect();
     for (set, paired) in sets.iter().zip(&pairs) {
         let same_name = (0..sources.len()).filter(|&s| sources[s].name == set.name);
@@ -317,7 +329,8 @@ pub(crate) fn collect_quantity_sets(
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
-            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None });
+            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None, anchor_rel: None });
+            copy_sources.push(None);
             continue;
         };
         let source = &sources[at];
@@ -338,7 +351,14 @@ pub(crate) fn collect_quantity_sets(
         replaced.insert(at);
         let members = plan.map_or_else(|| rows_alone(set), |(members, _)| members);
         let text = text_of(source.id)?;
-        copies.push(QuantityCopy { name: set.name.clone(), text, members, replaces: Some((source.id, source.rels.clone())) });
+        copies.push(QuantityCopy { name: set.name.clone(), text, members, replaces: Some((source.id, source.rels.clone())), anchor_rel: None });
+        copy_sources.push(Some(at));
+    }
+    for (copy, at) in copies.iter_mut().zip(copy_sources) {
+        let Some(at) = at.filter(|&at| !sources[at].deleted) else { continue };
+        if sources.iter().enumerate().any(|(j, other)| j > at && other.name == sources[at].name && !replaced.contains(&j)) {
+            copy.anchor_rel = sources[at].rels.first().copied();
+        }
     }
     for (_, source) in sources.iter().enumerate().filter(|(s, _)| replaced.contains(s)) {
         for &rel in &source.rels {

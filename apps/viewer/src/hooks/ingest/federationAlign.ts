@@ -35,16 +35,9 @@ import { growBounds, type InstanceAlignmentPass } from '../../lib/geo/instance-a
 import { alignNormals } from './alignment-normals.js';
 import { canonicalRendererPlacement } from './federationCanonicalReference.js';
 import { captureInlineClouds, commitInlineClouds, restoreInlineClouds, stageInlineClouds } from './federationAlignClouds.js';
-import {
-  alignGeometryAcrossCrs,
-  emptyBounds,
-  updateBounds,
-  zeroBounds,
-  type FederatedGeometryResult,
-  type ModelSpatialPlacement,
-} from './federationAlignCrossCrs.js';
+import { emptyBounds, updateBounds, zeroBounds, type FederatedGeometryResult, type ModelSpatialPlacement } from './federationBounds.js';
 
-export type { ModelSpatialPlacement } from './federationAlignCrossCrs.js';
+export type { ModelSpatialPlacement } from './federationBounds.js';
 
 /**
  * The record a model keeps of the placement its geometry was re-baked into
@@ -221,7 +214,7 @@ function applyAlignmentTransformAndUpdateBounds(
     console.warn('[ifc-lite] Same-CRS alignment refused: an inline point cloud could not be aligned.');
     return false;
   }
-  const instanced = instances?.stage(affinePointMap(transform));
+  const instanced = instances?.stage(affinePointMap(transform), sourceInfo ?? originalCoordinateInfo);
   if (instanced === null) {
     restoreSourceFrame();
     console.warn('[ifc-lite] Same-CRS alignment refused: a repeated part could not be aligned.');
@@ -305,6 +298,8 @@ export async function alignGeometryToReference(
     if (applied) commitFrame();
     return applied ? 'same-crs' : 'failed';
   }
+  // Like a projection that cannot be downloaded, a failed load rejects before the geometry is read or written.
+  const { alignGeometryAcrossCrs } = await import('./federationAlignCrossCrs.js');
   const ok = await alignGeometryAcrossCrs(target, source, reference, options.allowEmptyGeometry === true, unknownVertical, options.instances);
   if (ok) commitFrame();
   return ok ? 'reprojected' : 'failed';

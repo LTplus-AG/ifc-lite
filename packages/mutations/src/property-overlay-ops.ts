@@ -16,7 +16,7 @@ export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
 
 export interface PropertyOverlayContext {
   detachedSets: DetachedSets;
-  originalPropertySets(id: number): PropertySet[];
+  originalPropertySets(id: number): PropertySet[]; listedInFile(id: number): ReturnType<Parameters<typeof attached>[4]>;
   modelId: string;
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
@@ -57,7 +57,7 @@ export function readPropertiesForEntity(
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
-    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.originalPropertySets(entityId))
+    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.listedInFile(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
@@ -233,7 +233,7 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...rowsOfEdit(prior, ctx.propertyMutations.get(key)),
+    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };
@@ -291,7 +291,7 @@ export function removePropertyOverlay(
     oldValue,
     newValue: null,
     valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    ...deletedPropertyBefore(prior, newPset !== undefined), ...rowsOfEdit(prior, next),
+    ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);

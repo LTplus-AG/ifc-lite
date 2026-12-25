@@ -181,6 +181,8 @@ export interface FederatedModel extends ModelLoadReportFields {
   loadState?: 'pending' | 'streaming-geometry' | 'hydrating-metadata' | 'complete' | 'error';
   /** Present only on a retained-kernel load (#7955 M2): shape-only, with every unpublished product listed. */
   retainedGeometry?: import('./retainedGeometry.js').RetainedGeometrySummary;
+  /** Of a streamed model: which objects can't be shown, wherever the camera goes (#14800). Absent until there are any. */
+  streamingUnshown?: import('@/lib/unbounded/unbounded-unshown-objects').UnshownCounts;
   /** True when opened via read-only unbounded OPFS/WebGPU streaming (#13165). */
   isUnboundedStreaming?: boolean;
   /** Of a streamed model: parts of the picture stay out because there is no room for them on the GPU. */
@@ -222,6 +224,14 @@ export interface FederatedModel extends ModelLoadReportFields {
    * drift apart, because there is one value to write and one to read.
    */
   preAlignment?: PreAlignmentSnapshot;
+  /**
+   * The model's original pre-rebase coordinate frame, recorded once when
+   * `convergeFederationRtcFrame` first rebases the model or its `preAlignment`
+   * onto a shared federation RTC anchor (#15099). Kept immutable across anchor
+   * switches and subsequent realignments so overlay parsers stay in the model's
+   * native small-coordinate frame instead of quantizing against a distant anchor.
+   */
+  nativeCoordinateInfo?: CoordinateInfo;
   /**
    * The anchor placement this model's geometry was re-baked into, set with a
    * `same-crs` or `reprojected` status and absent otherwise. Pinning another

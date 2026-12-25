@@ -16,7 +16,7 @@ import { getInheritanceChain, isKnownType } from './ifc-schema.js';
 import {
   GEOMETRY_TYPES, SPATIAL_TYPES, getHierarchyRelTypes, PROPERTY_REL_TYPES,
   PROPERTY_ENTITY_TYPES, PROPERTY_CONTAINER_TYPES, ASSOCIATION_REL_TYPES, isIfcTypeLikeEntity,
-  COMPLEX_PROPERTY_TYPES,
+  REPORTED_HELPER_TYPES,
   REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
 import { reportedRecords } from './record-width.js';
@@ -87,7 +87,7 @@ export async function prepareColumnarEntities(
   // need addressable in `byId`. These are not IfcProduct subtypes so the
   // schema-driven IFCPRODUCT subtype check below cannot capture them.
   // Without them, findPreferredGeometricRepresentationContextId() and
-  // findLengthUnitReference() fail because the entities are missing from
+  // unitChoices() fail because the entities are missing from
   // the compact entity index.
   const RELEVANT_NON_PRODUCT_HELPERS = new Set([
       'IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
@@ -295,11 +295,11 @@ export async function prepareColumnarEntities(
     }
     // Helper records still remain in both complete indexes. They do not need
     // a transient EntityRef merely to copy their numeric fields back out.
-    // Nor are they checked for width, complex properties and quantities aside: a
+    // Nor are they checked for width, those of REPORTED_HELPER_TYPES aside: a
     // long geometry list is normal here, and the geometry pass counts what it
     // refuses.
     if (cat === CAT_SKIP) {
-      if (long && source !== undefined && COMPLEX_PROPERTY_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i), reported);
+      if (long && source !== undefined && REPORTED_HELPER_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i), reported);
       continue;
     }
     const ref = refAt(i);

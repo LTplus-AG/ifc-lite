@@ -14,7 +14,7 @@
  * dumb: push/pull by id, smart client.
  */
 
-import { PROVENANCE_KEY, blake3Digest, computeLayerId, validateProvenance } from '@ifc-lite/ifcx';
+import { PROVENANCE_KEY, blake3Digest, computeLayerId, stringifyIfcx, validateProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { LayerRefStore, RefEntry } from '@ifc-lite/merge';
 
@@ -195,7 +195,7 @@ export class MemoryLayerRegistry implements LayerRegistryStore {
     // poison a derived cache) under an already-trusted id.
     const existing = this.layers.get(computed);
     if (existing !== undefined) {
-      if (JSON.stringify(existing) !== JSON.stringify(file)) {
+      if (stringifyIfcx(existing, false) !== stringifyIfcx(file, false)) {
         throw new LayerPushError(
           'content-conflict',
           `layer ${computed} already exists with different non-canonical bytes; refusing overwrite`

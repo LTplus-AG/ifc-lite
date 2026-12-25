@@ -9,6 +9,7 @@ import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { decodePortableScript, encodePortableScript, SCRIPT_FILE_LIMIT } from '@/lib/scripts/portable-script';
+import { refusal, RefusalError, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { captureScriptImportOwner, commitImportedScript } from '@/lib/scripts/import-script';
 import type { SavedScript } from '@/lib/scripts/persistence';
 export function ScriptFileControls() {
@@ -19,27 +20,27 @@ export function ScriptFileControls() {
   const input = useRef<HTMLInputElement>(null);
   const owner = useRef({ alive: true, sequence: 0 });
   const [pending, setPending] = useState<SavedScript | null>(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { const current = { alive: true, sequence: 0 }; owner.current = current; return () => { current.alive = false; }; }, []);
   function retry() {
     if (!pending) return;
-    try { commitImportedScript(pending, captureScriptImportOwner()); setPending(null); setMessage(t('scriptPanel.files.imported')); }
-    catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    try { commitImportedScript(pending, captureScriptImportOwner()); setPending(null); setMessage(refusal('scriptPanel.files.imported')); }
+    catch (error) { setMessage(refusalFrom(error)); }
   }
   async function importFile(file: File) {
     const lease = owner.current; const sequence = ++lease.sequence;
-    setMessage(''); setPending(null); setBusy(true);
+    setMessage(null); setPending(null); setBusy(true);
     try {
       const snapshot = captureScriptImportOwner();
-      if (file.size > SCRIPT_FILE_LIMIT) throw new Error(t('scriptPanel.files.tooLarge'));
+      if (file.size > SCRIPT_FILE_LIMIT) throw new RefusalError(refusal('scriptPanel.files.tooLarge'));
       const text = await file.text();
       if (!lease.alive || owner.current !== lease || lease.sequence !== sequence) return;
       const decoded = decodePortableScript(text); setPending(decoded);
       commitImportedScript(decoded, snapshot);
-      setPending(null); setMessage(t('scriptPanel.files.imported'));
+      setPending(null); setMessage(refusal('scriptPanel.files.imported'));
     } catch (error) {
-      if (lease.alive && owner.current === lease && lease.sequence === sequence) setMessage(error instanceof Error ? error.message : String(error));
+      if (lease.alive && owner.current === lease && lease.sequence === sequence) setMessage(refusalFrom(error));
     } finally {
       if (lease.alive && owner.current === lease && lease.sequence === sequence) setBusy(false);
     }
@@ -47,14 +48,14 @@ export function ScriptFileControls() {
   return <>
     <Button size="sm" variant="outline" disabled={!script} aria-label={t('scriptPanel.files.export')} onClick={() => {
       if (!script) return;
-      try { downloadFile(encodePortableScript(script), `${sanitizeFilename(script.name)}.ifc-script.json`, 'application/json'); setMessage(t('scriptPanel.files.savedOnly')); }
-      catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+      try { downloadFile(encodePortableScript(script), `${sanitizeFilename(script.name)}.ifc-script.json`, 'application/json'); setMessage(refusal('scriptPanel.files.savedOnly')); }
+      catch (error) { setMessage(refusalFrom(error)); }
     }}>{t('scriptPanel.files.export')}</Button>
     <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{t('scriptPanel.files.import')}</Button>
     <HiddenFileInput ref={input} accept=".json,.ifc-script.json" aria-label={t('scriptPanel.files.import')} onChange={event => {
       const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importFile(file);
     }} />
     {pending && !busy && <Button size="sm" variant="outline" onClick={retry}>{t('scriptPanel.files.retry')}</Button>}
-    {message && <output className="order-last block basis-full text-xs whitespace-normal">{message}</output>}
+    {message && <output className="order-last block basis-full text-xs whitespace-normal">{shownRefusal(message)}</output>}
   </>;
 }

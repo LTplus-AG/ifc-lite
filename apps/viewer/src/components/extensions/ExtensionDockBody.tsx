@@ -12,6 +12,8 @@ import { WidgetErrorBoundary } from './widget/WidgetErrorBoundary';
 import { toast } from '@/components/ui/toast';
 import { describeRunCommandError } from '@/services/extensions/runtime-errors';
 import { useTranslation } from '@/i18n';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 
 // Empty dock slots must not load the widget DSL. Keep the command lifetime and
 // error boundary outside the deferred renderer so retirement remains immediate.
@@ -83,25 +85,25 @@ export function ExtensionDockBody({ contribution, beforeCommand }: { contributio
   const { widget, error } = useMemo(() => {
     try {
       const bundle = host.loader.getBundle(contribution.extensionId);
-      if (!bundle) return { error: `Bundle for ${contribution.extensionId} not loaded.` };
+      if (!bundle) return { error: featureRefusal('extension.bundleMissing', { id: contribution.extensionId }) };
       const file = bundle.files.get(contribution.payload.widget);
-      if (!file) return { error: `Widget "${contribution.payload.widget}" not found in bundle.` };
+      if (!file) return { error: featureRefusal('extension.widgetMissing', { widget: contribution.payload.widget }) };
       const json = JSON.parse(file.text ?? new TextDecoder().decode(file.bytes));
       const validated = validateWidget(json, contribution.payload.widget);
       if (!validated.ok) {
         const first = validated.errors[0];
-        return { error: `Widget ${first?.path || ''} ${first?.message ?? 'failed validation'}` };
+        return { error: featureRefusal('extension.widgetInvalid', { path: first?.path || '', reason: first?.message ?? featureRefusal('extension.validationFailed') }) };
       }
       return { widget: validated.value };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      return { error: refusalFrom(err) };
     }
   }, [host, contribution]);
 
   if (error) {
     return (
       <div role="alert" className="p-3 text-xs text-danger">
-        {error}
+        {shownRefusal(error, t)}
       </div>
     );
   }

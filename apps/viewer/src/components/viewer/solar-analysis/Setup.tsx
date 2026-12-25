@@ -97,7 +97,7 @@ export function Setup() {
     <SolarLocationControls resolved={site}/>
     {site && <p>{site.zone} · {((Math.atan2(site.north[0],-site.north[2])*180/Math.PI+360)%360).toFixed(1)}°</p>}
     {site?.assumed && <label><Checkbox checked={confirmed===site} onCheckedChange={on=>confirm(on ? site : null)}/> {t('solarAnalysis.confirm')}</label>}
-    <fieldset className="space-y-2 border-t pt-2">
+    <fieldset className="min-w-0 space-y-2 border-t pt-2">
       <legend>{t('solarAnalysis.models')}</legend>
       {participants.map(([id,m])=><label className="flex gap-2" key={id}><Checkbox checked={ids.includes(id)}
         onCheckedChange={on=>ignore(on ? ignored.filter(k=>k!==id) : [...ignored,id])}/><span className="truncate">{m.name}</span></label>)}

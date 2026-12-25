@@ -19,15 +19,18 @@ import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { feedReadbackAt } from '@/lib/geometry-backing/readback-measure';
+import { storedMeasureFeeder } from '@/lib/geometry-backing/stored-measure-readback';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { projectToCssScreen } from '@/utils/projectScreen';
-import { handlePointClick } from './measurePointMode.js';
+import { syncMeasureScreenCoords } from './measureHandlers.js';
+import { handlePointClick, hoverMeasurePointAt } from './measurePointMode.js';
 import { cancelMeasureReadbacks, setMeasureReadbackGateLoaderForTest } from './measureReadback.js';
 import { measureReadbacksIdle } from './measureReadbackGate.js';
+import { measureSnapToggle } from './measureSnapToggle.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { snapshotTypeIndex } from './snapshot-type-index.js';
 import { TypeHiddenIndex } from './type-hidden-index.js';
@@ -106,6 +109,17 @@ async function settleReadback(): Promise<void> {
   // Yield past `viaReadback`'s lazy gate import promise before awaiting the gate chain.
   await new Promise<void>((resolve) => setTimeout(resolve, 10));
   await measureReadbacksIdle();
+}
+
+function wallInFrontOf(expressId: number, x: number, zOffset: number): MeshData {
+  const base = wall(expressId, x, [1, 0.5, 0, 1]);
+  const positions = base.positions.slice();
+  for (let i = 2; i < positions.length; i += 3) positions[i] += zOffset;
+  return {
+    ...base,
+    positions,
+    geometryAabb: { min: [x, 0, zOffset], max: [x + 1, 1, 1 + zOffset] },
+  };
 }
 
 describe('Measuring and snapping on reopened models (#14770)', () => {
@@ -465,6 +479,200 @@ describe('Measuring and snapping on reopened models (#14770)', () => {
       assert.equal(rig.renderer.raycastScene(400, 300), null, 'must not install or retain stored flat meshes after leaving Measure');
     } finally {
       releaseRead();
+    }
+  });
+
+  it('refreshes live preview and snap marker across two Snap toggles with a frame between while readback is blocked', async () => {
+    await firstOpening(OCCURRENCES);
+    await reopen();
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+    let readStarted = false;
+    let releaseFirst = () => {};
+    let first = true;
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        if (first) {
+          first = false;
+          readStarted = true;
+          await new Promise<void>((done) => { releaseFirst = done; });
+        }
+        return backing.readMeshes();
+      },
+    });
+
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const corner = projectToCssScreen(rig.camera, rig.canvas, { x: 20, y: 1, z: 1 });
+    assert.ok(corner);
+    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, true);
+    try {
+      hoverMeasurePointAt(harness.ctx, corner.x + 2, corner.y + 2);
+      for (let i = 0; i < 40 && !readStarted; i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+      assert.ok(readStarted, 'expected hover readback to start and block');
+
+      // Toggle Snap off while the read is still pending, render a frame under Snap off, then toggle Snap back on.
+      measureSnapToggle(harness.ctx, false);
+      harness.ctx.snapEnabledRef.current = false;
+      syncMeasureScreenCoords(harness.ctx);
+      measureSnapToggle(harness.ctx, true);
+      harness.ctx.snapEnabledRef.current = true;
+
+      releaseFirst();
+      for (let i = 0; i < 40 && useViewerStore.getState().measurePointLive === null; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      }
+      const live = useViewerStore.getState().measurePointLive;
+      assert.ok(live, 'second Snap toggle refreshes live Point reading once the blocked read settles');
+      assert.ok(
+        Math.hypot(live.x - 20, live.y - 1, live.z - 1) < 0.05,
+        `snaps back to corner (20, 1, 1), got ${JSON.stringify(live)}`,
+      );
+      assert.ok(harness.snapped.at(-1), 'snap marker is refreshed after the second Snap toggle');
+    } finally {
+      releaseFirst();
+    }
+  });
+
+  it('re-reads instead of returning fed with cleared meshes when a property edit lands before prepare resumes', async () => {
+    await firstOpening(OCCURRENCES, [wallInFrontOf(8, 6, 2)]);
+    await reopen();
+    const rig = wireRaycastRenderer([6.5, 0.5, 8], [6.5, 0.5, 0.5]);
+    const origSet = rig.renderer.setReadbackRaycastMeshes.bind(rig.renderer);
+    let injected = false;
+    rig.renderer.setReadbackRaycastMeshes = (...args: Parameters<Renderer['setReadbackRaycastMeshes']>) => {
+      origSet(...args);
+      const [meshes] = args;
+      if (!injected && meshes && meshes.length > 0) {
+        injected = true;
+        // Runs after loadOnce installs meshes and before prepare()'s `await promise` resumes.
+        queueMicrotask(() => {
+          useViewerStore.setState((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        });
+      }
+    };
+
+    const outcome = await feedReadbackAt(rig.renderer, 400, 300, {});
+    assert.equal(injected, true, 'expected property edit to fire between loadOnce and prepare resuming');
+    assert.equal(outcome, 'fed');
+    const hit = rig.renderer.raycastScene(400, 300);
+    assert.ok(hit, 'stored front flat wall is hit after re-read');
+    assert.ok(
+      Math.abs(hit.intersection.point.z - 3.0) < 0.05,
+      `must hit front flat wall at z=3 rather than instanced wall behind at z=1, got ${JSON.stringify(hit.intersection.point)}`,
+    );
+  });
+
+  it('re-reads in runWithReadback and hoverWithReadback when a property edit clears meshes after prepare resolves', async () => {
+    await firstOpening(OCCURRENCES, [wallInFrontOf(8, 6, 2)]);
+    await reopen();
+    const rig = wireRaycastRenderer([6.5, 0.5, 8], [6.5, 0.5, 0.5]);
+    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, false);
+    const feeder = storedMeasureFeeder(rig.renderer);
+    const origPrepare = feeder.prepare.bind(feeder);
+    let clearNext = true;
+    let clearedCount = 0;
+    feeder.prepare = () => {
+      const p = origPrepare();
+      if (clearNext) {
+        clearNext = false;
+        void p.then((outcome) => {
+          if (outcome === 'fed') {
+            clearedCount++;
+            useViewerStore.setState((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+          }
+        });
+      }
+      return p;
+    };
+
+    try {
+      // Placement click (runWithReadback): edit clears meshes right after prepare() resolves 'fed'.
+      handlePointClick(harness.ctx, 400, 300);
+      await settleReadback();
+      assert.equal(clearedCount, 1, 'expected post-prepare property edit to run during click handoff');
+      const placed = useViewerStore.getState().measurePointLast;
+      assert.ok(placed, 'click places a point after re-reading cleared meshes');
+      assert.ok(
+        Math.abs(placed.z - 3.0) < 0.05,
+        `click must hit front flat wall at z=3 rather than instanced wall behind at z=1, got ${JSON.stringify(placed)}`,
+      );
+
+      // Hover preview (hoverWithReadback): edit clears meshes right after prepare() resolves 'fed'.
+      clearNext = true;
+      useViewerStore.setState((s) => ({ mutationVersion: s.mutationVersion + 1, measurePointLive: null }));
+      hoverMeasurePointAt(harness.ctx, 400, 300);
+      for (let i = 0; i < 40 && useViewerStore.getState().measurePointLive === null; i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(clearedCount, 2, 'expected post-prepare property edit to run during hover handoff');
+      const live = useViewerStore.getState().measurePointLive;
+      assert.ok(live, 'hover previews a point after re-reading cleared meshes');
+      assert.ok(
+        Math.abs(live.z - 3.0) < 0.05,
+        `hover must hit front flat wall at z=3 rather than instanced wall behind at z=1, got ${JSON.stringify(live)}`,
+      );
+    } finally {
+      feeder.prepare = origPrepare;
+    }
+  });
+
+  it('does not start reading a second stored model when exiting Measure during the first model\'s read', async () => {
+    await firstOpening(OCCURRENCES);
+    await reopen();
+    addStoredModel('annex', [wall(1, 35, [0, 1, 0, 1])], true);
+
+    const houseStore = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    const annexStore = useViewerStore.getState().models.get('annex')?.ifcDataStore;
+    assert.ok(houseStore && annexStore);
+    const houseBacking = getOpfsAnalysisBacking(houseStore);
+    const annexBacking = getOpfsAnalysisBacking(annexStore);
+    assert.ok(houseBacking && annexBacking);
+
+    let houseReads = 0;
+    let annexReads = 0;
+    let houseStarted = false;
+    let releaseHouse = () => {};
+    setOpfsAnalysisBacking(houseStore, {
+      ...houseBacking,
+      async readMeshes() {
+        houseReads++;
+        houseStarted = true;
+        await new Promise<void>((done) => { releaseHouse = done; });
+        return houseBacking.readMeshes();
+      },
+    });
+    setOpfsAnalysisBacking(annexStore, {
+      ...annexBacking,
+      async readMeshes() {
+        annexReads++;
+        return annexBacking.readMeshes();
+      },
+    });
+
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    try {
+      const pending = feedReadbackAt(rig.renderer, 400, 300, {});
+      for (let i = 0; i < 40 && !houseStarted; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+      assert.ok(houseStarted, 'expected first model read to start and block');
+
+      useViewerStore.setState({ activeTool: 'select' });
+      releaseHouse();
+      const outcome = await pending;
+      assert.equal(outcome, 'cancelled', 'exiting Measure cancels the multi-model read');
+      assert.equal(houseReads, 1, 'only the already-started first model read ran');
+      assert.equal(annexReads, 0, 'second model read must never start after leaving Measure');
+      assert.equal(rig.renderer.raycastScene(400, 300), null, 'no meshes retained after leaving Measure');
+    } finally {
+      releaseHouse();
     }
   });
 });

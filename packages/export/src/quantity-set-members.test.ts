@@ -12,6 +12,7 @@ import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type I
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
+import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 const guid = (id: number): string => `1${'A'.repeat(18)}${String(id).padStart(3, '0')}`;
@@ -149,6 +150,27 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
     expect(own[0].members.slice(1)).toEqual([area, group]);
   });
 
+  it('writes 0. when an explicit edit sets a missing ($) quantity value to 0', async () => {
+    const s = await open(model(schema).replace("'L',$,$,5.", "'L',$,$,$"));
+    s.view.setQuantity(1, 'Q', 'L', 0, QuantityType.Length);
+    const text = save(s, schema);
+    const [set] = setsOf(text);
+    expect(body(set.members[0])).toBe(`IFCQUANTITYLENGTH('L',$,$,0.${schema === 'IFC2X3' ? '' : ',$'});`);
+    expect(set.members.slice(1)).toEqual([area, group]);
+  });
+
+  it.each(readers)('does not reuse an untouched quantity whose unit record was deleted (view of %s)', async (_view, live) => {
+    const s = await open(model(schema), live);
+    edit(s, 'Q');
+    s.view.deleteEntity(18);
+    const text = save(s, schema);
+    expect(text).not.toContain('#18');
+    const [set] = setsOf(text);
+    expect(body(set.members[0])).toBe(length);
+    expect(body(set.members[1])).toMatch(new RegExp(`^IFCQUANTITYAREA\\('Untouched',\\$,(?:\\$|#\\d+),3\\.${schema === 'IFC2X3' ? '' : ',\\$'}\\);$`));
+    expect(set.members[2]).toEqual(group);
+  });
+
   it('a set created anew under the name of a deleted one takes no member from it', async () => {
     const s = await open(model(schema));
     s.view.deleteQuantitySet(1, 'Q');
@@ -173,6 +195,12 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
       if (shown === guid(15)) {
         for (const line of second(name).trim().split('\n')) expect(text).toContain(line);
         expect(first.members.map(body)).toEqual([length, body(area), body(group)]);
+        // Reopening keeps the edited set ahead of its untouched sibling, so the next edit reaches it again.
+        const reopened = await open(text, live);
+        const listed = reopened.view.getQuantitiesForEntity(1).filter(set => set.name === name);
+        expect(listed.map(set => set.globalId)).toEqual([guid(15), guid(17)]);
+        reopened.view.setQuantity(1, name, 'L', 9, QuantityType.Length);
+        expect(reopened.view.getQuantitiesForEntity(1).find(set => set.quantities.some(q => q.value === 9))?.globalId).toBe(guid(15));
       } else {
         expect(text).toContain(sourceSet.replace("'Q'", `'${name}'`));
         expect(first.members.slice(1)).toEqual([area, group]);
@@ -281,4 +309,66 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
       expect(setsOf(text).find(set => set.globalId === guid(17))!.members.map(line => line.replace(/^#\d+=/, ''))).toEqual([expect.stringMatching(/^IFCQUANTITYLENGTH\('Only',[^,]*,\$,7\./)]);
     });
   });
+
+  if (schema !== 'IFC2X3') {
+    describe.each([
+      ['typed', (ids: string) => `IFCPROPERTYSETDEFINITIONSET((${ids}))`],
+      ['bare', (ids: string) => `(${ids})`],
+    ] as const)('same-name sets on one multi-set relation (%s)', (_form, wrap) => {
+      it.each([['one wall', '#1'], ['two walls', '#1,#2']] as const)('keeps order when editing the first of two sets (%s)', async (_label, walls) => {
+        const base = model(schema, { walls })
+          .replace(`#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),#15);`,
+            `#16=IFCQUANTITYLENGTH('L','second l',$,1.,'x');\n#17=IFCELEMENTQUANTITY('${guid(17)}',$,'Q','second','other',(#16));\n#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),${wrap('#15,#17')});`);
+        const s = await open(base);
+        edit(s, 'Q');
+        const text = save(s, schema);
+        const reopened = await open(text);
+        const w1 = reopened.view.getQuantitiesForEntity(1).filter(set => set.name === 'Q');
+        expect(w1.map(set => set.quantities.find(q => q.name === 'L')?.value)).toEqual([7, 1]);
+        reopened.view.setQuantity(1, 'Q', 'L', 11, QuantityType.Length);
+        expect(reopened.view.getQuantitiesForEntity(1).filter(set => set.name === 'Q').map(set => set.quantities.find(q => q.name === 'L')?.value)).toEqual([11, 1]);
+        if (walls.includes('#2')) {
+          const w2 = reopened.view.getQuantitiesForEntity(2).filter(set => set.name === 'Q');
+          expect(w2.map(set => set.quantities.find(q => q.name === 'L')?.value)).toEqual([5, 1]);
+        }
+      });
+
+      it.each([['one wall', '#1'], ['two walls', '#1,#2']] as const)('keeps order when editing the middle of three sets (%s)', async (_label, walls) => {
+        const base = model(schema, { walls })
+          .replace(`#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),#15);`,
+            `#16=IFCQUANTITYLENGTH('Mid','mid l',$,1.,'x');\n#17=IFCELEMENTQUANTITY('${guid(17)}',$,'Q','middle','mid',(#16));\n#25=IFCQUANTITYLENGTH('Tail','tail l',$,9.,'y');\n#26=IFCELEMENTQUANTITY('${guid(26)}',$,'Q','third','tail',(#25));\n#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),${wrap('#15,#17,#26')});`);
+        const s = await open(base);
+        s.view.setQuantity(1, 'Q', 'Mid', 7, QuantityType.Length);
+        const text = save(s, schema);
+        const reopened = await open(text);
+        const w1 = reopened.view.getQuantitiesForEntity(1).filter(set => set.name === 'Q');
+        expect(w1.map(set => set.quantities[0]?.value)).toEqual([5, 7, 9]);
+        if (walls.includes('#2')) {
+          const w2 = reopened.view.getQuantitiesForEntity(2).filter(set => set.name === 'Q');
+          expect(w2.map(set => set.quantities[0]?.value)).toEqual([5, 1, 9]);
+        }
+      });
+    });
+  }
+});
+
+it('placeAnchoredQuantityRelations handles >130,000 entities without overflowing the call stack', () => {
+  const sourceCount = 150_000;
+  const entities: string[] = new Array(sourceCount + 2);
+  for (let i = 0; i < sourceCount; i++) entities[i] = `#${i + 1}=IFCWALL('g${i}');`;
+  entities[sourceCount] = '#200001=IFCELEMENTQUANTITY();';
+  entities[sourceCount + 1] = '#200002=IFCRELDEFINESBYPROPERTIES();';
+  const pass = {
+    entities,
+    anchoredQuantityRels: {
+      positions: new Map([[10, { before: 10, after: 11 }]]),
+      pending: [{ anchorRelId: 10, index: sourceCount + 1, before: true }],
+    },
+  };
+  const ranges = placeAnchoredQuantityRelations(pass, sourceCount, sourceCount + 2);
+  expect(pass.entities).toHaveLength(sourceCount + 2);
+  expect(pass.entities[10]).toBe('#200002=IFCRELDEFINESBYPROPERTIES();');
+  expect(pass.entities[11]).toBe("#11=IFCWALL('g10');");
+  expect(pass.entities[sourceCount + 1]).toBe('#200001=IFCELEMENTQUANTITY();');
+  expect(ranges).toEqual([[10, 11], [sourceCount + 1, sourceCount + 2]]);
 });

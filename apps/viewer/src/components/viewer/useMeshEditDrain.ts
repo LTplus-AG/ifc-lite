@@ -32,7 +32,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
-import { removeShapes } from '@/lib/geometry-backing/moved-shapes';
+import { removeShapes } from '@/lib/geometry-backing/shape-moves';
 import { watchModelUnloads } from '@/lib/remesh/remesh-service';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';

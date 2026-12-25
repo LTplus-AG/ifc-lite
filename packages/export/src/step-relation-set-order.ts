@@ -35,18 +35,18 @@ const NAMED_ELEMENTS = 10;
 /**
  * The homes `settle` gives the sets, without swaps where the relations of the
  * file allow it (#14834), and one warning for each name that two swapped sets of
- * an element share. `settle` takes the relation some of the sets have to go to,
- * none at first. Without a swap its first answer stands. `merged` are the
- * relations that take part; a set that is in none of them stays where it is.
- * `all` is only called when a set has moved, and gives every relation written,
- * in file order.
+ * an element share, with all elements it is about. `settle` takes the relation
+ * some of the sets have to go to, none at first. Without a swap its first answer
+ * stands. `merged` are the relations that take part; a set that is in none of
+ * them stays where it is. `all` is only called when a set has moved, and gives
+ * every relation written, in file order.
  */
 export function settleSetOrder<T extends { readonly home: SetHomes }>(
   ctx: PropertySetContext,
   merged: readonly MergedRelation[],
   all: () => Iterable<MergedRelation>,
   settle: (wanted: ReadonlyMap<number, number>) => T,
-): { readonly settled: T; readonly warnings: string[] } {
+): { readonly settled: T; readonly warnings: { message: string; elements: readonly number[] }[] } {
   let settled = settle(new Map());
   let relations: readonly MergedRelation[] | undefined;
   const nameOf = setNames(ctx);
@@ -133,17 +133,19 @@ function setNames(ctx: PropertySetContext): (setId: number) => string | null {
   };
 }
 
-function swapWarnings(swaps: readonly Swap[]): string[] {
+function swapWarnings(swaps: readonly Swap[]): { message: string; elements: readonly number[] }[] {
   const swapped = new Map<string, Set<number>>();
   for (const { name, element } of swaps) {
     const elements = swapped.get(name);
     if (elements) elements.add(element);
     else swapped.set(name, new Set([element]));
   }
-  return Array.from(swapped, ([name, elements]) => {
-    const more = elements.size - NAMED_ELEMENTS;
-    const list = [...elements].slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
-    return `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
+  return Array.from(swapped, ([name, set]) => {
+    const elements = [...set];
+    const more = elements.length - NAMED_ELEMENTS;
+    const list = elements.slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
+    const message = `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
+    return { message, elements };
   });
 }
 

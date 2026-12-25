@@ -8,6 +8,8 @@
  * Extracted from useIfc.ts for reusability and testability
  */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -24,6 +26,8 @@ export interface CacheEntryMeta {
   sourceContentKey?: string;
   /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
   ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
 }
 
 /**
@@ -44,6 +48,8 @@ export interface CacheResult {
   sourceContentKey?: string;
   /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
   ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
   /** When this entry was written; a scene snapshot only attaches to the same write. */
   createdAt?: number;
   /** The finished scene (`encodeSceneSnapshot`), with the renderer policy it was built under. */

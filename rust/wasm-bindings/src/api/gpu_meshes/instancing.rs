@@ -29,6 +29,7 @@
 //! neither gate (EDGE-WASM-18, #8341).
 
 use super::batch_partition::is_class_toggled;
+use super::global_key_plan::is_mirrored;
 use ifc_lite_geometry::SharedMappedItemCache;
 use ifc_lite_processing::element::StyleSource;
 use ifc_lite_processing::{
@@ -37,12 +38,26 @@ use ifc_lite_processing::{
 use rustc_hash::FxHashMap;
 
 /// A batch-local template's shard-relevant facts: its PRE-RTC composed world
-/// transform and whether it is shard-eligible (opaque, untextured, ordinary
-/// occurrence geometry — the exact criteria the partition routes a candidate to
-/// the instanced shard by). Built by the batch from each retained instanceable
+/// transform (row-major) and whether it is shard-eligible (opaque, untextured,
+/// ordinary occurrence geometry — the exact criteria the partition routes a
+/// candidate to the instanced shard by). Built by the batch from each retained instanceable
 /// mesh; consumed here to decide keep-as-shard vs recover-flat per rep group.
 pub(super) struct TemplateInfo {
     pub eligible: bool,
+    pub world_transform: [f64; 16],
+}
+
+impl TemplateInfo {
+    /// Whether the transform the shard stores for a copy placed at `world` tells
+    /// a reader which way round its triangles go. The engine reverses a finished
+    /// copy when its placement mirrors, so the copy is the reverse of the
+    /// finished template when exactly one of the two placements does. A nearly
+    /// flat transform can lose that when it is rounded to `f32`.
+    fn gives_triangle_order(&self, world: &[f64; 16], rtc: [f64; 3]) -> bool {
+        ifc_lite_geometry::instance_rel_row_major_f32(world, &self.world_transform, rtc)
+            .and_then(|rel| ifc_lite_geometry::is_mirroring_f32(&rel))
+            == Some(is_mirrored(world) != is_mirrored(&self.world_transform))
+    }
 }
 
 /// One resolved don't-bake occurrence, ready to ride the IFNS shard as a pose-only
@@ -104,15 +119,21 @@ pub(super) fn resolve_batch_occurrences(
         if occs.is_empty() {
             continue;
         }
+        // Nor does one whose stored transform would not say which way round its
+        // triangles go: its own bake does.
+        let template = template_by_rep.get(&rep).filter(|t| t.eligible);
+        let (occs, unclear): (Vec<_>, Vec<_>) = occs
+            .into_iter()
+            .partition(|(occ, _)| template.is_none_or(|t| t.gives_triangle_order(&occ.world_transform, rtc)));
+        if !unclear.is_empty() {
+            recover_paired_flat(rep, &unclear, mapped_item_cache, rtc, recovered_flats);
+        }
         // Keep as shard instances only when a shard-eligible in-batch template exists
         // (batch-local mode materializes one per source, so it normally does) AND the
         // group (template + occurrences) clears the instancing gate — matching the
         // partition's `INSTANCE_MIN_OCCURRENCES` routing. Otherwise recover flat: the
         // template renders flat and these occurrences must too.
-        let keep = template_by_rep
-            .get(&rep)
-            .is_some_and(|t| t.eligible)
-            && (occs.len() + 1) >= min_occurrences;
+        let keep = template.is_some() && (occs.len() + 1) >= min_occurrences;
         if keep {
             for (occ, style) in occs {
                 shard.push(ShardOccurrence {
@@ -174,206 +195,5 @@ fn recover_paired_flat(
 }
 
 #[cfg(test)]
-mod resolve_batch_occurrences_tests {
-    //! Pins the `(occs.len() + 1) >= min_occurrences` instancing-threshold gate at
-    //! its exact boundary. `occs` holds only the don't-bake PLACEHOLDER occurrences
-    //! for a rep group — the batch-local template itself is a separate materialized
-    //! mesh, counted once elsewhere (`batch.rs`'s `counts` accumulation: 1 per
-    //! candidate template + 1 per kept shard occurrence, see lines ~826-850). So the
-    //! `+ 1` here reproduces that template's count so this gate agrees with the
-    //! batch's own tally instead of undercounting by one. A group is kept (routed to
-    //! the instanced shard) exactly when template + placeholders clears
-    //! `min_occurrences`; otherwise every placeholder recovers flat.
-    //!
-    //! With no source registered in `mapped_item_cache`, `recover_occurrences_flat` no-ops
-    //! (`Some(source)` fails) and contributes nothing to `shard` either way, so
-    //! `shard.len()` alone distinguishes kept (== occs.len()) from not-kept (== 0)
-    //! without needing real bakeable geometry.
-    use super::*;
-    use std::sync::{Arc, Mutex};
-
-    const MIN_OCCURRENCES: usize = 4;
-
-    /// Occurrences as the batch collects them: each paired with its colour's source.
-    fn paired(raw: Vec<RawInstanceOccurrence>) -> Vec<(RawInstanceOccurrence, StyleSource)> {
-        raw.into_iter().map(|occ| (occ, StyleSource::Unstyled)).collect()
-    }
-    const REP: u128 = 42;
-
-    fn make_occ(express_id: u32) -> RawInstanceOccurrence {
-        RawInstanceOccurrence {
-            express_id,
-            ifc_type: "IfcFlowFitting".to_string(),
-            global_id: None,
-            name: None,
-            presentation_layer: None,
-            color: [1.0, 1.0, 1.0, 1.0],
-            rep_identity: REP,
-            geometry_item_id: None,
-            world_transform: [
-                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-            ],
-        }
-    }
-
-    fn empty_cache() -> SharedMappedItemCache {
-        Arc::new(Mutex::new(FxHashMap::default()))
-    }
-
-    /// Runs `resolve_batch_occurrences` with a single shard-eligible rep group of
-    /// `occ_count` placeholder occurrences and returns the resulting shard length —
-    /// `occ_count` when the group is kept, `0` when it is recovered flat instead.
-    fn shard_len_for(occ_count: u32) -> usize {
-        let raw: Vec<RawInstanceOccurrence> = (0..occ_count).map(make_occ).collect();
-        let mut template_by_rep = FxHashMap::default();
-        template_by_rep.insert(REP, TemplateInfo { eligible: true });
-        let mut recovered_flats = Vec::new();
-        let shard = resolve_batch_occurrences(
-            paired(raw),
-            &template_by_rep,
-            &empty_cache(),
-            [0.0, 0.0, 0.0],
-            MIN_OCCURRENCES,
-            &mut recovered_flats,
-        );
-        shard.len()
-    }
-
-    #[test]
-    fn one_below_threshold_recovers_flat_not_shard() {
-        // occs.len() + 1 == MIN_OCCURRENCES - 1: must NOT be kept.
-        let occ_count = (MIN_OCCURRENCES - 2) as u32;
-        assert_eq!(shard_len_for(occ_count), 0);
-    }
-
-    #[test]
-    fn exactly_at_threshold_is_kept() {
-        // occs.len() + 1 == MIN_OCCURRENCES: the `>=` boundary, must be kept.
-        let occ_count = (MIN_OCCURRENCES - 1) as u32;
-        assert_eq!(shard_len_for(occ_count), occ_count as usize);
-    }
-
-    #[test]
-    fn one_above_threshold_is_kept() {
-        // occs.len() + 1 == MIN_OCCURRENCES + 1: comfortably kept.
-        let occ_count = MIN_OCCURRENCES as u32;
-        assert_eq!(shard_len_for(occ_count), occ_count as usize);
-    }
-
-    /// #5409: a class-toggled occurrence recovers flat even when its group's
-    /// template is shard-eligible and the group clears the gate, and it no
-    /// longer counts toward that gate. The physical occurrences of the same
-    /// group still ride the shard, so the split is per occurrence, not per group.
-    #[test]
-    fn class_toggled_occurrences_recover_flat_and_leave_the_rest_instanced() {
-        let mut source = ifc_lite_geometry::Mesh::new();
-        source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        source.normals = vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
-        source.indices = vec![0, 1, 2];
-        let cache: SharedMappedItemCache = Arc::new(Mutex::new(FxHashMap::default()));
-        cache.lock().unwrap().insert(REP as u32, Arc::new(source));
-
-        let physical = MIN_OCCURRENCES as u32;
-        let mut raw: Vec<RawInstanceOccurrence> = (0..physical).map(make_occ).collect();
-        for (i, class) in ["IfcOpeningElement", "IfcSpace"].iter().enumerate() {
-            let mut occ = make_occ(100 + i as u32);
-            occ.ifc_type = (*class).to_string();
-            raw.push(occ);
-        }
-        let mut template_by_rep = FxHashMap::default();
-        template_by_rep.insert(REP, TemplateInfo { eligible: true });
-        let mut recovered_flats = Vec::new();
-        let shard = resolve_batch_occurrences(
-            paired(raw),
-            &template_by_rep,
-            &cache,
-            [0.0, 0.0, 0.0],
-            MIN_OCCURRENCES,
-            &mut recovered_flats,
-        );
-
-        let shard_ids: Vec<u32> = shard.iter().map(|o| o.entity_id).collect();
-        assert_eq!(shard_ids, (0..physical).collect::<Vec<_>>(), "only physical occurrences instance");
-        let mut flat: Vec<(u32, String)> =
-            recovered_flats.iter().map(|(m, _)| (m.express_id, m.ifc_type.clone())).collect();
-        flat.sort();
-        assert_eq!(
-            flat,
-            vec![(100, "IfcOpeningElement".to_string()), (101, "IfcSpace".to_string())],
-            "class-toggled occurrences render flat, carrying their class"
-        );
-
-        // With only toggled occurrences beyond the gate, the physical remainder
-        // is judged on its own count: one short of the gate recovers flat.
-        let mut raw: Vec<RawInstanceOccurrence> = (0..(MIN_OCCURRENCES as u32 - 2)).map(make_occ).collect();
-        let mut opening = make_occ(100);
-        opening.ifc_type = "IfcOpeningElement".to_string();
-        raw.push(opening);
-        let mut recovered_flats = Vec::new();
-        let shard = resolve_batch_occurrences(
-            paired(raw),
-            &template_by_rep,
-            &cache,
-            [0.0, 0.0, 0.0],
-            MIN_OCCURRENCES,
-            &mut recovered_flats,
-        );
-        assert!(shard.is_empty(), "a toggled occurrence must not lift a group over the gate");
-        assert_eq!(recovered_flats.len(), MIN_OCCURRENCES - 1);
-    }
-
-    /// #2985. A SUB-THRESHOLD occurrence never reaches the shard, so the wire
-    /// format cannot carry its item id — it renders flat and the id has to ride
-    /// the recovered `MeshData` instead. This is the half of the gap that needs
-    /// no wire change and is therefore the easiest to leave behind: the shard
-    /// path could be perfect while every recovered occurrence still reported no
-    /// source item, and nothing above would notice, because "no item id" and
-    /// "this geometry has no item" look identical to a consumer.
-    ///
-    /// Needs a REGISTERED source, unlike the threshold tests above: with an
-    /// empty cache `recover_occurrences_flat` returns before building any `MeshData`, so the
-    /// assertion would be vacuous — zero recovered meshes, zero wrong ids.
-    #[test]
-    fn a_recovered_flat_occurrence_reports_its_item_id() {
-        const ITEM_ID: u32 = 4638;
-        const SOURCE_ID: u32 = REP as u32;
-
-        let mut source = ifc_lite_geometry::Mesh::new();
-        source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        source.normals = vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
-        source.indices = vec![0, 1, 2];
-        let cache: SharedMappedItemCache = Arc::new(Mutex::new(FxHashMap::default()));
-        cache
-            .lock()
-            .unwrap()
-            .insert(SOURCE_ID, std::sync::Arc::new(source));
-
-        const STYLED_ITEM: u32 = 99;
-        let mut occ = make_occ(7);
-        occ.geometry_item_id = Some(ITEM_ID);
-        let mut template_by_rep = FxHashMap::default();
-        // Not eligible ⇒ the group recovers flat rather than riding the shard.
-        template_by_rep.insert(REP, TemplateInfo { eligible: false });
-        let mut recovered_flats = Vec::new();
-        let shard = resolve_batch_occurrences(
-            vec![(occ, StyleSource::Style(STYLED_ITEM))],
-            &template_by_rep,
-            &cache,
-            [0.0, 0.0, 0.0],
-            MIN_OCCURRENCES,
-            &mut recovered_flats,
-        );
-
-        assert!(shard.is_empty(), "an ineligible group must not reach the shard");
-        assert_eq!(recovered_flats.len(), 1, "the occurrence must be recovered, not dropped");
-        assert_eq!(
-            recovered_flats[0].0.geometry_item_id,
-            Some(ITEM_ID),
-            "the recovered flat mesh lost the item id the occurrence carried"
-        );
-        // #3199 disjointness: the id is a representation item, never a material.
-        assert_eq!(recovered_flats[0].0.material_id, None);
-        // #10698: the recovered mesh keeps the source of the occurrence it was baked from.
-        assert_eq!(recovered_flats[0].1, StyleSource::Style(STYLED_ITEM));
-    }
-}
+#[path = "instancing_tests.rs"]
+mod resolve_batch_occurrences_tests;

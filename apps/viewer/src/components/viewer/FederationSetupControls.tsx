@@ -33,6 +33,7 @@ import { toast } from '@/components/ui/toast';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
+import { shownRefusal } from '@/lib/refusal';
 import { useFederationSetup, type FederationSetupSnapshot } from '@/hooks/useFederationSetup';
 import { useViewerStore } from '@/store';
 import {
@@ -96,7 +97,7 @@ export function FederationSetupControls({
     // before starting the next so a later request cannot overtake it.
     saveTail.current = saveTail.current.then(async () => {
       const result = await exportFederationSetup(snapshot);
-      if (!result.ok) toast.error(result.error);
+      if (!result.ok) toast.error(shownRefusal(result));
       else toast.success(t('federationSetupControls.saved'));
     }).catch((error: unknown) => { toast.error(String(error)); });
   }, [exportFederationSetup, t]);
@@ -124,7 +125,7 @@ export function FederationSetupControls({
       if (pick !== setupPick.current) return;
       const result = parseFederationSetupFile(text);
       if (!result.ok) {
-        toast.error(t('federationSetupControls.invalid', { reason: result.error }));
+        toast.error(t('federationSetupControls.invalid', { reason: shownRefusal(result) }));
         return;
       }
       matchPick.current++;
@@ -191,7 +192,7 @@ export function FederationSetupControls({
       if (result.anchorMissing) parts.push(t('federationSetupControls.result.anchorMissing'));
       if (result.taggedSlotsMissing.length > 0) parts.push(t('federationSetupControls.result.tagsMissing', { names: result.taggedSlotsMissing.join(', ') }));
       if (result.failedSlots.length > 0) parts.push(t('federationSetupControls.result.failed', {
-        slots: result.failedSlots.map((f) => t('federationSetupControls.result.failedSlot', { name: f.name, reason: f.reason })).join(', '),
+        slots: result.failedSlots.map((f) => t('federationSetupControls.result.failedSlot', { name: f.name, reason: shownRefusal(f) })).join(', '),
       }));
       const message = parts.join(' — ');
       if (result.outcome === 'restored' && !result.anchorMissing) toast.success(message);

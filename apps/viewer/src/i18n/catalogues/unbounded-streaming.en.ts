@@ -24,6 +24,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.error.storageTooSmall': 'Streaming this large IFC model needs {needed} of browser storage, but this site can only use {available}. Free up disk space, or use a normal window instead of a private one, then try again. The model was not opened.',
   'unboundedStreaming.error.storageLost': 'The browser can no longer read the working files of this large IFC model, so the model cannot be shown completely. This can happen when the disk is nearly full or the site data is cleared. Load the file again.',
   'unboundedStreaming.error.storageFull': 'The browser storage is full, so this large IFC model could not be prepared. Free up disk space, then load the file again.',
+  'unboundedStreaming.error.lengthUnit': 'The length unit of this large IFC model cannot be used, because one of its conversion factors is missing, zero, negative or too large. The size of the model is therefore unknown. Correct the unit in the authoring software and export the file again. The model was not opened.',
   'unboundedStreaming.fallback.webgpu': 'The viewer normally streams an IFC file this large, which needs far less memory. That takes the WebGPU 3D view, which is not available right now, so the whole file is loaded.',
   'unboundedStreaming.fallback.storage': 'The viewer normally streams an IFC file this large, which needs far less memory. That takes browser storage, which cannot be used right now, so the whole file is loaded.',
   'unboundedStreaming.fallback.space': 'The viewer normally streams an IFC file this large, which needs far less memory. That takes {needed} of browser storage, but this site can only use {available}, so the whole file is loaded.',
@@ -33,4 +34,14 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.frame.incomplete': 'Not every selected element could be measured, so some may be outside the view',
   'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
   'unboundedStreaming.frame.ended': 'This model can no longer be read. Load the file again to zoom to elements',
+  'unboundedStreaming.unshown.heading': 'The model may not be shown completely',
+  'unboundedStreaming.unshown.uncertain': 'Some objects may be missing because this file refers to data that it does not contain.',
+  'unboundedStreaming.unshown.undrawable': {
+    one: 'So far, {countDisplay} object of this file could not be drawn: its data is unreadable or its shape is too detailed.',
+    other: 'So far, {countDisplay} objects of this file could not be drawn: their data is unreadable or their shape is too detailed.',
+  },
+  'unboundedStreaming.unshown.unplaced': {
+    one: 'The position of {countDisplay} object is not known yet, so it is not shown. Move the view to continue the search.',
+    other: 'The position of {countDisplay} objects is not known yet, so they are not shown. Move the view to continue the search.',
+  },
 } as const;

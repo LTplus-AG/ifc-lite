@@ -143,7 +143,7 @@ async fn issue_14048_a_response_cached_before_the_geometry_fixes_is_not_replayed
 
     // Collected, so one run names every version that is still served.
     let mut replayed = Vec::new();
-    for old in ["v9", "v10", "v11", "v12"] {
+    for old in ["v9", "v10", "v11", "v12", "v13"] {
         let state = test_state(&format!("14048-json-stale-{old}")).await;
         state
             .cache
@@ -189,9 +189,11 @@ async fn post_parquet(state: &AppState, uri: &str) -> (bool, Value) {
 /// ONE under its previous key and the other three under their current keys: a
 /// miss can then only come from the entry under test. The control plants all
 /// four under current keys and must replay. The old keys are written out, for
-/// viewer output revisions 6 to 9. Old symbols: v5 lacks indexed-curve grid axes
-/// (#14117), v6 to v8 are the numbers of revisions 7 to 9. Old data models: v10 can
-/// repeat a spatial child (#14060), v11 to v13 are the numbers of revisions 7 to 9.
+/// viewer output revisions 6 to 10. Old symbols: v5 lacks indexed-curve grid axes
+/// (#14117), v6 to v9 are the numbers of revisions 7 to 10 (v9 predates curved grid
+/// axes, #14579/#15050). Old data models: v10 can repeat a spatial child (#14060),
+/// v11 to v13 are the numbers of revisions 7 to 9, and v17 is the pre-revision-11 key
+/// (after v14 in #15030, v15 in #15011, v16 in #15163, and v17 in #15187).
 #[tokio::test]
 async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_replayed() {
     let key = request_cache_key(
@@ -218,6 +220,7 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
                 ["-parquet-v10", "-parquet-metadata-v7"],
                 ["-parquet-v12", "-parquet-metadata-v8"],
                 ["-parquet-v14", "-parquet-metadata-v9"],
+                ["-parquet-v16", "-parquet-metadata-v10"],
             ],
         ),
         (
@@ -232,6 +235,7 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
                 ["-parquet-v11", "-parquet-metadata-v7"],
                 ["-parquet-v13", "-parquet-metadata-v8"],
                 ["-parquet-v15", "-parquet-metadata-v9"],
+                ["-parquet-v17", "-parquet-metadata-v10"],
             ],
         ),
         (
@@ -243,6 +247,7 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
                 ["-parquet-optimized-v4", "-parquet-optimized-metadata-v5"],
                 ["-parquet-optimized-v5", "-parquet-optimized-metadata-v6"],
                 ["-parquet-optimized-v6", "-parquet-optimized-metadata-v7"],
+                ["-parquet-optimized-v7", "-parquet-optimized-metadata-v8"],
             ],
         ),
     ];
@@ -255,6 +260,7 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
             (7, old_keys[1], "-symbolic-v6", "-datamodel-v11"),
             (8, old_keys[2], "-symbolic-v7", "-datamodel-v12"),
             (9, old_keys[3], "-symbolic-v8", "-datamodel-v13"),
+            (10, old_keys[4], "-symbolic-v9", "-datamodel-v17"),
         ] {
             let [old_body, old_header, old_symbols, old_model] =
                 [old_body, old_header, old_symbols, old_model].map(|old| format!("{key}{old}"));

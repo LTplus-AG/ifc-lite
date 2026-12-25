@@ -51,7 +51,7 @@ export function Slider({ label, value, neutral, range, step, format, resetTitle,
   const id = useId();
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="flex justify-between text-2xs uppercase tracking-wider text-muted-foreground">
+      <span className="flex flex-wrap items-center justify-between gap-x-2 text-2xs uppercase tracking-wider text-muted-foreground">
         <label htmlFor={id}>{label}</label>
         <Button
           type="button" variant="ghost" size="sm"
@@ -94,7 +94,7 @@ export function NumberField({ label, value, range, unit, onChange }: {
   label: string; value: number; range: readonly [number, number]; unit: string; onChange: (value: number) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-2">
+    <label className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-2xs uppercase tracking-wider text-muted-foreground">{label}</span>
       <span className="flex items-center gap-1">
         <Input
@@ -131,8 +131,8 @@ export function HdriPicker({ name }: { name: string | null }) {
     }
   };
   return (
-    <div className="flex items-center gap-1.5">
-      <span className={cn('flex-1 truncate', name ? 'text-foreground' : 'text-muted-foreground')} title={name ?? undefined}>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className={cn('grow basis-24 min-w-0 truncate', name ? 'text-foreground' : 'text-muted-foreground')} title={name ?? undefined}>
         {name ?? t('renderPanel.light.hdriNone')}
       </span>
       <HiddenFileInput

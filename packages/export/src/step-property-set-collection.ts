@@ -269,10 +269,10 @@ export function collectPropertyAndQuantitySetMutations(
       installed.store = ctx.dataStore;
     } else if (!quantityView.hasQuantityBase()) {
       const box = { store: ctx.dataStore };
-      exporterQuantityBase.set(quantityView, box);
       // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
       quantityView.setQuantityExtractor((id, live) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
         ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id, live));
+      exporterQuantityBase.set(quantityView, box);
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {

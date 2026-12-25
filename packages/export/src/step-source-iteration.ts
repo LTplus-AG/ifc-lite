@@ -64,6 +64,7 @@ import { applySourceLineMutationsReported } from './step-attribute-mutations.js'
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { convertStepLineFlattening } from './schema-style-flatten.js'; import { noteRoundedRecord } from './rounded-records.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
+import { recordsNamedBy, warnAboutRecords } from './record-warnings.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { retainSharedAtoms } from './step-shared-atom-retention.js';
@@ -156,8 +157,11 @@ export function writeSourceEntityLines(
     // Extract existing entities from source, in the order of the file (#14624),
     // less those the overlay tombstoned. Overlay-created entities are not in this
     // index: the overlay-created-entities block back in `export()` emits them.
-    const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass.warnings);
+    const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass);
     for (const [expressId, entityRef] of records) {
+      const anchor = pass.anchoredQuantityRels.positions.get(expressId);
+      if (anchor) anchor.before = pass.entities.length;
+      try {
       // A ref this source cannot address is skipped by the same test rather
       // than decoded: `decodeUtf8` clamps such a range and the empty string
       // it returns used to be pushed into the file as a blank line, leaving
@@ -262,7 +266,7 @@ export function writeSourceEntityLines(
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
         if (filtered === null) {
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          pass.warnings.push(ctx.relationshipWithheldWarning(expressId, displayRelType));
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType));
           continue;
         }
         nextEntityText = filtered;
@@ -286,7 +290,7 @@ export function writeSourceEntityLines(
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
         if (filtered === null) {
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          pass.warnings.push(styleEntityWithheldWarning(expressId, displayRelType));
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType));
           continue;
         }
         nextEntityText = filtered;
@@ -329,7 +333,7 @@ export function writeSourceEntityLines(
       }
 
       if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {
-        const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass.warnings);
+        const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass);
         if (filtered === null) {
           pass.omittedTypeAssignments.add(expressId);
           continue;
@@ -339,7 +343,7 @@ export function writeSourceEntityLines(
 
       // Past every branch that can withhold this line, so the pipeline's own
       // reports are now true statements about a record this pass is writing.
-      pass.warnings.push(...mutationWarnings);
+      warnAboutRecords(pass, [expressId], ...mutationWarnings);
 
       // A retype or a positional edit that CHANGED the line is what makes
       // this entity count; a named attribute edit was already nominated by
@@ -361,6 +365,9 @@ export function writeSourceEntityLines(
       // Its elements that left only some of its sets, right beside it (#14583).
       if (pass.relationSplits.has(expressId)) {
         splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);
+      }
+      } finally {
+        if (anchor) anchor.after = pass.entities.length;
       }
     }
     for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes

@@ -3,6 +3,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePlyHeader, PlyStreamingSource } from '@ifc-lite/pointcloud';
 import { inspectGaussianAdmission } from './gaussianAdmission.js';
+import { mayBeGaussianCapture } from './gaussianCandidate.js';
 
 const fields = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity',
   'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'];
@@ -10,8 +11,16 @@ function ply(names = fields, count = 1, body = new Uint8Array(names.length * 4),
   return new File([`ply\nformat binary_little_endian 1.0\n${comment}element vertex ${count}\n${names.map(n => `property float ${n}\n`).join('')}end_header\n`, body], 'capture.ply');
 }
 async function inspect(file: File) {
-  return inspectGaussianAdmission(file, await file.slice(0, 4096).arrayBuffer());
+  const head = await file.slice(0, 4096).arrayBuffer(), admission = await inspectGaussianAdmission(file, head);
+  // The loader asks only for a candidate: whatever the admission has an opinion on must be one.
+  assert.ok(admission.kind === 'ordinary' || mayBeGaussianCapture(file, head), 'the loader would not have asked');
+  return admission;
 }
+it('does not load the capture code for other files', async () => {
+  for (const [name, text] of [['a.xyz', '0 0 0\n'], ['a.ifcx', '{"header":{}}'], ['a.las', 'LASF'], ['a.xml', '<?xml version="1.0"?><LandXML/>'], ['a.zip', 'PK\u0003\u0004']]) {
+    assert.equal(mayBeGaussianCapture(new File([text], name), new TextEncoder().encode(text).buffer), false, name);
+  }
+});
 it('recognizes Gaussian PLY content beyond the first read, independent of suffix (#8565)', async () => {
   const file = ply(fields, 1, undefined, `comment ${'a'.repeat(5000)}\n`);
   const renamed = new File([file], 'renamed.bin');
@@ -59,7 +68,7 @@ it('recognizes complete SH degree one and bounds decoded columns independently (
   assert.deepEqual(await inspect(ply(sh)), { kind: 'capture', format: 'gaussian-ply', count: 1, shDegree: 1 });
   const wide = [...fields, ...Array.from({ length: 150 }, (_, i) => `custom_${i}`)];
   assert.deepEqual(await inspect(ply(wide, 1_000_000)),
-    { kind: 'invalid', reason: 'Gaussian input exceeds the admission allocation limit.', format: 'gaussian-ply' });
+    { kind: 'invalid', reason: 'Gaussian input exceeds the admission allocation limit.', code: 'allocation', format: 'gaussian-ply' });
 });
 
 // #8582 review: admission must agree with the existing PLY parser and streaming

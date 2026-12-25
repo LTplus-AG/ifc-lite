@@ -32,6 +32,7 @@ type LoadOutcome = { outcome: 'completed' | 'failed' | 'cancelled'; detail?: str
 
 interface LoadActivity {
   subject: string;
+  published?: boolean;
   result: (cancelRequested: boolean) => LoadOutcome;
   /** Set once a retry owns this file's outcome; the attempt's own row is then dropped. */
   handedOff?: boolean;
@@ -42,11 +43,15 @@ interface LoadActivity {
 /** Per-load publication and error evidence; shared UI flags cannot settle a file. */
 export function createModelLoadActivity(subject: string) {
   return {
-    subject, published: false, cancelled: false, handedOff: false, error: undefined as string | undefined,
+    subject, published: false, completedWithoutModel: false, cancelled: false, handedOff: false, error: undefined as string | undefined,
     interrupt: undefined as (() => void) | undefined,
     fail(message: string): string {
       this.error = message;
       return message;
+    },
+    /** A valid empty-result load ended cleanly without publishing a model (e.g. an empty Overture area). */
+    completeWithoutModel(): void {
+      this.completedWithoutModel = true;
     },
     /** A resource retry takes over: its own job reports how the file ends (J1). */
     handOff(): void {
@@ -55,7 +60,8 @@ export function createModelLoadActivity(subject: string) {
     /**
      * Only a cancel reads `cancelled` (J1): an explicit one (an aborted
      * ingest), or a Cancel that interrupted a retained run before it published
-     * anything. A load that ends with no model and no cancel failed.
+     * anything. A load that ends with no model and no cancel failed unless
+     * explicitly settled as a handled empty result.
      */
     result(cancelRequested = false): LoadOutcome {
       if (this.cancelled) return { outcome: 'cancelled' };
@@ -63,6 +69,7 @@ export function createModelLoadActivity(subject: string) {
       if (this.error !== undefined) return { outcome: 'failed', ...(this.error ? { detail: this.error } : {}) };
       if (this.published) return { outcome: 'completed' };
       if (cancelRequested) return { outcome: 'cancelled' };
+      if (this.completedWithoutModel) return { outcome: 'completed' };
       return { outcome: 'failed', detailKey: 'activityTray.load.noModel' };
     },
   };
@@ -189,7 +196,7 @@ export function installModelLoadCanceller(
     else if (jobId && activity) {
       // Superseded (Cancel, or a new primary load): the load did not run to an end of its own.
       const { outcome, detail, detailKey } = abandoned ? { outcome: 'cancelled' as const } : activity.result(cancelRequested);
-      if (outcome === 'completed') rememberModelLoaded();
+      if (outcome === 'completed' && activity.published !== false) rememberModelLoaded();
       finishActivity(jobId, outcome, { ...(detail ? { detail } : {}), ...(detailKey ? { detailKey } : {}) });
     }
     pendingLoads.delete(abandon);

@@ -227,6 +227,7 @@ export const pack27It = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Colore della regola',
   'lensPanel.ruleEditor.nameAriaLabel': 'Nome della regola',
   'lensPanel.ruleEditor.actionAriaLabel': 'Azione della regola',
+  'lensPanel.ruleEditor.unreadableGroups': 'i gruppi di filtri salvati sono illeggibili',
   'lensPanel.ruleEditor.unreadableCondition': 'La condizione salvata non può essere letta: {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Sostituisci la condizione',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Tipo di criterio composto (sola lettura, importato)',

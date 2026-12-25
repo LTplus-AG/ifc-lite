@@ -22,6 +22,10 @@ const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\
 #10=IFCWALL('0aBcDeFgHiJkLmNoPqRsT1',$,'W',$,$,$,$,$,$${',$'.repeat(extra)});
 ENDSEC;\nEND-ISO-10303-21;\n`;
 
+/** A coordinate operation, which nothing reads before the parse has ended (#14738). */
+const georeferenced = (extra: number) => step(0).replace('ENDSEC;\nEND-', `#3=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
+#4=IFCRIGIDOPERATION($,#3,IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(2.),$${',$'.repeat(extra)});\nENDSEC;\nEND-`);
+
 const CACHES = {
   'the browser database': { opfs: false, kind: 'primary' },
   'the file cache': { opfs: true, kind: 'primary' },
@@ -43,7 +47,7 @@ async function cachesWritten(text: string, { opfs, kind }: (typeof CACHES)[keyof
     trace: { span: (_name: string, run: () => unknown) => run(), setAttrs() {} },
     isStale: () => false, isCurrent: () => true, describeSession: () => '', session: () => 1,
     dataStorePromise: Promise.resolve(dataStore), scanOutcome, facts: { skippedHungElements: 0, omittedTypeRecords: 0 }, live: { shardGeneration: 0 },
-    cachePlan: { tier: 'idb', shouldCache: true }, cacheKeyFor: () => 'key',
+    cachePlan: { tier: 'idb', shouldCache: true }, copyHeld: Promise.resolve(true), cacheKeyFor: () => 'key',
     saveToCache: async () => { written.push('database'); return null; },
     sourceBuffer: () => new ArrayBuffer(0), placementIdentity: async () => undefined, sampledFingerprint: '', headBuf: new ArrayBuffer(0),
     mergeLayers: false, skipSmallCuts: false, opfsWriteEligible: opfs, opfsCapturedScene: () => ({}),
@@ -70,6 +74,11 @@ describe('the cache after a load that refused a record (#14546)', () => {
     it(`is not written to ${name}, while an ordinary load is`, async () => {
       assert.deepEqual(await cachesWritten(step(0), cache), [cache.opfs ? 'files' : 'database']);
       assert.deepEqual(await cachesWritten(step(260), cache), []);
+    });
+
+    it(`is not written to ${name} if only its georeference was refused (#14738)`, async () => {
+      assert.deepEqual(await cachesWritten(georeferenced(0), cache), [cache.opfs ? 'files' : 'database']);
+      assert.deepEqual(await cachesWritten(georeferenced(260), cache), []);
     });
   }
 });

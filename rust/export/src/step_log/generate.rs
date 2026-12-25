@@ -29,7 +29,7 @@ use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::quantity_sources::QuantityCopy;
-use super::units::{find_length_unit_reference, normalize_map_unit_name};
+use super::units::find_value_unit_reference;
 use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
@@ -55,6 +55,8 @@ fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
+/// Generated quantity-set lines, and `(anchor_rel_id, line_offset)` pairs for in-place relation ordering.
+type QsetLines = (Vec<Line>, Vec<(u32, usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
 const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -149,8 +151,7 @@ pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 /// `findUnitId`.
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
-    let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass)
+    find_value_unit_reference(unit, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
@@ -239,12 +240,9 @@ fn pset_lines(
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
 fn qset_lines(
-    pass: &mut Pass<'_, '_>,
-    host: u32,
-    qsets: &[QuantityCopy],
-    claimed: &mut HashSet<u32>,
-) -> Result<Vec<Line>, Unwritable> {
-    let mut lines = Vec::new();
+    pass: &mut Pass<'_, '_>, host: u32, qsets: &[QuantityCopy], claimed: &mut HashSet<u32>,
+) -> Result<QsetLines, Unwritable> {
+    let (mut lines, mut anchors) = (Vec::new(), Vec::new());
     let owner = pass.owner_history_token(host);
     for qset in qsets {
         let mut refs = String::new();
@@ -280,9 +278,10 @@ fn qset_lines(
         lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
+        if let Some(anchor) = qset.anchor_rel.filter(|&a| pass.src.has(a)) { anchors.push((anchor, lines.len())); }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
-    Ok(lines)
+    Ok((lines, anchors))
 }
 
 /// `resolveTypeOwnedPsetIds`.
@@ -382,13 +381,11 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
     }
 
     for (host, qsets) in &collected.new_qsets {
-        if !pass.will_be_emitted(*host) {
-            continue;
-        }
-        let lines = qset_lines(pass, *host, qsets, &mut claimed)?;
-        if !lines.is_empty() {
-            pass.ledger.record_emitted(*host, Kind::QuantitySet);
-        }
+        if !pass.will_be_emitted(*host) { continue; }
+        let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed)?;
+        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
+        let base = pass.generated.len();
+        for (anchor, offset) in anchors { pass.anchor_generated(anchor, base + offset); }
         pass.new_entity_count += lines.len();
         pass.generated.extend(lines);
     }

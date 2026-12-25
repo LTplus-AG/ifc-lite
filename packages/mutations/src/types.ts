@@ -19,9 +19,7 @@ export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
-/**
- * A single mutation operation
- */
+/** A single mutation operation */
 export interface Mutation {
   /** Unique identifier for this mutation */
   id: string;
@@ -68,6 +66,7 @@ export interface Mutation {
   oldValueType?: PropertyValueType;
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
+  oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent only in older history entries. */
@@ -188,15 +187,15 @@ export interface PropertyMutation {
  * Quantity mutation for overlay tracking
  */
 export interface QuantityMutation {
-  /** Operation type */
   operation: 'SET' | 'DELETE';
-  /** New value (for SET operations) */
   value?: number;
-  /** Quantity type (Length, Area, Volume, etc.) */
-  quantityType?: number;
+  quantityType?: number; // Quantity type (Length, Area, Volume, etc.)
   unit?: string;
-  /** Explicitly clear an inherited source unit rather than retaining it. */
-  unitRemoved?: boolean;
+  unitRemoved?: boolean; // Explicitly clear an inherited source unit rather than retaining it.
+  /** Recorded SI scale of `unit` when the current file cannot supply it (#15109). */
+  unitSiScale?: number;
+  /** Deferred file-unit check recorded before a quantity source was connected (#15109). */
+  pendingUnit?: { symbol: string | null | undefined; siScale?: number; named?: boolean };
 }
 
 /**

@@ -766,6 +766,18 @@ Quantity 'Ratio' in 'Qto_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 0.5 was left out, b
 Export to IFC4X3 to keep it. A file saved in its own schema keeps such a record if
 it was already in there.
 
+#### Warnings about single records
+
+`stats.recordWarnings` says which records a line in `stats.warnings` is about,
+such as an edit that was not written or a relation that was left out. It has one
+entry with `recordId` and `message` for each record. If you remove records from
+the exported file, drop a line when all its records are gone. An entry with
+`elementGroup: true` belongs to a line about a group of elements, such as those
+with a unit that was not written: the line can name only the first few, and has
+an entry for each of them. A line that is neither here nor in
+`stats.changedValues` is about the whole file, or about records counted
+together.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -967,7 +979,7 @@ When `visibleOnly` is enabled, the exporter:
 2. Checks each product entity against `hiddenEntityIds` / `isolatedEntityIds`
 3. Walks `#ID` references transitively to include all dependent geometry, properties, and materials
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
-5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`
+5. Propagates visibility to hosted openings (`IfcRelVoidsElement`), projections (`IfcRelProjectsElement`) and surface features (`IfcRelAdheresToElement`): hiding a host excludes them, and isolating a host promotes them unless explicitly hidden in `hiddenEntityIds`. When a feature itself is selected in `isolatedEntityIds` (and not hidden) while its host is excluded, `StepExporter` and `MergedExporter` leave it out and record a warning in `stats.warnings` (prefixed with the model label in merged exports)
 
 Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 
@@ -1261,6 +1273,42 @@ since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
 `result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
 with the reason.
 
+An element in one colour is written as one mesh on its own node. An element whose
+pieces have different colours or opacities gets one child mesh node per colour
+(and a textured one gets a node per piece), so a fully transparent piece does
+not hide the others. These child nodes have no class: readers show them as part
+of their element. The order in which the pieces arrive in `geometryResult.meshes`
+does not change the file. `stats.meshCount` counts the mesh nodes written.
+A `changesOnly` file has no geometry, because its source keeps its own: with meshes
+in `geometryResult` it needs `includeGeometry: false`, or the export is refused.
+
+The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
+`IfcProject` node or on the node an IFCX source has it on. If the session deleted
+that node, a full file has it on the project. Edits passed as
+`georefMutations` are merged over it, unless `applyMutations` is `false`. A
+`changesOnly` file holds it only when an edit changes it. IFCX geometry is in
+metres, so the offsets and `Scale` are converted to metres. As in the viewer, a
+map unit the source does not state is read as metres, or as the project unit for
+the IFC2X3 `ePset_MapConversion`.
+
+The format holds an EPSG code and one map conversion. `result.stats.georeferencingLeftOut`
+says what is missing, with a `reason` and the IFC attributes:
+
+- Nothing is written when the name of the reference system has no EPSG code or
+  several (`EPSG:2056+5728` is two), when it is a geographic system, when a part of it or `Eastings`,
+  `Northings` or `OrthogonalHeight` is not stated, when the map unit cannot be converted,
+  when `Scale` is not above 0 or a factor is 0, when the X axis has no direction, or when the factors of an
+  `IfcMapConversionScaled` differ by axis. An unset axis or `Scale` takes the default of IFC.
+  A geographic source is written once its name, `Eastings`, `Northings` and a height other than 0
+  were all edited.
+- Nothing is written when the session edited the IFC records the values were read
+  from, for example with `setAttribute` on the `IfcMapConversion` or on the length
+  unit of the project. Use `georefMutations`.
+- The description, geodetic and vertical datum, projection and zone of the
+  reference system have no place in IFCX. They are listed only when they were
+  edited, and a well-known text whenever the source has one.
+- The latitude and longitude of `IfcSite` are not written, and not listed.
+
 When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
 provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
 concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
@@ -1273,12 +1321,15 @@ attribute, property, property-set, and entity-deletion edits.
 
 With `visibleOnly`, openings, projections and surface features follow their host
 as in the [visible-only export](#visible-only-export) of an IFC file. An opening
-itself is written only with `onlyTreeEntities: false`. Otherwise
-`stats.leftOutElements` names it, also when it was selected without its host.
-With `changesOnly` each edited element counts for itself.
+itself is written only with `onlyTreeEntities: false`; otherwise
+`stats.leftOutElements` names it with `reason: 'opening'` when its host is in
+the export. When a selected, non-hidden opening, projection or surface feature
+is left out because its host element is excluded, `stats.leftOutElements` names
+it with `reason: 'host-excluded'`. With `changesOnly` each edited element counts
+for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
-digit; a bounded value is written as `null`. Under a pset-qualified key
+digit. Under a pset-qualified key
 (`onlyKnownProperties: false`) the file holds the integer as text,
 `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
 `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
@@ -1291,12 +1342,20 @@ only as a rounded number.
 `user::*` keys, and integer records under pset-qualified keys. Quantities, also
 those under a flat key such as `bsi::ifc::prop::Count`, and values under any
 other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
-`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
-`ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
-keeps the digits of a pset-qualified property, but not those of a flat one
-([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
+`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. For
+content-addressed layer files, `parseIfcxLayerJson` (used by `ifc-lite layer`,
+the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
+`canonicalizeLayer`) keeps the digits of bare flat/user integers, quoted integer
+records, and non-round-trippable unquoted typed integers while preserving
+unquoted typed numbers whose JSON spelling already round-trips through JS
+`Number` so existing stored layers keep their `blake3` layer IDs.
+
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
+It does not write georeferencing.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional
 `effectiveSpatialEdges` array when exporting a live `mutationView`. Supply the
@@ -1955,7 +2014,7 @@ A set renamed in the session is written once, under its new name, with the edits
 
 Default-history `MutablePropertyView.setQuantity` edits on an `IfcTypeObject` subtype save the replacement `IfcElementQuantity` in the type's `HasPropertySets`. A type is never placed in `IfcRelDefinesByProperties.RelatedObjects`. When another type shares the original definition, it retains that definition. Untouched physical quantity members retain their native IDs and attributes, including complex quantities; edited scalar members retain their source description, native unit reference and Formula when those fields were not edited. Unrelated property sets, including one with the same name as a quantity set, keep their ownership. Ordinary occurrence quantity edits continue to use `IfcRelDefinesByProperties`.
 
-Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. When the quantity changes to another kind, that unit is left out, the value reads in the project's unit, and `stats.warnings` says so.
+Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. When the quantity changes to another kind and the edit names no unit, that unit is left out, the value reads in the project's unit, and `stats.warnings` says so.
 
 A unit named for a type-owned scalar quantity, in a new or an existing set, is written as on an occurrence, or left out and reported in the same way. It still stops the export in one case: it is the unit the project had in the file, the session has given the project another one, and no record of the former unit is left that a quantity could reference. Adding the first scalar member to a native complex-only set is associated with that set through its source GlobalId, and its opaque members remain unchanged. Like every edited type-owned quantity set, the saved copy receives a fresh GlobalId, so look up the edited set on the type's `HasPropertySets` rather than by the source GlobalId. An edited native definition without a readable GlobalId is unavailable to the current reader and refuses export; an unchanged source definition is not made unreadable merely by lacking export identity.
 
@@ -1968,6 +2027,10 @@ crossing elements whole. Elements entirely outside the combined crop are omitted
 in either mode. Spatial containers retain their metadata without excluded bodies.
 The option applies to STEP IFC exports with geometry, for both a
 single model and a merged federation.
+Export warnings about elements that the section cut away are left out; warnings
+about the whole file stay. Some warnings are about a group of elements, such as
+those with a unit that was not written. If the section cut away some of them, the
+warning also says which are left: `The section kept 4 of these 6 elements: #51, #52, #53 and 1 more.`
 
 The export works on a temporary copy after applying the selected edits and
 visibility filters. Fully inside elements keep their original representations.

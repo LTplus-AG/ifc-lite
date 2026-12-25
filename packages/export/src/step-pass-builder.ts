@@ -39,6 +39,7 @@ import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
+import { warnAboutRecords } from './record-warnings.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { prepareSourceConversion } from './step-pass-source-conversion.js';
 
@@ -331,6 +332,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     skipPropertySetIds: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
+    anchoredQuantityRels: { positions: new Map(), pending: [] },
 
     // Written by the georeferencing pass and read again by the final
     // assembly, which is why they are pass state and not phase locals.
@@ -338,6 +340,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     warnings: [],
     georeferencingWarnings: [],
     changedValues: [],
+    recordWarnings: [],
     roundedValues: [],
     unitWarnings: [],
     slotFill: new Ifc2x3SlotFill(),
@@ -361,7 +364,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
       if (mutationView && effective.isOverlayCreated(id)) {
         try { return effectiveCreatedRecord(mutationView, id, sourceSchema)?.text; } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
-          pass.warnings.push(`${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
+          warnAboutRecords(pass, [id], `${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
           return undefined;
         }
       }

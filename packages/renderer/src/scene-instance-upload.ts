@@ -122,7 +122,7 @@ export function uploadInstancedTemplate(
     // per-occurrence MeshData each. These are references into the decoded shard.
     // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
     host.instancedTemplateCpu[templateIndex] = {
-      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
+      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, ownOrder: t.ownOrder, instanceData: t.instanceBuffer,
       canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
       localMin: box.min, localMax: box.max,
     };
@@ -174,6 +174,7 @@ export function registerInstancedOccurrences(
   for (let i = 0; i < t.instanceCount; i++) {
     const byteOffset = i * INSTANCE_STRIDE_BYTES;
     const eid = t.entityIds[i];
+    if (!(eid >= template.firstEntityId!)) template.firstEntityId = eid;
     const originalColor: [number, number, number, number] = [
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET, true),
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET + 4, true),

@@ -10,7 +10,7 @@ import { QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
-import { getToasts } from '../../components/ui/toast-store.js';
+import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { useViewerStore } from '../../store/index.js';
 import { fixtureModel, fixtureModels } from '../../test/store-fixture.js';
 import { createStepExportMethod } from './export-adapter-step.js';
@@ -65,5 +65,21 @@ describe('warnings of bim.export.ifc in the viewer (#14882)', () => {
 
     assert.ok(getToasts().some(({ message }) => message.includes(MESSAGE)));
     assert.ok(warn.mock.calls.some(({ arguments: [text] }) => String(text).includes(MESSAGE)));
+  });
+
+  it('stay on screen until dismissed, as one notice for the same export run again (#15091)', async () => {
+    mock.method(console, 'warn', () => {});
+    for (const { id } of getToasts()) dismiss(id);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const run = await ifcExport();
+      run(undefined, {});
+      run(undefined, {});
+      mock.timers.tick(60_000);
+      assert.deepEqual(getToasts().filter(({ message }) => message.includes(MESSAGE)).map(({ count }) => count), [2]);
+    } finally {
+      mock.timers.reset();
+      for (const { id } of getToasts()) dismiss(id);
+    }
   });
 });

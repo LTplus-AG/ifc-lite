@@ -4,7 +4,7 @@
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import { carryIntegerDigits } from './decoded-step-kind.js';
-import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
+import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
 /** Check a row up front and each aggregate before allocating its copy. The
@@ -44,8 +44,8 @@ export function retypedAttributes(
   snapshot?: SchemaEntityNameSnapshot,
 ): unknown[] {
   if (effectiveType.toUpperCase() === sourceType.toUpperCase()) return [...attributes];
-  const sourceNames = getAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
-  if (sourceNames.length === 0) return [...attributes];
+  const sourceNames = resolveAttributeNamesForSchema(sourceType, schemaVersion, snapshot);
+  if (sourceNames === undefined) return [...attributes];
   const byName = new Map(sourceNames.map((name, index) => [name, attributes[index]]));
   return targetNames.map((name) => byName.get(name) ?? null);
 }
@@ -65,9 +65,10 @@ export function resolveEffectiveEntityRecord(
   beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
-  const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
-  const attributes = names.length > 0
-    ? retypedAttributes(entity.type, entity.attributes, type, names, schemaVersion, snapshot)
+  const resolvedNames = resolveAttributeNamesForSchema(type, schemaVersion, snapshot);
+  const names = resolvedNames ?? [];
+  const attributes = resolvedNames !== undefined
+    ? retypedAttributes(entity.type, entity.attributes, type, resolvedNames, schemaVersion, snapshot)
     : [...entity.attributes];
   for (const [name, value] of edits.named) {
     const index = names.indexOf(name);

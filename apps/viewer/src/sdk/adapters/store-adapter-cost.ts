@@ -6,7 +6,9 @@ import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
-import { encodeRoomAttributeValue } from '@/lib/collab/entity-reference-wire.js';
+import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
+import { pathForEntity } from '@/lib/collab/entity-paths.js';
+import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
@@ -62,26 +64,65 @@ export function mirrorStoreOverlayDelta(
   const view = getMutationViewForModel(store, modelId);
   if (!view) return;
   const created = view.getNewEntities().map(entity => entity.expressId).filter(id => !before.created.has(id));
-  if (created.length > 0 && !ensureSourceRoomEntities(store, modelId, editor, created, dataStore, undefined, afterCreate)) {
-    throw new Error(`bim.store: the new ${label} entities could not be published to the room`);
-  }
-  for (const id of view.getTombstones()) {
-    if (!before.deleted.has(id)) state.mirrorEntityRemove(modelId, id);
-  }
+  const isNew = new Set(created);
+  const removed = [...view.getTombstones()].filter(id => !before.deleted.has(id));
+  const edits: Array<{ id: number; name: string; value: unknown; mayRefer: boolean }> = [];
+  const roots = new Set<number>(created);
   for (const id of new Set(view.getMutations().map(mutation => mutation.entityId))) {
-    if (created.includes(id) || view.isDeleted(id)) continue;
-    const positions = view.getPositionalMutationsForEntity(id);
-    if (!positions || JSON.stringify([...positions]) === before.positional.get(id)) continue;
-    const type = view.getNewEntity(id)?.type ?? dataStore.getEntity?.(id)?.type ?? dataStore.entities.getTypeName(id);
+    if (isNew.has(id) || view.isDeleted(id)) continue;
+    const positions = view.getPositionalMutationsForEntity(id), previous = before.positional.get(id);
+    if (!positions || JSON.stringify([...positions]) === previous) continue;
+    const type = (view.getNewEntity(id) ?? dataStore.getEntity?.(id))?.type ?? dataStore.entities.getTypeName(id);
     const names = attributeNamesForStore(dataStore, type);
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, type);
+    roots.add(id);
     for (const [index, value] of positions) {
-      const name = names[index];
-      if (!name) continue;
-      state.mirrorAttributeEdit(modelId, id, `bsi::ifc::prop::${name}`,
-        encodeRoomAttributeValue(dataStore, value ?? null, referenceSlots[index] ?? false));
+      const mayRefer = referenceSlots[index] ?? false;
+      for (const refId of referencedExpressIds(value, mayRefer)) roots.add(refId);
+      if (names[index]) {
+        edits.push({
+          id,
+          name: `bsi::ifc::prop::${names[index]}`,
+          value: normalizeStepRealAttribute(type, names[index], value) ?? null,
+          mayRefer,
+        });
+      }
     }
   }
+  if (created.length + removed.length + edits.length === 0) return;
+  const editedIds = [...new Set(edits.map(edit => edit.id))];
+  const alreadyMaterialized = new Set(editedIds.filter(id => pathForEntity(dataStore, id) !== null));
+  // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700). A removal
+  // cannot be, so those go last.
+  let failure: unknown;
+  const published = ensureSourceRoomEntities(store, modelId, editor, roots, dataStore, undefined, () => {
+    // What the room held, not what the file says: that can name records the room never got.
+    const restore = [...alreadyMaterialized].map(id => rememberRoomAttributes(state.collabSession, dataStore, id));
+    try {
+      if (created.length > 0) afterCreate?.();
+      for (const id of editedIds) {
+        if (!pathForEntity(dataStore, id)) {
+          throw new Error(`bim.store: the ${label} edit on #${id} could not be published to the room`);
+        }
+      }
+      for (const { id, name, value, mayRefer } of edits) {
+        if (!alreadyMaterialized.has(id)) continue;
+        if (state.mirrorAttributeEdit(modelId, id, name, encodeRoomAttributeValue(dataStore, value, mayRefer)) === false) {
+          throw new Error(`bim.store: the ${label} edit on #${id}.${name} could not be published to the room`);
+        }
+      }
+      for (const id of removed) state.mirrorEntityRemove(modelId, id);
+    } catch (error) {
+      failure = error;
+      for (const putBack of restore) putBack();
+      throw error;
+    }
+  });
+  if (published) return;
+  if (created.length === 0 && failure) throw failure;
+  throw new Error(created.length > 0
+    ? `bim.store: the new ${label} entities could not be published to the room`
+    : `bim.store: the ${label} edits could not be published to the room`);
 }
 
 /**

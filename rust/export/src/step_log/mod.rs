@@ -62,6 +62,7 @@ mod live_members;
 mod retype;
 mod replay;
 mod rounded;
+mod select_named;
 mod source;
 mod units;
 mod values;

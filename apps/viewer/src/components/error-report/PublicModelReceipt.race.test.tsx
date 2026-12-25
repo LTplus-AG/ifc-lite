@@ -7,6 +7,8 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useState } from 'react';
 import type { ReportReceipt } from '@ifc-lite/report-contract';
+import { registerLocale, setLocale } from '@/i18n';
+import de from '@/i18n/locales/de';
 import { cleanup, click, render, renderCommits } from '@/test/render.js';
 import { ReportClient } from '@/services/error-reports/client';
 import { PublicModelReceipt } from './PublicModelReceipt';
@@ -16,6 +18,7 @@ afterEach(async () => {
   // continuation waiting when the next case mounts its independent parent.
   try { cleanup(); }
   finally {
+    act(() => setLocale('en'));
     const remaining = [...pendingResponses];
     await act(async () => {
       for (const response of remaining) response.resolve(Response.json({ message: 'Test cleanup' }, { status: 503 }));
@@ -191,4 +194,22 @@ test('#12305 switching report clears prior error, confirm prompt, and pending bu
   assert.equal(busyCommits[0].checkDisabled, false, 'first commit for a new report must not flash stale busy state');
   pendingGet.resolve(Response.json(available));
   await settle();
+});
+
+test('#14910 unconfirmed public model status renders the localized German refusal alert without updating parent', async () => {
+  registerLocale('de', de);
+  act(() => setLocale('de'));
+  try {
+    const client = new ReportClient(async () => Response.json({ ...available, id: 'wrong-id' }));
+    const ui = mount(client);
+    click(button('Status des öffentlichen Modells überprüfen'));
+    await settle();
+    assert.equal(
+      document.querySelector('[role="alert"]')?.textContent,
+      'Der Stand des öffentlichen Modells wurde nicht bestätigt. Bitte erneut versuchen.',
+    );
+    assert.equal(ui.changes.length, 0);
+  } finally {
+    act(() => setLocale('en'));
+  }
 });

@@ -31,7 +31,7 @@ import {
   type RoomReconstructDeps,
   type RoomReconstructState,
 } from '../lib/collab/room-reconstruct.js';
-import { runOwnerSeed, type CollabSeedModel } from '../lib/collab/owner-seed.js';
+import { runOwnerSeed, type CollabSeedModel, type OwnerSeedDeps } from '../lib/collab/owner-seed.js';
 import type { CollabGeomApi } from '../lib/collab/geometry-sync.js';
 import type { PlacementSweepApi } from '../lib/collab/placement-sweep.js';
 
@@ -59,6 +59,7 @@ export const sweepApi: PlacementSweepApi = {
   iterEntities: (doc) => collab.iterEntities(doc),
   getEntityPlacement: (doc, path) => collab.getEntityPlacement(doc, path),
   getPlacementBaseline: (doc, path) => collab.getPlacementBaseline(doc, path),
+  getPlacementPoint: (doc, path) => collab.getPlacementPoint(doc, path),
 };
 
 export function fakeSession(doc: RoomDoc): CollabSession {
@@ -75,6 +76,8 @@ export async function ownerShare(
   blobStore: collab.MemoryBlobStore,
   models: CollabSeedModel[],
   roomModels: ReadonlyMap<string, ModelSlotRef>,
+  /** The viewer's own reader, for models that are loaded in its store. */
+  placementPoints?: OwnerSeedDeps['placementPoints'],
 ) {
   const session = fakeSession(doc);
   const phases: string[] = [];
@@ -86,10 +89,12 @@ export async function ownerShare(
     makeBlobStore: async () => blobStore,
     parseIfcx: () => Promise.reject(new Error('STEP seeds never re-parse')),
     roomModels,
-    stampBaseline: (path) => {
+    placementPoints,
+    stampBaseline: (path, _inPlace, point) => {
       if (path) {
         const current = collab.getEntityPlacement(doc, path);
         collab.setPlacementBaseline(doc, path, current ?? { location: [0, 0, 0] });
+        if (point) collab.setPlacementPoint(doc, path, point);
       }
       return path;
     },
@@ -109,6 +114,7 @@ export type RoomTestState = ModelSlice &
     collabRoomModels: ReadonlyMap<string, ModelSlotRef>;
     mutationViews: Map<string, MutablePropertyView>;
     clearMutationView: (modelId: string) => void;
+    rebuildRoomModel: (modelId: string, install: () => void) => string[];
   };
 
 /** A recipient's store: the real model + data slices, nothing loaded. */
@@ -143,6 +149,12 @@ export function recipientState(roomId: string): { get: () => RoomTestState; stat
       next.delete(modelId);
       state = { ...state, mutationViews: next };
     },
+    // This store edits nothing; what a rebuild keeps is tested with the viewer's own (room-unsent-edits.test.ts).
+    rebuildRoomModel: (modelId: string, install: () => void) => {
+      state.clearMutationView(modelId);
+      install();
+      return [];
+    },
     selectedEntityId: null,
     selectedEntityIds: new Set(),
     selectedStoreys: new Set(),
@@ -160,9 +172,12 @@ export function joiner(
   doc: RoomDoc,
   blobStore: collab.BlobStore,
   roomId: string,
-  options: { beforeParse?: (call: number) => Promise<void> } = {},
+  /** `store`: rebuild into this one, as the viewer's own, in place of a small one of the test's. */
+  options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'];
+    applied?: RoomReconstructDeps['applied']; store?: { get: () => RoomTestState } } = {},
 ) {
-  const store = recipientState(roomId);
+  const { get } = options.store ?? recipientState(roomId);
+  const store = { get, state: get };
   const notices: string[] = [];
   /** How many times the reconstruct published `collabRoomModels`. */
   const publishes = { count: 0 };
@@ -174,10 +189,10 @@ export function joiner(
     geomApi,
     sweepApi,
     blobStore,
-    parseIfcx: async (buffer) => {
+    parseIfcx: async (buffer, knownIds) => {
       parseCalls += 1;
       await options.beforeParse?.(parseCalls);
-      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false });
+      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, knownIds });
     },
     get: () => store.get() as unknown as RoomReconstructState,
     setRoomModels: (models) => {
@@ -185,8 +200,8 @@ export function joiner(
       store.get().collabRoomModels = models;
     },
     notify: (m) => notices.push(m),
-    applied: () => ({ loc: new Map(), yaw: new Map() }),
-    reconcile: () => {},
+    applied: options.applied ?? (() => ({ loc: new Map(), yaw: new Map() })),
+    reconcile: options.reconcile ?? (() => {}),
   };
   return { reconstructor: createRoomReconstructor(deps), store, notices, publishes };
 }

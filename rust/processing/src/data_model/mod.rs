@@ -4,6 +4,7 @@
 
 //! Data model extraction service - extracts properties, relationships, and spatial hierarchy.
 
+mod aggregate_parent;
 mod classifications;
 mod documents;
 mod jobs;
@@ -34,6 +35,7 @@ pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
+pub(crate) use aggregate_parent::AggregateParents;
 pub use types::*;
 
 use classifications::extract_classifications;
@@ -210,7 +212,7 @@ where
         length_unit_scale,
         &refusals,
     );
-    refusals.warn(content, &entity_index);
+    refusals.warn(content);
 
     let extract_time = extract_start.elapsed();
     tracing::info!(
@@ -271,6 +273,7 @@ fn extract_associations(
     // project, found by the one locator. Data path: main's value, never a
     // refusal (#7678); the decoder is lossless.
     let mut unit_decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refusals.watch(&mut unit_decoder);
     let project_ids = ifc_lite_core::find_project_ids(content);
     let length_unit_scale = unit_decoder.length_unit_scale();
     tracing::debug!(

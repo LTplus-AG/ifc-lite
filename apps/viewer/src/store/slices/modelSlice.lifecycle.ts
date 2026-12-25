@@ -4,7 +4,7 @@
 
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { discardUnchangedMutationViews } from '@/utils/mutation-view-bookkeeping';
-import { clearModelLayouts } from '@/lib/rooms/room-layout';
+import { clearRegisteredModelLayouts as clearModelLayouts } from '@/lib/rooms/room-layout-registry';
 import { endChartVisibilityPresentation } from '@/lib/charts/visibility-ownership';
 import { endClashScenePresentation } from '@/lib/clash/visibility-ownership';
 import { endIdsRowFocusPresentation } from '../../lib/ids/visibility-ownership.js';

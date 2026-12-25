@@ -330,7 +330,7 @@ ENDSEC;END-ISO-10303-21;`;
   it('asks a wrapped backend for every answer', async () => {
     const { backend } = await parseStep(buildStepWithPointsAndWalls(3, 0));
     const query = { ...backend.query, entities: () => [], entityData: () => null, related: () => [] };
-    const bim = createBimContext({ backend: { ...backend, query } });
+    const bim = createBimContext({ backend: { ...backend, subscribe: () => () => {}, query } });
     expect(bim.query().count()).toBe(0);
     expect(bim.storey({ modelId: 'm', expressId: 3 })).toBeNull();
   });

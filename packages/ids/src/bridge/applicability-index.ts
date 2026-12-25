@@ -279,13 +279,10 @@ export function createApplicabilityBroadphase(
       if (!inv) return undefined;
 
       const hasSource = Boolean(store.source?.length);
-      const tabular = isTabularStore(store);
       // On source-empty non-tabular stores (e.g. server-parsed or mock stores)
       // `properties.getForEntity` / `quantities.getForEntity` may read closure
       // maps whose keys are not exposed in `entityIndex`. Fall back safely.
-      if (!hasSource && !tabular && !store.onDemandPropertyMap && !store.onDemandQuantityMap) {
-        return undefined;
-      }
+      if (!hasSource && !isTabularStore(store)) return undefined;
 
       const candidates = new Set<number>();
       if (store.properties?.entityIndex) {

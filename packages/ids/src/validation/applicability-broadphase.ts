@@ -14,6 +14,7 @@
  */
 
 import type { IDSFacet, IFCDataAccessor } from '../types.js';
+import { containsRefusedPattern } from '../constraints/match-family.js';
 import { filterByFacet } from '../facets/index.js';
 
 export type CandidateSetCache = WeakMap<number[], Set<number>>;
@@ -51,12 +52,24 @@ function intersectPreservingOrder(
 /**
  * Select the narrowest candidate superset across `applicabilityFacets`,
  * falling back to `accessor.getAllEntityIds()` when no facet can narrow.
+ *
+ * A refused pattern fails its specification only when an entity is checked
+ * against it. Dropping entities by another facet could hide that, so such a
+ * specification is narrowed by entity type alone.
  */
 export function selectBroadphaseCandidates(
   applicabilityFacets: readonly IDSFacet[],
   accessor: IFCDataAccessor,
   candidateSetCache: CandidateSetCache
 ): number[] {
+  if (applicabilityFacets.some(containsRefusedPattern)) {
+    for (const facet of applicabilityFacets) {
+      const filtered = facet.type === 'entity' ? filterByFacet(facet, accessor) : undefined;
+      if (filtered !== undefined) return filtered;
+    }
+    return accessor.getAllEntityIds();
+  }
+
   let entityCandidates: number[] | undefined;
   const extraLists: number[][] = [];
 

@@ -925,10 +925,13 @@ describe('IDS applicability broadphase — differential parity & order preservat
       `),
     );
     const serverInfo = { modelId: 'srv', schemaVersion: 'IFC4', entityCount: 1 };
-    const sn = await validateIDS(serverDoc, createDataAccessor(serverStore), serverInfo);
-    const sb = await validateIDS(serverDoc, withoutBroadphase(createDataAccessor(serverStore)), serverInfo);
-    expect(normalizeReport(sn)).toEqual(normalizeReport(sb));
-    expect(sn.specificationResults.map((r) => r.applicableCount)).toEqual([1, 1]);
+    for (const maps of [{}, { onDemandPropertyMap: new Map() }, { onDemandQuantityMap: new Map() }]) {
+      const store = { ...serverStore, ...maps };
+      const sn = await validateIDS(serverDoc, createDataAccessor(store), serverInfo);
+      const sb = await validateIDS(serverDoc, withoutBroadphase(createDataAccessor(store)), serverInfo);
+      expect(normalizeReport(sn)).toEqual(normalizeReport(sb));
+      expect(sn.specificationResults.map((r) => r.applicableCount)).toEqual([1, 1]);
+    }
   });
 
   /** Applicable ids of `specs`, asserted equal to the full scan's, order and repeats included. */
@@ -1001,6 +1004,29 @@ describe('IDS applicability broadphase — differential parity & order preservat
     expect(withSets).toEqual(expect.arrayContaining([10, 35]));
     expect(candidates).toEqual(accessor.getAllEntityIds().filter((id) => candidates?.includes(id)));
     expect(candidates).toEqual(expect.arrayContaining(withSets));
+  });
+
+  it.each([
+    ['a value', '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction base="xs:string"><xs:pattern value="(a+)+b"/></xs:restriction></value></attribute>'],
+    ['a name', '<attribute><name><xs:restriction base="xs:string"><xs:pattern value="(a+)+b"/></xs:restriction></name></attribute>'],
+    ['a second restriction on a value', '<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction base="xs:string"><xs:enumeration value="Wall A"/><xs:pattern value="(a+)+b"/></xs:restriction></value></attribute>'],
+  ])('still fails a specification with a refused pattern in %s when another facet matches nothing', async (_what, facet) => {
+    const step = buildWorkCountModel(5).replace(/^#10=IFCWALL\('([^']*)',\$,'[^']*'/m, "#10=IFCWALL('$1',$,'Wall A'");
+    const bytes = new TextEncoder().encode(step);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const doc = parseIDS(makeIdsDoc(`
+      <specification name="Refused" ifcVersion="IFC4">
+        <applicability minOccurs="0" maxOccurs="unbounded">
+          ${facet}
+          <material><value><simpleValue>No such material</simpleValue></value></material>
+        </applicability>
+        ${nameRequired}
+      </specification>`));
+    const info: IDSModelInfo = { modelId: 'm', schemaVersion: 'IFC4', entityCount: store.entityCount };
+    const accessor: IFCDataAccessor = { ...createDataAccessor(store), getEntitiesWithMaterials: () => [] };
+    const [result] = (await validateIDS(doc, accessor, info)).specificationResults;
+    expect(result.status).toBe('fail');
+    expect(result.error).toMatch(/could not be evaluated.*unsafe regex pattern/);
   });
 
   const fzkPath = resolve(process.cwd(), '../../tests/models/ara3d/AC20-FZK-Haus.ifc');

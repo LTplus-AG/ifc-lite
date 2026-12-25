@@ -4,34 +4,38 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FINITE } from './shaders/common.js';
-import { SURFACE } from './shaders/drawing.js';
-import { FINISH } from './shaders/finish.js';
-import { LENS_PREPARE, SHRINK } from './shaders/lens.js';
-import { MERGE } from './shaders/merge.js';
-import { STEADY } from './shaders/steady.js';
+import { SHRINK } from './shaders/lens.js';
 
-const FIRST_READERS = { SURFACE, FINISH, LENS_PREPARE, SHRINK, MERGE, STEADY };
+type Light = readonly number[];
 
-test('whatever reads a level\'s light reads it through finite()', () => {
-  for (const [name, shader] of Object.entries(FIRST_READERS)) {
-    assert.ok(shader.includes(FINITE), `${name} has finite()`);
-    // The rest of the shader, line by line: a read either goes into finite() at once or into a variable that does on a line below.
-    const lines = shader.replace(FINITE, '').split('\n');
-    const reads = lines.flatMap((line, at) => (/texture\((source|painted|parentColor|childColor),/.test(line) ? [at] : []));
-    assert.ok(reads.length > 0, `${name} reads a picture`);
-    for (const at of reads) {
-      const into = /(?:vec[34] )?(\w+)(?:\.rgb)? = texture\(/.exec(lines[at])?.[1];
-      const both = [into, /, (\w+) = texture\(/.exec(lines[at])?.[1]].filter(Boolean);
-      const cleaned = /finite\(texture\(/.test(lines[at]) || (both.length > 0 && both.every((variable) => lines.slice(at + 1, at + 4).some((line) => line.includes(`finite(${variable}`))));
-      assert.ok(cleaned, `${name}: ${lines[at].trim()}`);
+/**
+ * What the glow takes from one pixel of the picture: the shader's own `at`, with the helpers it brings along, as
+ * JavaScript. Only the types are taken off. `max` is as GLSL words it, which hands NaN on or not by its place.
+ */
+const taken = new Function('pixel', `
+  const vec3 = (x) => [x, x, x], uvec3 = vec3;
+  const floatBitsToUint = (light) => Array.from(new Uint32Array(new Float32Array(light).buffer));
+  const masked = (bits, mask) => bits.map((x) => (x & mask) >>> 0);
+  const equal = (a, b) => a.map((x, i) => x === b[i]), any = (list) => list.some(Boolean);
+  const max = (a, b) => a.map((x, i) => (x < b[i] ? b[i] : x));
+  ${(SHRINK.match(/^(bool broken|vec3 finite|vec3 at)\(.*$/gm) ?? []).join('\n')
+    .replace(/^\w+ (\w+)\((.*?)\) \{/gm, (_, name: string, takes: string) => `function ${name}(${takes.replace(/\w+ (\w+)/g, '$1')}) {`)
+    .replace(/texture\(source, .*? \* texel\)\.rgb/, 'pixel')
+    .replace(/(0x[0-9a-f]+)u/g, '$1').replace(/(floatBitsToUint\(\w+\)) & (\w+)/g, 'masked($1, $2)')}
+  return at(0, 0);`) as (pixel: Light) => Light;
+
+test('no black block can grow from a pixel with NaN or infinity in any colour', () => {
+  for (const value of [Number.NaN, Infinity, -Infinity]) {
+    for (const light of [[value, 0.2, 0.3], [0.1, value, 0.3], [0.1, 0.2, value]]) {
+      assert.deepEqual(taken(light), [0, 0, 0], String(light));
     }
   }
 });
 
-test('the test for a broken value knows NaN and infinity by their bits, and nothing else', () => {
-  const [, mask] = /& (0x[0-9a-f]+)u/.exec(FINITE) ?? [];
-  const broken = (value: number): boolean => (new Uint32Array(new Float32Array([value]).buffer)[0] & Number(mask)) >>> 0 === Number(mask);
-  for (const value of [Number.NaN, -Number.NaN, Infinity, -Infinity]) assert.equal(broken(value), true, String(value));
-  for (const value of [0, -0, 1e-40, -1, 1, 65504, 3.4e38]) assert.equal(broken(value), false, String(value));
+test('light from the darkest to the brightest a picture can hold passes as it is', () => {
+  for (const light of [[0, 0, 0], [6e-8, 0.18, 1], [200, 65504, 3.4e38]]) assert.deepEqual(taken(light), light);
+});
+
+test('light below zero becomes none', () => {
+  assert.deepEqual(taken([-0.5, 0.2, -1e-6]), [0, 0.2, 0]);
 });

@@ -309,8 +309,8 @@ ENDSEC;END-ISO-10303-21;`;
     ];
     const step = ['ISO-10303-21;', "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('h.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;", 'DATA;',
       "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);", ...wall, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
-    const open = async () => {
-      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer);
+    const open = async (text = step) => {
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
       const bim = createBimContext({ backend: new HeadlessBackend(store, 'h.ifc', 'm') });
       return { store, matches: () => bim.query().where('P', 'X', '=', 'yes').limit(5).count() };
     };
@@ -318,6 +318,11 @@ ENDSEC;END-ISO-10303-21;`;
     expect(hidden.matches()).toBe(1);
     hidden.store.getProperties = () => [];
     expect(hidden.matches()).toBe(0);
+
+    // A reader made for another store reads what that store's sets decide, here: the file has none.
+    const transplanted = await open();
+    transplanted.store.getProperties = (await open(step.replace(/^#13.*\n/m, ''))).store.getProperties;
+    expect(transplanted.matches()).toBe(0);
 
     const failing = await open();
     failing.store.getQuantities = () => { throw new Error('host reader failed'); };

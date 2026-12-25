@@ -6,7 +6,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import {
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
-  isParserOnDemandReader,
+  isParserReaderOf,
   type IfcDataStore,
 } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
@@ -29,12 +29,13 @@ export interface NamedSetReader {
  * use one per call and drop it.
  *
  * `undefined` when the sets have to come from `store.getProperties` and
- * `store.getQuantities`: a host put its own readers there, or the store does
+ * `store.getQuantities`: other readers were put there, or the store does
  * not have the bytes of the file.
  */
 export function createNamedSetReader(store: IfcDataStore): NamedSetReader | undefined {
   if (!store.source?.length) return undefined;
-  if (!isParserOnDemandReader(store.getProperties) || !isParserOnDemandReader(store.getQuantities)) return undefined;
+  if (!isParserReaderOf(store.getProperties, store.onDemandPropertyMap)) return undefined;
+  if (!isParserReaderOf(store.getQuantities, store.onDemandQuantityMap)) return undefined;
   const extractor = new EntityExtractor(store.source);
 
   /** Whether the set can be passed over: its name is known without decoding it, and is another one. */

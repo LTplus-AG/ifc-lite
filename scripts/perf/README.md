@@ -9004,6 +9004,14 @@ ArchiCAD FZK-Haus sample. STEP conversion trades some throughput for the
 smaller bundle. GLB export timing was comparable and native builds retain
 their existing optimization level.
 
+## Collaboration rooms: many saved updates (#15274)
+
+A room was loaded from S3 one update per request, and updates were merged with one `Y.mergeUpdates` call whose time grows with the square of their number. Loads now share a small number of requests, and merges go in groups of 64.
+
+**Lesson:** keep the order snapshot, log listing, log entries. Listing first loses an update that arrives before the snapshot is read, because the close of the room then deletes it. A listed entry that is gone means another server compacted the room, and only a new read of the snapshot has it. Keep the first snapshot as well: the server that compacted may never have seen all of it.
+
+**Rejected:** retries for throttled requests. A second listing during a compaction sees updates that came after the merge and deletes them, and a failed load kept its requests open. The AWS SDK retries single requests already. Writing the audit log in batches is not worth its failure handling: it only helps with file sync on and hundreds of entries at once.
+
 ## iOverlay 9 upgrade (#10834)
 
 The paired native probe found no phase change beyond the existing timing

@@ -14,7 +14,7 @@
 import { IfcTypeEnum, type EntityTable } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { NewEntity } from './types.js';
-import { allSchemaAttributeNames, schemaAttributeNames, type ModelSchema } from './schema-attribute-names.js';
+import { resolveAttributeNames, type ModelSchema } from './schema-attribute-names.js';
 
 type SourceTypeTable = Pick<EntityTable, 'typeEnum'> & {
   getTypeName?: EntityTable['getTypeName'];
@@ -33,19 +33,6 @@ export function resolveSourceTypeName(
   const fromTable = entities.getExactTypeName?.(expressId) ?? entities.getTypeName?.(expressId);
   if (fromTable && fromTable !== 'Unknown') return fromTable;
   return entities.typeEnum ? IfcTypeEnum[entities.typeEnum[row]] : undefined;
-}
-
-/**
- * Attribute names of a class in declaration order. Uses the model's declared
- * schema when provided and it defines the class, falling back to the newest
- * bundled schema that declares the class (#14984).
- */
-function attributeNames(type: string, schema?: ModelSchema): readonly string[] {
-  if (schema) {
-    const own = schemaAttributeNames(schema, type);
-    if (own) return own;
-  }
-  return allSchemaAttributeNames(type)[0] ?? [];
 }
 
 function stringAttributeValue(raw: unknown): string {
@@ -76,7 +63,8 @@ export function createdEntityStringAttribute(
   schema?: ModelSchema,
 ): string {
   const effectiveType = view.getEntityTypeMutation(entity.expressId)?.newType ?? entity.type;
-  const targetNames = attributeNames(effectiveType, schema);
+  const targetNames = resolveAttributeNames(effectiveType, schema);
+  if (targetNames === undefined) return '';
   const targetIndex = targetNames.indexOf(name);
   if (targetIndex < 0) return '';
 
@@ -91,8 +79,8 @@ export function createdEntityStringAttribute(
 
   let sourceIndex = targetIndex;
   if (effectiveType.toUpperCase() !== entity.type.toUpperCase()) {
-    const sourceNames = attributeNames(entity.type, schema);
-    if (sourceNames.length > 0) {
+    const sourceNames = resolveAttributeNames(entity.type, schema);
+    if (sourceNames !== undefined) {
       sourceIndex = sourceNames.indexOf(name);
       if (sourceIndex < 0) return '';
     }
@@ -121,8 +109,8 @@ export function sourceEntityStringAttribute(
   if (typeEdit || (positional && positional.size > 0)) {
     const effectiveType = typeEdit?.newType ?? getSourceType();
     if (effectiveType && effectiveType !== 'Unknown') {
-      const targetNames = attributeNames(effectiveType, schema);
-      if (targetNames.length > 0) {
+      const targetNames = resolveAttributeNames(effectiveType, schema);
+      if (targetNames !== undefined) {
         const targetIndex = targetNames.indexOf(name);
         if (targetIndex < 0) return '';
         if (positional?.has(targetIndex)) {

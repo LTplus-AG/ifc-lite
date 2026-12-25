@@ -106,7 +106,7 @@ export function createEditAndExportTools(
 
     async mutation_diff(m) {
       const view = m.backend.getMutationView();
-      const hist = view?.getMutations() ?? [];
+      const hist = (view?.getMutations() ?? []).map(({ rows: _, ...row }) => row);
       return { text: `${hist.length} pending mutation(s).`, structured: { count: hist.length, mutations: hist } };
     },
 
@@ -153,7 +153,8 @@ export function createEditAndExportTools(
     async model_save(m, args) {
       const filename = coerceFilename(args.file_path as string | undefined, 'ifc', m.id);
       const schema = (args.schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' | undefined) ?? (m.store.schemaVersion as 'IFC2X3' | 'IFC4' | 'IFC4X3');
-      const content = m.bim.export.ifc(undefined, { schema });
+      const warnings: string[] = [];
+      const content = m.bim.export.ifc(undefined, { schema, onWarnings: list => { warnings.push(...list); } });
       const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
       const blob = new Blob([text], { type: 'application/x-step' });
       const file = playgroundFiles.add({
@@ -165,8 +166,8 @@ export function createEditAndExportTools(
         description: `Saved model with pending mutations · ${schema}`,
       });
       return {
-        text: `Saved ${filename} (${formatBytes(blob.size)}, ${schema}).`,
-        structured: { fileId: file.id, filename, bytes: blob.size, schema },
+        text: [`Saved ${filename} (${formatBytes(blob.size)}, ${schema}).`, ...warnings.map(warning => `Warning: ${warning}`)].join('\n'),
+        structured: { fileId: file.id, filename, bytes: blob.size, schema, ...(warnings.length ? { warnings } : {}) },
         download: { fileId: file.id, filename, mimeType: 'application/x-step', size: blob.size, label: 'Save IFC' },
       };
     },
@@ -242,7 +243,8 @@ export function createEditAndExportTools(
         });
       }
       const exported = refs?.length ?? m.store.entityCount;
-      const content = m.bim.export.ifc(refs, { schema });
+      const warnings: string[] = [];
+      const content = m.bim.export.ifc(refs, { schema, onWarnings: list => { warnings.push(...list); } });
       const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
       const blob = new Blob([text], { type: 'application/x-step' });
       const file = playgroundFiles.add({
@@ -254,8 +256,8 @@ export function createEditAndExportTools(
         description: `${exported} entit${exported === 1 ? 'y' : 'ies'}`,
       });
       return {
-        text: `Wrote ${filename} (${formatBytes(blob.size)}).`,
-        structured: { fileId: file.id, filename, bytes: blob.size },
+        text: [`Wrote ${filename} (${formatBytes(blob.size)}).`, ...warnings.map(warning => `Warning: ${warning}`)].join('\n'),
+        structured: { fileId: file.id, filename, bytes: blob.size, ...(warnings.length ? { warnings } : {}) },
         download: { fileId: file.id, filename, mimeType: 'application/x-step', size: blob.size, label: 'Save IFC' },
       };
     },

@@ -83,19 +83,21 @@ export function LensCard({
         <PlainButton
           aria-pressed={isActive}
           onClick={() => onToggle(lens.id)}
-          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
+          className="flex flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         >
-          {isActive ? (
-            <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
-          ) : isAutoColor ? (
-            <SwatchBook className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
-          ) : (
-            <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
-          )}
-          <span className="text-xs font-bold uppercase tracking-wider text-foreground truncate">
-            {lens.name}
+          <span className="flex grow shrink basis-20 min-w-0 items-center gap-2">
+            {isActive ? (
+              <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
+            ) : isAutoColor ? (
+              <SwatchBook className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+            ) : (
+              <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+            )}
+            <span className="text-xs font-bold uppercase tracking-wider truncate text-foreground">
+              {lens.name}
+            </span>
           </span>
-          <span className="text-2xs text-muted-foreground font-mono ml-auto shrink-0">
+          <span className="text-2xs text-muted-foreground font-mono ml-auto max-w-full truncate">
             {isAutoColor ? t(TYPE_LABEL_KEYS[lens.autoColor!.source]) : t('lensPanel.card.ruleCount', { count: enabledRuleCount })}
           </span>
         </PlainButton>

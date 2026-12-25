@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the elements inside a group are drawn in the order they arrived in, see-through elements look different on every load (#14934).",
+  "key": "packages/renderer/src/entity-index-order.ts",
+  "mutation": "tests/evidence/renderer-14934-entity-index-order/renderer-14934-entity-index-order.oracle.patch",
+  "test": "packages/renderer/src/entity-index-order.test.ts"
+}

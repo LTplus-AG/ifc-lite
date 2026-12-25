@@ -23,6 +23,10 @@ import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
 export interface GeorefMutationData {
   projectedCRS?: Partial<ProjectedCRS>;
   mapConversion?: Partial<MapConversion>;
+  /** `mapConversion` fields explicitly supplied by the user/caller (e.g. a deliberate 0 height). */
+  explicitMapConversion?: readonly (keyof MapConversion)[];
+  /** `mapConversion` fields populated by viewer auto-completion or undo residue rather than user entry. */
+  implicitMapConversion?: readonly (keyof MapConversion)[];
 }
 
 export interface MutationSlice extends CostUndoMethods, MutationGeometryActions {

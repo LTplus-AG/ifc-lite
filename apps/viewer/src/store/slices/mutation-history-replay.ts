@@ -26,6 +26,7 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
+import { applyMapConversionOrigin, getGeorefFieldOrigin, type MapConversionField } from './georef-explicit-notes.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
@@ -78,6 +79,18 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
   if (value !== undefined && value !== null) entityMuts[field] = value;
   else delete entityMuts[field];
+  if (entity === 'mapConversion') {
+    const mapField = field as MapConversionField;
+    const note = getGeorefFieldOrigin(mutation);
+    if (value === undefined || value === null) {
+      applyMapConversionOrigin(modelMuts, mapField, 'none');
+    } else if (note) {
+      const target = direction === 'undo'
+        ? (note.prev === 'none' ? 'implicit' : note.prev)
+        : note.next;
+      applyMapConversionOrigin(modelMuts, mapField, target);
+    }
+  }
   if (Object.keys(entityMuts).length === 0) delete modelMuts[entity];
   else modelMuts[entity] = entityMuts as typeof modelMuts[typeof entity];
   if (Object.keys(modelMuts).length === 0) georefMutations.delete(modelId);

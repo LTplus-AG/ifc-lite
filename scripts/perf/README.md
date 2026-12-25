@@ -1167,12 +1167,16 @@ Lessons:
   model that comes from the parse worker or the cache, so a gain measured on a
   directly parsed store would not have reached the viewer. The evaluator reads
   the file whatever is on the store, so it asks for that with `fromSource`.
-- An unchanged mutation view is not the same as no view. It lists the sets a
-  type object names itself, it refuses an element with too many or unreadable
-  quantity sets, and it has a budget of its own for complex properties.
-  Quantities therefore take the old path as soon as there is a view, and so do
-  type objects and elements with a complex property in a named set. After any
-  edit the old path runs for the whole model.
+- **Rejected: the same for a mutation view without edits.** Such a view is not
+  the same as no view. It can have another reader or an element that stands for
+  another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. With a view all sets are read, through the view. The viewer
+  makes one when an element is selected, so the gain ends there.
+- Bound what a reader keeps by the size of the decoded data, not by a number of
+  elements. A few elements with long values were enough for hundreds of MB.
+- A `WeakMap` entry for each element costs more than the work it saves. The
+  sets of a type are cached by their list, and an element without a type brings
+  a new empty list each time.
 
 ## Renderer device requested at the file pick (#9825, closed)
 

@@ -317,8 +317,9 @@ console.log(`Description: ${attrs.description}`);
 
 To look for one set on many elements, use `createNamedSetReader(store)`. It reads
 the name of a set before its members, so the other sets are not decoded. It keeps
-what it decoded: make one per search and drop it. In place of a name you can
-pass a function that tests names. Pass the same function for the whole search.
+a limited amount of what it decoded, for elements that share a set: make one per
+search and drop it. In place of a name you can pass a function that tests names.
+Pass the same function for the whole search.
 
 ```typescript
 import { createNamedSetReader } from '@ifc-lite/parser';

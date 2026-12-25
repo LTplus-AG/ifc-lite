@@ -10,20 +10,19 @@
  */
 
 import {
-  createNamedSetReader, getInheritanceChainAcrossSchemas,
+  createNamedSetReader,
   type extractPropertiesOnDemand, type extractQuantitiesOnDemand, type IfcDataStore, type NamedSetReader,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { compileGuardedRegex } from '@ifc-lite/regex-guard';
 import { nameMatches } from './filter-match.js';
-import type { FilterRule } from './filter-rules.js';
+import type { FilterRule, PropertyRule, QuantityRule, TextKind } from './filter-rules.js';
 import { readsThroughSubject } from './subject-read-options.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 type QtySets = ReturnType<typeof extractQuantitiesOnDemand>;
 type NameTest = (setName: string) => boolean;
 
-/** A reader keeps what it decoded, for sets that elements share. After this many elements a new one starts, so a run does not hold all sets of a large model. */
-const ELEMENTS_PER_READER = 4_096;
 const KNOWN_NAMES = 256;
 
 export interface AskedSetReads {
@@ -35,24 +34,35 @@ export interface AskedSetReads {
   namedOf(typeSets: PsetSets): PsetSets;
 }
 
-function askedNames(rules: readonly FilterRule[], kind: 'property' | 'quantity'): NameTest {
-  const asking = rules.flatMap((rule) => (rule.kind === 'property' || rule.kind === 'quantity')
-    && rule.kind === kind && !readsThroughSubject(rule) ? [rule] : []);
-  const matches = (setName: string): boolean => asking.some((rule) => {
-    try {
-      return nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined);
-    } catch {
-      // swallow-ok: a refused pattern fails the run when a rule compares a row, as it does with all sets read. A set without rows must not fail it.
-      return true;
-    }
-  });
+type SetRule = PropertyRule | QuantityRule;
+
+/**
+ * Whether `name` is a pattern that may not compile. Comparing one prints a
+ * warning or fails the run, for each row it is compared with. Some plain names
+ * with slashes count as well, which costs time and changes no answer.
+ */
+function mayNotCompile(name: string, kind: TextKind | undefined): boolean {
+  const end = name.lastIndexOf('/');
+  if (kind === 'literal' || (kind === undefined && !name.startsWith('/'))) return false;
+  try {
+    if (kind === 'regex') compileGuardedRegex(name);
+    else compileGuardedRegex(name.slice(1, end), name.slice(end + 1));
+    return false;
+  } catch {
+    // swallow-ok: the caller then reads all sets, and the rule itself warns or fails as it always did
+    return true;
+  }
+}
+
+function askedNames(asking: readonly SetRule[]): NameTest {
   // A model repeats a few set names over all its elements.
   const known = new Map<string, boolean>();
   return (setName) => {
     let asked = known.get(setName);
     if (asked === undefined) {
       if (known.size >= KNOWN_NAMES) known.clear();
-      known.set(setName, (asked = matches(setName)));
+      asked = asking.some((rule) => nameMatches(rule.setName, setName, rule.setNameKind, rule.kind === 'property' ? rule.nameCaseMode : undefined));
+      known.set(setName, asked);
     }
     return asked;
   };
@@ -64,54 +74,40 @@ function namedReads<K extends keyof NamedSetReader>(
 ): () => NamedSetReader[K] {
   let read: NamedSetReader[K];
   let source: unknown, index: unknown, map: unknown;
-  let left = 0;
   return () => {
     const sets = mapOf();
     if (!store.source?.length || !sets) return undefined;
     // @raw-entity-enumeration-ok compares the identity of the index, reads no entity
     const byId = store.entityIndex.byId;
-    if (left <= 0 || source !== store.source || index !== byId || map !== sets) {
+    if (source !== store.source || index !== byId || map !== sets) {
       read = createNamedSetReader(store, { fromSource: true })?.[kind];
       source = store.source; index = byId; map = sets;
-      left = ELEMENTS_PER_READER;
     }
-    left--;
     return read;
   };
 }
 
-/** The sets that `rules` name, for one run over `store`. */
+const ALL_SETS: AskedSetReads = { ownPropertySets: () => undefined, ownQuantitySets: () => undefined, namedOf: (typeSets) => typeSets };
+
+/**
+ * The sets that `rules` name, for one run over `store`. The rules are the
+ * input of the run and must not change while it goes on. With a mutation view
+ * all sets are read, through the view.
+ */
 export function askedSetReads(store: IfcDataStore, rules: readonly FilterRule[], view: MutablePropertyView | undefined): AskedSetReads {
-  const askedProperty = askedNames(rules, 'property');
-  const askedQuantity = askedNames(rules, 'quantity');
+  const asking = rules.flatMap((rule): SetRule[] => (rule.kind === 'property' || rule.kind === 'quantity') && !readsThroughSubject(rule) ? [rule] : []);
+  if (view || asking.some((rule) => mayNotCompile(rule.setName, rule.setNameKind))) return ALL_SETS;
+  const askedProperty = askedNames(asking.filter((rule) => rule.kind === 'property'));
+  const askedQuantity = askedNames(asking.filter((rule) => rule.kind === 'quantity'));
   const properties = namedReads(store, 'propertySets', () => store.onDemandPropertyMap);
   const quantities = namedReads(store, 'quantitySets', () => store.onDemandQuantityMap);
   const ofType = new WeakMap<PsetSets, PsetSets>();
-  const typeClasses = new Map<string, boolean>();
-
-  /** A view lists the sets a type names itself, the file's index only those a relationship gives it. */
-  const isTypeObject = (expressId: number): boolean => {
-    // @raw-entity-enumeration-ok class of the one element being read, in a session without edits
-    const name = store.entityIndex.byId.get(expressId)?.type ?? '';
-    let is = typeClasses.get(name);
-    if (is === undefined) typeClasses.set(name, (is = !name || getInheritanceChainAcrossSchemas(name).includes('IfcTypeObject')));
-    return is;
-  };
-
   return {
-    ownPropertySets(expressId) {
-      // Edits can come while a run pauses, so ask for each element.
-      if (view && (view.hasPendingChanges() || !view.hasPropertyBase() || !view.hasQuantityBase())) return undefined;
-      const sets = properties()?.(expressId, askedProperty) as PsetSets | undefined;
-      if (!view || !sets) return sets;
-      // An unchanged view gives the same rows, except for a complex property: it has a budget for each read, the file one for the whole model.
-      return isTypeObject(expressId) || sets.some((set) => set.properties.some((p) => p.structure === 'complex')) ? undefined : sets;
-    },
-    ownQuantitySets(expressId) {
-      // A view refuses an element whose quantity sets are unreadable or exceed its limits, whatever the rule names.
-      return view ? undefined : quantities()?.(expressId, askedQuantity) as QtySets | undefined;
-    },
+    ownPropertySets: (expressId) => properties()?.(expressId, askedProperty) as PsetSets | undefined,
+    ownQuantitySets: (expressId) => quantities()?.(expressId, askedQuantity) as QtySets | undefined,
     namedOf(typeSets) {
+      // An element without a type brings a new empty list each time.
+      if (typeSets.length === 0) return typeSets;
       let named = ofType.get(typeSets);
       if (!named) ofType.set(typeSets, (named = typeSets.filter((set) => askedProperty(set.name))));
       return named;

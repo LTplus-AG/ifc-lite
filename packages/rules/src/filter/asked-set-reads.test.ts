@@ -95,11 +95,6 @@ describe('records a filter decodes (#15259)', () => {
     expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', ALL), WALLS)).toBeLessThanOrEqual(PER_PSET * WALLS);
   });
 
-  it('does the same through a view without edits', async () => {
-    const store = await parse(manySets());
-    expect(decodedBy(() => evaluateFilterRules('m', store, [property('Pset_WallCommon')], 'AND', { ...ALL, mutationView: viewOf(store) }), WALLS)).toBeLessThanOrEqual(PER_PSET * WALLS);
-  });
-
   it('decodes a set that many elements share a few times, not once per element', async () => {
     const walls = Array.from({ length: 5_000 }, (_, i) => 100 + i);
     const store = await parse([
@@ -302,21 +297,41 @@ describe('a filter that reads sets by name, during and across runs (#15259)', ()
     expect(calls).toBeLessThanOrEqual(14 * WALLS);
   });
 
-  it('reads a complex property through a view with the budget the view gives it', async () => {
-    const long = (n: number) => `#${n}=IFCPROPERTYSINGLEVALUE('Long',$,IFCLABEL('${'u'.repeat(20_000)}'),$);`;
-    const wide = (n: number, member: number) => `#${n}=IFCCOMPLEXPROPERTY('A',$,'U',(${Array(40).fill(`#${member}`).join(',')},#99));`;
-    const store = await parse([
-      "#99=IFCPROPERTYSINGLEVALUE('End',$,IFCLABEL('last'),$);", long(20), wide(21, 20), long(30), wide(31, 30),
-      ...[21, 31].flatMap((complex, i) => [
-        `#${100 + i}=IFCWALL('${guid(100 + i)}',$,'W',$,$,$,$,$,$);`, `#${200 + i}=IFCPROPERTYSET('${guid(200 + i)}',$,'S',$,(#${complex}));`,
-        `#${300 + i}=IFCRELDEFINESBYPROPERTIES('${guid(300 + i)}',$,$,$,(#${100 + i}),#${200 + i});`,
-      ]),
-    ]);
-    const view = viewOf(store);
-    const ids = (mutationView?: MutablePropertyView) => evaluateFilterRules('m', store, [property('S', 'A', { op: 'contains', value: 'uuu' })], 'AND', { ...ALL, mutationView }).map((e) => e.expressId);
-    // The file has one budget for the model, which the first set spends.
-    expect(ids()).toEqual([100]);
-    expect(ids(view)).toEqual([100, 101]);
+  it('leaves the quantity sets of a model from the cache alone when no rule asks for them', async () => {
+    const store = await parse(twoWalls('x'));
+    const map = vi.fn(() => { throw new Error('built'); });
+    Object.defineProperty(store, 'onDemandQuantityMap', { get: map });
+    expect(evaluateFilterRules('m', store, [property('S')], 'AND', ALL)).toHaveLength(2);
+    expect(map).not.toHaveBeenCalled();
+  });
+
+  it('reads through a view what the view gives: an element that stands for another, or the sets of a host', async () => {
+    const store = await parse(twoWalls('x').map((record) => record.replace('(#10,#11)', '(#10)')));
+    const ids = (view: MutablePropertyView, value = 'x') =>
+      evaluateFilterRules('m', store, [property('S', 'A', { op: 'eq', value })], 'AND', { ...ALL, mutationView: view }).map((e) => e.expressId);
+    const alias = viewOf(store);
+    alias.setEntityAlias(11, 10);
+    expect(alias.hasPendingChanges()).toBe(false);
+    expect(ids(alias)).toEqual([10, 11]);
+    alias.setEntityAlias(11, null);
+    expect(ids(alias)).toEqual([10]);
+
+    const host = viewOf(store);
+    host.setOnDemandExtractor((id) => id === 11 ? [{ name: 'S', globalId: guid(21), properties: [{ name: 'A', type: PropertyValueType.String, value: 'host' }] }] : []);
+    expect(ids(host)).toEqual([]);
+    expect(ids(host, 'host')).toEqual([11]);
+  });
+
+  it.each<[string, readonly FilterRule[], number]>([
+    ['reached for each row', [property('/(/')], 4],
+    ['never reached', [property('S'), property('/(/')], 0],
+    ['reached for a row of an element without the first set', [property('Nowhere'), quantity('/(/'), property('/[/')], 4],
+  ])('warns about a pattern that does not compile as often as with all sets read: %s', async (_label, rules, warnings) => {
+    const store = await parse([...twoWalls('x'), `#24=IFCPROPERTYSET('${guid(24)}',$,'Other',$,(#20));`, `#25=IFCRELDEFINESBYPROPERTIES('${guid(25)}',$,$,$,(#10,#11),#24);`]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    evaluateFilterRules('m', store, rules, 'OR', { ...ALL, candidateExpressIds: [10, 11] });
+    expect(warn.mock.calls.filter(([text]) => String(text).includes('invalid name pattern'))).toHaveLength(warnings);
+    warn.mockRestore();
   });
 
   it('has no limit of quantity sets without a view, and keeps the one a view has', async () => {

@@ -109,4 +109,34 @@ describe('a complex property shared by many entities (#7675)', () => {
     expect(createNamedSetReader(store)).toBeUndefined();
     expect(createNamedSetReader(store, { fromSource: true })!.propertySets!(1, common)).toHaveLength(2);
   });
+
+  it('forgets decoded sets beyond a size, but keeps one that the next elements share (#15259)', async () => {
+    // Set 1 is small, sets 2 to 4 hold 30,000 characters each and set 5 holds 90,000. Wall n has set n.
+    const sizes = [10, 30_000, 30_000, 30_000, 90_000];
+    const store = await parse(sizes.flatMap((size, i) => [
+      `#${1 + i}=IFCWALL('W${String(i).padStart(21, '0')}',$,'W',$,$,$,$,$,$);`,
+      `#${10 + i}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${'x'.repeat(size)}'),$);`,
+      `#${20 + i}=IFCPROPERTYSET('P${String(i).padStart(21, '0')}',$,'S',$,(#${10 + i}));`,
+      `#${30 + i}=IFCRELDEFINESBYPROPERTIES('R${String(i).padStart(21, '0')}',$,$,$,(#${1 + i}),#${20 + i});`,
+    ]).join('\n'));
+    const read = (wall: number) => reader.propertySets!(wall, 'S')[0];
+    const reader = createNamedSetReader(store)!;
+    const small = read(1);
+    const large = read(2);
+    expect(read(3)).toBe(read(3));
+    expect(read(1)).toBe(small);
+    read(4);
+    expect(read(2)).not.toBe(large);
+    expect(read(2)).toEqual(large);
+    expect(read(5)).toBe(read(5));
+  });
+
+  it('lets a caller replace a reader, as an ordinary object does', async () => {
+    const reader = createNamedSetReader(await parse(sharedSetFile(3)))!;
+    expect(Object.keys(reader)).toEqual(['propertySets', 'quantitySets']);
+    const own = () => [];
+    reader.propertySets = own;
+    reader.quantitySets = own;
+    expect(reader).toEqual({ propertySets: own, quantitySets: own });
+  });
 });

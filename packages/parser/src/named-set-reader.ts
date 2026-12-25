@@ -12,21 +12,39 @@ import { extractPsetsFromIds } from './on-demand-extractors.js';
 type SetNameQuery = string | ((setName: string) => boolean);
 
 /**
+ * How much a reader keeps before it forgets and starts again: characters of
+ * decoded names and values, and sets passed over. A decoded character can take
+ * 32 bytes, so the first is at most about 2 MB besides one set.
+ */
+const KEPT_CHARACTERS = 65_536;
+const KEPT_DECISIONS = 16_384;
+
+/** The size of a decoded set, in characters. A member and a number count as some. */
+function sizeOf(members: ReadonlyArray<{ name: string; value: unknown; values?: readonly string[] }>): number {
+  let size = 16;
+  for (const { name, value, values } of members) {
+    size += 16 + name.length + (typeof value === 'string' ? value.length : 0);
+    if (values) for (const each of values) size += each.length;
+  }
+  return size;
+}
+
+/**
  * Reads an element's own property and quantity sets of one name, or of the
  * names a function accepts, and may add sets that it cannot tell apart
  * without decoding them. The caller compares the names again.
  */
 export interface NamedSetReader {
   /** Absent when the store has no property sets to read on demand. */
-  readonly propertySets?: (expressId: number, setName: SetNameQuery) => PropertySet[];
+  propertySets?: (expressId: number, setName: SetNameQuery) => PropertySet[];
   /** Absent when the store has no quantity sets to read on demand. */
-  readonly quantitySets?: (expressId: number, setName: SetNameQuery) => QuantitySet[];
+  quantitySets?: (expressId: number, setName: SetNameQuery) => QuantitySet[];
 }
 
 /**
  * A reader for one query over many elements. It reads the name of a set
- * before its members and decodes each set once. It keeps what it decoded, so
- * use one per call and drop it.
+ * before its members, and keeps some of what it decoded for the elements that
+ * share a set. Use one per call and drop it.
  *
  * `undefined` when the sets have to come from `store.getProperties` and
  * `store.getQuantities`: other readers were put there, or the store does
@@ -51,38 +69,62 @@ export function createNamedSetReader(store: IfcDataStore, options?: { fromSource
     return typeof name === 'string' && !(typeof asked === 'string' ? name === asked : asked(name));
   };
 
-  const reader = <T>(sets: Map<number, number[]> | undefined, decode: (setId: number) => T[]) => {
+  const reader = <T>(sets: Map<number, number[]> | undefined, decode: (setId: number) => T[], size: (set: T) => number) => {
     if (!sets?.size) return undefined;
     const decoded = new Map<number, T[]>();
+    let characters = 0;
     /** Per asked name or test, the sets already found to have another. The names themselves are not kept: they can be long. */
     const others = new Map<SetNameQuery, Map<number, boolean>>();
-    return (expressId: number, setName: SetNameQuery): T[] => {
+    let decisions = 0;
+
+    const isOther = (setId: number, setName: SetNameQuery): boolean => {
       let other = others.get(setName);
-      if (!other) others.set(setName, (other = new Map()));
-      const out: T[] = [];
-      for (const setId of new Set(sets.get(expressId))) {
-        let skip = other.get(setId);
-        if (skip === undefined) other.set(setId, (skip = hasOtherName(setId, setName)));
-        if (skip) continue;
-        let found = decoded.get(setId);
-        if (found === undefined) decoded.set(setId, (found = decode(setId)));
-        out.push(...found);
+      let skip = other?.get(setId);
+      if (skip !== undefined) return skip;
+      skip = hasOtherName(setId, setName);
+      if (++decisions > KEPT_DECISIONS) {
+        others.clear();
+        decisions = 1;
+        other = undefined;
       }
+      if (!other) others.set(setName, (other = new Map()));
+      other.set(setId, skip);
+      return skip;
+    };
+    const rowsOf = (setId: number): T[] => {
+      let found = decoded.get(setId);
+      if (found === undefined) {
+        found = decode(setId);
+        const more = found.reduce((sum, set) => sum + size(set), 0);
+        // The newest set stays whatever its size: the next elements may share it.
+        if ((characters += more) > KEPT_CHARACTERS) {
+          decoded.clear();
+          characters = more;
+        }
+        decoded.set(setId, found);
+      }
+      return found;
+    };
+    return (expressId: number, setName: SetNameQuery): T[] => {
+      const out: T[] = [];
+      for (const setId of new Set(sets.get(expressId))) if (!isOther(setId, setName)) out.push(...rowsOf(setId));
       return out;
     };
   };
 
   // Made when first asked for: the maps of a model from the cache are built when they are first read.
-  let properties: Pick<NamedSetReader, 'propertySets'> | undefined;
-  let quantities: Pick<NamedSetReader, 'quantitySets'> | undefined;
-  return {
-    get propertySets() {
-      properties ??= { propertySets: reader(store.onDemandPropertyMap, (id) => extractPsetsFromIds(store, extractor, [id]) as PropertySet[]) };
-      return properties.propertySets;
-    },
-    get quantitySets() {
-      quantities ??= { quantitySets: reader(store.onDemandQuantityMap, (id) => readOccurrenceQuantities(store, [id]) as QuantitySet[]) };
-      return quantities.quantitySets;
-    },
+  const lazily = <K extends keyof NamedSetReader>(kind: K, make: () => NamedSetReader[K]): void => {
+    const set = (value: NamedSetReader[K]): void => {
+      Object.defineProperty(named, kind, { value, writable: true, enumerable: true, configurable: true });
+    };
+    Object.defineProperty(named, kind, {
+      get: () => { const made = make(); set(made); return made; }, set, enumerable: true, configurable: true,
+    });
   };
+  const named: NamedSetReader = {};
+  lazily('propertySets', () => reader(
+    store.onDemandPropertyMap, (id) => extractPsetsFromIds(store, extractor, [id]) as PropertySet[], (set) => sizeOf(set.properties)));
+  lazily('quantitySets', () => reader(
+    store.onDemandQuantityMap, (id) => readOccurrenceQuantities(store, [id]) as QuantitySet[], (set) => sizeOf(set.quantities)));
+  return named;
 }

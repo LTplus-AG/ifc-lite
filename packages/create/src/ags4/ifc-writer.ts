@@ -24,6 +24,7 @@ import { extractAgs4GroundData } from './extract.js';
 import { resolveAgs4Crs } from './crs.js';
 import {
   buildBoreholeCommonPset,
+  buildBoreholeIfcCommonPset,
   buildBoreholeLocationPset,
   buildSamplesPset,
   buildSiteInvestigationPset,
@@ -211,7 +212,16 @@ export function ags4ToIfc(
       creator.setColor(emittedBh.boreholeId, 'BoreholeUnlogged', [0.55, 0.55, 0.58]);
     }
 
-    creator.addIfcPropertySet(emittedBh.boreholeId, buildBoreholeCommonPset(bh));
+    let shallowestWaterDepth: number | undefined;
+    for (let i = 0; i < bhStrikes.length; i += 1) {
+      const d = bhStrikes[i].strikeDepth;
+      if (shallowestWaterDepth === undefined || d < shallowestWaterDepth) shallowestWaterDepth = d;
+    }
+
+    const bhAssemblyPset = buildBoreholeCommonPset(bh);
+    if (bhAssemblyPset) creator.addIfcPropertySet(emittedBh.boreholeId, bhAssemblyPset);
+    const bhIfcCommonPset = buildBoreholeIfcCommonPset(shallowestWaterDepth);
+    if (bhIfcCommonPset) creator.addIfcPropertySet(emittedBh.boreholeId, bhIfcCommonPset);
     creator.addIfcPropertySet(emittedBh.boreholeId, buildBoreholeLocationPset(bh));
 
     const bhQuantities: Array<{ Name: string; Value: number; Kind: 'IfcQuantityLength' }> = [
@@ -221,7 +231,7 @@ export function ags4ToIfc(
       bhQuantities.unshift({ Name: 'Length', Value: bh.effectiveDepth, Kind: 'IfcQuantityLength' });
     }
     creator.addIfcElementQuantity(emittedBh.boreholeId, {
-      Name: 'Qto_BoreholeBaseQuantities',
+      Name: 'AGS4_BoreholeQuantities',
       Quantities: bhQuantities,
     });
 
@@ -232,10 +242,6 @@ export function ags4ToIfc(
     }
     const bhWaterPset = buildWaterLevelsPset(bhStrikes, bhMonitoring, stratumGlobalIdByIndex, bhPipes);
     if (bhWaterPset) creator.addIfcPropertySet(emittedBh.boreholeId, bhWaterPset);
-
-    const shallowestWaterDepth = bhStrikes.length > 0
-      ? Math.min(...bhStrikes.map((s) => s.strikeDepth))
-      : undefined;
 
     const stratumIds: number[] = [];
     const stratumMappings: Ags4StratumMapping[] = [];
@@ -264,7 +270,7 @@ export function ags4ToIfc(
 
       creator.addIfcPropertySet(
         emittedStratum.stratumId,
-        buildStratumCommonPset(stratum, shallowestWaterDepth),
+        buildStratumCommonPset(stratum),
       );
       creator.addIfcPropertySet(
         emittedStratum.stratumId,
@@ -272,14 +278,19 @@ export function ags4ToIfc(
       );
 
       const radius = bh.diameter / 2;
-      const area = Math.PI * radius * radius;
-      const volume = area * stratum.thickness;
+      const planArea = Math.PI * radius * radius;
+      const volume = planArea * stratum.thickness;
       creator.addIfcElementQuantity(emittedStratum.stratumId, {
-        Name: 'Qto_GeotechnicalStratumBaseQuantities',
+        Name: 'Qto_VolumetricStratumBaseQuantities',
+        Quantities: [
+          { Name: 'PlanArea', Value: planArea, Kind: 'IfcQuantityArea' },
+          { Name: 'Volume', Value: volume, Kind: 'IfcQuantityVolume' },
+        ],
+      });
+      creator.addIfcElementQuantity(emittedStratum.stratumId, {
+        Name: 'AGS4_StratumQuantities',
         Quantities: [
           { Name: 'Length', Value: stratum.thickness, Kind: 'IfcQuantityLength' },
-          { Name: 'CrossSectionArea', Value: area, Kind: 'IfcQuantityArea' },
-          { Name: 'NetVolume', Value: volume, Kind: 'IfcQuantityVolume' },
         ],
       });
 

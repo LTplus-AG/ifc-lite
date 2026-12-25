@@ -7,10 +7,16 @@
  * for AGS 4 -> IFC4X3 (`IfcProjectedCRS` + `IfcMapConversion`).
  *
  * Invariant:
- * - No placeholder CRS is ever invented. If neither `options.crs` nor the AGS 4
- *   file declares a grid reference (`LOCA_GREF` / `LOCA_NATD` / `LOCA_LREF`),
- *   `resolveAgs4Crs` returns `null`, no `IfcMapConversion` is emitted, and
- *   borehole local coordinates remain untouched (unshifted).
+ * - No placeholder CRS is ever invented. If neither `options.crs` nor a national
+ *   projected grid reference (`LOCA_GREF`, excluding the official `LOCAL` code)
+ *   is declared, `resolveAgs4Crs` returns `null`, no `IfcMapConversion` is
+ *   emitted, and borehole local coordinates remain untouched (unshifted).
+ *   Local site grids (`LOCA_LREF`) are recorded in `AGS4_Location` without
+ *   emitting `IfcProjectedCRS`.
+ * - National coordinates read their vertical datum from `LOCA_NATD`; local
+ *   coordinates read it from `LOCA_DATM`. A legacy `LOCA_DATM` on national
+ *   coordinates is preserved as a property with a warning, never promoted to
+ *   `IfcProjectedCRS.VerticalDatum` or `IfcProjectedCRS.Name`.
  * - When a CRS IS emitted, rebasing Eastings/Northings into `IfcMapConversion`
  *   keeps local model coordinates near `(0, 0)` while preserving exact world
  *   coordinates (`MapConversion + localPlacement`).
@@ -107,6 +113,40 @@ function normalizeDeclaredCrs(rawGridRef: string, verticalDatum?: string): Omit<
   };
 }
 
+/** Extract grid reference and vertical datum headings from one `LOCA` row per AGS 4 dictionaries. */
+export function extractLocaCrsAndDatum(
+  row: Readonly<Record<string, string>>,
+  hasNational: boolean,
+  locaId: string,
+  line: number,
+  warnings: Ags4Warning[],
+): { gridRef?: string; verticalDatum?: string } {
+  const clean = (value: string | undefined): string | undefined => {
+    const trimmed = value?.trim();
+    return trimmed ? trimmed : undefined;
+  };
+  if (hasNational) {
+    const gridRef = clean(row['LOCA_GREF']);
+    const verticalDatum = clean(row['LOCA_NATD']);
+    const legacyDatm = clean(row['LOCA_DATM']);
+    if (!verticalDatum && legacyDatm) {
+      warnings.push({
+        code: 'AGS4_LEGACY_LOCAL_DATUM',
+        group: 'LOCA',
+        line,
+        message:
+          `LOCA "${locaId}" at line ${line} sets LOCA_DATM ("${legacyDatm}") on national coordinates without LOCA_NATD; `
+          + 'kept as a property in AGS4_Location and not used as IfcProjectedCRS.VerticalDatum.',
+      });
+    }
+    return { gridRef, verticalDatum };
+  }
+  return {
+    gridRef: clean(row['LOCA_LREF']),
+    verticalDatum: clean(row['LOCA_DATM']),
+  };
+}
+
 /**
  * Resolve `IfcProjectedCRS` + `IfcMapConversion` parameters from explicit
  * options or AGS 4 `LOCA` grid reference metadata.
@@ -118,6 +158,13 @@ export function resolveAgs4Crs(
   rebaseCoordinates: boolean,
   warnings: Ags4Warning[],
 ): Ags4CrsResolution | null {
+  const rawGridRef = declaredCrs?.rawGridReference?.trim();
+  const isLocalGridOnly =
+    rawGridRef !== undefined && (
+      rawGridRef.toUpperCase() === 'LOCAL' ||
+      boreholes[0]?.coordinateSource === 'Local'
+    );
+
   const baseCrs = explicitCrs
     ? {
         Name: explicitCrs.Name.trim(),
@@ -127,16 +174,18 @@ export function resolveAgs4Crs(
         MapProjection: explicitCrs.MapProjection,
         MapZone: explicitCrs.MapZone,
       }
-    : declaredCrs?.rawGridReference
-      ? normalizeDeclaredCrs(declaredCrs.rawGridReference, declaredCrs.verticalDatum)
+    : rawGridRef && !isLocalGridOnly
+      ? normalizeDeclaredCrs(rawGridRef, declaredCrs?.verticalDatum)
       : null;
 
   if (!baseCrs || baseCrs.Name === '') {
     warnings.push({
       code: 'AGS4_NO_CRS',
-      message:
-        'No coordinate reference system was declared in LOCA (LOCA_GREF/LOCA_NATD/LOCA_LREF) or options.crs; '
-        + 'IfcProjectedCRS and IfcMapConversion are omitted and coordinates are written directly as authored.',
+      message: isLocalGridOnly
+        ? `LOCA declares local grid reference "${rawGridRef}" rather than a projected CRS; `
+          + 'IfcProjectedCRS and IfcMapConversion are omitted and coordinates are written directly as authored (pass --crs / options.crs to georeference).'
+        : 'No projected coordinate reference system was declared in LOCA (LOCA_GREF) or options.crs; '
+          + 'IfcProjectedCRS and IfcMapConversion are omitted and coordinates are written directly as authored.',
     });
     return null;
   }
@@ -144,8 +193,12 @@ export function resolveAgs4Crs(
   let eastings = 0;
   let northings = 0;
   if (rebaseCoordinates && boreholes.length > 0) {
-    eastings = Math.min(...boreholes.map((b) => b.easting));
-    northings = Math.min(...boreholes.map((b) => b.northing));
+    eastings = boreholes[0].easting;
+    northings = boreholes[0].northing;
+    for (let i = 1; i < boreholes.length; i += 1) {
+      if (boreholes[i].easting < eastings) eastings = boreholes[i].easting;
+      if (boreholes[i].northing < northings) northings = boreholes[i].northing;
+    }
   }
 
   return {

@@ -182,8 +182,28 @@ export function extractSamples(
   return samples;
 }
 
+interface SampleLookupIndex {
+  readonly byBorehole: Map<string, Ags4Sample[]>;
+  readonly byBoreholeAndId: Map<string, Ags4Sample>;
+}
+
+function buildSampleIndex(samples: readonly Ags4Sample[]): SampleLookupIndex {
+  const byBorehole = new Map<string, Ags4Sample[]>();
+  const byBoreholeAndId = new Map<string, Ags4Sample>();
+  for (const sample of samples) {
+    const list = byBorehole.get(sample.locaId);
+    if (list) list.push(sample);
+    else byBorehole.set(sample.locaId, [sample]);
+    if (sample.sampleId) {
+      const key = `${sample.locaId}\0${sample.sampleId}`;
+      if (!byBoreholeAndId.has(key)) byBoreholeAndId.set(key, sample);
+    }
+  }
+  return { byBorehole, byBoreholeAndId };
+}
+
 function findMatchingSample(
-  samples: readonly Ags4Sample[],
+  sampleIndex: SampleLookupIndex,
   locaId: string,
   sampleId: string | undefined,
   sampleRef: string | undefined,
@@ -191,15 +211,18 @@ function findMatchingSample(
   sampleTopDepth: number | undefined,
 ): Ags4Sample | undefined {
   if (sampleId) {
-    const byId = samples.find((s) => s.locaId === locaId && s.sampleId === sampleId);
+    const byId = sampleIndex.byBoreholeAndId.get(`${locaId}\0${sampleId}`);
     if (byId) return byId;
   }
-  return samples.find((s) => {
-    if (s.locaId !== locaId) return false;
+  // Never match on SAMP_TYPE alone (many samples in a borehole share a type like U100 or D).
+  if (!sampleRef && sampleTopDepth === undefined) return undefined;
+  const bhSamples = sampleIndex.byBorehole.get(locaId);
+  if (!bhSamples) return undefined;
+  return bhSamples.find((s) => {
     if (sampleRef && s.reference !== sampleRef) return false;
     if (sampleType && s.sampleType !== sampleType) return false;
     if (sampleTopDepth !== undefined && Math.abs(s.topDepth - sampleTopDepth) > 1e-4) return false;
-    return Boolean(sampleRef || sampleType || sampleTopDepth !== undefined);
+    return true;
   });
 }
 
@@ -212,6 +235,7 @@ export function extractTests(
   warnedUnits: Set<string>,
 ): Ags4TestRecord[] {
   const tests: Ags4TestRecord[] = [];
+  const sampleIndex = buildSampleIndex(samples);
 
   for (const groupName of SUPPORTED_AGS4_TEST_GROUPS) {
     const group = doc.groups.get(groupName);
@@ -268,7 +292,7 @@ export function extractTests(
       const sampleType = nonEmpty(row['SAMP_TYPE']);
       const sampleId = nonEmpty(row['SAMP_ID']);
 
-      const matchedSample = findMatchingSample(samples, locaId, sampleId, sampleRef, sampleType, sampleTopDepth);
+      const matchedSample = findMatchingSample(sampleIndex, locaId, sampleId, sampleRef, sampleType, sampleTopDepth);
       const effectiveDepth = depth ?? matchedSample?.topDepth;
       const matchedStratumIndices = effectiveDepth !== undefined
         ? matchStrataByDepth(strataByBorehole.get(locaId) ?? [], effectiveDepth)

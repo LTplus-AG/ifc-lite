@@ -20,7 +20,7 @@ const CLI_AGS = [
   '"TYPE","ID","X"',
   '"DATA","CLI-01","CLI Bridge Investigation"',
   '"GROUP","LOCA"',
-  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_DATM","LOCA_FDEP"',
+  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_NATD","LOCA_FDEP"',
   '"UNIT","","m","m","","m","","m"',
   '"TYPE","ID","2DP","2DP","X","2DP","X","2DP"',
   '"DATA","BH10","531000.00","181000.00","OSGB36","12.50","ODN","8.00"',

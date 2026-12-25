@@ -113,17 +113,24 @@ export function buildSiteInvestigationPset(
   return { Name: 'AGS4_Investigation', Properties: dedupeProps(props) };
 }
 
-/** Build `Pset_GeotechnicalAssemblyCommon` for an `IfcBorehole`. */
-export function buildBoreholeCommonPset(bh: Ags4Borehole): PropertySetDef {
-  const props: PropertyDef[] = [
-    textProp('BoreHolePurpose', 'SITE_INVESTIGATION'),
-    textProp('Status', 'EXISTING'),
-  ];
+/** Build IFC4X3 `Pset_BoreholeCommon` when groundwater strike depth is known. */
+export function buildBoreholeIfcCommonPset(shallowestWaterDepth: number | undefined): PropertySetDef | null {
+  if (shallowestWaterDepth === undefined || shallowestWaterDepth <= 0) return null;
+  return {
+    Name: 'Pset_BoreholeCommon',
+    Properties: [{ Name: 'GroundwaterDepth', NominalValue: shallowestWaterDepth, Type: 'IfcPositiveLengthMeasure' }],
+  };
+}
+
+/** Build IFC4X3 `Pset_GeotechnicalAssemblyCommon` for an `IfcBorehole` (IfcText properties only). */
+export function buildBoreholeCommonPset(bh: Ags4Borehole): PropertySetDef | null {
+  const props: PropertyDef[] = [];
   const method = bh.typeDescription
     ? `${bh.type ?? ''} (${bh.typeDescription})`.trim()
     : bh.type;
-  if (method) props.push(textProp('Methodology', method));
-  if (bh.remarks) props.push(textProp('Limitations', bh.remarks));
+  if (method) props.push({ Name: 'Methodology', NominalValue: method, Type: 'IfcText' });
+  if (bh.remarks) props.push({ Name: 'Limitations', NominalValue: bh.remarks, Type: 'IfcText' });
+  if (props.length === 0) return null;
   return { Name: 'Pset_GeotechnicalAssemblyCommon', Properties: dedupeProps(props) };
 }
 
@@ -145,8 +152,13 @@ export function buildBoreholeLocationPset(bh: Ags4Borehole): PropertySetDef {
   if (bh.type) props.push(textProp('LOCA_TYPE', bh.type));
   if (bh.typeDescription) props.push(textProp('LOCA_TYPE_Description', bh.typeDescription));
   if (bh.status) props.push(textProp('LOCA_STAT', bh.status));
-  if (bh.gridReference) props.push(textProp('LOCA_GREF', bh.gridReference));
-  if (bh.verticalDatum) props.push(textProp('LOCA_DATM', bh.verticalDatum));
+  if (bh.gridReference) {
+    props.push(textProp(bh.coordinateSource === 'National' ? 'LOCA_GREF' : 'LOCA_LREF', bh.gridReference));
+  }
+  const natd = bh.rawFields['LOCA_NATD']?.trim();
+  const datm = bh.rawFields['LOCA_DATM']?.trim();
+  if (natd) props.push(textProp('LOCA_NATD', natd));
+  if (datm) props.push(textProp('LOCA_DATM', datm));
   if (bh.startDate) props.push(textProp('LOCA_STAR', bh.startDate));
   if (bh.endDate) props.push(textProp('LOCA_ENDD', bh.endDate));
   if (bh.purpose) props.push(textProp('LOCA_PURP', bh.purpose));
@@ -155,22 +167,12 @@ export function buildBoreholeLocationPset(bh: Ags4Borehole): PropertySetDef {
   return { Name: 'AGS4_Location', Properties: dedupeProps(props) };
 }
 
-/** Build `Pset_GeotechnicalStratumCommon` for an `IfcGeotechnicalStratum`. */
-export function buildStratumCommonPset(
-  stratum: Ags4Stratum,
-  shallowestWaterDepth: number | undefined,
-): PropertySetDef {
-  const props: PropertyDef[] = [
-    textProp('Status', 'EXISTING'),
-    { Name: 'IsTopographic', NominalValue: stratum.topDepth <= 1e-6, Type: 'IfcLogical' },
-  ];
-  if (shallowestWaterDepth !== undefined && shallowestWaterDepth <= stratum.baseDepth) {
-    const head = stratum.baseDepth - shallowestWaterDepth;
-    if (head > 0) {
-      props.push({ Name: 'PiezometricHead', NominalValue: head, Type: 'IfcPositiveLengthMeasure' });
-    }
-  }
-  return { Name: 'Pset_GeotechnicalStratumCommon', Properties: dedupeProps(props) };
+/** Build IFC4X3 `Pset_GeotechnicalStratumCommon` for an `IfcGeotechnicalStratum`. */
+export function buildStratumCommonPset(stratum: Ags4Stratum): PropertySetDef {
+  return {
+    Name: 'Pset_GeotechnicalStratumCommon',
+    Properties: [{ Name: 'IsTopographic', NominalValue: stratum.topDepth <= 1e-6, Type: 'IfcLogical' }],
+  };
 }
 
 /** Build `AGS4_Geology` property set for an `IfcGeotechnicalStratum`. */

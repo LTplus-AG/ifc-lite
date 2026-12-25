@@ -21,7 +21,7 @@ const MINI_AGS = [
   '"TYPE","ID","X"',
   '"DATA","P-SDK","SDK Borehole Site"',
   '"GROUP","LOCA"',
-  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_DATM","LOCA_FDEP"',
+  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_NATD","LOCA_FDEP"',
   '"UNIT","","m","m","","m","","m"',
   '"TYPE","ID","2DP","2DP","X","2DP","X","2DP"',
   '"DATA","BH01","2683100.00","1247800.00","EPSG:2056","410.50","LN02","9.00"',

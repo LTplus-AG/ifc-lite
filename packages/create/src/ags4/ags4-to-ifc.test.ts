@@ -19,6 +19,7 @@ import {
   DEFAULT_AGS4_LIMITS,
   USED_AGS4_GROUPS,
   ags4ToIfc,
+  extractAgs4GroundData,
   parseAgs4,
 } from './index.js';
 
@@ -266,7 +267,7 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
 
     // Borehole quantities round-trip.
     const bh01Qsets = extractQuantitiesOnDemand(store, bh01Map.expressId);
-    const bhQto = bh01Qsets.find((q) => q.name === 'Qto_BoreholeBaseQuantities')!;
+    const bhQto = bh01Qsets.find((q) => q.name === 'AGS4_BoreholeQuantities')!;
     expect(bhQto.quantities.find((q) => q.name === 'Length')?.value).toBeCloseTo(12, 6);
     expect(bhQto.quantities.find((q) => q.name === 'Diameter')?.value).toBeCloseTo(0.2, 6);
 
@@ -280,7 +281,7 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
 
     const clayCommon = clayPsets.find((p) => p.name === 'Pset_GeotechnicalStratumCommon')!;
     expect(clayCommon.properties.find((p) => p.name === 'IsTopographic')?.value).toBe(false);
-    expect(clayCommon.properties.find((p) => p.name === 'PiezometricHead')?.value).toBeCloseTo(9.2, 6);
+    expect(clayCommon.properties.find((p) => p.name === 'PiezometricHead')).toBeUndefined();
 
     const claySamples = clayPsets.find((p) => p.name === 'AGS4_Samples')!;
     expect(claySamples.properties.find((p) => p.name === 'Sample_1_Id')?.value).toBe('BH01-S2');
@@ -291,10 +292,12 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     const clayMat = extractMaterialsOnDemand(store, clayStratum.expressId);
     expect(clayMat?.name).toBe('LC - London Clay');
 
-    const clayQto = extractQuantitiesOnDemand(store, clayStratum.expressId)
-      .find((q) => q.name === 'Qto_GeotechnicalStratumBaseQuantities')!;
-    expect(clayQto.quantities.find((q) => q.name === 'Length')?.value).toBeCloseTo(7.8, 6);
-    expect(clayQto.quantities.find((q) => q.name === 'NetVolume')?.value).toBeCloseTo(Math.PI * 0.1 * 0.1 * 7.8, 5);
+    const clayQsets = extractQuantitiesOnDemand(store, clayStratum.expressId);
+    const clayVolQto = clayQsets.find((q) => q.name === 'Qto_VolumetricStratumBaseQuantities')!;
+    expect(clayVolQto.quantities.find((q) => q.name === 'PlanArea')?.value).toBeCloseTo(Math.PI * 0.1 * 0.1, 6);
+    expect(clayVolQto.quantities.find((q) => q.name === 'Volume')?.value).toBeCloseTo(Math.PI * 0.1 * 0.1 * 7.8, 5);
+    const clayLenQto = clayQsets.find((q) => q.name === 'AGS4_StratumQuantities')!;
+    expect(clayLenQto.quantities.find((q) => q.name === 'Length')?.value).toBeCloseTo(7.8, 6);
 
     // Top stratum of BH01 has IsTopographic = true.
     const topStratumCommon = extractPropertiesOnDemand(store, bh01Map.strata[0].expressId)
@@ -348,7 +351,7 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
     expect(locPset.properties.find((p) => p.name === 'ElevationUnit')).toBeUndefined();
   });
 
-  it('uses LOCA_GL and LOCA_DATM when local plan coordinates omit LOCA_LOCZ/LOCA_LDAT', async () => {
+  it('uses LOCA_GL and LOCA_DATM when local plan coordinates omit LOCA_LOCZ', async () => {
     const localWithGl = [
       '"GROUP","LOCA"',
       '"HEADING","LOCA_ID","LOCA_LOCX","LOCA_LOCY","LOCA_GL","LOCA_DATM","LOCA_FDEP"',
@@ -376,6 +379,124 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
       .find((p) => p.name === 'AGS4_Geology')!;
     expect(stratumPset.properties.find((p) => p.name === 'TopElevation')?.value).toBeCloseTo(14.2, 6);
     expect(stratumPset.properties.find((p) => p.name === 'BaseElevation')?.value).toBeCloseTo(10.2, 6);
+  });
+
+  it('enforces AGS 4 datum/CRS headings, IFC4X3 standard pset/qto fidelity, and non-ambiguous sample linking', async () => {
+    // 1a. National coords with LOCA_NATD but no LOCA_GREF must NOT invent an IfcProjectedCRS.
+    const natdOnlyAgs = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_NATD","LOCA_FDEP"',
+      '"UNIT","","m","m","m","","m"',
+      '"TYPE","ID","2DP","2DP","2DP","X","2DP"',
+      '"DATA","BH01","530120.00","180450.00","14.20","OD Newlyn","5.00"',
+    ].join('\n');
+    const natdOnly = ags4ToIfc(natdOnlyAgs, { timestampMs: 1_700_000_000_000 });
+    expect(natdOnly.crs).toBeNull();
+    expect(natdOnly.warnings.some((w) => w.code === 'AGS4_NO_CRS')).toBe(true);
+    expect(natdOnly.boreholes[0].localCoordinates).toEqual([530120, 180450, 14.2]);
+
+    // 1b. National coords with LOCA_GREF + LOCA_NATD + LOCA_DATM use LOCA_NATD as VerticalDatum (not LOCA_DATM).
+    const bothDatumsAgs = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_NATD","LOCA_DATM","LOCA_FDEP"',
+      '"UNIT","","m","m","","m","","","m"',
+      '"TYPE","ID","2DP","2DP","X","2DP","X","X","2DP"',
+      '"DATA","BH01","530120.00","180450.00","OSGB36","14.20","OD Newlyn","LocalSiteDatum","5.00"',
+    ].join('\n');
+    const bothDatums = ags4ToIfc(bothDatumsAgs, { timestampMs: 1_700_000_000_000 });
+    expect(bothDatums.crs?.Name).toBe('EPSG:27700');
+    expect(bothDatums.crs?.VerticalDatum).toBe('OD Newlyn');
+
+    // 1c. National coords with only legacy LOCA_DATM keep it as a property with a warning, not as VerticalDatum.
+    const legacyDatmAgs = [
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_DATM","LOCA_FDEP"',
+      '"UNIT","","m","m","","m","","m"',
+      '"TYPE","ID","2DP","2DP","X","2DP","X","2DP"',
+      '"DATA","BH01","530120.00","180450.00","OSGB36","14.20","ODN","5.00"',
+    ].join('\n');
+    const legacyDatm = ags4ToIfc(legacyDatmAgs, { timestampMs: 1_700_000_000_000 });
+    expect(legacyDatm.crs?.Name).toBe('EPSG:27700');
+    expect(legacyDatm.crs?.VerticalDatum).toBeUndefined();
+    expect(legacyDatm.warnings.some((w) => w.code === 'AGS4_LEGACY_LOCAL_DATUM')).toBe(true);
+
+    // 1d. Official LOCA_GREF=LOCAL and arbitrary local LOCA_LREF do not emit a fake IfcProjectedCRS.
+    const grefLocal = ags4ToIfc(
+      [
+        '"GROUP","LOCA"',
+        '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL"',
+        '"UNIT","","m","m","","m"',
+        '"TYPE","ID","2DP","2DP","X","2DP"',
+        '"DATA","BH01","100.00","200.00","LOCAL","10.00"',
+      ].join('\n'),
+      { timestampMs: 1_700_000_000_000 },
+    );
+    expect(grefLocal.crs).toBeNull();
+    expect(grefLocal.warnings.some((w) => w.code === 'AGS4_NO_CRS')).toBe(true);
+
+    const lrefLocal = ags4ToIfc(
+      [
+        '"GROUP","LOCA"',
+        '"HEADING","LOCA_ID","LOCA_LOCX","LOCA_LOCY","LOCA_LREF","LOCA_LOCZ","LOCA_DATM"',
+        '"UNIT","","m","m","","m",""',
+        '"TYPE","ID","2DP","2DP","X","2DP","X"',
+        '"DATA","BH01","10.00","20.00","Site Grid A","5.00","Anytown datum"',
+      ].join('\n'),
+      { timestampMs: 1_700_000_000_000 },
+    );
+    expect(lrefLocal.crs).toBeNull();
+    expect(lrefLocal.warnings.some((w) => w.code === 'AGS4_NO_CRS')).toBe(true);
+
+    // 2 & 3. Standard IFC4X3 pset/qto fidelity + no invented PiezometricHead.
+    const converted = ags4ToIfc(SAMPLE_AGS, { sourceFileName: 'sample-investigation.ags', timestampMs: 1_700_000_000_000 });
+    const store = await reopenIfc(converted.content);
+    const bh01Map = converted.boreholes.find((b) => b.locaId === 'BH01')!;
+    const bh01Psets = extractPropertiesOnDemand(store, bh01Map.expressId);
+    const bhCommon = bh01Psets.find((p) => p.name === 'Pset_BoreholeCommon');
+    expect(bhCommon?.properties.find((p) => p.name === 'GroundwaterDepth')?.value).toBeCloseTo(2.8, 6);
+
+    const asmCommon = bh01Psets.find((p) => p.name === 'Pset_GeotechnicalAssemblyCommon');
+    expect(asmCommon?.properties.find((p) => p.name === 'BoreHolePurpose')).toBeUndefined();
+    expect(asmCommon?.properties.find((p) => p.name === 'Status')).toBeUndefined();
+    expect(converted.content).toMatch(/IFCPROPERTYSINGLEVALUE\('Methodology',\$,IFCTEXT\(/);
+    expect(converted.content).toMatch(/IFCPROPERTYSINGLEVALUE\('Limitations',\$,IFCTEXT\(/);
+
+    const clayPsets = extractPropertiesOnDemand(store, bh01Map.strata[2].expressId);
+    const clayCommon = clayPsets.find((p) => p.name === 'Pset_GeotechnicalStratumCommon')!;
+    expect(clayCommon.properties.find((p) => p.name === 'PiezometricHead')).toBeUndefined();
+    expect(clayCommon.properties.find((p) => p.name === 'Status')).toBeUndefined();
+
+    const bhQsets = extractQuantitiesOnDemand(store, bh01Map.expressId);
+    expect(bhQsets.find((q) => q.name === 'Qto_BoreholeBaseQuantities')).toBeUndefined();
+    expect(bhQsets.find((q) => q.name === 'AGS4_BoreholeQuantities')).toBeDefined();
+
+    const clayQsets = extractQuantitiesOnDemand(store, bh01Map.strata[2].expressId);
+    expect(clayQsets.find((q) => q.name === 'Qto_GeotechnicalStratumBaseQuantities')).toBeUndefined();
+    const volQto = clayQsets.find((q) => q.name === 'Qto_VolumetricStratumBaseQuantities')!;
+    expect(volQto.quantities.find((q) => q.name === 'PlanArea')?.value).toBeCloseTo(Math.PI * 0.1 * 0.1, 6);
+    expect(volQto.quantities.find((q) => q.name === 'Volume')?.value).toBeCloseTo(Math.PI * 0.1 * 0.1 * 7.8, 5);
+
+    // 4. Test row with only SAMP_TYPE (no SAMP_ID/SAMP_REF/SAMP_TOP) must NOT grab first sample's depth.
+    const typeOnlyTest = extractAgs4GroundData(parseAgs4([
+      '"GROUP","LOCA"',
+      '"HEADING","LOCA_ID","LOCA_LOCX","LOCA_LOCY","LOCA_LOCZ","LOCA_FDEP"',
+      '"UNIT","","m","m","m","m"',
+      '"TYPE","ID","2DP","2DP","2DP","2DP"',
+      '"DATA","BH01","0","0","10","10"',
+      '"GROUP","SAMP"',
+      '"HEADING","LOCA_ID","SAMP_TOP","SAMP_REF","SAMP_TYPE","SAMP_ID"',
+      '"UNIT","","m","","",""',
+      '"TYPE","ID","2DP","X","PA","ID"',
+      '"DATA","BH01","2.50","1","U100","S1"',
+      '"DATA","BH01","6.00","2","U100","S2"',
+      '"GROUP","LNMC"',
+      '"HEADING","LOCA_ID","SAMP_TYPE","LNMC_MC"',
+      '"UNIT","","","%"',
+      '"TYPE","ID","PA","1DP"',
+      '"DATA","BH01","U100","21.0"',
+    ].join('\n')));
+    expect(typeOnlyTest.tests[0].matchedSampleIndex).toBeUndefined();
+    expect(typeOnlyTest.tests[0].depth).toBeUndefined();
   });
 
   describe('one level column for all local-grid boreholes', () => {
@@ -517,11 +638,11 @@ describe('ags4ToIfc — IFC4X3 round-trip, geometry, units, CRS, links, and unus
       'CONFLICTING_CRS',
     );
 
-    // Conflicting vertical datums across boreholes
+    // Conflicting national vertical datums across boreholes
     expectCode(
       [
         '"GROUP","LOCA"',
-        '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_DATM"',
+        '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GL","LOCA_NATD"',
         '"UNIT","","m","m","m",""',
         '"TYPE","ID","2DP","2DP","2DP","X"',
         '"DATA","BH01","10","20","5","ODN"',

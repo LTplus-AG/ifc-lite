@@ -128,7 +128,7 @@ export interface Ags4Document {
   };
 }
 
-/** Optional explicit CRS metadata overriding or supplementing `LOCA_GREF` / `LOCA_DATM`. */
+/** Optional explicit CRS metadata overriding or supplementing `LOCA_GREF` / `LOCA_NATD` / `LOCA_DATM`. */
 export interface Ags4CrsInput {
   /** Projected CRS name (e.g. `EPSG:27700`, `EPSG:2056`). */
   Name: string;

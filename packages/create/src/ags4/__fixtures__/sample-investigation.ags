@@ -47,7 +47,7 @@
 "DATA","2DP","Numeric 2 decimal places"
 
 "GROUP","LOCA"
-"HEADING","LOCA_ID","LOCA_TYPE","LOCA_STAT","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_DATM","LOCA_FDEP","LOCA_STAR","LOCA_ENDD","LOCA_PURP","LOCA_REM"
+"HEADING","LOCA_ID","LOCA_TYPE","LOCA_STAT","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_NATD","LOCA_FDEP","LOCA_STAR","LOCA_ENDD","LOCA_PURP","LOCA_REM"
 "UNIT","","","","m","m","","m","","m","","","",""
 "TYPE","ID","PA","PA","2DP","2DP","X","2DP","X","2DP","DT","DT","X","X"
 "DATA","BH01","CP","FINAL","530120.50","180450.25","OSGB36","14.20","ODN","12.00","2026-06-01","2026-06-02","Foundation design","Dry start; ""good"" recovery"

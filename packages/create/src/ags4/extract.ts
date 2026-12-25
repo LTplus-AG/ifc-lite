@@ -9,6 +9,7 @@
  */
 
 import { resolveAgs4Limits } from './limits.js';
+import { extractLocaCrsAndDatum } from './crs.js';
 import { convertLengthToMeters } from './units.js';
 import { selectGroundLevelHeading } from './ground-level.js';
 import { extractStrata } from './extract-strata.js';
@@ -277,12 +278,7 @@ export function extractAgs4GroundData(
       }
     }
 
-    const gridRef = hasNational
-      ? (nonEmpty(row['LOCA_GREF']) ?? nonEmpty(row['LOCA_NATD']))
-      : nonEmpty(row['LOCA_LREF']);
-    const verticalDatum = hasNational
-      ? nonEmpty(row['LOCA_DATM'])
-      : (nonEmpty(row['LOCA_LDAT']) ?? nonEmpty(row['LOCA_DATM']));
+    const { gridRef, verticalDatum } = extractLocaCrsAndDatum(row, hasNational, locaId, line, warnings);
 
     if (gridRef) {
       if (declaredGridRef !== undefined && declaredGridRef.toUpperCase() !== gridRef.toUpperCase()) {

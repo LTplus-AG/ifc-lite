@@ -265,7 +265,7 @@ async function remeshHeld(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
 ): Promise<RemeshOutcome> {
   const start = performance.now();
-  const waitScene = awaitStoredSceneForRemesh(get, modelId);
+  const waitScene = awaitStoredSceneForRemesh(modelId);
   if (waitScene && await waitScene === 'stale') return { status: 'stale' };
   const state = get(), model = state.models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return { status: 'stale' };

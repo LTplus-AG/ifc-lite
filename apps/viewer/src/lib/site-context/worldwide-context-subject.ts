@@ -6,13 +6,13 @@ import { resolveTransformOperation } from '@ifc-lite/geo';
 import { matchContextSubject, type ContextSnapshot, type SiteContextLayer } from '@ifc-lite/site-context';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { awaitTargetStoredSceneRead } from '@/lib/geometry-backing/hydrate-stored-model';
+import { storedSceneReadFor } from '@/lib/geometry-backing/stored-scene-read';
 import { useViewerStore } from '@/store';
 import { modelPlacement } from './site-context-anchor';
 import { modelFootprint } from './site-context-subject';
 
 export async function markWorldwideSubject(snapshot: ContextSnapshot, layer: SiteContextLayer, modelId: string): Promise<void> {
-  const unread = awaitTargetStoredSceneRead(useViewerStore.getState, modelId);
+  const unread = storedSceneReadFor(modelId);
   if (unread) {
     try { await unread; } catch (error) {
       if (error instanceof ModelShapesUnreadableError) {

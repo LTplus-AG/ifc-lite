@@ -33,6 +33,18 @@ const EXCLUDED_PACKAGES = new Map([
   ['packages/source-fixture', 'aliases workspace sibling @ifc-lite/plugin-api to src/'],
 ]);
 
+const LEGACY_PKG_ONLY = new Set([
+  'apps/viewer-embed',
+  'packages/cli',
+  'packages/data',
+  'packages/ids',
+  'packages/ids-agent',
+  'packages/ids-authoring',
+  'packages/mcp',
+  'packages/parser',
+  'packages/sdk',
+]);
+
 const CONFIG_CANDIDATES = ['vitest.config.ts', 'vitest.config.mjs', 'vitest.config.js'];
 
 function findVitestConfig(dir) {
@@ -112,6 +124,7 @@ test('adopted vitest configs externalize built workspace siblings without extern
     const siblingDistEntry = `${REPO_ROOT_POSIX}packages/${otherSibling}/dist/index.js`;
     const siblingDistNested = `${REPO_ROOT_POSIX}packages/${otherSibling}/dist/nested/helper.js`;
     const wasmPkgEntry = `${REPO_ROOT_POSIX}packages/wasm/pkg/ifc-lite.js`;
+    const wasmPkgDiffEntry = `${REPO_ROOT_POSIX}packages/wasm/pkg-diff/ifc-lite-diff.js`;
 
     assert.ok(
       matchesExternal(external, siblingDistEntry),
@@ -125,6 +138,12 @@ test('adopted vitest configs externalize built workspace siblings without extern
       matchesExternal(external, wasmPkgEntry),
       `${pkg.rel}: external pattern must match built wasm bundle ${wasmPkgEntry}`,
     );
+    if (!LEGACY_PKG_ONLY.has(pkg.rel)) {
+      assert.ok(
+        matchesExternal(external, wasmPkgDiffEntry),
+        `${pkg.rel}: external pattern must match secondary wasm bundle ${wasmPkgDiffEntry}`,
+      );
+    }
 
     const ownSrc = `${REPO_ROOT_POSIX}${pkg.rel}/src/index.ts`;
     const ownTest = `${REPO_ROOT_POSIX}${pkg.rel}/test/sample.test.ts`;

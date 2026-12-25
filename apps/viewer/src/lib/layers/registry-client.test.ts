@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeLayerId, type IfcxFile } from '@ifc-lite/ifcx';
+import { BrowserLayerStore } from './browser-store.js';
 import { LayerRegistryClient, RegistryError } from './registry-client.js';
 
 type FetchImpl = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -247,6 +248,65 @@ test('pullLayer and pushLayer keep every digit of large integers (#15106)', asyn
       assert.equal(posted.length, 1);
       assert.ok(posted[0].includes(`"bsi::ifc::prop::NumberOfStoreys":${BIG}`), posted[0]);
       assert.ok(!posted[0].includes('1234567890123456800'), posted[0]);
+    },
+  );
+});
+
+test('pullLayer, BrowserLayerStore (structuredClone), and pushLayer preserve legacy numeric typed records (#15106)', async () => {
+  const ROUND_TRIP = 1234567890123456800;
+  const legacyBase: IfcxFile = {
+    header: {
+      id: '',
+      ifcxVersion: 'ifcx_alpha',
+      dataVersion: '1',
+      author: 'a',
+      timestamp: '2026-12-24T00:00:00Z',
+    },
+    imports: [],
+    schemas: {},
+    data: [
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+          'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+          'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+        },
+      },
+    ],
+  };
+  const legacyId = computeLayerId(JSON.parse(JSON.stringify(legacyBase)) as IfcxFile);
+  const legacyWire = JSON.stringify({ ...legacyBase, header: { ...legacyBase.header, id: legacyId } });
+  const posted: string[] = [];
+
+  await withMockFetch(
+    async (_, init) => {
+      if (init?.method === 'POST') {
+        posted.push(String(init.body ?? ''));
+        return new Response(JSON.stringify({ id: legacyId }), { status: 201 });
+      }
+      return new Response(legacyWire, { status: 200 });
+    },
+    async () => {
+      const client = new LayerRegistryClient(BASE);
+      const pulled = await client.pullLayer(legacyId);
+      assert.equal(computeLayerId(pulled), legacyId);
+
+      // BrowserLayerStore verifies computeLayerId and runs structuredClone on store and load.
+      const store = await BrowserLayerStore.open();
+      assert.equal(store.storeLayer(pulled), legacyId);
+      const cloned = store.loadLayer(legacyId);
+      assert.equal(computeLayerId(cloned), legacyId);
+      assert.deepEqual(cloned.data[0].attributes, {
+        'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+        'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+        'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+      });
+
+      await client.pushLayer(cloned);
+      assert.equal(posted.length, 1);
+      assert.ok(posted[0].includes(`"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${ROUND_TRIP}}`), posted[0]);
+      assert.ok(posted[0].includes(`"bsi::ifc::prop::Count":{"type":"IfcInteger","value":${ROUND_TRIP}}`), posted[0]);
     },
   );
 });

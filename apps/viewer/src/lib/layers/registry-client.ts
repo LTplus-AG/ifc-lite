@@ -13,7 +13,7 @@
  * preview flag, and per-conflict resolutions.
  */
 
-import { parseIfcxJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
+import { parseIfcxLayerJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MergeConflict, MergePlan, RefEntry } from '@ifc-lite/merge';
 import { collabServerUrl } from '@/lib/collab/config';
 
@@ -159,7 +159,7 @@ export class LayerRegistryClient {
   }
 
   pullLayer(id: string): Promise<IfcxFile> {
-    return this.request('GET', `/layers/${encodeURIComponent(id)}`, undefined, { parse: parseIfcxJson });
+    return this.request('GET', `/layers/${encodeURIComponent(id)}`, undefined, { parse: parseIfcxLayerJson });
   }
 
   pushLayer(file: IfcxFile): Promise<{ id: string }> {

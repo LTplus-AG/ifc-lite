@@ -5,16 +5,17 @@
 /** #15106: IFCX layer files keep every digit of integers beyond 2^53. */
 
 import * as http from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { initDiff } from '@ifc-lite/diff';
+import { computeLayerId, type IfcxFile } from '@ifc-lite/ifcx';
 import { diffLayerStacks } from '@ifc-lite/merge';
 import { layerBakeCommand } from './layer-history.js';
 import { publishLayer } from './layer-publish.js';
 import { pushToRegistry, registryApiBase } from './layer-push.js';
-import { loadLayer, openStore, readIfcxFile } from './layer-store.js';
+import { loadLayer, openStore, readIfcxFile, storeLayer } from './layer-store.js';
 import { createRef, moveRef } from './ref.js';
 
 const BIG = '1234567890123456789';
@@ -217,5 +218,61 @@ describe('IFCX layer files keep every digit of large integers (#15106)', () => {
     });
     expect(derivedPub.layerId).toBe(plainPub.layerId);
     expect(loadLayer(derivedStore, derivedPub.layerId).data[0].attributes).toEqual({ 'bsi::ifc::prop::Tag': typed });
+  });
+
+  it('loads pre-#15106 stored layers and new numeric typed records on v5a and Count keys without bypassing integrity (#15106)', () => {
+    const dir = makeDir();
+    const store = openStore(join(dir, '.ifc-lite'));
+    const ROUND_TRIP = 1234567890123456800;
+
+    // 1. Legacy layer file written by JSON.stringify before #15106 with numeric IfcInteger values.
+    const legacyBase: IfcxFile = {
+      header: {
+        id: '',
+        ifcxVersion: 'ifcx_alpha',
+        dataVersion: '1',
+        author: 'alice',
+        timestamp: '2026-12-24T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        {
+          path: 'w',
+          attributes: {
+            'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+            'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+            'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+          },
+        },
+      ],
+    };
+    const legacyId = computeLayerId(JSON.parse(JSON.stringify(legacyBase)) as IfcxFile);
+    const legacyFile: IfcxFile = { ...legacyBase, header: { ...legacyBase.header, id: legacyId } };
+    const hex = legacyId.slice('blake3:'.length);
+    mkdirSync(join(store.dir, 'layers'), { recursive: true });
+    const legacyPath = join(store.dir, 'layers', `${hex}.ifcx`);
+    writeFileSync(legacyPath, `${JSON.stringify(legacyFile, null, 2)}\n`, 'utf-8');
+
+    const loadedLegacy = loadLayer(store, legacyId);
+    expect(loadedLegacy.data[0].attributes).toEqual({
+      'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+      'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+      'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+    });
+
+    // 2. New in-memory IfcxFile with numeric typed records round-trips through storeLayer -> loadLayer.
+    const freshStore = openStore(join(makeDir(), '.ifc-lite'));
+    storeLayer(freshStore, structuredClone(legacyFile));
+    const reloadedFresh = loadLayer(freshStore, legacyId);
+    expect(reloadedFresh.data[0].attributes).toEqual(loadedLegacy.data[0].attributes);
+
+    // 3. Integrity verification is NOT bypassed: mutating the stored file to quoted string fails loadLayer.
+    writeFileSync(
+      legacyPath,
+      readFileSync(legacyPath, 'utf-8').replace(String(ROUND_TRIP), `"${ROUND_TRIP}"`),
+      'utf-8',
+    );
+    expect(() => loadLayer(store, legacyId)).toThrow(/integrity verification/i);
   });
 });

@@ -180,4 +180,80 @@ describe('layer registry preserves large integers (#15106)', () => {
     expect(pulledText).toContain(`"bsi::ifc::prop::Count":{"type":"IfcInteger","value":"${BIG}"}`);
     expect(pulledText).toContain(`"bsi::ifc::prop::NumberOfStoreys":{"type":"IfcInteger","value":"${BIG}"}`);
   });
+
+  it('HTTP and FsLayerRegistry preserve pre-#15106 numeric typed records on v5a and Count keys without bypassing integrity (#15106)', async () => {
+    const dir = tmpDir();
+    const ROUND_TRIP = 1234567890123456800;
+    const bare: IfcxFile = {
+      header: {
+        id: '',
+        ifcxVersion: 'ifcx_alpha',
+        dataVersion: '1',
+        author: 'alice',
+        timestamp: '2026-12-24T00:00:00Z',
+      },
+      imports: [],
+      schemas: {},
+      data: [
+        {
+          path: 'w',
+          attributes: {
+            'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+            'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+            'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+          },
+        },
+      ],
+    };
+    const manifest = createProvenanceManifest({
+      author: { kind: 'human', principal: 'alice' },
+      intent: 'legacy numeric typed records',
+      base: null,
+      created: '2026-12-24T00:00:00Z',
+    });
+    const withManifest = setProvenance(bare, manifest);
+    const legacyId = computeLayerId(JSON.parse(JSON.stringify(withManifest)) as IfcxFile);
+    const legacyLayer: IfcxFile = { ...withManifest, header: { ...withManifest.header, id: legacyId } };
+    const legacyWire = JSON.stringify(legacyLayer);
+
+    handle = await startCollabServer({
+      port: 0,
+      layerRegistry: { store: new FsLayerRegistry(dir) },
+      authorizeRegistry: null,
+    });
+    const { port } = handle.httpServer.address() as { port: number };
+    const api = `http://127.0.0.1:${port}/api/v1`;
+
+    // Push legacy wire JSON over HTTP and verify reload + GET preserve numeric form and blake3 ID.
+    const pushed = await fetch(`${api}/layers`, { method: 'POST', body: legacyWire });
+    expect(pushed.status).toBe(201);
+
+    const reopened = new FsLayerRegistry(dir);
+    const reloaded = reopened.loadLayer(legacyId);
+    expect(computeLayerId(reloaded)).toBe(legacyId);
+    expect(reloaded.data[0].attributes).toEqual({
+      'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: ROUND_TRIP },
+      'bsi::ifc::prop::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+      'user::Count': { type: 'IfcInteger', value: ROUND_TRIP },
+    });
+
+    const pulled = await fetch(`${api}/layers/${encodeURIComponent(legacyId)}`);
+    expect(pulled.status).toBe(200);
+    const pulledText = await pulled.text();
+    expect(pulledText).toContain(`"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${ROUND_TRIP}}`);
+    expect(pulledText).toContain(`"bsi::ifc::prop::Count":{"type":"IfcInteger","value":${ROUND_TRIP}}`);
+
+    // A quoted copy claiming the legacy numeric ID must still fail integrity verification (409).
+    const forged = await fetch(`${api}/layers`, {
+      method: 'POST',
+      body: legacyWire.replace(String(ROUND_TRIP), `"${ROUND_TRIP}"`),
+    });
+    expect(forged.status).toBe(409);
+
+    // Direct storeLayer -> loadLayer for an in-memory numeric typed record also passes integrity.
+    const directDir = tmpDir();
+    const directStore = new FsLayerRegistry(directDir);
+    expect(directStore.storeLayer(structuredClone(legacyLayer))).toBe(legacyId);
+    expect(computeLayerId(new FsLayerRegistry(directDir).loadLayer(legacyId))).toBe(legacyId);
+  });
 });

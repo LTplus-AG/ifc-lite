@@ -14,9 +14,7 @@
  */
 
 import { PropertyValueType, holdsInteger, largeIntegerDigits, type PropertyValue } from '@ifc-lite/data';
-import { PARAM_BAKED, paramRecord } from './param/inputs-hash.js';
-import { EXPORTED_VALUES_PREFIX, USER_PREFIX } from './param/parameter-values.js';
-import { isQuantityProperty } from './quantity-records.js';
+import { EXPORTED_VALUES_PREFIX, isQuantityProperty, PARAM_BAKED, paramRecord, USER_PREFIX } from './integer-json-constants.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey, type IfcxFile, type TypedPropertyValue } from './types.js';
 
 /** An integer property beyond 2^53 whose exported value is, or will be read as, a rounded number. */
@@ -102,7 +100,7 @@ function namesQuantity(key: string): boolean {
 }
 
 /** Only for the keys this module writes: a foreign attribute goes back in the form it had, with its number as a double. */
-function keepPropertyDigits(attributes: Record<string, unknown>, marker: string): void {
+function keepPropertyDigits(attributes: Record<string, unknown>, marker: string, preserveRoundTripTypedNumbers: boolean): void {
   const digitsOf = (value: unknown): string | null =>
     typeof value === 'string' && value.startsWith(marker) ? value.slice(marker.length) : null;
   for (const key of Object.keys(attributes)) {
@@ -114,7 +112,13 @@ function keepPropertyDigits(attributes: Record<string, unknown>, marker: string)
     // Quantities are doubles: a bare number under a pset-qualified key, and one under a flat key with a quantity name.
     if (bare !== null && holdsBare && !namesQuantity(key)) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
     else if (isTypedPropertyValue(value) && holdsInteger(value.type) && !v5a?.setName.startsWith('Qto_')) {
-      value.value = digitsOf(value.value) ?? value.value;
+      const digits = digitsOf(value.value);
+      // For content-addressed layers (#15106), keep unquoted typed numbers whose JSON spelling
+      // already round-trips through `Number` (`String(Number(d)) === d`, e.g. pre-#15106 stored
+      // layers written by `JSON.stringify`) as numbers so their `blake3` layer ID stays identical.
+      if (digits !== null && (!preserveRoundTripTypedNumbers || String(Number(digits)) !== digits)) {
+        value.value = digits;
+      }
     }
   }
 }
@@ -135,8 +139,7 @@ export function bakedNodePaths(data: readonly ({ path?: unknown; attributes?: un
   );
 }
 
-/** `JSON.parse` for an IFCX document that keeps the digits of property integers beyond 2^53. Throws what `JSON.parse` throws. */
-export function parseIfcxJson(text: string): unknown {
+function parseIfcxJsonInternal(text: string, preserveRoundTripTypedNumbers: boolean): unknown {
   const marker = newMarker();
   const marked = MAY_HOLD_LARGE_INTEGER.test(text) ? markLargeIntegers(text, marker) : null;
   if (marked === null) return JSON.parse(text);
@@ -148,11 +151,29 @@ export function parseIfcxJson(text: string): unknown {
     const baked = bakedNodePaths(nodes);
     for (const node of nodes) {
       const attributes = paramRecord(node?.attributes);
-      if (attributes && !baked.has(node?.path)) keepPropertyDigits(attributes, marker);
+      if (attributes && !baked.has(node?.path)) keepPropertyDigits(attributes, marker, preserveRoundTripTypedNumbers);
     }
   }
   toNumbers(holder, marker);
   return holder.document;
+}
+
+/** `JSON.parse` for an IFCX document that keeps the digits of property integers beyond 2^53. Throws what `JSON.parse` throws. */
+export function parseIfcxJson(text: string): unknown {
+  return parseIfcxJsonInternal(text, false);
+}
+
+/**
+ * `JSON.parse` for a content-addressed IFCX layer document (#15106).
+ *
+ * Preserves bare large-integer digits on `bsi::ifc::prop::*` and `user::*` keys,
+ * quoted large-integer strings, and non-round-trippable unquoted typed integers,
+ * while keeping unquoted typed integer numbers whose JSON spelling already
+ * round-trips through JS `Number` (`String(Number(d)) === d`) numeric so stored
+ * pre-#15106 layers keep their original `blake3` layer ID.
+ */
+export function parseIfcxLayerJson(text: string): unknown {
+  return parseIfcxJsonInternal(text, true);
 }
 
 /** Canonical JSON integer literal for an in-memory large integer carried under a bare-value property key, or `null`. */

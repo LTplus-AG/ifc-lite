@@ -27,7 +27,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { blake3Digest, computeLayerId, computeStackHash, parseIfcxJson as parseIfcxDocument, stringifyIfcx } from '@ifc-lite/ifcx';
+import { blake3Digest, computeLayerId, computeStackHash, parseIfcxLayerJson as parseIfcxDocument, stringifyIfcx } from '@ifc-lite/ifcx';
 import type { RefEntry } from '@ifc-lite/merge';
 import { fatal, getFlag } from '../output.js';
 

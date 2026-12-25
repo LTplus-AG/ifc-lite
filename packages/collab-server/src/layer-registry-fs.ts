@@ -32,7 +32,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { parseIfcxJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
+import { parseIfcxLayerJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import type { RefEntry } from '@ifc-lite/merge';
 import {
   assertPushableLayer,
@@ -176,7 +176,7 @@ export class FsLayerRegistry implements LayerRegistryStore {
     const file = this.layerFile(layerId);
     if (file !== undefined) {
       try {
-        return parseIfcxJson(fs.readFileSync(file, 'utf8')) as IfcxFile;
+        return parseIfcxLayerJson(fs.readFileSync(file, 'utf8')) as IfcxFile;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }

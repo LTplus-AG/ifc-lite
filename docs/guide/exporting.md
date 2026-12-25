@@ -1291,10 +1291,13 @@ only as a rounded number.
 `user::*` keys, and integer records under pset-qualified keys. Quantities, also
 those under a flat key such as `bsi::ifc::prop::Count`, and values under any
 other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
-`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. The
-`ifc-lite layer` commands and the layer registry use `JSON.parse`, so a layer
-keeps the digits of a pset-qualified property, but not those of a flat one
-([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
+`parseIfcx`, `parseFederatedIfcx` and `exportIfcxToStep` use it. For
+content-addressed layer files, `parseIfcxLayerJson` (used by `ifc-lite layer`,
+the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
+`canonicalizeLayer`) keeps the digits of bare flat/user integers, quoted integer
+records, and non-round-trippable unquoted typed integers while preserving
+unquoted typed numbers whose JSON spelling already round-trips through JS
+`Number` so existing stored layers keep their `blake3` layer IDs.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

@@ -22,7 +22,7 @@ import {
   computeLayerId,
   computeStackHash,
   createProvenanceManifest,
-  parseIfcxJson,
+  parseIfcxLayerJson,
   setProvenance,
   stringifyIfcx,
   IFCX_VERSION,
@@ -73,7 +73,7 @@ export async function buildDemoLayerFiles(signal?: AbortSignal): Promise<File[]>
   const res = await fetch(SAMPLE_PATH, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`demo stack fetch failed: ${res.status} ${SAMPLE_PATH}`);
   const baseText = await res.text();
-  const base = parseIfcxJson(baseText) as IfcxFile;
+  const base = parseIfcxLayerJson(baseText) as IfcxFile;
   const baseId = base.header.id;
 
   const agentPass = publishable(

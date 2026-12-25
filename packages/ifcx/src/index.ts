@@ -35,7 +35,7 @@ export { detectFormat } from './detect-format.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
-export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
+export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
 export { parseBakedName } from './param/export-meshes.js';
@@ -72,9 +72,9 @@ export {
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
-export { ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type RoundedInteger } from './integer-json.js';
+export { ifcxPropertyValue, integerRounding, parseIfcxJson, parseIfcxLayerJson, stringifyIfcx, type RoundedInteger } from './integer-json.js';
 export { extractEntities } from './entity-extractor.js';
-export { extractProperties, isQuantityProperty } from './property-extractor.js';
+export { extractProperties } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';
 export {
   extractPointClouds,

@@ -45,6 +45,11 @@ export function detachFromEntityListRel(
   }
 }
 
+export interface RelMetaAttrs {
+  readonly nameToken: string;
+  readonly descToken: string;
+}
+
 /**
  * Add a six-attribute association/definition relation linking `entityId` to `targetId`.
  *
@@ -57,6 +62,7 @@ export function attachSimpleRel(
   entityId: number,
   targetId: number,
   seedTag: string,
+  attrs?: RelMetaAttrs,
 ): void {
   if (relType === 'IFCRELDEFINESBYTYPE') {
     for (const record of ws.records.values()) {
@@ -74,32 +80,29 @@ export function attachSimpleRel(
   }
   const relId = ws.allocateId();
   const guid = deterministicGlobalId(`git-merge:${relType}:${seedTag}:${relId}`);
+  const name = attrs?.nameToken ?? '$';
+  const desc = attrs?.descToken ?? '$';
   ws.records.set(relId, {
     id: relId,
     type: relType,
-    body: `'${guid}',${ownerHistorySlot(ws)},$,$,(#${entityId}),#${targetId}`,
+    body: `'${guid}',${ownerHistorySlot(ws)},${name},${desc},(#${entityId}),#${targetId}`,
   });
 }
 
-/** Rewire an entity's spatial container/aggregation parent cleanly. */
+/** Rewire an entity's spatial parent for one specific `SpatialRelType` (`B3`: never wipes sibling rel types). */
 export function setSpatialParent(
   ws: StepMutationWorkspace,
   childId: number,
   parentId: number | null,
   relType: SpatialRelType,
   seedTag: string,
+  attrs?: RelMetaAttrs,
 ): void {
+  const listIdx = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 4 : 5;
   for (const [relId, record] of [...ws.records.entries()]) {
-    if (
-      record.type !== 'IFCRELCONTAINEDINSPATIALSTRUCTURE' &&
-      record.type !== 'IFCRELAGGREGATES' &&
-      record.type !== 'IFCRELNESTS'
-    ) {
-      continue;
-    }
+    if (record.type !== relType) continue;
     const slots = parseStepRecordSlots(record);
     if (slots.length < 6) continue;
-    const listIdx = record.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 4 : 5;
     const children = slotRefList(slots[listIdx]);
     if (!children || !children.includes(childId)) continue;
     const kept = children.filter((id) => id !== childId);
@@ -113,7 +116,7 @@ export function setSpatialParent(
   if (parentId === null) return;
 
   const parentSlotIdx = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 5 : 4;
-  const childSlotIdx = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 4 : 5;
+  const childSlotIdx = listIdx;
   for (const record of ws.records.values()) {
     if (record.type !== relType) continue;
     const slots = parseStepRecordSlots(record);
@@ -130,10 +133,36 @@ export function setSpatialParent(
 
   const relId = ws.allocateId();
   const guid = deterministicGlobalId(`git-merge:spatial:${seedTag}:${relId}`);
+  const name = attrs?.nameToken ?? '$';
+  const desc = attrs?.descToken ?? '$';
   const body = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE'
-    ? `'${guid}',${ownerHistorySlot(ws)},$,$,(#${childId}),#${parentId}`
-    : `'${guid}',${ownerHistorySlot(ws)},$,$,#${parentId},(#${childId})`;
+    ? `'${guid}',${ownerHistorySlot(ws)},${name},${desc},(#${childId}),#${parentId}`
+    : `'${guid}',${ownerHistorySlot(ws)},${name},${desc},#${parentId},(#${childId})`;
   ws.records.set(relId, { id: relId, type: relType, body });
+}
+
+/** Reorder `IFCRELNESTS.RelatedObjects` (ordered LIST, `B1`) on `parentId` to match `desiredChildIds`. */
+export function reorderNestsRelation(
+  ws: StepMutationWorkspace,
+  parentId: number,
+  desiredChildIds: readonly number[],
+): void {
+  const rank = new Map<number, number>();
+  desiredChildIds.forEach((id, idx) => rank.set(id, idx));
+  for (const record of ws.records.values()) {
+    if (record.type !== 'IFCRELNESTS') continue;
+    const slots = parseStepRecordSlots(record);
+    if (slots.length < 6 || slotRefId(slots[4]) !== parentId) continue;
+    const current = slotRefList(slots[5]);
+    if (!current || current.length <= 1) continue;
+    const ordered = [...current].sort((a, b) => {
+      const ra = rank.get(a) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+    slots[5] = formatRefList(ordered);
+    record.body = slots.join(',');
+  }
 }
 
 /** Update or clear the relation linking `hostId` to an opening or projection. */
@@ -143,6 +172,7 @@ export function setFeatureHost(
   featureId: number,
   hostId: number | null,
   seedTag: string,
+  attrs?: RelMetaAttrs,
 ): void {
   for (const [relId, record] of [...ws.records.entries()]) {
     if (record.type !== relType) continue;
@@ -156,7 +186,7 @@ export function setFeatureHost(
   ws.records.set(relId, {
     id: relId,
     type: relType,
-    body: `'${guid}',${ownerHistorySlot(ws)},$,$,#${hostId},#${featureId}`,
+    body: `'${guid}',${ownerHistorySlot(ws)},${attrs?.nameToken ?? '$'},${attrs?.descToken ?? '$'},#${hostId},#${featureId}`,
   });
 }
 
@@ -166,6 +196,7 @@ export function setFillOpening(
   fillerId: number,
   openingId: number | null,
   seedTag: string,
+  attrs?: RelMetaAttrs,
 ): void {
   for (const [relId, record] of [...ws.records.entries()]) {
     if (record.type !== 'IFCRELFILLSELEMENT') continue;
@@ -178,7 +209,7 @@ export function setFillOpening(
   ws.records.set(relId, {
     id: relId,
     type: 'IFCRELFILLSELEMENT',
-    body: `'${guid}',${ownerHistorySlot(ws)},$,$,#${openingId},#${fillerId}`,
+    body: `'${guid}',${ownerHistorySlot(ws)},${attrs?.nameToken ?? '$'},${attrs?.descToken ?? '$'},#${openingId},#${fillerId}`,
   });
 }
 

@@ -15,6 +15,7 @@
  *    `1` conflict).
  */
 
+import { readFile } from 'node:fs/promises';
 import {
   diffModels,
   identityMapFromContentMatches,
@@ -24,9 +25,6 @@ import {
 } from '@ifc-lite/diff';
 import {
   planFromStates,
-  type ComponentSnapshot,
-  type MergeConflict,
-  type MergeConflictKind,
   type MergePlanStats,
 } from '@ifc-lite/merge';
 import { extractLengthUnitScale } from '@ifc-lite/parser';
@@ -39,7 +37,6 @@ import {
   GitIfcInputError,
   parseGitStepBytes,
   readBoundedIfcBytes,
-  sanitizeTerminalText,
   type LoadedGitStepModel,
 } from './errors.js';
 import { buildStyledItemIndex, renumberRecordsSequential, type MutableStepRecord } from './step-graph.js';
@@ -51,8 +48,15 @@ import {
 } from './step-merge-conflicts.js';
 import { assertSameUnits } from './step-merge-contexts.js';
 import { planExtraRelationsAndGeoref } from './step-merge-extra-rels.js';
-import { buildMergeModelContext, type MergeModelContext } from './step-merge-state.js';
-import { formatComponentKeyForDisplay } from './step-merge-state-relations.js';
+import { buildMergeModelContext } from './step-merge-state.js';
+import {
+  buildConflictReports,
+  formatGitMergeConflicts,
+  type GitMergeConflictReport,
+} from './step-merge-report.js';
+import { verifyMergeResult } from './step-merge-verify.js';
+
+export { formatGitMergeConflicts, type GitMergeConflictReport };
 
 export interface GitMergeInput {
   readonly basePath: string;
@@ -63,18 +67,6 @@ export interface GitMergeInput {
   readonly geometry?: boolean;
   readonly maxBytes?: number;
   readonly maxEntities?: number;
-}
-
-export interface GitMergeConflictReport {
-  readonly kind: MergeConflictKind;
-  readonly globalId: string;
-  readonly ifcType: string;
-  readonly name?: string;
-  readonly componentKey?: string;
-  readonly base?: string;
-  readonly ours?: string;
-  readonly theirs?: string;
-  readonly subtree?: readonly string[];
 }
 
 export interface GitMergeContentAlignment {
@@ -97,6 +89,24 @@ export interface GitMergeResult {
   readonly conflicts: readonly GitMergeConflictReport[];
   readonly contentAlignments: readonly GitMergeContentAlignment[];
   readonly warnings: readonly string[];
+  /** When true, post-merge verification detected an unexplained drop or broken ref; caller must NOT overwrite output. */
+  readonly verificationFailed?: boolean;
+}
+
+async function assertNotZippedInput(filePath: string, label: string): Promise<void> {
+  let raw: Buffer;
+  try {
+    raw = await readFile(filePath);
+  } catch {
+    // swallow-ok: missing or unreadable inputs are reported immediately afterward by loadGitStepModel
+    return;
+  }
+  if (raw.length >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && (raw[2] === 0x03 || raw[2] === 0x05 || raw[2] === 0x07)) {
+    throw new GitIfcInputError(
+      'invalid-step',
+      `${label}: cannot three-way merge zipped .ifczip files in place without losing archive structure or embedded resources; extract the .ifc STEP file before merging.`,
+    );
+  }
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -181,55 +191,15 @@ function resolveCanonicalKeyMap(
   return byExpressId;
 }
 
-function summarizeSnapshot(snapshot: ComponentSnapshot | undefined): string | undefined {
-  if (!snapshot) return undefined;
-  const attrs = snapshot.attributes;
-  if (typeof attrs.display === 'string') return attrs.display;
-  if (typeof attrs.value === 'string') return attrs.value;
-  if (typeof attrs.token === 'string') return attrs.token;
-  if (typeof attrs.typeKey === 'string') return attrs.typeKey;
-  if (typeof attrs.label === 'string') return attrs.label;
-  if (typeof attrs.target === 'string') return attrs.target;
-  if (typeof attrs.hash === 'string') return attrs.hash.slice(0, 19);
-  return snapshot.hash;
-}
-
-function buildConflictReports(
-  conflicts: readonly MergeConflict[],
-  baseCtx: MergeModelContext,
-  oursCtx: MergeModelContext,
-  theirsCtx: MergeModelContext,
-): GitMergeConflictReport[] {
-  return conflicts
-    .map((conflict): GitMergeConflictReport => {
-      const meta =
-        oursCtx.metaByKey.get(conflict.path) ??
-        theirsCtx.metaByKey.get(conflict.path) ??
-        baseCtx.metaByKey.get(conflict.path);
-      return {
-        kind: conflict.kind,
-        globalId: conflict.path,
-        ifcType: meta?.ifcType ?? 'IfcObjectDefinition',
-        name: meta?.name,
-        componentKey: formatComponentKeyForDisplay(conflict.componentKey),
-        base: summarizeSnapshot(conflict.base),
-        ours: summarizeSnapshot(conflict.ours),
-        theirs: summarizeSnapshot(conflict.theirs),
-        subtree: conflict.subtree,
-      };
-    })
-    .sort(
-      (a, b) =>
-        a.globalId.localeCompare(b.globalId) ||
-        (a.componentKey ?? '').localeCompare(b.componentKey ?? ''),
-    );
-}
-
 /** Run a semantic three-way merge over `base`, `ours`, and `theirs` STEP files. */
 export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult> {
   const maxBytes = input.maxBytes ?? DEFAULT_MAX_GIT_IFC_BYTES;
   const maxEntities = input.maxEntities ?? DEFAULT_MAX_GIT_ENTITIES;
   const displayPath = input.displayPath ?? input.oursPath;
+
+  await assertNotZippedInput(input.basePath, 'base (%O)');
+  await assertNotZippedInput(input.oursPath, 'ours (%A)');
+  await assertNotZippedInput(input.theirsPath, 'theirs (%B)');
 
   const baseBytes = await readBoundedIfcBytes(input.basePath, 'base (%O)', maxBytes);
   const oursBytes = await readBoundedIfcBytes(input.oursPath, 'ours (%A)', maxBytes);
@@ -320,17 +290,28 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
   insertShadowAwareTombstones(baseCtx, theirsCtx);
 
   const rawPlan = planFromStates(baseCtx.state, oursCtx.state, theirsCtx.state);
-  const { plan: escalatedPlan, blockedAutoPaths } = escalateReferentialConflicts(baseCtx, oursCtx, theirsCtx, rawPlan);
-  const extraPlan = planExtraRelationsAndGeoref(baseCtx, oursCtx, theirsCtx, escalatedPlan);
+  const { plan: escalatedPlan, blockedAutoPaths, blockedTargets, manualComponentKeys } = escalateReferentialConflicts(
+    baseCtx, oursCtx, theirsCtx, rawPlan,
+  );
+  const extraPlan = planExtraRelationsAndGeoref(baseCtx, oursCtx, theirsCtx, escalatedPlan, blockedTargets);
+  // Fix B4: rescue entities referenced by ours's newly-added/edited unindexed relations.
+  const filteredAutoOps = extraPlan.rescuedDeleteKeys.size > 0
+    ? escalatedPlan.autoOps.filter((op) => !(op.op === 'tombstone-entity' && extraPlan.rescuedDeleteKeys.has(op.path)))
+    : escalatedPlan.autoOps;
   const plan = {
-    autoOps: escalatedPlan.autoOps,
+    autoOps: filteredAutoOps,
     conflicts: [...escalatedPlan.conflicts, ...extraPlan.conflicts],
     stats: {
       touched: escalatedPlan.stats.touched + extraPlan.takenCount + extraPlan.conflicts.length,
-      autoMerged: escalatedPlan.stats.autoMerged + extraPlan.takenCount,
+      autoMerged: filteredAutoOps.length + extraPlan.takenCount,
       conflicting: escalatedPlan.conflicts.length + extraPlan.conflicts.length,
     },
   };
+  if (input.resolve === 'ours' && blockedAutoPaths.size > 0) {
+    for (const key of [...blockedAutoPaths].sort()) {
+      warnings.push(`omitted theirs addition ${key} under --resolve ours because its parent/host was deleted in ours.`);
+    }
+  }
   if (input.resolve === 'theirs') {
     for (const conflict of plan.conflicts) {
       if (conflict.kind !== 'modify-vs-delete') continue;
@@ -338,15 +319,68 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
       if (warning !== undefined) warnings.push(warning);
     }
   }
-  const materialized = applyStepMergePlan(oursCtx, theirsCtx, plan, input.resolve, { blockedAutoPaths, extraPlan });
+  const materialized = applyStepMergePlan(oursCtx, theirsCtx, plan, input.resolve, {
+    blockedAutoPaths,
+    blockedTargets,
+    manualComponentKeys,
+    extraPlan,
+  });
   // `--resolve theirs` cannot re-attach these records, so they stay reported.
   const unresolved = plan.conflicts.filter((conflict) =>
     input.resolve === undefined ||
     (input.resolve === 'theirs' && (
       extraPlan.loose.manualKeys.has(conflict.componentKey ?? '') ||
-      extraPlan.manualRelKeys.has(conflict.componentKey ?? '')
+      extraPlan.manualRelKeys.has(conflict.componentKey ?? '') ||
+      manualComponentKeys.has(`${conflict.path}\0${conflict.componentKey ?? ''}`)
     )));
   const conflicts = buildConflictReports(unresolved, baseCtx, oursCtx, theirsCtx);
+  const resolvedReports = input.resolve !== undefined
+    ? buildConflictReports(plan.conflicts.filter((c) => !unresolved.includes(c)), baseCtx, oursCtx, theirsCtx)
+    : [];
+
+  // Independent post-merge invariant check: re-parse the emitted STEP and verify
+  // record-by-record / attribute-by-attribute that zero edits were silently lost
+  // and zero references/features were orphaned. Fails closed without writing.
+  const oursGuidAliases = new Map<string, string>();
+  const theirsGuidAliases = new Map<string, string>();
+  for (const a of contentAlignments) {
+    if (a.side === 'ours') oursGuidAliases.set(a.sideGlobalId, a.baseGlobalId);
+    else theirsGuidAliases.set(a.sideGlobalId, a.baseGlobalId);
+  }
+  const violations = verifyMergeResult({
+    base: base.parsed,
+    ours: ours.parsed,
+    theirs: theirs.parsed,
+    mergedStep: materialized.text,
+    conflicts,
+    resolvedConflicts: resolvedReports,
+    resolve: input.resolve,
+    warnings,
+    oursGuidAliases,
+    theirsGuidAliases,
+  });
+  if (violations.length > 0) {
+    const verifyConflicts: GitMergeConflictReport[] = violations.map((v) => ({
+      kind: 'concurrent-edit',
+      globalId: v.entityKey,
+      ifcType: oursCtx.metaByKey.get(v.entityKey)?.ifcType ?? theirsCtx.metaByKey.get(v.entityKey)?.ifcType ?? 'IfcObjectDefinition',
+      componentKey: `verification:${v.code}`,
+      theirs: v.detail,
+    }));
+    return {
+      status: 'conflict',
+      exitCode: 1,
+      path: displayPath,
+      mergedStep: '',
+      encoding: outputEncoding,
+      entityCount: materialized.entityCount,
+      stats: { ...plan.stats, conflicting: conflicts.length + verifyConflicts.length },
+      conflicts: [...conflicts, ...verifyConflicts],
+      contentAlignments,
+      warnings,
+      verificationFailed: true,
+    };
+  }
 
   return {
     status: conflicts.length > 0 ? 'conflict' : 'clean',
@@ -360,32 +394,4 @@ export async function runGitMerge(input: GitMergeInput): Promise<GitMergeResult>
     contentAlignments,
     warnings,
   };
-}
-
-/** Format human-readable conflict details for stderr when Git pauses a merge. */
-export function formatGitMergeConflicts(result: GitMergeResult): string {
-  const s = sanitizeTerminalText;
-  const lines: string[] = [];
-  lines.push(
-    `IFC merge conflict in ${s(result.path)}: ${result.conflicts.length} conflict(s), ` +
-      `${result.stats.autoMerged} auto-merged change(s).`,
-  );
-  for (const conflict of result.conflicts) {
-    const namePart = conflict.name ? ` "${s(conflict.name)}"` : '';
-    const compPart = conflict.componentKey ? ` [${s(conflict.componentKey)}]` : '';
-    lines.push(`  CONFLICT (${conflict.kind}): ${s(conflict.ifcType)} ${s(conflict.globalId)}${namePart}${compPart}`);
-    if (conflict.base !== undefined) lines.push(`    base:   ${s(conflict.base)}`);
-    if (conflict.ours !== undefined) lines.push(`    ours:   ${s(conflict.ours)}`);
-    if (conflict.theirs !== undefined) lines.push(`    theirs: ${s(conflict.theirs)}`);
-    if (conflict.subtree && conflict.subtree.length > 0) {
-      lines.push(`    affected descendants: ${conflict.subtree.map(s).join(', ')}`);
-    }
-  }
-  lines.push(
-    'Non-conflicting edits were applied and conflicting components kept ours so the IFC file remains valid.',
-  );
-  lines.push(
-    'Re-run with `--resolve ours` or `--resolve theirs`, or edit the model and run `git add` to resolve.',
-  );
-  return lines.join('\n') + '\n';
 }

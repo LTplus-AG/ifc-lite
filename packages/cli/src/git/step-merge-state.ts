@@ -101,12 +101,19 @@ export interface EntityMergeMeta {
   readonly properties: Map<ComponentKey, PropertyMemberHandle>;
   readonly quantities: Map<ComponentKey, QuantityMemberHandle>;
   readonly setHeaders: Map<string, SetHeaderHandle>;
+  /** Sets where multiple same-named or unnamed definitions exist on this entity (`B6`). */
+  readonly ambiguousSets: Set<string>;
   /** Predefined property sets (door linings, window panels, ...): `psetdef:<TYPE>` -> record ids. */
   readonly definitions: Map<ComponentKey, number[]>;
   typeRel?: { readonly relId: number; readonly typeId: number; readonly typeKey: string };
   materialRel?: { readonly relId: number; readonly materialId: number };
+  /** All material associations on this entity (tracks `B8` multi-material elements). */
+  readonly materialRels: Array<{ readonly relId: number; readonly materialId: number }>;
   readonly classifications: Map<ComponentKey, { readonly relId: number; readonly classRefId: number; readonly label: string }>;
-  containerRel?: { readonly relId: number; readonly relType: SpatialRelType; readonly parentId: number; readonly parentKey: string };
+  /** Independent spatial parent edges (`B3`): containment, aggregation, and nesting never overwrite each other. */
+  readonly spatialRels: Map<SpatialRelType, { readonly relId: number; readonly relType: SpatialRelType; readonly parentId: number; readonly parentKey: string }>;
+  /** Ordered canonical child keys for `IFCRELNESTS` (`B1`, ordered LIST). */
+  nestedChildren?: readonly string[];
   /** Host of an opening or projection, which is invalid without one. */
   hostRel?: { readonly relType: FeatureRelType; readonly relId: number; readonly hostId: number; readonly hostKey: string };
   fillsRel?: { readonly relId: number; readonly openingId: number; readonly openingKey: string };
@@ -297,8 +304,11 @@ export function buildMergeModelContext(
       properties: new Map(),
       quantities: new Map(),
       setHeaders: new Map(),
+      ambiguousSets: new Set(),
       definitions: new Map(),
+      materialRels: [],
       classifications: new Map(),
+      spatialRels: new Map(),
     };
     metaByKey.set(canonicalKey, meta);
 

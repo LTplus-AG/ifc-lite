@@ -105,6 +105,7 @@ export function planLooseRecords(
   ours: MergeModelContext,
   theirs: MergeModelContext,
   projectKey: string,
+  blockedTargets: ReadonlySet<string> = new Set(),
 ): LooseRecordPlan {
   const [b, o, t] = [classifyLooseRecords(base), classifyLooseRecords(ours), classifyLooseRecords(theirs)];
   const take: LooseReplacement[] = [];
@@ -112,11 +113,11 @@ export function planLooseRecords(
   const conflicts: MergeConflict[] = [];
   const manualKeys = new Set<string>();
 
-  const usesElementDeletedInOurs = (ids: readonly number[]): boolean => {
+  const usesElementUnavailableInOurs = (ids: readonly number[]): boolean => {
     const records = theirs.model.parsed.instances;
     for (const id of collectForwardClosure(ids, records, { maxNodes: records.size + 1 })) {
       const key = theirs.keyByExpressId.get(id);
-      if (key !== undefined && ours.state.get(key)?.deleted) return true;
+      if (key !== undefined && (ours.state.get(key)?.deleted || blockedTargets.has(key))) return true;
     }
     return false;
   };
@@ -128,7 +129,7 @@ export function planLooseRecords(
       const [sb, so, st] = [signature(gb), signature(go), signature(gt)];
       if (st === sb || st === so) continue;
       const replacement = { oursIds: go?.ids ?? [], theirsIds: gt?.ids ?? [] };
-      const portable = kind === 'free' && !usesElementDeletedInOurs(replacement.theirsIds);
+      const portable = kind === 'free' && !usesElementUnavailableInOurs(replacement.theirsIds);
       if (portable && so === sb) {
         take.push(replacement);
         continue;

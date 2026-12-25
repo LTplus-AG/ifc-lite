@@ -45,15 +45,15 @@ function updateRecordSlots(record: MutableStepRecord, mutate: (slots: string[]) 
   return true;
 }
 
-/** Replace one positional attribute slot on a STEP record by schema attribute name. */
+/** Replace one positional attribute slot on a STEP record by schema attribute name or `Slot<N>`. */
 export function setRecordAttributeSlot(
   record: MutableStepRecord,
   ifcType: string,
   attrName: string,
   rawToken: string,
 ): boolean {
-  const attrNames = getAttributeNamesAcrossSchemas(ifcType);
-  const index = attrNames.indexOf(attrName);
+  const slotMatch = /^Slot(\d+)$/.exec(attrName);
+  const index = slotMatch ? Number(slotMatch[1]) : getAttributeNamesAcrossSchemas(ifcType).indexOf(attrName);
   if (index < 0) return false;
   return updateRecordSlots(record, (slots) => {
     if (index >= slots.length) return false;

@@ -22,6 +22,7 @@ import {
   GitIfcInputError,
   resolveMaxBytes,
   resolveMaxEntities,
+  sanitizeTerminalText,
 } from '../git/errors.js';
 import {
   formatGitMergeConflicts,
@@ -151,8 +152,10 @@ export async function gitMergeCommand(args: string[]): Promise<void> {
     const parsed = parseGitMergeArgs(args);
     const result = await runGitMerge(parsed.input);
 
-    // Only write output once the merged STEP text is completely constructed in memory.
-    await writeFile(parsed.outputPath, result.mergedStep, result.encoding);
+    // Only write output once the merged STEP text is completely constructed AND verified in memory.
+    if (!result.verificationFailed) {
+      await writeFile(parsed.outputPath, result.mergedStep, result.encoding);
+    }
 
     if (parsed.conflictsOut) {
       await writeFile(
@@ -189,11 +192,11 @@ export async function gitMergeCommand(args: string[]): Promise<void> {
       process.stderr.write(formatGitMergeConflicts(result));
     } else {
       for (const warning of result.warnings) {
-        process.stderr.write(`Warning: ${warning}\n`);
+        process.stderr.write(`Warning: ${sanitizeTerminalText(warning)}\n`);
       }
       if (!parsed.inPlace) {
         process.stderr.write(
-          `Merged ${result.path} -> ${parsed.outputPath} (${result.entityCount} entities, ${result.stats.autoMerged} auto-merged)\n`,
+          `Merged ${sanitizeTerminalText(result.path)} -> ${sanitizeTerminalText(parsed.outputPath)} (${result.entityCount} entities, ${result.stats.autoMerged} auto-merged)\n`,
         );
       }
     }

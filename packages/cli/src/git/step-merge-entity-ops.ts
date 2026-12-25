@@ -30,12 +30,14 @@ import {
 import {
   attachSimpleRel,
   detachFromEntityListRel,
+  reorderNestsRelation,
   setFeatureHost,
   setFillOpening,
   setSpatialParent,
 } from './step-merge-spatial.js';
+import { readRelMetaAttrs } from './step-merge-rel-attrs.js';
 import type { EntityMergeMeta, MergeModelContext } from './step-merge-state.js';
-import { parseSetComponentKey } from './step-merge-state-relations.js';
+import { parseSetComponentKey, ROLE_TO_SPATIAL_REL } from './step-merge-state-relations.js';
 
 export interface EntityOpContext {
   readonly ws: StepMutationWorkspace;
@@ -82,15 +84,23 @@ export function applyEntityRetype(
     }
   }
 
-  // Preserve every concurrent scalar edit `ours` holds when `theirs` did not win that attribute.
+  // Preserve every concurrent scalar and reference edit `ours` holds when `theirs` did not win that attribute (`B9`).
   const theirsTouchedAttrs = new Set<string>();
+  const theirsTouchedRefs = new Set<string>();
   for (const op of ops) {
-    if ((op.op === 'set-component' || op.op === 'tombstone-component') && op.componentKey.startsWith('attr:')) {
-      theirsTouchedAttrs.add(op.componentKey.slice('attr:'.length));
-    }
+    if (op.op !== 'set-component' && op.op !== 'tombstone-component') continue;
+    if (op.componentKey.startsWith('attr:')) theirsTouchedAttrs.add(op.componentKey.slice('attr:'.length));
+    else if (op.componentKey.startsWith('ref:')) theirsTouchedRefs.add(op.componentKey.slice('ref:'.length));
   }
   for (const [attrName, handle] of oursMeta.scalarAttrs) {
     if (theirsTouchedAttrs.has(attrName)) continue;
+    const newIdx = newNames.indexOf(attrName);
+    if (newIdx >= 2 && newIdx < mergedSlots.length) {
+      mergedSlots[newIdx] = handle.rawToken;
+    }
+  }
+  for (const [attrName, handle] of oursMeta.refAttrs) {
+    if (theirsTouchedRefs.has(attrName)) continue;
     const newIdx = newNames.indexOf(attrName);
     if (newIdx >= 2 && newIdx < mergedSlots.length) {
       mergedSlots[newIdx] = handle.rawToken;
@@ -113,24 +123,36 @@ export function applySingleEntityOp(
   theirsMeta: EntityMergeMeta | undefined,
   op: MergeOp,
 ): void {
-  if (op.op === 'set-inherit' && op.name === 'container') {
-    const parentId = ctx.canonicalToMergedId.get(op.target) ?? null;
-    const relType = theirsMeta?.containerRel?.relType ?? oursMeta.containerRel?.relType ?? 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
-    setSpatialParent(ctx.ws, mergedId, parentId, relType, key);
-    return;
-  }
-  if (op.op === 'remove-inherit' && op.name === 'container') {
-    setSpatialParent(ctx.ws, mergedId, null, 'IFCRELCONTAINEDINSPATIALSTRUCTURE', key);
+  if ((op.op === 'set-inherit' || op.op === 'remove-inherit') && (op.name === 'containedIn' || op.name === 'aggregatedBy' || op.name === 'nestedIn')) {
+    const relType = ROLE_TO_SPATIAL_REL[op.name];
+    if (op.op === 'remove-inherit') {
+      setSpatialParent(ctx.ws, mergedId, null, relType, key);
+      return;
+    }
+    // Fix A2a: never treat a missing/blocked target as `null` (which would strip ours's parent!).
+    const parentId = ctx.canonicalToMergedId.get(op.target);
+    if (parentId === undefined) return;
+    const relAttrs = readRelMetaAttrs(ctx.theirs, theirsMeta?.spatialRels.get(relType)?.relId);
+    setSpatialParent(ctx.ws, mergedId, parentId, relType, key, relAttrs);
     return;
   }
   if ((op.op === 'set-inherit' || op.op === 'remove-inherit') && (op.name === 'voidsHost' || op.name === 'projectsHost')) {
     const relType = op.name === 'voidsHost' ? 'IFCRELVOIDSELEMENT' : 'IFCRELPROJECTSELEMENT';
-    const hostId = op.op === 'set-inherit' ? ctx.canonicalToMergedId.get(op.target) ?? null : null;
-    setFeatureHost(ctx.ws, relType, mergedId, hostId, key);
+    if (op.op === 'remove-inherit') {
+      setFeatureHost(ctx.ws, relType, mergedId, null, key);
+      return;
+    }
+    const hostId = ctx.canonicalToMergedId.get(op.target);
+    if (hostId === undefined) return;
+    const relAttrs = readRelMetaAttrs(ctx.theirs, theirsMeta?.hostRel?.relId);
+    setFeatureHost(ctx.ws, relType, mergedId, hostId, key, relAttrs);
     return;
   }
   if (op.op === 'set-inherit' && op.name === 'fillsOpening') {
-    setFillOpening(ctx.ws, mergedId, ctx.canonicalToMergedId.get(op.target) ?? null, key);
+    const openingId = ctx.canonicalToMergedId.get(op.target);
+    if (openingId === undefined) return;
+    const relAttrs = readRelMetaAttrs(ctx.theirs, theirsMeta?.fillsRel?.relId);
+    setFillOpening(ctx.ws, mergedId, openingId, key, relAttrs);
     return;
   }
   if (op.op === 'remove-inherit' && op.name === 'fillsOpening') {
@@ -142,6 +164,15 @@ export function applySingleEntityOp(
   const isDelete = op.op === 'tombstone-component';
   const compKey = op.componentKey;
   if (compKey === 'attr:IfcType') return;
+  if (compKey === 'nested-order') {
+    if (!isDelete && theirsMeta?.nestedChildren) {
+      const desiredIds = theirsMeta.nestedChildren
+        .map((childKey) => ctx.canonicalToMergedId.get(childKey))
+        .filter((id): id is number => id !== undefined);
+      reorderNestsRelation(ctx.ws, mergedId, desiredIds);
+    }
+    return;
+  }
 
   if (compKey.startsWith('attr:')) {
     const attrName = compKey.slice('attr:'.length);
@@ -245,19 +276,31 @@ export function applySingleEntityOp(
     detachFromEntityListRel(ctx.ws, mergedId, 'IFCRELDEFINESBYTYPE');
     if (!isDelete && theirsMeta?.typeRel) {
       const targetTypeId = ctx.canonicalToMergedId.get(theirsMeta.typeRel.typeKey);
-      if (targetTypeId !== undefined) attachSimpleRel(ctx.ws, 'IFCRELDEFINESBYTYPE', mergedId, targetTypeId, key);
+      if (targetTypeId !== undefined) {
+        attachSimpleRel(ctx.ws, 'IFCRELDEFINESBYTYPE', mergedId, targetTypeId, key, readRelMetaAttrs(ctx.theirs, theirsMeta.typeRel.relId));
+      }
     }
   } else if (compKey === 'material') {
     detachFromEntityListRel(ctx.ws, mergedId, 'IFCRELASSOCIATESMATERIAL');
     if (!isDelete && theirsMeta?.materialRel) {
-      attachSimpleRel(ctx.ws, 'IFCRELASSOCIATESMATERIAL', mergedId, ctx.copyFromTheirs(theirsMeta.materialRel.materialId, false), key);
+      attachSimpleRel(
+        ctx.ws, 'IFCRELASSOCIATESMATERIAL', mergedId,
+        ctx.copyFromTheirs(theirsMeta.materialRel.materialId, false), key,
+        readRelMetaAttrs(ctx.theirs, theirsMeta.materialRel.relId),
+      );
     }
   } else if (compKey.startsWith('classification:')) {
     const oldCls = oursMeta.classifications.get(compKey);
     if (oldCls) detachFromEntityListRel(ctx.ws, mergedId, 'IFCRELASSOCIATESCLASSIFICATION', (r) => r.id === oldCls.relId);
     if (!isDelete) {
       const newCls = theirsMeta?.classifications.get(compKey);
-      if (newCls) attachSimpleRel(ctx.ws, 'IFCRELASSOCIATESCLASSIFICATION', mergedId, ctx.copyFromTheirs(newCls.classRefId, false), `${key}:${newCls.label}`);
+      if (newCls) {
+        attachSimpleRel(
+          ctx.ws, 'IFCRELASSOCIATESCLASSIFICATION', mergedId,
+          ctx.copyFromTheirs(newCls.classRefId, false), `${key}:${newCls.label}`,
+          readRelMetaAttrs(ctx.theirs, newCls.relId),
+        );
+      }
     }
   }
 }

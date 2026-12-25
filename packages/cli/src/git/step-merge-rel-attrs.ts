@@ -10,7 +10,7 @@
  */
 
 import { snapshotOf, type MergeConflict } from '@ifc-lite/merge';
-import type { StepRecord } from '@ifc-lite/export';
+import type { ParsedStep, StepRecord } from '@ifc-lite/export';
 import {
   canonicalSubgraphHash,
   normalizeStepToken,
@@ -22,7 +22,9 @@ import {
 import type { MergeModelContext } from './step-merge-state.js';
 
 export interface IndexedRelAttrUpdate {
-  readonly oursRelId: number;
+  readonly relType: string;
+  readonly oursRelId: number | null;
+  readonly endpointKey: string;
   readonly nameToken: string;
   readonly descToken: string;
 }
@@ -36,10 +38,24 @@ export interface IndexedRelAttrsPlan {
 
 interface IndexedRelAttrEntry {
   readonly relId: number;
+  readonly endpointKey: string;
   readonly nameNorm: string;
   readonly descNorm: string;
   readonly nameRaw: string;
   readonly descRaw: string;
+}
+
+/** Extract `Name` & `Description` raw tokens (slots 2 & 3) from a STEP relation record in `ctx`. */
+export function readRelMetaAttrs(
+  ctx: MergeModelContext,
+  relId: number | undefined,
+): { readonly nameToken: string; readonly descToken: string } | undefined {
+  if (relId === undefined) return undefined;
+  const rec = ctx.model.parsed.instances.get(relId);
+  if (!rec) return undefined;
+  const slots = parseStepRecordSlots(rec);
+  if (slots.length < 4) return undefined;
+  return { nameToken: stripSlotTrivia(slots[2] ?? '$'), descToken: stripSlotTrivia(slots[3] ?? '$') };
 }
 
 function indexedRelEndpointKey(record: StepRecord, ctx: MergeModelContext): string {
@@ -69,9 +85,11 @@ function indexIndexedRelAttrs(ctx: MergeModelContext, relType: string): Map<stri
     if (record.type !== relType) continue;
     const slots = parseStepRecordSlots(record);
     if (slots.length < 6) continue;
+    const endpointKey = indexedRelEndpointKey(record, ctx);
     const key = indexedRelIdentityKey(record, slots, ctx);
     const entry: IndexedRelAttrEntry = {
       relId: record.id,
+      endpointKey,
       nameNorm: normalizeStepToken(slots[2] ?? '$'),
       descNorm: normalizeStepToken(slots[3] ?? '$'),
       nameRaw: stripSlotTrivia(slots[2] ?? '$'),
@@ -119,12 +137,35 @@ export function planIndexedRelAttrs(
       }
       const theirsHasNonNull = tList.some((e) => e.nameNorm !== '$' || e.descNorm !== '$');
       if (!bList && !theirsHasNonNull) continue;
+      // Fix D: a brand-new named relation added only by `theirs` is not a conflict — carry its attrs cleanly.
+      if (!bList && !oList && tList.length === 1) {
+        take.push({
+          relType,
+          oursRelId: null,
+          endpointKey: tList[0].endpointKey,
+          nameToken: tList[0].nameRaw,
+          descToken: tList[0].descRaw,
+        });
+        continue;
+      }
       if (bList && oList && oSig === bSig && oList.length === 1 && tList.length === 1) {
-        take.push({ oursRelId: oList[0].relId, nameToken: tList[0].nameRaw, descToken: tList[0].descRaw });
+        take.push({
+          relType,
+          oursRelId: oList[0].relId,
+          endpointKey: tList[0].endpointKey,
+          nameToken: tList[0].nameRaw,
+          descToken: tList[0].descRaw,
+        });
       } else {
         relTypeConflicted = true;
         if (oList && oList.length === 1 && tList.length === 1) {
-          conflicted.push({ oursRelId: oList[0].relId, nameToken: tList[0].nameRaw, descToken: tList[0].descRaw });
+          conflicted.push({
+            relType,
+            oursRelId: oList[0].relId,
+            endpointKey: tList[0].endpointKey,
+            nameToken: tList[0].nameRaw,
+            descToken: tList[0].descRaw,
+          });
         } else {
           relTypeManual = true;
         }
@@ -146,19 +187,55 @@ export function planIndexedRelAttrs(
   return { take, conflicted, manualKeys, conflicts };
 }
 
-/** Apply planned `Name`/`Description` updates onto surviving indexed `IFCREL*` records. */
+/** Apply planned `Name`/`Description` updates onto surviving or recreated indexed `IFCREL*` records (`A4`, `D`). */
 export function applyIndexedRelAttrs(
   records: Map<number, MutableStepRecord>,
   updates: readonly IndexedRelAttrUpdate[],
+  mergedAnchors?: ReadonlyMap<number, string>,
 ): void {
-  for (const upd of updates) {
-    const rec = records.get(upd.oursRelId);
-    if (!rec) continue;
+  const applyTo = (rec: MutableStepRecord, upd: IndexedRelAttrUpdate): void => {
     const slots = parseStepRecordSlots(rec);
     if (slots.length >= 4) {
       slots[2] = upd.nameToken;
       slots[3] = upd.descToken;
       rec.body = slots.join(',');
+    }
+  };
+  const mergedParsed: ParsedStep | null = mergedAnchors
+    ? {
+        header: '',
+        instances: new Map(
+          [...records.entries()].map(([id, r]) => [id, { id: r.id, type: r.type, body: r.body, full: `#${r.id}= ${r.type}(${r.body});` }]),
+        ),
+        guidToId: new Map(),
+      }
+    : null;
+  for (const upd of updates) {
+    const direct = upd.oursRelId !== null ? records.get(upd.oursRelId) : undefined;
+    if (direct) {
+      applyTo(direct, upd);
+      continue;
+    }
+    if (!mergedParsed || !mergedAnchors) continue;
+    // Match recreated single-member relations by canonical endpoint key (`A4`, `D`).
+    for (const rec of records.values()) {
+      if (rec.type !== upd.relType) continue;
+      const slots = parseStepRecordSlots(rec);
+      if (slots.length < 6) continue;
+      const parts = slots.slice(4).map((slot) => {
+        const refs = refsInStepText(slot);
+        if (refs.length === 0) return normalizeStepToken(slot);
+        const refHashes = refs.map((id) => {
+          const anchor = mergedAnchors.get(id);
+          return anchor !== undefined ? `@anchor:${anchor}` : canonicalSubgraphHash([id], mergedParsed, mergedAnchors, new Map());
+        });
+        const trimmed = normalizeStepToken(slot);
+        return trimmed.startsWith('(') && trimmed.endsWith(')') ? `SET(${[...refHashes].sort().join(',')})` : refHashes.join(',');
+      });
+      if (`${rec.type}(${parts.join('|')})` === upd.endpointKey) {
+        applyTo(rec, upd);
+        break;
+      }
     }
   }
 }

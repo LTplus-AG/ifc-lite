@@ -1,0 +1,612 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Regression suite for every silent-loss, orphan, conflict, and safety finding
+ * from the cross-family merge audit (A1–A4, B1–B9, C warnings/zip, D named rels).
+ */
+
+import { initDiff } from '@ifc-lite/diff';
+import { parseStep, type ParsedStep } from '@ifc-lite/export';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { formatGitMergeConflicts, runGitMerge, type GitMergeInput } from './index.js';
+import { parseStepRecordSlots, slotRefId, slotRefList } from './step-graph.js';
+
+beforeAll(async () => {
+  await initDiff();
+});
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length > 0) await rm(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function guid(tag: string): string {
+  return (tag + '0'.repeat(22)).slice(0, 22);
+}
+
+function model(data: readonly string[], schema = 'IFC4'): string {
+  return [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('audit.ifc','2026-01-01',(''),(''),'','','');",
+    `FILE_SCHEMA(('${schema}'));`,
+    'ENDSEC;',
+    'DATA;',
+    ...data,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+}
+
+const INFRA_TWO_STOREYS = [
+  `#1= IFCPROJECT('${guid('PROJ')}',$,'Project',$,$,$,$,(#20),#30);`,
+  "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,#23);",
+  '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+  '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+  '#23= IFCDIRECTION((0.,1.));',
+  '#30= IFCUNITASSIGNMENT((#31));',
+  '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  '#40= IFCLOCALPLACEMENT($,#21);',
+  `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+  `#42= IFCBUILDINGSTOREY('${guid('STR2')}',$,'Level 2',$,$,#40,$,$,.ELEMENT.,3.);`,
+  `#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41,#42));`,
+  '#50= IFCLOCALPLACEMENT(#40,#21);',
+];
+
+const INFRA_ONE_STOREY = [
+  `#1= IFCPROJECT('${guid('PROJ')}',$,'Project',$,$,$,$,(#20),#30);`,
+  "#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,#23);",
+  '#21= IFCAXIS2PLACEMENT3D(#22,$,$);',
+  '#22= IFCCARTESIANPOINT((0.,0.,0.));',
+  '#23= IFCDIRECTION((0.,1.));',
+  '#30= IFCUNITASSIGNMENT((#31));',
+  '#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  '#40= IFCLOCALPLACEMENT($,#21);',
+  `#41= IFCBUILDINGSTOREY('${guid('STR1')}',$,'Level 1',$,$,#40,$,$,.ELEMENT.,0.);`,
+  `#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#41));`,
+  '#50= IFCLOCALPLACEMENT(#40,#21);',
+];
+
+async function mergeThree(
+  baseText: string,
+  oursText: string,
+  theirsText: string,
+  opts: Partial<GitMergeInput> = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-git-audit-'));
+  tempDirs.push(dir);
+  const [basePath, oursPath, theirsPath] = ['base.ifc', 'ours.ifc', 'theirs.ifc'].map((f) => join(dir, f));
+  await Promise.all([
+    writeFile(basePath, baseText, 'utf-8'),
+    writeFile(oursPath, oursText, 'utf-8'),
+    writeFile(theirsPath, theirsText, 'utf-8'),
+  ]);
+  return runGitMerge({ basePath, oursPath, theirsPath, displayPath: 'audit.ifc', geometry: false, ...opts });
+}
+
+function byGuid(parsed: ParsedStep, g: string) {
+  for (const rec of parsed.instances.values()) {
+    const slots = parseStepRecordSlots(rec);
+    if (slots[0]?.trim() === `'${g}'`) return rec;
+  }
+  return undefined;
+}
+
+function parentOf(parsed: ParsedStep, childId: number, relType: string): number | null {
+  const parentSlot = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 5 : 4;
+  const childSlot = relType === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 4 : 5;
+  for (const rec of parsed.instances.values()) {
+    if (rec.type !== relType) continue;
+    const slots = parseStepRecordSlots(rec);
+    const list = slotRefList(slots[childSlot] ?? '') ?? [];
+    if (list.includes(childId)) return slotRefId(slots[parentSlot] ?? '');
+  }
+  return null;
+}
+
+describe('git-merge cross-family audit regressions (A1–A4, B1–B9, C, D)', () => {
+  it('A1: --resolve ours keeps unrelated edits on an existing wall when ours deleted its old storey and moved it', async () => {
+    const base = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Old Wall',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#70),#42);`,
+    ]);
+    // Ours deletes Level 2 and moves Wall A into Level 1.
+    const ours = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Old Wall',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    // Theirs only renames Wall A (still in Level 2 in theirs).
+    const theirs = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Renamed Wall',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#70),#42);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs, { resolve: 'ours' });
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const wall = byGuid(merged, guid('WALA'))!;
+    expect(wall.body).toContain("'Renamed Wall'");
+    const s1 = byGuid(merged, guid('STR1'))!;
+    expect(parentOf(merged, wall.id, 'IFCRELCONTAINEDINSPATIALSTRUCTURE')).toBe(s1.id);
+    expect(byGuid(merged, guid('STR2'))).toBeUndefined();
+  });
+
+  it('A2a: transitive hold-back — ours deletes S2, theirs adds assembly A2 in S2 and moves wall W from S1 into A2', async () => {
+    const base = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const ours = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const theirs = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#80= IFCELEMENTASSEMBLY('${guid('ASM2')}',$,'Assembly 2',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#81= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#80),#42);`,
+      `#82= IFCRELAGGREGATES('${guid('AGA2')}',$,$,$,#80,(#70));`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs, { resolve: 'ours' });
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const wall = byGuid(merged, guid('WALA'))!;
+    const s1 = byGuid(merged, guid('STR1'))!;
+    // Assembly 2 is held back because S2 was deleted; our wall MUST keep its Level 1 storey!
+    expect(byGuid(merged, guid('ASM2'))).toBeUndefined();
+    expect(parentOf(merged, wall.id, 'IFCRELCONTAINEDINSPATIALSTRUCTURE')).toBe(s1.id);
+    expect(res.warnings.some((w) => w.includes(guid('ASM2')))).toBe(true);
+  });
+
+  it('A2b: transitive hold-back — ours deletes S2, theirs adds wall W2 in S2 with an opening O2', async () => {
+    const base = model(INFRA_TWO_STOREYS);
+    const ours = model(INFRA_ONE_STOREY);
+    const theirs = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WAL2')}',$,'Wall 2',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#70),#42);`,
+      `#72= IFCOPENINGELEMENT('${guid('OPN2')}',$,'Opening 2',$,$,#50,$,$,$);`,
+      `#73= IFCRELVOIDSELEMENT('${guid('VOD2')}',$,$,$,#70,#72);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs, { resolve: 'ours' });
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    expect(byGuid(merged, guid('WAL2'))).toBeUndefined();
+    expect(byGuid(merged, guid('OPN2'))).toBeUndefined();
+  });
+
+  it('A2c: transitive hold-back — ours deletes S2, theirs adds W2 in S2 and an IfcRelConnectsPathElements using W2', async () => {
+    const base = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const ours = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const theirs = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      `#80= IFCWALL('${guid('WAL2')}',$,'Wall 2',$,$,#50,$,$,$);`,
+      `#81= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#80),#42);`,
+      `#82= IFCRELCONNECTSPATHELEMENTS('${guid('CPTH')}',$,$,$,$,#70,#80,(),(),.ATEND.,.ATSTART.);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs, { resolve: 'ours' });
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    // W2 must NOT sneak back in as an uncontained orphan via IfcRelConnectsPathElements!
+    expect(byGuid(merged, guid('WAL2'))).toBeUndefined();
+    expect([...merged.instances.values()].filter((r) => r.type === 'IFCRELCONNECTSPATHELEMENTS')).toHaveLength(0);
+  });
+
+  it('A3: concurrent pset Description edit does not suppress theirs deleting a property under --resolve ours', async () => {
+    const make = (desc: string, includeFire: boolean) => model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('45dB'),$);",
+      ...(includeFire ? ["#81= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);"] : []),
+      `#82= IFCPROPERTYSET('${guid('PS01')}',$,'Pset_WallCommon','${desc}',(${includeFire ? '#80,#81' : '#80'}));`,
+      `#83= IFCRELDEFINESBYPROPERTIES('${guid('RDP1')}',$,$,$,(#70),#82);`,
+    ]);
+
+    const res = await mergeThree(make('Base desc', true), make('Ours desc', true), make('Theirs desc', false), { resolve: 'ours' });
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const pset = [...merged.instances.values()].find((r) => r.type === 'IFCPROPERTYSET')!;
+    expect(pset.body).toContain("'Ours desc'");
+    expect(res.mergedStep).not.toContain("'FireRating'");
+    expect(res.mergedStep).toContain("'AcousticRating'");
+  });
+
+  it('A4: preserves relation Name/Description when theirs changes single-member material and also edits rel Description', async () => {
+    const make = (matName: string, relDesc: string) => model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      `#80= IFCMATERIAL('${matName}',$,$);`,
+      `#81= IFCRELASSOCIATESMATERIAL('${guid('RMAT')}',$,'MatRel','${relDesc}',(#70),#80);`,
+    ]);
+
+    const base = make('Concrete', 'Base rel');
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = make('Brick', 'Updated rel');
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const matRel = [...merged.instances.values()].find((r) => r.type === 'IFCRELASSOCIATESMATERIAL')!;
+    expect(matRel.body).toContain("'Updated rel'");
+    expect(res.mergedStep).toContain("'Brick'");
+  });
+
+  it('B1: preserves LIST order of IfcRelNests when theirs reorders or appends nested children', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCELEMENTASSEMBLY('${guid('ASMB')}',$,'Parent',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#71= IFCWALL('${guid('CH01')}',$,'Child 1',$,$,#50,$,$,$);`,
+      `#72= IFCWALL('${guid('CH02')}',$,'Child 2',$,$,#50,$,$,$);`,
+      `#73= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      `#74= IFCRELNESTS('${guid('NEST')}',$,$,$,#70,(#71,#72));`,
+    ]);
+    // Ours renames Child 1 only.
+    const ours = base.replace("'Child 1'", "'Child 1 Renamed'");
+    // Theirs reverses order (#72,#71) and inserts Child 3 (`CH00` — lexically BEFORE CH01!) at the END!
+    const theirs = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCELEMENTASSEMBLY('${guid('ASMB')}',$,'Parent',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#71= IFCWALL('${guid('CH01')}',$,'Child 1',$,$,#50,$,$,$);`,
+      `#72= IFCWALL('${guid('CH02')}',$,'Child 2',$,$,#50,$,$,$);`,
+      `#75= IFCWALL('${guid('CH00')}',$,'Child 3',$,$,#50,$,$,$);`,
+      `#73= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      `#74= IFCRELNESTS('${guid('NEST')}',$,$,$,#70,(#72,#71,#75));`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const nest = [...merged.instances.values()].find((r) => r.type === 'IFCRELNESTS')!;
+    const childIds = slotRefList(parseStepRecordSlots(nest)[5] ?? '') ?? [];
+    const childGuids = childIds.map((id) => parseStepRecordSlots(merged.instances.get(id)!)[0]?.replace(/'/g, ''));
+    expect(childGuids).toEqual([guid('CH02'), guid('CH01'), guid('CH00')]);
+  });
+
+  it('B2: distinguishes classifications with same code and publisher under different IFCCLASSIFICATION.Name (slot 3)', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCCLASSIFICATION('CRB','2020',$,'eBKP-H',$,$,$);",
+      "#81= IFCCLASSIFICATIONREFERENCE($,'C2','Wall',#80,$,$);",
+      `#82= IFCRELASSOCIATESCLASSIFICATION('${guid('CLS1')}',$,$,$,(#70),#81);`,
+    ]);
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCCLASSIFICATION('CRB','2020',$,'eBKP-H',$,$,$);",
+      "#81= IFCCLASSIFICATIONREFERENCE($,'C2','Wall',#80,$,$);",
+      `#82= IFCRELASSOCIATESCLASSIFICATION('${guid('CLS1')}',$,$,$,(#70),#81);`,
+      "#83= IFCCLASSIFICATION('CRB','2020',$,'eBKP-T',$,$,$);",
+      "#84= IFCCLASSIFICATIONREFERENCE($,'C2','Civil',#83,$,$);",
+      `#85= IFCRELASSOCIATESCLASSIFICATION('${guid('CLS2')}',$,$,$,(#70),#84);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    expect(res.mergedStep).toContain("'eBKP-H'");
+    expect(res.mergedStep).toContain("'eBKP-T'");
+    const merged = parseStep(res.mergedStep);
+    expect([...merged.instances.values()].filter((r) => r.type === 'IFCRELASSOCIATESCLASSIFICATION')).toHaveLength(2);
+  });
+
+  it('B3: keeps IfcRelContainedInSpatialStructure and IfcRelNests independent on the same element', async () => {
+    const base = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCELEMENTASSEMBLY('${guid('HST1')}',$,'Host 1',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#71= IFCELEMENTASSEMBLY('${guid('HST2')}',$,'Host 2',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#72= IFCWALL('${guid('TERM')}',$,'Terminal',$,$,#50,$,$,$);`,
+      `#73= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70,#71,#72),#41);`,
+      `#74= IFCRELNESTS('${guid('NST1')}',$,$,$,#70,(#72));`,
+    ]);
+    // Ours moves Terminal to Storey 2 (keeps Host 1 nest).
+    const ours = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCELEMENTASSEMBLY('${guid('HST1')}',$,'Host 1',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#71= IFCELEMENTASSEMBLY('${guid('HST2')}',$,'Host 2',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#72= IFCWALL('${guid('TERM')}',$,'Terminal',$,$,#50,$,$,$);`,
+      `#73= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70,#71),#41);`,
+      `#75= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON2')}',$,$,$,(#72),#42);`,
+      `#74= IFCRELNESTS('${guid('NST1')}',$,$,$,#70,(#72));`,
+    ]);
+    // Theirs moves Terminal's nest to Host 2 (keeps Storey 1 containment).
+    const theirs = model([
+      ...INFRA_TWO_STOREYS,
+      `#70= IFCELEMENTASSEMBLY('${guid('HST1')}',$,'Host 1',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#71= IFCELEMENTASSEMBLY('${guid('HST2')}',$,'Host 2',$,$,#50,$,$,.ELEMENT.,.NOTDEFINED.);`,
+      `#72= IFCWALL('${guid('TERM')}',$,'Terminal',$,$,#50,$,$,$);`,
+      `#73= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70,#71,#72),#41);`,
+      `#74= IFCRELNESTS('${guid('NST2')}',$,$,$,#71,(#72));`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const term = byGuid(merged, guid('TERM'))!;
+    const s2 = byGuid(merged, guid('STR2'))!;
+    const h2 = byGuid(merged, guid('HST2'))!;
+    expect(parentOf(merged, term.id, 'IFCRELCONTAINEDINSPATIALSTRUCTURE')).toBe(s2.id);
+    expect(parentOf(merged, term.id, 'IFCRELNESTS')).toBe(h2.id);
+  });
+
+  it('B4: reports conflict when ours adds an unindexed relation to wall W while theirs deletes wall W', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const ours = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCDOCUMENTINFORMATION('D1','Spec',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);",
+      `#81= IFCRELASSOCIATESDOCUMENT('${guid('RDOC')}',$,$,$,(#70),#80);`,
+    ]);
+    const theirs = model(INFRA_ONE_STOREY);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(1);
+    expect(res.conflicts.length).toBeGreaterThan(0);
+    // Wall A and our document relation must survive when keeping ours on conflict.
+    const merged = parseStep(res.mergedStep);
+    expect(byGuid(merged, guid('WALA'))).toBeDefined();
+    expect([...merged.instances.values()].filter((r) => r.type === 'IFCRELASSOCIATESDOCUMENT')).toHaveLength(1);
+  });
+
+  it('B5: applies edits to schema attributes absent from the IFC4 list (e.g. IFC2X3 IfcTransportElement CapacityByWeight)', async () => {
+    const make = (cap: string) => model([
+      ...INFRA_ONE_STOREY,
+      // IFC2X3 IfcTransportElement: OperationType (8), CapacityByWeight (9), CapacityByNumber (10)
+      `#70= IFCTRANSPORTELEMENT('${guid('TRNS')}',$,'Lift',$,$,#50,$,$,.ELEVATOR.,${cap},10.);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ], 'IFC2X3');
+
+    const base = make('1000.');
+    const ours = base.replace("'Lift'", "'Lift Ours'");
+    const theirs = make('1500.');
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    const merged = parseStep(res.mergedStep);
+    const trns = byGuid(merged, guid('TRNS'))!;
+    expect(trns.body).toContain('1500.');
+  });
+
+  it('B6: refuses or conflicts on duplicate same-named property sets on one element instead of silently overwriting', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('1'),$);",
+      `#81= IFCPROPERTYSET('${guid('PS01')}',$,'DupSet',$,(#80));`,
+      "#82= IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('2'),$);",
+      `#83= IFCPROPERTYSET('${guid('PS02')}',$,'DupSet',$,(#82));`,
+      `#84= IFCRELDEFINESBYPROPERTIES('${guid('RD01')}',$,$,$,(#70),#81);`,
+      `#85= IFCRELDEFINESBYPROPERTIES('${guid('RD02')}',$,$,$,(#70),#83);`,
+    ]);
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = base.replace("IFCLABEL('2')", "IFCLABEL('3')");
+
+    // Either rejected as invalid-step (exit 2) or reported as conflict (exit 1) — never silent exit 0 dropping edits!
+    let exitCode = 0;
+    try {
+      const res = await mergeThree(base, ours, theirs);
+      exitCode = res.exitCode;
+    } catch (err: unknown) {
+      exitCode = (err as { exitCode?: number }).exitCode ?? 2;
+    }
+    expect(exitCode).not.toBe(0);
+  });
+
+  it('B7: carries over or reports an IfcRelAssociatesClassification attached to a property set', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);",
+      `#81= IFCPROPERTYSET('${guid('PS01')}',$,'Pset_WallCommon',$,(#80));`,
+      `#82= IFCRELDEFINESBYPROPERTIES('${guid('RDP1')}',$,$,$,(#70),#81);`,
+    ]);
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);",
+      `#81= IFCPROPERTYSET('${guid('PS01')}',$,'Pset_WallCommon',$,(#80));`,
+      `#82= IFCRELDEFINESBYPROPERTIES('${guid('RDP1')}',$,$,$,(#70),#81);`,
+      "#83= IFCCLASSIFICATIONREFERENCE($,'P1','PsetClass',$,$,$);",
+      `#84= IFCRELASSOCIATESCLASSIFICATION('${guid('CLSP')}',$,$,$,(#81),#83);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    // Must either carry over the classification on the pset OR report a conflict — never silently drop!
+    if (res.exitCode === 0) {
+      expect(res.mergedStep).toContain("'PsetClass'");
+    } else {
+      expect(res.conflicts.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('B8: does not silently drop a second material association when an element has two IfcRelAssociatesMaterial records', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCMATERIAL('Concrete',$,$);",
+      `#81= IFCRELASSOCIATESMATERIAL('${guid('RM01')}',$,$,$,(#70),#80);`,
+      "#82= IFCMATERIAL('Plaster',$,$);",
+      `#83= IFCRELASSOCIATESMATERIAL('${guid('RM02')}',$,$,$,(#70),#82);`,
+    ]);
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = base.replace("'Plaster'", "'Gypsum'");
+
+    let res: Awaited<ReturnType<typeof mergeThree>> | undefined;
+    let thrownExit: number | undefined;
+    try {
+      res = await mergeThree(base, ours, theirs);
+    } catch (err: unknown) {
+      thrownExit = (err as { exitCode?: number }).exitCode;
+    }
+    if (thrownExit !== undefined) {
+      expect(thrownExit).toBe(2);
+    } else if (res!.exitCode === 0) {
+      const merged = parseStep(res!.mergedStep);
+      expect([...merged.instances.values()].filter((r) => r.type === 'IFCRELASSOCIATESMATERIAL')).toHaveLength(2);
+      expect(res!.mergedStep).toContain("'Concrete'");
+      expect(res!.mergedStep).toContain("'Gypsum'");
+    } else {
+      expect(res!.conflicts.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('B9: reports conflict instead of dropping ours door OverallWidth when theirs retypes door to IfcBuildingElementProxy', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCDOOR('${guid('DOR1')}',$,'Door 1',$,$,#50,$,$,2.1,$,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    // Ours fills OverallWidth = 0.9.
+    const ours = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCDOOR('${guid('DOR1')}',$,'Door 1',$,$,#50,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    // Theirs retypes Door 1 to IfcBuildingElementProxy (which has no OverallWidth slot!).
+    const theirs = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCBUILDINGELEMENTPROXY('${guid('DOR1')}',$,'Door 1',$,$,#50,$,$,.ELEMENT.);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(1);
+    expect(res.conflicts.length).toBeGreaterThan(0);
+  });
+
+  it('C: refuses zipped .ifczip inputs in git-merge instead of overwriting archive with plain STEP', async () => {
+    const { deflateRawSync } = await import('node:zlib');
+    const makeZip = (entries: Array<{ name: string; data: Buffer }>): Buffer => {
+      const locals: Buffer[] = [];
+      const centrals: Buffer[] = [];
+      let offset = 0;
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf-8');
+        const comp = deflateRawSync(e.data);
+        const lh = Buffer.alloc(30 + nameBuf.length);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(8, 8);
+        lh.writeUInt32LE(comp.length, 18);
+        lh.writeUInt32LE(e.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(lh, 30);
+        const cd = Buffer.alloc(46 + nameBuf.length);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE(20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(8, 10);
+        cd.writeUInt32LE(comp.length, 20);
+        cd.writeUInt32LE(e.data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        nameBuf.copy(cd, 46);
+        locals.push(lh, comp);
+        centrals.push(cd);
+        offset += lh.length + comp.length;
+      }
+      const cdBuf = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cdBuf, eocd]);
+    };
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-git-zip-'));
+    tempDirs.push(dir);
+    const plain = model(INFRA_ONE_STOREY);
+    const plainPath = join(dir, 'plain.ifc');
+    const zipPath = join(dir, 'model.ifczip');
+    await writeFile(plainPath, plain, 'utf-8');
+    await writeFile(zipPath, makeZip([
+      { name: 'model.ifc', data: Buffer.from(plain, 'utf-8') },
+      { name: 'texture.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
+    ]));
+    await expect(
+      runGitMerge({ basePath: plainPath, oursPath: zipPath, theirsPath: plainPath, geometry: false }),
+    ).rejects.toThrow(/ifczip|zip/i);
+  });
+
+  it('D: does not emit a false conflict when theirs adds a brand-new named relationship', async () => {
+    const base = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+    ]);
+    const ours = base.replace("'Wall A'", "'Wall A Ours'");
+    const theirs = model([
+      ...INFRA_ONE_STOREY,
+      `#70= IFCWALL('${guid('WALA')}',$,'Wall A',$,$,#50,$,$,$);`,
+      `#71= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CON1')}',$,$,$,(#70),#41);`,
+      "#80= IFCMATERIAL('Steel',$,$);",
+      `#81= IFCRELASSOCIATESMATERIAL('${guid('RMAT')}',$,'StructuralMaterial','Added by exporter',(#70),#80);`,
+    ]);
+
+    const res = await mergeThree(base, ours, theirs);
+    expect(res.exitCode).toBe(0);
+    expect(res.conflicts).toHaveLength(0);
+    const merged = parseStep(res.mergedStep);
+    const matRel = [...merged.instances.values()].find((r) => r.type === 'IFCRELASSOCIATESMATERIAL')!;
+    expect(matRel.body).toContain("'StructuralMaterial'");
+    expect(matRel.body).toContain("'Added by exporter'");
+  });
+
+  it('C-warnings: formatGitMergeConflicts includes sanitized warnings even when conflicts remain', () => {
+    const formatted = formatGitMergeConflicts({
+      status: 'conflict',
+      exitCode: 1,
+      path: 'bad\x1b[31m\npath.ifc',
+      mergedStep: '',
+      encoding: 'utf-8',
+      entityCount: 0,
+      stats: { touched: 1, autoMerged: 0, conflicting: 1 },
+      conflicts: [{ kind: 'concurrent-edit', globalId: guid('WALA'), ifcType: 'IfcWall', componentKey: 'attr:Name' }],
+      contentAlignments: [],
+      warnings: ['deleted \x1b[31mWALL\x07 as in theirs.'],
+    });
+    expect(formatted).not.toContain('\x1b');
+    expect(formatted).not.toContain('\x07');
+    expect(formatted).toContain('Warning:');
+    expect(formatted).toContain('deleted');
+  });
+});

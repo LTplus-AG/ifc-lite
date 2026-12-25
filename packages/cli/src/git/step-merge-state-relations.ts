@@ -85,9 +85,9 @@ function summarizePropertyDisplay(record: StepRecord): string {
 function summarizeClassificationLabel(
   classRefId: number,
   instances: ReadonlyMap<number, StepRecord>,
-): string {
+): { label: string; keyTuple: [string, string, string] } {
   const rec = instances.get(classRefId);
-  if (!rec) return `ref:${classRefId}`;
+  if (!rec) return { label: `ref:${classRefId}`, keyTuple: ['', `ref:${classRefId}`, ''] };
   const slots = parseStepRecordSlots(rec);
   if (rec.type === 'IFCCLASSIFICATIONREFERENCE') {
     const ident = decodeSlotString(slots[1] ?? '') ?? '';
@@ -95,13 +95,15 @@ function summarizeClassificationLabel(
     const sourceId = slotRefId(slots[3] ?? '');
     const sourceRec = sourceId !== null ? instances.get(sourceId) : undefined;
     const sourceSlots = sourceRec ? parseStepRecordSlots(sourceRec) : [];
+    // IFC4/IFC4X3 IFCCLASSIFICATION: 0=Source, 1=Edition, 2=EditionDate, 3=Name.
     const system = sourceRec?.type === 'IFCCLASSIFICATION'
-      ? (decodeSlotString(sourceSlots[2] ?? '') ?? decodeSlotString(sourceSlots[0] ?? '') ?? '')
+      ? (decodeSlotString(sourceSlots[3] ?? '') ?? decodeSlotString(sourceSlots[0] ?? '') ?? '')
       : '';
     const code = ident || name;
-    if (system || code) return `${system}:${code}`;
+    if (system || code) return { label: `${system}:${code}`, keyTuple: [system, code, name] };
   }
-  return `${rec.type}:${decodeSlotString(slots[0] ?? '') ?? normalizeStepToken(rec.body)}`;
+  const fallback = decodeSlotString(slots[0] ?? '') ?? normalizeStepToken(rec.body);
+  return { label: `${rec.type}:${fallback}`, keyTuple: [rec.type, fallback, ''] };
 }
 
 function summarizeMaterialDisplay(
@@ -127,12 +129,21 @@ export function attachPropertyDefinition(
   const defRec = parsed.instances.get(defId);
   if (!defRec) return;
   const defSlots = parseStepRecordSlots(defRec);
-  const setName = decodeSlotString(defSlots[2] ?? '') ?? defRec.type;
+  const decodedName = decodeSlotString(defSlots[2] ?? '');
+  const setName = decodedName ?? defRec.type;
 
   if (defRec.type === 'IFCPROPERTYSET') {
+    const headerKey = `pset:${setName}`;
+    if (decodedName === null || meta.setHeaders.has(headerKey)) {
+      meta.ambiguousSets.add(headerKey);
+      entityState.components.set(makeSetComponentKey('pset-attr', setName, '__ambiguous__'), {
+        token: canonicalSubgraphHash([defId], parsed, anchors, attachments),
+        display: `duplicate/unnamed ${setName}`,
+      });
+    }
     const descRaw = defSlots[3] ?? '$';
     const descNorm = normalizeStepToken(descRaw);
-    meta.setHeaders.set(`pset:${setName}`, {
+    meta.setHeaders.set(headerKey, {
       setType: 'IFCPROPERTYSET',
       setId: defId,
       relId,
@@ -159,11 +170,19 @@ export function attachPropertyDefinition(
       meta.properties.set(compKey, { psetId: defId, relId, psetName: setName, propId, propName });
     }
   } else if (defRec.type === 'IFCELEMENTQUANTITY') {
+    const headerKey = `qset:${setName}`;
+    if (decodedName === null || meta.setHeaders.has(headerKey)) {
+      meta.ambiguousSets.add(headerKey);
+      entityState.components.set(makeSetComponentKey('qset-attr', setName, '__ambiguous__'), {
+        token: canonicalSubgraphHash([defId], parsed, anchors, attachments),
+        display: `duplicate/unnamed ${setName}`,
+      });
+    }
     const descRaw = defSlots[3] ?? '$';
     const methodRaw = defSlots[4] ?? '$';
     const descNorm = normalizeStepToken(descRaw);
     const methodNorm = normalizeStepToken(methodRaw);
-    meta.setHeaders.set(`qset:${setName}`, {
+    meta.setHeaders.set(headerKey, {
       setType: 'IFCELEMENTQUANTITY',
       setId: defId,
       relId,
@@ -218,6 +237,18 @@ function definitionContent(
   return `(${slots.join(',')})`;
 }
 
+export const SPATIAL_INHERIT_ROLE: Record<SpatialRelType, 'containedIn' | 'aggregatedBy' | 'nestedIn'> = {
+  IFCRELCONTAINEDINSPATIALSTRUCTURE: 'containedIn',
+  IFCRELAGGREGATES: 'aggregatedBy',
+  IFCRELNESTS: 'nestedIn',
+};
+
+export const ROLE_TO_SPATIAL_REL: Record<'containedIn' | 'aggregatedBy' | 'nestedIn', SpatialRelType> = {
+  containedIn: 'IFCRELCONTAINEDINSPATIALSTRUCTURE',
+  aggregatedBy: 'IFCRELAGGREGATES',
+  nestedIn: 'IFCRELNESTS',
+};
+
 function wireSpatialEdges(
   relId: number,
   relType: SpatialRelType,
@@ -232,14 +263,28 @@ function wireSpatialEdges(
   if (!parentKey) return;
   const parentState = state.get(parentKey);
   if (!parentState) return;
+  const role = SPATIAL_INHERIT_ROLE[relType];
+  const orderedChildKeys: string[] = [];
   for (const childId of childIds) {
     const childKey = keyByExpressId.get(childId);
     if (!childKey) continue;
-    parentState.children.set(childKey, childKey);
+    orderedChildKeys.push(childKey);
+    parentState.children.set(`${role}:${childKey}`, childKey);
     const childState = state.get(childKey);
-    if (childState) childState.inherits.set('container', parentKey);
+    if (childState) childState.inherits.set(role, parentKey);
     const childMeta = metaByKey.get(childKey);
-    if (childMeta) childMeta.containerRel = { relId, relType, parentId, parentKey };
+    if (childMeta) childMeta.spatialRels.set(relType, { relId, relType, parentId, parentKey });
+  }
+  if (relType === 'IFCRELNESTS' && orderedChildKeys.length > 0) {
+    const parentMeta = metaByKey.get(parentKey);
+    if (parentMeta) {
+      const merged = [...(parentMeta.nestedChildren ?? []), ...orderedChildKeys];
+      parentMeta.nestedChildren = merged;
+      parentState.components.set('nested-order', {
+        order: JSON.stringify(merged),
+        display: `${merged.length} nested item(s)`,
+      });
+    }
   }
 }
 
@@ -289,21 +334,33 @@ export function indexRelationsIntoMergeState(
       for (const objId of objectIds) {
         const key = keyByExpressId.get(objId);
         if (!key) continue;
-        state.get(key)!.components.set('material', { hash, display });
-        metaByKey.get(key)!.materialRel = { relId: record.id, materialId: matId };
+        const meta = metaByKey.get(key)!;
+        meta.materialRels.push({ relId: record.id, materialId: matId });
+        meta.materialRel = { relId: record.id, materialId: matId };
+        if (meta.materialRels.length === 1) {
+          state.get(key)!.components.set('material', { hash, display });
+        } else {
+          const allHashes = meta.materialRels
+            .map((m) => canonicalSubgraphHash([m.materialId], parsed, anchors, attachments))
+            .sort()
+            .join(',');
+          state.get(key)!.components.set('material', { hash: allHashes, display: `${meta.materialRels.length} materials` });
+        }
       }
     } else if (record.type === 'IFCRELASSOCIATESCLASSIFICATION') {
       const objectIds = slotRefList(slots[4]) ?? [];
       const classRefId = slotRefId(slots[5]);
       if (classRefId === null || !parsed.instances.has(classRefId)) continue;
-      const label = summarizeClassificationLabel(classRefId, parsed.instances);
+      const { label, keyTuple } = summarizeClassificationLabel(classRefId, parsed.instances);
       const hash = canonicalSubgraphHash([classRefId], parsed, anchors, attachments);
-      const compKey = `classification:${label}`;
+      const baseCompKey = `classification:${JSON.stringify(keyTuple)}`;
       for (const objId of objectIds) {
         const key = keyByExpressId.get(objId);
         if (!key) continue;
+        const meta = metaByKey.get(key)!;
+        const compKey = meta.classifications.has(baseCompKey) ? `classification:${JSON.stringify([...keyTuple, hash])}` : baseCompKey;
         state.get(key)!.components.set(compKey, { label, hash });
-        metaByKey.get(key)!.classifications.set(compKey, { relId: record.id, classRefId, label });
+        meta.classifications.set(compKey, { relId: record.id, classRefId, label });
       }
     } else if (record.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
       const childIds = slotRefList(slots[4]) ?? [];

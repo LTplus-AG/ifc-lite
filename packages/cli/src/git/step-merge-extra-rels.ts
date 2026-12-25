@@ -26,6 +26,7 @@ import {
   normalizeStepToken,
   parseStepRecordSlots,
   refsInStepText,
+  slotRefList,
   type MutableStepRecord,
 } from './step-graph.js';
 import type { MergeResolveStrategy } from './step-merge-copy.js';
@@ -108,6 +109,18 @@ function canonicalRelRecordSignature(record: StepRecord, ctx: MergeModelContext,
   return `${record.type}(${payload.join('|')})`;
 }
 
+/** True when an `IFCREL*` record is NOT covered by per-entity relation indexing (includes `B7`: classifications on property sets). */
+function isUnindexedRelRecord(record: Pick<StepRecord, 'id' | 'type' | 'body'>, ctx: MergeModelContext): boolean {
+  if (!record.type.startsWith('IFCREL')) return false;
+  if (!INDEXED_REL_TYPES.has(record.type)) return true;
+  if (record.type === 'IFCRELASSOCIATESCLASSIFICATION') {
+    const slots = parseStepRecordSlots(record);
+    const objIds = slotRefList(slots[4] ?? '') ?? [];
+    return objIds.some((id) => !ctx.keyByExpressId.has(id));
+  }
+  return false;
+}
+
 function unindexedRelSignature(
   ctx: MergeModelContext,
   relType: string,
@@ -116,7 +129,7 @@ function unindexedRelSignature(
   const sigs: string[] = [];
   const seedRefs: number[] = [];
   for (const record of ctx.model.parsed.instances.values()) {
-    if (record.type !== relType) continue;
+    if (record.type !== relType || !isUnindexedRelRecord(record, ctx)) continue;
     sigs.push(canonicalRelRecordSignature(record, ctx, anchors));
     const slots = parseStepRecordSlots(record);
     for (let i = 2; i < slots.length; i++) seedRefs.push(...refsInStepText(slots[i]));
@@ -141,9 +154,11 @@ export function planExtraRelationsAndGeoref(
   oursCtx: MergeModelContext,
   theirsCtx: MergeModelContext,
   plan: MergePlan,
-): ExtraRelationsPlan {
+  blockedTargets: ReadonlySet<string> = new Set(),
+): ExtraRelationsPlan & { readonly rescuedDeleteKeys: ReadonlySet<string> } {
   const conflicts: MergeConflict[] = [];
   const projectKey = projectCanonicalKey(oursCtx);
+  const rescuedDeleteKeys = new Set<string>();
 
   // 1. Georeferencing (`IfcMapConversion` / `IfcProjectedCRS`).
   const bGeo = georefSignature(baseCtx);
@@ -167,13 +182,11 @@ export function planExtraRelationsAndGeoref(
     }
   }
 
-  // 2. Every unindexed `IFCREL*` type present across base, ours, or theirs.
+  // 2. Every unindexed `IFCREL*` type (plus `B7` non-entity classifications) across base, ours, or theirs.
   const relTypes = new Set<string>();
   for (const ctx of [baseCtx, oursCtx, theirsCtx]) {
     for (const record of ctx.model.parsed.instances.values()) {
-      if (record.type.startsWith('IFCREL') && !INDEXED_REL_TYPES.has(record.type)) {
-        relTypes.add(record.type);
-      }
+      if (isUnindexedRelRecord(record, ctx)) relTypes.add(record.type);
     }
   }
 
@@ -200,12 +213,32 @@ export function planExtraRelationsAndGeoref(
     const bSig = unindexedRelSignature(baseCtx, relType, baseCtx.anchors);
     const oSig = unindexedRelSignature(oursCtx, relType, oursCtx.anchors);
     const tSig = unindexedRelSignature(theirsCtx, relType, theirsCtx.anchors);
+    // Fix B4: symmetry — if `ours` added/edited `relType` referencing an entity `theirs` deletes,
+    // rescue the entity and emit a conflict instead of silently dropping both!
+    if (oSig.hash !== bSig.hash) {
+      const hitByTheirsDelete = [...oSig.referencedKeys].filter((k) => deletedByTheirs.has(k));
+      if (hitByTheirsDelete.length > 0) {
+        for (const k of hitByTheirsDelete) rescuedDeleteKeys.add(k);
+        const componentKey = `rel:${relType}`;
+        manualRelKeys.add(componentKey);
+        conflicts.push({
+          kind: 'modify-vs-delete',
+          path: hitByTheirsDelete[0],
+          componentKey,
+          base: snapshotOf({ display: `${bSig.count} ${relType} record(s)` }),
+          ours: snapshotOf({ display: `${oSig.count} ${relType} record(s)` }),
+          theirs: snapshotOf({ display: `${tSig.count} ${relType} record(s) (deleted target)` }),
+        });
+        continue;
+      }
+    }
     if (tSig.hash === bSig.hash || oSig.hash === tSig.hash) continue;
 
-    const referencesDeleted = [...tSig.referencedKeys].some(
-      (key) => deletedInOurs.has(key) || deletedByTheirs.has(key),
+    // Fix A2c: relations referencing blocked additions (`blockedTargets`) must NOT be auto-taken!
+    const referencesUnavailable = [...tSig.referencedKeys].some(
+      (key) => deletedInOurs.has(key) || blockedTargets.has(key) || deletedByTheirs.has(key),
     );
-    if (oSig.hash === bSig.hash && !referencesDeleted) {
+    if (oSig.hash === bSig.hash && !referencesUnavailable) {
       takeTheirsRelTypes.add(relType);
     } else {
       const componentKey = `rel:${relType}`;
@@ -232,7 +265,7 @@ export function planExtraRelationsAndGeoref(
 
   // 3. Representation contexts, then every record no comparison above covers.
   const contexts = planContexts(baseCtx, oursCtx, theirsCtx, projectKey);
-  const loose = planLooseRecords(baseCtx, oursCtx, theirsCtx, projectKey);
+  const loose = planLooseRecords(baseCtx, oursCtx, theirsCtx, projectKey, blockedTargets);
   conflicts.push(...contexts.conflicts, ...loose.conflicts);
 
   return {
@@ -246,6 +279,7 @@ export function planExtraRelationsAndGeoref(
     loose,
     conflicts,
     takenCount: takeTheirsRelTypes.size + indexedRelAttrs.take.length + (takeTheirsGeoref ? 1 : 0) + contexts.take.size + loose.take.length,
+    rescuedDeleteKeys,
   };
 }
 
@@ -263,6 +297,7 @@ export function applyExtraRelationsAndGeoref(
   extraPlan: ExtraRelationsPlan | undefined,
   resolve: MergeResolveStrategy | undefined,
   copyFromTheirs: (theirsRootId: number, freshRoot?: boolean) => number,
+  mergedAnchors?: ReadonlyMap<number, string>,
 ): ExtraRelationsOutcome {
   const retainedCopies = new Set<number>();
   if (!extraPlan) return { releasedContexts: new Set(), retainedCopies };
@@ -291,16 +326,20 @@ export function applyExtraRelationsAndGeoref(
 
   for (const relType of relTypesToTake) {
     for (const [id, rec] of [...records.entries()]) {
-      if (rec.type === relType) records.delete(id);
+      if (rec.type === relType && isUnindexedRelRecord(rec, ours)) records.delete(id);
     }
     for (const rec of theirs.model.parsed.instances.values()) {
-      if (rec.type === relType) copyFromTheirs(rec.id, false);
+      if (rec.type === relType && isUnindexedRelRecord(rec, theirs)) copyFromTheirs(rec.id, false);
     }
   }
 
-  applyIndexedRelAttrs(records, [
-    ...extraPlan.indexedRelAttrs.take,
-    ...(resolve === 'theirs' ? extraPlan.indexedRelAttrs.conflicted : []),
-  ]);
+  applyIndexedRelAttrs(
+    records,
+    [
+      ...extraPlan.indexedRelAttrs.take,
+      ...(resolve === 'theirs' ? extraPlan.indexedRelAttrs.conflicted : []),
+    ],
+    mergedAnchors,
+  );
   return { releasedContexts, retainedCopies };
 }

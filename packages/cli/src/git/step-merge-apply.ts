@@ -28,9 +28,11 @@ import {
 } from './step-merge-extra-rels.js';
 import { attachDefinitions } from './step-merge-definitions.js';
 import { pruneAndRenumberStep } from './step-merge-prune.js';
+import { readRelMetaAttrs } from './step-merge-rel-attrs.js';
 import { upsertSetMember, type StepMutationWorkspace } from './step-merge-relations.js';
 import {
   attachSimpleRel,
+  reorderNestsRelation,
   scrubDeletedFromRelations,
   setFeatureHost,
   setSpatialParent,
@@ -48,8 +50,12 @@ export interface StepMergeMaterializeResult {
 }
 
 export interface StepMergeApplyOptions {
-  /** Paths whose `autoOps` should be held back while unresolved conflicts exist. */
+  /** Newly-added paths of `theirs` whose dependency chain hits a target deleted in `ours` (`A2`). */
   readonly blockedAutoPaths?: ReadonlySet<string>;
+  /** All unavailable targets (`deletedInOurs ∪ blockedAutoPaths`): existing entities skip ops targeting these (`A1`, `A2a`). */
+  readonly blockedTargets?: ReadonlySet<string>;
+  /** Component keys that `--resolve theirs` must not force-apply (`B6`, `B8`). */
+  readonly manualComponentKeys?: ReadonlySet<string>;
   /** Planned georeferencing and unindexed `IfcRel*` replacements. */
   readonly extraPlan?: ExtraRelationsPlan;
 }
@@ -86,21 +92,49 @@ export function applyStepMergePlan(
     copyFromTheirs,
   };
 
-  // Keep blocked paths out unless `--resolve theirs` restores their deleted targets.
-  const holdBack = resolve === 'theirs' ? undefined : options.blockedAutoPaths;
-  // When a set has a header conflict kept at `ours`, don't auto-tombstone its members away.
+  // Keep blocked additions and ops pointing at deleted/blocked targets out unless `--resolve theirs` resurrects them (`A1`, `A2`).
+  const holdBackAdditions = resolve === 'theirs' ? undefined : options.blockedAutoPaths;
+  const holdBackTargets = resolve === 'theirs' ? undefined : options.blockedTargets;
+  // Fix A3: only suppress property tombstones when `theirs` deleted the entire set (`conflict.theirs === undefined`),
+  // NOT when both sides merely edited the set's Description while `theirs` legitimately deleted one property.
   const conflictedSets = new Set<string>();
   if (resolve !== 'theirs') {
     for (const conflict of plan.conflicts) {
+      if (conflict.theirs !== undefined) continue;
       const parsed = conflict.componentKey ? parseSetComponentKey(conflict.componentKey) : null;
       if (parsed && (parsed.prefix === 'pset-attr' || parsed.prefix === 'qset-attr')) {
         conflictedSets.add(`${conflict.path}\0${parsed.prefix === 'qset-attr' ? 'qset' : 'pset'}\0${parsed.setName}`);
       }
     }
   }
+  const SPATIAL_ROLES = new Set(['containedIn', 'aggregatedBy', 'nestedIn']);
+  const pathsWithBlockedSpatialMove = new Set<string>();
+  if (holdBackTargets && holdBackTargets.size > 0) {
+    for (const op of plan.autoOps) {
+      if (op.op === 'set-inherit' && SPATIAL_ROLES.has(op.name) && holdBackTargets.has(op.target)) {
+        pathsWithBlockedSpatialMove.add(op.path);
+      }
+    }
+  }
+  const opTargetsBlocked = (op: MergeOp): boolean => {
+    if (!holdBackTargets || holdBackTargets.size === 0) return false;
+    if (op.op === 'set-inherit') return holdBackTargets.has(op.target);
+    if (op.op === 'remove-inherit' && SPATIAL_ROLES.has(op.name) && pathsWithBlockedSpatialMove.has(op.path)) {
+      return true;
+    }
+    if (op.op === 'set-component' && op.componentKey === 'type-assignment') {
+      return typeof op.attributes.typeKey === 'string' && holdBackTargets.has(op.attributes.typeKey);
+    }
+    return false;
+  };
+  const resolvableConflicts = plan.conflicts.filter((c) => {
+    if (!c.componentKey || !options.manualComponentKeys) return true;
+    return !options.manualComponentKeys.has(`${c.path}\0${c.componentKey}`);
+  });
   const effectiveOps = [
     ...plan.autoOps.filter((op) => {
-      if (holdBack?.has(op.path)) return false;
+      if (holdBackAdditions?.has(op.path)) return false;
+      if (opTargetsBlocked(op)) return false;
       if (op.op === 'tombstone-component' && conflictedSets.size > 0) {
         const parsed = parseSetComponentKey(op.componentKey);
         if (parsed && (parsed.prefix === 'pset' || parsed.prefix === 'qset')) {
@@ -109,7 +143,7 @@ export function applyStepMergePlan(
       }
       return true;
     }),
-    ...expandConflictOps(plan.conflicts, ours, theirs, resolve),
+    ...expandConflictOps(resolvableConflicts, ours, theirs, resolve),
   ];
   const deletedKeys = new Set<string>();
   const addedKeys = new Set<string>();
@@ -161,7 +195,7 @@ export function applyStepMergePlan(
     const theirsMeta = theirs.metaByKey.get(key);
     const mergedId = canonicalToMergedId.get(key);
     if (!theirsMeta || mergedId === undefined) continue;
-    attachAddedEntityMetadata(ws, records, ours, theirsMeta, key, mergedId, canonicalToMergedId, copyFromTheirs, allocateId);
+    attachAddedEntityMetadata(ws, records, ours, theirs, theirsMeta, key, mergedId, canonicalToMergedId, copyFromTheirs, allocateId);
   }
 
   // 2. Apply component and hierarchy updates on existing entities in `ours`.
@@ -173,6 +207,7 @@ export function applyStepMergePlan(
     copyFromTheirs,
     updatePlacementFromTheirs,
   };
+  const deferredNestedOrderOps: Array<{ mergedId: number; theirsMeta: EntityMergeMeta }> = [];
   for (const [key, ops] of opsByPath) {
     if (addedKeys.has(key) || deletedKeys.has(key)) continue;
     const mergedId = canonicalToMergedId.get(key);
@@ -191,15 +226,33 @@ export function applyStepMergePlan(
       (op.op === 'set-component' || op.op === 'tombstone-component') &&
       (op.componentKey.startsWith('pset-attr:') || op.componentKey.startsWith('qset-attr:'));
     for (const op of ops) {
+      if (op.op === 'set-component' && op.componentKey === 'nested-order' && theirsMeta?.nestedChildren) {
+        deferredNestedOrderOps.push({ mergedId, theirsMeta });
+        continue;
+      }
       if (!isSetAttrOp(op)) applySingleEntityOp(entityOpCtx, record, activeType, key, mergedId, oursMeta, theirsMeta, op);
     }
     for (const op of ops) {
       if (isSetAttrOp(op)) applySingleEntityOp(entityOpCtx, record, activeType, key, mergedId, oursMeta, theirsMeta, op);
     }
   }
+  // Apply `IfcRelNests` LIST ordering (`B1`) AFTER all added/moved children are attached!
+  for (const key of orderedAdded) {
+    const theirsMeta = theirs.metaByKey.get(key);
+    const mergedId = canonicalToMergedId.get(key);
+    if (theirsMeta?.nestedChildren && mergedId !== undefined) deferredNestedOrderOps.push({ mergedId, theirsMeta });
+  }
+  for (const { mergedId, theirsMeta } of deferredNestedOrderOps) {
+    const desiredIds = (theirsMeta.nestedChildren ?? [])
+      .map((childKey) => canonicalToMergedId.get(childKey))
+      .filter((id): id is number => id !== undefined);
+    reorderNestsRelation(ws, mergedId, desiredIds);
+  }
 
   // 3. Apply planned georef / unindexed IfcRel* updates, scrub deleted refs, prune orphans, renumber #1..#N.
-  const outcome = applyExtraRelationsAndGeoref(records, ours, theirs, options.extraPlan, resolve, copyFromTheirs);
+  const mergedAnchors = new Map<number, string>(ours.anchors);
+  for (const [key, id] of canonicalToMergedId) mergedAnchors.set(id, `entity:${key}`);
+  const outcome = applyExtraRelationsAndGeoref(records, ours, theirs, options.extraPlan, resolve, copyFromTheirs, mergedAnchors);
   copier.joinCopiedLists();
   const deletedIds = new Set<number>();
   for (const key of deletedKeys) {
@@ -226,6 +279,7 @@ function attachAddedEntityMetadata(
   ws: StepMutationWorkspace,
   records: Map<number, MutableStepRecord>,
   ours: MergeModelContext,
+  theirs: MergeModelContext,
   theirsMeta: EntityMergeMeta,
   key: string,
   mergedId: number,
@@ -253,23 +307,29 @@ function attachAddedEntityMetadata(
   }
   if (theirsMeta.typeRel) {
     const targetTypeId = canonicalToMergedId.get(theirsMeta.typeRel.typeKey);
-    if (targetTypeId !== undefined) attachSimpleRel(ws, 'IFCRELDEFINESBYTYPE', mergedId, targetTypeId, key);
+    if (targetTypeId !== undefined) {
+      attachSimpleRel(ws, 'IFCRELDEFINESBYTYPE', mergedId, targetTypeId, key, readRelMetaAttrs(theirs, theirsMeta.typeRel.relId));
+    }
   }
-  if (theirsMeta.materialRel) {
-    const matId = copyFromTheirs(theirsMeta.materialRel.materialId, false);
-    attachSimpleRel(ws, 'IFCRELASSOCIATESMATERIAL', mergedId, matId, key);
+  for (const matRel of theirsMeta.materialRels) {
+    const matId = copyFromTheirs(matRel.materialId, false);
+    attachSimpleRel(ws, 'IFCRELASSOCIATESMATERIAL', mergedId, matId, key, readRelMetaAttrs(theirs, matRel.relId));
   }
   for (const cls of theirsMeta.classifications.values()) {
     const clsId = copyFromTheirs(cls.classRefId, false);
-    attachSimpleRel(ws, 'IFCRELASSOCIATESCLASSIFICATION', mergedId, clsId, `${key}:${cls.label}`);
+    attachSimpleRel(ws, 'IFCRELASSOCIATESCLASSIFICATION', mergedId, clsId, `${key}:${cls.label}`, readRelMetaAttrs(theirs, cls.relId));
   }
-  if (theirsMeta.containerRel) {
-    const parentId = canonicalToMergedId.get(theirsMeta.containerRel.parentKey) ?? null;
-    setSpatialParent(ws, mergedId, parentId, theirsMeta.containerRel.relType, key);
+  for (const spatialRel of theirsMeta.spatialRels.values()) {
+    const parentId = canonicalToMergedId.get(spatialRel.parentKey);
+    if (parentId !== undefined) {
+      setSpatialParent(ws, mergedId, parentId, spatialRel.relType, key, readRelMetaAttrs(theirs, spatialRel.relId));
+    }
   }
   if (theirsMeta.hostRel) {
     const hostId = canonicalToMergedId.get(theirsMeta.hostRel.hostKey);
-    if (hostId !== undefined) setFeatureHost(ws, theirsMeta.hostRel.relType, mergedId, hostId, key);
+    if (hostId !== undefined) {
+      setFeatureHost(ws, theirsMeta.hostRel.relType, mergedId, hostId, key, readRelMetaAttrs(theirs, theirsMeta.hostRel.relId));
+    }
   }
   const oh = ours.primaryOwnerHistoryId !== null ? `#${ours.primaryOwnerHistoryId}` : '$';
   if (theirsMeta.fillsRel) {
@@ -277,7 +337,12 @@ function attachAddedEntityMetadata(
     if (openingId !== undefined) {
       const relId = allocateId();
       const guid = deterministicGlobalId(`git-merge:fills:${key}:${relId}`);
-      records.set(relId, { id: relId, type: 'IFCRELFILLSELEMENT', body: `'${guid}',${oh},$,$,#${openingId},#${mergedId}` });
+      const attrs = readRelMetaAttrs(theirs, theirsMeta.fillsRel.relId);
+      records.set(relId, {
+        id: relId,
+        type: 'IFCRELFILLSELEMENT',
+        body: `'${guid}',${oh},${attrs?.nameToken ?? '$'},${attrs?.descToken ?? '$'},#${openingId},#${mergedId}`,
+      });
     }
   }
 }

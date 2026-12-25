@@ -21,7 +21,16 @@ import {
   type MergeOp,
   type MergePlan,
 } from '@ifc-lite/merge';
+import {
+  entitiesDeletedWith,
+  featuresRehostedByTheirs,
+  filterUnsafeAutoOps,
+  referencedEntityKeys,
+  theirsDeletionWarning,
+} from './step-merge-conflict-guards.js';
 import type { MergeModelContext } from './step-merge-state.js';
+
+export { entitiesDeletedWith, featuresRehostedByTheirs, theirsDeletionWarning };
 
 /**
  * Insert tombstones into `sideCtx.state` for every entity present in `baseCtx`
@@ -82,117 +91,27 @@ export function insertShadowAwareTombstones(
   }
 }
 
-/** Collect every canonical key that `entity` in `ctx` structurally depends on (container, host of an opening or projection, opening, type, placement parent). */
-function referencedEntityKeys(key: string, ctx: MergeModelContext): string[] {
-  const refs = new Set<string>();
-  const entity = ctx.state.get(key);
-  if (entity && !entity.deleted) {
-    for (const target of entity.inherits.values()) {
-      if (target && target !== key) refs.add(target);
-    }
-    const typeComp = entity.components.get('type-assignment');
-    if (typeComp && typeof typeComp.typeKey === 'string' && typeComp.typeKey !== key) {
-      refs.add(typeComp.typeKey);
-    }
-  }
-  const meta = ctx.metaByKey.get(key);
-  if (meta) {
-    if (meta.containerRel && meta.containerRel.parentKey !== key) refs.add(meta.containerRel.parentKey);
-    if (meta.hostRel && meta.hostRel.hostKey !== key) refs.add(meta.hostRel.hostKey);
-    if (meta.fillsRel && meta.fillsRel.openingKey !== key) refs.add(meta.fillsRel.openingKey);
-    if (meta.typeRel && meta.typeRel.typeKey !== key) refs.add(meta.typeRel.typeKey);
-    if (meta.placementParentKey && meta.placementParentKey !== key) refs.add(meta.placementParentKey);
-  }
-  return [...refs];
-}
-
 function entitySnapshot(entity: EntityState | undefined) {
   if (!entity || entity.deleted) return undefined;
   return snapshotOf(Object.fromEntries(componentEntries(entity).entries()));
 }
 
-/**
- * What `--resolve theirs` deletes for a `modify-vs-delete` conflict: the entity
- * itself plus those of its parts and dependents that theirs deleted as well.
- * An element only ours has, or that theirs kept, is not deleted along with it.
- * The exception is an opening or projection left without a host: IFC requires
- * exactly one, so it goes with its host unless theirs has it on a surviving one.
- */
-export function entitiesDeletedWith(
-  conflict: MergeConflict,
-  oursCtx: MergeModelContext,
-  theirsCtx: MergeModelContext,
-): Set<string> {
-  const deleted = new Set<string>([conflict.path]);
-  const goneInTheirs = (key: string): boolean => theirsCtx.state.get(key)?.deleted === true;
-  const queue = [conflict.path, ...(conflict.subtree ?? []).filter(goneInTheirs)];
-  while (queue.length > 0) {
-    const key = queue.pop()!;
-    deleted.add(key);
-    for (const child of theirsCtx.state.get(key)?.children.values() ?? []) {
-      if (!deleted.has(child) && goneInTheirs(child)) queue.push(child);
-    }
-  }
-  // Repeated because a deleted opening or projection may itself be a host.
-  for (let before = -1; before !== deleted.size;) {
-    before = deleted.size;
-    for (const [key, meta] of oursCtx.metaByKey) {
-      if (deleted.has(key) || !meta.hostRel || !deleted.has(meta.hostRel.hostKey)) continue;
-      if (!hasSurvivingHostInTheirs(key, oursCtx, theirsCtx)) deleted.add(key);
-    }
-  }
-  return deleted;
-}
-
-function hasSurvivingHostInTheirs(key: string, oursCtx: MergeModelContext, theirsCtx: MergeModelContext): boolean {
-  const hostKey = theirsCtx.metaByKey.get(key)?.hostRel?.hostKey;
-  return hostKey !== undefined && oursCtx.state.get(hostKey)?.deleted !== true;
-}
-
-/** Openings and projections of ours whose host is in `deleted` and that theirs has on another host. */
-export function featuresRehostedByTheirs(
-  deleted: ReadonlySet<string>,
-  oursCtx: MergeModelContext,
-  theirsCtx: MergeModelContext,
-): string[] {
-  return [...oursCtx.metaByKey]
-    .filter(([key, meta]) => meta.hostRel && deleted.has(meta.hostRel.hostKey) && !deleted.has(key) &&
-      hasSurvivingHostInTheirs(key, oursCtx, theirsCtx))
-    .map(([key]) => key);
-}
-
-/** Names what `--resolve theirs` deletes of ours along with `conflict.path`, and what it keeps. */
-export function theirsDeletionWarning(
-  conflict: MergeConflict,
-  oursCtx: MergeModelContext,
-  theirsCtx: MergeModelContext,
-): string | undefined {
-  const deleted = entitiesDeletedWith(conflict, oursCtx, theirsCtx);
-  const goneInTheirs = (key: string): boolean => theirsCtx.state.get(key)?.deleted === true;
-  const lost = [...deleted].filter((key) => key !== conflict.path && !goneInTheirs(key)).sort();
-  const kept = new Set((conflict.subtree ?? []).filter((key) => !deleted.has(key)));
-  if (lost.length > 0) {
-    // A door in a lost opening stays, without its `IfcRelFillsElement`.
-    for (const [key, entity] of oursCtx.state) {
-      if (entity.deleted || deleted.has(key) || goneInTheirs(key)) continue;
-      if (referencedEntityKeys(key, oursCtx).some((target) => lost.includes(target))) kept.add(key);
-    }
-  }
-  if (lost.length === 0 && kept.size === 0) return undefined;
-  const lostText = lost.length > 0 ? ` together with ${lost.join(', ')}, which cannot exist without a host` : '';
-  const keptText = kept.size > 0 ? `; kept ${[...kept].sort().join(', ')}, which ours still linked to it` : '';
-  return `deleted ${conflict.path} as in theirs${lostText}${keptText}.`;
-}
-
 export interface EscalatedMergePlan {
   readonly plan: MergePlan;
   /**
-   * Paths whose `autoOps` must be held back on unresolved conflict (when `resolve`
-   * is unset) because they depend on an entity deleted in `ours` (e.g. a newly
-   * added wall whose target storey was deleted in `ours`). Applying `--resolve theirs`
-   * resurrects the deleted target first and then applies these ops cleanly.
+   * Newly-added entities of `theirs` whose dependency chain transitively hits
+   * an entity deleted in `ours` (computed to fixpoint, `A2`). Held back unless
+   * `--resolve theirs` resurrects the deleted target chain.
    */
   readonly blockedAutoPaths: ReadonlySet<string>;
+  /**
+   * All entity keys unavailable when keeping `ours` (`deletedInOurs ∪ blockedAutoPaths`):
+   * reference-bearing ops on EXISTING `ours` entities pointing into this set are
+   * held back while unrelated scalar/pset edits on those entities still apply (`A1`).
+   */
+  readonly blockedTargets: ReadonlySet<string>;
+  /** Component keys that `--resolve theirs` cannot safely apply automatically (`B6`, `B8`). */
+  readonly manualComponentKeys: ReadonlySet<string>;
 }
 
 /**
@@ -271,32 +190,72 @@ export function escalateReferentialConflicts(
   }
 
   // 2. Entities deleted in `ours` (present in `base`, tombstoned in `ours`) that
-  //    a `theirs`-added or `theirs`-retargeted entity references.
+  //    a `theirs`-added or `theirs`-retargeted entity transitively references (`A1`, `A2`).
   const deletedInOurs = new Set<string>();
   for (const [key, entity] of oursCtx.state) {
     if (entity.deleted && baseCtx.state.has(key)) deletedInOurs.add(key);
   }
+  const blockedTargets = new Set<string>(deletedInOurs);
+  const manualComponentKeys = new Set<string>();
 
   if (deletedInOurs.size > 0) {
     const theirsPathsInOps = new Set<string>();
     for (const op of autoOps) {
       if (op.op !== 'tombstone-entity') theirsPathsInOps.add(op.path);
     }
+    const isAddedInTheirs = (key: string): boolean => !oursCtx.expressIdByKey.has(key) && theirsCtx.expressIdByKey.has(key);
     const theirsUseOfOursDeleted = new Map<string, Set<string>>();
 
-    for (const key of theirsPathsInOps) {
-      const theirsEntity = theirsCtx.state.get(key);
-      if (!theirsEntity || theirsEntity.deleted) continue;
-      for (const target of referencedEntityKeys(key, theirsCtx)) {
-        if (!deletedInOurs.has(target)) continue;
-        // `ours` deleted `target`, while `theirs` added or updated `key` to depend on `target`.
-        blockedAutoPaths.add(key);
-        let dependents = theirsUseOfOursDeleted.get(target);
-        if (!dependents) {
-          dependents = new Set<string>();
-          theirsUseOfOursDeleted.set(target, dependents);
+    // Fixpoint (`A2`): any newly-added entity of `theirs` referencing `deletedInOurs` OR
+    // another blocked addition is itself blocked (catches A2a assembly->storey, A2b opening->wall->storey).
+    let addedChanged = true;
+    while (addedChanged) {
+      addedChanged = false;
+      for (const key of theirsPathsInOps) {
+        if (!isAddedInTheirs(key) || blockedAutoPaths.has(key)) continue;
+        const theirsEntity = theirsCtx.state.get(key);
+        if (!theirsEntity || theirsEntity.deleted) continue;
+        for (const target of referencedEntityKeys(key, theirsCtx)) {
+          if (!blockedTargets.has(target)) continue;
+          blockedAutoPaths.add(key);
+          blockedTargets.add(key);
+          addedChanged = true;
+          if (deletedInOurs.has(target)) {
+            let deps = theirsUseOfOursDeleted.get(target);
+            if (!deps) theirsUseOfOursDeleted.set(target, (deps = new Set()));
+            deps.add(key);
+          }
+          break;
         }
-        dependents.add(key);
+      }
+    }
+
+    // Existing `ours` entities whose `theirs` ops point at a deleted/blocked target (`A1`, `A2a`):
+    // escalate the deleted target (never block unrelated scalar/pset edits on the existing entity!).
+    for (const op of autoOps) {
+      if (op.op === 'tombstone-entity' || blockedAutoPaths.has(op.path)) continue;
+      let target: string | undefined;
+      if (op.op === 'set-inherit') target = op.target;
+      else if (op.op === 'set-component' && op.componentKey === 'type-assignment') {
+        target = typeof op.attributes.typeKey === 'string' ? op.attributes.typeKey : undefined;
+      }
+      if (!target || !blockedTargets.has(target)) continue;
+      // Walk back to the root `deletedInOurs` target(s) that caused `target` to be blocked.
+      const seen = new Set<string>();
+      const walk = [target];
+      while (walk.length > 0) {
+        const cur = walk.pop()!;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        if (deletedInOurs.has(cur)) {
+          let deps = theirsUseOfOursDeleted.get(cur);
+          if (!deps) theirsUseOfOursDeleted.set(cur, (deps = new Set()));
+          deps.add(op.path);
+        } else {
+          for (const parent of referencedEntityKeys(cur, theirsCtx)) {
+            if (blockedTargets.has(parent)) walk.push(parent);
+          }
+        }
       }
     }
 
@@ -334,6 +293,9 @@ export function escalateReferentialConflicts(
     }
   }
 
+  // 3. Guard `B6` (duplicate/unnamed sets), `B8` (multi-material), and `B9` (lossy class retype).
+  autoOps = filterUnsafeAutoOps(baseCtx, oursCtx, theirsCtx, autoOps, conflicts, manualComponentKeys);
+
   return {
     plan: {
       autoOps,
@@ -345,5 +307,7 @@ export function escalateReferentialConflicts(
       },
     },
     blockedAutoPaths,
+    blockedTargets,
+    manualComponentKeys,
   };
 }

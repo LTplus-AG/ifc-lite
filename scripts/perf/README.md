@@ -8,20 +8,6 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Requesting Dalux version sets four at a time (#15259)
-
-**Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
-request after another before. Up to four lists are now read at once per history, and they are still merged
-in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
-read are finished and the rest is read one at a time.
-
-**Lesson:** limit the retries of the whole action, not of each request. Three waits per request look
-bounded, but a server that refuses everything and asks for 30 seconds would hold up a history of 180
-sets for hours, where the serial code failed at once.
-
-**Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
-way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).
-
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
@@ -245,6 +231,20 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
   sub-second warm OPFS reopens, and active multi-level octree draw collapsing.
 - **500 MiB+ default local STEP streaming (`perf.unbounded=0` kill switch for full-edit < 2 GiB) + unbounded stability fixes:**
   Fixed four production blockers on large real models: late renderer acquisition right before synchronous preview upload & attach (`UnboundedSessionCoordinator`) so viewport remounts during storage/scout/preview preflight do not orphan the tile layer (with cancellation guards across awaits and post-attachment detachment detection before index install), guarded async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with shared recoverable-limit classification, recursive batch half-splitting, and HLOD preservation when all products in a tile fail. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit; optional `< 2 GiB` loads fall back to standard local admission if WebGPU/OPFS prerequisites are unavailable and skip streaming during multi-model federation restoration).
+
+## Requesting Dalux version sets four at a time (#15259)
+
+**Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
+request after another before. Up to four lists are now read at once per history, and they are still merged
+in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
+read are finished and the rest is read one at a time.
+
+**Lesson:** limit the retries of the whole action, not of each request. Three waits per request look
+bounded, but a server that refuses everything and asks for 30 seconds would hold up a history of 180
+sets for hours, where the serial code failed at once.
+
+**Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
+way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).
 
 ## Rust alignment decomposition (W1-03d)
 

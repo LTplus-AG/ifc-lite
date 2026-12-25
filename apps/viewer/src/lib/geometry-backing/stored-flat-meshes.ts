@@ -16,6 +16,7 @@
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -109,7 +110,7 @@ export function mergeStoredFlatMeshes(
   const merged: MeshData[] = [];
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
-    if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
+    if (edited.has(globalId) || (edits?.isDeleted(mesh.expressId) && !hostsOtherEntities(mesh))) continue;
     if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;

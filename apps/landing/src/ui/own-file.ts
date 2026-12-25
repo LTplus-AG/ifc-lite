@@ -88,7 +88,9 @@ export class OwnFile {
           mesh(file, timing, (made) => {
             more.removeAttribute('aria-disabled');
             if (!made) return;
-            if (document.activeElement === more) get('.link', row).focus();
+            // Only for somebody at the keyboard who is still here. A mouse leaves the focus on the button as well, and to
+            // focus something on a sheet the visitor has left would travel back there.
+            if (more.matches('.here :focus-visible')) get('.link', row).focus();
             more.remove();
           });
         });

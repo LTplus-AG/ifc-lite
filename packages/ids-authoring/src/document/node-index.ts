@@ -14,58 +14,165 @@
 import type { IDSFacet } from '@ifc-lite/ids';
 import type { Uuid } from '../uuid.js';
 import { presentFields, type FacetFieldName } from './fields.js';
-import type { FacetNodes, NodeIndex, NodeLocation, Section, StudioDocument } from './types.js';
+import type { FacetNodes, NodeIndex, NodeLocation, Section, SpecNodes, StudioDocument } from './types.js';
 
-const LOOKUP_CACHE = new WeakMap<NodeIndex, Map<Uuid, NodeLocation>>();
-
-function buildLookup(nodes: NodeIndex): Map<Uuid, NodeLocation> {
-  const map = new Map<Uuid, NodeLocation>();
-  map.set(nodes.document, { kind: 'document' });
-  nodes.specs.forEach((spec, specIndex) => {
-    map.set(spec.id, { kind: 'spec', specIndex, specId: spec.id });
-    const sections: [Section, readonly FacetNodes[]][] = [
-      ['applicability', spec.applicability],
-      ['requirements', spec.requirements],
-    ];
-    for (const [section, facets] of sections) {
-      facets.forEach((facet, facetIndex) => {
-        const kind = section === 'applicability' ? 'applicabilityFacet' : 'requirement';
-        map.set(facet.id, { kind, specIndex, specId: spec.id, section, facetIndex });
-        for (const [field, cid] of Object.entries(facet.constraints)) {
-          if (!cid) continue;
-          map.set(cid, {
-            kind: 'constraint',
-            specIndex,
-            specId: spec.id,
-            section,
-            facetIndex,
-            facetId: facet.id,
-            field: field as FacetFieldName,
-          });
-        }
-      });
-    }
-  });
-  return map;
+interface FullLookup {
+  map: Map<Uuid, NodeLocation>;
+  hasDuplicates: boolean;
 }
 
-function lookup(nodes: NodeIndex): Map<Uuid, NodeLocation> {
-  let map = LOOKUP_CACHE.get(nodes);
-  if (!map) {
-    map = buildLookup(nodes);
-    LOOKUP_CACHE.set(nodes, map);
+interface SpecDelta {
+  /** Base `NodeIndex` that owns a full lookup without duplicates. */
+  base: NodeIndex;
+  baseMap: Map<Uuid, NodeLocation>;
+  specIndex: number;
+  oldSpec: SpecNodes;
+  newSpec: SpecNodes;
+  /** Lazily built lookup for `newSpec` only. */
+  added: Map<Uuid, NodeLocation> | undefined;
+}
+
+const LOOKUP_CACHE = new WeakMap<NodeIndex, FullLookup>();
+const DELTA_CACHE = new WeakMap<NodeIndex, SpecDelta>();
+
+function addSpecToMap(map: Map<Uuid, NodeLocation>, spec: SpecNodes, specIndex: number): number {
+  let writes = 0;
+  map.set(spec.id, { kind: 'spec', specIndex, specId: spec.id });
+  writes++;
+  const addSection = (section: Section, facets: readonly FacetNodes[]): void => {
+    const kind = section === 'applicability' ? 'applicabilityFacet' : 'requirement';
+    for (let facetIndex = 0; facetIndex < facets.length; facetIndex++) {
+      const facet = facets[facetIndex];
+      map.set(facet.id, { kind, specIndex, specId: spec.id, section, facetIndex });
+      writes++;
+      for (const [field, cid] of Object.entries(facet.constraints)) {
+        if (!cid) continue;
+        map.set(cid, {
+          kind: 'constraint',
+          specIndex,
+          specId: spec.id,
+          section,
+          facetIndex,
+          facetId: facet.id,
+          field: field as FacetFieldName,
+        });
+        writes++;
+      }
+    }
+  };
+  addSection('applicability', spec.applicability);
+  addSection('requirements', spec.requirements);
+  return writes;
+}
+
+function buildLookup(nodes: NodeIndex): FullLookup {
+  const map = new Map<Uuid, NodeLocation>();
+  map.set(nodes.document, { kind: 'document' });
+  let writes = 1;
+  for (let specIndex = 0; specIndex < nodes.specs.length; specIndex++) {
+    writes += addSpecToMap(map, nodes.specs[specIndex], specIndex);
   }
-  return map;
+  return { map, hasDuplicates: writes !== map.size };
+}
+
+function fullLookup(nodes: NodeIndex): FullLookup {
+  let full = LOOKUP_CACHE.get(nodes);
+  if (!full) {
+    full = buildLookup(nodes);
+    LOOKUP_CACHE.set(nodes, full);
+    DELTA_CACHE.delete(nodes);
+  }
+  return full;
+}
+
+/**
+ * Internal structural-sharing helper for single-spec updates (`reducer/edit.ts`).
+ * Shares `prev` when `nextSpec` is identical, and otherwise records a 1-spec
+ * delta against an already-indexed base so `locateNode` avoids an O(N) rebuild.
+ */
+export function replaceSpecNodes(prev: NodeIndex, specIndex: number, nextSpec: SpecNodes): NodeIndex {
+  if (prev.specs[specIndex] === nextSpec) return prev;
+  const specs = prev.specs.slice();
+  specs[specIndex] = nextSpec;
+  const next: NodeIndex = { ...prev, specs };
+  if (specIndex < 0 || specIndex >= prev.specs.length) return next;
+  const prevDelta = DELTA_CACHE.get(prev);
+  if (prevDelta) {
+    if (
+      prevDelta.specIndex === specIndex &&
+      prev.document === prevDelta.base.document &&
+      prev.specs.length === prevDelta.base.specs.length &&
+      prev.specs[specIndex] === prevDelta.newSpec &&
+      prevDelta.base.specs[specIndex] === prevDelta.oldSpec
+    ) {
+      DELTA_CACHE.set(next, {
+        base: prevDelta.base,
+        baseMap: prevDelta.baseMap,
+        specIndex,
+        oldSpec: prevDelta.oldSpec,
+        newSpec: nextSpec,
+        added: undefined,
+      });
+    }
+    return next;
+  }
+  const prevFull = LOOKUP_CACHE.get(prev);
+  if (prevFull && !prevFull.hasDuplicates) {
+    DELTA_CACHE.set(next, {
+      base: prev,
+      baseMap: prevFull.map,
+      specIndex,
+      oldSpec: prev.specs[specIndex],
+      newSpec: nextSpec,
+      added: undefined,
+    });
+  }
+  return next;
+}
+
+function lookupDelta(nodes: NodeIndex, delta: SpecDelta, id: Uuid): NodeLocation | undefined {
+  if (delta.newSpec === delta.oldSpec) return delta.baseMap.get(id);
+  let added = delta.added;
+  if (!added) {
+    added = new Map();
+    addSpecToMap(added, delta.newSpec, delta.specIndex);
+    delta.added = added;
+  }
+  const hit = added.get(id);
+  if (hit) {
+    const baseLoc = delta.baseMap.get(id);
+    if (baseLoc && baseLoc.kind !== 'document' && baseLoc.specIndex > delta.specIndex) {
+      return baseLoc;
+    }
+    return hit;
+  }
+  const baseLoc = delta.baseMap.get(id);
+  if (!baseLoc) return undefined;
+  if (baseLoc.kind !== 'document' && baseLoc.specIndex === delta.specIndex) return undefined;
+  return baseLoc;
 }
 
 /** Where node `id` currently lives, or `undefined` for an unknown id. */
 export function locateNode(doc: StudioDocument, id: Uuid): NodeLocation | undefined {
-  return lookup(doc.nodes).get(id);
+  const nodes = doc.nodes;
+  const full = LOOKUP_CACHE.get(nodes);
+  if (full) return full.map.get(id);
+  const delta = DELTA_CACHE.get(nodes);
+  if (
+    delta &&
+    nodes.document === delta.base.document &&
+    nodes.specs.length === delta.base.specs.length &&
+    nodes.specs[delta.specIndex] === delta.newSpec &&
+    delta.base.specs[delta.specIndex] === delta.oldSpec
+  ) {
+    return lookupDelta(nodes, delta, id);
+  }
+  return fullLookup(nodes).map.get(id);
 }
 
 /** Every node id of the document, in document order. */
 export function allNodeIds(doc: StudioDocument): Uuid[] {
-  return [...lookup(doc.nodes).keys()];
+  return [...fullLookup(doc.nodes).map.keys()];
 }
 
 export interface FacetLocation {

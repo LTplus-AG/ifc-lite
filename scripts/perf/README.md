@@ -8,6 +8,13 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Large-pack IDS linting (`perf/ids-lint-large-packs`)
+
+**Shipped: linear-time node lookup, suggestion ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
+Linting large IDS packs spent quadratic time in four places: simulating quick fixes rebuilt the entire document's `NodeIndex` lookup map per specification (`document/node-index.ts`, `reducer/edit.ts`, `reducer/value-ops.ts`), suggestion ranking re-lowercased, re-tokenized, and ran full Damerau-Levenshtein over all schema property-set names for every specification (`gate/rank.ts`, `gate/context.ts`), `IDSL-SPEC-006` compared every earlier specification pair linearly (`lint/rules/spec-doc.ts`), and document-rule owner attribution and `IDSL-PSET-001` alternatives scanned linearly per finding (`lint/engine.ts`, `lint/rules/pset.ts`). Reusing unchanged node records, recording a single-spec lookup delta against an already-indexed duplicate-free base (falling back on multi-spec ops, structural moves/removes/duplicates, duplicates, or in-place mutation), pruning candidate distances with an exact IEEE-754 length/token upper bound alongside bounded preparation and frozen static-pool caches, and indexing `IDSL-SPEC-006` by applicability and required subject keep diagnostics, fixes, and ordering byte-identical while removing the quadratic scaling.
+
+**Lesson:** Reuse unchanged structural-sharing nodes first before introducing a cache, and isolate caches to immutable values (frozen static pools, bounded pure string tables, or 1-spec deltas validated against their base) so edits, undo, duplicates, and hostile iterables cannot observe stale state.
+
 ## Detaching the five-schema attribute registries from core WASM
 
 **Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**

@@ -25,6 +25,7 @@ import {
 import type { IFCVersion } from '@ifc-lite/ids';
 import type { BsddUriIndex } from '../bsdd/uri-health.js';
 import type { CustomPsetDecl } from '../document/types.js';
+import { markStaticPool } from './rank.js';
 
 export interface VersionTables {
   readonly version: IfcSchemaVersion;
@@ -92,9 +93,9 @@ async function loadVersion(version: IfcSchemaVersion): Promise<VersionTables> {
   return {
     version,
     entities,
-    entityNames: [...entities.values()].map((e) => e.name),
+    entityNames: markStaticPool([...entities.values()].map((e) => e.name)),
     psets,
-    psetNames: [...psets.keys()],
+    psetNames: markStaticPool([...psets.keys()]),
     psetsByProperty,
     dataTypes: new Map(dataTypeList.map((t) => [t.name.toUpperCase(), t])),
     attributeNames: new Set(attributeList.map((a) => a.name)),

@@ -79,8 +79,13 @@ function applyConstraint(
     const id = constraints[f] ?? oldId;
     if (id) touched.push(id);
   }
+  const prevKeys = Object.keys(item.nodes.constraints) as FacetFieldName[];
+  const nextKeys = Object.keys(constraints) as FacetFieldName[];
+  const sameNodes =
+    prevKeys.length === nextKeys.length &&
+    nextKeys.every((k) => item.nodes.constraints[k] === constraints[k]);
   return {
-    doc: replaceItem(doc, loc, { ...item, facet, nodes: { id: facetId, constraints } }),
+    doc: replaceItem(doc, loc, { ...item, facet, nodes: sameNodes ? item.nodes : { id: facetId, constraints } }),
     inverse,
     touched,
   };

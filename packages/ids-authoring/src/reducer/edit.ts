@@ -9,7 +9,7 @@
  */
 
 import type { IDSFacet, IDSRequirement, IDSSpecification } from '@ifc-lite/ids';
-import { facetAt, facetNodesAt, locateFacet, locateSpec, type FacetLocation } from '../document/node-index.js';
+import { facetAt, facetNodesAt, locateFacet, locateSpec, replaceSpecNodes, type FacetLocation } from '../document/node-index.js';
 import type { FacetNodes, Section, SpecNodes, StudioDocument } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
 
@@ -72,7 +72,7 @@ export function setSpec(doc: StudioDocument, index: number, spec: IDSSpecificati
   return {
     ...doc,
     ids: { ...doc.ids, specifications: replaceAt(doc.ids.specifications, index, spec) },
-    nodes: { ...doc.nodes, specs: replaceAt(doc.nodes.specs, index, nodes) },
+    nodes: replaceSpecNodes(doc.nodes, index, nodes),
   };
 }
 
@@ -150,8 +150,31 @@ export function insertItem(doc: StudioDocument, specIndex: number, section: Sect
 }
 
 export function replaceItem(doc: StudioDocument, loc: FacetLocation, item: SectionItem): StudioDocument {
-  const removed = removeItem(doc, loc);
-  return insertItem(removed, loc.specIndex, loc.section, loc.facetIndex, item);
+  const value = sectionValue(loc.section, item);
+  const spec = doc.ids.specifications[loc.specIndex];
+  const nodes = doc.nodes.specs[loc.specIndex];
+  if (loc.section === 'applicability') {
+    const nextNodes =
+      item.nodes === nodes.applicability[loc.facetIndex]
+        ? nodes
+        : { ...nodes, applicability: replaceAt(nodes.applicability, loc.facetIndex, item.nodes) };
+    return setSpec(
+      doc,
+      loc.specIndex,
+      { ...spec, applicability: { ...spec.applicability, facets: replaceAt(spec.applicability.facets, loc.facetIndex, value as IDSFacet) } },
+      nextNodes,
+    );
+  }
+  const nextNodes =
+    item.nodes === nodes.requirements[loc.facetIndex]
+      ? nodes
+      : { ...nodes, requirements: replaceAt(nodes.requirements, loc.facetIndex, item.nodes) };
+  return setSpec(
+    doc,
+    loc.specIndex,
+    { ...spec, requirements: replaceAt(spec.requirements, loc.facetIndex, value as IDSRequirement) },
+    nextNodes,
+  );
 }
 
 export function removeItem(doc: StudioDocument, loc: FacetLocation): StudioDocument {

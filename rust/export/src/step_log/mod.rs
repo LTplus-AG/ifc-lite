@@ -30,6 +30,7 @@
 
 mod attrs;
 mod base;
+mod cascade;
 mod collect;
 mod counts;
 mod cow;

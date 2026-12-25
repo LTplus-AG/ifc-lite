@@ -21,6 +21,7 @@ import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportRoundedRecords } from './rounded-records.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
+import { cascadeWithheldRecords } from './step-withheld-cascade.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
 import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 import {
@@ -223,6 +224,7 @@ export class StepExporter {
     // A deltaOnly export with nothing to say is already finished.
     if (omission.kind === 'short-circuit') return { result: omission.result };
     const { isOmittedFromOutput, mayNameOmittedRefs } = omission; pass.styleFlatten?.retainGrids((id) => !isOmittedFromOutput(id));
+    for (const id of pass.withheldRefIds) pass.withheldByFilter.add(id);
 
     // The owner history an IFC2X3 downgrade reuses for `$` OwnerHistory slots
     // (#4686): the same surviving one the generated property sets fall back to.
@@ -262,11 +264,11 @@ export class StepExporter {
       buildOverlayEntitiesContext(this.dataStore, this.mutationView, this.propertySetContext().allocateExpressId),
     );
 
-    // Complete map metadata adaptation before optional Rust planning and assembly.
+    const countedRanges = cascadeWithheldRecords(pass, [...generatedRanges, [appendedStart, pass.entities.length]]);
+    const appendsFrom = countedRanges.pop()?.[0] ?? pass.entities.length;
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
-    this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
-      ...generatedRanges, [appendedStart, pass.entities.length],
-    ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
+    countedRanges.push([appendsFrom, pass.entities.length]);
+    this.nextExpressId = finishStepConversion(pass, this.nextExpressId, countedRanges, options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };
   }

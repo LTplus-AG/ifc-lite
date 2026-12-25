@@ -51,6 +51,8 @@ import { styleEntityWithheldWarning } from './step-export-types.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
+import { cascadeWithheldLines } from './step-withheld-cascade.js';
+import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
 import type { OnRejected } from './step-attribute-serializers.js';
 import { recordsNamedBy, warnAboutRecords } from './record-warnings.js';
@@ -117,7 +119,10 @@ export function writeOverlayCreatedEntities(
     : null;
   const toConvert: string[] = [];
   for (const entity of createdRowsSnapshot(pass.effective, ctx.mutationView)) {
-    if (pass.skipRelationshipIds.has(entity.expressId) || pass.skipPropertySetIds.has(entity.expressId)) continue;
+    if (pass.skipRelationshipIds.has(entity.expressId) || pass.skipPropertySetIds.has(entity.expressId)) {
+      pass.withheldByFilter.add(entity.expressId);
+      continue;
+    }
     // A retyped overlay entity keeps its AUTHORED type on `entity.type`
     // (the overlay typeMutation is the source of truth for the effective
     // class). Resolve the effective class, then re-lay-out the authored
@@ -209,7 +214,7 @@ export function writeOverlayCreatedEntities(
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
     let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);
-    if (line === null) continue;
+    if (line === null) { pass.withheldByFilter.add(entity.expressId); continue; }
     // Same gap as the source-iteration pass, for an overlay-authored
     // relationship instead of a parsed one (#2398).
     //
@@ -223,6 +228,7 @@ export function writeOverlayCreatedEntities(
     if (mayNameOmittedRefs && upperType.startsWith('IFCREL')) {
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -234,6 +240,7 @@ export function writeOverlayCreatedEntities(
       // source one is, instead of shipping a dangling `#N` (#5941 review).
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -246,6 +253,7 @@ export function writeOverlayCreatedEntities(
     if (pass.filterRetypedAssignment && upperType === 'IFCRELDEFINESBYTYPE') {
       line = pass.filterRetypedAssignment(line, entity.expressId, pass);
       if (line === null) {
+        pass.withheldByFilter.add(entity.expressId);
         pass.omittedTypeAssignments.add(entity.expressId);
         continue;
       }
@@ -255,11 +263,19 @@ export function writeOverlayCreatedEntities(
     noteRoundedRecord(pass, entity.expressId, upperType, rounded);
     pass.newEntityCount++;
   }
+  if (toConvert.length > 0 && pass.withheldByFilter.size > 0) {
+    cascadeWithheldLines(toConvert, pass, pass.sourceSchema, true);
+  }
   for (const line of toConvert) pass.styleFlatten?.noteLine(line);
   pass.styleFlatten?.settle();
   for (const line of toConvert) {
     const converted = convertStepLineFlattening(pass.styleFlatten, line, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums);
-    if (converted !== null) pass.entities.push(converted);
+    if (converted !== null) {
+      pass.entities.push(converted);
+    } else {
+      const id = outputRecordId(line);
+      if (Number.isSafeInteger(id)) pass.withheldByFilter.add(id);
+    }
   }
 }
 

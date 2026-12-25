@@ -15,7 +15,7 @@ use crate::step_record_frame::{opens_record, record_frame};
 use crate::step_reference_list::{bare_ref, split_list_body, unwrap_list_slot, unwrap_reference_list};
 
 /// Record types filtered like a relationship (`STYLE_RESCUE_TYPES`).
-const STYLE_RESCUE_TYPES: &[&str] = &[
+pub(super) const STYLE_RESCUE_TYPES: &[&str] = &[
     "IFCSTYLEDITEM",
     "IFCSTYLEDREPRESENTATION",
     "IFCPRESENTATIONLAYERASSIGNMENT",
@@ -45,7 +45,7 @@ fn rebuild(text: &str, args: &[String]) -> String {
     record_frame(text).expect("the slots were read from this record").with_args(text, &args.join(","))
 }
 
-fn withheld(id: u32, upper: &str, rel: bool) -> String {
+pub(super) fn withheld(id: u32, upper: &str, rel: bool) -> String {
     let class = ifc_lite_core::IfcType::from_str(upper);
     let class = class.name();
     if rel {

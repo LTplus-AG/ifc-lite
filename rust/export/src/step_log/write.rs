@@ -278,6 +278,7 @@ fn emit<W: Write>(
     prepare::prepare_split_relations(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
+    super::cascade::settle_withheld(&mut pass, &src);
     // A conversion can drop an attribute or a record, so there the finished file decides which rounded value is named.
     let rounded = std::mem::take(&mut pass.rounded);
     let mut out = Finished::new(out, if converting { rounded.iter().map(|c| c.record).collect() } else { HashSet::new() });
@@ -314,7 +315,7 @@ fn emit<W: Write>(
     let header = |mut out: &mut dyn Write, created| write_header(&mut out, opts, content, converting, &target, modified_count + created);
     if !delay_header { header(&mut out, new_entities)?; }
     let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(&mut out, target_is_ifc2x3, defer_varying || temporal_buffer || typed_properties || may_drop_assignment, may_prune_upgrade);
-    for &id in pass.left_out.iter().chain(&pass.withheld_created) { body.note_omitted(id); }
+    for &id in pass.left_out.iter().chain(&pass.withheld_created).chain(&pass.withheld_by_filter) { body.note_omitted(id); }
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref().ok()?)))
         .chain(pass.generated.iter().chain(&pass.rewritten_lines).chain(&pass.georef_lines).chain(&pass.created_lines).map(|(id, l)| (*id, l.as_str()))));
     flatten.retain_grids(|id| !pass.skip.contains(&id) && !pass.is_deleted(id));

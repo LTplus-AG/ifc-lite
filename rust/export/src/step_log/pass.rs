@@ -41,6 +41,7 @@ pub(crate) struct Pass<'s, 'a> {
     /// omitted like a deleted record, so a relationship naming one is scrubbed of it.
     pub(crate) left_out: HashSet<u32>,
     pub(super) omitted_type_assignments: HashSet<u32>,
+    pub(crate) withheld_by_filter: HashSet<u32>,
     pub(crate) withheld_created: Vec<u32>,
     pub(super) assignment_retype_delivered: HashMap<u32, bool>,
     /// Property relation -> how its elements part once some of them left some
@@ -99,6 +100,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             skip: HashSet::new(),
             left_out: HashSet::new(),
             omitted_type_assignments: HashSet::new(),
+            withheld_by_filter: HashSet::new(),
             withheld_created: Vec::new(),
             assignment_retype_delivered: HashMap::new(),
             splits: HashMap::new(),

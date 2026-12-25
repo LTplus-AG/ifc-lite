@@ -69,6 +69,8 @@ import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.j
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { retainSharedAtoms } from './step-shared-atom-retention.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
+import { writeWithheldSourceBatch } from './step-withheld-cascade.js';
+import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 
@@ -152,7 +154,20 @@ export function writeSourceEntityLines(
       const text = pass.converting
         ? convertStepLineFlattening(pass.styleFlatten, line, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums)
         : line;
-      if (text !== null) pass.entities.push(text);
+      if (text !== null) {
+        pass.entities.push(text);
+      } else {
+        const id = outputRecordId(line);
+        if (Number.isSafeInteger(id)) pass.withheldByFilter.add(id);
+      }
+    };
+    // When converting with omitted refs possible, buffer source-schema lines so
+    // any withheld-record cascade runs before conversion touches slotFill/enums (#15065).
+    const pending: string[] | null = pass.converting && (mayNameOmittedRefs || pass.filterRetypedAssignment) ? [] : null;
+    const position = () => pending?.length ?? pass.entities.length;
+    const emit = (line: string): void => {
+      if (pending !== null) pending.push(line);
+      else write(line);
     };
     // Extract existing entities from source, in the order of the file (#14624),
     // less those the overlay tombstoned. Overlay-created entities are not in this
@@ -160,7 +175,7 @@ export function writeSourceEntityLines(
     const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass);
     for (const [expressId, entityRef] of records) {
       const anchor = pass.anchoredQuantityRels.positions.get(expressId);
-      if (anchor) anchor.before = pass.entities.length;
+      if (anchor) anchor.before = position();
       try {
       // A ref this source cannot address is skipped by the same test rather
       // than decoded: `decodeUtf8` clamps such a range and the empty string
@@ -177,6 +192,7 @@ export function writeSourceEntityLines(
 
       // Skip property sets/relationships that are being replaced
       if (pass.skipPropertySetIds.has(expressId) || pass.skipRelationshipIds.has(expressId)) {
+        pass.withheldByFilter.add(expressId);
         continue;
       }
 
@@ -238,7 +254,7 @@ export function writeSourceEntityLines(
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
       const narrowed = narrowSplitRelation(pass, expressId, nextEntityText, nextEntityText !== entityText);
-      if (narrowed === null) continue;
+      if (narrowed === null) { pass.withheldByFilter.add(expressId); continue; }
       nextEntityText = narrowed;
 
       // A hidden PRODUCT's own line is already out of the export via
@@ -265,6 +281,7 @@ export function writeSourceEntityLines(
       if (mayNameOmittedRefs && effectiveRelType.startsWith('IFCREL')) {
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
           warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType));
           continue;
@@ -289,6 +306,7 @@ export function writeSourceEntityLines(
         // replaced (#5262).
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.enums.boundaries.noteWithheldReferrer(expressId);
           warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType));
           continue;
@@ -335,6 +353,7 @@ export function writeSourceEntityLines(
       if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {
         const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass);
         if (filtered === null) {
+          pass.withheldByFilter.add(expressId);
           pass.omittedTypeAssignments.add(expressId);
           continue;
         }
@@ -361,15 +380,16 @@ export function writeSourceEntityLines(
       // This pass is full-export-only, so there is nothing to gate.
       nominateDeliveredInPlaceEdits(pass.modifications, expressId, mutated, pass.inPlaceNominees);
 
-      write(nextEntityText); noteRoundedRecord(pass, expressId, mutated.type, mutated.rounded);
+      emit(nextEntityText); noteRoundedRecord(pass, expressId, mutated.type, mutated.rounded);
       // Its elements that left only some of its sets, right beside it (#14583).
       if (pass.relationSplits.has(expressId)) {
-        splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);
+        splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(emit);
       }
       } finally {
-        if (anchor) anchor.after = pass.entities.length;
+        if (anchor) anchor.after = position();
       }
     }
+    if (pending !== null) writeWithheldSourceBatch(pending, pass, write);
     for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));

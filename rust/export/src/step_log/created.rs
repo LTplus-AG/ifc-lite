@@ -122,10 +122,14 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         rounded.refuse_unwritable()?;
         // Same copy-on-write narrowing as a source relation (#5794).
         let whole = format!("#{id}={upper}({args_text});");
-        let Some(line) = narrow(pass, id, whole.clone(), true) else { continue };
+        let Some(line) = narrow(pass, id, whole.clone(), true) else {
+            pass.withheld_by_filter.insert(id);
+            continue;
+        };
         let line = match filter_log_line(pass, line, id, &upper) {
             Ok(line) => line,
             Err(warning) => {
+                pass.withheld_by_filter.insert(id);
                 if !pass.left_out.is_empty() { pass.withheld_created.push(id); }
                 pass.warnings.push(warning);
                 continue;

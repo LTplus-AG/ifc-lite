@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Canonical native selection/summary lifetime retained from MeasureQuantities (#7184).
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { resolve as resolveI18n } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
@@ -14,27 +14,23 @@ import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import {
-  loadStoredMeshAreas,
-  planStoredMeshAreaTargets,
   resolveSelectionMeshAreas,
+  storedMeshAreasRevision,
+  subscribeStoredMeshAreas,
   type StoredAreaModel,
 } from './stored-mesh-areas';
 import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
-import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { pickIfcDensity, resolveElementWeight, rollupWeights, classifyWeightUnitKind, type WeightOutcome } from './weight';
 import { siConverterFor, densitySiConverterFor, quantitySetsFor } from './quantity-source';
 
-const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
-
 export function useSelectionQuantitySummary() {
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
   const selectedEntitiesSet = useViewerStore((s) => s.selectedEntitiesSet);
-  const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
+  const storedAreasRev = useSyncExternalStore(subscribeStoredMeshAreas, storedMeshAreasRevision);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const { models, ifcDataStore, geometryResult, activeModelId } = useIfc();
@@ -102,52 +98,6 @@ export function useSelectionQuantitySummary() {
       : undefined
   ), [models.size, ifcDataStore, geometryResult]);
 
-  // Identify reopened models whose OPFS flat meshes are needed for the current
-  // selection and not yet cached on their store. Never reads at reopen time,
-  // and skips resident, deleted, instanced-only, and alignment-rescaled models.
-  const storedAreaPlan = useMemo(() => ({
-    request: {},
-    targets: planStoredMeshAreaTargets({
-      refs,
-      models,
-      legacyModel,
-      residentByModel: residentAreasByModel,
-      mutationViews,
-    }),
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationViews is edited in place; mutationVersion signals deletions/restores.
-  }), [refs, models, legacyModel, residentAreasByModel, mutationViews, mutationVersion]);
-
-  const [storedReadOutcome, setStoredReadOutcome] = useState<{
-    request: object;
-    errors: ReadonlyMap<string, string>;
-    revision: number;
-  }>({ request: {}, errors: EMPTY_ERRORS, revision: 0 });
-
-  useEffect(() => {
-    if (storedAreaPlan.targets.size === 0) return undefined;
-    let cancelled = false;
-    const entries = [...storedAreaPlan.targets.entries()];
-    void Promise.allSettled(entries.map(([, model]) => loadStoredMeshAreas(model))).then((results) => {
-      if (cancelled) return;
-      const errors = new Map<string, string>();
-      results.forEach((result, index) => {
-        if (result.status === 'rejected') {
-          const [key, model] = entries[index];
-          const reason = result.reason instanceof ModelShapesUnreadableError
-            ? result.reason.message
-            : new ModelShapesUnreadableError(model, result.reason).message;
-          errors.set(key, reason);
-        }
-      });
-      setStoredReadOutcome((prev) => ({
-        request: storedAreaPlan.request,
-        errors,
-        revision: prev.revision + 1,
-      }));
-    });
-    return () => { cancelled = true; };
-  }, [storedAreaPlan]);
-
   const summary = useMemo(() => {
     if (refs.length === 0) return null;
 
@@ -205,7 +155,6 @@ export function useSelectionQuantitySummary() {
     // it again. `meshAreasByModel` needs no store to build or to read; reopened
     // models whose flat meshes stay in OPFS resolve from their per-store area
     // cache once loaded on demand (#14770).
-    const storedSettled = storedReadOutcome.request === storedAreaPlan.request;
     const {
       meshAreas,
       meshAreaIncomplete,
@@ -221,8 +170,6 @@ export function useSelectionQuantitySummary() {
       residentByModel: residentAreasByModel,
       meshAreasByModel,
       mutationViews,
-      storedSettled,
-      storedErrors: storedSettled ? storedReadOutcome.errors : EMPTY_ERRORS,
     });
 
     const unitsCache = new Map<string, ProjectUnits>();
@@ -369,7 +316,7 @@ export function useSelectionQuantitySummary() {
       unknownUnits,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
-  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, storedAreaPlan, storedReadOutcome, mutationViews, mutationVersion, sceneReadRev]);
+  }, [refs, models, legacyModel, ifcDataStore, geometryResult, residentAreasByModel, meshAreasByModel, mutationViews, mutationVersion, storedAreasRev]);
 
   return { summary, refs, models, activeModelId };
 }

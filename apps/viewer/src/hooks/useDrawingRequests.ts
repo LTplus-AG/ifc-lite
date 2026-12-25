@@ -52,13 +52,13 @@ export function useDrawingRequests({
   const queueRef = useRef<ReturnType<typeof createDrawingRequestQueue> | null>(null);
   if (!queueRef.current) queueRef.current = createDrawingRequestQueue();
   const queue = queueRef.current;
-  // Updated before the caller's effects run, so a cancel in them sees this commit's drawing.
   const drawingRef = useRef(drawing);
-  useEffect(() => { drawingRef.current = drawing; });
   // A cut needs the inputs as they are when it starts, not those of the render that asked for it.
   const latestCompute = useRef(computeDrawing);
   const onNextCompute = useRef<(() => void) | null>(null);
+  // Runs before the caller's effects, so a cancel in them sees this commit's drawing.
   useEffect(() => {
+    drawingRef.current = drawing;
     if (latestCompute.current === computeDrawing) return;
     latestCompute.current = computeDrawing;
     onNextCompute.current?.();

@@ -26,9 +26,10 @@
 .world .stop:first-child .plate { display: block; }
 @supports selector(:has(a)) { .world .stop:is(:target, :has(:target)) .plate { display: block; } }
 .world.live .stop .plate { opacity: 0; visibility: hidden; transition: opacity 0.5s, visibility 0s 0.5s; }
-/* While the browser has taken the graphics card away the canvas is empty. The still stands in for it until it is back. */
+/* While the browser has taken the graphics card away the canvas is empty. Until there is a picture again the still stands
+   in for it, between two stops the one of the nearer. */
 .world.live .stop.here .plate { display: block; }
-.world.live:not([data-ink='dark']) #world[data-lost] ~ #track .here .plate { opacity: 1; visibility: visible; transition: none; }
+.world.live:not([data-ink='dark']) #world[data-lost] ~ #track .near .plate { display: block; opacity: 1; visibility: visible; transition: none; }
 
 .world .hold { position: sticky; top: 0; height: 100svh; }
 .world .cls { display: none; }

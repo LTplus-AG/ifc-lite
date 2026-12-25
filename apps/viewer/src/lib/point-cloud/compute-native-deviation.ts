@@ -129,10 +129,12 @@ function bvhModelsCurrent(
   if (modelCount !== snapshot.length) return false;
   for (const entry of snapshot) {
     const live = state.models.get(entry.id);
-    if (!live || identityToken(live.ifcDataStore) !== entry.storeToken
-      || identityToken(live.geometryResult) !== entry.geometryToken
-      || live.geometryResult.meshes.length !== entry.meshCount
-      || identityToken(live.geometryResult.coordinateInfo) !== entry.coordinateToken) {
+    const liveGeometry = live?.geometryResult;
+    if (!live || !liveGeometry
+      || identityToken(live.ifcDataStore) !== entry.storeToken
+      || identityToken(liveGeometry) !== entry.geometryToken
+      || liveGeometry.meshes.length !== entry.meshCount
+      || identityToken(liveGeometry.coordinateInfo) !== entry.coordinateToken) {
       return false;
     }
     const liveView = state.getMutationView(entry.id);

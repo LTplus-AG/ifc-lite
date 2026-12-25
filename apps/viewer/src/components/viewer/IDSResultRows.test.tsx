@@ -14,6 +14,7 @@ import { afterEach, describe, it } from 'node:test';
 import type { SetResult } from '@ifc-lite/ids';
 import type { RequirementGroup } from '@/hooks/ids/idsRequirementGrouping';
 import { cleanup, click, render } from '@/test/render.js';
+import { AnalysisResultList } from './analysis/AnalysisResultList.js';
 import { RequirementGroupRow, SetResultRow } from './IDSResultRows.js';
 
 afterEach(cleanup);
@@ -165,6 +166,20 @@ describe('keyboard focus in the failing elements', () => {
     const all = failures(5_000);
     change({ ...all, failingEntities: all.failingEntities.filter((_, i) => i !== 2) });
     change(failures(5_000));
+    scrollBox(ui, 100_000);
+    assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
+  });
+
+  it('lets a row go whose own focused control disappears', () => {
+    const Row = ({ n }: { n: number }) => {
+      const [hidden, setHidden] = useState(false);
+      return <div>{!hidden && <button onClick={() => setHidden(true)}>Hide</button>}<button>Wall {n} </button></div>;
+    };
+    const walls = Array.from({ length: 5_000 }, (_, i) => i + 1);
+    const ui = render(<AnalysisResultList items={walls} getKey={String} estimateSize={() => 30} renderRow={(n) => <Row n={n} />} />);
+    const hide = ui.querySelectorAll('button')[4]!;
+    act(() => hide.focus());
+    click(hide);
     scrollBox(ui, 100_000);
     assert.ok(firstRow(ui) > 1_000, `the first mounted row is Wall ${firstRow(ui)}`);
   });

@@ -78,10 +78,12 @@ export function AnalysisResultList<T>({
     rangeExtractor,
   });
 
-  // A focused row that is removed takes the focus with it without a blur event.
+  // A focused row or control that is removed takes the focus with it without a
+  // blur event, for any reason of the row's own: so look after every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- settles after one more render: null stays null
   useEffect(() => {
     if (focused && !scrollRef.current?.contains(document.activeElement)) setFocused(null);
-  }, [items, focused]);
+  });
 
   return (
     <div ref={scrollRef} className={cn('overflow-auto', className)} {...rest}>

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::generated::step_log_tables::{DEFINED_TYPE_BASES, SELECT_LEAVES, SELECT_SLOTS};
 use crate::step_text::quoted;
 
-use super::attrs::{is_real_slot, is_step_number};
+use super::attrs::{is_real_slot, is_step_number, reference_token};
 use super::counts::{integer_digits, whole_slot, WriteAs};
 use super::jsval::{integral_token, js_number_to_string, js_to_number, json_number, json_to_js_string, to_step_real};
 use super::rounded::{note, Notes};
@@ -204,8 +204,8 @@ fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, in_l
     if trimmed == "$" || trimmed == "*" {
         return Ok(trimmed.to_string());
     }
-    if trimmed.len() >= 2 && trimmed.starts_with('#') && trimmed[1..].bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(trimmed.to_string());
+    if let Some(reference) = reference_token(trimmed) {
+        return Ok(reference);
     }
     if trimmed.len() >= 3
         && trimmed.starts_with('.')
@@ -237,12 +237,11 @@ fn qualified_select(upper: &str, index: usize, value: &Value, to: WriteAs, notes
         Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => &["REAL", "NUMBER", "INTEGER"],
         Value::String(s) => {
             let t = s.trim();
-            let is_ref = t.len() >= 2 && t.starts_with('#') && t[1..].bytes().all(|b| b.is_ascii_digit());
             let is_enum = t.len() >= 3
                 && t.starts_with('.')
                 && t.ends_with('.')
                 && t[1..t.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if t == "$" || t == "*" || is_ref || is_enum {
+            if t == "$" || t == "*" || reference_token(t).is_some() || is_enum {
                 return Ok(None);
             }
             &["STRING", "BINARY"]

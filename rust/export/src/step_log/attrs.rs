@@ -76,23 +76,29 @@ fn has(mask: u64, index: usize) -> bool {
     index < 64 && mask & (1 << index) != 0
 }
 
-pub(crate) fn is_enum_slot(upper: &str, index: usize) -> bool {
-    row(upper).is_some_and(|r| has(r.2.enums, index))
-}
-
-pub(crate) fn is_string_slot(upper: &str, index: usize) -> bool {
-    row(upper).is_some_and(|r| has(r.2.strings, index))
-}
-
-/// `getRealTypedSlots(type, version).has(index)`; anything but IFC2X3 and
-/// IFC4X3 reads the IFC4 column, as `toDataSchemaVersion` does.
-pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
-    let column = match schema {
+/// The column of `schema` in `SlotMasks`; anything but IFC2X3 and IFC4X3 reads
+/// the IFC4 one, as `getSlotTypes` and `toDataSchemaVersion` do.
+fn mask_column(schema: &str) -> usize {
+    match schema {
         "IFC2X3" => 0,
         "IFC4X3" => 2,
         _ => 1,
-    };
-    row(upper).is_some_and(|r| has(r.2.reals[column], index))
+    }
+}
+
+/// `getEnumTypedSlots(type, version).has(index)`.
+pub(crate) fn is_enum_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.enums[mask_column(schema)], index))
+}
+
+/// `getStringTypedSlots(type, version).has(index)`.
+pub(crate) fn is_string_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.strings[mask_column(schema)], index))
+}
+
+/// `getRealTypedSlots(type, version).has(index)`.
+pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.reals[mask_column(schema)], index))
 }
 
 /// `serializeStringSlot`: `$` clears the slot. `*` is text, since no IFC
@@ -133,8 +139,14 @@ fn is_enum_like(s: &str) -> bool {
         && s[1..s.len() - 1].chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn is_ref(s: &str) -> bool {
-    s.len() >= 2 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_digit())
+/// `s` as a reference is written, if it is one: `#0028` is record 28 (#14996).
+pub(crate) fn reference_token(s: &str) -> Option<String> {
+    let digits = s.strip_prefix('#')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id = digits.trim_start_matches('0');
+    Some(format!("#{}", if id.is_empty() { "0" } else { id }))
 }
 
 /// `isCompleteStepNumericLiteral`: the whole of `s` is one STEP `REAL` or
@@ -156,8 +168,11 @@ fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> Strin
     if value.is_empty() {
         return "$".to_string();
     }
-    if trimmed == "$" || trimmed == "*" || is_ref(trimmed) {
+    if trimmed == "$" || trimmed == "*" {
         return trimmed.to_string();
+    }
+    if let Some(reference) = reference_token(trimmed) {
+        return reference;
     }
     if is_enum_like(current) || is_enum_like(trimmed) {
         let inner = trimmed.strip_prefix('.').unwrap_or(trimmed);
@@ -205,10 +220,10 @@ pub(crate) fn named_attribute(
     notes: &mut Notes,
     reason: &mut Option<String>,
 ) -> Result<Option<String>, super::values::Unwritable> {
-    if is_enum_slot(upper, index) {
+    if is_enum_slot(upper, index, to.schema) {
         return Ok(Some(enum_token(value)));
     }
-    if is_string_slot(upper, index) {
+    if is_string_slot(upper, index, to.schema) {
         return Ok(Some(string_slot(value)));
     }
     match super::select_named::named_select(upper, index, value, to, notes)? {

@@ -270,9 +270,18 @@ export function earClipExact(ring: ReadonlyArray<Pt>): number[][] {
     const tMaxX = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
     const tMinZ = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
     const tMaxZ = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz);
-    const useAabb = aabbSafe && tMaxX - tMinX >= AABB_MIN_SPAN && tMaxZ - tMinZ >= AABB_MIN_SPAN;
-    const loX = tMinX - aabbPad, hiX = tMaxX + aabbPad;
-    const loZ = tMinZ - aabbPad, hiZ = tMaxZ + aabbPad;
+    // The exact test allows FILL_REL_EPS of slack on each side, so it can accept
+    // a point outside the triangle, and the thinner the ear the further out: at
+    // most 4 * FILL_REL_EPS * side / thinness. Pad the box by that much, and
+    // test every reflex vertex when the ear is too thin for a box to help.
+    const side = tMaxX - tMinX + (tMaxZ - tMinZ);
+    const thinness = Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / (side * side);
+    const sliverPad = (5 * FILL_REL_EPS * side) / thinness;
+    const useAabb = aabbSafe && tMaxX - tMinX >= AABB_MIN_SPAN && tMaxZ - tMinZ >= AABB_MIN_SPAN
+      && sliverPad <= side;
+    const pad = sliverPad > aabbPad ? sliverPad : aabbPad;
+    const loX = tMinX - pad, hiX = tMaxX + pad;
+    const loZ = tMinZ - pad, hiZ = tMaxZ + pad;
 
     if (useAabb && cellHead && cellNext) {
       const gx0 = clampCell(loX, minX, invSpanX, gridDim);

@@ -233,10 +233,10 @@ describe('fill triangulation exact byte-for-byte equivalence', () => {
     const kinds = [
       'small', 'convex', 'concave_star', 'spiral', 'comb', 'collinear',
       'repeated', 'holes', 'self_crossing', 'outlier_grid', 'nan', 'combined',
-      'tiny', 'huge', 'subnormal', 'micro', 'km',
+      'tiny', 'huge', 'subnormal', 'micro', 'km', 'slanted',
     ] as const;
 
-    const TOTAL = 20_400;
+    const TOTAL = 21_600;
     for (let iter = 0; iter < TOTAL; iter++) {
       const kind = kinds[iter % kinds.length];
       const cw = rnd() < 0.5;
@@ -357,6 +357,21 @@ describe('fill triangulation exact byte-for-byte equivalence', () => {
           if (rnd() < 0.15) p.z = NaN;
           if (rnd() < 0.05) p.x = rnd() < 0.5 ? Infinity : -Infinity;
           pts.push(p);
+        }
+      } else if (kind === 'slanted') {
+        // Slanted rectangle with points a hair apart along its sides: ears so
+        // thin that the exact test accepts points outside the triangle.
+        const t = rnd() * 6.3, cos = Math.cos(t), sin = Math.sin(t);
+        const w = 1 + Math.floor(rnd() * 20), h = 1 + Math.floor(rnd() * 20);
+        const corners = [[0, 0], [w, 0], [w, h], [0, h]];
+        for (let k = 0; k < 4; k++) {
+          const p = corners[k], q = corners[(k + 1) % 4];
+          const at = [0];
+          for (let i = 2 + Math.floor(rnd() * 7); i > 0; i--) at.push(rnd() < 0.5 ? rnd() : 10 ** (-rnd() * 8));
+          for (const u of at.sort((a, b) => a - b)) {
+            const x = p[0] + (q[0] - p[0]) * u, z = p[1] + (q[1] - p[1]) * u;
+            pts.push({ x: x * cos - z * sin, z: x * sin + z * cos });
+          }
         }
       } else if (kind === 'combined') {
         // Concave + collinear + duplicates + near-duplicates + holes in ONE record

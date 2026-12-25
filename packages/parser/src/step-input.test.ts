@@ -35,6 +35,7 @@ describe('plainStepModelBytes', () => {
     ['a comment inside a long record', wall(`${' '.repeat(200)}/* ) */ $`)],
     ['257 attributes that a stray quote seems to enclose', `#2=IFCWALL(12'${values(258)}');`],
     ['257 attributes behind two strings in one value', `#2=IFCWALL('a' '${values(258)}');`],
+    ['257 attributes behind a string with an escaped quote', `#2=IFCWALL('\\S\\')',${values(256)});`],
     ['an open string', "#2=IFCWALL('open,$);"],
   ])('leaves a model with %s to the parser', async (_name, records) => {
     expect(await plainStepModelBytes(model(records))).toBeUndefined();

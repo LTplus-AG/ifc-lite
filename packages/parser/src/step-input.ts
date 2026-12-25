@@ -15,6 +15,7 @@ import { unwrapIfcZipView } from './ifczip.js';
 import { STEP_TRIVIA } from './step-trivia.js';
 import { readHeader } from './step-header-quotes.js';
 import { inspectStepEnvelope } from './step-envelope.js';
+import { isPageQuoteOperand } from './step-lexing.js';
 import { StepTokenizer } from './tokenizer.js';
 
 export { IfcInputError, type IfcInputErrorCode };
@@ -108,9 +109,10 @@ const PLAIN_SCHEMA = /^FILE_SCHEMA\s*\(\s*\(\s*'(?:IFC2X3|IFC4|IFC4X3|IFC4X3_ADD
 /** One FILE_SCHEMA in any spelling, outside comments, naming a released schema without escapes. */
 function namesPlainSchema(bytes: Uint8Array): boolean {
   const head = LATIN1.decode(bytes.slice(0, 256 * 1024));
-  const found = [...head.matchAll(/\w*FILE_SCHEMA/gi)];
+  const found = [...head.matchAll(/FILE_SCHEMA/gi)];
   if (found.length !== 1) return false;
   const at = found[0].index;
+  if (/\w/.test(head.charAt(at - 1))) return false;
   const comment = head.lastIndexOf('/*', at);
   const outside = comment < 0 || head.lastIndexOf('*/', at) >= comment + 2;
   return outside && PLAIN_SCHEMA.test(head.slice(at, at + 200));
@@ -120,7 +122,8 @@ function namesPlainSchema(bytes: Uint8Array): boolean {
  * Whether the record between two offsets might be refused for its width
  * (`stepRecordWidthRefusal`: 256 attributes, 2 ** 24 values) or reported for
  * its depth (`parseAttributeValue`: 100 levels). Comments count as a doubt, and
- * so does a quote that does not start a value: it opens no string there.
+ * so do a quote that does not start a value, which opens no string there, and
+ * the `\S\'` of a string, which does not close it.
  */
 function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
   if (end - start < 200) return false; // too short for either
@@ -135,7 +138,7 @@ function mayBeRefused(bytes: Uint8Array, start: number, end: number): boolean {
       // A doubled quote closes one string and opens the next.
       if (before !== 0x28 && before !== 0x2c && bytes[i - 1] !== 0x27) return true;
       i = bytes.indexOf(0x27, i + 1);
-      if (i < 0 || i >= end) return true;
+      if (i < 0 || i >= end || isPageQuoteOperand(bytes, i)) return true;
     } else if (c === 0x28 /* ( */) {
       if (++depth > 100) return true;
     } else if (c === 0x29 /* ) */) {

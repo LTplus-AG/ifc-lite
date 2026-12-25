@@ -13,12 +13,20 @@ import { existsSync } from 'node:fs';
 import { appendFile, lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GitIfcInputError } from './errors.js';
+import {
+  checkGitDiffAttr,
+  inspectIfcAttributesRule,
+  scanSubfolderGitattributes,
+  type ParsedIfcDiffAttr,
+} from './git-setup-attributes.js';
 
 export type GitSetupScope = 'local' | 'global';
 
 export interface GitSetupOptions {
   /** Write `.gitattributes` and Git config instead of print-only (default `false`). */
   readonly write?: boolean;
+  /** Override existing `.gitattributes` rules or `diff.ifc.command` instead of refusing (default `false`). */
+  readonly force?: boolean;
   /** Config scope when writing: `'local'` (default, repo `.git/config`) or `'global'` (`~/.gitconfig`). */
   readonly scope?: GitSetupScope;
   /** Repository directory for local setup (default `process.cwd()`). */
@@ -45,10 +53,13 @@ export interface GitSetupResult {
   readonly attributesPath?: string;
   readonly attributesStatus?: 'created' | 'updated' | 'unchanged' | 'skipped';
   readonly configScopeWritten?: GitSetupScope;
+  readonly verifiedAttr?: string;
+  readonly warnings?: readonly string[];
 }
 
 const DEFAULT_COMMAND = 'ifc-lite';
 const GITATTRIBUTES_LINE = '*.ifc diff=ifc';
+const SAFE_SHELL_TOKEN_RE = /^[A-Za-z0-9_./:@+-]+$/;
 
 function validateCommand(raw?: string): string {
   const cmd = (raw ?? DEFAULT_COMMAND).trim();
@@ -61,23 +72,33 @@ function validateCommand(raw?: string): string {
   return cmd;
 }
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 function formatShellCommand(cmd: string): string {
   if ((cmd.startsWith('"') && cmd.endsWith('"')) || (cmd.startsWith("'") && cmd.endsWith("'"))) {
     return cmd;
   }
   if (cmd.startsWith('~/')) {
     const rest = cmd.slice(2);
-    return /[\s\\]/.test(rest) ? `~/"${rest.replace(/(["\\$`])/g, '\\$1')}"` : cmd;
+    return SAFE_SHELL_TOKEN_RE.test(rest) ? cmd : `~/${shellSingleQuote(rest)}`;
   }
-  if (!/[\s\\]/.test(cmd)) return cmd;
+  if (SAFE_SHELL_TOKEN_RE.test(cmd)) return cmd;
   if (existsSync(cmd)) {
-    return `"${cmd.replace(/(["\\$`])/g, '\\$1')}"`;
+    return shellSingleQuote(cmd);
   }
   // If the first whitespace-delimited token already resolves to an existing executable
-  // (e.g. `/usr/bin/node /opt/cli.js`), keep it as a multi-token shell command.
+  // (e.g. `/usr/bin/node /opt/cli.js`), keep it as a multi-token shell command,
+  // quoting the executable itself if it contains shell metacharacters.
   const firstSpace = cmd.search(/\s/);
-  if (firstSpace > 0 && existsSync(cmd.slice(0, firstSpace))) {
-    return cmd;
+  if (firstSpace > 0) {
+    const firstToken = cmd.slice(0, firstSpace);
+    if (existsSync(firstToken)) {
+      return SAFE_SHELL_TOKEN_RE.test(firstToken)
+        ? cmd
+        : `${shellSingleQuote(firstToken)}${cmd.slice(firstSpace)}`;
+    }
   }
   const looksLikePath =
     cmd.startsWith('/') ||
@@ -85,16 +106,12 @@ function formatShellCommand(cmd: string): string {
     cmd.startsWith('../') ||
     /^[A-Za-z]:[\\/]/.test(cmd);
   if (!looksLikePath) return cmd;
-  return `"${cmd.replace(/(["\\$`])/g, '\\$1')}"`;
+  return shellSingleQuote(cmd);
 }
 
 function formatGitConfigValue(value: string): string {
   if (!/["\\#;]|^\s|\s$/.test(value)) return value;
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-function shellSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** Build the deterministic Git diff driver configuration plan without touching the filesystem. */
@@ -124,22 +141,6 @@ export function buildGitSetupPlan(options: Pick<GitSetupOptions, 'command' | 'sc
   };
 }
 
-function hasIfcAttributesRule(content: string): boolean {
-  let diffDriver: string | null = null;
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line === '' || line.startsWith('#')) continue;
-    const tokens = line.split(/\s+/);
-    const pattern = tokens[0];
-    if (pattern !== '*.ifc' && pattern !== '*') continue;
-    for (const attr of tokens.slice(1)) {
-      if (attr === 'diff' || attr === '-diff' || attr === '!diff' || attr === 'binary') diffDriver = null;
-      else if (attr.startsWith('diff=')) diffDriver = attr.slice('diff='.length);
-    }
-  }
-  return diffDriver === 'ifc';
-}
-
 function resolveGitRepoRoot(cwd: string): string {
   try {
     return execFileSync('git', ['rev-parse', '--show-toplevel'], {
@@ -152,6 +153,21 @@ function resolveGitRepoRoot(cwd: string): string {
       'unreadable',
       `Not inside a Git repository at "${cwd}" (run inside a Git repo, pass --repo <dir>, or use --global): ${(error as Error).message.trim()}`,
     );
+  }
+}
+
+function readExistingGitConfig(scope: GitSetupScope, cwd: string): string | null {
+  const scopeFlag = scope === 'global' ? '--global' : '--local';
+  try {
+    const out = execFileSync('git', ['config', scopeFlag, '--get', 'diff.ifc.command'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return out.replace(/\r?\n$/, '');
+  } catch {
+    // swallow-ok: git config --get exits 1 when the key is unset
+    return null;
   }
 }
 
@@ -184,10 +200,12 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
   const cwd = options.repoDir ?? process.cwd();
   const repoRoot = plan.scope === 'local' ? resolveGitRepoRoot(cwd) : undefined;
   const attributesPath = options.attributesPath ?? (repoRoot ? join(repoRoot, '.gitattributes') : undefined);
+  const warnings: string[] = [];
 
-  // Validate `.gitattributes` before mutating Git config so a symlink or
-  // unreadable target fails cleanly without leaving partial config behind.
+  // Validate `.gitattributes` and check for existing rules/config before mutating
+  // anything so a symlink, unreadable target, or conflicting user setting fails cleanly.
   let existingRaw: Buffer | null = null;
+  let existingAttr: ParsedIfcDiffAttr = { effectiveDriver: null, conflictingLine: null };
   if (attributesPath) {
     try {
       const info = await lstat(attributesPath);
@@ -198,6 +216,7 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
         throw new GitIfcInputError('unreadable', `Refusing to write non-regular attributes path "${attributesPath}".`);
       }
       existingRaw = await readFile(attributesPath);
+      existingAttr = inspectIfcAttributesRule(existingRaw.toString('latin1'));
     } catch (error) {
       if (error instanceof GitIfcInputError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
@@ -207,6 +226,38 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
     }
   }
 
+  const existingConfig = readExistingGitConfig(plan.scope, repoRoot ?? cwd);
+  const subfolderConflicts = repoRoot ? scanSubfolderGitattributes(repoRoot) : [];
+
+  if (existingAttr.conflictingLine) {
+    if (!options.force) {
+      throw new GitIfcInputError(
+        'usage',
+        `Refusing to override existing rule "${existingAttr.conflictingLine}" in "${attributesPath}". Re-run with --force to append "${plan.gitattributesLine}".`,
+      );
+    }
+    warnings.push(`Overrode existing .gitattributes rule "${existingAttr.conflictingLine}" in "${attributesPath}".`);
+  }
+  if (existingConfig !== null && existingConfig !== plan.diffCommand) {
+    if (!options.force) {
+      throw new GitIfcInputError(
+        'usage',
+        `Refusing to replace existing ${plan.scope} diff.ifc.command ("${existingConfig}"). Re-run with --force to replace it.`,
+      );
+    }
+    warnings.push(`Replaced existing ${plan.scope} diff.ifc.command: "${existingConfig}" -> "${plan.diffCommand}".`);
+  }
+  if (subfolderConflicts.length > 0) {
+    const summary = subfolderConflicts.map((c) => `${c.relPath} (${c.conflictingLine})`).join(', ');
+    if (!options.force) {
+      throw new GitIfcInputError(
+        'usage',
+        `Found subfolder .gitattributes overriding *.ifc diff rules: ${summary}. Re-run with --force if you want root setup anyway (subfolder rules will still take precedence inside those directories).`,
+      );
+    }
+    warnings.push(`Subfolder .gitattributes rules still take precedence in their directories: ${summary}.`);
+  }
+
   applyGitConfig(plan, repoRoot ?? cwd);
 
   let attributesStatus: GitSetupResult['attributesStatus'] = 'skipped';
@@ -214,13 +265,26 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
     if (existingRaw === null) {
       await writeFile(attributesPath, `${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'created';
-    } else if (hasIfcAttributesRule(existingRaw.toString('latin1'))) {
+    } else if (existingAttr.effectiveDriver === 'ifc') {
       attributesStatus = 'unchanged';
     } else {
       // Append raw bytes so any non-UTF-8 bytes already in `.gitattributes` stay untouched.
       const needsNewline = existingRaw.length > 0 && existingRaw[existingRaw.length - 1] !== 0x0a;
       await appendFile(attributesPath, `${needsNewline ? '\n' : ''}${plan.gitattributesLine}\n`, 'utf-8');
       attributesStatus = 'updated';
+    }
+  }
+
+  let verifiedAttr: string | undefined;
+  if (repoRoot) {
+    const checked = checkGitDiffAttr(repoRoot, 'sample.ifc');
+    if (checked !== null) {
+      verifiedAttr = checked;
+      if (checked !== 'ifc') {
+        warnings.push(
+          `git check-attr diff -- sample.ifc reported "${checked}" instead of "ifc" (a global or info/attributes rule may still take precedence).`,
+        );
+      }
     }
   }
 
@@ -231,6 +295,8 @@ export async function runGitSetup(options: GitSetupOptions = {}): Promise<GitSet
     attributesPath,
     attributesStatus,
     configScopeWritten: plan.scope,
+    verifiedAttr,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -248,7 +314,8 @@ export function formatGitSetupOutput(result: GitSetupResult): string {
       '# Or run:',
       ...plan.gitCommands,
       '',
-      '# Dry-run only: nothing was written. Pass --write to apply.',
+      '# Note: for patches use `git diff --no-ext-diff > file.patch`; for log/show use `--ext-diff`.',
+      '# Dry-run only: nothing was written. Pass --write to apply (add --force to override existing rules).',
       '',
     ].join('\n');
   }
@@ -263,5 +330,10 @@ export function formatGitSetupOutput(result: GitSetupResult): string {
     lines.push(`  .gitattributes: add "${plan.gitattributesLine}" to each repository that tracks .ifc files.`);
   }
   lines.push(`  diff.ifc.command = ${plan.diffCommand}`);
+  if (result.verifiedAttr) lines.push(`  git check-attr:  diff=${result.verifiedAttr}`);
+  for (const warning of result.warnings ?? []) {
+    lines.push(`  warning:         ${warning}`);
+  }
+  lines.push('  Note: use `git diff --no-ext-diff` when generating patches, and `--ext-diff` with `git show`/`git log -p`.');
   return lines.join('\n') + '\n';
 }

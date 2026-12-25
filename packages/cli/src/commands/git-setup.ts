@@ -17,7 +17,7 @@ import {
 } from '../git/git-setup-engine.js';
 
 const USAGE =
-  'Usage: ifc-lite git-setup [--write] [--local|--global] [--repo <dir>]\n' +
+  'Usage: ifc-lite git-setup [--write] [--force] [--local|--global] [--repo <dir>]\n' +
   '                          [--command <cmd>] [--attributes <path>] [--json]';
 
 const VALUE_FLAGS = new Set(['--repo', '--command', '--attributes']);
@@ -54,6 +54,7 @@ export function parseGitSetupArgs(rawArgs: readonly string[]): ParsedGitSetupArg
   return {
     options: {
       write: hasFlag(args, '--write'),
+      force: hasFlag(args, '--force'),
       scope,
       repoDir: getFlag(args, '--repo'),
       command: getFlag(args, '--command'),

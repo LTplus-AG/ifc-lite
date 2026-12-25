@@ -40,8 +40,24 @@ export interface ParsedGitDiffArgs {
   readonly color: boolean;
 }
 
-/** Parse CLI argv for `ifc-lite git-diff`, supporting both 2-arg and Git 7/9-arg invocations. */
+/** Parse CLI argv for `ifc-lite git-diff`, supporting 1-arg unmerged, 2-arg, and Git 7/9-arg invocations. */
 export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs {
+  // Git calls the external diff driver with a single argument (the path) when
+  // diffing an unmerged/conflicted entry (e.g. `git diff --cached`).
+  if (rawArgs.length === 1) {
+    return {
+      input: {
+        displayPath: rawArgs[0],
+        oldPath: null,
+        newPath: null,
+        unmerged: true,
+        geometry: false,
+      },
+      json: false,
+      color: Boolean(process.stdout.isTTY),
+    };
+  }
+
   // Git's external diff invocation passes 7 or 9 fixed positional arguments and
   // no CLI options. Recognize it before flag parsing so a tracked file named
   // like an option (e.g. `--out=x.ifc`, `--json`, `--max-bytes`) is kept intact.
@@ -52,10 +68,13 @@ export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs 
     HEX_OR_DOT_RE.test(rawArgs[5]) &&
     MODE_OR_DOT_RE.test(rawArgs[6]);
   if (fromGit) {
-    const [displayPath, oldFile, oldHex, oldMode, newFile, newHex, newMode] = rawArgs;
+    const [displayPath, oldFile, oldHex, oldMode, newFile, newHex, newMode, renameTo] = rawArgs;
     return {
       input: {
         displayPath,
+        renameTo: rawArgs.length === 9 ? renameTo : undefined,
+        oldMode,
+        newMode,
         oldPath: isGitNullPath(oldFile, oldHex, oldMode) ? null : oldFile,
         newPath: isGitNullPath(newFile, newHex, newMode) ? null : newFile,
         geometry: true,
@@ -95,7 +114,7 @@ export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs 
   }
 
   if (pos.length === 7 || pos.length === 9) {
-    const [displayPath, oldFile, oldHex, oldMode, newFile, newHex, newMode] = pos;
+    const [displayPath, oldFile, oldHex, oldMode, newFile, newHex, newMode, renameTo] = pos;
     if (
       !HEX_OR_DOT_RE.test(oldHex) ||
       !HEX_OR_DOT_RE.test(newHex) ||
@@ -110,6 +129,9 @@ export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs 
     return {
       input: {
         displayPath,
+        renameTo: pos.length === 9 ? renameTo : undefined,
+        oldMode,
+        newMode,
         oldPath: isGitNullPath(oldFile, oldHex, oldMode) ? null : oldFile,
         newPath: isGitNullPath(newFile, newHex, newMode) ? null : newFile,
         geometry: !noGeometry,

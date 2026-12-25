@@ -48,11 +48,22 @@ async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
   if (
     rawArgv[0] === 'git-diff' &&
-    (rawArgv.length === 8 || rawArgv.length === 10) &&
-    GIT_HEX_OR_DOT_RE.test(rawArgv[3]) &&
-    GIT_MODE_OR_DOT_RE.test(rawArgv[4]) &&
-    GIT_HEX_OR_DOT_RE.test(rawArgv[6]) &&
-    GIT_MODE_OR_DOT_RE.test(rawArgv[7])
+    (
+      (
+        rawArgv.length === 2 &&
+        rawArgv[1] !== '--help' &&
+        rawArgv[1] !== '-h' &&
+        rawArgv[1] !== '--version' &&
+        rawArgv[1] !== '-v'
+      ) ||
+      (
+        (rawArgv.length === 8 || rawArgv.length === 10) &&
+        GIT_HEX_OR_DOT_RE.test(rawArgv[3]) &&
+        GIT_MODE_OR_DOT_RE.test(rawArgv[4]) &&
+        GIT_HEX_OR_DOT_RE.test(rawArgv[6]) &&
+        GIT_MODE_OR_DOT_RE.test(rawArgv[7])
+      )
+    )
   ) {
     activeCommand = 'git-diff';
     await (await import('./commands/git-diff.js')).gitDiffCommand(rawArgv.slice(1));

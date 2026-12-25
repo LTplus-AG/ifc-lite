@@ -21,6 +21,7 @@ export type { GitIfcErrorCode, LoadedGitStepModel } from './errors.js';
 
 export { formatGitDiffReport, runGitDiff } from './git-diff-engine.js';
 export type {
+  GitDiffContentMatchItem,
   GitDiffContentMatchSummary,
   GitDiffInput,
   GitDiffResult,

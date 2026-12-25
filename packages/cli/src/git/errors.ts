@@ -25,9 +25,6 @@ export type GitIfcErrorCode =
   | 'usage'
   | 'unreadable'
   | 'invalid-step'
-  | 'encoding-mismatch'
-  | 'schema-mismatch'
-  | 'unit-mismatch'
   | 'size-limit'
   | 'entity-limit'
   | 'graph-budget';
@@ -44,10 +41,10 @@ export class GitIfcError extends Error {
   }
 }
 
-/** Input, format, schema, unit, or usage refusal. Never silent loss. */
+/** Input, format, or usage refusal. Never silent loss. */
 export class GitIfcInputError extends GitIfcError {
   constructor(
-    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step' | 'encoding-mismatch' | 'schema-mismatch' | 'unit-mismatch'>,
+    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step'>,
     message: string,
     exitCode = 2,
   ) {

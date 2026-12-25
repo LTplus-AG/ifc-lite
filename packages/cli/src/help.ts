@@ -74,9 +74,9 @@ export function buildHelp(version: string): string {
               [--by-content] [--identity-out F] [--identity-in F]  Match re-GUIDed elements by content; save/replay the identity map
               [--geometry] [--split-merge] [--successors]  Wasm mesh pass: world geometry hashes/boxes/volumes; split/merge + successor claims
               [--lineage-out F] [--lineage-in F] [--accept F] [--key-from Tag|Pset.Prop]  Lineage for rekeying external data; authored key
-    git-diff  <old.ifc> <new.ifc> [--json]        Git external diff driver (element-level IFC semantic diff; also accepts Git's 7-arg form)
+    git-diff  <old.ifc> <new.ifc> [--json]        Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms)
               [--no-geometry] [--color|--no-color] [--max-bytes N] [--max-entities N]
-    git-setup [--write] [--local|--global]        Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files
+    git-setup [--write] [--force] [--local|--global]  Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files
               [--repo DIR] [--command CMD] [--attributes F] [--json]
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
     validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules)

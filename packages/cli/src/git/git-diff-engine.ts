@@ -4,21 +4,23 @@
 
 /**
  * Core engine for `ifc-lite git-diff`: element-level semantic diffs (attributes,
- * properties, quantities, type/classification/container links, and geometry)
- * backed by `@ifc-lite/diff`, designed for Git's external diff driver interface
- * as well as direct two-file invocation.
+ * properties, quantities, materials, type/classification/container links, and
+ * geometry) backed by `@ifc-lite/diff`, designed for Git's external diff driver
+ * interface as well as direct two-file invocation.
  */
 
-import { diffModels, initDiff, type DiffCounts, type DiffScope } from '@ifc-lite/diff';
+import { diffModels, initDiff, type DiffCounts, type DiffScope, type EntityFingerprint } from '@ifc-lite/diff';
 import { extractProjectUnits, spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
-import { buildFileFingerprints } from '../commands/diff-engine.js';
+import { buildFileFingerprints, type DiffRef } from '../commands/diff-engine.js';
 import { resolveGeometryScope } from '../commands/diff-geometry.js';
 import { comparableEntities, type ComparableEntity } from '../commands/diff-scope.js';
 import {
   attachStepGeometryFallback,
   diffElementSnapshots,
+  extractElementMaterialLabels,
   extractElementSnapshot,
   hasExtraTrackedAttrChange,
+  materialsDiffer,
   type ElementDiffDetail,
   type ElementSummary,
 } from './element-details.js';
@@ -28,43 +30,23 @@ import {
   loadGitStepModel,
   parseGitStepBytes,
   readBoundedIfcBytes,
-  sanitizeTerminalText,
 } from './errors.js';
+import {
+  formatGitDiffReport,
+  type GitDiffContentMatchItem,
+  type GitDiffContentMatchSummary,
+  type GitDiffInput,
+  type GitDiffResult,
+} from './git-diff-report.js';
 import { buildStyledItemIndex } from './step-graph.js';
 
-export interface GitDiffInput {
-  /** Path label shown in the diff header (Git's `path` argument or file path). */
-  readonly displayPath: string;
-  /** Old file path, or `null` when Git reports a newly added file (`/dev/null`). */
-  readonly oldPath: string | null;
-  /** New file path, or `null` when Git reports a deleted file (`/dev/null`). */
-  readonly newPath: string | null;
-  /** Include geometry/placement comparison (default `true`). */
-  readonly geometry?: boolean;
-  /** Maximum file size in bytes (default 256 MiB). */
-  readonly maxBytes?: number;
-  /** Maximum entity count per file (default 2,000,000). */
-  readonly maxEntities?: number;
-}
-
-export interface GitDiffContentMatchSummary {
-  readonly kind: string;
-  readonly base: readonly string[];
-  readonly head: readonly string[];
-}
-
-export interface GitDiffResult {
-  readonly path: string;
-  readonly status: 'added' | 'deleted' | 'modified' | 'unchanged';
-  readonly scope: DiffScope;
-  readonly geometryMode: 'wasm-mesh' | 'step-canonical' | 'none';
-  readonly counts: DiffCounts;
-  readonly added: readonly ElementSummary[];
-  readonly deleted: readonly ElementSummary[];
-  readonly modified: readonly ElementDiffDetail[];
-  readonly contentMatches: readonly GitDiffContentMatchSummary[];
-  readonly warnings: readonly string[];
-}
+export {
+  formatGitDiffReport,
+  type GitDiffContentMatchItem,
+  type GitDiffContentMatchSummary,
+  type GitDiffInput,
+  type GitDiffResult,
+};
 
 function summarizeEntities(store: IfcDataStore): ElementSummary[] {
   const summaries: ElementSummary[] = [];
@@ -90,16 +72,61 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+function collectDuplicateGlobalIdWarnings(
+  fingerprints: readonly EntityFingerprint<DiffRef>[],
+  sideLabel: string,
+  warnings: string[],
+): void {
+  const counts = new Map<string, number>();
+  for (const fp of fingerprints) {
+    counts.set(fp.key, (counts.get(fp.key) ?? 0) + 1);
+  }
+  for (const [key, count] of counts) {
+    if (count > 1) {
+      warnings.push(
+        `Duplicate GlobalId "${key}" in ${sideLabel} (${count} elements); only the first occurrence is compared.`,
+      );
+    }
+  }
+}
+
+function resolveModeChange(
+  oldMode?: string,
+  newMode?: string,
+): { readonly from: string; readonly to: string } | undefined {
+  if (!oldMode || !newMode || oldMode === '.' || newMode === '.' || oldMode === newMode) return undefined;
+  return { from: oldMode, to: newMode };
+}
+
 /** Run an element-level semantic diff between two IFC revisions for Git. */
 export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
   const maxBytes = input.maxBytes ?? DEFAULT_MAX_GIT_IFC_BYTES;
   const maxEntities = input.maxEntities ?? DEFAULT_MAX_GIT_ENTITIES;
   const wantGeometry = input.geometry !== false;
+  const renameTo = input.renameTo && input.renameTo !== input.displayPath ? input.renameTo : undefined;
+  const modeChange = resolveModeChange(input.oldMode, input.newMode);
+
+  if (input.unmerged) {
+    return {
+      path: input.displayPath,
+      status: 'unmerged',
+      scope: 'data',
+      geometryMode: 'none',
+      counts: { added: 0, modified: 0, deleted: 0, unchanged: 0 },
+      added: [],
+      deleted: [],
+      modified: [],
+      contentMatches: [],
+      warnings: [],
+    };
+  }
 
   if (input.oldPath === null && input.newPath === null) {
     return {
       path: input.displayPath,
-      status: 'unchanged',
+      renameTo,
+      modeChange,
+      status: renameTo || modeChange ? 'modified' : 'unchanged',
       scope: 'data',
       geometryMode: 'none',
       counts: { added: 0, modified: 0, deleted: 0, unchanged: 0 },
@@ -116,6 +143,8 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     const added = summarizeEntities(head.store);
     return {
       path: input.displayPath,
+      renameTo,
+      modeChange,
       status: 'added',
       scope: 'data',
       geometryMode: 'none',
@@ -133,6 +162,8 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     const deleted = summarizeEntities(base.store);
     return {
       path: input.displayPath,
+      renameTo,
+      modeChange,
       status: 'deleted',
       scope: 'data',
       geometryMode: 'none',
@@ -151,7 +182,10 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
   if (bytesEqual(oldBytes, newBytes)) {
     return {
       path: input.displayPath,
-      status: 'unchanged',
+      renameTo,
+      modeChange,
+      status: renameTo || modeChange ? 'modified' : 'unchanged',
+      bytesDiffer: false,
       scope: wantGeometry ? 'both' : 'data',
       geometryMode: 'none',
       counts: { added: 0, modified: 0, deleted: 0, unchanged: 0 },
@@ -171,6 +205,9 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
   const headFingerprints = buildFileFingerprints(head.store);
 
   const warnings: string[] = [];
+  collectDuplicateGlobalIdWarnings(baseFingerprints, 'old file', warnings);
+  collectDuplicateGlobalIdWarnings(headFingerprints, 'new file', warnings);
+
   let scope: DiffScope = 'data';
   let geometryMode: GitDiffResult['geometryMode'] = 'none';
 
@@ -198,6 +235,15 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     scope,
     matchUnpairedByContent: true,
   });
+
+  if (wantGeometry && diff.scope === 'data') {
+    const baseGeom = baseFingerprints.filter((fp) => fp.geometryHash !== undefined).length;
+    const headGeom = headFingerprints.filter((fp) => fp.geometryHash !== undefined).length;
+    geometryMode = 'none';
+    warnings.push(
+      `Geometry comparison was skipped (old file has ${baseGeom} hashed element(s), new file has ${headGeom}); fell back to data scope.`,
+    );
+  }
 
   const baseById = indexComparableEntities(base.store);
   const headById = indexComparableEntities(head.store);
@@ -235,22 +281,36 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
       const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits);
       const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits);
       modified.push(diffElementSnapshots(baseSnap, headSnap, entry));
-    } else if (
-      entry.state === 'unchanged' && entry.base && entry.head &&
-      hasExtraTrackedAttrChange(base.parsed, head.parsed, entry.base.ref, entry.head.ref, entry.head.ifcType)
-    ) {
+    } else if (entry.state === 'unchanged' && entry.base && entry.head) {
+      const attrChanged = hasExtraTrackedAttrChange(
+        base.parsed,
+        head.parsed,
+        entry.base.ref,
+        entry.head.ref,
+        entry.head.ifcType,
+      );
+      const containerChanged = (entry.base.container ?? null) !== (entry.head.container ?? null);
+      const matChanged = materialsDiffer(
+        extractElementMaterialLabels(base.store, entry.base.ref),
+        extractElementMaterialLabels(head.store, entry.head.ref),
+      );
+      if (!attrChanged && !containerChanged && !matChanged) continue;
       const baseEntity = baseById.get(entry.base.ref);
       const headEntity = headById.get(entry.head.ref);
       if (!baseEntity || !headEntity) continue;
       const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits);
       const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits);
+      const extraComponents: string[] = [];
+      if (attrChanged) extraComponents.push('attributes');
+      if (containerChanged) extraComponents.push('spatial');
+      if (matChanged) extraComponents.push('materials');
       const detail = diffElementSnapshots(baseSnap, headSnap, {
         ...entry,
         state: 'modified',
         changeKinds: ['data'],
-        changedComponents: ['attributes'],
+        changedComponents: extraComponents,
       });
-      if (detail.attributes.length > 0) {
+      if (detail.attributes.length > 0 || detail.containerChange !== undefined || detail.materials !== undefined) {
         modified.push(detail);
         extraModified += 1;
       }
@@ -265,16 +325,38 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
   deleted.sort((a, b) => a.ifcType.localeCompare(b.ifcType) || a.globalId.localeCompare(b.globalId));
   modified.sort((a, b) => a.ifcType.localeCompare(b.ifcType) || a.globalId.localeCompare(b.globalId));
 
+  const mapMatchItem = (
+    item: EntityFingerprint<DiffRef>,
+    store: IfcDataStore,
+    byId: ReadonlyMap<number, ComparableEntity>,
+  ): GitDiffContentMatchItem => {
+    const entity = byId.get(item.ref);
+    const name = store.entities.getName(item.ref) || entity?.source?.name || undefined;
+    return { globalId: item.key, ifcType: item.ifcType, name };
+  };
+
   const contentMatches: GitDiffContentMatchSummary[] = (diff.contentMatches ?? []).map((match) => ({
     kind: match.kind,
     base: match.base.map((item) => item.key),
     head: match.head.map((item) => item.key),
+    baseItems: match.base.map((item) => mapMatchItem(item, base.store, baseById)),
+    headItems: match.head.map((item) => mapMatchItem(item, head.store, headById)),
   }));
 
-  const hasChanges = added.length > 0 || deleted.length > 0 || modified.length > 0;
+  const hasChanges =
+    added.length > 0 ||
+    deleted.length > 0 ||
+    modified.length > 0 ||
+    contentMatches.length > 0 ||
+    Boolean(renameTo) ||
+    Boolean(modeChange);
+
   return {
     path: input.displayPath,
+    renameTo,
+    modeChange,
     status: hasChanges ? 'modified' : 'unchanged',
+    bytesDiffer: true,
     scope: diff.scope,
     geometryMode,
     counts,
@@ -284,115 +366,4 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     contentMatches,
     warnings,
   };
-}
-
-interface ColorPalette {
-  readonly bold: (s: string) => string;
-  readonly green: (s: string) => string;
-  readonly red: (s: string) => string;
-  readonly yellow: (s: string) => string;
-  readonly cyan: (s: string) => string;
-  readonly dim: (s: string) => string;
-}
-
-function palette(enabled: boolean): ColorPalette {
-  const wrap = (code: string) => (enabled ? (s: string) => `\x1b[${code}m${s}\x1b[0m` : (s: string) => s);
-  return {
-    bold: wrap('1'),
-    green: wrap('32'),
-    red: wrap('31'),
-    yellow: wrap('33'),
-    cyan: wrap('36'),
-    dim: wrap('2'),
-  };
-}
-
-const s = sanitizeTerminalText;
-
-function formatElementTag(item: { ifcType: string; globalId: string; name?: string; container?: string }): string {
-  const namePart = item.name ? ` "${s(item.name)}"` : '';
-  const containerPart = item.container ? ` [${s(item.container)}]` : '';
-  return `${s(item.ifcType)} ${s(item.globalId)}${namePart}${containerPart}`;
-}
-
-/** Render a `GitDiffResult` as a human-readable, element-level Git diff report. */
-export function formatGitDiffReport(result: GitDiffResult, options: { color?: boolean } = {}): string {
-  const c = palette(options.color ?? false);
-  const lines: string[] = [];
-
-  lines.push(c.bold(`diff --ifc a/${s(result.path)} b/${s(result.path)}`));
-  if (result.status === 'unchanged') {
-    lines.push(c.dim(`No semantic element changes (${result.counts.unchanged} unchanged, scope: ${result.scope}).`));
-    return lines.join('\n') + '\n';
-  }
-
-  const modeNote = result.geometryMode !== 'none' ? `, geometry: ${result.geometryMode}` : '';
-  lines.push(
-    c.cyan(
-      `summary: +${result.counts.added} added, ~${result.counts.modified} modified, ` +
-        `-${result.counts.deleted} deleted, ${result.counts.unchanged} unchanged (scope: ${result.scope}${modeNote})`,
-    ),
-  );
-
-  for (const item of result.added) {
-    lines.push(c.green(`+ ${formatElementTag(item)}`));
-  }
-  for (const item of result.deleted) {
-    lines.push(c.red(`- ${formatElementTag(item)}`));
-  }
-  for (const item of result.modified) {
-    const typeLabel = item.ifcTypeChange
-      ? `${s(item.ifcTypeChange.from)} -> ${s(item.ifcTypeChange.to)}`
-      : s(item.ifcType);
-    const namePart = item.nameFrom !== undefined
-      ? ` "${s(item.nameFrom)}" -> "${s(item.name ?? '')}"`
-      : item.name ? ` "${s(item.name)}"` : '';
-    const containerPart = item.container ? ` [${s(item.container)}]` : '';
-    lines.push(c.yellow(`~ ${typeLabel} ${s(item.globalId)}${namePart}${containerPart}`));
-
-    for (const attr of item.attributes) {
-      lines.push(`    attr ${s(attr.name)}: ${s(JSON.stringify(attr.from))} -> ${s(JSON.stringify(attr.to))}`);
-    }
-    for (const prop of item.properties) {
-      if (prop.kind === 'added') {
-        lines.push(c.green(`    + prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.to ?? ''))}`));
-      } else if (prop.kind === 'removed') {
-        lines.push(c.red(`    - prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.from ?? ''))}`));
-      } else {
-        lines.push(`    prop ${s(prop.set)}.${s(prop.name)}: ${s(JSON.stringify(prop.from ?? ''))} -> ${s(JSON.stringify(prop.to ?? ''))}`);
-      }
-    }
-    for (const qty of item.quantities) {
-      if (qty.kind === 'added') {
-        lines.push(c.green(`    + qty ${s(qty.set)}.${s(qty.name)}: ${qty.to}`));
-      } else if (qty.kind === 'removed') {
-        lines.push(c.red(`    - qty ${s(qty.set)}.${s(qty.name)}: ${qty.from}`));
-      } else {
-        lines.push(`    qty ${s(qty.set)}.${s(qty.name)}: ${qty.from} -> ${qty.to}`);
-      }
-    }
-    if (item.typeAssignments) {
-      for (const addedType of item.typeAssignments.added) lines.push(c.green(`    + type ${s(addedType)}`));
-      for (const removedType of item.typeAssignments.removed) lines.push(c.red(`    - type ${s(removedType)}`));
-    }
-    if (item.classifications) {
-      for (const addedCls of item.classifications.added) lines.push(c.green(`    + classification ${s(addedCls)}`));
-      for (const removedCls of item.classifications.removed) lines.push(c.red(`    - classification ${s(removedCls)}`));
-    }
-    if (item.containerChange) {
-      lines.push(`    container: ${s(JSON.stringify(item.containerChange.from))} -> ${s(JSON.stringify(item.containerChange.to))}`);
-    }
-    if (item.geometry) {
-      lines.push(`    geometry: ${s(item.geometry.summary)}`);
-    }
-  }
-
-  if (result.contentMatches.length > 0) {
-    lines.push(c.dim(`content matches (${result.contentMatches.length}):`));
-    for (const match of result.contentMatches) {
-      lines.push(c.dim(`  ${s(match.kind)}: ${match.base.map(s).join(', ')} -> ${match.head.map(s).join(', ')}`));
-    }
-  }
-
-  return lines.join('\n') + '\n';
 }

@@ -35,6 +35,7 @@ import {
   describeGeometryDiff,
   type GeometryDiffDetail,
 } from './element-geometry-diff.js';
+import { extractElementMaterialLabels, materialsDiffer } from './element-materials.js';
 import { normalizeStepToken, parseStepRecordSlots, refsInStepText } from './step-graph.js';
 
 const SKIPPED_DIFF_ATTRS = new Set([
@@ -72,7 +73,7 @@ export function hasExtraTrackedAttrChange(
   return false;
 }
 
-export { attachStepGeometryFallback, type GeometryDiffDetail };
+export { attachStepGeometryFallback, extractElementMaterialLabels, materialsDiffer, type GeometryDiffDetail };
 
 export interface ElementSummary {
   readonly globalId: string;
@@ -116,6 +117,7 @@ export interface ElementDiffDetail {
   readonly properties: readonly PropertyChange[];
   readonly quantities: readonly QuantityChange[];
   readonly typeAssignments?: { readonly added: readonly string[]; readonly removed: readonly string[] };
+  readonly materials?: { readonly added: readonly string[]; readonly removed: readonly string[] };
   readonly classifications?: { readonly added: readonly string[]; readonly removed: readonly string[] };
   readonly containerChange?: { readonly from: string | null; readonly to: string | null };
   readonly geometry?: GeometryDiffDetail;
@@ -131,6 +133,7 @@ export interface ElementSnapshot {
   readonly propertySets: ReadonlyMap<string, ReadonlyMap<string, { readonly comparable: string; readonly display: string }>>;
   readonly quantitySets: ReadonlyMap<string, ReadonlyMap<string, number>>;
   readonly typeAssignments: readonly string[];
+  readonly materials: readonly string[];
   readonly classifications: readonly string[];
 }
 
@@ -234,6 +237,8 @@ export function extractElementSnapshot(
     })
     .sort();
 
+  const materials = extractElementMaterialLabels(store, expressId);
+
   const classifications = extractClassificationsOnDemand(store, expressId)
     .map(classificationLabel)
     .filter((label) => label !== '')
@@ -250,6 +255,7 @@ export function extractElementSnapshot(
     propertySets,
     quantitySets,
     typeAssignments,
+    materials,
     classifications,
   };
 }
@@ -327,6 +333,14 @@ export function diffElementSnapshots(
     ? { added: addedTypes, removed: removedTypes }
     : undefined;
 
+  const bMats = new Set(baseSnap.materials);
+  const hMats = new Set(headSnap.materials);
+  const addedMats = headSnap.materials.filter((m) => !bMats.has(m));
+  const removedMats = baseSnap.materials.filter((m) => !hMats.has(m));
+  const materials = addedMats.length > 0 || removedMats.length > 0
+    ? { added: addedMats, removed: removedMats }
+    : undefined;
+
   const bClasses = new Set(baseSnap.classifications);
   const hClasses = new Set(headSnap.classifications);
   const addedClasses = headSnap.classifications.filter((c) => !bClasses.has(c));
@@ -352,6 +366,7 @@ export function diffElementSnapshots(
     properties,
     quantities,
     typeAssignments,
+    materials,
     classifications,
     containerChange,
     geometry: describeGeometryDiff(entry),

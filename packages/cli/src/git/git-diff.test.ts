@@ -23,7 +23,9 @@ import {
   GitIfcLimitError,
   formatGitDiffReport,
   runGitDiff,
+  type GitDiffResult,
 } from './index.js';
+import { describeGeometryDiff } from './element-geometry-diff.js';
 
 beforeAll(async () => {
   await initDiff();
@@ -255,7 +257,7 @@ describe('parseGitDiffArgs', () => {
   });
 
   it('refuses wrong argument counts with a named usage error', () => {
-    expect(() => parseGitDiffArgs(['only-one.ifc'])).toThrow(GitIfcInputError);
+    expect(() => parseGitDiffArgs([])).toThrow(GitIfcInputError);
     expect(() => parseGitDiffArgs(['a.ifc', 'b.ifc', 'c.ifc'])).toThrow(GitIfcInputError);
     expect(() => parseGitDiffArgs(['a.ifc', 'b.ifc', '--max-bytes', 'zero'])).toThrow(GitIfcInputError);
   });
@@ -558,5 +560,173 @@ describe('runGitDiff', () => {
     expect(res.status).toBe('modified');
     expect(res.counts.modified).toBe(1);
     expect(res.modified[0].attributes).toContainEqual({ name: 'Name', from: 'Wünd A', to: 'Wönd A' });
+  });
+
+  it('detects material changes on an element (G1)', async () => {
+    const dir = await makeTempDir();
+    const makeMatModel = (matName: string) =>
+      buildWallFixture().replace('ENDSEC;\nEND-ISO-10303-21;', [
+        `#700= IFCMATERIAL('${matName}',$,$);`,
+        `#701= IFCRELASSOCIATESMATERIAL('${guid('MAT1')}',$,$,$,(#70),#700);`,
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'));
+    const aPath = join(dir, 'mat-a.ifc');
+    const bPath = join(dir, 'mat-b.ifc');
+    await writeFile(aPath, makeMatModel('Concrete'), 'utf-8');
+    await writeFile(bPath, makeMatModel('Brick'), 'utf-8');
+
+    const res = await runGitDiff({ displayPath: 'mat.ifc', oldPath: aPath, newPath: bPath, geometry: false });
+    expect(res.status).toBe('modified');
+    expect(res.counts.modified).toBe(1);
+    expect(res.modified[0].materials).toEqual({ added: ['Brick'], removed: ['Concrete'] });
+    const report = formatGitDiffReport(res, { color: false });
+    expect(report).toContain('+ material Brick');
+    expect(report).toContain('- material Concrete');
+  });
+
+  it('reports GlobalId-only re-GUIDed content matches as changes with element names (G2)', async () => {
+    const dir = await makeTempDir();
+    const aPath = join(dir, 'guid-a.ifc');
+    const bPath = join(dir, 'guid-b.ifc');
+    const baseText = buildWallFixture();
+    const renamedGuid = baseText.replace(guid('WALA'), guid('WALZ'));
+    await writeFile(aPath, baseText, 'utf-8');
+    await writeFile(bPath, renamedGuid, 'utf-8');
+
+    const res = await runGitDiff({ displayPath: 'guid.ifc', oldPath: aPath, newPath: bPath, geometry: false });
+    expect(res.status).toBe('modified');
+    expect(res.contentMatches).toHaveLength(1);
+    expect(res.contentMatches[0].baseItems[0].name).toBe('Wall A');
+    expect(res.contentMatches[0].headItems[0].name).toBe('Wall A');
+    const report = formatGitDiffReport(res, { color: false });
+    expect(report).not.toContain('No semantic element changes');
+    expect(report).toContain('Wall A');
+    expect(report).toContain(guid('WALA'));
+    expect(report).toContain(guid('WALZ'));
+  });
+
+  it('converts Y-up WASM AABB displacements back to IFC Z-up axes (G3)', () => {
+    // WASM aabb_zup_to_yup maps IFC (x, y, z) -> Y-up (x, z, -y).
+    // Raise +1 m in IFC Z => Y-up y increases by +1.
+    const zMove = describeGeometryDiff({
+      key: guid('WALA'),
+      state: 'modified',
+      changeKinds: ['geometry'],
+      base: { key: guid('WALA'), ifcType: 'IfcWall', dataHash: 'd', geometryHash: 'g1', components: {}, ref: 1, aabb: { min: [0, 0, -0.2], max: [4, 3, 0] } },
+      head: { key: guid('WALA'), ifcType: 'IfcWall', dataHash: 'd', geometryHash: 'g2', components: {}, ref: 1, aabb: { min: [0, 1, -0.2], max: [4, 4, 0] } },
+    });
+    expect(zMove?.status).toBe('moved');
+    expect(zMove?.displacement).toEqual([0, 0, 1]);
+    expect(zMove?.summary).toBe('moved (dx=+0.000m, dy=+0.000m, dz=+1.000m)');
+
+    // Move +1 m in IFC Y => Y-up z decreases by -1.
+    const yMove = describeGeometryDiff({
+      key: guid('WALA'),
+      state: 'modified',
+      changeKinds: ['geometry'],
+      base: { key: guid('WALA'), ifcType: 'IfcWall', dataHash: 'd', geometryHash: 'g1', components: {}, ref: 1, aabb: { min: [0, 0, -0.2], max: [4, 3, 0] } },
+      head: { key: guid('WALA'), ifcType: 'IfcWall', dataHash: 'd', geometryHash: 'g2', components: {}, ref: 1, aabb: { min: [0, 0, -1.2], max: [4, 3, -1] } },
+    });
+    expect(yMove?.status).toBe('moved');
+    expect(yMove?.displacement).toEqual([0, 1, 0]);
+    expect(yMove?.summary).toBe('moved (dx=+0.000m, dy=+1.000m, dz=+0.000m)');
+  });
+
+  it('reports when an element loses or gains its spatial storey container (G4)', async () => {
+    const dir = await makeTempDir();
+    const aPath = join(dir, 'storey-a.ifc');
+    const bPath = join(dir, 'storey-b.ifc');
+    const withStorey = buildWallFixture();
+    const withoutStorey = withStorey.replace(
+      `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(#70,#71),#41);`,
+      `#90= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('CNT1')}',$,$,$,(#71),#41);`,
+    );
+    await writeFile(aPath, withStorey, 'utf-8');
+    await writeFile(bPath, withoutStorey, 'utf-8');
+
+    const res = await runGitDiff({ displayPath: 'storey.ifc', oldPath: aPath, newPath: bPath, geometry: false });
+    expect(res.status).toBe('modified');
+    expect(res.counts.modified).toBe(1);
+    expect(res.modified[0].containerChange?.from).toContain('Level 1');
+    expect(res.modified[0].containerChange?.to).toBeNull();
+    expect(formatGitDiffReport(res, { color: false })).toContain('container:');
+  });
+
+  it('honestly notes uncompared data when bytes differ, warns on duplicate GlobalIds, and prints warnings + fallback details (G5)', async () => {
+    const dir = await makeTempDir();
+    const aPath = join(dir, 'hdr-a.ifc');
+    const bPath = join(dir, 'hdr-b.ifc');
+    const baseText = buildWallFixture();
+    await writeFile(aPath, baseText, 'utf-8');
+    await writeFile(bPath, baseText.replace("'model.ifc'", "'renamed-header.ifc'"), 'utf-8');
+
+    const hdrRes = await runGitDiff({ displayPath: 'hdr.ifc', oldPath: aPath, newPath: bPath, geometry: false });
+    expect(hdrRes.status).toBe('unchanged');
+    expect(hdrRes.bytesDiffer).toBe(true);
+    const hdrReport = formatGitDiffReport(hdrRes, { color: false });
+    expect(hdrReport).not.toContain('No semantic element changes');
+    expect(hdrReport).toContain('File bytes differ, but no difference was found in the compared data');
+    expect(hdrReport).toContain('Not compared:');
+
+    // Duplicate GlobalId produces a visible warning in both JSON and text output.
+    const dupText = baseText.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      `#299= IFCWALL('${guid('WALA')}',$,'Duplicate Wall',$,$,#50,$,$,.STANDARD.);\nENDSEC;\nEND-ISO-10303-21;`,
+    );
+    const dupPath = join(dir, 'dup.ifc');
+    await writeFile(dupPath, dupText, 'utf-8');
+    const dupRes = await runGitDiff({ displayPath: 'dup.ifc', oldPath: aPath, newPath: dupPath, geometry: false });
+    expect(dupRes.warnings.some((w) => w.includes('Duplicate GlobalId') && w.includes(guid('WALA')))).toBe(true);
+    expect(formatGitDiffReport(dupRes, { color: false })).toContain('warning: Duplicate GlobalId');
+
+    // Modified element with empty detail arrays falls back to printing changedComponents.
+    const synthetic: GitDiffResult = {
+      path: 'x.ifc',
+      status: 'modified',
+      scope: 'data',
+      geometryMode: 'none',
+      counts: { added: 0, modified: 1, deleted: 0, unchanged: 0 },
+      added: [],
+      deleted: [],
+      modified: [{
+        globalId: guid('WALA'),
+        ifcType: 'IfcWall',
+        name: 'Wall A',
+        changeKinds: ['data'],
+        changedComponents: ['propertySets'],
+        attributes: [],
+        properties: [],
+        quantities: [],
+      }],
+      contentMatches: [],
+      warnings: [],
+    };
+    expect(formatGitDiffReport(synthetic, { color: false })).toContain('changed: propertySets');
+  });
+
+  it('parses and formats 9-arg renames, mode changes, and 1-arg unmerged paths (G6, G7)', async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, 'same.ifc');
+    await writeFile(filePath, buildWallFixture(), 'utf-8');
+
+    const renameParsed = parseGitDiffArgs([
+      'old-name.ifc', filePath, '1111111', '100644', filePath, '1111111', '100755', 'new-name.ifc', 'similarity index 100%',
+    ]);
+    expect(renameParsed.input.renameTo).toBe('new-name.ifc');
+    const renameRes = await runGitDiff(renameParsed.input);
+    expect(renameRes.status).toBe('modified');
+    const renameReport = formatGitDiffReport(renameRes, { color: false });
+    expect(renameReport).toContain('diff --ifc a/old-name.ifc b/new-name.ifc');
+    expect(renameReport).toContain('rename from old-name.ifc');
+    expect(renameReport).toContain('rename to new-name.ifc');
+    expect(renameReport).toContain('old mode 100644');
+    expect(renameReport).toContain('new mode 100755');
+
+    const unmergedParsed = parseGitDiffArgs(['conflicted/model.ifc']);
+    expect(unmergedParsed.input.unmerged).toBe(true);
+    const unmergedRes = await runGitDiff(unmergedParsed.input);
+    expect(unmergedRes.status).toBe('unmerged');
+    expect(formatGitDiffReport(unmergedRes, { color: false })).toContain('* Unmerged path conflicted/model.ifc');
   });
 });

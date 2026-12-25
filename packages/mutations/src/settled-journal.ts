@@ -104,23 +104,23 @@ export interface Replaying { id: string | null; readonly revision: () => number 
  * or show a member that the session does not. `context` is built only when an earlier edit may show again: an undo
  * of many edits asks for each of them (#15033). */
 export function replayRecorded<T>(
-  journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
+  journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
-  if (replaying.id === record.id) return write();
+  if (replaying.id === record.id) return write(true);
   if (replaying.id !== null) throw new Error('replayRecord undoes or redoes one record at a time: it cannot name a second one inside `write`.');
   const scope = scopeOf(record), undo = direction === 'undo';
-  if (!scope) return write();
+  if (!scope) return write(false);
   /** The row that the journal has for the record now. */
   const known = (checked = record) => {
     const row = historyRow(journal(), record.id);
     return row === checked || (row && row.entityId === record.entityId && inScope(row, scope)) ? row : undefined;
   };
   const before = known();
-  if (!before) return write();
+  if (!before) return write(false);
   const revision = replaying.revision();
   let result: T;
   replaying.id = record.id;
-  try { result = write(); } finally { replaying.id = null; }
+  try { result = write(true); } finally { replaying.id = null; }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
   const history = journal(), row = known(before);
   if (!row) return result;

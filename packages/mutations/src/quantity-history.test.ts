@@ -159,4 +159,29 @@ describe('undo of a quantity that was not there before (#14666)', () => {
     fresh.importMutations(exported);
     expect(read(fresh)).toEqual([['Qto_Source', [['Other', 2]]]]);
   });
+
+  it('keeps a redone rewritten quantity in export after default-history undo', () => {
+    const view = sourceView();
+    view.deleteQuantity(7, 'Qto_Source', 'Length');
+    const edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    replayQuantityMutation(view, edit, 'undo');
+    expect(view.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
+    replayQuantityMutation(view, edit, 'redo', true);
+    expect(read(view)).toEqual([['Qto_Source', [['Length', 5]]]]);
+    const fresh = sourceView();
+    fresh.importMutations(view.exportMutations());
+    expect(read(fresh)).toEqual([['Qto_Source', [['Length', 5]]]]);
+  });
+
+  it('keeps the deletion in export when default-history undoes an external record the view does not hold', () => {
+    const origin = sourceView();
+    origin.deleteQuantity(7, 'Qto_Source', 'Length');
+    const external = origin.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    const other = sourceView();
+    replayQuantityMutation(other, external, 'undo');
+    expect(other.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
+    const fresh = sourceView();
+    fresh.importMutations(other.exportMutations());
+    expect(fresh.getQuantitiesForEntity(7).flatMap(set => set.quantities)).toEqual([]);
+  });
 });

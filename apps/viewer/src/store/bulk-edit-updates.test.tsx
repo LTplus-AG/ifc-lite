@@ -12,7 +12,7 @@ import '@/test/setup-dom.js';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import React, { act } from 'react';
+import { act } from 'react';
 import { render, cleanup, click, type as typeInto, advance } from '@/test/render.js';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';

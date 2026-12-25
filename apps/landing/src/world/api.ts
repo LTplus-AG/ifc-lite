@@ -24,6 +24,8 @@ export interface WorldState {
   luminance: number;
   /** False while the nearest stop is still a plate or a stand-in for the live level. */
   ready: boolean;
+  /** The level of the nearest stop could not be had. Its still stays, until the network is back or the visitor comes by again. */
+  lost: boolean;
   /** Share of the first stop's files that have arrived, 0 to 1. For the opening only. */
   progress: number;
   /** The finished still has replaced the live picture. */

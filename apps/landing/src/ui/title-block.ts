@@ -10,6 +10,9 @@ import { scale } from './length.js';
 import type { Reading } from './margin.js';
 import { tick } from './tick.js';
 
+/** What is said while a level, or the way it is to be drawn, is still on its way. */
+const WAITS: Record<Mode, string> = { render: 'Model loading', drawing: 'Drawing loading', mesh: 'Mesh loading' };
+
 const MODES: readonly Mode[] = ['render', 'drawing', 'mesh'];
 
 /** The scale as an odometer: each figure is a strip of ten that rolls to its place. The style sheet draws them, so the page's text stays free of figures nobody reads. */
@@ -45,6 +48,7 @@ export class TitleBlock {
   private readonly entity = get('#entity');
   private readonly sheet = get('#sheet-no');
   private readonly where = get('#where');
+  private readonly wait = get('#wait');
   private readonly modes = document.querySelectorAll<HTMLInputElement>('.modes input');
   private stop = -1;
   private told = -1;
@@ -78,6 +82,17 @@ export class TitleBlock {
   /** The button follows what the world says: a mode that cannot be had is taken back. */
   drawnAs(mode: Mode): void {
     tick(this.modes, mode);
+  }
+
+  /** What is still coming, beside the number of the sheet, and the bar under the button is broken until then. */
+  waitsFor(mode: Mode | null): void {
+    this.wait.textContent = mode ? WAITS[mode] : '';
+    document.documentElement.toggleAttribute('data-waits', mode !== null);
+  }
+
+  /** The same for those who listen. */
+  say(mode: Mode): void {
+    this.where.textContent = WAITS[mode];
   }
 
   frame(state: Reading): void {

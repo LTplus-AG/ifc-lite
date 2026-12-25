@@ -117,3 +117,20 @@ test('every callback of the engine is behind the same door', () => {
   assert.equal(told.length, 4);
   assert.equal(whileOpen(closed.signal, {}).onHover, undefined, 'it would look under the pointer for nobody');
 });
+
+test('a stop whose level could not be had says so in the last picture, until the network is back and it is tried again', async () => {
+  const { id } = STOPS[2];
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer, (name) => name === id);
+  const told: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: 2, quality: 'high', onFrame: ({ ready, lost }) => told.push(`${ready ? 'ready' : 'not ready'}${lost ? ', lost' : ''}`) });
+  await pass(frame, 5000);
+  assert.equal(told.at(-1), 'not ready');
+  await pass(frame, 75_000);
+  assert.equal(told.at(-1), 'not ready, lost');
+  dispatchEvent(new Event('online'));
+  await pass(frame, 5000);
+  assert.equal(told.at(-1), 'not ready');
+  engine.dispose();
+  await pass(frame, 500);
+});

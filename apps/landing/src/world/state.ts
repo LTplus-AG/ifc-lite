@@ -11,7 +11,7 @@ import { halfHeight } from './scene.js';
 
 export const opening = (start: number, quality: Quality): WorldState => ({
   p: wrap(start), stop: wrap(Math.round(start)), t: 0, lap: 0, metresPerPixel: 1, scaleDenominator: 1, ink: 'light',
-  luminance: 0, ready: false, progress: 0, resting: false, mode: 'render', shown: 'render', quality,
+  luminance: 0, ready: false, lost: false, progress: 0, resting: false, mode: 'render', shown: 'render', quality,
 });
 
 export interface Moment {
@@ -30,6 +30,7 @@ export interface Moment {
 export interface Loaded {
   layer(near: number): { level: Pick<Level, 'look'> } | null | undefined;
   isReal(near: number): boolean;
+  isLost(near: number): boolean;
   progress(start: number): number;
 }
 
@@ -44,6 +45,7 @@ export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, l
   state.metresPerPixel = (pose.distance * STOPS[state.stop].unit * 2 * halfHeight(pose.fov, aspect)) / height;
   state.scaleDenominator = (state.metresPerPixel * 96) / 0.0254;
   state.ready = streamer.isReal(near);
+  state.lost = streamer.isLost(near);
   state.progress = Math.max(state.progress, streamer.progress(start));
   state.resting = refine === 1;
   state.mode = mode;

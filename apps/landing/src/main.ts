@@ -6,6 +6,7 @@ import type { World } from './world/api.js';
 import { STOPS } from './world/journey.js';
 import { Address } from './ui/address.js';
 import { Callout, spoken } from './ui/callout.js';
+import { Coming } from './ui/coming.js';
 import { setUpCopying } from './ui/copy.js';
 import { get, isWorld, setWorld } from './ui/dom.js';
 import { IndexSheet } from './ui/index-sheet.js';
@@ -41,6 +42,7 @@ const lost = new Set<number>();
 /** The stop a key press is on its way to, so that three quick presses go three stops. */
 let heading: number | undefined;
 let patience: Patience | undefined;
+let coming: Coming | undefined;
 
 const index = new IndexSheet((covered) => {
   world?.setCovered(covered);
@@ -53,6 +55,7 @@ function plain(reason: string): void {
   console.warn(`[page] showing the plain document: ${reason}`);
   setWorld('plain');
   patience?.end();
+  coming?.end();
   // Or it goes on moving the page to where its picture would be.
   world?.dispose();
   world = undefined;
@@ -137,6 +140,7 @@ function listen(): void {
 
 async function open(): Promise<void> {
   const block = new TitleBlock(travel);
+  coming = new Coming((mode) => block.waitsFor(mode), (mode) => block.say(mode));
   const ruler = new Ruler();
   const bar = new ScaleBar();
   const callout = new Callout();
@@ -176,6 +180,7 @@ async function open(): Promise<void> {
       setWorld('live');
       read(state);
       block.drawnAs(state.mode);
+      coming?.frame(state);
       sheets.frame(state);
       address?.at(state.stop);
       if (lost.has(state.stop)) void meet(state.stop);

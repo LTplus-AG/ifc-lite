@@ -38,6 +38,8 @@
 //! missing void").
 
 pub(crate) mod incidence_work;
+mod second_try;
+pub(crate) use second_try::second_try;
 #[cfg(test)]
 mod test_profile;
 #[cfg(test)]
@@ -216,6 +218,7 @@ pub fn begin() {
 #[inline]
 pub fn begin_element() {
     incidence_work::begin_element();
+    second_try::SPENT.with(Cell::take);
     // Fold the just-finished element's total into the per-element peak.
     let prev = ELEM_COUNT.with(|c| c.get());
     if prev != 0 {
@@ -246,6 +249,7 @@ pub fn begin_element() {
 #[must_use = "dropping the scope immediately restores the enclosing element's budget"]
 pub struct ElementScope {
     incidence: incidence_work::Snapshot,
+    second: second_try::Spent,
     count: u64,
     op_cap: u64,
     elem_count: u64,
@@ -261,6 +265,7 @@ pub struct ElementScope {
 pub fn enter_element() -> ElementScope {
     let scope = ElementScope {
         incidence: incidence_work::snapshot(),
+        second: second_try::SPENT.with(Cell::get),
         count: COUNT.with(Cell::get),
         op_cap: OP_CAP.with(Cell::get),
         elem_count: ELEM_COUNT.with(Cell::get),
@@ -274,6 +279,7 @@ pub fn enter_element() -> ElementScope {
 impl Drop for ElementScope {
     fn drop(&mut self) {
         incidence_work::restore(self.incidence);
+        second_try::SPENT.with(|s| s.set(self.second));
         // Fold the scope's last boolean and its element total into the peaks
         // before the restore overwrites them (`begin` / `begin_element` fold a
         // finished count only when the next one starts on this thread).

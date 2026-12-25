@@ -270,9 +270,11 @@ fn split_shell_recess_retries_before_the_open_rim_fallback_10512() {
 }
 
 /// The exact tail's post passes run recut -> flap clip after vertex
-/// canonicalization. On an OPEN host (top face missing) the recut and the clip do
-/// not commute, so the expected result is composed here from the same passes
-/// in the frozen order and the swapped order is shown to differ.
+/// canonicalization, so the expected result is composed here from the same passes
+/// in the frozen order. On an OPEN host with top and one end missing, a gap that is
+/// not flat and so is not capped for the cut (#14572), the recut and the clip do not
+/// commute, and the swapped order is shown to differ. A gap that is only the top is
+/// capped: the recut leaves no flap there, and nothing for the clip to do.
 ///
 /// Excluded under the topology/manifold gates, like the open-box tests in
 /// `csg_tests.rs` (#3440): they refuse to cut an open host, so the recut does
@@ -280,7 +282,15 @@ fn split_shell_recess_retries_before_the_open_rim_fallback_10512() {
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
 #[test]
 fn malformed_recut_runs_before_the_flap_clip() {
-    let host = without_faces_facing(&box_mesh([-2.0, -0.4, 0.0], [2.0, 0.4, 3.0]), 2);
+    let topless = without_faces_facing(&box_mesh([-2.0, -0.4, 0.0], [2.0, 0.4, 3.0]), 2);
+    let endless = without_faces_facing(&topless, 0);
+    for (host, leaves_flaps) in [(topless, false), (endless, true)] {
+        recut_runs_before_the_flap_clip(host, leaves_flaps);
+    }
+}
+
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+fn recut_runs_before_the_flap_clip(host: Mesh, leaves_flaps: bool) {
     // A box cutter carrying far "fin" triangles 9 m off the wall: malformed,
     // so the exact passes skip it and only the recut carves it.
     let mut cutter = box_mesh([-0.5, -0.6, 1.0], [0.5, 0.6, 2.0]);
@@ -310,7 +320,7 @@ fn malformed_recut_runs_before_the_flap_clip() {
     let mut swapped = welded;
     clip(&mut swapped);
     recut_malformed_openings(&mut swapped, &ctx.malformed_opening_boxes());
-    assert!(!same_mesh(&expected, &swapped), "the fixture must tell the two orders apart");
+    assert_eq!(!same_mesh(&expected, &swapped), leaves_flaps, "a flap tells the two orders apart");
 
     let out = GeometryRouter::new().cut_in_frame(host.clone(), &ctx, 1, world_host_bounds(&host), false);
     assert!(same_mesh(&out, &expected), "recut must run before the flap clip");

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned exact-work budget state across synchronous execution polls.
-use super::{incidence_work, COUNT, ELEM_CAP, ELEM_COUNT, ELEM_PEAK, OP_CAP, PEAK};
+use super::{incidence_work, second_try, COUNT, ELEM_CAP, ELEM_COUNT, ELEM_PEAK, OP_CAP, PEAK};
 use std::{cell::Cell, marker::PhantomData, sync::atomic::Ordering};
 
 #[derive(Debug)]
 struct Image {
     incidence: incidence_work::Snapshot,
+    second: second_try::Spent,
     count: u64,
     op_cap: u64,
     elem_count: u64,
@@ -15,6 +16,7 @@ impl Image {
     fn current() -> Self {
         Self {
             incidence: incidence_work::snapshot(),
+            second: second_try::SPENT.with(Cell::get),
             count: COUNT.with(Cell::get),
             op_cap: OP_CAP.with(Cell::get),
             elem_count: ELEM_COUNT.with(Cell::get),
@@ -23,6 +25,7 @@ impl Image {
     }
     fn install(&self) {
         incidence_work::restore(self.incidence);
+        second_try::SPENT.with(|value| value.set(self.second));
         COUNT.with(|value| value.set(self.count));
         OP_CAP.with(|value| value.set(self.op_cap));
         ELEM_COUNT.with(|value| value.set(self.elem_count));

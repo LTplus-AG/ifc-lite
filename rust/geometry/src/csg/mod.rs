@@ -21,6 +21,7 @@ mod degenerate_check;
 mod group_cut;
 mod half;
 mod normals;
+mod open_host;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
 mod union;
@@ -359,7 +360,7 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = match self.accept_cut(raw, opening) {
+        let (result, closed) = match self.accept_cut(raw, opening, changed.then_some((host_mesh, &[opening_mesh][..]))) {
             Ok(accepted) => accepted,
             Err(refused) => return GroupCut::Rejected(refused),
         };

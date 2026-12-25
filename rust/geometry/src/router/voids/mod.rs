@@ -289,4 +289,6 @@ mod single_cut_outcome_tests;
 #[cfg(test)]
 mod consumed_host_tests;
 #[cfg(test)]
+mod open_host_tests;
+#[cfg(test)]
 mod program_tests;

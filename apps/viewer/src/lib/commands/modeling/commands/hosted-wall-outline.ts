@@ -17,6 +17,8 @@ import { convexHull } from '@/lib/wall-rects-from-meshes';
 
 /** How deep in the outline a body point must be to make the body not convex, metres. */
 const INSIDE = 1e-3;
+/** Leaves this close across a multi-leaf wall share a cavity that counts as wall, metres (`wall-section.ts` MAX_CAVITY). */
+const MAX_CAVITY = 0.5 + 1e-6;
 
 export type WallOutlineRings = readonly (readonly Vec2[])[];
 
@@ -37,10 +39,40 @@ export function wallOutline(store: IfcDataStore, view: MutablePropertyView | nul
   return hull.length >= 3 && !points.some((p) => inConvexOutline(hull, p, -INSIDE)) ? [hull] : null;
 }
 
-/** Whether `p` is in any ring of `outlines`, or within `eps` metres of its boundary. */
+/** Whether `p` lies in a cavity (`<= MAX_CAVITY`) between two separate leaves at `x = p[0]`. */
+function inLeafCavity(outlines: WallOutlineRings, p: Vec2, eps: number): boolean {
+  const intervals: Array<[number, number]> = [];
+  for (const ring of outlines) {
+    if (ring.length < 3) continue;
+    let minX = Infinity, maxX = -Infinity;
+    for (const [rx] of ring) { if (rx < minX) minX = rx; if (rx > maxX) maxX = rx; }
+    if (p[0] < minX - eps || p[0] > maxX + eps || maxX <= minX) continue;
+    const x = Math.min(maxX - 1e-9, Math.max(minX + 1e-9, p[0]));
+    const ys: number[] = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+      if ((a[0] <= x && b[0] > x) || (b[0] <= x && a[0] > x)) {
+        ys.push(a[1] + ((x - a[0]) / (b[0] - a[0])) * (b[1] - a[1]));
+      }
+    }
+    ys.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < ys.length; i += 2) intervals.push([ys[i]!, ys[i + 1]!]);
+  }
+  if (intervals.length < 2) return false;
+  intervals.sort((a, b) => a[0] - b[0]);
+  let hi = intervals[0]![1];
+  for (let i = 1; i < intervals.length; i++) {
+    const [lo, nextHi] = intervals[i]!;
+    if (lo > hi && p[1] >= hi - eps && p[1] <= lo + eps && lo - hi <= MAX_CAVITY + eps) return true;
+    if (nextHi > hi) hi = nextHi;
+  }
+  return false;
+}
+
+/** Whether `p` is in any ring of `outlines`, within `eps` metres of its boundary, or in a cavity between leaves. */
 export function inWallOutline(outlines: WallOutlineRings, p: Vec2, eps: number): boolean {
   const eps2 = eps * eps;
-  return outlines.some((ring) => {
+  const hitLeaf = outlines.some((ring) => {
     if (ring.length < 3) return false;
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
@@ -52,6 +84,7 @@ export function inWallOutline(outlines: WallOutlineRings, p: Vec2, eps: number):
     }
     return pointInPolygon(p[0], p[1], ring);
   });
+  return hitLeaf || (outlines.length > 1 && inLeafCavity(outlines, p, eps));
 }
 
 /** Whether `p` is in the convex, counter-clockwise `outline`, or within `eps` metres of it; a negative `eps` asks for that far inside. */

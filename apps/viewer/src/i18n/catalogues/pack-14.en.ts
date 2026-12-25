@@ -312,6 +312,7 @@ export const pack14En = {
   'hostedPlace.outsideHost': "It doesn't fit in this host: change its position or size",
   'hostedPlace.unevenWall': 'This wall has a corner, leg or step here: point at a straight stretch of it',
   'hostedPlace.splitWall': 'Another part of this wall lies in line with it: point clear of that part',
+  'hostedPlace.angledWall': 'This wall runs at an angle to its own placement frame, so an opening cannot be aligned with it',
   'hostedPlace.shallowCut': 'The opening is not deep enough for the wall there: place a new one there instead',
   'commandPalette.tool.opening.label': 'Cut openings',
   'commandPalette.tool.door.label': 'Place doors',

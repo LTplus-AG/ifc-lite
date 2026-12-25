@@ -25,10 +25,25 @@ export { NOISE, type PlanRing } from './wall-profile.js';
 /**
  * The wall across a stretch of its length: its extent in `y`, or why it has no
  * single one there. `uneven`: a corner, leg or step. `split`: a second part of
- * the wall in line with the stretch.
+ * the wall in line with the stretch. `angled`: the whole wall runs at an angle
+ * to its own placement frame.
  */
-export type WallSection = readonly [number, number] | 'uneven' | 'split';
+export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'angled';
 
+/** True when every proper stretch of the wall has one straight run whose faces all lie at one angle past `CORNER`. */
+function isAngledWall(stretches: readonly Stretch[], ends: Interval, metre: number): boolean {
+  const tiny = NOISE * metre;
+  const proper = stretches.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
+  if (proper.length === 0 || proper.some(({ parts }) => parts.length !== 1)) return false;
+  for (let i = 1; i < proper.length; i++) {
+    if (Math.max(...growth(proper[i - 1]!.parts[0]!.at[1], proper[i]!.parts[0]!.at[0])) > FLUSH * metre) return false;
+  }
+  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
+  if (turned.length === 0) return false;
+  const angles = turned.flatMap(([a, b]) => [a, b]);
+  const lo = Math.min(...angles), hi = Math.max(...angles);
+  return hi - lo <= 0.1 && Math.abs((lo + hi) / 2) > CORNER;
+}
 /** How far the wall goes on to the right of `x` without getting thinner than `least`. */
 function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
   let run = 0;
@@ -94,6 +109,7 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   const profile = profileOf(rings, metre);
   if (!profile) return null;
   const { stretches, ends: [whole, wholeTo] } = profile;
+  if (isAngledWall(stretches, profile.ends, metre)) return 'angled';
   const tiny = NOISE * metre;
   const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
   if (to > first && from < last) {
@@ -108,12 +124,13 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   return sectionOver(profile, from, to, metre);
 }
 
-export type SectionRefusal = 'uneven' | 'split' | 'shallow';
+export type SectionRefusal = 'uneven' | 'split' | 'angled' | 'shallow';
 
 /** Why an opening cannot go to a place in its wall. */
 export const SECTION_REFUSAL: Readonly<Record<SectionRefusal, string>> = {
   uneven: 'The wall has a corner, leg or step here: move the opening to a straight stretch of the wall',
   split: 'Another part of this wall lies in line with the opening: move the opening clear of it',
+  angled: 'This wall runs at an angle to its own placement frame, so an opening cannot be aligned with it',
   shallow: 'The opening does not cut through the wall there, because the wall is thicker or curved: place a new one there instead',
 };
 

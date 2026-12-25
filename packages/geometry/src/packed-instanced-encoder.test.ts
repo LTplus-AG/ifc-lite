@@ -61,6 +61,19 @@ describe('encodeInstancedShard', () => {
     expect(keyed.templateKeys).toEqual(['3:9', '']);
   });
 
+  it('carries the own-order mark with and without keys, and reads any other ending as unmarked', () => {
+    const one = [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1] as const, transform: translate(0, 0, 0) }];
+    const key = [3, 9] as const;
+    expect(decodeInstancedShard(encodeInstancedShard([tri()], one)).ownOrder).toBeUndefined();
+    expect(decodeInstancedShard(encodeInstancedShard([{ ...tri(), key }], one)).ownOrder).toBeUndefined();
+    expect(decodeInstancedShard(encodeInstancedShard([tri()], one, { ownOrder: true }))).toMatchObject({ ownOrder: true });
+    const bytes = encodeInstancedShard([{ ...tri(), key }], one, { ownOrder: true });
+    expect(decodeInstancedShard(bytes)).toMatchObject({ ownOrder: true, templateKeys: ['3:9'] });
+    expect(decodeInstancedShard(bytes.slice(0, -4)).ownOrder).toBeUndefined();
+    new DataView(bytes).setUint32(bytes.byteLength - 4, 2, true);
+    expect(decodeInstancedShard(bytes).ownOrder).toBeUndefined();
+  });
+
   it('refuses an instance naming a template the shard does not hold', () => {
     expect(() => encodeInstancedShard([tri()], [
       { templateIndex: 1, entityId: 1, color: [1, 1, 1, 1], transform: translate(0, 0, 0) },

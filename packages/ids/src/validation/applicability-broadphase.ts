@@ -53,31 +53,30 @@ function intersectPreservingOrder(
  * Select the narrowest candidate superset across `applicabilityFacets`,
  * falling back to `accessor.getAllEntityIds()` when no facet can narrow.
  *
- * A refused pattern fails its specification only when an entity is checked
- * against it. Dropping entities by another facet could hide that, so such a
- * specification is narrowed by entity type alone.
+ * Two kinds of facet can end the check of an entity with an error: one with a
+ * refused pattern, and a property facet that has no index, because a caller's
+ * own lookup may throw. Dropping entities by another facet could hide that
+ * error, so such a specification is narrowed by entity type alone.
  */
 export function selectBroadphaseCandidates(
   applicabilityFacets: readonly IDSFacet[],
   accessor: IFCDataAccessor,
   candidateSetCache: CandidateSetCache
 ): number[] {
-  if (applicabilityFacets.some(containsRefusedPattern)) {
-    for (const facet of applicabilityFacets) {
-      const filtered = facet.type === 'entity' ? filterByFacet(facet, accessor) : undefined;
-      if (filtered !== undefined) return filtered;
-    }
-    return accessor.getAllEntityIds();
+  const lists = applicabilityFacets.map((facet) => filterByFacet(facet, accessor));
+  if (applicabilityFacets.some((facet, i) =>
+    containsRefusedPattern(facet) || (facet.type === 'property' && lists[i] === undefined))) {
+    return lists.find((list, i) => list !== undefined && applicabilityFacets[i].type === 'entity')
+      ?? accessor.getAllEntityIds();
   }
 
   let entityCandidates: number[] | undefined;
   const extraLists: number[][] = [];
 
-  for (const facet of applicabilityFacets) {
-    const filtered = filterByFacet(facet, accessor);
+  for (const [i, filtered] of lists.entries()) {
     if (filtered === undefined) continue;
     if (filtered.length === 0) return [];
-    if (facet.type === 'entity' && entityCandidates === undefined) {
+    if (applicabilityFacets[i].type === 'entity' && entityCandidates === undefined) {
       entityCandidates = filtered;
     } else {
       extraLists.push(filtered);

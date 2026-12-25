@@ -1022,11 +1022,34 @@ describe('IDS applicability broadphase — differential parity & order preservat
         </applicability>
         ${nameRequired}
       </specification>`));
-    const info: IDSModelInfo = { modelId: 'm', schemaVersion: 'IFC4', entityCount: store.entityCount };
+    const info = { modelId: 'm', schemaVersion: 'IFC4', entityCount: store.entityCount };
     const accessor: IFCDataAccessor = { ...createDataAccessor(store), getEntitiesWithMaterials: () => [] };
     const [result] = (await validateIDS(doc, accessor, info)).specificationResults;
     expect(result.status).toBe('fail');
     expect(result.error).toMatch(/could not be evaluated.*unsafe regex pattern/);
+  });
+
+  it.each(['Error', 'AbortError'])('still reports an %s of the property lookup when another facet matches nothing', async (name) => {
+    const bytes = new TextEncoder().encode(buildWorkCountModel(5));
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const doc = parseIDS(makeIdsDoc(`
+      <specification name="Edited" ifcVersion="IFC4">
+        <applicability minOccurs="0" maxOccurs="unbounded">
+          <entity><name><simpleValue>IFCWALL</simpleValue></name></entity>
+          <property><propertySet><simpleValue>Pset_A</simpleValue></propertySet><baseName><simpleValue>B</simpleValue></baseName></property>
+          <material><value><simpleValue>No such material</simpleValue></value></material>
+        </applicability>
+        ${nameRequired}
+      </specification>`));
+    const accessor: IFCDataAccessor = {
+      ...createDataAccessor(store, () => { throw Object.assign(new Error('edits unavailable'), { name }); }),
+      getEntitiesWithMaterials: () => [],
+    };
+    const outcome = (used: IFCDataAccessor) => validateIDS(doc, used, { modelId: 'm', schemaVersion: 'IFC4', entityCount: store.entityCount })
+      .then(({ specificationResults: [result] }) => `${result.status} ${result.error}`, String);
+    const expected = await outcome(withoutBroadphase(accessor));
+    expect(expected).toContain('edits unavailable');
+    expect(await outcome(accessor)).toBe(expected);
   });
 
   const fzkPath = resolve(process.cwd(), '../../tests/models/ara3d/AC20-FZK-Haus.ifc');

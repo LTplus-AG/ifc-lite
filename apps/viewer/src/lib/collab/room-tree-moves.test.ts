@@ -1,0 +1,268 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14789: an element of the original file that was moved to another storey stayed where it was for everyone else in
+ * the room, and in every file they downloaded.
+ */
+
+import 'fake-indexeddb/auto';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { reassignElementsToStoreyInStore } from '@ifc-lite/create';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
+import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
+import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { download, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
+import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
+import { entityForPath } from './entity-paths.js';
+
+const LOWER = 30, UPPER = 31;
+const STOREYS: Record<string, string> = { 'Level 0': '0storey000000000000000', 'Level 1': '1storey000000000000000' };
+const WALLS: Record<string, string> = { A: '0wall00000000000000000', B: '1wall00000000000000000', C: '2wall00000000000000000' };
+const IDS = { A: 50, B: 51, C: 52 };
+const STEP = stepFile([
+  "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);', '#10=IFCCARTESIANPOINT((0.,0.,3.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));',
+  '#20=IFCLOCALPLACEMENT($,#6);', '#21=IFCLOCALPLACEMENT($,#11);',
+  `#30=IFCBUILDINGSTOREY('${STOREYS['Level 0']}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
+  `#31=IFCBUILDINGSTOREY('${STOREYS['Level 1']}',$,'Level 1',$,$,#21,$,$,.ELEMENT.,3.);`,
+  '#60=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#20,#6);', '#62=IFCLOCALPLACEMENT(#20,#6);',
+  ...Object.entries(WALLS).map(([name, guid], i) => `#${50 + i}=IFCWALL('${guid}',$,'${name}',$,$,#${60 + i},$,$,$);`),
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31));",
+  "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#51,#52),#30);",
+]);
+const state = () => useViewerStore.getState();
+
+/** The storey of A, B and C in someone's model, in the tree and in the file they download; `-` for one that has none. */
+function storeys(model: IfcDataStore): string {
+  const file = download(model), everything = download(model, { everything: true });
+  return Object.entries(WALLS).map(([name, guid]) => {
+    const id = entityForPath(model, roomPath(guid));
+    assert.ok(id !== null && everything.has(name), `${name} is in the model`);
+    const storey = model.spatialHierarchy?.elementToStorey.get(id), shown = storey === undefined ? undefined : model.entities.getName(storey);
+    assert.equal(file.get(name), shown, `the download has ${name} where the tree does`);
+    assert.equal(file.has(name), shown !== undefined, 'the default download has what is in the tree');
+    return shown?.at(-1) ?? '-';
+  }).join('');
+}
+
+/** What a viewer from before this change composes its tree from: the edges of the document and nothing else. */
+function olderViewer(doc: RoomDoc): string {
+  // Later nodes of a path change its edges, up to the `null` that removes one.
+  const edges = new Map<string, Record<string, string | null>>(), gone = new Set<string>();
+  for (const { path, children, attributes } of collab.snapshotToIfcx(doc).data) {
+    edges.set(path, { ...edges.get(path), ...children });
+    if (attributes?.['ifclite::deleted'] === true) gone.add(path);
+  }
+  const held = [...edges].filter(([path]) => !gone.has(path)).flatMap(([holder, children]) => Object.values(children).map((child) => ({ child, holder })));
+  return Object.values(WALLS).map((guid) => {
+    const holders = held.filter(({ child }) => child === roomPath(guid)).map(({ holder }) => holder);
+    assert.ok(edges.has(roomPath(guid)) && !gone.has(roomPath(guid)), 'it is in the model');
+    assert.ok(holders.length < 2, 'it is in one place at most');
+    if (holders.length === 0) return '-';
+    return Object.entries(STOREYS).find(([, storey]) => roomPath(storey) === holders[0])?.[0].at(-1);
+  }).join('');
+}
+
+afterEach(leaveRoom);
+
+/** The file's owner in a room, and a check of where A, B and C are for everyone else in it. */
+async function sharedRoom(shared = STEP) {
+  const room = await joinRoom(STEP, { owner: true, shared }), present = room.person();
+  const everyone = async (expected: string, when: string) => {
+    assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
+    assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
+    assert.equal(olderViewer(room.doc), expected, `${when}: older viewer`);
+  };
+  return { room, everyone, script: createStoreAdapter(useViewerStore) };
+}
+
+const RECORD = roomPath('0relcon000000000000000'), LISTED = 'bsi::ifc::prop::RelatedElements';
+
+/**
+ * Someone else moves a wall to the upper storey, in their own copy of the room; `withRecord`: with the list of
+ * the record it leaves, as the viewer does.
+ */
+function peerMoves(doc: RoomDoc, name: string, { withRecord = false } = {}): void {
+  const theirs: RoomDoc = collab.createCollabDoc(), wall = roomPath(WALLS[name]), [lower, upper] = Object.values(STOREYS).map(roomPath);
+  roomYjs.applyUpdate(theirs, roomYjs.encodeStateAsUpdate(doc));
+  const storey = collab.getEntity(theirs, lower);
+  const held = Object.entries((storey && collab.entityToJSON(storey).children) ?? {}).find(([, child]) => child === wall);
+  theirs.transact(() => {
+    collab.setChild(theirs, upper, wall, wall);
+    if (held) collab.removeChild(theirs, lower, held[0]);
+    if (!withRecord) return;
+    const listed = collab.entityToJSON(collab.getEntity(theirs, RECORD)!).attributes?.[LISTED] as unknown[];
+    const left = listed.filter((item) => !JSON.stringify(item).includes(wall));
+    assert.equal(left.length, listed.length - 1, 'the record of the lower storey had it');
+    collab.setAttribute(theirs, RECORD, LISTED, left);
+  });
+  roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(theirs));
+}
+
+describe('elements of the file that move to another storey in a shared room (#14789)', () => {
+  it('move for everyone, with an older viewer too, as do undo and redo', async () => {
+    const { room, everyone } = await sharedRoom();
+    const move = (names: Array<keyof typeof IDS>, from: number, to: number) => recordModellingCommit(useViewerStore, room.modelId,
+      (editor, store) => reassignElementsToStoreyInStore(store, editor, names.map((name) => IDS[name]), from, to));
+    await everyone('000', 'before');
+    move(['A'], LOWER, UPPER); // its record keeps the others, so it gets one of its own
+    await everyone('100', 'one of three');
+    move(['B', 'C'], LOWER, UPPER); // the record is left with these, and goes along
+    await everyone('111', 'the rest');
+    state().undo(room.modelId);
+    await everyone('100', 'undo');
+    state().undo(room.modelId);
+    await everyone('000', 'undo of both');
+    state().redo(room.modelId);
+    await everyone('100', 'redo');
+    move(['A'], UPPER, LOWER);
+    await everyone('000', 'moved back');
+  });
+
+  it('keep a place when their storey is deleted and they move to another, as in undo and redo', async () => {
+    const { room, everyone } = await sharedRoom();
+    const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    assert.ok(outcome.ok, outcome.ok ? '' : outcome.reason);
+    await everyone('111', 'delete');
+    state().undo(room.modelId);
+    await everyone('000', 'undo');
+    state().redo(room.modelId);
+    await everyone('111', 'redo');
+  });
+
+  it('stay, and what was sent is taken back, when deleting their storey fails after it is gone', async () => {
+    const { room, everyone } = await sharedRoom(), { mirrorEntityRemove } = state();
+    const inRoom = () => [...Object.values(STOREYS), ...Object.values(WALLS)].map((guid) => collab.entityToJSON(collab.getEntity(room.doc, roomPath(guid))!));
+    const before = inRoom();
+    useViewerStore.setState({
+      mirrorEntityRemove: (modelId, id) => {
+        mirrorEntityRemove(modelId, id);
+        if (id === LOWER) throw new Error('the room refused');
+      },
+    });
+    const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    assert.equal(outcome.ok, false);
+    await everyone('000', 'as before');
+    assert.deepEqual(inRoom(), before);
+    assert.equal(collab.getEntity(room.doc, roomPath('0relcon000000000000000')), undefined, 'the record came with the edit, and leaves with it');
+    const view = state().mutationViews.get(room.modelId)!;
+    assert.equal(view.isDeleted(LOWER), false);
+    assert.equal(view.getPositionalMutationsForEntity(41)?.size ?? 0, 0, 'the file of the owner is as before');
+  });
+
+  it('come back to their storey, and move, when a delete from before the share is undone', async () => {
+    const { room, everyone } = await sharedRoom(STEP.split('\n').filter((line) => !line.startsWith('#50=')).join('\n').replace('(#50,#51,#52)', '(#51,#52)'));
+    const { mirrorEntityRemove } = state();
+    assert.equal(collab.getEntity(room.doc, roomPath(WALLS.A)), undefined);
+    useViewerStore.setState({ mirrorEntityRemove: () => {} }); // no room yet
+    state().removeEntity(room.modelId, IDS.A);
+    useViewerStore.setState({ mirrorEntityRemove });
+    // The room has the record of the storey since this move, without the wall it does not know.
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.B], LOWER, UPPER));
+    state().undo(room.modelId);
+    state().undo(room.modelId);
+    assert.ok(collab.entityToJSON(collab.getEntity(room.doc, roomPath(WALLS.A))!).meta?.createdAt, 'the room has it as new');
+    await everyone('000', 'back');
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    await everyone('100', 'moved');
+  });
+
+  it('stay where someone else put them when an earlier edit is undone', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    peerMoves(room.doc, 'B');
+    await everyone('110', 'both moved');
+    state().undo(room.modelId);
+    await everyone('010', 'undo');
+    state().redo(room.modelId);
+    await everyone('110', 'redo');
+  });
+
+  it('stay where someone else put them, with the record of the storey they left', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    peerMoves(room.doc, 'B', { withRecord: true });
+    await everyone('110', 'both moved');
+    // The step wrote the record that they changed since, so it is not there to undo (#14700).
+    state().undo(room.modelId);
+    await everyone('110', 'undo');
+  });
+
+  it('are in one place when someone else moved one while its storey was deleted', async () => {
+    const { room, everyone, script } = await sharedRoom();
+    assert.ok(script.removeEntity({ modelId: room.modelId, expressId: LOWER }));
+    peerMoves(room.doc, 'B');
+    state().undo(room.modelId);
+    await everyone('010', 'the storey is back');
+  });
+
+  it('stay where someone else put them when a delete from before the share is undone', async () => {
+    const { room, everyone } = await sharedRoom(STEP.split('\n').filter((line) => !line.startsWith('#50=')).join('\n').replace('(#50,#51,#52)', '(#51,#52)'));
+    const { mirrorEntityRemove } = state();
+    useViewerStore.setState({ mirrorEntityRemove: () => {} }); // no room yet
+    state().removeEntity(room.modelId, IDS.A);
+    useViewerStore.setState({ mirrorEntityRemove });
+    peerMoves(room.doc, 'B');
+    state().undo(room.modelId);
+    await everyone('010', 'back');
+  });
+
+  it('are in no storey, and in the model, between two edits that move one', async () => {
+    const { room, everyone } = await sharedRoom();
+    recordModellingCommit(useViewerStore, room.modelId, (editor) => editor.setPositionalAttribute(41, 4, ['#50', '#51']));
+    await everyone('00-', 'taken off its record');
+    recordModellingCommit(useViewerStore, room.modelId, (editor) =>
+      editor.addEntity('IfcRelContainedInSpatialStructure', ['1relcon000000000000000', null, null, null, ['#52'], `#${UPPER}`]));
+    await everyone('001', 'on a new one');
+    state().undo(room.modelId);
+    await everyone('00-', 'undo');
+    state().undo(room.modelId);
+    await everyone('000', 'undo of both');
+    state().redo(room.modelId);
+    state().redo(room.modelId);
+    await everyone('001', 'redo of both');
+  });
+
+  it('leave their storey when a script removes the record', async () => {
+    const { room, everyone, script } = await sharedRoom();
+    assert.ok(script.removeEntity({ modelId: room.modelId, expressId: 41 }));
+    await everyone('---', 'removed');
+    state().undo(room.modelId);
+    await everyone('000', 'undo');
+  });
+
+  it('move when a script writes the records itself', async () => {
+    const { room, everyone, script } = await sharedRoom();
+    script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 5, `#${UPPER}`);
+    await everyone('111', 'the record names another storey');
+    script.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50', '#51']);
+    script.addEntity(room.modelId, { type: 'IfcRelContainedInSpatialStructure', attributes: ['1relcon000000000000000', null, null, null, ['#52'], `#${LOWER}`] });
+    await everyone('110', 'a record of its own');
+  });
+
+  it('are not looked for when an element is added, which has no place to leave', async () => {
+    const { room, everyone, script } = await sharedRoom(), entities = room.doc.getMap('entities');
+    const each = entities.forEach.bind(entities);
+    let scans = 0;
+    entities.forEach = (visit) => { scans += 1; each(visit); };
+    const mesher = installScriptedMesher();
+    try {
+      script.addWall(room.modelId, UPPER, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 3, Name: 'Added' });
+      assert.equal(scans, 0);
+      await settleRemesh();
+    } finally {
+      mesher.restore();
+      entities.forEach = each;
+    }
+    await everyone('000', 'the others stay');
+  });
+});

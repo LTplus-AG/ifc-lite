@@ -4,6 +4,7 @@
 
 use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
+use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
 use crate::processors::extrusion::plan::ExtrusionPlan;
 use crate::profile::Profile2D;
@@ -58,12 +59,25 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
+/// Whether source hygiene may drop whole faces of this extrusion on the CPU.
+///
+/// Hygiene removes triangles lower than [`SNAP_GRID`] metres; the shader keeps
+/// every triangle. `thinnest` is the smallest feature of the profile and
+/// `depth` the sweep length, both in file units; `rise` is the sweep's
+/// component normal to the profile. A side `a` by `b` leaning by `rise` has
+/// triangles at least `rise * min(a, b) / 2` high, hence the factor 2.
+pub(super) fn cpu_may_drop_faces(thinnest: f64, depth: f64, rise: f64, unit_scale: f64) -> bool {
+    !(thinnest.min(depth) * rise.abs() * unit_scale >= 2.0 * SNAP_GRID)
+}
+
 /// Whether the CPU mesh of this extrusion stays closed after source hygiene.
 ///
 /// GPU sanitizing drops nearly collinear ring vertices that the CPU keeps on
 /// its side walls. Its ear-clipped cap can then carry a sliver at such a
 /// vertex, which source hygiene removes, leaving three open CPU edges where the
-/// GPU mesh is closed. Callers ask only when sanitizing changed a ring.
+/// GPU mesh is closed. It also removes the caps and narrow sides of a very thin
+/// extrusion. Callers ask only when sanitizing changed a ring or
+/// [`cpu_may_drop_faces`].
 pub(super) fn cpu_extrusion_closes(plan: &ExtrusionPlan, router: &GeometryRouter) -> bool {
     plan.evaluate().is_ok_and(|mut mesh| {
         // Hygiene's sliver cut is absolute, so it must see metres, as the CPU

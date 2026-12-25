@@ -710,6 +710,13 @@ DATA;
 #36=IFCCARTESIANPOINT((-0.01,1000.));
 #37=IFCCARTESIANPOINT((-1000.,1000.));
 #38=IFCPOLYLINE((#30,#31,#32,#33,#34,#35,#36,#37,#30));
+#40=IFCCARTESIANPOINT((200.,0.));
+#41=IFCCARTESIANPOINT((200.,0.01));
+#42=IFCCARTESIANPOINT((0.,0.01));
+#43=IFCPOLYLINE((#20,#40,#41,#42,#20));
+#44=IFCCARTESIANPOINT((200.,1.));
+#45=IFCCARTESIANPOINT((0.,1.));
+#46=IFCPOLYLINE((#20,#40,#44,#45,#20));
 ENDSEC;
 END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
@@ -808,6 +815,30 @@ fn a_long_thin_strip_has_caps_on_both_paths() {
         let (admitted, mesh) = extrusion_admission(strip, [0.; 2], 0., 1., 1000., 0.);
         assert!(admitted, "{strip}");
         assert_eq!(mesh.indices.len(), 36, "{strip}: a closed box");
+    }
+}
+
+/// Source hygiene drops CPU triangles lower than 15.26 micrometres; the shader
+/// draws all twelve of a box. A solid that loses faces that way stays on the
+/// CPU, whichever side is thin and whatever its proportions.
+#[test]
+fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
+    let rect = |x: f64, y: f64| format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{x:?},{y:?})");
+    let ring = |id: u32| format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{id})");
+    for (profile, dz, depth, closed) in [
+        (rect(200., 0.01), 1., 100., false),  // 20000:1
+        (rect(50., 0.01), 1., 100., false),   // 5000:1
+        (rect(400., 200.), 1., 0.01, false),  // thin along the sweep
+        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, but it rises by less than 0.01
+        (ring(43), 1., 100., false),          // the 0.01 strip as a drawn contour
+        (rect(200., 0.02), 1., 100., true),   // just above the cleanup limit
+        (rect(200., 1.), 1., 100., true),
+        (ring(46), 1., 100., true),           // the 1 mm strip as a drawn contour
+    ] {
+        let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., dz, depth, 0.);
+        assert_eq!(crate::exact_topology::strict_closed_mesh(&mesh), closed, "{profile} dz {dz} depth {depth}: CPU");
+        assert_eq!(admitted, closed, "{profile} dz {dz} depth {depth}: GPU");
+        assert_eq!(mesh.indices.len() == 36, closed, "{profile} dz {dz} depth {depth}: CPU triangles");
     }
 }
 

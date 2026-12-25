@@ -34,7 +34,7 @@ use crate::{GeometryRouter, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    cpu_extrusion_closes, same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
+    cpu_extrusion_closes, cpu_may_drop_faces, same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
 };
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
@@ -92,8 +92,8 @@ fn emit_extrusion(
         }
         let local = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
         let profile_frame = mat4_mul(&local, &spec.pos_2d);
-        let item = apply_extrusion_position(position.as_ref(), &profile_frame);
-        let placed = mat4_mul(base_world, &item);
+        let item_frame = apply_extrusion_position(position.as_ref(), &profile_frame);
+        let placed = mat4_mul(base_world, &item_frame);
         let aff = mat4_to_affine3x4(&placed);
         use slot::IfcRectangleProfileDef as Rect;
         let rectangle = (spec.kind == GpuParametricKind::Rectangle)
@@ -101,19 +101,25 @@ fn emit_extrusion(
             .flatten();
         let Some(error) = extrusion_rounding_bound(
             &profile_frame,
-            &item,
+            &item_frame,
             &placed,
             Vector3::new(spec.hx, spec.hy, depth),
             router.unit_scale(),
         ) else {
             return false;
         };
-        let within_bound = within_volume_budget(error * 2.0, parametric_widths(&spec, depth));
+        let widths = parametric_widths(&spec, depth);
+        let within_bound = within_volume_budget(error * 2.0, widths);
         let exact_rect = || rectangle == Some((spec.hx * 2.0, spec.hy * 2.0))
             && local == Matrix4::identity() && spec.pos_2d == Matrix4::identity()
-            && axis_aligned_rect_matches_cpu(&item, &placed, spec.hx, spec.hy, depth, router.unit_scale());
+            && axis_aligned_rect_matches_cpu(&item_frame, &placed, spec.hx, spec.hy, depth, router.unit_scale());
         if (within_bound || exact_rect())
             && is_placed_parametric_non_degenerate_in_f32(&aff, spec.hx, spec.hy, depth, spec.kind, &spec.params)
+            // Last, as it may mesh the extrusion on the CPU.
+            && (!cpu_may_drop_faces(widths.x.min(widths.y), depth, local[(2, 2)], router.unit_scale())
+                || ExtrudedAreaSolidProcessor::new(router.schema().clone())
+                    .lower(item, decoder, quality)
+                    .is_ok_and(|plan| cpu_extrusion_closes(&plan, router)))
         {
             writer.push_parametric_extrusion(entity_id, color, &aff, spec.kind as u32, depth as f32, &spec.params);
             return true;
@@ -186,8 +192,12 @@ fn emit_extrusion(
             return false;
         }
         let smooth_radial = is_smooth_radial(&region.outer);
+        let thinnest = clearance.min(width).min(height);
         // Last, as it meshes the extrusion on the CPU.
-        if !same_sampled_contours(region, &sanitized) && !cpu_extrusion_closes(&plan, router) {
+        if (!same_sampled_contours(region, &sanitized)
+            || cpu_may_drop_faces(thinnest, depth, local[(2, 2)], router.unit_scale()))
+            && !cpu_extrusion_closes(&plan, router)
+        {
             return false;
         }
         writer.push_arbitrary_extrusion(entity_id, color, &aff, depth as f32, u32::from(smooth_radial), &sanitized);

@@ -21,7 +21,7 @@ import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange, SetOverlaySnapshot } from './types.js';
 import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
-import { EffectiveDetaches, predefinedNames, withPredefined, type PredefinedSetLookup } from './effective-detaches.js';
+import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
@@ -150,8 +150,7 @@ export class MutablePropertyView extends MutableOverlayState {
   hasQuantityBase(): boolean { return this.quantityExtractor !== null; }
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
-    return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId),
-      () => this.sourcePropertySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));
+    return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId), () => this.listedSets(entityId, true));
   }
   private sourcePropertySets(entityId: number, view: MutablePropertyView = this): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
@@ -160,10 +159,12 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** The detached sets without those that a selector names but cannot hide (#14736). */
   private effectiveDetaches(only?: number): DetachedSets {
-    return this.detaches.read(this.detachedSets, [this.getMutationRevision(), this.onDemandExtractor, this.predefinedSetNames], (id, inFile) => {
-      const view = inFile ? new MutablePropertyView(this.baseTable, this.modelId) : this;
-      return withPredefined(this.sourcePropertySets(id, view), this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, view));
-    }, only);
+    return this.detaches.read(this.detachedSets, [this.getMutationRevision(), this.onDemandExtractor, this.predefinedSetNames],
+      (id, inFile) => this.listedSets(id, inFile), record => this.typeMutations.has(record) && !this.isDeleted(record), only);
+  }
+  /** The sets of an element, each predefined one with its record number if the lookup gives it. */ private listedSets(id: number, inFile: boolean): ListedSets {
+    const view = inFile ? new MutablePropertyView(this.baseTable, this.modelId) : this;
+    return withPredefined(this.sourcePropertySets(id, view), this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, view));
   }
   getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
@@ -377,7 +378,7 @@ export class MutablePropertyView extends MutableOverlayState {
       sourceQuantitySets: id => this.sourceQuantitySets(id), hasQuantityBase: () => this.quantityExtractor !== null,
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
-      sourcePropertySets: id => this.sourcePropertySets(id),
+      sourcePropertySets: id => this.sourcePropertySets(id), listedInFile: id => this.listedSets(id, true),
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       originalQuantitySets: id => this.sourceQuantitySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),

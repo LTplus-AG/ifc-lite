@@ -35,8 +35,9 @@ export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; p
     || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
 }
 
+/** `readOriginal` lists the sets as the file has them, for a selector without a record number. */
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
-  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => T[],
+  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => readonly { name: string; globalId?: string; predefined?: boolean }[],
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
@@ -49,11 +50,14 @@ export function attached<T extends { name: string; globalId?: string; predefined
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
   const resolved = new Set<string>();
+  // What a record is now decides, also when the session changed its class (#14736).
+  const readOnlyNow = new Map(sets.map(set => [recordId(set), isReadOnly(kind, set)]));
+  readOnlyNow.delete(undefined);
   const needOriginal = unresolved.size || sets.some(set => recordId(set) === undefined);
   for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
     const nativeId = recordId(set);
-    const match = !isReadOnly(kind, set) && ((nativeId !== undefined && sourceIds.has(nativeId))
+    const match = !(readOnlyNow.get(nativeId) ?? isReadOnly(kind, set)) && ((nativeId !== undefined && sourceIds.has(nativeId))
       || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
     if (match && nativeId !== undefined) {
       sourceIds.add(nativeId);

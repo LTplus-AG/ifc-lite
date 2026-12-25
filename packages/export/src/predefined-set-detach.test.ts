@@ -122,6 +122,39 @@ describe.each([['an ordinary element', DOOR], ['a type', TYPE]])('a replayed det
       expect(saved).toContain(ORDINARY);
     });
 
+  it('hides the set, also when the session changed its name and GlobalId with its class', async () => {
+    const { view, save } = await open(), own = '1Ce0tO3vL7gR2pN6mS4aU8';
+    view.setEntityType(21, 'IfcPropertySet');
+    view.setPositionalAttribute(21, 0, own);
+    view.setPositionalAttribute(21, 2, 'Other');
+    view.setPositionalAttribute(21, 4, ['#24']);
+    expect(await inFile(save())).toContain(own);
+    view.importMutations(detached(id, LINING));
+    expect(listed(view, id)).toEqual([LINING]);
+    expect(view.getForEntity(id).map(set => set.globalId)).not.toContain(own);
+    expect(await inFile(save())).not.toContain(own);
+  });
+
+  it('counts when the set was made an ordinary one without properties', async () => {
+    const { view } = await open();
+    view.setEntityType(21, 'IfcPropertySet');
+    view.setPositionalAttribute(21, 4, []);
+    view.importMutations(detached(id, LINING));
+    expect(listed(view, id)).toEqual([LINING]);
+  });
+
+  it.each([['deleted', true], ['taken off the element', false]])('adds nothing when the predefined set was %s', async (_which, deleted) => {
+    const { view, refs } = await open();
+    if (deleted) view.deleteEntity(21);
+    else if (id === DOOR) view.deleteEntity(31);
+    else view.setPositionalAttribute(TYPE, 5, ['#22', '#23', '#25']);
+    expect(refs(id).map(set => set.globalId)).toEqual([BLANK]);
+    const before = view.getPendingWriteGroupCount();
+    view.importMutations(detached(id, LINING));
+    expect(listed(view, id)).toEqual([]);
+    expect(view.getPendingWriteGroupCount()).toBe(before);
+  });
+
   it('counts nothing once the session made the ordinary set a predefined one, which stays', async () => {
     const { view, refs, save } = await open();
     view.importMutations(detached(id, ORDINARY));

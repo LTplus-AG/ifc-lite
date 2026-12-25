@@ -439,26 +439,56 @@ describe('same result as one store update per edit', () => {
     }, [MODEL_ID, OTHER_ID]);
   });
 
-  it('projections onto two models without a view yet never show an edit that is not in history', async () => {
-    const { dataStore, entities } = await buildSyntheticStore(4);
-    installTwoModels(dataStore);
-    useViewerStore.setState({ mutationViews: new Map() });
-    const { rows, revisions } = previewWallProjections(entities.map((e, i) => ({ ...e, modelId: i % 2 === 0 ? MODEL_ID : OTHER_ID })));
-    assert.equal(useViewerStore.getState().mutationViews.size, 0, 'the preview registers no view');
+  /** Runs `act` while every store update must find each visible edit in history, and a transaction must be able to run. */
+  function assertCompleteAtEveryUpdate(act: () => void): number {
     let updates = 0;
     const off = useViewerStore.subscribe((state) => {
       updates++;
       for (const [id, view] of state.mutationViews) {
         if (view.getEffectiveChanges().length > 0) assert.ok(state.undoStacks.get(id)?.length && state.dirtyModels.has(id), `${id} shows an edit without history`);
       }
+      // Throws while edits are held.
+      state.editTogether(() => {});
     });
     try {
-      applyRows(rows, revisions);
+      act();
     } finally {
       off();
     }
-    assert.ok(updates > 0);
+    return updates;
+  }
+
+  it('actions on models without a view yet update the store only with a complete history', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(4);
+    const withoutViews = () => useViewerStore.setState({ mutationViews: new Map() });
+
+    installTwoModels(dataStore);
+    withoutViews();
+    const { rows, revisions } = previewWallProjections(entities.map((e, i) => ({ ...e, modelId: i % 2 === 0 ? MODEL_ID : OTHER_ID })));
+    assert.equal(useViewerStore.getState().mutationViews.size, 0, 'the preview registers no view');
+    assert.ok(assertCompleteAtEveryUpdate(() => applyRows(rows, revisions)) > 0);
     assert.equal(useViewerStore.getState().mutationViews.size, 2);
+
+    installStore(dataStore);
+    withoutViews();
+    const changes = entities.map((e): ModelChange => ({ op: 'attribute.set', target: { globalId: e.globalId, modelId: MODEL_ID }, name: 'Name', expected: e.name, value: 'New' }));
+    const preview = previewModelChanges(useViewerStore.getState(), { version: 1, kind: 'model.changes', title: 'First', changes });
+    assert.ok(assertCompleteAtEveryUpdate(() => { 
+      assert.ok(commitModelChanges(useViewerStore, preview, new Set([0, 1, 2, 3]), 'test').ok);
+    }) > 0);
+  });
+
+  it('projections refused by the permission check register no view and update nothing', async () => {
+    const { dataStore, entities } = await buildSyntheticStore(2);
+    installTwoModels(dataStore);
+    useViewerStore.setState({ mutationViews: new Map() });
+    const { rows, revisions } = previewWallProjections(entities.map((e, i) => ({ ...e, modelId: i % 2 === 0 ? MODEL_ID : OTHER_ID })));
+    useViewerStore.setState({ serverPropertiesRuns: new Map([[MODEL_ID, { kind: 'running' }]]) as never });
+    const plans = rows.map((row) => { if (row.status !== 'ready') throw new Error(row.reason); return row.plan; });
+    const { notifications } = countNotifications(() => { assert.ok(applySemanticProjections(plans, revisions).every(({ error }) => error)); });
+    assert.equal(useViewerStore.getState().mutationViews.size, 0);
+    assert.equal(useViewerStore.getState().undoStacks.size, 0);
+    assert.ok(notifications <= 1, `a refusal updated the store ${notifications} times`);
   });
 
   it('reviewed changes and projections refuse to run inside a held action, before they write', async () => {

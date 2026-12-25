@@ -7,7 +7,7 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { useViewerStore } from '@/store';
 import { useSemanticSession } from './session';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
-import { mutationPermission } from '@/store/mutation-permission';
+import { canMutate, mutationPermission } from '@/store/mutation-permission';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { createMutateAdapter } from '@/sdk/adapters/mutate-adapter';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -98,8 +98,13 @@ export function applyProjections(plans: readonly ProjectionPlan[], revisions: Re
   const mutation = createMutateAdapter(useViewerStore); const label = 'Semantic property projection';
   mutation.batchBegin(label);
   try {
-    // A model's first write registers its view, which updates the store. Do that before edits wait for their history.
-    for (const plan of plans) if (!plan.skip) getOrCreateMutationView(useViewerStore, plan.ref.modelId);
+    // A model's first write registers its view, which updates the store. Do that before edits wait for their
+    // history, up to the model whose write will be refused.
+    for (const { ref: { modelId }, skip } of plans) {
+      if (skip) continue;
+      if (!canMutate(useViewerStore.getState(), modelId)) break;
+      getOrCreateMutationView(useViewerStore, modelId);
+    }
     trackBackendWrite(useViewerStore, () => useViewerStore.getState().editTogether(() => {
     for (const plan of plans) {
       if (plan.skip) continue;

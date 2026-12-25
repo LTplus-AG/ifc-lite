@@ -135,6 +135,7 @@ export function commitModelChanges(
       id: 'assistant.modelChanges', labelKey: 'modelChanges.commandLabel', hud: {}, snap: 'modeling',
       init: () => null, pointerMove: (g) => g, pointerDown: (g) => g,
       commit: (_g, tx) => {
+        modelEditTarget(tx.store, modelId); // registers a first view, which updates the store, before edits are held
         tx.store.editTogether(() => {
           for (const row of rows) write(tx.store, modelId, row.expressId!, row.change);
         });

@@ -119,7 +119,7 @@ interface FreshKey {
 interface InstancedSnapshot {
   key: FreshKey;
   eids: Int32Array | Float64Array;
-  /** Parts whose box is non-finite or inverted: not in the tree, checked on every ray. */
+  /** Parts whose box is missing, non-finite or inverted: not in the tree, checked on every ray. */
   unindexedOrdinals: Int32Array | null;
   tree: FlatBvhState;
 }
@@ -152,7 +152,6 @@ export class RaycastInstancedIndex {
 
     for (const eid of this.scene.getInstancedEntityIds(true)) {
       const b = this.scene.getInstancedEntityBounds(eid);
-      if (!b) continue;
       if (count >= cap) {
         cap *= 2;
         const nextEids: Int32Array | Float64Array = eids instanceof Int32Array ? new Int32Array(cap) : new Float64Array(cap);
@@ -165,8 +164,14 @@ export class RaycastInstancedIndex {
       }
       const ordinal = count++;
       eids[ordinal] = eid;
-      const mnX = b.min.x, mnY = b.min.y, mnZ = b.min.z;
-      const mxX = b.max.x, mxY = b.max.y, mxZ = b.max.z;
+      if (!b) {
+        (unindexedOrd ??= []).push(ordinal);
+        continue;
+      }
+      // The box of a part that also has flat pieces can still grow at this revision: index what it can grow to.
+      const f = this.scene.getUnfoldedFlatBounds?.(eid) ?? b;
+      const mnX = Math.min(b.min.x, f.min.x), mnY = Math.min(b.min.y, f.min.y), mnZ = Math.min(b.min.z, f.min.z);
+      const mxX = Math.max(b.max.x, f.max.x), mxY = Math.max(b.max.y, f.max.y), mxZ = Math.max(b.max.z, f.max.z);
       const o = ordinal * 6;
       if (
         Number.isFinite(mnX) && Number.isFinite(mnY) && Number.isFinite(mnZ) &&
@@ -265,7 +270,7 @@ export class RaycastInstancedIndex {
     const hits: number[] = [];
     queryFlatBvh(snap.tree, { origin: ray.origin, direction: { x: px ? 0 : dx, y: py ? 0 : dy, z: pz ? 0 : dz } }, hits);
     if (snap.unindexedOrdinals) for (const ordinal of snap.unindexedOrdinals) hits.push(ordinal);
-    // The part's own box decides, as in the plain scan: tree boxes are rounded outward.
+    // The part's own box decides, as in the plain scan: tree boxes are rounded outward and may be ahead of it.
     let write = 0;
     for (const ordinal of hits) {
       if (!isEntityVisible(eids[ordinal], hidden, isolated)) continue;

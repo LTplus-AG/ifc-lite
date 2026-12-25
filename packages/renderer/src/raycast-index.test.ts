@@ -282,6 +282,43 @@ describe('RaycastInstancedIndex — work-count regressions and deferred build', 
     assert.ok(hits > 200);
   });
 
+  it('lists the same candidates as a plain scan before and after the box of a part with flat pieces grows', () => {
+    // Reading an element's full box folds its flat pieces into it without a new revision. `meshIndex`, the
+    // position among the candidates, tells the pieces of an element apart in the section plane preview.
+    const triangle = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const scene = new Scene();
+    const flat = (expressId: number, x: number, entityIds?: Uint32Array): MeshData => ({
+      expressId, positions: new Float32Array([x, 0, -4, x + 1, 0, -4, x, 1, -4]), normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1], ...(entityIds ? { entityIds } : {}),
+    });
+    scene.addMeshData(flat(1, 0));
+    scene.addMeshData(flat(2, 1, new Uint32Array([2, 2, 2])));
+    scene.addInstancedShard(makeDevice(), makeInstancedShard([
+      { entityId: 1, offset: [-200, 0, 0] as [number, number, number], positions: triangle },
+      { entityId: 2, offset: [-210, 0, 0] as [number, number, number], positions: triangle },
+      ...Array.from({ length: 140 }, (_, i) => ({ entityId: i + 100, offset: [i - 180, 0, 0] as [number, number, number], positions: triangle })),
+      { entityId: 3, offset: [0, 0, 0] as [number, number, number], positions: triangle },
+      { entityId: 3, offset: [2, -1, 0] as [number, number, number], positions: triangle },
+    ]), 0);
+    const cam = orthoCamera([1, 0.2, 50], [1, 0.2, 0], 5);
+    const warm = new RaycastEngine(cam, scene, fakeCanvas());
+    warmInstanced(() => warm.raycastScene(1, 1));
+    assert.ok(bvhArrayCount(warm) > 0);
+    const compare = (step: string): number[] => [0.2, 1.2, 2.2].map((x) => {
+      const at = cam.projectToScreen({ x, y: 0.2, z: 0 }, 800, 600)!;
+      const plain = new RaycastEngine(cam, scene, fakeCanvas()).raycastScene(at.x, at.y);
+      assert.deepEqual(warm.raycastScene(at.x, at.y), plain, `${step}, x ${x}`);
+      return plain?.intersection.meshIndex ?? -1;
+    });
+    const before = compare('before');
+    const revisions = [scene.getPickGeometryRevision(), scene.getInstancedEntityRevision()];
+    scene.getEntityBoundingBox(1);
+    scene.getEntityBoundingBox(2);
+    assert.deepEqual([scene.getPickGeometryRevision(), scene.getInstancedEntityRevision()], revisions);
+    assert.notDeepEqual(compare('after'), before, 'the larger boxes add candidates');
+    assert.ok(bvhArrayCount(warm) > 0);
+  });
+
   it('never builds an instanced BVH for one ray or one magnetic call per revision change (streaming/drag)', () => {
     const N = 200;
     const scene = new Scene();

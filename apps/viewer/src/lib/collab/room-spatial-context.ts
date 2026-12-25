@@ -9,6 +9,7 @@ import type { ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
 import { getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
 
 interface RoomSpatialContext {
   version: 1;
@@ -203,7 +204,7 @@ function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
 /** One validator for owner writes and untrusted persisted/remote slot reads. */
 export function decodeRoomSpatialContext(value: unknown): RoomSpatialContext | undefined {
   if (value === undefined) return undefined; // Rooms created before #6499 retain their zero frame.
-  const invalid = () => new Error('The shared model has invalid or unsupported spatial metadata. Ask its owner to share it again.');
+  const invalid = () => roomNoticeError(collabNotice.spatialInvalid());
   if (!record(value) || value.version !== 1 || !finite(value.lengthUnitScale) || value.lengthUnitScale <= 0) {
     throw invalid();
   }
@@ -318,6 +319,7 @@ export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: Model
     restoreRoomSpatialFacts(payload.dataStore, context);
     if (context.coordinateInfo) payload.geometryResult.coordinateInfo = context.coordinateInfo;
   } catch (error) {
-    notify(error instanceof Error ? error.message : String(error));
+    if (!isRoomNoticeError(error)) console.warn('[collab] room spatial context could not be applied:', error);
+    notify(isRoomNoticeError(error) ? error.message : collabNotice.spatialNotApplied());
   }
 }

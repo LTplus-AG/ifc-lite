@@ -42,6 +42,7 @@ import {
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
 import { roomUnitsOf } from './room-units';
+import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
@@ -145,8 +146,7 @@ export interface OwnerSeedDeps {
 }
 
 /** Owner-facing message when the relay never confirmed the seed. */
-export const RELAY_UNCONFIRMED_MESSAGE =
-  'The room server has not confirmed receiving this model. Keep this tab open and check the connection before sharing the link.';
+export const relayUnconfirmedMessage = (): string => collabNotice.relayUnconfirmed();
 
 export interface OwnerSeedResult {
   phase: 'ready' | 'partial' | 'failed';
@@ -368,7 +368,7 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
       console.error('[collab] the relay did not confirm the seed');
       // A seed that was already incomplete keeps its own, more specific
       // reason next to the delivery one: both are true for the owner.
-      return { phase: 'failed', failure: failure ? `${RELAY_UNCONFIRMED_MESSAGE} ${failure}` : RELAY_UNCONFIRMED_MESSAGE };
+      return { phase: 'failed', failure: failure ? `${relayUnconfirmedMessage()} ${failure}` : relayUnconfirmedMessage() };
     }
     return { phase: seedPhaseFromOutcome(classifySeed(report)), failure };
   } catch (err) {
@@ -392,7 +392,7 @@ export async function runOwnerSeed(deps: OwnerSeedDeps): Promise<OwnerSeedResult
     }
     return {
       phase: 'failed',
-      failure: 'Sharing this model did not complete. People joining this link may see an incomplete model.',
+      failure: collabNotice.shareIncomplete(),
     };
   }
 }

@@ -23,12 +23,13 @@ import { prepareAppearanceSerialization } from '@/lib/appearance/serialization';
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { packagePortableIfcAsync } from '@/lib/export/portable-ifc';
 import type { CollabSeedInput, CollabSeedModel } from './owner-seed';
+import { collabNotice } from './collab-notices';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
 function assertPortableSourceSize(bytes: { byteLength: number }): void {
   if (bytes.byteLength > MAX_PORTABLE_STEP_SOURCE_BYTES) {
-    throw new Error('The portable IFC source exceeds the 96 MiB room-source limit. Export it locally or share a smaller model.');
+    throw new Error(collabNotice.sourceTooLarge());
   }
 }
 

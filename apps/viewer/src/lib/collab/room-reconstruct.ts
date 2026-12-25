@@ -38,6 +38,7 @@ import { attachRoomStepSource } from './room-step-attach';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
+import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
 import { createRoomFollower } from './room-follow';
 import { snapshotForRecipient } from './room-property-snapshot';
@@ -171,7 +172,8 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
         if (!live()) return null;
       } catch (error) {
         symbolicSources.delete(key);
-        if (live()) deps.notify(error instanceof Error ? error.message : String(error));
+        if (!isRoomNoticeError(error)) console.warn('[collab] portable room source could not be loaded:', error);
+        if (live()) deps.notify(isRoomNoticeError(error) ? error.message : collabNotice.roomSourceNotLoaded());
       } finally {
         pendingAppearanceModels.delete(modelId);
       }
@@ -197,7 +199,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
       // More elements were added and deleted than there are numbers for: past the last one they would be the next
       // model's. What is on screen stays as it is, and joining again numbers the elements afresh.
-      if (!state.refused) deps.notify(`"${name}" can take no more changes in this session. Leave the room and join it again to see the latest ones.`);
+      if (!state.refused) deps.notify(collabNotice.noMoreChanges(name));
       state.refused = true;
       return true;
     }
@@ -210,7 +212,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
       const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
-      for (const diagnostic of diagnostics) deps.notify(`Room attribute ${diagnostic}`);
+      for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
     applyRoomSpatialContext(payload, slot, deps.notify);
     applyRoomUnits(payload.dataStore, slot);

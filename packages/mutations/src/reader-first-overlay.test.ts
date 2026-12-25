@@ -243,6 +243,16 @@ it('gives a quantity in a new set no unit, value or kind of the deleted set', ()
   expect(view.getQuantitiesForEntity(1)).toEqual([{ name: SET, quantities: [{ name: 'A', type: Area, value: 3, unit: undefined }] }]);
   expect(lastOf(view)).toMatchObject({ type: 'CREATE_QUANTITY', oldValue: null, oldUnit: null });
   expect(lastOf(view).unit).toBeUndefined();
+  expect(lastOf(view).oldQuantityType).toBeUndefined();
   view.setQuantity(1, SET, 'B', 4, Length, 'cm');
   expect(view.getQuantitiesForEntity(1)[0].quantities[1]).toEqual({ name: 'B', type: Length, value: 4, unit: 'cm' });
+});
+
+it('shows an edit of "P:X" in "P:X" only, also when it is new there', () => {
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantityExtractor(() => ['P', 'P:X'].map(name => ({ name, globalId: name, quantities: [{ name: 'A', value: 0, type: Count }] })));
+  view.setQuantity(1, 'P:X', 'A', 7, Count);
+  view.setQuantity(1, 'P:X', 'D', 8, Count);
+  view.setQuantity(1, 'P', 'D', 9, Count);
+  expect(view.getQuantitiesForEntity(1).map(set => [set.name, set.quantities.map(q => [q.name, q.value])])).toEqual([['P', [['A', 0], ['D', 9]]], ['P:X', [['A', 7], ['D', 8]]]]);
 });

@@ -16,8 +16,8 @@ import { StepExporter } from './step-exporter.js';
 const { Length, Area } = QuantityType;
 const ID = 20;
 type Kind = 'element' | 'type object';
-/** A set as [name, { quantity: [value, own unit] }]. */
-type Sets = Array<[string, Record<string, [number, string | null]>]>;
+/** A set as [name, { quantity: [value, own unit, kind if it is no length] }]. */
+type Sets = Array<[string, Record<string, [value: number, unit: string | null, type?: QuantityType]>]>;
 
 const file = (kind: Kind) => `ISO-10303-21;
 HEADER;
@@ -50,7 +50,10 @@ describe.each<Kind>(['element', 'type object'])('a quantity written into a delet
   const parse = (bytes: Uint8Array) => new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
   const readQuantities = (...args: Parameters<typeof extractQuantitiesOnDemand>) => (kind === 'element' ? extractQuantitiesOnDemand : extractTypeEntityOwnQuantities)(...args);
   const listed = (sets: readonly QuantitySet[]): Sets => sets
-    .map((set): Sets[number] => [set.name, Object.fromEntries(set.quantities.map(q => [q.name, [q.value, q.unit ?? q.explicitUnit ?? null]]))])
+    .map((set): Sets[number] => [set.name, Object.fromEntries(set.quantities.map((q): [string, Sets[number][1][string]] => {
+      const unit = q.unit ?? q.explicitUnit ?? null;
+      return [q.name, q.type === Length ? [q.value, unit] : [q.value, unit, q.type]];
+    }))])
     .sort(([a], [b]) => (a < b ? -1 : 1));
 
   async function open() {
@@ -72,11 +75,11 @@ describe.each<Kind>(['element', 'type object'])('a quantity written into a delet
     await expectSets(session, [['Q', IN_FILE.Q], part]);
     view.deleteQuantitySet(ID, 'Q');
     await expectSets(session, [part]);
-    view.setQuantity(ID, 'Q', 'A', 3, Length);
-    await expectSets(session, [['Q', { A: [3, null] }], part]);
+    view.setQuantity(ID, 'Q', 'A', 3, Area);
+    await expectSets(session, [['Q', { A: [3, null, Area] }], part]);
     view.setQuantity(ID, 'Q', 'B', 4, Length, 'cm');
     view.setQuantity(ID, 'Q', 'New', 5, Area);
-    await expectSets(session, [['Q', { A: [3, null], B: [4, 'cm'], New: [5, null] }], part]);
+    await expectSets(session, [['Q', { A: [3, null, Area], B: [4, 'cm'], New: [5, null, Area] }], part]);
   });
 
   it.each(['A', 'New'])('undoes and redoes "%s", and the deleted set stays deleted', async name => {
@@ -120,4 +123,17 @@ describe.each<Kind>(['element', 'type object'])('a quantity written into a delet
     replayQuantityMutation(view, last(view), 'undo', true);
     await expectSets(session, [rest]);
   });
+});
+
+// As a property set does (#13362): the new set takes the place of the one in the file, only its members are new.
+it('keeps the GlobalIds and the text of the set of an element that is written again', async () => {
+  const text = file('element').replace("$,'Q',$,$,", "$,'Q','Own text','Own method',");
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id, view));
+  view.deleteQuantitySet(ID, 'Q');
+  view.setQuantity(ID, 'Q', 'New', 3, Length);
+  const saved = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  expect(saved.match(/IFCELEMENTQUANTITY\([^;]*'Q',[^;]*;/g)).toEqual([expect.stringMatching(/^IFCELEMENTQUANTITY\('0QuantitySetGlobalId40',\$,'Q','Own text','Own method',\(#\d+\)\);$/)]);
+  expect(saved.match(/'0RelQsetGlobalId000042'/g)).toHaveLength(1);
 });

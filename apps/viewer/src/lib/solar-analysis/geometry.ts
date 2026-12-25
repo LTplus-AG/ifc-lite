@@ -11,7 +11,7 @@ import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell'
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
-import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { assertModelShapesComplete, liveFlatMeshesForCpu, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { resolveEntityRef, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import type { Source } from './types.js';
@@ -132,17 +132,23 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
       const stored = await readStoredFlatMeshes(model);
       checkCurrent();
       // A re-mesh publishes all replacement pieces of an entity; an emptied mesh in memory replaces nothing.
-      const geometry = stored ? { ...resident, meshes: mergeStoredFlatMeshes(ids, modelId, stored,
-        resident.meshes.filter((mesh) => !meshIsResident(mesh) || mesh.indices.length || mesh.compact)) } : resident;
-      const flatCount = geometry.meshes.length;
+      const geometry = stored
+        ? { ...resident, meshes: mergeStoredFlatMeshes(ids, modelId, stored,
+          resident.meshes.filter((mesh) => !meshIsResident(mesh) || mesh.indices.length || mesh.compact)) }
+        : resident;
+      const rawFlatCount = geometry.meshes.length;
       const complete = withInstancedMeshes(geometry, instancedModelRangeOf(modelId, state.models), context);
-      assertModelShapesComplete(state, model, complete.meshes, flatCount);
+      const rawFlat = complete.meshes.slice(0, rawFlatCount);
+      const flatMeshes = liveFlatMeshesForCpu(ids, modelId, rawFlat);
+      const flatCount = flatMeshes.length;
+      const allMeshes = flatMeshes === rawFlat ? complete.meshes : [...flatMeshes, ...complete.meshes.slice(rawFlatCount)];
+      assertModelShapesComplete(state, model, allMeshes, flatCount);
       const receivers = !store ? (selectedIds.size ? selectedIds : null) : selectedIds.size
         ? expandReceivers(store, modelId, state.models, byModel.get(modelId) ?? [])
         : roofReceivers(store, edits, modelId, state.models);
       const groups = new Map<number, MeshData[]>();
-      for (let i = 0; i < complete.meshes.length; i++) {
-        const mesh = complete.meshes[i];
+      for (let i = 0; i < allMeshes.length; i++) {
+        const mesh = allMeshes[i];
         const pending = i < flatCount ? state.pendingMeshTranslations?.get(mesh.expressId) : undefined;
         const part = pending ? copyMeshShell(mesh) : mesh;
         if (pending) {

@@ -3,12 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Call-local property/quantity filter evaluation for headless SDK queries.
- *
- * Avoids building EntityData for non-matching candidates, reads quantities
- * lazily (only when property sets do not decide the filter on an unedited
- * store), and checks STEP set names before decoding set members. Zero
- * cross-call caches are kept here.
+ * Property and quantity filters of headless SDK queries. Where nothing was
+ * edited, only the sets with the asked name are decoded, and quantities only
+ * when no property decides. Nothing is kept between calls.
  */
 
 import { RelationshipType } from '@ifc-lite/data';
@@ -64,10 +61,12 @@ export function filterQueryCandidates(
 ): EffectiveEntityId[] {
   const { store, modelId, pending, properties, quantities, readTypeProperties } = deps;
 
-  // With an active mutation overlay, keep the full overlay evaluation (including
-  // eager quantity reads so any OccurrenceQuantityReadError raised on main is
-  // still raised identically).
-  if (pending) {
+  const named = pending ? undefined : createNamedSetReader(store);
+  // With unsaved edits, or a store that has other readers than the parser's,
+  // read all sets of every candidate as `bim.properties` and `bim.quantities`
+  // do. Quantities are read even where a property decides, so an error in
+  // reading them is still raised.
+  if (!named) {
     const propsCache = new Map<number, PropertySetData[]>();
     const cachedProps = (ref: EntityRef): PropertySetData[] => {
       let cached = propsCache.get(ref.expressId);
@@ -96,9 +95,8 @@ export function filterQueryCandidates(
     return surviving;
   }
 
-  // Unedited store: read quantities only when property sets do not match, and
-  // on STEP on-demand stores check set names before decoding sets.
-  const named = createNamedSetReader(store);
+  // Read quantities only when property sets do not match, and check set names
+  // before decoding sets.
   const { propertySets } = named;
   const ownPropertySets = propertySets
     ? (id: number, setName: string): PropertySetData[] => propertySets(id, setName).map((set) => ({

@@ -108,17 +108,6 @@ function buildStepWithPointsAndWalls(wallCount: number, pointCount: number, sche
 }
 
 describe('headless query fast paths — work-count regressions (fail on main)', () => {
-  it('count() does not materialise EntityNodes for matched entities', async () => {
-    const { store, bim } = await parseStep(buildStepWithPointsAndWalls(80, 400));
-    const spy = vi.spyOn(store.entities, 'getGlobalId');
-    try {
-      expect(bim.query().count()).toBe(83); // Project + Building + Storey + 80 Walls
-      expect(spy.mock.calls.length).toBe(0);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
   it('limit(n) only materialises EntityNodes for the requested window', async () => {
     const { store, bim } = await parseStep(buildStepWithPointsAndWalls(80, 400));
     const spy = vi.spyOn(store.entities, 'getGlobalId');
@@ -147,23 +136,20 @@ describe('headless query fast paths — work-count regressions (fail on main)', 
     }
   });
 
-  it('storey() uses targeted inverse edge lookup and caches storey EntityData across elements', async () => {
+  it('containedIn() and storey() read one direction of the relationships and no names of related elements', async () => {
     const { store, bim } = await parseStep(buildStepWithPointsAndWalls(60, 100));
     const walls = bim.query().byType('IfcWall').toArray();
-    const fwdSpy = vi.spyOn(store.relationships.forward, 'getEdges');
-    const invSpy = vi.spyOn(store.relationships.inverse, 'getEdges');
-    const gidSpy = vi.spyOn(store.entities, 'getGlobalId');
+    const forward = vi.spyOn(store.relationships.forward, 'getEdges');
+    const names = vi.spyOn(store.entities, 'getName');
     try {
-      const storeys = walls.map((w) => bim.storey(w.ref)?.name);
-      expect(storeys.every((s) => s === 'Level 1')).toBe(true);
-      expect(fwdSpy).not.toHaveBeenCalled();
-      expect(invSpy.mock.calls.every(([, relType]) => relType !== undefined)).toBe(true);
-      // Storey EntityData is built once for all 60 walls, not 60 times.
-      expect(gidSpy.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(walls.every((w) => bim.containedIn(w.ref)?.name === 'Level 1')).toBe(true);
+      expect(walls.every((w) => bim.storey(w.ref)?.name === 'Level 1')).toBe(true);
+      expect(forward).not.toHaveBeenCalled();
+      const perWall = names.mock.calls.length / walls.length;
+      expect(perWall).toBeLessThanOrEqual(3); // containedIn: the storey. storey: the wall and the storey.
     } finally {
-      fwdSpy.mockRestore();
-      invSpy.mockRestore();
-      gidSpy.mockRestore();
+      forward.mockRestore();
+      names.mockRestore();
     }
   });
 });
@@ -307,7 +293,7 @@ ENDSEC;END-ISO-10303-21;`;
     expect(bim.storey({ modelId: 'm', expressId: 16 })).toBeNull();
     expect(bim.storey({ modelId: 'm', expressId: 18 })?.name).toBe('Ground');
 
-    // Mutating the returned object must not poison any cached storey data.
+    // Each answer is a new object.
     const s = bim.storey({ modelId: 'm', expressId: 10 })!;
     s.name = 'MutatedByCaller';
     expect(bim.storey({ modelId: 'm', expressId: 10 })?.name).toBe('Ground');
@@ -317,6 +303,36 @@ ENDSEC;END-ISO-10303-21;`;
     expect(bim.storey({ modelId: 'm', expressId: 10 })?.name).toBe('Renamed Floor');
     backend.getOrCreateMutationView().clear();
     expect(bim.storey({ modelId: 'm', expressId: 10 })?.name).toBe('Ground');
+  });
+
+  it('lists a retyped record number as often as the file repeats it', async () => {
+    const step = buildStepWithPointsAndWalls(0, 0).replace('ENDSEC;\nEND-ISO', "#500=IFCCARTESIANPOINT((0.,0.,0.));\n#500=IFCWALL('0000000000000000000500',$,'W',$,$,$,$,$);\nENDSEC;\nEND-ISO");
+    const { backend, bim } = await parseStep(step);
+    backend.getOrCreateMutationView().setEntityType(500, 'IfcColumn', null, 'IfcWall');
+    expect(bim.query().refs().filter((r) => r.expressId === 500)).toHaveLength(2);
+    expect(bim.query().count()).toBe(bim.query().toArray().length);
+  });
+
+  it('follows a relationship by the class last declared for its record number', async () => {
+    const step = buildStepWithPointsAndWalls(0, 0).replace('ENDSEC;\nEND-ISO', [
+      "#500=IFCWALL('0000000000000000000500',$,'W',$,$,$,$,$);",
+      "#501=IFCBUILDINGSTOREY('0000000000000000000501',$,'Second',$,$,$,$,$,.ELEMENT.,0.);",
+      "#502=IFCRELAGGREGATES('0000000000000000000502',$,$,$,#3,(#500));",
+      "#502=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000502',$,$,$,(#500),#501);",
+      'ENDSEC;\nEND-ISO',
+    ].join('\n'));
+    const { bim } = await parseStep(step);
+    const ref = { modelId: 'm', expressId: 500 };
+    expect(bim.storey(ref)?.name).toBe('Level 1');
+    expect(bim.storey(ref)).toEqual(bim.containedIn(ref));
+  });
+
+  it('asks a wrapped backend for every answer', async () => {
+    const { backend } = await parseStep(buildStepWithPointsAndWalls(3, 0));
+    const query = { ...backend.query, entities: () => [], entityData: () => null, related: () => [] };
+    const bim = createBimContext({ backend: { ...backend, query } });
+    expect(bim.query().count()).toBe(0);
+    expect(bim.storey({ modelId: 'm', expressId: 3 })).toBeNull();
   });
 
   it('works across IFC2X3, IFC4, IFCX (tabular), and multiple concurrent models', async () => {

@@ -300,6 +300,30 @@ ENDSEC;END-ISO-10303-21;`;
     expect(bim.query().where('Qto_WallBaseQuantities', 'Length', '=', 5).toArray().map((e) => e.ref.expressId)).toEqual([10]);
   });
 
+  it('reads through the property and quantity readers a host put on the store', async () => {
+    const wall = [
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$);",
+      "#11=IFCPROPERTYSINGLEVALUE('X',$,IFCLABEL('yes'),$);",
+      "#12=IFCPROPERTYSET('0000000000000000000012',$,'P',$,(#11));",
+      "#13=IFCRELDEFINESBYPROPERTIES('0000000000000000000013',$,$,$,(#10),#12);",
+    ];
+    const step = ['ISO-10303-21;', "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('h.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;", 'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);", ...wall, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
+    const open = async () => {
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer);
+      const bim = createBimContext({ backend: new HeadlessBackend(store, 'h.ifc', 'm') });
+      return { store, matches: () => bim.query().where('P', 'X', '=', 'yes').limit(5).count() };
+    };
+    const hidden = await open();
+    expect(hidden.matches()).toBe(1);
+    hidden.store.getProperties = () => [];
+    expect(hidden.matches()).toBe(0);
+
+    const failing = await open();
+    failing.store.getQuantities = () => { throw new Error('host reader failed'); };
+    expect(failing.matches).toThrow('host reader failed');
+  });
+
   it('works on IFC2X3, IFCX, and multiple models added and removed', async () => {
     const ifc2x3 = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('2x3.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC2X3'));ENDSEC;

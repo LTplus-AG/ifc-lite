@@ -72,7 +72,7 @@ function guardedBackend(backend: HeadlessBackend, modelId: string, assertOpen: (
           const operation = (prefix ? `${prefix}.${String(key)}` : String(key)) as HeadlessOperation;
           const capability = backend.capability(operation);
           if (!capability.supported) throw new UnsupportedOperationError(operation, capability.reason ?? 'Unsupported operation');
-          if (operation === 'query.entities' || operation === 'query.count') {
+          if (operation === 'query.entities') {
             const descriptor = args[0];
             if (descriptor && typeof descriptor === 'object' && 'modelId' in descriptor &&
                 descriptor.modelId !== undefined && descriptor.modelId !== modelId)

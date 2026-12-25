@@ -274,7 +274,7 @@ export class EntityQuery {
     // extraction on the on-demand path, so never resolve the same entity twice.
     const psetCache = new Map<number, PropertySet[]>();
     const qsetCache = new Map<number, QuantitySet[]>();
-    const onDemand = (!useTable || !findByQuantity) ? namedSetReaderFor(this.store) : {};
+    const onDemand = !useTable || !findByQuantity ? namedSetReaderFor(this.store) : undefined;
 
     let filteredIds = ids;
 
@@ -285,10 +285,10 @@ export class EntityQuery {
         for (const id of properties.findByProperty(filter.prop, filter.op, filter.value, filter.pset)) {
           matches.add(id);
         }
-      } else if (onDemand.propertySets) {
+      } else if (onDemand?.propertySets) {
         for (const id of filteredIds) {
           const psets = onDemand.propertySets(id, filter.pset);
-          if (psets.length > 0 && matchesPsetFilter(psets, filter.pset, filter.prop, filter.op, filter.value)) {
+          if (matchesPsetFilter(psets, filter.pset, filter.prop, filter.op, filter.value)) {
             matches.add(id);
           }
         }
@@ -313,11 +313,11 @@ export class EntityQuery {
         for (const id of findByQuantity(filter.prop, filter.op, filter.value, filter.pset)) {
           matches.add(id);
         }
-      } else if (onDemand.quantitySets) {
+      } else if (onDemand?.quantitySets) {
         for (const id of filteredIds) {
           if (matches.has(id)) continue;
           const qsets = onDemand.quantitySets(id, filter.pset);
-          if (qsets.length > 0 && matchesQsetFilter(qsets, filter.pset, filter.prop, filter.op, filter.value)) {
+          if (matchesQsetFilter(qsets, filter.pset, filter.prop, filter.op, filter.value)) {
             matches.add(id);
           }
         }

@@ -52,7 +52,7 @@ function makeRemoteProxy<T extends object>(namespace: string, optional: readonly
 
 export class RemoteBackend implements BimBackend {
   readonly model: ModelBackendMethods = makeRemoteProxy('model');
-  readonly query: QueryBackendMethods = makeRemoteProxy('query', ['count', 'storey']);
+  readonly query: QueryBackendMethods = makeRemoteProxy('query');
   readonly selection: SelectionBackendMethods = makeRemoteProxy('selection');
   readonly visibility: VisibilityBackendMethods = makeRemoteProxy('visibility');
   readonly viewer: ViewerBackendMethods = makeRemoteProxy('viewer', ['getRenderFrameOffset']);

@@ -125,7 +125,6 @@ export class QueryBuilder {
 
   /** Execute and return count */
   count(): number {
-    if (this.backend.query.count) return this.backend.query.count(this.descriptor);
     return this.backend.query.entities(this.descriptor).length;
   }
 
@@ -300,7 +299,6 @@ export class QueryNamespace {
 
   /** Navigate up to the building storey */
   storey(ref: EntityRef): EntityData | null {
-    if (this.backend.query.storey) return this.backend.query.storey(ref);
     let current = this.entity(ref);
     const visited = new Set<string>();
     while (current) {

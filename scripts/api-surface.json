@@ -10140,6 +10140,7 @@
     "MaterialVolumeShare: interface",
     "MaterialsData: interface",
     "MeasureUnit: type",
+    "NamedSetReader: interface",
     "OccurrenceQuantityReadError: class",
     "ParseModelOptions: interface",
     "ParseOptions: interface",

@@ -3,7 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from './columnar-parser.js';
+import {
+  extractPropertiesOnDemand,
+  extractQuantitiesOnDemand,
+  isParserOnDemandReader,
+  type IfcDataStore,
+} from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
 
 /**
@@ -19,38 +24,41 @@ export interface NamedSetReader {
 }
 
 /**
- * A reader for one filter over many elements. It reads the name of a set
+ * A reader for one query over many elements. It reads the name of a set
  * before its members and decodes each set once. It keeps what it decoded, so
  * use one per call and drop it.
+ *
+ * `undefined` when the sets have to come from `store.getProperties` and
+ * `store.getQuantities`: a host put its own readers there, or the store does
+ * not have the bytes of the file.
  */
-export function createNamedSetReader(store: IfcDataStore): NamedSetReader {
-  if (!store.source?.length) return {};
+export function createNamedSetReader(store: IfcDataStore): NamedSetReader | undefined {
+  if (!store.source?.length) return undefined;
+  if (!isParserOnDemandReader(store.getProperties) || !isParserOnDemandReader(store.getQuantities)) return undefined;
   const extractor = new EntityExtractor(store.source);
-  const names = new Map<number, string | null>();
 
-  /** The set's name, or null when it has to be decoded to know. */
-  const nameOf = (setId: number): string | null => {
-    const known = names.get(setId);
-    if (known !== undefined) return known;
+  /** Whether the set can be passed over: its name is known without decoding it, and is another one. */
+  const hasOtherName = (setId: number, setName: string): boolean => {
     // @raw-entity-enumeration-ok point lookup of one set already chosen from an element's on-demand map
     const ref = store.entityIndex.byId.get(setId) ?? store.deferredEntityIndex?.get(setId);
-    let name: string | null = null;
-    if (ref && /^IFC(PROPERTYSET|ELEMENTQUANTITY)$/i.test(ref.type)) {
-      const value = extractor.extractAttribute(ref, 2);
-      if (typeof value === 'string') name = value;
-    }
-    names.set(setId, name);
-    return name;
+    if (!ref || !/^IFC(PROPERTYSET|ELEMENTQUANTITY)$/i.test(ref.type)) return false;
+    const name = extractor.extractAttribute(ref, 2);
+    return typeof name === 'string' && name !== setName;
   };
 
   const reader = <T>(sets: Map<number, number[]> | undefined, decode: (setId: number) => T[]) => {
     if (!sets?.size) return undefined;
     const decoded = new Map<number, T[]>();
+    /** Per asked name, the sets already found to have another. The names themselves are not kept: they can be long. */
+    const others = new Map<string, Map<number, boolean>>();
     return (expressId: number, setName: string): T[] => {
+      let other = others.get(setName);
+      if (!other) others.set(setName, (other = new Map()));
       const out: T[] = [];
       for (const setId of new Set(sets.get(expressId))) {
-        const name = nameOf(setId);
-        if (name !== null && name !== setName) continue;
+        let skip = other.get(setId);
+        if (skip === undefined) other.set(setId, (skip = hasOtherName(setId, setName)));
+        if (skip) continue;
         let found = decoded.get(setId);
         if (found === undefined) decoded.set(setId, (found = decode(setId)));
         out.push(...found);

@@ -37,13 +37,7 @@ import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
 import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
-import {
-  countQueryEntities,
-  iterateQueryCandidates,
-  resolveStoreyFast,
-  validatePagination,
-  type CachedStoreyFields,
-} from './backend-query-fast.js';
+import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
@@ -231,15 +225,8 @@ export function createQueryAdapter(
   }
 
   const readTypeProperties = createTypePropertiesReader(store, liveView, normalizeTypePropertyValue);
-  const storeyCache = new Map<number, CachedStoreyFields>();
 
   const adapter: QueryBackendMethods = {
-    count(descriptor: QueryDescriptor): number {
-      return countQueryEntities(store, mutationView(), descriptor, PaginationError, () => adapter.entities(descriptor).length);
-    },
-    storey(ref: EntityRef): EntityData | null {
-      return resolveStoreyFast(store, ref, overlay(), entityData, adapter.related, storeyCache);
-    },
     entities(descriptor: QueryDescriptor): EntityData[] {
       const pending = overlay();
       const requested = descriptor.types && descriptor.types.length > 0

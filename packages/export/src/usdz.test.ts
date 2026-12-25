@@ -524,4 +524,159 @@ def Xform "World"
     expect(result.warnings.some((w) => w.includes('1 mesh(es)') && w.includes('1 triangle(s)'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('Omitted textures on 1 mesh(es) without UV coordinates'))).toBe(true);
   });
+
+  it.skipIf(!existsSync(WASM_PATH))('centers far-origin and instanced real Rust exportUsd models and warns on unparseable matrices or unembeddable IFC textures', async () => {
+    const parseMat = (block: string): number[][] | null => {
+      const m = /matrix4d\s+xformOp:transform\s*=\s*\(\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*\)/.exec(block);
+      if (!m) return null;
+      return [1, 2, 3, 4].map((i) => m[i].split(',').map((t) => Number(t.trim())));
+    };
+    const mul = (a: number[][], b: number[][]) =>
+      [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c]));
+    const xform = (p: [number, number, number], m: number[][]): [number, number, number] => [
+      p[0] * m[0][0] + p[1] * m[1][0] + p[2] * m[2][0] + m[3][0],
+      p[0] * m[0][1] + p[1] * m[1][1] + p[2] * m[2][1] + m[3][1],
+      p[0] * m[0][2] + p[1] * m[1][2] + p[2] * m[2][2] + m[3][2],
+    ];
+    const measureStage = (usda: string) => {
+      const wOpen = /def Xform "World"\r?\n\{\r?\n/.exec(usda)!;
+      const wBody = usda.slice(wOpen.index + wOpen[0].length);
+      const wHead = wBody.slice(0, wBody.search(/^[ \t]+def /m));
+      let worldMat = parseMat(wHead) ?? [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+      if (!parseMat(wHead)) {
+        const rot = /float xformOp:rotateX = ([-\d.eE+]+)/.exec(wHead);
+        const tr = /double3 xformOp:translate = \(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)/.exec(wHead);
+        if (rot && Number(rot[1]) === -90) worldMat = [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]];
+        if (tr) { worldMat[3][0] += Number(tr[1]); worldMat[3][1] += Number(tr[2]); worldMat[3][2] += Number(tr[3]); }
+      }
+      const extRe = /float3\[\]\s+extent\s*=\s*\[\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)\s*,\s*\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)\]/;
+      const protos = new Map<string, [[number, number, number], [number, number, number]]>();
+      for (const pm of usda.matchAll(/^\s*class Mesh "([^"]+)"[\s\S]*?^\s*\}/gm)) {
+        const e = extRe.exec(pm[0]);
+        if (e) protos.set(pm[1], [[+e[1], +e[2], +e[3]], [+e[4], +e[5], +e[6]]]);
+      }
+      const min = [Infinity, Infinity, Infinity];
+      const max = [-Infinity, -Infinity, -Infinity];
+      const trRe = /double3\s+xformOp:translate\s*=\s*\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)/;
+      for (const mm of usda.matchAll(/^\s*def Mesh "[^"]*"[\s\S]*?^\s*\}/gm)) {
+        const b = mm[0];
+        const e = extRe.exec(b);
+        const ref = /references\s*=\s*<[^>]*\/([^/>]+)>/.exec(b);
+        const tr = trRe.exec(b);
+        const [tx, ty, tz] = tr ? [+tr[1], +tr[2], +tr[3]] : [0, 0, 0];
+        const bounds = e
+          ? ([[+e[1] + tx, +e[2] + ty, +e[3] + tz], [+e[4] + tx, +e[5] + ty, +e[6] + tz]] as [[number, number, number], [number, number, number]])
+          : (ref ? protos.get(ref[1]) : undefined);
+        if (!bounds) continue;
+        const occ = parseMat(b);
+        const m = occ ? mul(occ, worldMat) : worldMat;
+        for (const xi of [0, 1]) for (const yi of [0, 1]) for (const zi of [0, 1]) {
+          const p = xform([bounds[xi][0], bounds[yi][1], bounds[zi][2]], m);
+          for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[k]); max[k] = Math.max(max[k], p[k]); }
+        }
+      }
+      return { min, max };
+    };
+
+    const makeIfc = (origin: [number, number, number], count: number, extra: string[] = []): Uint8Array => {
+      const lines = [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+        "FILE_NAME('t.ifc','2026-01-01',(''),(''),'','','');",
+        "FILE_SCHEMA(('IFC4'));",
+        'ENDSEC;',
+        'DATA;',
+        "#1= IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#2),#3);",
+        "#2= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);",
+        '#3= IFCUNITASSIGNMENT((#5));',
+        '#4= IFCAXIS2PLACEMENT3D(#6,$,$);',
+        '#5= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        '#6= IFCCARTESIANPOINT((0.,0.,0.));',
+        '#7= IFCDIRECTION((0.,0.,1.));',
+        '#8= IFCLOCALPLACEMENT($,#4);',
+        "#9= IFCBUILDINGSTOREY('0000000000000000000002',$,'L1',$,$,#8,$,$,.ELEMENT.,0.);",
+        "#10= IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#9));",
+        '#16= IFCCARTESIANPOINT((0.,0.));',
+        '#17= IFCAXIS2PLACEMENT2D(#16,$);',
+        '#11= IFCRECTANGLEPROFILEDEF(.AREA.,$,#17,4.,0.2);',
+        '#12= IFCEXTRUDEDAREASOLID(#11,#4,#7,3.);',
+        "#13= IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#12));",
+        '#14= IFCREPRESENTATIONMAP(#4,#13);',
+        '#15= IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#6,$,$);',
+      ];
+      const wallIds: string[] = [];
+      let next = 20;
+      for (let i = 0; i < count; i++) {
+        const pt = next++; const ax = next++; const pl = next++; const mi = next++; const sr = next++; const pds = next++; const w = next++;
+        const x = origin[0] + i * 6;
+        const y = origin[1];
+        const z = origin[2];
+        lines.push(`#${pt}= IFCCARTESIANPOINT((${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}));`);
+        lines.push(`#${ax}= IFCAXIS2PLACEMENT3D(#${pt},$,$);`);
+        lines.push(`#${pl}= IFCLOCALPLACEMENT(#8,#${ax});`);
+        if (count > 1) {
+          lines.push(`#${mi}= IFCMAPPEDITEM(#14,#15);`);
+          lines.push(`#${sr}= IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#${mi}));`);
+          lines.push(`#${pds}= IFCPRODUCTDEFINITIONSHAPE($,$,(#${sr}));`);
+        } else {
+          lines.push(`#${pds}= IFCPRODUCTDEFINITIONSHAPE($,$,(#13));`);
+        }
+        lines.push(`#${w}= IFCWALL('000000000000000000010${i}',$,'W${i}',$,$,#${pl},#${pds},$,$);`);
+        wallIds.push(`#${w}`);
+      }
+      lines.push(`#900= IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000004',$,$,$,(${wallIds.join(',')}),#9);`);
+      lines.push(...extra);
+      lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+      return new TextEncoder().encode(lines.join('\n'));
+    };
+
+    // 1. Far single element at (2600000, 1200000, 400) centers near origin ([-2..2], [0..3]).
+    const farOne = await exportUsdzFromIfc(makeIfc([2600000, 1200000, 400], 1), { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+    const b1 = measureStage(new TextDecoder().decode(readUsdzArchive(farOne.bytes).entries[0].data));
+    expect(Math.abs((b1.min[0] + b1.max[0]) * 0.5)).toBeLessThan(0.05);
+    expect(Math.abs(b1.min[1])).toBeLessThan(0.05);
+    expect(b1.max[1]).toBeCloseTo(3, 1);
+
+    // 2. Five repeated instanced parts near origin AND far from origin both center cleanly around X=0.
+    for (const origin of [[2, 0, 1.5] as [number, number, number], [2600000, 1200000, 400] as [number, number, number]]) {
+      const inst = await exportUsdzFromIfc(makeIfc(origin, 5), { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+      const bi = measureStage(new TextDecoder().decode(readUsdzArchive(inst.bytes).entries[0].data));
+      expect(Math.abs((bi.min[0] + bi.max[0]) * 0.5)).toBeLessThan(0.05);
+      expect(Math.abs(bi.min[1])).toBeLessThan(0.05);
+      expect(bi.max[0] - bi.min[0]).toBeCloseTo(28, 1);
+    }
+
+    // 3. Unparseable matrix in USDA stage warns instead of silently skipping.
+    const badMatUsda = SAMPLE_RUST_USDA.replace(
+      'def Xform "World"\n{\n',
+      'def Xform "World"\n{\n    matrix4d xformOp:transform = (MALFORMED)\n    uniform token[] xformOpOrder = ["xformOp:transform"]\n',
+    );
+    const badMatOut = packageUsdaToUsdz(badMatUsda, { units: 'meters', upAxis: 'Y', centerAtOrigin: true });
+    expect(badMatOut.warnings.some((w) => w.includes('/World transform matrix'))).toBe(true);
+
+    // 4. Real-file unembeddable textures (missing UV map, GIF blob, truncated PNG blob) warn instead of dropping silently.
+    const pngBytes = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    const pngHex = `0${Array.from(pngBytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+    const gifHex = '047494638396101000100800000000000FFFFFF2C00000000010001000002024401003B';
+    const truncHex = '089504E470D0A1A0A';
+    for (const texRecord of [
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${pngHex}");`,
+      "#950= IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'a.png');",
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'GIF',"${gifHex}");`,
+      `#950= IFCBLOBTEXTURE(.T.,.T.,'DIFFUSE',$,$,'PNG',"${truncHex}");`,
+    ]) {
+      const texRes = await exportUsdzFromIfc(
+        makeIfc([0, 0, 0], 1, [
+          texRecord,
+          '#951= IFCSURFACESTYLEWITHTEXTURES((#950));',
+          "#952= IFCSURFACESTYLE('T',.BOTH.,(#951));",
+          '#953= IFCSTYLEDITEM(#12,(#952),$);',
+        ]),
+        { units: 'meters', upAxis: 'Y' },
+      );
+      expect(texRes.textureCount).toBe(0);
+      expect(texRes.warnings.some((w) => w.includes('IFC texture definition(s)'))).toBe(true);
+    }
+  });
 });

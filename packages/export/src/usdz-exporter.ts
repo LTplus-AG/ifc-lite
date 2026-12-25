@@ -30,6 +30,17 @@ import {
 } from './usdz-types.js';
 
 const TEXTURE_ENTITY_RE = /\bIFC(?:IMAGE|BLOB|PIXEL)TEXTURE\s*\(/i;
+const TEXTURE_RECORD_RE = /^#\d+\s*=\s*(IFC(?:IMAGE|BLOB|PIXEL)TEXTURE\s*\([^;]*\))\s*;/gim;
+
+function countDistinctTextureEntities(stepText: string): number {
+  const unique = new Set<string>();
+  let m: RegExpExecArray | null;
+  TEXTURE_RECORD_RE.lastIndex = 0;
+  while ((m = TEXTURE_RECORD_RE.exec(stepText)) !== null) {
+    unique.add(m[1].replace(/\s+/g, ' ').trim());
+  }
+  return unique.size;
+}
 
 function mergeResourceMaps(
   archiveResources: ReadonlyMap<string, Uint8Array>,
@@ -55,7 +66,7 @@ export function packageUsdaToUsdz(
 ): UsdzExportResult {
   const config = resolveUsdzOptions(options);
   const text = typeof usda === 'string' ? usda : new TextDecoder('utf-8', { fatal: true }).decode(usda);
-  const { usda: adapted, meshCount } = adaptUsdaForUsdz(text, config);
+  const { usda: adapted, meshCount, warnings } = adaptUsdaForUsdz(text, config);
   const entries: UsdzArchiveEntry[] = [
     { name: config.stageName, data: new TextEncoder().encode(adapted) },
     ...extraAssets,
@@ -73,7 +84,7 @@ export function packageUsdaToUsdz(
     meshCount,
     textureCount: extraAssets.length,
     entryCount: entries.length,
-    warnings: [],
+    warnings,
   };
 }
 
@@ -153,12 +164,23 @@ export async function exportUsdzFromIfc(
     if (hasTextures) {
       const parsed = await parseModel(modelBytes);
       const geom = await gp.process(modelBytes);
-      return exportMeshesToUsdz(
+      const result = exportMeshesToUsdz(
         geom.meshes,
         { ...options, resources: mergedResources },
         parsed.store,
         geom.coordinateInfo,
       );
+      const distinctTextures = countDistinctTextureEntities(modelTextSample);
+      if (distinctTextures > result.textureCount) {
+        const skipped = distinctTextures - result.textureCount;
+        const alreadyWarnedNoUv = result.warnings.some((w) => w.includes('without UV coordinates'));
+        if (!alreadyWarnedNoUv || result.textureCount === 0) {
+          result.warnings.push(
+            `Skipped ${skipped} of ${distinctTextures} IFC texture definition(s) that could not be embedded (missing UV texture map, unsupported format such as GIF, or unreadable image data).`,
+          );
+        }
+      }
+      return result;
     }
 
     await gp.ensureExtras();

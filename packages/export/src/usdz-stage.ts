@@ -153,13 +153,15 @@ function parseMatrix4dMatch(m: RegExpExecArray): number[][] | null {
 function estimateStageBounds(
   usdaText: string,
   transform: number[][],
+  warnings: string[],
 ): { min: [number, number, number]; max: [number, number, number] } | null {
   const extentRe =
     /float3\[\]\s+extent\s*=\s*\[\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)\s*,\s*\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)\]/;
   const translateRe =
     /double3\s+xformOp:translate\s*=\s*\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)/;
   const matrixRe =
-    /matrix4d\s+xformOp:transform\s*=\s*\(\(([^)]+)\),\s*\(([^)]+)\),\s*\(([^)]+)\),\s*\(([^)]+)\)\)/;
+    /matrix4d\s+xformOp:transform\s*=\s*\(\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*\)/;
+  const hasMatrixRe = /\bmatrix4d\s+xformOp:transform\s*=/;
   const refRe = /references\s*=\s*<[^>]*\/([^/>]+)>/;
   const guideRe = /uniform\s+token\s+purpose\s*=\s*"guide"/;
 
@@ -175,6 +177,7 @@ function estimateStageBounds(
     if (lo.every(Number.isFinite) && hi.every(Number.isFinite)) protoExtents.set(pm[1], { lo, hi });
   }
 
+  let unparsedMatrices = 0;
   const collect = (includeGuides: boolean) => {
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -187,6 +190,12 @@ function estimateStageBounds(
       let hi: [number, number, number];
       let localTransform = transform;
       const ext = extentRe.exec(block);
+      const parseBlockMat = (): number[][] | null => {
+        const mm = matrixRe.exec(block);
+        const occMat = mm ? parseMatrix4dMatch(mm) : null;
+        if (!occMat && hasMatrixRe.test(block)) unparsedMatrices++;
+        return occMat;
+      };
       if (ext) {
         const tr = translateRe.exec(block);
         const tx = tr ? Number(tr[1]) : 0;
@@ -194,8 +203,7 @@ function estimateStageBounds(
         const tz = tr ? Number(tr[3]) : 0;
         lo = [Number(ext[1]) + tx, Number(ext[2]) + ty, Number(ext[3]) + tz];
         hi = [Number(ext[4]) + tx, Number(ext[5]) + ty, Number(ext[6]) + tz];
-        const mm = matrixRe.exec(block);
-        const occMat = mm ? parseMatrix4dMatch(mm) : null;
+        const occMat = parseBlockMat();
         if (occMat) localTransform = mulMat4(occMat, transform);
       } else {
         const ref = refRe.exec(block);
@@ -203,8 +211,7 @@ function estimateStageBounds(
         if (!proto) continue;
         lo = proto.lo;
         hi = proto.hi;
-        const mm = matrixRe.exec(block);
-        const occMat = mm ? parseMatrix4dMatch(mm) : null;
+        const occMat = parseBlockMat();
         if (occMat) localTransform = mulMat4(occMat, transform);
       }
       if (lo.some((v) => !Number.isFinite(v)) || hi.some((v) => !Number.isFinite(v))) continue;
@@ -223,7 +230,11 @@ function estimateStageBounds(
     return Number.isFinite(min[0]) ? { min, max } : null;
   };
 
-  return collect(false) ?? collect(true);
+  const bounds = collect(false) ?? collect(true);
+  if (unparsedMatrices > 0) {
+    warnings.push(`Could not parse ${unparsedMatrices} mesh transform matrix/matrices while centering USDZ stage; centering bounds may be approximate.`);
+  }
+  return bounds;
 }
 
 /**
@@ -235,7 +246,8 @@ function estimateStageBounds(
 export function adaptUsdaForUsdz(
   usdaText: string,
   config: ResolvedUsdzStageConfig,
-): { usda: string; meshCount: number } {
+): { usda: string; meshCount: number; warnings: string[] } {
+  const warnings: string[] = [];
   if (!usdaText.startsWith('#usda 1.0')) {
     throw new UsdzExportError('INVALID_ARCHIVE', 'Input stage is not a valid #usda 1.0 document.');
   }
@@ -280,14 +292,18 @@ export function adaptUsdaForUsdz(
   const worldHeader = out.slice(worldBodyStart, headerSliceEnd);
 
   const rustMatRe =
-    /^[ \t]*matrix4d xformOp:transform = \(\(([^)]+)\),\s*\(([^)]+)\),\s*\(([^)]+)\),\s*\(([^)]+)\)\)\r?\n[ \t]*uniform token\[\] xformOpOrder = \["xformOp:transform"\]\r?\n/m;
+    /^[ \t]*matrix4d\s+xformOp:transform\s*=\s*\(\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*,\s*\(([^)]+)\)\s*\)\r?\n[ \t]*uniform token\[\]\s+xformOpOrder\s*=\s*\[\s*"xformOp:transform"\s*\]\r?\n/m;
   const rustMatMatch = rustMatRe.exec(worldHeader);
+  const parsedWorldMat = rustMatMatch ? parseMatrix4dMatch(rustMatMatch) : null;
+  if (!parsedWorldMat && /\bmatrix4d\s+xformOp:transform\s*=/.test(worldHeader)) {
+    warnings.push('Could not parse /World transform matrix in USDA stage; centering may not remove world translation.');
+  }
   const existingOrderRe = /^([ \t]*)uniform token\[\] xformOpOrder = \[([^\]]*)\]/m;
   const existingOrderMatch = existingOrderRe.exec(worldHeader);
 
   const computeCenterShift = (mat: number[][]): [number, number, number] => {
     if (!config.centerAtOrigin) return [0, 0, 0];
-    const bounds = estimateStageBounds(out, mat);
+    const bounds = estimateStageBounds(out, mat, warnings);
     if (!bounds) return [0, 0, 0];
     const shift: [number, number, number] = config.upAxis === 'Y'
       ? [-(bounds.min[0] + bounds.max[0]) * 0.5, -bounds.min[1], -(bounds.min[2] + bounds.max[2]) * 0.5]
@@ -295,14 +311,8 @@ export function adaptUsdaForUsdz(
     return shift.map((v) => (Math.abs(v) < 1e-6 ? 0 : v)) as [number, number, number];
   };
 
-  if (rustMatMatch) {
-    const parseRow = (rowStr: string): number[] => rowStr.split(',').map((t) => Number(t.trim()));
-    const worldMat = [
-      parseRow(rustMatMatch[1]),
-      parseRow(rustMatMatch[2]),
-      parseRow(rustMatMatch[3]),
-      parseRow(rustMatMatch[4]),
-    ];
+  if (rustMatMatch && parsedWorldMat) {
+    const worldMat = parsedWorldMat;
     if (config.centerAtOrigin) worldMat[3] = [0, 0, 0, 1];
     const combined = mulMat4(worldMat, delta.mat);
     const shift = computeCenterShift(combined);
@@ -368,5 +378,5 @@ export function adaptUsdaForUsdz(
     }
   }
 
-  return { usda: out, meshCount };
+  return { usda: out, meshCount, warnings };
 }

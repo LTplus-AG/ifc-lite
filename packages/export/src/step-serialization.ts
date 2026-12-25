@@ -331,8 +331,8 @@ export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; n
 
 /** Serialize one STEP value; non-finite numbers become `$` at top level and throw in lists (#5217). */
 export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inList = false): string {
-  if (value === null || value === undefined) return '$';
   const numeric = Boolean(form.real || form.whole || form.number);
+  if (value === null || value === undefined) { if (numeric && inList) form.reject?.(null); return '$'; }
   if (typeof value === 'boolean') {
     if (numeric) { form.reject?.(value); return '$'; }
     return value ? '.T.' : '.F.';
@@ -366,7 +366,7 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
     return serializeValue(value);
   }
   const trimmed = String(value).trim();
-  if (trimmed === '$' || trimmed === '*') return trimmed;
+  if ((trimmed === '$' || trimmed === '*') && !(numeric && inList)) return trimmed;
   if (numeric) {
     if (isCompleteStepNumericLiteral(trimmed)) {
       if (form.whole) return serializeInnerByBase(trimmed, 'INTEGER', form.note);

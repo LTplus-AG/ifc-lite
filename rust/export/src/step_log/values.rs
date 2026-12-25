@@ -164,6 +164,10 @@ fn step_value(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, rejecte
 
 fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, rejected: &mut Option<Value>, in_list: bool, top: bool) -> Result<Option<String>, Unwritable> {
     if value.is_null() {
+        if form.is_numeric() && in_list {
+            *rejected = Some(Value::Null);
+            return Ok(None);
+        }
         return Ok(Some("$".to_string()));
     }
     if let Some(b) = value.as_bool() {
@@ -225,7 +229,7 @@ fn step_value_at(value: &Value, form: Form, to: WriteAs, notes: &mut Notes, reje
     }
     let text = json_to_js_string(value);
     let trimmed = text.trim();
-    if trimmed == "$" || trimmed == "*" {
+    if (trimmed == "$" || trimmed == "*") && !(form.is_numeric() && in_list) {
         return Ok(Some(trimmed.to_string()));
     }
     if form.is_numeric() {

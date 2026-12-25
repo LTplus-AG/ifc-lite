@@ -158,6 +158,44 @@ describe.each(['alone', 'in a merge'] as const)('positional and creation numeric
     expect((stats.warnings ?? []).filter((w) => w.includes('not written'))).toHaveLength(4);
   });
 
+  it('refuses null, $, and * inside numeric lists while keeping whole-slot omissions working', async () => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file('IFC4')).buffer as ArrayBuffer);
+    const view = new MutablePropertyView(null, 'model');
+    view.setExpressIdWatermark(6);
+    view.setPositionalAttribute(5, 0, [1, null, 3]);
+    view.setPositionalAttribute(6, 9, [47, 2.5, '*']);
+    const ptNull = view.createEntity('IfcCartesianPoint', [[1, null, 3]]).expressId;
+    const ptDollar = view.createEntity('IfcCartesianPoint', [[1, '$', 3]]).expressId;
+    const ptStar = view.createEntity('IfcCartesianPoint', [[1, '*', 3]]).expressId;
+    const ptList3d = view.createEntity('IfcCartesianPointList3D', [[[1, 2, 3], [4, null, 6]]]).expressId;
+    const ptWholeNull = view.createEntity('IfcCartesianPoint', [null]).expressId;
+    const siteWholeDollar = view.createEntity('IfcSite', ['5OSuGGYUFyIf0LtE29OSuI', null, 'Whole', null, null, null, null, null, '.ELEMENT.', '$']).expressId;
+
+    const { content, stats } = how === 'alone'
+      ? new StepExporter(store, view).export({ schema: 'IFC4' })
+      : await new MergedExporter([{ id: 'a', name: 'First', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' });
+    const text = new TextDecoder().decode(content);
+
+    expect(text).toContain('#5=IFCCARTESIANPOINT((1.,2.,3.));');
+    expect(text).toContain("#6=IFCSITE('0OSuGGYUFyIf0LtE29OSuI',$,'Site',$,$,$,$,$,.ELEMENT.,(47,22,8),$,$,$,$);");
+    expect(text).toContain(`#${ptNull}=IFCCARTESIANPOINT($);`);
+    expect(text).toContain(`#${ptDollar}=IFCCARTESIANPOINT($);`);
+    expect(text).toContain(`#${ptStar}=IFCCARTESIANPOINT($);`);
+    expect(text).toContain(`#${ptList3d}=IFCCARTESIANPOINTLIST3D($);`);
+    expect(text).toContain(`#${ptWholeNull}=IFCCARTESIANPOINT($);`);
+    expect(text).toContain(`#${siteWholeDollar}=IFCSITE('5OSuGGYUFyIf0LtE29OSuI',$,'Whole',$,$,$,$,$,.ELEMENT.,$);`);
+    expect(text).not.toContain('(1.,$,3.)');
+    expect(text).not.toContain('(1.,*,3.)');
+    expect((stats.warnings ?? []).filter((w) => w.includes('was written as'))).toEqual([]);
+    const prefix = how === 'alone' ? '' : 'First: ';
+    const refused = (stats.warnings ?? []).filter((w) => w.includes('not written'));
+    expect(refused).toHaveLength(6);
+    expect(refused).toContain(`${prefix}entity #${ptNull}: attribute Coordinates not written - null is not a number and the slot is REAL-typed`);
+    expect(refused).toContain(`${prefix}entity #${ptDollar}: attribute Coordinates not written - "$" is not a number and the slot is REAL-typed`);
+    expect(refused).toContain(`${prefix}entity #${ptStar}: attribute Coordinates not written - "*" is not a number and the slot is REAL-typed`);
+    expect(refused).toContain(`${prefix}entity #${ptList3d}: attribute CoordList not written - null is not a number and the slot is REAL-typed`);
+  });
+
   it('refuses { literal } markers in numeric positional, creation and list slots while preserving valid literal strings (#15069)', async () => {
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file('IFC4')).buffer as ArrayBuffer);
     const view = new MutablePropertyView(null, 'model');

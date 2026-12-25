@@ -172,6 +172,51 @@ fn lists_with_non_numeric_text_are_refused_without_leaking_rounding_notes_15069(
 }
 
 #[test]
+fn null_dollar_and_star_inside_numeric_lists_are_refused_while_whole_slot_omissions_work_15069() {
+    let content = file("IFC4", "4.");
+    let log = json!({
+        "mutations": [
+            { "id": "m1", "timestamp": 0, "modelId": "m", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 5, "attributeName": "@0", "newValue": [1, null, 3] },
+            { "id": "m2", "timestamp": 0, "modelId": "m", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 6, "attributeName": "@9", "newValue": [47, 2.5, "*"] },
+            { "id": "m3", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 7, "attributeName": "IfcCartesianPoint" },
+            { "id": "m4", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 8, "attributeName": "IfcCartesianPoint" },
+            { "id": "m5", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 9, "attributeName": "IfcCartesianPoint" },
+            { "id": "m6", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 10, "attributeName": "IfcCartesianPointList3D" },
+            { "id": "m7", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 11, "attributeName": "IfcCartesianPoint" },
+            { "id": "m8", "timestamp": 0, "modelId": "m", "type": "CREATE_ENTITY", "entityId": 12, "attributeName": "IfcSite" }
+        ],
+        "newEntities": [
+            { "expressId": 7, "type": "IfcCartesianPoint", "attributes": [[1, null, 3]] },
+            { "expressId": 8, "type": "IfcCartesianPoint", "attributes": [[1, "$", 3]] },
+            { "expressId": 9, "type": "IfcCartesianPoint", "attributes": [[1, "*", 3]] },
+            { "expressId": 10, "type": "IfcCartesianPointList3D", "attributes": [[[1, 2, 3], [4, null, 6]]] },
+            { "expressId": 11, "type": "IfcCartesianPoint", "attributes": [null] },
+            { "expressId": 12, "type": "IfcSite", "attributes": ["5OSuGGYUFyIf0LtE29OSuI", null, "Whole", null, null, null, null, null, ".ELEMENT.", "$"] }
+        ]
+    });
+    for merge in [false, true] {
+        let (text, warnings) = run_export(&content, "IFC4", log.clone(), merge);
+        assert!(text.contains("#5=IFCCARTESIANPOINT((1.,2.,3.));"), "merge={merge}: {text}");
+        assert!(text.contains("#6=IFCSITE('0OSuGGYUFyIf0LtE29OSuI',$,'Site',$,$,$,$,$,.ELEMENT.,(47,22,8),$,$,$,$);"), "merge={merge}: {text}");
+        assert!(text.contains("#7=IFCCARTESIANPOINT($);"), "merge={merge}: {text}");
+        assert!(text.contains("#8=IFCCARTESIANPOINT($);"), "merge={merge}: {text}");
+        assert!(text.contains("#9=IFCCARTESIANPOINT($);"), "merge={merge}: {text}");
+        assert!(text.contains("#10=IFCCARTESIANPOINTLIST3D($);"), "merge={merge}: {text}");
+        assert!(text.contains("#11=IFCCARTESIANPOINT($);"), "merge={merge}: {text}");
+        assert!(text.contains("#12=IFCSITE('5OSuGGYUFyIf0LtE29OSuI',$,'Whole',$,$,$,$,$,.ELEMENT.,$);"), "merge={merge}: {text}");
+        assert!(!text.contains("(1.,$,3.)") && !text.contains("(1.,*,3.)"), "merge={merge}: {text}");
+        assert!(warnings.iter().all(|w| !w.contains("was written as")), "merge={merge}: {warnings:?}");
+        let prefix = if merge { "Model \"a\": " } else { "" };
+        let refused: Vec<&String> = warnings.iter().filter(|w| w.contains("not written")).collect();
+        assert_eq!(refused.len(), 6, "merge={merge}: {warnings:?}");
+        assert!(warnings.iter().any(|w| *w == format!("{prefix}entity #7: attribute Coordinates not written - null is not a number and the slot is REAL-typed")), "merge={merge}: {warnings:?}");
+        assert!(warnings.iter().any(|w| *w == format!("{prefix}entity #8: attribute Coordinates not written - \"$\" is not a number and the slot is REAL-typed")), "merge={merge}: {warnings:?}");
+        assert!(warnings.iter().any(|w| *w == format!("{prefix}entity #9: attribute Coordinates not written - \"*\" is not a number and the slot is REAL-typed")), "merge={merge}: {warnings:?}");
+        assert!(warnings.iter().any(|w| *w == format!("{prefix}entity #10: attribute CoordList not written - null is not a number and the slot is REAL-typed")), "merge={merge}: {warnings:?}");
+    }
+}
+
+#[test]
 fn literal_markers_are_refused_in_numeric_slots_and_preserved_outside_15069() {
     let content = file("IFC4", "4.");
     let log = json!({

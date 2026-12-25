@@ -15303,7 +15303,7 @@
   },
   {
    "name": "positional-and-created-text-in-number-attributes-is-refused",
-   "why": "#15069: non-numeric text set by position keeps its old value and warns; on entity creation it writes $ and warns; numeric text, $ and * keep working.",
+   "why": "#15069: non-numeric values (including null, $ and * inside numeric lists) keep their old value on positional edits, write $ on creation, and warn; whole-slot $, * and null keep working.",
    "source": "whole-numbers",
    "log": {
     "modelId": "model",
@@ -15471,6 +15471,82 @@
       "type": "CREATE_ENTITY",
       "entityId": 34,
       "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m17",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 35,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m18",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 36,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m19",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 37,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m20",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 38,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m21",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 38,
+      "attributeName": "@0",
+      "newValue": [
+       1,
+       null,
+       3
+      ],
+      "oldValue": null
+     },
+     {
+      "id": "m22",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 39,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m23",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 40,
+      "attributeName": "IfcSite"
+     },
+     {
+      "id": "m24",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 40,
+      "attributeName": "@9",
+      "newValue": [
+       47,
+       2.5,
+       "*"
+      ],
+      "oldValue": null
      }
     ],
     "exportedAt": 0,
@@ -15538,13 +15614,84 @@
         0
        ]
       ]
+     },
+     {
+      "expressId": 35,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        null,
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 36,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        "$",
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 37,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        "*",
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 38,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        1,
+        2,
+        3
+       ]
+      ]
+     },
+     {
+      "expressId": 39,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       null
+      ]
+     },
+     {
+      "expressId": 40,
+      "type": "IfcSite",
+      "attributes": [
+       "2Aa3Bb4Cc5Dd6Ee7Ff8Gg4",
+       "#5",
+       "S",
+       null,
+       null,
+       null,
+       null,
+       null,
+       ".ELEMENT.",
+       [
+        47,
+        22,
+        8
+       ]
+      ]
      }
     ]
    },
    "expected": [
     "ISO-10303-21;",
     "HEADER;",
-    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 13 modifications'),'2;1');",
     "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
     "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
@@ -15583,6 +15730,12 @@
     "#32=IFCBUILDINGSTOREY('<GUID>',#5,'$name',$,$,$,$,$,.ELEMENT.,$);",
     "#33=IFCSTAIRFLIGHT('<GUID>',#5,'F',$,$,$,$,$,5,4,0.17,0.28,$);",
     "#34=IFCCARTESIANPOINT($);",
+    "#35=IFCCARTESIANPOINT($);",
+    "#36=IFCCARTESIANPOINT($);",
+    "#37=IFCCARTESIANPOINT($);",
+    "#38=IFCCARTESIANPOINT((1.,2.,3.));",
+    "#39=IFCCARTESIANPOINT($);",
+    "#40=IFCSITE('<GUID>',#5,'S',$,$,$,$,$,.ELEMENT.,(47,22,8));",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ],
@@ -15596,6 +15749,11 @@
     "entity #33: attribute NumberOfRisers not written - \"many\" is not a number and the slot holds numbers only",
     "entity #33: attribute RiserHeight not written - \"high\" is not a number and the slot is REAL-typed",
     "entity #34: attribute Coordinates not written - \"high\" is not a number and the slot is REAL-typed",
+    "entity #35: attribute Coordinates not written - null is not a number and the slot is REAL-typed",
+    "entity #36: attribute Coordinates not written - \"$\" is not a number and the slot is REAL-typed",
+    "entity #37: attribute Coordinates not written - \"*\" is not a number and the slot is REAL-typed",
+    "entity #38: attribute Coordinates not written - null is not a number and the slot is REAL-typed",
+    "entity #40: attribute RefLatitude not written - \"*\" is not a number and the slot holds numbers only",
     "entity #5: attribute CreationDate not written - \"many\" is not a number and the slot holds numbers only"
    ]
   },

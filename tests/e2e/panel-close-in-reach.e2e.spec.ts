@@ -11,6 +11,7 @@
 import { expect, test } from '@playwright/test';
 import { WORKSPACE_PANELS, type WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
 import type { ViewerState } from '../../apps/viewer/src/store';
+import { packWitness } from './fixtures/palette-access-extension/pack';
 
 declare global { var __ifc_lite_viewer_store__: { getState(): ViewerState }; }
 
@@ -194,6 +195,113 @@ test.describe('narrowest sidebar', () => {
       shortened: true,
       icon: { ...whole, stacked: expect.any(Boolean) },
     });
+  });
+
+  test('populated installed extension actions wrap and ModelSelector keeps its keyboard focus ring visible (#15094)', async ({ page }) => {
+    const packed = await packWitness();
+    const owner = 'org.ifclite.e2e.palette-access';
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => {
+      localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
+      localStorage.setItem('ifc-lite:locale', 'en');
+    });
+    await page.goto('/?lang=en');
+    await page.waitForFunction(() => Boolean(globalThis.__ifc_lite_viewer_store__));
+
+    // Install a real .iflx bundle so Extensions renders its populated row with all 4 actions (including AI Fork).
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('extensions'));
+    const chooserPromise = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await (await chooserPromise).setFiles(packed.upload);
+    const consent = page.getByRole('dialog', { name: `Install ${owner} v1.0.0?`, exact: true });
+    await expect(consent).toBeVisible();
+    await consent.getByRole('button', { name: 'Install', exact: true }).click();
+    await expect(consent).toBeHidden();
+
+    const row = page.locator('[data-detach-root] li').filter({ hasText: owner });
+    await expect(row).toBeVisible();
+    const actionLocator = row.locator('button, [role=switch]');
+    await expect(actionLocator).toHaveCount(4);
+
+    // Ordinary width (1440×900, default sidebar): all 4 actions sit on one line beside the extension id.
+    const normalRow = await row.evaluate((item) => {
+      const idBox = item.querySelector('.font-mono')!.getBoundingClientRect();
+      const boxes = [...item.querySelectorAll<HTMLElement>('button, [role=switch]')].map((el) => el.getBoundingClientRect());
+      const centers = boxes.map((b) => b.top + b.height / 2);
+      return {
+        actionCount: boxes.length,
+        singleActionLine: Math.max(...centers) - Math.min(...centers) <= 2,
+        besideId: Math.min(...boxes.map((b) => b.left)) >= idBox.right - 1,
+      };
+    });
+    expect(normalRow).toEqual({ actionCount: 4, singleActionLine: true, besideId: true });
+    expect((await page.evaluate(readControls)).hidden).toEqual([]);
+
+    // Narrowest sidebar (900×800, 126 px pane): all 4 installed-extension controls stay whole and reachable.
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
+    await expect(row).toBeVisible();
+    const narrowExt = await page.evaluate(readControls);
+    expect(narrowExt.hidden).toEqual([]);
+    const narrowActionsReachable = await row.evaluate((item) => {
+      const root = item.closest('[data-detach-root]')!.getBoundingClientRect();
+      return [...item.querySelectorAll<HTMLElement>('button, [role=switch]')].map((el) => {
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        return b.width > 0 && b.left >= root.left - 1 && b.right <= root.right + 1 && Boolean(hit && el.contains(hit));
+      });
+    });
+    expect(narrowActionsReachable).toEqual([true, true, true, true]);
+
+    // Assistant ModelSelector with a long model name keeps its outer keyboard focus ring unclipped at both widths.
+    await page.evaluate(() => {
+      const store = globalThis.__ifc_lite_viewer_store__.getState();
+      store.setChatActiveModel('claude-sonnet-5-5');
+      store.showWorkspacePanel('assistant');
+    });
+    const selector = page.locator('[data-detach-root] form [role="combobox"]').filter({ hasText: 'Claude Sonnet 5.5' });
+    await expect(selector).toBeVisible();
+
+    for (const mode of ['narrowest', 'normal'] as const) {
+      if (mode === 'normal') {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
+      }
+      await page.locator('[data-detach-root] form select').first().focus();
+      for (let step = 0; step < 5; step++) {
+        await page.keyboard.press('Tab');
+        if (await selector.evaluate((el) => document.activeElement === el)) break;
+      }
+      const focusState = await selector.evaluate((trigger) => {
+        const root = trigger.closest('[data-detach-root]')!;
+        const rootBox = root.getBoundingClientRect();
+        const box = trigger.getBoundingClientRect();
+        const style = getComputedStyle(trigger);
+        const clipped: string[] = [];
+        for (let p = trigger.parentElement; p && root.contains(p); p = p.parentElement) {
+          const ps = getComputedStyle(p);
+          const clip = p.getBoundingClientRect();
+          if (ps.overflowX !== 'visible' && (box.left - clip.left < 1 || clip.right - box.right < 1)) clipped.push(`x:${p.className}`);
+          if (ps.overflowY !== 'visible' && (box.top - clip.top < 1 || clip.bottom - box.bottom < 1)) clipped.push(`y:${p.className}`);
+        }
+        const label = trigger.querySelector<HTMLElement>('span span') ?? trigger.querySelector<HTMLElement>('span');
+        return {
+          focused: document.activeElement === trigger,
+          insideRoot: box.left >= rootBox.left - 1 && box.right <= rootBox.right + 1,
+          hasFocusRing: style.boxShadow !== 'none',
+          labelVisible: Boolean(label && label.clientWidth > 0),
+          clipped,
+        };
+      });
+      expect(focusState, `ModelSelector keyboard focus at ${mode} width`).toEqual({
+        focused: true,
+        insideRoot: true,
+        hasFocusRing: true,
+        labelVisible: true,
+        clipped: [],
+      });
+      expect((await page.evaluate(readControls)).hidden).toEqual([]);
+    }
   });
 
   for (const locale of ['en', 'de', 'fr', 'it', 'ru']) {

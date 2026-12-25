@@ -209,7 +209,7 @@ export function AssistantPanel() {
           event.preventDefault(); submit();
         }} />
       <div className="flex flex-wrap items-center gap-2 min-w-0">
-        <div className="grow shrink basis-35 min-w-0 overflow-hidden"><ModelSelector /></div>
+        <div className="grow shrink basis-35 min-w-0"><ModelSelector /></div>
         {busy ? <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" onClick={cancelAssistant}><Square className="h-3 w-3 mr-1" />{t('assistant.cancel')}</Button>
           : <Button type="submit" size="sm" className="h-7 shrink-0" disabled={!canSend}><Send className="h-3 w-3 mr-1" />{t('assistant.send')}</Button>}
       </div>

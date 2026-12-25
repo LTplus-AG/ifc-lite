@@ -247,8 +247,8 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
           <ul className="divide-y">
             {installed.map((record) => (
               <li key={record.id} className="px-4 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                  <div className="min-w-0 grow basis-24">
                     <div className="font-mono text-xs break-all">{record.id}</div>
                     <div className="mt-0.5 text-2xs text-muted-foreground">
                       {t('extensionsFlavors.extensionsPanel.row.stats', {
@@ -259,7 +259,7 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
                       })}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
                     {ai && <IconButton
                       label={t('extensionsFlavors.extensionsPanel.row.forkAriaLabel', { id: record.id })}
                       tooltip={t('extensionsFlavors.extensionsPanel.row.forkTitle')}

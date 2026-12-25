@@ -10,7 +10,7 @@
  * A site without a location needs both coordinates in one write, so a
  * coordinate entered alone is held here until the other one is entered.
  * Values entered while the authoring runtime still loads wait here too, and
- * are written in order against what is held by then.
+ * are written in one step with what is held by then: all of them or none.
  * Shown only for a model with exactly one IfcSite. Mounted through
  * `georef-diagnosis-gate` (`React.lazy`) with the SDK code it uses.
  */
@@ -18,6 +18,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Landmark } from 'lucide-react';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { posthog } from '@/lib/analytics';
@@ -38,6 +39,15 @@ type SiteValues = Partial<Record<SiteLocationAttribute, number>>;
 type SiteEntry = { owner: string; attribute: SiteLocationAttribute; value: number };
 
 const NOTHING_HELD: SiteValues = {};
+/** A number per loaded store: a model reloaded under the same id has a site of its own. Weak, so a draft keeps no closed model in memory. */
+const storeIds = new WeakMap<IfcDataStore, number>();
+let lastStoreId = 0;
+function siteOwner(store: IfcDataStore, modelId: string, siteId: number): string {
+  const id = storeIds.get(store) ?? ++lastStoreId;
+  storeIds.set(store, id);
+  return `${id}/${modelId}#${siteId}`;
+}
+
 const ATTRIBUTES: readonly SiteLocationAttribute[] = ['RefLatitude', 'RefLongitude', 'RefElevation'];
 
 export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSectionProps) {
@@ -46,7 +56,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
   const view = useViewerStore((s) => s.mutationViews.get(modelId) ?? null);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const [open, setOpen] = useState(false);
-  // A held coordinate belongs to one model's site; it is dropped when the panel shows another.
+  // A held or waiting value belongs to one loaded model's site, and is never shown for or written with another's.
   const [draft, setDraft] = useState<{ owner: string; held: SiteValues; waiting: readonly SiteEntry[] }>({ owner: '', held: NOTHING_HELD, waiting: [] });
   // A write that waited for the runtime reads the draft as it is then, not as it was when the value was entered.
   const latest = useRef(draft);
@@ -57,7 +67,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
   // mutationVersion: the view's positional edits change in place, so identity alone would not re-read them.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const site = useMemo(() => (store ? readSiteLocation(store, view) : null), [store, view, mutationVersion]);
-  const owner = site ? `${modelId}#${site.siteId}` : '';
+  const owner = store && site ? siteOwner(store, modelId, site.siteId) : '';
   const pending: SiteValues = { ...(draft.owner === owner ? draft.held : NOTHING_HELD) };
   for (const entry of draft.waiting) if (entry.owner === owner) pending[entry.attribute] = entry.value;
 
@@ -73,26 +83,27 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
     withGeorefMutationRuntime(modelId, t, () => {
       const entries = takeWaiting();
       if (entries.length === 0) return; // written together with an earlier value
-      let held = latest.current.owner === owner ? latest.current.held : NOTHING_HELD;
-      let incomplete = false;
-      for (const entry of entries) {
-        const input = { ...held, [entry.attribute]: entry.value };
-        const outcome = writeSiteLocation(modelId, { siteId: site.siteId, ...input });
-        if (outcome.ok) {
-          held = NOTHING_HELD;
-          incomplete = false;
-          posthog.capture('georeference_set', { method: 'site_field', field: entry.attribute });
-        } else if (outcome.code === 'MISSING_INPUT') {
-          held = input;
-          incomplete = true;
-        } else {
-          toast.error(t('properties.georef.site.writeRefused', { message: shownRefusal(outcome.refusal, t) }));
-        }
+      if (useViewerStore.getState().models.get(modelId)?.ifcDataStore !== store) {
+        toast.error(t('properties.georef.changeNotSaved')); // replaced since this row was drawn
+        return;
       }
-      updateDraft({ owner, held });
-      if (incomplete) toast.info(t('properties.georef.site.needsBoth'));
+      const held = latest.current.owner === owner ? latest.current.held : NOTHING_HELD;
+      const values: SiteValues = { ...held };
+      for (const entry of entries) values[entry.attribute] = entry.value;
+      const outcome = writeSiteLocation(modelId, { siteId: site.siteId, ...values });
+      if (outcome.ok) {
+        updateDraft({ owner, held: NOTHING_HELD });
+        for (const field of new Set(entries.map((entry) => entry.attribute))) {
+          posthog.capture('georeference_set', { method: 'site_field', field });
+        }
+      } else if (outcome.code === 'MISSING_INPUT') {
+        updateDraft({ owner, held: values });
+        toast.info(t('properties.georef.site.needsBoth'));
+      } else {
+        toast.error(t('properties.georef.site.writeRefused', { message: shownRefusal(outcome.refusal, t) }));
+      }
     }, { onDropped: takeWaiting });
-  }, [modelId, owner, site, t, updateDraft]);
+  }, [modelId, owner, site, store, t, updateDraft]);
 
   if (!site) return null;
   const shown = (attribute: SiteLocationAttribute) => pending[attribute] ?? site.values[attribute];

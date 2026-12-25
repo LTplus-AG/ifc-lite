@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { reprojectPointToLatLon, reprojectToLatLon, resolveProjection, type LatLon } from '@/lib/geo/reproject';
 import { getEffectiveAxisScales, resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
@@ -16,14 +16,14 @@ import type { TranslationKey } from '@/i18n';
  * same unit/factor policy as reprojection, rather than treating Scale=1 alone
  * as physical identity (#6698). */
 function isNeutralMapOperation(conversion: MapConversion, crs: ProjectedCRS, lengthUnitScale: number): boolean {
-  const axis = conversion.xAxisAbscissa ?? 1;
+  const [abscissa, ordinate] = mapAxisPair(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   const values = [conversion.scale, conversion.factorX, conversion.factorY, conversion.factorZ, crs.mapUnitScale];
-  if (!Number.isFinite(axis) || axis !== 1 || !Number.isFinite(lengthUnitScale) || lengthUnitScale <= 0
+  if (abscissa !== 1 || !Number.isFinite(lengthUnitScale) || lengthUnitScale <= 0
     || (crs.mapUnitScale !== undefined && crs.mapUnitScale <= 0)
     || values.some(value => value !== undefined && (!Number.isFinite(value) || value <= 0))) return false;
   const scales = getEffectiveAxisScales(conversion, resolveMapUnitToMetreScale(crs.mapUnitScale, lengthUnitScale), lengthUnitScale);
   return conversion.eastings === 0 && conversion.northings === 0 && conversion.orthogonalHeight === 0
-    && (conversion.xAxisOrdinate ?? 0) === 0
+    && ordinate === 0
     && scales.x === 1 && scales.y === 1 && scales.z === 1;
 }
 

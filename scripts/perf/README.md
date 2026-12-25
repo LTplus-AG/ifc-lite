@@ -1960,6 +1960,20 @@ protocol, including finalisation after its fragment collection has been emptied.
 Keep negative visibility/UI-flag results so future changes do not reintroduce
 a gate that only appears to leave the critical window.
 
+## Floor plan snapping skips distant linework (#15259)
+
+**Placement verdict: keep one flat bounds scan for a reused plan cut.** Dental
+Clinic slab placement spent most of its pointer handling re-reading segments
+that could never snap. A bounds scan before candidate collection cleared the
+target on the original cut, so the grid prototype was unnecessary. Sketch-size
+inputs kept the direct scan.
+
+The bounds belong to the immutable cut snapshot, and the source builds them
+only after reuse. Keep the endpoint, midpoint and edge passes in their original
+order for ties. A free pointer can reject by bounds, while locked or inferred
+snaps may need distant geometry. Keep the original distance test as the final
+check, including at the snap radius and at large coordinate magnitudes.
+
 ## Presentation-layer membership follows the selected shape (#9273)
 
 **Selection query verdict: remove the model-wide ownership scan.** The hierarchy's

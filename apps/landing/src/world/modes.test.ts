@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { drew, driver, Engine, pass, slow } from './test/slow.js';
+import { drew, driver, Engine, FILES, pass, slow } from './test/slow.js';
 
 test('the page is told which way of drawing is chosen and which one is there to see', async () => {
   driver.takes = 500;
@@ -64,6 +65,29 @@ test('another way of drawing waits for its shaders, also when it is chosen befor
     canvas.dispatchEvent(new Event('webglcontextrestored'));
     await pass(frame, 9000);
     assert.deepEqual(there(), [mode, mode, true, true, []], `after the card was lost, reduced motion: ${reducedMotion}`);
+    engine.dispose();
+    await pass(frame, 500);
+  }
+});
+
+test('a chosen way of drawing is kept when the visitor leaves the level before it is ready for it', async () => {
+  for (const mode of ['drawing', 'mesh'] as const) {
+    driver.takes = 400;
+    const { canvas, renderer, frame } = testPage();
+    slow(renderer);
+    // There is nothing to see at the goal for a while, so the picture is still that of the level left behind.
+    globalThis.fetch = () => new Promise(() => undefined);
+    const goal = 6;
+    FILES.set(STOPS[goal].id, 3000);
+    const engine = new Engine(canvas, renderer, { start: 1, quality: 'high' });
+    await pass(frame, 12_000);
+    engine.setMode(mode);
+    await pass(frame, 60);
+    engine.setPosition(goal);
+    const told = new Set<string>();
+    await pass(frame, 9000, () => { told.add(engine.state.mode); });
+    assert.deepEqual([...told], [mode]);
+    assert.deepEqual([engine.state.stop, engine.state.shown], [goal, mode]);
     engine.dispose();
     await pass(frame, 500);
   }

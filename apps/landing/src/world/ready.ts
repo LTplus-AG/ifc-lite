@@ -43,8 +43,9 @@ export class Ready {
       made.state = 'ready';
       this.again();
     }, (error: unknown) => {
-      made.state = 'failed';
+      // Given up because the visitor has left, not because it cannot be drawn: that would take a chosen way of drawing back.
       if (turn.signal?.aborted) return;
+      made.state = 'failed';
       console.warn('[world] a part of the picture stays away, its shaders are not ready', error);
       failed?.(error);
       // Whoever waits for it finds that out with the next picture.

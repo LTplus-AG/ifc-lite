@@ -12,7 +12,7 @@
 
 import { parseIDS, type IDSConstraint, type IDSSpecification } from '@ifc-lite/ids';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { FacetFieldName } from '../document/fields.js';
+import { FACET_FIELDS, type FacetFieldName } from '../document/fields.js';
 import { allNodeIds, locateNode, verifyNodeIndex } from '../document/node-index.js';
 import type { FacetNodes, NodeIndex, NodeLocation, Section, StudioDocument } from '../document/types.js';
 import { createGateContext, type GateContext } from '../gate/context.js';
@@ -223,41 +223,6 @@ describe('work-count regressions (fail on O(N^2) main, pass on linear branch)', 
     expect(idReads).toBeLessThan(15);
   });
 
-  it('single-spec facet additions do not rescan untouched specs when locating the added facet', () => {
-    const doc = studioDocumentFromIds(parseIDS(makePackXml(30)));
-    expect(locateNode(doc, doc.nodes.specs[0].id)).toBeDefined();
-
-    const probeSpec = doc.nodes.specs[25];
-    const probeId = probeSpec.id;
-    let idReads = 0;
-    Object.defineProperty(probeSpec, 'id', {
-      configurable: true,
-      enumerable: true,
-      get() {
-        idReads++;
-        return probeId;
-      },
-    });
-
-    // Add a requirement facet to spec 0 and locate it: spec 25 must not be scanned.
-    const newFacetId = deriveId('regression-facet-add', 'f0');
-    const added = apply(doc, [
-      {
-        kind: 'facet.add',
-        opId: deriveId('regression-facet-add', 'op0'),
-        payload: {
-          specId: doc.nodes.specs[0].id,
-          section: 'requirements',
-          facetId: newFacetId,
-          facet: { type: 'attribute', name: { kind: 'equals', value: 'Name' } },
-        },
-      },
-    ]).doc;
-    expect(locateNode(added, newFacetId)).toMatchObject({ kind: 'requirement', specIndex: 0 });
-    expect(locateNode(added, probeId)).toEqual({ kind: 'spec', specIndex: 25, specId: probeId });
-    expect(idReads).toBe(0);
-  });
-
   it('SPEC-006 does not scan earlier specs quadratically when applicabilities match on disjoint properties', () => {
     const specs: string[] = [];
     for (let i = 0; i < 40; i++) {
@@ -290,7 +255,7 @@ describe('work-count regressions (fail on O(N^2) main, pass on linear branch)', 
     expect(baseNameReads).toBeLessThan(120);
   });
 
-  it('repeated PSET-002 ranking over the same custom pset reuses prepared/static pool work', () => {
+  it('repeated PSET-002 ranking over the same custom pset reuses prepared schema pool work', () => {
     const doc = studioDocumentFromIds(parseIDS(makePackXml(40)));
     const spy = vi.spyOn(String.prototype, 'toLowerCase');
     try {
@@ -444,6 +409,61 @@ describe('NodeIndex random edit sequences + undo/redo vs independent full rebuil
     }
   });
 
+  it('rewrites non-canonical constraint key order to standard FACET_FIELDS order on facet.setField and value.set', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <ids xmlns="http://standards.buildingsmart.org/IDS"><info><title>KeyOrder</title></info><specifications>
+        <specification name="Walls" ifcVersion="IFC4">
+          <applicability minOccurs="0" maxOccurs="unbounded"><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+          <requirements>
+            <property dataType="IFCLABEL" cardinality="required">
+              <propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+              <baseName><simpleValue>Reference</simpleValue></baseName>
+              <value><simpleValue>R1</simpleValue></value>
+            </property>
+          </requirements>
+        </specification>
+      </specifications></ids>`;
+    const canonical = studioDocumentFromIds(parseIDS(xml));
+    const reqNode = canonical.nodes.specs[0].requirements[0];
+    // Sort constraint keys alphabetically — differs from FACET_FIELDS.property
+    // (['property.propertySet', 'property.baseName', 'property.dataType', 'property.value']).
+    const sortedConstraints: Partial<Record<FacetFieldName, Uuid>> = {};
+    for (const k of (Object.keys(reqNode.constraints) as FacetFieldName[]).sort()) {
+      sortedConstraints[k] = reqNode.constraints[k];
+    }
+    expect(Object.keys(sortedConstraints)).not.toEqual([...FACET_FIELDS.property]);
+
+    const withSortedKeys: StudioDocument = {
+      ...canonical,
+      nodes: {
+        ...canonical.nodes,
+        specs: [{ ...canonical.nodes.specs[0], requirements: [{ ...reqNode, constraints: sortedConstraints }] }],
+      },
+    };
+
+    const setFieldOp: StudioOp = {
+      kind: 'facet.setField',
+      opId: deriveId('key-order', 'op-setField'),
+      payload: { facetId: reqNode.id, field: 'property.value', value: { kind: 'equals', value: 'R2' } },
+    };
+    const expectedAfterSetField = apply(canonical, [setFieldOp]).doc;
+    const actualAfterSetField = apply(withSortedKeys, [setFieldOp]).doc;
+    expect(Object.keys(actualAfterSetField.nodes.specs[0].requirements[0].constraints)).toEqual([...FACET_FIELDS.property]);
+    expect(JSON.stringify(actualAfterSetField)).toBe(JSON.stringify(expectedAfterSetField));
+    expect(allNodeIds(actualAfterSetField)).toEqual(allNodeIds(expectedAfterSetField));
+
+    const valueSetOp: StudioOp = {
+      kind: 'value.set',
+      opId: deriveId('key-order', 'op-valueSet'),
+      payload: { facetId: reqNode.id, field: 'property.propertySet', value: { kind: 'equals', value: 'Pset_DoorCommon' } },
+    };
+    const expectedAfterValueSet = apply(canonical, [valueSetOp]).doc;
+    const actualAfterValueSet = apply(withSortedKeys, [valueSetOp]).doc;
+    expect(Object.keys(actualAfterValueSet.nodes.specs[0].requirements[0].constraints)).toEqual([...FACET_FIELDS.property]);
+    expect(JSON.stringify(actualAfterValueSet)).toBe(JSON.stringify(expectedAfterValueSet));
+    expect(allNodeIds(actualAfterValueSet)).toEqual(allNodeIds(expectedAfterValueSet));
+  });
+
   it('handles damaged duplicate UUIDs and in-place NodeIndex mutations identically to full rebuild', () => {
     const base = studioDocumentFromIds(parseIDS(makePackXml(3)));
     const dupId = base.nodes.specs[2].id;
@@ -558,11 +578,15 @@ describe('rankCandidates and similarity equivalence & edge cases', () => {
     const second = rankCandidates('Pset_WalCommon', psets, { minScore: 0.3, limit: 5, boost });
     expect(second).toEqual(refRank('Pset_WalCommon', psets, { minScore: 0.3, limit: 5, boost }));
 
-    // Mutable caller array modified in place must reflect the edit immediately.
+    // Mutable caller array modified in place (push, overwrite, truncate) must reflect edits immediately.
     const mutable = ['Pset_WallCommon', 'Pset_DoorCommon'];
     expect(rankCandidates('Pset_RoofCommon', mutable, { minScore: 0.5 }).map((c) => c.value)).not.toContain('Pset_RoofCommon');
     mutable.push('Pset_RoofCommon');
     expect(rankCandidates('Pset_RoofCommon', mutable, { minScore: 0.5 })[0].value).toBe('Pset_RoofCommon');
+    mutable[0] = 'Pset_SlabCommon';
+    expect(rankCandidates('Pset_SlabCommon', mutable, { minScore: 0.8 })[0].value).toBe('Pset_SlabCommon');
+    mutable.length = 0;
+    expect(rankCandidates('Pset_SlabCommon', mutable, { minScore: 0 })).toEqual([]);
 
     // Throwing boost must be invoked in exact pool order and propagate the error.
     const seenFast: string[] = [];

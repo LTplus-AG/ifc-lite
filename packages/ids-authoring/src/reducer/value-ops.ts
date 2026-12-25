@@ -83,7 +83,7 @@ function applyConstraint(
   const nextKeys = Object.keys(constraints) as FacetFieldName[];
   const sameNodes =
     prevKeys.length === nextKeys.length &&
-    nextKeys.every((k) => item.nodes.constraints[k] === constraints[k]);
+    nextKeys.every((k, i) => prevKeys[i] === k && item.nodes.constraints[k] === constraints[k]);
   return {
     doc: replaceItem(doc, loc, { ...item, facet, nodes: sameNodes ? item.nodes : { id: facetId, constraints } }),
     inverse,

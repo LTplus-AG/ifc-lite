@@ -9,7 +9,7 @@
  */
 
 import type { IDSFacet, IDSRequirement, IDSSpecification } from '@ifc-lite/ids';
-import { facetAt, facetNodesAt, locateFacet, locateSpec, replaceSpecNodes, type FacetLocation } from '../document/node-index.js';
+import { facetAt, facetNodesAt, locateFacet, locateSpec, type FacetLocation } from '../document/node-index.js';
 import type { FacetNodes, Section, SpecNodes, StudioDocument } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
 
@@ -72,7 +72,7 @@ export function setSpec(doc: StudioDocument, index: number, spec: IDSSpecificati
   return {
     ...doc,
     ids: { ...doc.ids, specifications: replaceAt(doc.ids.specifications, index, spec) },
-    nodes: replaceSpecNodes(doc.nodes, index, nodes),
+    nodes: doc.nodes.specs[index] === nodes ? doc.nodes : { ...doc.nodes, specs: replaceAt(doc.nodes.specs, index, nodes) },
   };
 }
 

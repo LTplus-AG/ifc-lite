@@ -138,6 +138,7 @@ export function collectModifications(
     const renamedOwners = new Set<number>();
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
+    const deletedPropertySets = new Map<number, Set<string>>();
     const effectiveChanges = mutationView.getEffectiveChanges?.() ?? [];
     const changedSets = new Set(effectiveChanges.filter(change => change.setName !== undefined && change.setGlobalId === undefined)
       .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
@@ -156,6 +157,9 @@ export function collectModifications(
       // The journal keeps an undone edit. Its set stays as the file has it, unless the overlay still changes it (#15105).
       if (mutation.undone && !changedSets.has(setKey(isQuantity, mutation.entityId, mutation.psetName))
         && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;
+      if (!mutation.undone && mutation.type === 'DELETE_PROPERTY_SET') {
+        addSetTarget(deletedPropertySets, mutation.entityId, mutation.psetName);
+      }
       if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 
       const targetMap = isQuantity ? entityQuantMutations : entityPropMutations;
@@ -191,7 +195,7 @@ export function collectModifications(
     collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, deletedPropertySets },
       ctx.propertySetContext(),
     );
 

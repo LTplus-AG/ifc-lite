@@ -7,6 +7,7 @@
  * in glass, haze). Everything that leaves the ground when the storeys part shares one displacement, `raise()`.
  */
 import anchors from '../../../../world/anchors.json';
+import { DIRECTIONS } from '../../shaders/common.js';
 import { Color, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, type Texture, Vector2, Vector3 } from 'three';
 
 /** Shared by all materials of one level; the level changes the values, never the objects. */
@@ -71,6 +72,7 @@ void place(vec3 p, float part) {
 }`;
 
 const FRAGMENT = /* glsl */ `
+${DIRECTIONS}
 uniform vec3 hazeColor;
 varying vec3 vWorld;
 varying float vSolid, vSunk;
@@ -92,7 +94,7 @@ void plan(vec3 light) { if (sunk() && light.r < 3.0 * light.g) discard; }
 /** held, where feet, hems and the last centimetres of walls go too: only what lies flat stays, from lowest up. */
 float staying(float lowest) {
   if (there >= 1.0 || vWorld.y > base || vWorld.y < base - 0.06) return held();
-  vec3 up = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  vec3 up = facet(vWorld, vec3(0.0));
   return vWorld.y > lowest && abs(up.y) > 0.9 ? 1.0 : there;
 }
 void thin() {
@@ -227,7 +229,7 @@ varying vec2 vUv;
 void main() {
   thin();
   vec4 leaf = texture2D(cutout, vUv);
-  float level = max(0.0, log2(max(fwidth(vUv.x), fwidth(vUv.y)) * float(textureSize(cutout, 0).x)));
+  float level = max(0.0, log2(max(max(fwidth(vUv.x), fwidth(vUv.y)), 1e-9) * float(textureSize(cutout, 0).x)));
   float cover = clamp((leaf.a * (1.0 + level * dense) - 0.45) / max(fwidth(leaf.a), 0.08) + 0.5, 0.0, 1.0);
   if (cover < 0.06) discard;
   gl_FragColor = vec4(veil(unpack(vLight, scale) * mix(vec3(1.0), glow, above) * leaf.rgb * 2.0), cover);
@@ -253,11 +255,11 @@ vec2 hash(float n) { return fract(sin(vec2(n * 12.9898 + 1.0, n * 78.233 + 2.0))
 void main() {
   thin();
   vec3 toEye = normalize(cameraPosition - vWorld);
-  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  vec3 n = facet(vWorld, toEye);
   if (dot(n, toEye) < 0.0) n = -n;
-  float facing = clamp(dot(n, toEye), 0.0, 1.0);
+  float straight = clamp(dot(n, toEye), 0.0, 1.0);
   vec2 lean = hash(floor(vPane + 0.5)) * 0.014 + 0.0035 * vec2(sin(vWorld.y * 1.9 + vPane), sin((vWorld.x + vWorld.z) * 2.3 + vPane * 2.0));
-  vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), n));
+  vec3 side = headed(cross(vec3(0.0, 1.0, 0.0), n), vec3(1.0, 0.0, 0.0));
   n = normalize(n + side * lean.x + vec3(0.0, lean.y, 0.0));
   // The mirrored world is a panorama taken in front of the house; a point fifty metres out gives it some depth.
   vec3 ray = reflect(-toEye, n);
@@ -267,7 +269,7 @@ void main() {
   vec2 dx = dFdx(at), dy = dFdy(at);
   dx.x -= floor(dx.x + 0.5);
   dy.x -= floor(dy.x + 0.5);
-  float one = 0.043 + 0.957 * pow(1.0 - facing, 5.0);
+  float one = 0.043 + 0.957 * pow(1.0 - straight, 5.0);
   float share = 1.0 - pow(1.0 - one, 4.0);
   // The panorama has haze where hills stand across the lake. With less of it the panes are as bright as in the still.
   gl_FragColor = vec4(textureGrad(mirror, at, dx, dy).rgb * scale * share * 0.7, 1.0 - (1.0 - share) * 0.83) * held();

@@ -183,7 +183,7 @@ void main() {
     fine = texture2D(leafMap, at);
     if (vCard > 0.5 && fine.a < 0.40 * detail && length(vUv - 0.5) > 0.16) discard;
   }
-  vec3 normal = normalize(normalize(vOut) + vec3(0.0, 0.25, 0.0));
+  vec3 normal = normalize(headed(vOut, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.25, 0.0));
   float clump = texture2D(noiseMap, vMetres.xz * 0.37 + vMetres.y * 0.23).r;
   float dapple = texture2D(noiseMap, vMetres.xz * 0.93 - vMetres.y * 0.61).g;
   float tone = mix(0.42, 1.30, leaf.r) * (0.62 + 0.48 * clump + 0.30 * dapple);

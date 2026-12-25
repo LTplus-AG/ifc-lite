@@ -117,7 +117,8 @@ vec3 skyColour(vec3 ray) {
   vec3 line = horizon * mix(0.85, 1.12, toward) * mix(vec3(1.0), vec3(1.0, 0.76, 0.50), dawn) + glow * (0.10 + 0.09 * dawn + 0.55 * toward * toward);
   vec3 colour = mix(line, upper, 1.0 - exp(-up * mix(22.0 + 16.0 * dawn, 13.0 + 9.0 * dawn, toward)));
   // The rose belt between the bright line and the deep blue, opposite a low sun.
-  colour += vec3(0.040, 0.013, 0.014) * exp(-pow((up - 0.050) / 0.040, 2.0)) * (1.0 - toward) * dawn;
+  float belt = (up - 0.050) / 0.040;
+  colour += vec3(0.040, 0.013, 0.014) * exp(-belt * belt) * (1.0 - toward) * dawn;
   float close = max(dot(ray, normalize(toSun + vec3(0.0, 0.015, 0.0))), 0.0);
   return colour + glow * (0.55 * pow(close, 9.0) + 1.3 * pow(close, 260.0)) * exp(-up * 6.0);
 }
@@ -133,11 +134,12 @@ vec3 deepWater() {
  */
 float sunOnWater(vec3 ray, vec2 wave, float spread) {
   vec3 halfway = normalize(toSun - ray);
-  vec2 lean = halfway.xz / max(halfway.y, 0.05) - wave;
+  float upright = max(halfway.y, 0.05);
+  vec2 lean = halfway.xz / upright - wave;
   float mirrors = exp(-dot(lean, lean) / (2.0 * spread)) / (6.2832 * spread);
-  float grazing = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(halfway, toSun)), 5.0);
+  float grazing = 0.02 + 0.98 * pow(1.0 - clamp(dot(halfway, toSun), 0.0, 1.0), 5.0);
   // Rolls off instead of clipping, so the path keeps its grain where it is brightest.
-  float light = 0.785 * grazing * mirrors / (pow(halfway.y, 4.0) * max(0.16, -ray.y));
+  float light = 0.785 * grazing * mirrors / (pow(upright, 4.0) * max(0.16, -ray.y));
   return 0.62 * light / (light + 0.9);
 }
 

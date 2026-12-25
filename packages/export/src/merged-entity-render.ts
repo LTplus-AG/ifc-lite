@@ -112,6 +112,9 @@ export function renderMergedEntity(
   }
 
   if (converting) {
+    if (targetSchema === 'IFC2X3' && entityRef.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES') {
+      finalText = enums.relationSets.stage(finalText, localId + offset, remapIds ? Number.MAX_SAFE_INTEGER : undefined);
+    }
     const converted = convertStepLine(
       finalText, sourceSchema, targetSchema, undefined, slotFill, undefined, ifc4Slots, enums,
       remapIds ? Number.MAX_SAFE_INTEGER : undefined,
@@ -192,8 +195,11 @@ export function finishMergedEntityLines(
     setup.keptContexts,
   );
   setup.minted.appendTo(allEntityLines);
-  enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
+  const next = enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
   for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
+    normalizeWarnings.add(warning);
+  }
+  for (const warning of enums.relationSets.finish(allEntityLines, next, Number.MAX_SAFE_INTEGER).warnings) { // after the folds of whole relations
     normalizeWarnings.add(warning);
   }
   const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);

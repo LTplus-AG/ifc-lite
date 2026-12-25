@@ -116,12 +116,25 @@ describe('MergedExporter: a relation over several sets in IFC2X3 (#14665)', () =
     expect(relations(new MergedExporter(copies).export({ schema: 'IFC2X3' }).content)).toHaveLength(3);
   });
 
-  it('names two sets of one name that change places', async () => {
-    // Wall 2 names #22 first, so its relation takes it for wall 1 too, ahead of the set #12 of wall 1.
+  it('uses a later relation when that keeps the order of sets with one name', async () => {
     const input = await model('IFC4', '#22', 1, '(#2)', '(#1),IFCPROPERTYSETDEFINITIONSET((#12,#22))', 'Pset_A');
+    const single = new StepExporter(input.dataStore).export({ schema: 'IFC2X3' });
+    const merged = new MergedExporter([input]).export({ schema: 'IFC2X3' });
+    const found = relations(merged.content);
+    expect(found).toEqual(relations(single.content));
+    expect(found.map(([, owners, set]) => [owners, set])).toEqual([
+      ['Wall 1', 'Pset_A'],
+      ['Wall 2,Wall 1', 'Pset_A'],
+    ]);
+    expect(merged.stats.warnings.join('\n')).not.toContain('changed places');
+  });
+
+  it('names two sets of one name that change places', async () => {
+    // The two walls read the same two sets in opposite orders.
+    const input = await model('IFC4', '(#12,#22)', 1, '(#1)', '(#2),IFCPROPERTYSETDEFINITIONSET((#22,#12))', 'Pset_A');
     const { stats } = new MergedExporter([input]).export({ schema: 'IFC2X3' });
     expect(stats.warnings.filter(warning => warning.includes('changed places'))).toEqual([
-      'IFC2X3 lets only one relation name a set, so the property sets named "Pset_A" changed places on #1. All of them were written, but an edit by that name can now reach a different one.',
+      'IFC2X3 lets only one relation name a set, so the property sets named "Pset_A" changed places on #2. All of them were written, but an edit by that name can now reach a different one.',
     ]);
   });
 });

@@ -27,7 +27,8 @@ import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.j
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { attrNameTable, convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { rulesFor } from './schema-converter-value-forms.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
+import { definitionForContentKey } from './schema-converter-relation-sets.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { sourceTimeScale } from './schema-project-time-unit.js';
 import { forEachExpressRef } from './step-ref-scan.js';
@@ -165,7 +166,9 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     try {
       const enums = mergedEnums(targetSchema);
       enums.forms.durations.upgradeScale = origin.timeScale;
-      const converted = convertStepLine(
+      const definition = targetSchema === 'IFC2X3' && type === 'IFCRELDEFINESBYPROPERTIES'
+        ? definitionForContentKey(text) : null;
+      let converted = convertStepLine(
         text,
         sourceSchema,
         targetSchema,
@@ -177,6 +180,10 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
         Number.MAX_SAFE_INTEGER,
       );
       if (converted === null) return null;
+      if (definition !== null) {
+        converted = replaceStepArgument(converted, 5, definition, Number.MAX_SAFE_INTEGER);
+        if (converted === null) return null;
+      }
       // Only finish upgrades. Downgraded dates stay strings, and downgraded durations are already in seconds.
       text = sourceSchema === 'IFC2X3' ? finishTemporalValues(converted, enums, origin) : converted;
     } catch {

@@ -12,7 +12,7 @@
 import { getElementQuantityName, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 import { attributeEdit } from './step-native-set-record.js';
 import { homesInOrder } from './step-relation-homes.js';
-import type { DefinedRelation } from './step-relation-splits.js';
+import { setLabel, type DefinedRelation } from './relation-set-settlement.js';
 
 /** A relation in the order it is written, with what it named before the merge. */
 export interface MergedRelation {
@@ -42,14 +42,13 @@ const NAMED_ELEMENTS = 10;
  * every relation written, in file order.
  */
 export function settleSetOrder<T extends { readonly home: SetHomes }>(
-  ctx: PropertySetContext,
+  nameOf: (setId: number) => string | null,
   merged: readonly MergedRelation[],
   all: () => Iterable<MergedRelation>,
   settle: (wanted: ReadonlyMap<number, number>) => T,
 ): { readonly settled: T; readonly warnings: { message: string; elements: readonly number[] }[] } {
   let settled = settle(new Map());
   let relations: readonly MergedRelation[] | undefined;
-  const nameOf = setNames(ctx);
   const swapsOf = ({ home }: T): Swap[] => {
     const affected = movedElements(merged, home);
     return affected.size === 0 ? [] : swappedSets(merged, home, relations ??= [...all()], affected, nameOf);
@@ -119,14 +118,14 @@ function swappedSets(
 }
 
 /** What the message calls the sets with the name of `setId`; `null` for a set without one. */
-function setNames(ctx: PropertySetContext): (setId: number) => string | null {
+export function setNames(ctx: PropertySetContext): (setId: number) => string | null {
   const names = new Map<number, string | null>();
   return setId => {
     let name = names.get(setId);
     if (name === undefined) {
       const property = getPropertySetName(ctx, setId);
       const quantity = property === null ? getElementQuantityName(ctx, setId) : null;
-      name = property !== null ? `property sets named "${property}"` : quantity !== null ? `quantity sets named "${quantity}"` : null;
+      name = property !== null ? setLabel('property', property) : quantity !== null ? setLabel('quantity', quantity) : null;
       names.set(setId, name);
     }
     return name;

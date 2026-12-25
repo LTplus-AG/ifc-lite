@@ -13,6 +13,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
+import type { MeshData } from '@ifc-lite/geometry';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import type { CopcLodNode } from '@ifc-lite/pointcloud';
 import type { DeviationDistances, Renderer } from '@ifc-lite/renderer';

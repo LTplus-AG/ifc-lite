@@ -19,4 +19,8 @@ export const modelLoadEn = {
   'modelLoad.storedClosed': 'Nothing was moved because “{model}” was closed or opened again in the meantime.',
   'modelLoad.storedUnreadable': '“{model}” stays where it was because some of its shapes could not be read. If an appearance preview is open, apply or cancel it first. Otherwise open the file again.',
   'modelLoad.storedTooLarge': '“{model}” stays where it was because there is not enough memory for its shapes. Close other models and tabs, then try again.',
+  'modelLoad.placementChanged': 'Nothing was moved because the position of the models changed in the meantime. Please try again.',
+  'modelLoad.addedModelRemoved': '“{added}” was closed again because it could not be brought into one position with the other models. {reason}',
+  'modelLoad.savedPositionHeldBack': '“{model}” was opened without its saved position, because the tab closed the last time it was being applied. The position is still saved.',
+  'modelLoad.savedPositionApply': 'Apply saved position',
 } as const;

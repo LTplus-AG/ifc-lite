@@ -7,8 +7,12 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import { isLoading } from '@/lib/model-placement/old-records';
+import { isZeroRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { noteSavedTurn, savedTurnWasCutShort } from '@/lib/model-placement/saved-turn-attempt';
 import type { ModelPlacement, PlacementState } from '@/lib/model-placement/state';
-import { equalTranslation } from '@/lib/model-placement/translation';
+import { equalTranslation, ZERO_TRANSLATION } from '@/lib/model-placement/translation';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
+import { StoredModelChangeRefused, withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
 import { subscribeUnsavedPlacementNotice } from './unsavedPlacementNotice';
 
@@ -16,6 +20,22 @@ import { subscribeUnsavedPlacementNotice } from './unsavedPlacementNotice';
 function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: PlacementState, previous: PlacementState): boolean {
   return equalTranslation(then.translation, now.translation) && then.rotation.angle === now.rotation.angle && then.locked === now.locked &&
     state.undo.length === previous.undo.length && state.undo.at(-1)?.id === previous.undo.at(-1)?.id;
+}
+
+/** The place of a model that stands as it was opened, because its saved heading is not in effect. Nothing is saved for it. */
+const asOpened = (unread: 'loading' | 'failed'): ModelPlacement => ({ translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION, locked: false, unread });
+
+/** Whether the place saved for a model in the frame it stands in now, if any, only moves it. */
+function savedWithoutHeading(id: string): boolean {
+  const state = useViewerStore.getState(), placements = new Map(state.modelPlacement.placements);
+  placements.delete(id); // a model that has a place is not looked up
+  try {
+    const saved = restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: { ...state.modelPlacement, placements } }).get(id);
+    return saved !== undefined && isZeroRotation(saved.rotation);
+  } catch (error) {
+    console.warn('[Reposition] The saved place was not read:', error);
+    return false;
+  }
 }
 
 export function useModelPlacementPersistence(): void {
@@ -57,7 +77,61 @@ export function useModelPlacementPersistence(): void {
       if (place) written.current.set(id, { place, record });
     }
   }, []);
-  useEffect(() => {
+  /** Puts models in the places saved for them. */
+  const restore = useCallback((): void => {
+    /**
+     * A saved heading turns the model's shapes, and a reopened model's are still in its stored copy (#14787). They are
+     * read first; until then the model stands as it was opened and its place cannot be changed. Then what is saved for
+     * the frame of that moment is looked up again. If the frame has become another one and nothing is saved for it, the
+     * model takes the place it was `found` in along, as a turned one does. If the read fails, its record stays for the
+     * next opening.
+     */
+    const turnWhenRead = (id: string, waiting: ModelPlacement, found: ModelPlacement, foundIn = lastFrameKey.current): void => {
+      const hash = useViewerStore.getState().models.get(id)?.sourceContentHash;
+      const endNote = hash ? noteSavedTurn(hash, found) : undefined;
+      const replaceWaiting = (by?: ModelPlacement): boolean => {
+        const { modelPlacement } = useViewerStore.getState();
+        if (modelPlacement.placements.get(id) !== waiting) return false;
+        const placements = new Map(modelPlacement.placements);
+        if (by) placements.set(id, by); else placements.delete(id);
+        restoring.current = true;
+        try { useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements, revision: modelPlacement.revision + 1 } }); }
+        finally { restoring.current = false; }
+        return true;
+      };
+      void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
+        if (!replaceWaiting()) return;
+        restore();
+        const { models, modelPlacement } = useViewerStore.getState();
+        const alone = [...models.values()].filter((model) => model.sourceContentHash === hash).length === 1;
+        if (lastFrameKey.current === foundIn || !hash || !alone || modelPlacement.placements.has(id)) return;
+        // Not `restoring`: it is saved for the new frame. A stored model is moved to no frame before this read, so its pivot holds.
+        useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map(modelPlacement.placements).set(id, found), revision: modelPlacement.revision + 1 } });
+      } })).then(() => endNote?.(true), (error: unknown) => {
+        endNote?.();
+        // In the frame of now, a place without a heading may be saved for it: that one needs no shapes.
+        if (lastFrameKey.current !== foundIn && savedWithoutHeading(id)) { if (replaceWaiting()) restore(); return; }
+        const failed = asOpened('failed');
+        if (replaceWaiting(failed)) automatic.current.set(id, failed);
+        if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
+        console.warn('[Reposition] The shapes of a model with a saved heading were not read:', error);
+        toast.error(error instanceof Error ? error.message : String(error));
+      });
+    };
+    /** The tab was lost the last time this place was being applied: only the user tries it again. */
+    const offerTurn = (id: string, place: ModelPlacement, found: ModelPlacement): void => {
+      const foundIn = lastFrameKey.current, name = useViewerStore.getState().models.get(id)?.name ?? '';
+      toast.error(translate('modelLoad.savedPositionHeldBack', { model: name }), `saved-position:${id}`, { label: translate('modelLoad.savedPositionApply'), onClick: () => {
+        const { modelPlacement } = useViewerStore.getState();
+        if (modelPlacement.placements.get(id) !== place) return; // closed, or put elsewhere by the user
+        const waiting = asOpened('loading');
+        automatic.current.set(id, waiting);
+        restoring.current = true;
+        try { useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map(modelPlacement.placements).set(id, waiting), revision: modelPlacement.revision + 1 } }); }
+        finally { restoring.current = false; }
+        turnWhenRead(id, waiting, found, foundIn);
+      } });
+    };
     try {
       const state = useViewerStore.getState();
       enterFrame(state);
@@ -79,6 +153,16 @@ export function useModelPlacementPersistence(): void {
         if (identityCompleted) save(state);
         return;
       }
+      const waiting: Array<[id: string, place: ModelPlacement, found: ModelPlacement]> = [], offered: typeof waiting = [];
+      for (const [id, placement] of restored) {
+        const model = state.models.get(id);
+        if (!model || isZeroRotation(placement.rotation) || !keepsFlatMeshesStored(model)) continue;
+        const heldBack = !!model.sourceContentHash && savedTurnWasCutShort(model.sourceContentHash, placement);
+        const place = asOpened(heldBack ? 'failed' : 'loading');
+        restored.set(id, place);
+        (heldBack ? offered : waiting).push([id, place, placement]);
+        loading.current.delete(id); // looked up again when its shapes are there
+      }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
       for (const id of revoked) placements.delete(id);
       for (const [id, placement] of restored) { automatic.current.set(id, placement); written.current.delete(id); }
@@ -96,11 +180,14 @@ export function useModelPlacementPersistence(): void {
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
       if (identityCompleted) save(useViewerStore.getState());
+      for (const [id, place, found] of waiting) turnWhenRead(id, place, found);
+      for (const entry of offered) offerTurn(...entry);
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
     }
-  }, [models, anchor, enterFrame, save]);
+  }, [enterFrame, save]);
+  useEffect(restore, [models, anchor, restore]);
 
   /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
   const follow = useCallback((ended?: string): boolean => {

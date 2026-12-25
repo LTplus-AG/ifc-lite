@@ -58,8 +58,6 @@ const BOUNDS = { min: { x: -1, y: 0, z: -6 }, max: { x: 9, y: 3, z: 1 } };
 const frame = { x: 0, y: 0, z: 0, needsShift: false };
 const coordinateInfo = { wasmRtcFrame: frame, originShift: { x: 0, y: 0, z: 0 }, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
 const COMMAND = { action: 'auto', weld: 0.05, minArea: 0.3, boundary: 'inner', height: 3, z: 0, namePattern: 'Room {n}' } as const;
-const DISPLACED = /“rooms-reopen” was turned, or moved to line up with another model/;
-
 const device = {
   limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
   createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
@@ -267,10 +265,6 @@ async function reopenFromOpfs(): Promise<Scene> {
   return scene;
 }
 
-const turn = (angle: number) => useViewerStore.setState({
-  modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])),
-});
-
 before(installBrowser);
 after(restoreBrowser);
 beforeEach(() => {
@@ -314,46 +308,41 @@ it('#14770 assistant rooms find the same room on a reopened model without remesh
   }
 });
 
-it('#14770 assistant rooms refuse a turned or unreadable reopened model, and invalidate a held preparation on turn', async (t) => {
+it('#14770, #14787 assistant rooms work on a turned reopened model like on a first opening, refuse an unreadable one, and invalidate a held preparation on turn', async (t) => {
   if (!ensureRoomWasm(t)) return;
+  setRemeshClientFactory(async () => ({ // an ordinary model's walls are meshed anew first
+    alive: true, setConfig() {}, dispose() {},
+    styleWire: async () => ({ styleIds: new Uint32Array(), styleColors: new Uint8Array(), materialElementIds: new Uint32Array(), materialColorCounts: new Uint32Array(), materialColors: new Uint8Array() }),
+    remesh: async () => ({ meshes: allWalls(), csgFailures: 0, ms: { prepass: 0, produce: 0 } }),
+  }));
+  const outline = async () => {
+    const room = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+    try { return room.result.candidates.map(({ inner }) => corners(inner)); } finally { room.dispose(); }
+  };
   await openFirstTime();
+  const expected = await outline();
+  assert.equal(expected.length, 1);
+  for (const open of [openFirstTime, reopenFromOpfs]) {
+    await open();
+    await turnModel(MODEL, Math.PI / 2);
+    assert.deepEqual(await outline(), expected, `${open.name}: in the storey's own plan a turn changes nothing`);
+    modelRotationBaker.clear();
+  }
+
   await reopenFromOpfs();
-
-  turn(Math.PI / 2);
-  await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), DISPLACED);
-
-  turn(0);
   const held = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
   try {
-    turn(Math.PI / 4);
+    await turnModel(MODEL, Math.PI / 4);
     assert.throws(() => held.validate(), /changed|turned|moved/i);
     assert.throws(() => held.commit(), /changed|turned|moved/i);
   } finally {
     held.dispose();
   }
 
+  modelRotationBaker.clear();
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopenFromOpfs();
   await assert.rejects(prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND), /“rooms-reopen” could not be read/);
-});
-
-it('#14787 the Room tool finds the rooms of a turned model', async (t) => {
-  if (!ensureRoomWasm(t)) return;
-  await ensureSpaceWasm();
-  await openFirstTime();
-  const found = () => {
-    clearStoreyRoomsCache();
-    const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
-    assert.ok(!('refused' in plane));
-    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
-    assert.equal(rooms.status, 'ready');
-    return rooms.rooms.map(({ inner }) => corners(inner));
-  };
-  const before = found();
-  assert.equal(before.length, 1);
-  await turnModel(MODEL, Math.PI / 2);
-  assert.deepEqual(found(), before, 'in the storey\'s own plan a turn changes nothing');
-  modelRotationBaker.clear();
 });
 
 it('#14770 interactive storeyRooms reads reopened walls on demand and reports loading/unavailable honestly', async (t) => {
@@ -384,14 +373,22 @@ it('#14770 interactive storeyRooms reads reopened walls on demand and reports lo
   assert.equal(ready.rooms.length, 1);
   assert.deepEqual(corners(ready.rooms[0].inner), corners(firstRooms.rooms[0].inner));
 
-  turn(Math.PI / 2);
-  const displaced = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
-  assert.equal(displaced.status, 'unavailable');
-  assert.match(displaced.reason, DISPLACED);
-
-  turn(0);
-  const recovered = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
-  assert.equal(recovered.status, 'ready');
+  // Turned, it gives the rooms a first opening gives.
+  const turnedRooms = async () => {
+    await turnModel(MODEL, Math.PI / 2);
+    clearStoreyRoomsCache();
+    const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+    assert.ok(!('refused' in plane));
+    const found = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(found.status, 'ready');
+    return found.rooms.map(({ inner }) => corners(inner));
+  };
+  const turned = await turnedRooms();
+  assert.deepEqual(turned, [corners(firstRooms.rooms[0].inner)], 'in the storey\'s own plan a turn changes nothing');
+  modelRotationBaker.clear();
+  await openFirstTime();
+  assert.deepEqual(await turnedRooms(), turned);
+  modelRotationBaker.clear();
 
   disk.files.set('cpu.bin', new ArrayBuffer(64));
   await reopenFromOpfs();

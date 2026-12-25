@@ -4,6 +4,7 @@
 import { useCallback, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
+import { whenPlacementCommitted } from './placement-commit';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -68,8 +69,7 @@ export function RotationControls({ selected, onError }: { selected: readonly str
       if (fields.some((field) => field.trim() === '')) throw new Error('Enter a finite pivot X and Y in metres.');
       const point: Translation = [Number(fields[0].replace(',', '.')), Number(fields[1].replace(',', '.')), 0];
       if (!finiteTranslation(point)) throw new Error('Enter a finite pivot X and Y in metres.');
-      useViewerStore.getState().setModelRotation(selected, { angle, pivot: point });
-      onError('');
+      whenPlacementCommitted(useViewerStore.getState().setModelRotation(selected, { angle, pivot: point }), () => onError(''), onError);
     } catch (error) { onError(error instanceof Error ? error.message : String(error)); }
   }, [selected, onError]);
 

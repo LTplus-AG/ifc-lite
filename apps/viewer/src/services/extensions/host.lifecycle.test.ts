@@ -234,4 +234,168 @@ describe('ExtensionHostService lifecycle (#15240)', () => {
       firstLoadGate.resolve();
     }
   });
+
+  it('recovers lifecycle state and allows restart when a slot subscriber throws during dispose()', async () => {
+    const host = createHost();
+    let loadAllCalls = 0;
+    const realLoadAll = host.loader.loadAll.bind(host.loader);
+    host.loader.loadAll = async () => {
+      loadAllCalls += 1;
+      return realLoadAll();
+    };
+
+    let throwOnClear = false;
+    const offSlot = host.subscribeSlot('toolbar', (items) => {
+      if (throwOnClear && items.length === 0) throw new Error('slot subscriber boom');
+    });
+
+    await host.init();
+    assert.equal(loadAllCalls, 1);
+
+    throwOnClear = true;
+    const d1 = host.dispose();
+    await assert.rejects(() => d1, /slot subscriber boom/);
+    throwOnClear = false;
+    offSlot();
+
+    // Disposing state must be cleared unconditionally: a subsequent dispose()
+    // starts a fresh teardown (not reusing the rejected promise) and init() restarts.
+    const d2 = host.dispose();
+    assert.notStrictEqual(d2, d1, 'a failed dispose() must not leave its rejected promise latched');
+    await d2;
+
+    await host.init();
+    assert.equal(loadAllCalls, 2, 'host must re-initialize cleanly after a failed teardown');
+  });
+
+  it('cancels a queued init() when another dispose() arrives during teardown while preserving dispose dedup', async () => {
+    const host = createHost();
+    let loadAllCalls = 0;
+    const realLoadAll = host.loader.loadAll.bind(host.loader);
+    host.loader.loadAll = async () => {
+      loadAllCalls += 1;
+      return realLoadAll();
+    };
+
+    await host.init();
+    assert.equal(loadAllCalls, 1);
+
+    const gate = deferred();
+    const realDisposeAll = host.runtime.disposeAll.bind(host.runtime);
+    host.runtime.disposeAll = async () => {
+      await gate.promise;
+      await realDisposeAll();
+    };
+
+    const d1 = host.dispose();
+    let changeEvents = 0;
+    host.onChange(() => {
+      changeEvents += 1;
+    });
+    const queuedInit = host.init();
+    const d2 = host.dispose();
+
+    try {
+      assert.strictEqual(d1, d2, 'dispose() during in-flight teardown still shares the same promise');
+    } finally {
+      gate.resolve();
+      await Promise.all([d1, queuedInit, d2]);
+    }
+
+    assert.equal(loadAllCalls, 1, 'an init() superseded by a later dispose() must not start the host');
+    assert.equal(changeEvents, 0, 'listeners added before the second dispose() must not be notified');
+
+    // Confirm the host is stopped: a fresh init() afterwards runs loadAll().
+    await host.init();
+    assert.equal(loadAllCalls, 2);
+  });
+
+  it('drops stale in-flight suggestion filtering that finishes after dispose()', async () => {
+    const host = createHost();
+    await host.init();
+
+    const listStarted = deferred();
+    const listGate = deferred();
+    const realList = host.storage.listExtensions.bind(host.storage);
+    let interceptNext = true;
+    host.storage.listExtensions = async () => {
+      if (interceptNext) {
+        interceptNext = false;
+        listStarted.resolve();
+        await listGate.promise;
+        return [];
+      }
+      return realList();
+    };
+
+    try {
+      host.miner.fireNow();
+      await listStarted.promise;
+      await host.dispose();
+
+      let seenAfterDispose = 0;
+      host.onSuggestions(() => {
+        seenAfterDispose += 1;
+      });
+
+      listGate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(seenAfterDispose, 0, 'a mine started before dispose() must not notify post-dispose listeners');
+      assert.equal(host.getSuggestions(), undefined, 'a stale mine must not repopulate cleared suggestions');
+    } finally {
+      listGate.resolve();
+    }
+  });
+
+  it('detaches log persistence during and after dispose() and restores it on restart', async () => {
+    const host = createHost();
+    await host.init();
+
+    const gate = deferred();
+    const realDisposeAll = host.runtime.disposeAll.bind(host.runtime);
+    host.runtime.disposeAll = async () => {
+      await gate.promise;
+      await realDisposeAll();
+    };
+
+    let minerPushes = 0;
+    const realPush = host.miner.push.bind(host.miner);
+    host.miner.push = (event) => {
+      minerPushes += 1;
+      realPush(event);
+    };
+
+    // Pre-dispose action must still be flushed before teardown finishes.
+    host.emitAction('flavor.export', {});
+    const disposePromise = host.dispose();
+
+    try {
+      minerPushes = 0;
+      host.emitAction('flavor.activate', { id: 'late-during-dispose' });
+      host.audit.append({ kind: 'enable', extensionId: 'late.ext' });
+    } finally {
+      gate.resolve();
+      await disposePromise;
+    }
+
+    host.emitAction('flavor.import', {});
+    assert.equal(minerPushes, 0, 'late actions during/after dispose() must not re-arm the miner');
+
+    // Wait past the 250 ms IDB debounce window to prove no late write was queued.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const logs = new IdbLogStorage();
+    const actionsAfterDispose = await logs.loadActions();
+    const auditAfterDispose = await logs.loadAudit();
+    assert.ok(actionsAfterDispose.some((e) => e.intent === 'flavor.export'), 'pre-dispose entry must be flushed');
+    assert.ok(!actionsAfterDispose.some((e) => e.intent === 'flavor.activate'), 'action during dispose() must not persist');
+    assert.ok(!actionsAfterDispose.some((e) => e.intent === 'flavor.import'), 'action after dispose() must not persist');
+    assert.ok(!auditAfterDispose.some((e) => e.extensionId === 'late.ext'), 'audit during dispose() must not persist');
+
+    // After restart, log persistence must be active again.
+    await host.init();
+    host.emitAction('flavor.import', {});
+    await host.dispose();
+    const actionsAfterRestart = await logs.loadActions();
+    assert.ok(actionsAfterRestart.some((e) => e.intent === 'flavor.import'), 'restart must restore log persistence');
+  });
 });

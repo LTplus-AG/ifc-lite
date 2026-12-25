@@ -112,6 +112,7 @@ export class ExtensionHostService {
   private initializing: Promise<LoadedExtensionStatus[]> | null = null;
   private disposing: Promise<void> | null = null;
   private generation = 0;
+  private stopLogPersistence: (() => void) | null = null;
   private listeners = new Set<() => void>();
   private readonly onMine = (event: MineEvent): void => { void this.suggestionFeed.handle(event); };
 
@@ -120,19 +121,21 @@ export class ExtensionHostService {
     this.runtime = createHostRuntime(opts.sdk);
     this.loader = new ExtensionLoader({ storage: this.storage, registry: this.slotRegistry, dispatcher: this.dispatcher });
     this.miner = new IdleMineScheduler();
-    persistHostLogs(this.logDeps());
+    this.stopLogPersistence = persistHostLogs(this.logDeps());
     this.miner.subscribe(this.onMine);
     this.dispatcher.onActivate((id) => activateStoredExtension({ storage: this.storage, loader: this.loader, runtime: this.runtime, audit: this.audit }, id));
   }
 
   async init(): Promise<LoadedExtensionStatus[]> {
+    const gen = this.generation;
     // Wait for any in-flight teardown before checking `initialized` (#15240).
     while (this.disposing) await this.disposing.catch(() => { /* swallow-ok: dispose() surfaced its error to its caller */ });
+    if (this.generation !== gen) return [];
     if (this.initialized) return [];
     if (this.initializing) return this.initializing;
-    const gen = this.generation;
     // StrictMode re-invokes init() on this SAME instance after dispose() (#4505 finding C).
     this.regex.reset();
+    this.stopLogPersistence ??= persistHostLogs(this.logDeps());
     this.miner.subscribe(this.onMine);
     const run = (async (): Promise<LoadedExtensionStatus[]> => {
       try {
@@ -359,23 +362,28 @@ export class ExtensionHostService {
 
   /** Tear down everything. Called on flavor switch / sign-out. */
   dispose(): Promise<void> {
-    if (this.disposing) return this.disposing;
     this.generation += 1;
-    // Clear listeners synchronously so a remount subscribing while teardown flushes keeps them (#15240).
+    // Clear listeners and detach log subscribers synchronously so remount listeners survive and late events cannot re-arm timers (#15240).
     this.listeners.clear();
+    this.stopLogPersistence?.();
+    this.stopLogPersistence = null;
     this.miner.dispose();
     this.regex.dispose();
     this.suggestionFeed.clear();
+    if (this.disposing) return this.disposing;
     const activeInit = this.initializing;
     const pending = (async () => {
       try {
-        if (activeInit) await activeInit.catch(() => { /* swallow-ok: init() surfaced its error to its caller */ });
-        // Flush debounced log writes (~250 ms window) before teardown so entries aren't lost.
-        await this.logStorage.flush();
-        await this.runtime.disposeAll();
+        try {
+          if (activeInit) await activeInit.catch(() => { /* swallow-ok: init() surfaced its error to its caller */ });
+          // Flush debounced log writes (~250 ms window) before teardown so entries aren't lost.
+          await this.logStorage.flush();
+          await this.runtime.disposeAll();
+        } finally {
+          for (const id of this.dispatcher.listExtensions()) this.dispatcher.unregister(id);
+          this.slotRegistry.clear();
+        }
       } finally {
-        for (const id of this.dispatcher.listExtensions()) this.dispatcher.unregister(id);
-        this.slotRegistry.clear();
         this.initialized = false;
         if (this.disposing === pending) this.disposing = null;
       }

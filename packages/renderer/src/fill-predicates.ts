@@ -30,6 +30,27 @@ export const FILL_REL_EPS = 1e-12;
 const REL_EPS = FILL_REL_EPS;
 
 /**
+ * Bounds inside which a bounding box may rule a point or an edge out before
+ * the exact test runs. Beyond them products of coordinates overflow, underflow
+ * or turn NaN, and the exact test can then answer "yes" for something far away.
+ */
+export const AABB_MAX_ABS = 1e140;
+export const AABB_MIN_SPAN = 1e-140;
+/** Box padding relative to its span. Wider than {@link FILL_REL_EPS}, so a box
+ *  never excludes what the exact test would accept. */
+export const AABB_PAD_REL = 1e-11;
+
+/** True when both coordinates are finite and small enough for box pruning. */
+export function isSafeCoord(x: number, z: number): boolean {
+  return (
+    Number.isFinite(x) &&
+    Number.isFinite(z) &&
+    Math.abs(x) <= AABB_MAX_ABS &&
+    Math.abs(z) <= AABB_MAX_ABS
+  );
+}
+
+/**
  * Scalar coordinate form of {@link orient}: 1 left, -1 right, 0 collinear
  * within {@link FILL_REL_EPS} of the two operands' magnitudes. Shared by
  * `fill-ear-clip.ts` so both paths execute identical IEEE-754 operations.

@@ -21,26 +21,17 @@
  * byte-identical rings to before.
  */
 
-import { pointOnSegment, properlyCross, type Pt } from './fill-predicates.js';
-
-const AABB_MAX_ABS = 1e140;
-const AABB_MIN_SPAN = 1e-140;
-const AABB_PAD_REL = 1e-11;
+import {
+  AABB_MIN_SPAN,
+  AABB_PAD_REL,
+  isSafeCoord,
+  pointOnSegment,
+  properlyCross,
+  type Pt,
+} from './fill-predicates.js';
 
 function ringIsAabbSafe(ring: readonly Pt[]): boolean {
-  for (let i = 0; i < ring.length; i++) {
-    const x = ring[i].x;
-    const z = ring[i].z;
-    if (
-      !Number.isFinite(x) ||
-      !Number.isFinite(z) ||
-      Math.abs(x) > AABB_MAX_ABS ||
-      Math.abs(z) > AABB_MAX_ABS
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return ring.every((p) => isSafeCoord(p.x, p.z));
 }
 
 /**

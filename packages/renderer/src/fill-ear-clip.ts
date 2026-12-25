@@ -5,8 +5,8 @@
 /**
  * Exact-order ear-clipping for simple (and hole-bridged) 2D polygons.
  *
- * Small rings (`n < 16`) use the allocation-light reference loop so common
- * 4-corner cut faces pay zero typed-array setup cost. Larger rings keep a
+ * Returns the same triangles in the same order as the plain loop in
+ * `fill-ear-clip-small.ts`, which `earClip` uses for small rings. Keeps a
  * circular doubly-linked list over initial post-winding-normalisation ranks,
  * two-level bitsets for O(1) lowest-rank candidate/zero-area lookup, intrusive
  * blocker waitlists (a rejected vertex is re-tested only when a neighbour is
@@ -16,11 +16,15 @@
  * Every state buffer is local to one call; nothing is cached across calls.
  */
 
-import { FILL_REL_EPS, orientCoords, type Pt } from './fill-predicates.js';
+import {
+  AABB_MAX_ABS,
+  AABB_MIN_SPAN,
+  AABB_PAD_REL,
+  FILL_REL_EPS,
+  orientCoords,
+  type Pt,
+} from './fill-predicates.js';
 
-const AABB_MAX_ABS = 1e140;
-const AABB_MIN_SPAN = 1e-140;
-const AABB_PAD_REL = 1e-11;
 const GRID_MIN_REFLEX = 32;
 const GRID_MAX_DIM = 128;
 

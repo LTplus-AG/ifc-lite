@@ -35,17 +35,22 @@
  *      vertices coincident with the ear's own corners, which is exactly the
  *      bridge duplicate that used to deadlock the clipper.
  *
- * Everything is O(n²) in the ring's vertex count, which is fine: fill regions
- * and cut cross-sections are tens of vertices, not thousands.
+ * Most cut faces have a handful of corners, but a curved wall or slab can have
+ * hundreds, so ear clipping must not rescan the whole ring for every ear.
  */
 
 import { chooseBridgeAnchor } from './fill-bridge-anchor.js';
-import { earClipExact, pointInTriangleCoords } from './fill-ear-clip.js';
-import { orient, pointOnSegment, ringScale, samePoint, type Pt } from './fill-predicates.js';
+import { earClipSmall } from './fill-ear-clip-small.js';
+import { earClipExact } from './fill-ear-clip.js';
+import {
+  AABB_MIN_SPAN,
+  AABB_PAD_REL,
+  isSafeCoord,
+  pointOnSegment,
+  type Pt,
+} from './fill-predicates.js';
 
-const AABB_MAX_ABS = 1e140;
-const AABB_MIN_SPAN = 1e-140;
-const AABB_PAD_REL = 1e-11;
+/** Corner count from which the indexed ear clipper pays for its set-up. */
 const SMALL_RING_THRESHOLD = 12;
 
 // Re-exported so consumers keep importing `Pt` alongside the triangulator they
@@ -87,10 +92,6 @@ function pointInRing(p: Pt, ring: readonly Pt[]): boolean {
 
 interface RingAabb {
   minX: number; maxX: number; minZ: number; maxZ: number; pad: number; aabbSafe: boolean;
-}
-
-function isSafeCoord(x: number, z: number): boolean {
-  return Number.isFinite(x) && Number.isFinite(z) && Math.abs(x) <= AABB_MAX_ABS && Math.abs(z) <= AABB_MAX_ABS;
 }
 
 function computeRingAabb(ring: readonly Pt[]): RingAabb {
@@ -269,68 +270,52 @@ export function joinHoles(outer: Pt[], holes: Pt[][]): Pt[] {
   return result;
 }
 
-function isEarSmall(ring: ReadonlyArray<Pt>, indices: readonly number[], i: number, scale: number): boolean {
-  const m = indices.length;
-  const ia = indices[(i + m - 1) % m], ib = indices[i], ic = indices[(i + 1) % m];
-  const a = ring[ia], b = ring[ib], c = ring[ic];
-  if (orient(a, b, c) <= 0) return false;
-  for (let j = 0; j < m; j++) {
-    const ij = indices[j];
-    if (ij === ia || ij === ib || ij === ic) continue;
-    const p = ring[ij];
-    if (samePoint(p, a, scale) || samePoint(p, b, scale) || samePoint(p, c, scale)) continue;
-    if (orient(ring[indices[(j + m - 1) % m]], p, ring[indices[(j + 1) % m]]) > 0) continue;
-    if (pointInTriangleCoords(p.x, p.z, a.x, a.z, b.x, b.z, c.x, c.z)) return false;
-  }
-  return true;
-}
-
 /**
  * Ear-clipping triangulation of a simple polygon (which may be a bridged
  * polygon-with-holes). Returns triangles as index triples into `ring`.
- * Small rings (`n < 16`) use the zero-typed-array reference loop; larger rings
- * delegate to `earClipExact` for identical output without O(n^3) rescans.
+ *
+ * Two properties keep the bridged case from deadlocking, and both are the
+ * #2516 fix:
+ *
+ *   - only a REFLEX vertex can obstruct an ear of a simple polygon, so convex
+ *     vertices are not tested at all. Testing them made every vertex lying on
+ *     an axis-aligned ear edge veto that ear;
+ *   - a vertex coincident with one of the ear's own corners is skipped. That
+ *     is precisely the duplicate the bridge introduces; the slit it belongs to
+ *     has zero width, so it cannot cover any of the ear.
+ *
+ * When no ear can be found the clipper drops one zero-area (collinear or
+ * duplicated) vertex — which cannot change the covered region — and retries,
+ * rather than bailing out with most of the polygon untriangulated.
+ *
+ * If even that leaves no ear the loop stops and returns what it has, which is
+ * a PARTIAL fill. That is deliberate, and it is the least-bad option rather
+ * than an oversight:
+ *
+ *   - it is not reachable for well-formed rings. Measured over 20 000 rotated
+ *     multi-notch boundaries with a hole in a random solid column, 4 000
+ *     axis-aligned ones and 2 000 concave stars with up to three concave
+ *     holes: zero occurrences, zero area error. It fires on schema-illegal
+ *     input, e.g. an inner bound that pokes outside its outer bound;
+ *   - throwing would lose the whole cap upload over one bad profile;
+ *   - falling back to a fan over the outer ring would reintroduce BOTH defects
+ *     this module exists to remove — holes not subtracted, and inversion on
+ *     concave cross-sections.
+ *
+ * What the partial output does NOT promise is that it only ever omits area:
+ * a self-intersecting ring triangulates to more than even-odd would fill,
+ * because ear clipping reads "inside" from the ring's normalised orientation
+ * rather than from crossing parity. What it does promise — and what a render
+ * thread needs — is that it returns in bounded time, emits only vertices it
+ * was given, and stays inside the input's own extent.
+ * `fill-triangulate.test.ts` pins those.
+ *
+ * Rings below {@link SMALL_RING_THRESHOLD} corners take the plain loop; larger
+ * ones take `earClipExact`, which returns the same triangles in the same order
+ * without rescanning the ring for every ear.
  */
 export function earClip(ring: ReadonlyArray<Pt>): number[][] {
-  const n = ring.length;
-  if (n < 3) return [];
-  if (n >= SMALL_RING_THRESHOLD) return earClipExact(ring);
-
-  const scale = ringScale(ring);
-  let area2 = 0;
-  for (let i = 0; i < n; i++) {
-    const a = ring[i], b = ring[(i + 1) % n];
-    area2 += a.x * b.z - b.x * a.z;
-  }
-  const indices: number[] = [];
-  for (let i = 0; i < n; i++) indices.push(area2 > 0 ? i : n - 1 - i);
-
-  const triangles: number[][] = [];
-  let safety = indices.length * indices.length;
-  while (indices.length > 3 && safety-- > 0) {
-    let found = false;
-    for (let i = 0; i < indices.length; i++) {
-      if (!isEarSmall(ring, indices, i, scale)) continue;
-      const m = indices.length;
-      triangles.push([indices[(i + m - 1) % m], indices[i], indices[(i + 1) % m]]);
-      indices.splice(i, 1);
-      found = true;
-      break;
-    }
-    if (found) continue;
-    let deg = -1;
-    const m = indices.length;
-    for (let i = 0; i < m; i++) {
-      if (orient(ring[indices[(i + m - 1) % m]], ring[indices[i]], ring[indices[(i + 1) % m]]) === 0) {
-        deg = i;
-        break;
-      }
-    }
-    if (deg < 0) break;
-    indices.splice(deg, 1);
-  }
-  if (indices.length === 3) triangles.push([indices[0], indices[1], indices[2]]);
-  return triangles;
+  return ring.length < SMALL_RING_THRESHOLD ? earClipSmall(ring) : earClipExact(ring);
 }
 
 /**

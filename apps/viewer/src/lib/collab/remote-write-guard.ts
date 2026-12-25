@@ -51,7 +51,7 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     handlers.onRejectedWrite(collabNotice.entityDeleted(entityId));
     return true;
   };
-  const { onPsetDelete } = handlers;
+  const { onPsetDelete, onQsetDelete } = handlers;
   return {
     isLocallyDeleted: (modelId, entityId) => handlers.isLocallyDeleted(modelId, entityId),
     onRejectedWrite: (reason) => handlers.onRejectedWrite(reason),
@@ -66,6 +66,9 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     },
     onPsetDelete: onPsetDelete && ((modelId, entityId, pset) => {
       if (!refused(modelId, entityId)) onPsetDelete.call(handlers, modelId, entityId, pset);
+    }),
+    onQsetDelete: onQsetDelete && ((modelId, entityId, qset) => {
+      if (!refused(modelId, entityId)) onQsetDelete.call(handlers, modelId, entityId, qset);
     }),
     onPlacement: handlers.onPlacement?.bind(handlers),
     onEntityDelete: handlers.onEntityDelete?.bind(handlers),

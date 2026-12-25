@@ -250,10 +250,10 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Returns what writes the attributes, run once every new entity is there: they refer to each other in any order. */
   onEntityCreate?(target: RoomEntityTarget, entityPath: string, ifcClass: string,
     attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): (() => void) | null;
-  /** The whole Pset vanished. Property names are unavailable by design: Yjs
-   *  detaches the map before the event is observed, so `forEach` yields 0
-   *  entries. The consumer drops the entire set for (entityId, pset). */
+  /** The whole Pset or Qset vanished; Yjs detaches the map before observation so
+   *  member names are unavailable and the consumer drops the entire set. */
   onPsetDelete?(modelId: string, entityId: number, pset: string): void;
+  onQsetDelete?(modelId: string, entityId: number, qset: string): void;
 }
 
 /** The model an inbound room path resolved to: its viewer id and its store. */
@@ -386,6 +386,10 @@ export function attachRemoteApply(
             if (!pv) return;
             applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
           });
+        }
+      } else if (path[1] === 'quantities' && path.length === 2 && handlers.onQsetDelete) {
+        for (const [qsetName, change] of ev.changes.keys) {
+          if (change.action === 'delete') handlers.onQsetDelete(modelId, entityId, qsetName);
         }
       }
     }

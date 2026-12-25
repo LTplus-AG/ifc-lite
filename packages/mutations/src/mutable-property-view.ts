@@ -375,7 +375,7 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.sourceQuantitySets(id), hasQuantityBase: () => this.quantityExtractor !== null,
+      sourceQuantitySets: id => this.sourceQuantitySets(id), hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null,
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id),

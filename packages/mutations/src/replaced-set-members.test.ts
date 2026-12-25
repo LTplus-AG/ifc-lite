@@ -85,4 +85,62 @@ describe.each(Object.entries(KINDS))('replacing a set added in the session: %s',
     create(view, 'File', ['C']);
     expect(row(view, 'File', 'A')).toEqual(edited);
   });
+
+  it('keeps earlier edits when no file reader is connected yet (direct and journal without setOverlay)', () => {
+    const expectedValue = _kind === 'properties' ? 'new' : 2;
+    const attach = (view: MutablePropertyView) => {
+      view.setOnDemandExtractor(() => [{ name: 'File', globalId: 'p', properties: [{ name: 'A', type: Label, value: 'file' }] }]);
+      view.setQuantityExtractor(() => [{ name: 'File', quantities: [{ name: 'A', type: Length, value: 12 }] }]);
+    };
+
+    // Direct calls before connecting the reader: edit A, then create set File with C, then connect reader.
+    const direct = new MutablePropertyView(null, 'm');
+    write(direct, 'File', 'A');
+    create(direct, 'File', ['C']);
+    attach(direct);
+    expect(row(direct, 'File', 'A')).toMatchObject({ operation: 'SET', value: expectedValue });
+    const directCheck = fileView();
+    directCheck.importMutations(direct.exportMutations());
+    expect(read(direct, 'File')).toEqual(read(directCheck, 'File'));
+    expect(row(directCheck, 'File', 'A')).toMatchObject({ operation: 'SET', value: expectedValue });
+
+    // Journal without setOverlay imported before connecting the reader.
+    const plainMutations: Mutation[] = direct.getMutations().map(({ setOverlay: _ignored, ...rest }) => rest);
+    const imported = new MutablePropertyView(null, 'm');
+    imported.applyMutations(plainMutations);
+    attach(imported);
+    expect(row(imported, 'File', 'A')).toMatchObject({ operation: 'SET', value: expectedValue });
+    expect(read(imported, 'File')).toEqual(read(direct, 'File'));
+  });
+
+  it('does not drop a colliding colon-containing set row (Q:X/A vs Q/X:A)', () => {
+    const view = fileView();
+    create(view, 'Q', ['X:A']);
+    write(view, 'Q:X', 'A');
+    const kept = row(view, 'Q:X', 'A');
+    create(view, 'Q', ['B']);
+    expect(row(view, 'Q:X', 'A')).toEqual(kept);
+  });
+});
+
+describe('replacing a session property set edge cases (#14667)', () => {
+  it('drops old members even when a read-only predefined set shares the same name', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Shared', globalId: 'ro', predefined: true as const, properties: [{ name: 'A', type: Label, value: 'ro' }] },
+    ]);
+    view.createPropertySet(WALL, 'Shared', [{ name: 'A', value: 'old', type: Label }], true);
+    view.createPropertySet(WALL, 'Shared', [{ name: 'C', value: 'new', type: Label }], true);
+    expect(view.getPropertyMutation(WALL, 'Shared', 'A')).toBeUndefined();
+  });
+
+  it('preserves rename-hiding flags when replacing a session set over a vacated renamed set', () => {
+    const view = fileView();
+    // Renaming whole set File -> Moved masks File and leaves renameRemoval: 'vacated' on File.A.
+    view.renameProperty([WALL], { psetName: 'File' }, { psetName: 'Moved' });
+    view.createPropertySet(WALL, 'File', [{ name: 'A', value: 'old', type: Label }]);
+    view.createPropertySet(WALL, 'File', [{ name: 'C', value: 'new', type: Label }]);
+    const hidden = view.getPropertyMutation(WALL, 'File', 'A');
+    expect(hidden).toMatchObject({ operation: 'DELETE', renameRemoval: 'vacated' });
+  });
 });

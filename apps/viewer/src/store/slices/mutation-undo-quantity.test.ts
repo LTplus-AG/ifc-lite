@@ -11,6 +11,9 @@ import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
+import { changeOperations } from '@/lib/changes/change-operations.js';
+import { revertChangeOperation } from '@/lib/changes/revert-change-operation.js';
+import { inverseMutationTargets } from './mutation-inverse-registry.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 
 const WALL = 101, { Length } = QuantityType;
@@ -90,6 +93,32 @@ describe('Undo of a deleted quantity that was written again (#14666)', () => {
     edit(() => view.setQuantity(WALL, 'Qto_A', 'Depth', 1, Length));
     useViewerStore.getState().undo('m');
     assert.deepEqual(state(), start);
+  });
+
+  it('reverts a rewritten quantity from the changes drawer when it is not the latest edit', async () => {
+    const { view, state, edit } = await session();
+    edit(() => view.deleteQuantity(WALL, 'Qto_A', 'Width'));
+    const rewrite = view.setQuantity(WALL, 'Qto_A', 'Width', 0.5, Length);
+    useViewerStore.getState().recordMutationBatch('m', [rewrite]);
+    // Push an unrelated newer edit so the rewrite is no longer on top of the undo stack.
+    edit(() => view.setQuantity(WALL, 'Qto_A', 'Height', 4, Length));
+    const afterHeight = state();
+    assert.ok(afterHeight.saved.some(line => line.startsWith("IFCQUANTITYLENGTH('Width',$,$,0.5")));
+    assert.ok(afterHeight.saved.some(line => line.startsWith("IFCQUANTITYLENGTH('Height',$,$,4")));
+
+    const { undoStacks, mutationBatchTags } = useViewerStore.getState();
+    const rewriteOp = changeOperations(undoStacks, mutationBatchTags, inverseMutationTargets(useViewerStore))
+      .find(op => op.mutations.some(m => m.id === rewrite.id));
+    assert.ok(rewriteOp && !rewriteOp.isTop);
+
+    assert.deepEqual(revertChangeOperation(useViewerStore, rewriteOp), { ok: true, mode: 'inverse' });
+    const afterRevert = state();
+    assert.ok(!afterRevert.saved.some(line => line.startsWith("IFCQUANTITYLENGTH('Width'")));
+    assert.ok(afterRevert.saved.some(line => line.startsWith("IFCQUANTITYLENGTH('Height',$,$,4")));
+
+    // Undoing the inverse brings the rewritten quantity back while keeping Height = 4.
+    useViewerStore.getState().undo('m');
+    assert.deepEqual(state(), afterHeight);
   });
 });
 

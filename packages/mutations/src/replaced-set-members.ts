@@ -20,7 +20,7 @@ import { propertyKey, quantityKey } from './types.js';
 
 export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
   const replaced = ctx.newPsets.get(entityId)?.get(psetName);
-  if (!replaced) return;
+  if (!replaced || !ctx.hasPropertyBase()) return;
   // A read-only set stands beside an ordinary one of its name.
   const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !isReadOnly('property', set));
   if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
@@ -43,7 +43,7 @@ export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: nu
 
 export function dropReplacedQuantities(ctx: QuantityOverlayContext, entityId: number, qsetName: string): void {
   const replaced = ctx.newQsets.get(entityId)?.get(qsetName);
-  if (!replaced) return;
+  if (!replaced || !ctx.hasQuantityBase()) return;
   const inFile = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName);
   if (inFile.length && !ctx.deletedQsets.has(`${entityId}:${qsetName}`)) return;
   for (const { name } of replaced.quantities) {

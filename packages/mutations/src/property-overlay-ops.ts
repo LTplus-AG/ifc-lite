@@ -26,6 +26,7 @@ export interface PropertyOverlayContext {
   newPsets: Map<number, Map<string, OverlayPropertySet>>;
   resolveBaseEntityId: (entityId: number) => number;
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
+  hasPropertyBase: () => boolean;
   refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;

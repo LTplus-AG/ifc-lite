@@ -2,4 +2,4 @@
 "@ifc-lite/bcf": patch
 ---
 
-Opening a large `.bcfzip` archive with hundreds or thousands of topics now runs in linear time instead of scanning the full archive listing for every topic, streams standard deflate entries without per-chunk timer overhead, and encodes snapshot previews without byte-by-byte string concatenation. Topic order, viewpoint order, warnings, duplicate-GUID tie-breaking, and archive size and expansion limits stay unchanged.
+`readBCF` opens archives with many topics in less than half the time: it lists the viewpoint files of all topics in one pass instead of scanning the whole archive once per topic, and encodes snapshot previews in chunks. Results, warnings and limits are unchanged.

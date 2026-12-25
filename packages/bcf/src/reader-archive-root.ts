@@ -93,30 +93,24 @@ export function discoverTopicMarkupPaths(zip: JSZip, root: string, warn: ReportW
 }
 
 /**
- * Group all `.bcfv` entry paths by every matching ancestor topic folder in one
- * zip pass, preserving `zip.forEach` order and case-insensitive `.bcfv` matching.
+ * The `.bcfv` entries under each topic folder, in archive order, from one pass
+ * over the archive. An entry in a nested topic belongs to every topic folder
+ * above it, as `startsWith` would match it. Only folder lengths that
+ * exist are looked up, so a path of thousands of segments costs no more.
  */
-export function indexTopicViewpointPaths(
-  zip: JSZip,
-  topicFolders: ReadonlyMap<string, string>,
-): Map<string, string[]> {
-  const bcfvByFolder = new Map<string, string[]>();
-  if (topicFolders.size === 0) return bcfvByFolder;
+export function indexTopicViewpointPaths(zip: JSZip, topicFolders: Iterable<string>): Map<string, string[]> {
+  const viewpointPaths = new Map<string, string[]>();
+  const folderLengths = new Set<number>();
+  for (const folder of topicFolders) {
+    viewpointPaths.set(folder, []);
+    folderLengths.add(folder.length);
+  }
   zip.forEach((relativePath) => {
+    // Case-insensitive like the markup.bcf match above: `viewpoint.BCFV` was silently lost.
     if (!relativePath.toLowerCase().endsWith('.bcfv')) return;
-    // Walk every `/` prefix so nested topic folders still match identically to
-    // `relativePath.startsWith(`${topicFolder}/`)`.
-    for (let idx = relativePath.lastIndexOf('/'); idx > 0; idx = relativePath.lastIndexOf('/', idx - 1)) {
-      const prefix = relativePath.slice(0, idx);
-      if (topicFolders.has(prefix)) {
-        let list = bcfvByFolder.get(prefix);
-        if (!list) {
-          list = [];
-          bcfvByFolder.set(prefix, list);
-        }
-        list.push(relativePath);
-      }
+    for (const length of folderLengths) {
+      if (relativePath[length] === '/') viewpointPaths.get(relativePath.slice(0, length))?.push(relativePath);
     }
   });
-  return bcfvByFolder;
+  return viewpointPaths;
 }

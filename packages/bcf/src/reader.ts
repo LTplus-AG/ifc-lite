@@ -18,11 +18,7 @@ import type {
   BCFExtensions,
 } from './types.js';
 import {
-  discoverTopicMarkupPaths,
-  findArchiveEntry,
-  indexTopicViewpointPaths,
-  normalizeEntrySeparators,
-  resolveArchiveRoot,
+  discoverTopicMarkupPaths, findArchiveEntry, indexTopicViewpointPaths, normalizeEntrySeparators, resolveArchiveRoot,
 } from './reader-archive-root.js';
 import { createWarningReporter, reportVersionWarning, type ReportWarning } from './reader-warning.js';
 import {
@@ -31,10 +27,8 @@ import {
   MAX_BCF_EXPANDED_BYTES,
   assertArchiveWithinLimits,
   countRawZipRecords,
-  createSliceYielder,
   readEntryCapped,
   type ExpansionBudget,
-  type SliceYielder,
 } from './reader-limits.js';
 import {
   extractAttr,
@@ -74,28 +68,25 @@ export async function readBCF(
     : file instanceof Uint8Array
       ? file
       : new Uint8Array(await file.arrayBuffer());
-  const yielder = createSliceYielder();
   const rawRecords = countRawZipRecords(bytes);
   if (rawRecords > maxEntries) {
     throw new BCFResourceLimitError(`BCF archive rejected: ${rawRecords} raw records exceeds cap ${maxEntries}`);
   }
-  if (yielder.shouldYield()) await yielder.yieldNow();
 
   const warn = createWarningReporter(limits?.onWarning);
   const zip = normalizeEntrySeparators(await loadBcfArchive(bytes), warn);
-  if (yielder.shouldYield()) await yielder.yieldNow();
   assertArchiveWithinLimits(zip, maxEntries, maxExpandedBytes);
   const budget: ExpansionBudget = { used: 0, limit: maxExpandedBytes };
   const root = resolveArchiveRoot(zip);
 
   // Read version file
-  const version = await readVersionFile(zip, budget, root, limits?.onWarning, yielder);
+  const version = await readVersionFile(zip, budget, root, limits?.onWarning);
 
   // Read project file (optional)
-  const { projectId, name, extensions } = await readProjectFile(zip, budget, root, yielder);
+  const { projectId, name, extensions } = await readProjectFile(zip, budget, root);
 
   // Read topics
-  const topics = await readTopics(zip, budget, version.versionId, root, warn, yielder);
+  const topics = await readTopics(zip, budget, version.versionId, root, warn);
 
   return {
     version: version.versionId,
@@ -114,14 +105,13 @@ async function readVersionFile(
   budget: ExpansionBudget,
   root: string,
   onWarning?: (message: string, kind: 'skipped' | 'version') => void,
-  yielder?: SliceYielder,
 ): Promise<BCFVersion> {
   const versionFile = findArchiveEntry(zip, `${root}bcf.version`);
   if (!versionFile) {
     throw new BCFArchiveFormatError('Invalid BCF file: missing bcf.version');
   }
 
-  const content = await readEntryCapped(versionFile, 'string', budget, yielder);
+  const content = await readEntryCapped(versionFile, 'string', budget);
   const versionMatch = content.match(/VersionId="([^"]+)"/);
 
   if (!versionMatch) {
@@ -142,7 +132,7 @@ async function readVersionFile(
 /**
  * Read project.bcfp file (optional)
  */
-async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string, yielder?: SliceYielder): Promise<{
+async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string): Promise<{
   projectId?: string;
   name?: string;
   extensions?: BCFExtensions;
@@ -152,7 +142,7 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
     return {};
   }
 
-  const content = await readEntryCapped(projectFile, 'string', budget, yielder);
+  const content = await readEntryCapped(projectFile, 'string', budget);
 
   const projectIdMatch = content.match(/ProjectId="([^"]+)"/); // unescaped below, same reason as extractElement underneath
   // extractElement, not a raw regex: writeProjectFile escapes the name with
@@ -170,36 +160,18 @@ async function readProjectFile(zip: JSZip, budget: ExpansionBudget, root: string
 /**
  * Read all topics from the BCF archive
  */
-async function readTopics(
-  zip: JSZip,
-  budget: ExpansionBudget,
-  versionId: '2.1' | '3.0',
-  root: string,
-  warn: ReportWarning,
-  yielder: SliceYielder,
-): Promise<Map<string, BCFTopic>> {
+async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' | '3.0', root: string, warn: ReportWarning): Promise<Map<string, BCFTopic>> {
   const topics = new Map<string, BCFTopic>();
 
   // Match at any depth so zipped project folders are read. Deduplicate on
   // parsed Guid below when two folders refer to the same topic (#3960).
   const topicFolders = discoverTopicMarkupPaths(zip, root, warn);
-  const bcfvByFolder = indexTopicViewpointPaths(zip, topicFolders);
+  const viewpointPaths = indexTopicViewpointPaths(zip, topicFolders.keys());
 
-  // Parse each topic in deterministic archive order so warnings, duplicate-Guid
-  // tie-breaking, and expansion-budget errors stay identical across runs.
+  // Parse each topic
   for (const [topicGuid, markupPath] of topicFolders) {
-    if (yielder.shouldYield()) await yielder.yieldNow();
     try {
-      const topic = await readTopic(
-        zip,
-        topicGuid,
-        markupPath,
-        budget,
-        versionId,
-        warn,
-        bcfvByFolder.get(topicGuid) ?? [],
-        yielder,
-      );
+      const topic = await readTopic(zip, topicGuid, markupPath, viewpointPaths.get(topicGuid) ?? [], budget, versionId, warn);
       if (topic) {
         // A second topic folder whose internal Topic/@Guid collides with one
         // already parsed must not silently overwrite it in the map -- that
@@ -230,21 +202,15 @@ async function readTopics(
  * Read a single topic from the BCF archive
  */
 async function readTopic(
-  zip: JSZip,
-  topicFolder: string,
-  markupPath: string,
-  budget: ExpansionBudget,
-  versionId: '2.1' | '3.0',
-  warn: ReportWarning,
-  viewpointFiles: readonly string[],
-  yielder: SliceYielder,
+  zip: JSZip, topicFolder: string, markupPath: string, viewpointPaths: readonly string[],
+  budget: ExpansionBudget, versionId: '2.1' | '3.0', warn: ReportWarning,
 ): Promise<BCFTopic | null> {
   const markupFile = zip.file(markupPath);
   if (!markupFile) {
     return null;
   }
 
-  const markupContent = await readEntryCapped(markupFile, 'string', budget, yielder);
+  const markupContent = await readEntryCapped(markupFile, 'string', budget);
 
   // Parse Topic element. Attributes are captured generically (not anchored to
   // Guid being first) and pulled out with extractAttr, so a spec-legal file
@@ -306,7 +272,7 @@ async function readTopic(
   const comments = parseComments(markupContent);
 
   // Parse viewpoints
-  const viewpoints = await parseViewpoints(zip, topicFolder, markupContent, budget, versionId, warn, viewpointFiles, yielder);
+  const viewpoints = await parseViewpoints(zip, topicFolder, viewpointPaths, markupContent, budget, versionId, warn);
 
   return {
     guid,

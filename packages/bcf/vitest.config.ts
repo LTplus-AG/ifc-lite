@@ -11,7 +11,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
-      '@ifc-lite/data/yield': path.resolve(__dirname, '../data/src/yield.ts'),
       '@ifc-lite/encoding': path.resolve(__dirname, '../encoding/src/index.ts'),
     },
   },

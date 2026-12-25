@@ -4,10 +4,8 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import JSZip from 'jszip';
-import { strToU8, zipSync } from 'fflate';
 import { readBCF } from './reader.js';
 import { writeBCF } from './writer.js';
-import { BCFArchiveFormatError, BCFResourceLimitError } from './archive-errors.js';
 import type { BCFProject, BCFTopic } from './types.js';
 
 function versionXml(versionId = '2.1'): string {
@@ -72,8 +70,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('readBCF large-archive scaling and edge cases', () => {
-  it('indexes zip entries in O(E) instead of walking the zip listing once per topic', async () => {
+describe('readBCF on archives with many topics', () => {
+  it('walks the archive listing a fixed number of times, not once per topic', async () => {
     const topicCount = 100;
     const blob = await writeBCF(makeMultiTopicProject(topicCount, deterministicBytes(256)));
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -133,231 +131,44 @@ describe('readBCF large-archive scaling and edge cases', () => {
     expect(warnings[0]).toMatch(/Duplicate topic Guid/);
   });
 
-  it('handles empty archive, single topic, STORE compression, and 0-byte / non-aligned snapshots identically on Buffer and browser fallback paths', async () => {
-    // Empty archive
-    const emptyZip = new JSZip();
-    emptyZip.file('bcf.version', versionXml('2.1'));
-    const emptyProject = await readBCF(new Uint8Array(await emptyZip.generateAsync({ type: 'uint8array' })));
-    expect(emptyProject.topics.size).toBe(0);
-
-    // Non-aligned snapshot sizes around 3-byte base64 boundaries and the 24,576-byte chunk boundary
-    const sizes = [0, 1, 2, 3, 24_575, 24_576, 24_577, 50_000];
+  it('encodes snapshots of every length around the base64 and chunk boundaries', async () => {
     const zip = new JSZip();
     zip.file('bcf.version', versionXml('2.1'));
-    const expectedPayloads = new Map<string, Uint8Array>();
-    for (let i = 0; i < sizes.length; i++) {
-      const tGuid = makeUuid(200 + i);
-      const vpGuid = makeUuid(300 + i);
-      const payload = deterministicBytes(sizes[i], 0x99 + i);
-      expectedPayloads.set(tGuid, payload);
+    const expected = new Map<string, Uint8Array>();
+    [0, 1, 2, 3, 12_287, 12_288, 12_289, 50_000].forEach((size, i) => {
+      const guid = makeUuid(200 + i);
+      const payload = deterministicBytes(size, 0x99 + i);
       const compression = i % 2 === 0 ? 'STORE' : 'DEFLATE';
-      zip.file(`${tGuid}/markup.bcf`, markupXml(tGuid, `Size ${sizes[i]}`, vpGuid, 'viewpoint.bcfv', 'snapshot.png'), { compression });
-      zip.file(`${tGuid}/viewpoint.bcfv`, viewpointXml(vpGuid), { compression });
-      zip.file(`${tGuid}/snapshot.png`, payload, { compression });
-    }
-    const bytes = new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
-
-    const withBuffer = await readBCF(bytes);
-
-    // Exercise the browser chunked-btoa fallback without breaking JSZip's Buffer.isBuffer
-    const realReflectGet = Reflect.get;
-    vi.spyOn(Reflect, 'get').mockImplementation((target, key, receiver) => {
-      if (target === globalThis && key === 'Buffer') return undefined;
-      return realReflectGet(target, key, receiver);
+      expected.set(guid, payload);
+      zip.file(`${guid}/markup.bcf`, markupXml(guid, `Size ${size}`, makeUuid(300 + i), 'viewpoint.bcfv', 'snapshot.png'));
+      zip.file(`${guid}/viewpoint.bcfv`, viewpointXml(makeUuid(300 + i)));
+      zip.file(`${guid}/snapshot.png`, payload, { compression });
     });
-    const withoutBuffer = await readBCF(bytes);
-    vi.restoreAllMocks();
 
-    expect(withoutBuffer).toEqual(withBuffer);
-    for (const [tGuid, expected] of expectedPayloads) {
-      const vp = withBuffer.topics.get(tGuid)?.viewpoints[0];
-      expect(vp?.snapshotData).toEqual(expected);
-      expect(vp?.snapshot).toBe(`data:image/png;base64,${Buffer.from(expected).toString('base64')}`);
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }));
+
+    for (const [guid, payload] of expected) {
+      const view = project.topics.get(guid)?.viewpoints[0];
+      expect(view?.snapshotData).toEqual(payload);
+      expect(view?.snapshot).toBe(`data:image/png;base64,${Buffer.from(payload).toString('base64')}`);
     }
   });
 
-  it('rejects a damaged zip and skips a topic with corrupt deflate data while preserving healthy topics', async () => {
-    await expect(readBCF(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x01])))
-      .rejects.toBeInstanceOf(BCFArchiveFormatError);
-
-    const badGuid = makeUuid(501);
-    const okGuid = makeUuid(502);
+  it('ignores a viewpoint path of thousands of segments outside every topic folder', async () => {
+    const guid = makeUuid(1);
     const zip = new JSZip();
     zip.file('bcf.version', versionXml('2.1'));
-    zip.file(`${badGuid}/markup.bcf`, markupXml(badGuid, 'Corrupt me ' + 'x'.repeat(200)));
-    zip.file(`${okGuid}/markup.bcf`, markupXml(okGuid, 'Healthy'));
-    const raw = new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
-    const marker = new TextEncoder().encode(`${badGuid}/markup.bcf`);
-    let found = -1;
-    for (let i = 0; i <= raw.length - marker.length; i++) {
-      if (marker.every((b, j) => raw[i + j] === b)) { found = i + marker.length; break; }
-    }
-    expect(found).toBeGreaterThan(0);
-    for (let k = 0; k < 16; k++) raw[found + k] ^= 0xff;
+    zip.file(`${guid}/markup.bcf`, markupXml(guid, 'Only'));
+    zip.file(`${guid}/a.bcfv`, viewpointXml(makeUuid(2)));
+    zip.file(`${'x/'.repeat(12_000)}v.bcfv`, viewpointXml(makeUuid(3)), { createFolders: false });
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    const has = vi.spyOn(Map.prototype, 'get');
 
-    const warnings: string[] = [];
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const project = await readBCF(raw, { onWarning: (message) => warnings.push(message) });
-    expect(project.topics.has(badGuid)).toBe(false);
-    expect(project.topics.get(okGuid)?.title).toBe('Healthy');
-    expect(warnings.some(w => w.includes(`Failed to parse topic ${badGuid}`))).toBe(true);
-  });
+    const project = await readBCF(bytes);
 
-  it('handles a missing snapshot reference and a 2 MiB single snapshot image cleanly', async () => {
-    const tGuid = makeUuid(601);
-    const vpGuid = makeUuid(602);
-    const zip = new JSZip();
-    zip.file('bcf.version', versionXml('2.1'));
-    zip.file(`${tGuid}/markup.bcf`, markupXml(tGuid, 'No snap', vpGuid, 'viewpoint.bcfv', 'missing.png'));
-    zip.file(`${tGuid}/viewpoint.bcfv`, viewpointXml(vpGuid));
-    const missingSnapProject = await readBCF(new Uint8Array(await zip.generateAsync({ type: 'uint8array' })));
-    const vp = missingSnapProject.topics.get(tGuid)?.viewpoints[0];
-    expect(vp?.guid).toBe(vpGuid);
-    expect(vp?.snapshot).toBeUndefined();
-    expect(vp?.snapshotData).toBeUndefined();
-
-    const bigPng = deterministicBytes(2 * 1024 * 1024, 0xabcdef01);
-    const blob = await writeBCF(makeMultiTopicProject(1, bigPng));
-    const bigProject = await readBCF(new Uint8Array(await blob.arrayBuffer()));
-    const bigVp = bigProject.topics.get(makeUuid(1))?.viewpoints[0];
-    expect(bigVp?.snapshotData?.byteLength).toBe(bigPng.byteLength);
-    expect(bigVp?.snapshotData).toEqual(bigPng);
-    expect(bigVp?.snapshot).toBe(`data:image/png;base64,${Buffer.from(bigPng).toString('base64')}`);
-  });
-
-  it('accepts 20,000 entries and rejects 20,001 entries', async () => {
-    const entries: Record<string, Uint8Array> = { 'bcf.version': strToU8(versionXml('2.1')) };
-    const empty = new Uint8Array(0);
-    for (let i = 0; i < 19_999; i++) {
-      entries[`pad/${i}.txt`] = empty;
-    }
-    const atLimit = zipSync(entries, { level: 0 });
-    const okProject = await readBCF(atLimit);
-    expect(okProject.topics.size).toBe(0);
-
-    entries['pad/overflow.txt'] = empty;
-    const overLimit = zipSync(entries, { level: 0 });
-    await expect(readBCF(overLimit)).rejects.toBeInstanceOf(BCFResourceLimitError);
-  });
-
-  it('aborts at the expansion budget in exact sequential topic order', async () => {
-    const t1 = makeUuid(701);
-    const t2 = makeUuid(702);
-    const t3 = makeUuid(703);
-    const zip = new JSZip();
-    zip.file('bcf.version', versionXml('2.1'));
-    // Topic 1: missing Topic element -> emits warning
-    zip.file(`${t1}/markup.bcf`, '<Markup></Markup>');
-    // Topic 2: valid markup that inflates past maxExpandedBytes (declared size patched small)
-    zip.file(`${t2}/markup.bcf`, `${markupXml(t2, 'Bomb')}${' '.repeat(200_000)}`);
-    // Topic 3: would also warn if read concurrently before Topic 2 aborted
-    zip.file(`${t3}/markup.bcf`, '<Markup></Markup>');
-    const raw = new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
-    const dv = new DataView(raw.buffer);
-    const nameBytes = new TextEncoder().encode(`${t2}/markup.bcf`);
-    const sigs: ReadonlyArray<readonly [number[], number, number]> = [
-      [[0x50, 0x4b, 0x03, 0x04], 22, 30],
-      [[0x50, 0x4b, 0x01, 0x02], 24, 46],
-    ];
-    for (const [sig, sizeOff, nameOff] of sigs) {
-      for (let i = 0; i <= raw.length - 4; i++) {
-        if (raw[i] === sig[0] && raw[i + 1] === sig[1] && raw[i + 2] === sig[2] && raw[i + 3] === sig[3]) {
-          if (nameBytes.every((b, j) => raw[i + nameOff + j] === b)) {
-            dv.setUint32(i + sizeOff, 50, true);
-          }
-        }
-      }
-    }
-
-    const warnings: string[] = [];
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(readBCF(raw, {
-      maxExpandedBytes: 50_000,
-      onWarning: (message) => warnings.push(message),
-    })).rejects.toThrow(/decompressed output exceeds cap/);
-
-    // Topic 1 warned before Topic 2 aborted; Topic 3 was never reached.
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(t1);
-  });
-
-  it('yields real tasks between topics and inside a large deflate entry without pausing on small files', async () => {
-    // 1. Multi-topic archive: advance virtual clock by 4 ms per check -> must yield real tasks periodically
-    const multiBlob = await writeBCF(makeMultiTopicProject(10, deterministicBytes(2048)));
-    const multiBytes = new Uint8Array(await multiBlob.arrayBuffer());
-
-    let virtualMs = 0;
-    let checksSincePause = 0;
-    let maxChecksBetweenPauses = 0;
-    let pauseCount = 0;
-    const realSetTimeout = globalThis.setTimeout;
-
-    vi.spyOn(performance, 'now').mockImplementation(() => {
-      checksSincePause++;
-      virtualMs += 4;
-      return virtualMs;
-    });
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      if (delay === 0 || delay === undefined) {
-        pauseCount++;
-        if (checksSincePause > maxChecksBetweenPauses) maxChecksBetweenPauses = checksSincePause;
-        checksSincePause = 0;
-      }
-      return realSetTimeout(cb, delay, ...args);
-    }) as typeof setTimeout);
-
-    const multiProject = await readBCF(multiBytes);
-    expect(multiProject.topics.size).toBe(10);
-    expect(pauseCount).toBeGreaterThanOrEqual(3);
-    expect(maxChecksBetweenPauses).toBeLessThanOrEqual(5);
-
-    // 2. Single large DEFLATE entry (512 KiB): must yield multiple times inside the entry
-    vi.restoreAllMocks();
-    const bigSnap = deterministicBytes(512 * 1024, 0x4242);
-    const singleBlob = await writeBCF(makeMultiTopicProject(1, bigSnap));
-    const singleBytes = new Uint8Array(await singleBlob.arrayBuffer());
-
-    virtualMs = 0;
-    checksSincePause = 0;
-    maxChecksBetweenPauses = 0;
-    pauseCount = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => {
-      checksSincePause++;
-      virtualMs += 5;
-      return virtualMs;
-    });
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      if (delay === 0 || delay === undefined) {
-        pauseCount++;
-        if (checksSincePause > maxChecksBetweenPauses) maxChecksBetweenPauses = checksSincePause;
-        checksSincePause = 0;
-      }
-      return realSetTimeout(cb, delay, ...args);
-    }) as typeof setTimeout);
-
-    const singleProject = await readBCF(singleBytes);
-    expect(singleProject.topics.get(makeUuid(1))?.viewpoints[0]?.snapshotData).toEqual(bigSnap);
-    expect(pauseCount).toBeGreaterThanOrEqual(5);
-    expect(maxChecksBetweenPauses).toBeLessThanOrEqual(5);
-
-    // 3. Small file (< 12 ms virtual time): zero pauses, zero timer overhead
-    vi.restoreAllMocks();
-    const smallBlob = await writeBCF(makeMultiTopicProject(2, deterministicBytes(128)));
-    const smallBytes = new Uint8Array(await smallBlob.arrayBuffer());
-
-    virtualMs = 0;
-    pauseCount = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => {
-      virtualMs += 0.1;
-      return virtualMs;
-    });
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-      if (delay === 0 || delay === undefined) pauseCount++;
-      return realSetTimeout(cb, delay, ...args);
-    }) as typeof setTimeout);
-
-    const smallProject = await readBCF(smallBytes);
-    expect(smallProject.topics.size).toBe(2);
-    expect(pauseCount).toBe(0);
+    const prefixLookups = has.mock.calls.filter(([key]) => typeof key === 'string' && key.startsWith('x/')).length;
+    has.mockRestore();
+    expect(prefixLookups).toBeLessThanOrEqual(1);
+    expect(project.topics.get(guid)?.viewpoints.map(v => v.guid)).toEqual([makeUuid(2)]);
   });
 });

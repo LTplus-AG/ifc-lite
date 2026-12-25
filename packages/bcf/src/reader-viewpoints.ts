@@ -11,7 +11,7 @@ import { BCFResourceLimitError } from './archive-errors.js';
 import type { BCFViewpoint } from './types.js';
 import { parseViewpointContent } from './reader-viewpoint-content.js';
 import type { ReportWarning } from './reader-warning.js';
-import { readEntryCapped, type ExpansionBudget, type SliceYielder } from './reader-limits.js';
+import { readEntryCapped, type ExpansionBudget } from './reader-limits.js';
 import { extractAttr } from './reader-markup.js';
 
 /**
@@ -20,12 +20,12 @@ import { extractAttr } from './reader-markup.js';
 export async function parseViewpoints(
   zip: JSZip,
   topicFolder: string,
+  /** The `.bcfv` entries under `topicFolder`, in archive order. */
+  viewpointFiles: readonly string[],
   markupContent: string,
   budget: ExpansionBudget,
   versionId: '2.1' | '3.0',
   warn: ReportWarning,
-  viewpointFiles: readonly string[],
-  yielder?: SliceYielder,
 ): Promise<BCFViewpoint[]> {
   const viewpoints: BCFViewpoint[] = [];
 
@@ -98,14 +98,13 @@ export async function parseViewpoints(
     }
   }
 
-  // Parse each pre-indexed viewpoint file in archive order.
+  // Parse each viewpoint file
   for (const viewpointPath of viewpointFiles) {
-    if (yielder?.shouldYield()) await yielder.yieldNow();
     try {
       const viewpointFile = zip.file(viewpointPath);
       if (!viewpointFile) continue;
 
-      const viewpointContent = await readEntryCapped(viewpointFile, 'string', budget, yielder);
+      const viewpointContent = await readEntryCapped(viewpointFile, 'string', budget);
       const viewpoint = parseViewpointContent(viewpointContent, versionId);
 
       if (viewpoint) {
@@ -163,8 +162,7 @@ export async function parseViewpoints(
         }
 
         if (snapshotFile) {
-          const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget, yielder);
-          if (yielder?.shouldYield()) await yielder.yieldNow();
+          const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget);
           viewpoint.snapshotData = snapshotData;
           viewpoint.snapshot = `data:image/${snapshotFormat};base64,${uint8ArrayToBase64(snapshotData)}`;
         }
@@ -182,8 +180,7 @@ export async function parseViewpoints(
     const defaultSnapshot = zip.file(`${topicFolder}/snapshot.png`) || zip.file(`${topicFolder}/snapshot.jpg`);
     if (defaultSnapshot) {
       const isJpg = defaultSnapshot.name.toLowerCase().endsWith('.jpg');
-      const snapshotData = await readEntryCapped(defaultSnapshot, 'uint8array', budget, yielder);
-      if (yielder?.shouldYield()) await yielder.yieldNow();
+      const snapshotData = await readEntryCapped(defaultSnapshot, 'uint8array', budget);
       viewpoints.push({
         guid: topicFolder, // Use topic GUID as viewpoint GUID
         snapshot: `data:image/${isJpg ? 'jpeg' : 'png'};base64,${uint8ArrayToBase64(snapshotData)}`,
@@ -195,37 +192,16 @@ export async function parseViewpoints(
   return viewpoints;
 }
 
-function encodeWithNodeBuffer(bytes: Uint8Array): string | null {
-  const ctor: unknown = Reflect.get(globalThis, 'Buffer');
-  if (typeof ctor !== 'function') return null;
-  const fromFn: unknown = Reflect.get(ctor, 'from');
-  if (typeof fromFn !== 'function') return null;
-  const view: unknown = Reflect.apply(fromFn, ctor, [bytes.buffer, bytes.byteOffset, bytes.byteLength]);
-  if (typeof view !== 'object' || view === null) return null;
-  const toStringFn: unknown = Reflect.get(view, 'toString');
-  if (typeof toStringFn !== 'function') return null;
-  const encoded: unknown = Reflect.apply(toStringFn, view, ['base64']);
-  return typeof encoded === 'string' ? encoded : null;
-}
-
-const BASE64_CHUNK_BYTES = 24_576; // multiple of 3 so only the last chunk pads, safely under JS argument limits
+/** Bytes per `btoa` call: a multiple of three, so only the last chunk can need padding. */
+const BASE64_CHUNK_BYTES = 12_288;
 
 /**
- * Convert Uint8Array to base64 string without byte-by-byte string concatenation.
+ * Convert Uint8Array to base64 string
  */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  if (bytes.length === 0) return '';
-  const nativeToBase64: unknown = Reflect.get(bytes, 'toBase64');
-  if (typeof nativeToBase64 === 'function') {
-    const encoded: unknown = Reflect.apply(nativeToBase64, bytes, []);
-    if (typeof encoded === 'string') return encoded;
-  }
-  const fromNode = encodeWithNodeBuffer(bytes);
-  if (fromNode !== null) return fromNode;
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += BASE64_CHUNK_BYTES) {
-    const chunk = bytes.subarray(i, i + BASE64_CHUNK_BYTES);
-    parts.push(btoa(String(Reflect.apply(String.fromCharCode, null, chunk))));
+    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_BYTES))));
   }
   return parts.join('');
 }

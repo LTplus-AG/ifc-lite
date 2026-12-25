@@ -7,8 +7,6 @@
  */
 
 import type JSZip from 'jszip';
-import { Inflate } from 'fflate';
-import { yieldForPaint } from '@ifc-lite/data/yield';
 import { BCFArchiveFormatError, BCFResourceLimitError } from './archive-errors.js';
 import { decodeXmlBytes } from './xml-decode.js';
 
@@ -25,25 +23,6 @@ export const MAX_BCF_EXPANDED_BYTES = 1024 * 1024 * 1024; // 1 GB total uncompre
 export interface ExpansionBudget {
   used: number;
   limit: number;
-}
-
-/** Cooperative main-thread slice budget (~12 ms between real-task pauses). */
-export const BCF_YIELD_SLICE_MS = 12;
-
-export interface SliceYielder {
-  shouldYield(): boolean;
-  yieldNow(): Promise<void>;
-}
-
-export function createSliceYielder(sliceMs = BCF_YIELD_SLICE_MS): SliceYielder {
-  let lastPause = performance.now();
-  return {
-    shouldYield: () => performance.now() - lastPause >= sliceMs,
-    yieldNow: async () => {
-      await yieldForPaint();
-      lastPause = performance.now();
-    },
-  };
 }
 
 /** The subset of JSZip's (untyped) internal stream API the budget reader uses. */
@@ -70,107 +49,6 @@ function readDeclaredUncompressedSize(entry: JSZip.JSZipObject): unknown {
   return Reflect.get(data, 'uncompressedSize') ?? 0;
 }
 
-interface RawCompressedEntryData {
-  magic: '\x00\x00' | '\x08\x00';
-  compressedContent: Uint8Array;
-  uncompressedSize: number;
-}
-
-function readRawCompressedEntryData(entry: JSZip.JSZipObject): RawCompressedEntryData | null {
-  const data: unknown = Reflect.get(entry, '_data');
-  if (typeof data !== 'object' || data === null) return null;
-  const compressedContent: unknown = Reflect.get(data, 'compressedContent');
-  const uncompressedSize: unknown = Reflect.get(data, 'uncompressedSize');
-  const compression: unknown = Reflect.get(data, 'compression');
-  if (
-    !(compressedContent instanceof Uint8Array)
-    || typeof uncompressedSize !== 'number'
-    || !Number.isFinite(uncompressedSize)
-    || uncompressedSize < 0
-    || typeof compression !== 'object'
-    || compression === null
-  ) {
-    return null;
-  }
-  const magic: unknown = Reflect.get(compression, 'magic');
-  if (magic !== '\x00\x00' && magic !== '\x08\x00') return null;
-  return { magic, compressedContent, uncompressedSize };
-}
-
-function budgetExceededError(limit: number): BCFResourceLimitError {
-  return new BCFResourceLimitError(
-    `BCF archive rejected: decompressed output exceeds cap ${limit} bytes (zip bomb?)`,
-  );
-}
-
-// Maximum RFC 1951 DEFLATE expansion ratio is 1032:1. Sizing each compressed
-// push against remaining budget keeps peak overshoot tiny even on a zip bomb.
-const MAX_DEFLATE_RATIO = 1032;
-const MIN_INFLATE_INPUT_CHUNK = 256;
-const MAX_INFLATE_INPUT_CHUNK = 16_384;
-
-async function readCompressedEntry(
-  raw: RawCompressedEntryData,
-  type: 'string' | 'uint8array',
-  budget: ExpansionBudget,
-  yielder?: SliceYielder,
-): Promise<string | Uint8Array> {
-  if (raw.magic === '\x00\x00') {
-    budget.used += raw.compressedContent.length;
-    if (budget.used > budget.limit) throw budgetExceededError(budget.limit);
-    if (raw.compressedContent.length !== raw.uncompressedSize) {
-      throw new Error('Bug : uncompressed data size mismatch');
-    }
-    const out = raw.compressedContent.slice();
-    return type === 'string' ? decodeXmlBytes(out) : out;
-  }
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const inflate = new Inflate((chunk: Uint8Array) => {
-    budget.used += chunk.length;
-    if (budget.used > budget.limit) throw budgetExceededError(budget.limit);
-    total += chunk.length;
-    chunks.push(chunk);
-  });
-
-  const { compressedContent } = raw;
-  if (compressedContent.length === 0) {
-    inflate.push(compressedContent, true);
-  } else {
-    let offset = 0;
-    while (offset < compressedContent.length) {
-      const remaining = Math.max(0, budget.limit - budget.used);
-      const step = Math.max(
-        MIN_INFLATE_INPUT_CHUNK,
-        Math.min(MAX_INFLATE_INPUT_CHUNK, Math.ceil(remaining / MAX_DEFLATE_RATIO)),
-      );
-      const end = Math.min(offset + step, compressedContent.length);
-      inflate.push(compressedContent.subarray(offset, end), end === compressedContent.length);
-      offset = end;
-      if (offset < compressedContent.length && yielder?.shouldYield()) {
-        await yielder.yieldNow();
-      }
-    }
-  }
-
-  if (total !== raw.uncompressedSize) {
-    throw new Error('Bug : uncompressed data size mismatch');
-  }
-  const out = chunks.length === 1 ? chunks[0] : concatChunks(chunks, total);
-  return type === 'string' ? decodeXmlBytes(out) : out;
-}
-
-function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}
-
 /**
  * Decompress one zip entry while charging every ACTUAL output chunk against a
  * shared budget, aborting mid-stream once the cap is crossed.
@@ -179,18 +57,13 @@ function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
  * the real inflate output, so a declared-size pre-check alone is bypassable;
  * only counting the bytes as they come out of the decompressor is sound.
  */
-export function readEntryCapped(entry: JSZip.JSZipObject, type: 'string', budget: ExpansionBudget, yielder?: SliceYielder): Promise<string>;
-export function readEntryCapped(entry: JSZip.JSZipObject, type: 'uint8array', budget: ExpansionBudget, yielder?: SliceYielder): Promise<Uint8Array>;
+export function readEntryCapped(entry: JSZip.JSZipObject, type: 'string', budget: ExpansionBudget): Promise<string>;
+export function readEntryCapped(entry: JSZip.JSZipObject, type: 'uint8array', budget: ExpansionBudget): Promise<Uint8Array>;
 export function readEntryCapped(
   entry: JSZip.JSZipObject,
   type: 'string' | 'uint8array',
   budget: ExpansionBudget,
-  yielder?: SliceYielder,
 ): Promise<string | Uint8Array> {
-  const raw = readRawCompressedEntryData(entry);
-  if (raw) {
-    return readCompressedEntry(raw, type, budget, yielder);
-  }
   if (!isStreamableEntry(entry)) {
     return Promise.reject(new BCFArchiveFormatError('BCF archive entry does not support streaming decompression'));
   }
@@ -206,7 +79,9 @@ export function readEntryCapped(
         budget.used += chunk.length;
         if (budget.used > budget.limit) {
           stream.pause();
-          reject(budgetExceededError(budget.limit));
+          reject(new BCFResourceLimitError(
+            `BCF archive rejected: decompressed output exceeds cap ${budget.limit} bytes (zip bomb?)`,
+          ));
           return;
         }
         chunks.push(chunk);
@@ -214,7 +89,12 @@ export function readEntryCapped(
       .on('error', reject)
       .on('end', () => {
         const total = chunks.reduce((n, c) => n + c.length, 0);
-        const out = concatChunks(chunks, total);
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const c of chunks) {
+          out.set(c, offset);
+          offset += c.length;
+        }
         resolve(type === 'string' ? decodeXmlBytes(out) : out);
       })
       .resume();

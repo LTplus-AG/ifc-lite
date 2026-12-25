@@ -14,7 +14,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ChartDataset, ChartScope, ChartSource, ElementFieldBinding } from '@ifc-lite/charts';
 import { useViewerStore } from '@/store';
-import { useInstancedSceneRevision } from '@/hooks/useSceneTriangleCounts';
+import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 import { instancedPassDrawn } from '@/lib/visibility/visible-bounds';
 import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { buildClashDataset } from '@/lib/charts/datasets/clash';
@@ -56,7 +56,7 @@ export function useChartDatasets(scope: ChartScope, elementFields: readonly Elem
         owned: s.chartVisibilityOwned,
       }
     : null)));
-  const instancedRevision = useInstancedSceneRevision(visibility?.instancedDrawn ?? false);
+  const instancedRevision = useInstancedMembershipRevision(visibility?.instancedDrawn ?? false);
   // Chart saves and report text edits recreate the bindings array. Its full
   // ordered JSON determines the columns, including units and value kinds.
   const elementFieldsKey = JSON.stringify(elementFields);

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { act } from 'react';
 import { elementFieldColumnId, type ChartDataset, type ChartScope, type ElementFieldBinding } from '@ifc-lite/charts';
+import type { MeshData } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
 import { Renderer } from '@ifc-lite/renderer/core';
 import { chartElementFields } from '@/lib/charts/chart-fields';
@@ -16,6 +17,7 @@ import { coverSheetDocument } from '@/lib/document/presets';
 import type { DocumentSpec } from '@/lib/document/types';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore, type ViewerState } from '@/store';
+import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
 import { cleanup, render, renderCommits } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { useDocumentData } from '../document/useDocumentData';
@@ -110,20 +112,39 @@ function mountDataset(scope: ChartScope, fields: readonly ElementFieldBinding[])
   };
 }
 
-function installInstanceScene(mock: TestContext['mock'], ids: Set<number>) {
-  // Supply the occurrence inventory without a GPU upload. Geometry revisions
-  // and notifications still come from the real renderer scene.
+function triangle(expressId: number): MeshData {
+  return {
+    expressId, modelIndex: 0, ifcType: 'IfcWall', color: [1, 1, 1, 1],
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+  };
+}
+
+function installInstanceScene(mock: TestContext['mock'], initialIds: number[]) {
+  const fixture = appearanceInstanceScene(initialIds.map(triangle));
+  const { scene, device } = fixture;
   const renderer = new Renderer(document.createElement('canvas'));
-  const scene = renderer.getScene();
-  mock.method(scene, 'getInstancedEntityCount', () => ids.size);
-  mock.method(scene, 'getInstancedEntityIds', () => ids.values());
+  mock.method(renderer, 'getScene', () => scene);
+  mock.method(renderer, 'getPickGeometryRevision', () => scene.getPickGeometryRevision());
   setGlobalRendererRef({ current: renderer });
   useViewerStore.setState({ hasTypeGeometry: true, typeViewMode: 'model' });
-  return scene;
+  return {
+    ...fixture,
+    addInstance(id: number) {
+      const { positions, normals, indices, color } = triangle(id);
+      scene.addInstancedShard(device, {
+        carriesItemIds: false,
+        templates: [{ positions, normals, indices, origin: [0, 0, 0] }],
+        instances: [{ entityId: id, templateIndex: 0, color,
+          transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }],
+      });
+    },
+  };
 }
 
 test('#15259 a visible dashboard follows the Model and Types views before a save', (t) => {
-  installInstanceScene(t.mock, new Set([wallId]));
+  installInstanceScene(t.mock, [wallId]);
   const dashboard = mountDashboard({ kind: 'visible' });
   assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]]);
 
@@ -138,24 +159,23 @@ test('#15259 a visible dashboard follows the Model and Types views before a save
 });
 
 test('#15259 a visible dashboard includes late instances on the scene change event', async (t) => {
-  const ids = new Set<number>();
-  const scene = installInstanceScene(t.mock, ids);
-  scene.setInstancedVisible(false);
+  const { addInstance, scene } = installInstanceScene(t.mock, []);
   const dashboard = mountDashboard({ kind: 'visible' });
   const allRows = mountDataset(all, [name]);
   const basketRows = mountDataset({ kind: 'basket' }, [name]);
   const allBefore = allRows.current();
   const basketBefore = basketRows.current();
-  assert.equal(dashboard.current().rows.length, 0);
+  const empty = dashboard.current();
+  assert.equal(empty.rows.length, 0);
 
-  await act(async () => {
-    ids.add(wallId);
-    scene.setInstancedVisible(true);
-  });
-  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]], 'the scene event updates the dashboard before the next save');
+  const revision = scene.getInstancedEntityRevision();
+  await act(async () => { addInstance(wallId); });
+  const populated = dashboard.current();
+  assert.ok(scene.getInstancedEntityRevision() > revision);
+  assert.notStrictEqual(populated, empty);
+  assert.deepEqual(populated.rows.map((row) => row.ids), [[wallId]], 'the scene event updates the dashboard before the next save');
   assert.ok(allRows.current() === allBefore);
   assert.ok(basketRows.current() === basketBefore);
-  const populated = dashboard.current();
   dashboard.save();
   assert.ok(dashboard.current() === populated, 'the chart save rebuilt the elements dataset');
 
@@ -163,6 +183,35 @@ test('#15259 a visible dashboard includes late instances on the scene change eve
   assert.equal(dashboard.current().rows.length, 0);
   assert.ok(allRows.current() === allBefore);
   assert.ok(basketRows.current() === basketBefore);
+});
+
+test('#15259 a visible dashboard reuses its dataset through model moves and flat uploads', async (t) => {
+  const { scene, device, pipeline } = installInstanceScene(t.mock, [wallId]);
+  const dashboard = mountDashboard({ kind: 'visible' });
+  const before = dashboard.current();
+  assert.deepEqual(before.rows.map((row) => row.ids), [[wallId]]);
+
+  let pickRevision = scene.getPickGeometryRevision();
+  await act(async () => { scene.setModelTranslation(0, [2, 0, 0]); });
+  assert.ok(scene.getPickGeometryRevision() > pickRevision);
+  assert.ok(dashboard.current() === before, 'moving the model rebuilt the elements dataset');
+
+  pickRevision = scene.getPickGeometryRevision();
+  await act(async () => { scene.appendToBatches([triangle(wallId)], device, pipeline, true); });
+  assert.ok(scene.getPickGeometryRevision() > pickRevision);
+  assert.ok(dashboard.current() === before, 'uploading a flat piece rebuilt the elements dataset');
+});
+
+test('#15259 instance suppression refreshes the visible-set cache', async (t) => {
+  const { scene } = installInstanceScene(t.mock, [wallId]);
+  const dashboard = mountDashboard({ kind: 'visible' });
+  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]]);
+
+  const lease = scene.retainInstancedOccurrence(wallId, 0);
+  await act(async () => { lease.setSuppressed(true); });
+  assert.equal(dashboard.current().rows.length, 0);
+  await act(async () => { lease.release(); });
+  assert.deepEqual(dashboard.current().rows.map((row) => row.ids), [[wallId]]);
 });
 
 for (const [kind, next] of [

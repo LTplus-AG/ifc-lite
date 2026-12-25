@@ -43,14 +43,14 @@ const VALID_SCRIPT_URL = new RegExp(
   'u',
 );
 const JOINED_SCRIPT_URL = /,(?:https?:|\/\/)/i;
-const MIME_TOKEN = '(?:"[^"\\n]{0,64}"|\'[^\'\\n]{0,64}\'|[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+)';
+const MIME_TOKEN = '(?:"[^"\\r\\n]{0,64}"|\'[^\'\\r\\n]{0,64}\'|[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+)';
 const SCRIPT_LOAD_FAILURE = new RegExp(
   `^(TypeError:[ \\t]*)?(?:` +
     `failed to fetch dynamically imported module(?::[ \\t]*(\\S+))?|` +
     `error loading dynamically imported module(?::[ \\t]*(\\S+))?|` +
     `importing a module script failed\\.|` +
     `failed to load module script:[ \\t]*expected a javascript(?:-or-wasm)? module script but the server responded with a mime type of ${MIME_TOKEN}(?:\\.[ \\t]*strict mime type checking is enforced for module scripts per html spec)?\\.?|` +
-    `['"][^'"]+['"] is not a valid javascript mime type(?:[ \\t]+for module script[ \\t]+['"]?\\S+['"]?)?\\.?` +
+    `${MIME_TOKEN} is not a valid javascript mime type(?:[ \\t]+for module script[ \\t]+(?:'([^'\\s]+)'|"([^"\\s]+)"|([^'"\\s]+?)))?\\.?` +
   `)$`,
   'i',
 );
@@ -70,16 +70,17 @@ export function isScriptLoadFailure(
 ): boolean {
   const match = SCRIPT_LOAD_FAILURE.exec(messageOf(err));
   if (!match) return false;
-  const url = match[2] ?? match[3];
+  const url = match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6];
   if (url && (!VALID_SCRIPT_URL.test(url) || JOINED_SCRIPT_URL.test(url))) return false;
   const hasPrefix = match[1] !== undefined;
   const type = meta !== undefined
     ? (typeof meta.type === 'string' ? meta.type : undefined)
     : (err instanceof Error ? err.name : undefined);
+  const isSyntheticError = type === 'Error' && meta?.synthetic === true;
   if (hasPrefix) {
-    return type === undefined || (type === 'Error' && meta?.synthetic === true);
+    return type === undefined || isSyntheticError;
   }
-  return type === undefined || type === 'TypeError' || type === 'Error';
+  return type === undefined || type === 'TypeError' || isSyntheticError;
 }
 
 /**

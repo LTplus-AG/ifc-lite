@@ -170,26 +170,28 @@ describe('script-load failure grouping by engine wording (#15117–#15120)', () 
 
     // A non-synthetic plain Error (`new Error(...)`) is an application wrapper, not a browser TypeError.
     assert.equal(classifyLoadError(new Error('Importing a module script failed.')), 'unknown');
-    const nonSynthetic = scrubEvent({
+    const nonSyntheticEvent: ExceptionEvent = {
       event: '$exception',
       properties: {
         $exception_list: [{ type: 'Error', value: 'Importing a module script failed.', mechanism: { handled: false, synthetic: false } }],
         $exception_level: 'error',
         $current_url: 'https://www.ifclite.com/',
       },
-    });
+    };
+    const nonSynthetic = scrubEvent(nonSyntheticEvent);
     assert.equal(nonSynthetic?.properties.error_kind, undefined);
     assert.equal(nonSynthetic?.properties.$exception_fingerprint, undefined);
 
     // PostHog's synthetic Error carrier (missing stack / string-built) still groups.
-    const synthetic = scrubEvent({
+    const syntheticEvent: ExceptionEvent = {
       event: '$exception',
       properties: {
         $exception_list: [{ type: 'Error', value: 'Importing a module script failed.', mechanism: { handled: false, synthetic: true } }],
         $exception_level: 'error',
         $current_url: 'https://www.ifclite.com/',
       },
-    });
+    };
+    const synthetic = scrubEvent(syntheticEvent);
     assert.equal(synthetic?.properties.error_kind, 'chunk_load_failed');
     assert.equal(synthetic?.properties.$exception_fingerprint, 'ifc-lite:chunk_load_failed');
   });

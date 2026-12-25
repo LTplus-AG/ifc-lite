@@ -18,10 +18,10 @@ import { modelAllowed, type AuthScope } from './auth/scope.js';
 import { canonicalise, statIfPresent } from './canonical-path.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { getLoadedSource } from './loaded-source.js';
+import type { FileIdentity } from './open-file.js';
 import type { PathContext } from './safe-path.js';
 
 type ListedModel = ReturnType<PathContext['registry']['list']>[number];
-interface FileIdentity { readonly dev: bigint; readonly ino: bigint }
 
 /** The caller's token as it is now. */
 export const tokenOf = (ctx: PathContext): AuthScope | undefined => ctx.currentScope?.() ?? ctx.scope;

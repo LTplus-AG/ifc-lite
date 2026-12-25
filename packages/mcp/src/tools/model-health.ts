@@ -2,15 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from '@ifc-lite/data/node';
 import { filterWorstHosts, readGeometryDiagnostics } from '@ifc-lite/export';
 import { computeModelStats, foldedEntityCount, overlayFromView } from '@ifc-lite/sdk/headless';
-import { loadDeliveryRecipe, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
+import { loadDeliveryRecipe, loadModelForDelivery, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { withSafeReads } from '../safe-read.js';
 import { withIfcBytes } from './export-source.js';
 import { doorTopologyTool } from './door-topology.js';
+import type { ToolContext } from '../context.js';
 import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
 
@@ -110,11 +112,12 @@ const delivery: Tool = {
     additionalProperties: false,
   },
   outputSchema: { type: 'object', properties: { report: { type: 'object' } } },
-  async handler(input, ctx) {
-    const recipePath = await resolveSafePath(input.recipe_path, ctx, 'read');
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const recipePath = await read.path(input.recipe_path);
+    const readText = async (path: string) => (await read.bytes(path)).toString('utf-8');
     let recipe;
     try {
-      recipe = await loadDeliveryRecipe(recipePath);
+      recipe = await loadDeliveryRecipe(recipePath, readText);
     } catch (error) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: error instanceof Error ? error.message : String(error) });
     }
@@ -123,13 +126,14 @@ const delivery: Tool = {
     for (const paths of [recipe.resolvedModels, recipe.resolvedIds, recipe.resolvedRules]) {
       for (const [index, path] of paths.entries()) {
         ctx.signal.throwIfAborted();
-        paths[index] = await resolveSafePath(path, ctx, 'read');
+        paths[index] = await read.path(path);
       }
     }
     const version = readPackageVersion(fileURLToPath(new URL('../../package.json', import.meta.url)));
-    const report = await runDeliveryRecipe(recipe, version);
+    const load = (path: string) => loadModelForDelivery(path, async (file) => ({ bytes: await read.bytes(file), name: basename(file) }));
+    const report = await runDeliveryRecipe(recipe, version, load, readText);
     return okResult(`Delivery verdict: ${report.verdict} across ${report.models.length} model(s).`, { report });
-  },
+  }),
 };
 
 export const modelHealthTools = [modelStats, diagnoseGeometry, doorTopologyTool, delivery];

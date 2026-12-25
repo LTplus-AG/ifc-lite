@@ -351,6 +351,9 @@ describe('BrowserDaluxApiClient.get', () => {
     ['0x10', undefined],
     ['1.5', undefined],
     ['junk 1', undefined],
+    ['Wed, junk 1 GMT', undefined],
+    ['Sun, 06 Nov 2094 GMT', undefined],
+    ['Mon, 21 Oct 2015 07:28:00 GMT', undefined],
     ['', undefined],
     [null, undefined],
   ])('reads Retry-After %j as %s ms (#15259)', async (header, retryAfterMs) => {

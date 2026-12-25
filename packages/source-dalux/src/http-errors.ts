@@ -53,8 +53,8 @@ export function parseRetryAfterMs(headerValue: string | null): number | undefine
   const trimmed = headerValue.trim();
   if (!trimmed) return undefined;
   if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  // `Date.parse` also accepts "-1" and "junk 1", so ask for the shape of an HTTP-date first.
-  if (!/^[A-Za-z]{3}, .+ GMT$/.test(trimmed)) return undefined;
+  // `Date.parse` also reads "-1" and "junk 1" as dates. An HTTP-date is the one form `toUTCString` writes.
   const dateMs = Date.parse(trimmed);
-  return Number.isNaN(dateMs) ? undefined : Math.max(0, dateMs - Date.now());
+  if (Number.isNaN(dateMs) || new Date(dateMs).toUTCString() !== trimmed) return undefined;
+  return Math.max(0, dateMs - Date.now());
 }

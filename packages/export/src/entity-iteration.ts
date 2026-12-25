@@ -25,6 +25,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { warnAboutRecords, type WarningSink } from './record-warnings.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -171,15 +172,16 @@ export function repeatedIdWarning(id: number): string {
  * ordered index look unordered and be sorted.
  *
  * A repeated express id keeps its last record ({@link replacedRecords}), and each
- * record dropped is reported in `warnings`.
+ * record dropped is reported in the warnings of `sink`. The Rust writer adds that ifc-lite
+ * reads that record; here a reader can get the primary index's one instead.
  */
 export function* writtenSourceRecords(
   index: CompleteEntityIndex,
   isDeleted: (id: number) => boolean,
-  warnings: string[],
+  sink: WarningSink,
 ): Generator<[number, ExportEntityRef]> {
   const replaced = replacedRecords(index, (id) => {
-    if (!isDeleted(id)) warnings.push(repeatedIdWarning(id));
+    if (!isDeleted(id)) warnAboutRecords(sink, [id], repeatedIdWarning(id));
   });
   for (const entry of inSourceOrder(index)) {
     if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;

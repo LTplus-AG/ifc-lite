@@ -47,7 +47,7 @@ export class UnboundedSessionCoordinator {
   private dataStore?: UnboundedDataStore;
   private indexProbe?: ReturnType<typeof attachStreamingProbe>;
   private background?: Promise<void>;
-  private readonly onPageHide = () => this.dispose();
+  private readonly onPageHide = (event: PageTransitionEvent) => { if (!event.persisted) this.dispose(); }; // a page kept for Back goes on (#14726)
 
   constructor(
     private readonly file: File,
@@ -102,7 +102,7 @@ export class UnboundedSessionCoordinator {
       this.dispose();
       throw new UnboundedPreAdmissionError('The storage worker could not be created', storageWorkerRefusal(file.size, error));
     }
-    window.addEventListener('pagehide', this.onPageHide, { once: true });
+    window.addEventListener('pagehide', this.onPageHide);
     try {
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();

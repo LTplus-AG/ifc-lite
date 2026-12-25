@@ -1,0 +1,66 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** A level the visitor leaves while one of its shaders is built: that one is waited for, and no other is begun. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Mesh, MeshBasicMaterial, type Object3D } from 'three';
+import { STOPS } from './journey.js';
+import { testPage } from './test-page.js';
+import { appleCard, driver, Engine, pass, slow } from './test-slow.js';
+
+const HERE = 2;
+const { id } = STOPS[HERE];
+const SLOW = 3000;
+
+/** What is built, and how to tell its shaders from the others: by their names, or that the level's shapes have none. */
+const PARTS: Record<string, (name: string, shape: boolean) => boolean> = {
+  'the level itself': (name) => name === id || name === `more of ${id}`,
+  'what moves on it': (name) => name === `life of ${id}`,
+  'its lines, in mesh mode': (name, shape) => shape && name === '',
+};
+
+for (const [part, isPart] of Object.entries(PARTS)) test(`a level that is left while ${part} is built`, async () => {
+  // What moves goes ahead of the next level. That one has to be there as well, so here they are built side by side.
+  driver.sideBySide = part === 'what moves on it';
+  const { canvas, renderer, frame } = driver.sideBySide ? appleCard() : testPage();
+  const card = slow(renderer);
+  let [begun, until, freed] = [0, 0, 0];
+  let shape: Mesh['geometry'] | undefined;
+  const compile = renderer.compile.bind(renderer);
+  renderer.compile = (object: Object3D, ...rest) => {
+    if (!(object instanceof Mesh) || !(object.material instanceof MeshBasicMaterial)) return compile(object, ...rest);
+    const { geometry, material: { name } } = object;
+    if (name === id && !shape) {
+      shape = geometry;
+      geometry.addEventListener('dispose', () => { freed = driver.now; });
+    }
+    const [before, others] = [card.handed.length, driver.takes];
+    const ours = isPart(name, geometry === shape);
+    if (ours) driver.takes = SLOW;
+    const made = compile(object, ...rest);
+    driver.takes = others;
+    if (ours && card.handed.length > before) {
+      begun += 1;
+      until = driver.now + SLOW;
+    }
+    return made;
+  };
+  const engine = new Engine(canvas, renderer, { start: HERE, quality: 'high' });
+  if (part.endsWith('mesh mode')) {
+    await pass(frame, 9000);
+    engine.setMode('mesh');
+  }
+  for (let i = 0; i < 500 && begun === 0; i += 1) await pass(frame, 20);
+  assert.equal(begun, 1, 'it was never begun, so this shows nothing');
+  // Long enough for the next level to be there: a few are kept, and this is the oldest.
+  await pass(frame, 1000);
+  engine.setPosition(9);
+  await pass(frame, 1500);
+  assert.equal(freed, 0, 'freed while a shader was built with it');
+  await pass(frame, 20_000);
+  assert.ok(freed >= until, `freed at ${freed}, its shader was ready at ${until}`);
+  assert.equal(begun, 1, 'more was built for a level nobody sees');
+  engine.dispose();
+});

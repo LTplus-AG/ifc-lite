@@ -34,7 +34,8 @@ const TURNS = [RANK.here, RANK.near, RANK.ahead] as const;
 
 export class Streamer {
   private readonly slots = new Map<number, Slot>();
-  private readonly leaving = new Leaving<Slot>(({ layer }) => isBuilding(this.renderer, layer?.scene) || isBuilding(this.renderer, layer?.level.life?.scene));
+  /** The level itself, what moves on it, and its lines: all of them may be built with its materials. */
+  private readonly leaving = new Leaving<Slot>(({ layer }) => layer !== null && isBuilding(this.renderer, layer.scene, layer.level.life?.scene, layer));
   /** Levels the visitor needs now, the nearest first. */
   private wanted: readonly number[] = [];
   private readonly lost = new Lost();

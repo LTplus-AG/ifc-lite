@@ -126,7 +126,7 @@ export class Pipeline {
   /** Whether a level can be shown in this mode. */
   shows(layer: LevelScene, mode: Mode): boolean {
     if (mode === 'render') return true;
-    return this.canTrace(RANK.lacking) && (mode !== 'mesh' || this.ready.has(layer, RANK.lacking, (card) => this.wires.render(card, layer, 0)));
+    return this.canTrace(RANK.lacking) && (mode !== 'mesh' || this.ready.has(layer, layer.turn ?? RANK.lacking, (card) => this.wires.render(card, layer, 0)));
   }
 
   /** Where levels are compiled for and warmed up in. */

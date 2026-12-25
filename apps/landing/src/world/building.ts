@@ -266,8 +266,10 @@ export function build(renderer: Card, scene: Object3D, camera: Camera, target: W
   return buildSteps(renderer, scene, stepsOf(scene, camera, target), turn);
 }
 
-export function isBuilding(renderer: Card, scene: Object3D | undefined): boolean {
-  return scene !== undefined && lineOf(renderer).open.has(scene);
+/** Whether something is being built that was asked for with one of these keys. */
+export function isBuilding(renderer: Card, ...keys: (object | undefined)[]): boolean {
+  const { open } = lineOf(renderer);
+  return keys.some((key) => key !== undefined && open.has(key));
 }
 
 /** Whether nothing is being built, and nothing waits for its turn either. */

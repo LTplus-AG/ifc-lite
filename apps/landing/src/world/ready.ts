@@ -4,7 +4,7 @@
 
 /** Nothing is drawn with a shader that is not ready. Whoever wants to draw asks here first. */
 import type { WebGLRenderer } from 'three';
-import { buildSteps, rehearse, type Step } from './building.js';
+import { buildSteps, rehearse, type Step, type Turn } from './building.js';
 import { drawFirst } from './first-draw.js';
 
 /** Who goes first: what every picture needs, the level the visitor is at, what its picture lacks now, then the way to the next one. */
@@ -20,28 +20,31 @@ export class Ready {
   /**
    * Whether `part` can be drawn. The first time this is asked its shaders are put in the line: those `draw` would use.
    * Asked with a smaller rank later on it moves up, because somebody waits for it now. A part whose shaders fail or take
-   * too long stays out of the picture; `failed` is told.
+   * too long stays out of the picture; `failed` is told. What belongs to a level has the turn of that level instead of
+   * a rank, and is dropped with it.
    */
-  has(part: object, rank: number, draw: (stand: WebGLRenderer) => void, failed?: (error: unknown) => void): boolean {
+  has(part: object, when: number | Turn, draw: (stand: WebGLRenderer) => void, failed?: (error: unknown) => void): boolean {
+    const rank = typeof when === 'number' ? when : 0;
     const known = this.parts.get(part);
     if (known) {
       known.rank = Math.min(known.rank, rank);
       return known.state === 'ready';
     }
     const made: { state: 'building' | 'ready' | 'failed'; rank: number } = { state: 'building', rank };
+    const turn: Turn = typeof when === 'number' ? { rank: () => made.rank, signal: this.closed.signal } : when;
     this.parts.set(part, made);
     const steps = (): Step[] => rehearse(this.renderer, draw);
     const onBuilt = (step: Step): void => {
       drawFirst(this.renderer, step);
       this.again();
     };
-    const built = async (): Promise<void> => buildSteps(this.renderer, part, steps(), { rank: () => made.rank, signal: this.closed.signal, onBuilt });
+    const built = async (): Promise<void> => buildSteps(this.renderer, part, steps(), { ...turn, onBuilt });
     built().then(() => {
       made.state = 'ready';
       this.again();
     }, (error: unknown) => {
       made.state = 'failed';
-      if (this.closed.signal.aborted) return;
+      if (turn.signal?.aborted) return;
       console.warn('[world] a part of the picture stays away, its shaders are not ready', error);
       failed?.(error);
     });

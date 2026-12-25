@@ -39,7 +39,8 @@ export interface Ifc5ExportOptions {
    *  root entry, except for elements the session created or moved. A
    *  move is in it if they name the element, a relation that places it or the parent whose removal moved it. An element of the source keeps its path, so an edited
    *  GlobalId is not in the file but named in the result. Not together with `preserveStep`, nor with geometry:
-   *  the shapes stay those of the source, so set `includeGeometry` to false when the exporter has any (default: false). */
+   *  the shapes stay those of the source, so set `includeGeometry` to false when the exporter has any (default: false).
+   *  It also writes an `ifclite::deleted` tombstone at the path of each source entity the mutations deleted (#14757). */
   changesOnly?: boolean;
   /** Hidden entity IDs (local expressIds) */
   hiddenEntityIds?: Set<number>;
@@ -66,13 +67,6 @@ export interface Ifc5ExportOptions {
   stripPathPrefix?: string;
   /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
   preserveStep?: boolean;
-  /**
-   * A changes-only export (default: false). Besides the live entities the
-   * caller selected, it writes an `ifclite::deleted` tombstone node for each
-   * source entity the mutations deleted, so the file states the deletion
-   * instead of leaving it out (#14757). Full exports are unchanged.
-   */
-  changesOnly?: boolean;
 }
 
 /** Result of IFC5 export */

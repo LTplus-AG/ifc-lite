@@ -306,12 +306,10 @@ export class Ifc5Exporter {
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
       for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options, treeIds === null, sourceTree)) nodes.push(place);
     }
-    // A changes-only file states each deletion as a tombstone (#14757). Full exports write none.
-    const tombstones = options.changesOnly ? buildChangesOnlyTombstones(this.dataStore, effective, options.stripPathPrefix) : [];
-    nodes.push(...tombstones);
-
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
+    const tombstones = options.changesOnly ? buildChangesOnlyTombstones(this.dataStore, effective, options, nodes) : [];
+    nodes.push(...tombstones);
     const stepSchemas = options.preserveStep
       ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes, options.georefMutations) : {};
 

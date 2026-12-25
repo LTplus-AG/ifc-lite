@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { bakeLayers, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 
 const MODEL = `ISO-10303-21;
@@ -88,5 +89,22 @@ describe('IFC5 effective entity enumeration (#5249)', () => {
     fullView.deleteEntity(20);
     const full = nodes(new Ifc5Exporter(fullStore, null, fullView).export({ onlyTreeEntities: false }).content);
     expect(full.some((node) => node.attributes?.['ifclite::deleted'] !== undefined)).toBe(false);
+  });
+
+  it('a changes-only tombstone removes the deleted element when applied to the original', async () => {
+    const parse = () => new IfcParser().parseColumnar(new TextEncoder().encode(MODEL).buffer);
+    const original = JSON.parse(new Ifc5Exporter(await parse(), null, undefined).export({ onlyTreeEntities: false }).content) as IfcxFile;
+    expect(named(original.data, 'Deleted Wall')).toBeDefined();
+
+    const store = await parse();
+    const view = new MutablePropertyView(null, 'ifc5-changes-apply');
+    view.deleteEntity(20);
+    const changes = JSON.parse(new Ifc5Exporter(store, null, view).export({
+      changesOnly: true, includeGeometry: false, applyMutations: true, visibleOnly: true, onlyTreeEntities: false,
+    }).content) as IfcxFile;
+
+    const applied = bakeLayers([original, changes]);
+    expect(named(applied.data, 'Deleted Wall')).toBeUndefined();
+    expect(applied.data.some((node) => node.path === '0GUID00000000000000020')).toBe(false);
   });
 });

@@ -18,7 +18,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { generateUuid, stripNodePathPrefix } from './ifc5-export-helpers.js';
-import type { IfcxNodeOutput } from './ifc5-types.js';
+import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
 
 /** Inline schema declaring the tombstone key, so strict IFCX validators accept it. */
 export const IFCX_TOMBSTONE_SCHEMAS: Record<string, unknown> = {
@@ -26,25 +26,36 @@ export const IFCX_TOMBSTONE_SCHEMAS: Record<string, unknown> = {
 };
 
 /**
- * One tombstone node per source entity the effective index reports as deleted.
+ * One tombstone node per source entity the effective index reports as deleted and the selection holds.
  * Entities created and then deleted in the same session have no source row,
  * so they produce nothing: the net effect on the file is nothing.
+ * A path that `written` already states state at (an edited georeferencing carrier, say) gets none: a tombstone
+ * there would remove that state again when the file is applied.
  */
 export function buildChangesOnlyTombstones(
   dataStore: IfcDataStore,
   effective: EffectiveEntityIndex,
-  stripPathPrefix?: string,
+  { stripPathPrefix, isolatedEntityIds }: Pick<Ifc5ExportOptions, 'stripPathPrefix' | 'isolatedEntityIds'>,
+  written: readonly IfcxNodeOutput[],
 ): IfcxNodeOutput[] {
   const { entities, strings } = dataStore;
   const nodes: IfcxNodeOutput[] = [];
+  const livePaths = new Set(written.filter((node) => Object.keys(node.attributes ?? {}).length > 0).map((node) => node.path));
+  // A GlobalId path belongs to the first source row that has it, as in the exporter's `owners`; a later duplicate
+  // was written at its generated UUID, so a tombstone there must not delete the first element.
+  const claimed = new Set<string>();
   // @raw-entity-enumeration-ok scan the columnar source domain for source rows the overlay deleted
   for (let i = 0; i < entities.count; i++) {
     const id = entities.expressId[i];
     if (dataStore.derivedEntities?.added.has(id)) continue;
-    if (!effective.isDeleted(id)) continue;
-    // Same path rule as the exporter's `entityUuids`, so the tombstone lands on the source path.
     const globalId = strings.get(entities.globalId[i]) || '';
-    const path = globalId ? stripNodePathPrefix(globalId, stripPathPrefix) : generateUuid(id);
+    const own = globalId ? stripNodePathPrefix(globalId, stripPathPrefix) : '';
+    const path = own && !claimed.has(own) ? own : generateUuid(id);
+    if (own && !claimed.has(own)) claimed.add(own);
+    if (!effective.isDeleted(id)) continue;
+    // isolatedEntityIds is the allowlist of what the file holds: a deletion outside it is not stated.
+    if (isolatedEntityIds && !isolatedEntityIds.has(id)) continue;
+    if (livePaths.has(path)) continue;
     nodes.push({ path, attributes: { [IFCLITE_ATTR.DELETED]: true } });
   }
   return nodes;

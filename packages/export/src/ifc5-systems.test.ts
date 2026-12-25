@@ -116,7 +116,7 @@ describe('the elements of a system in an IFCX export (#14922)', () => {
       const created = view.getNewEntities().map(({ expressId }) => expressId);
       const changes = run({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set(created) });
       const over = await parseFederatedIfcx([{ name: 'source', buffer: bytesOf(source) }, { name: 'changes', buffer: bytesOf(changes.content) }]);
-      // A changes-only file does not delete elements yet (#14757).
+      // The deletion is outside the selection of created elements, so no tombstone is written for it (#14757).
       expect(groups(over)).toEqual(name === 'an element deleted' ? edits[0][2] : expected);
       expect(changes.stats.groupMembersLeftOut).toEqual([]);
     });

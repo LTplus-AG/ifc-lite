@@ -35,7 +35,7 @@ export function withSafeReads<Input, Context extends PathContext, Result>(
   handler: (input: Input, ctx: Context, read: SafeReads) => Promise<Result>,
 ): (input: Input, ctx: Context) => Promise<Result> {
   return async (input, ctx) => {
-    const files: ReadFile[] = [];
+    let files: ReadFile[] = [];
     const kept: Kept[] = [];
     const read: SafeReads = {
       async path(raw) {
@@ -47,7 +47,8 @@ export function withSafeReads<Input, Context extends PathContext, Result>(
         const checked = files.find((file) => file.path === path);
         if (!checked) throw new Error('A tool opened a file it did not check.');
         const { bytes, opened } = await readRegularFile(path, checked.source);
-        files.push({ ...checked, opened }); // Each time, since it can be another file by then.
+        // The files opened at this path count from here on, each of them, and no longer what is there now.
+        files = [...files.filter((file) => file.path !== path || file.opened), { ...checked, opened }];
         return bytes;
       },
       text: async (raw) => (await read.bytes(await read.path(raw))).toString('utf-8'),

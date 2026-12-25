@@ -226,6 +226,12 @@ describe('a file that is replaced while a tool works', () => {
     hooks.worked = () => { renameSync(at('bridge', 'a.ids'), at('bridge', 'own.ids')); narrow(); };
     expect((await call('ids_audit', { ids_path: at('bridge', 'own.ids') }, [scratch])).isError).toBeFalsy();
   });
+
+  it('is allowed when only the one that is there by then is not', async () => {
+    await link(at('tower', 'tower.ifc'), at('bridge', 'other'));
+    hooks.worked = () => { renameSync(at('bridge', 'other'), at('bridge', 'a.ids')); narrow(); };
+    expect((await call('ids_audit', { ids_path: at('bridge', 'a.ids') }, [scratch])).isError).toBeFalsy();
+  });
 });
 
 describe.each([

@@ -113,6 +113,12 @@ export function getVisibleEntityIds(
   return { roots, hiddenProductIds, excludedHostedFeatureIds };
 }
 
+function stepNameText(value: unknown): string {
+  if (typeof value !== 'string' || value === '$') return '';
+  return value.length >= 2 && value.startsWith("'") && value.endsWith("'")
+    ? value.slice(1, -1).replaceAll("''", "'") : value;
+}
+
 /**
  * Warnings for selected openings, projections and surface features that a
  * visible-only STEP export left out because their host was not in it (#15096).
@@ -131,11 +137,14 @@ export function hostedFeatureExcludedWarnings(
       || rawType
       || upper
       || 'IfcProduct';
-    const namedEdit = mutationView?.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === 'Name')?.value;
-    const createdName = index?.isOverlayCreated(id) ? mutationView?.getNewEntity?.(id)?.attributes[2] : undefined;
-    const rawName = namedEdit !== undefined ? namedEdit
-      : typeof createdName === 'string' ? createdName
-        : dataStore.entities?.getName?.(id);
+    let rawName = index?.isOverlayCreated(id)
+      ? stepNameText(mutationView?.getNewEntity?.(id)?.attributes[2])
+      : (dataStore.entities?.getName?.(id) ?? '');
+    for (const edit of mutationView?.getAttributeMutationsForEntity?.(id) ?? []) {
+      if (edit.name === 'Name') rawName = stepNameText(edit.value);
+    }
+    const positionals = mutationView?.getPositionalMutationsForEntity?.(id);
+    if (positionals?.has(2)) rawName = stepNameText(positionals.get(2));
     const label = rawName ? ` '${rawName}'` : '';
     return `${type} #${id}${label} was left out of the export because its host element is not in the export.`;
   });

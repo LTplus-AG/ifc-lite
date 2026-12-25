@@ -223,4 +223,62 @@ describe('reporting selected hosted features omitted with their host (#15096)', 
       { entityId: 40, type: 'IFCOPENINGELEMENT', name: '40', reason: 'opening' },
     ]);
   });
+
+  it('uses exporter Name precedence for positional slot-2 edits, clears, competing edits and newly created features (#15096)', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(store.properties, 'm');
+    const editor = new StoreEditor(store, view);
+
+    // Existing #40: positional rename overrides original file Name.
+    editor.setPositionalAttribute(40, 2, 'Positional Opening');
+    // Existing #41: competing named + positional edits -> positional at slot 2 wins.
+    editor.setAttribute(41, 'Name', 'Named Projection');
+    editor.setPositionalAttribute(41, 2, 'Positional Projection');
+    // Existing #42: competing named edit cleared by positional null -> no name in warning.
+    editor.setAttribute(42, 'Name', 'Named Marking');
+    editor.setPositionalAttribute(42, 2, null);
+    // Existing #43: cleared by positional '$' -> no name in warning.
+    editor.setPositionalAttribute(43, 2, '$');
+
+    // Newly created hosted features on hidden/excluded host #30:
+    const rawGuid = (id: number) => String(id).padStart(22, '0');
+    const createdPos = editor.addEntity('IfcSurfaceFeature', [rawGuid(90), '$', null, '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelAdheresToElement', [rawGuid(91), '$', '$', '$', '#30', [`#${createdPos}`]]);
+    editor.setPositionalAttribute(createdPos, 2, 'Created Positional');
+
+    const createdCompeting = editor.addEntity('IfcProjectionElement', [rawGuid(92), '$', 'Authored', '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelProjectsElement', [rawGuid(93), '$', '$', '$', '#30', `#${createdCompeting}`]);
+    editor.setAttribute(createdCompeting, 'Name', 'Created Named');
+    editor.setPositionalAttribute(createdCompeting, 2, 'Created Winner');
+
+    const createdCleared = editor.addEntity('IfcSurfaceFeature', [rawGuid(94), '$', 'Authored Clear', '$', '$', '$', '$', '$', '$']).expressId;
+    editor.addEntity('IfcRelAdheresToElement', [rawGuid(95), '$', '$', '$', '#30', [`#${createdCleared}`]]);
+    editor.setAttribute(createdCleared, 'Name', 'Named Before Clear');
+    editor.setPositionalAttribute(createdCleared, 2, null);
+
+    const visibility = visibleOnly({
+      isolated: [1, 10, 31, 40, 41, 42, 43, createdPos, createdCompeting, createdCleared],
+    });
+    const step = new StepExporter(store, view).export({ schema: 'IFC4X3', ...visibility });
+    expect(step.stats.warnings).toEqual([
+      "IfcOpeningElement #40 'Positional Opening' was left out of the export because its host element is not in the export.",
+      "IfcProjectionElement #41 'Positional Projection' was left out of the export because its host element is not in the export.",
+      'IfcSurfaceFeature #42 was left out of the export because its host element is not in the export.',
+      'IfcSurfaceFeature #43 was left out of the export because its host element is not in the export.',
+      `IfcSurfaceFeature #${createdPos} 'Created Positional' was left out of the export because its host element is not in the export.`,
+      `IfcProjectionElement #${createdCompeting} 'Created Winner' was left out of the export because its host element is not in the export.`,
+      `IfcSurfaceFeature #${createdCleared} was left out of the export because its host element is not in the export.`,
+    ]);
+
+    const ifcx = new Ifc5Exporter(store, null, view).export(visibility);
+    expect(ifcx.stats.leftOutElements).toEqual([
+      { entityId: 40, type: 'IFCOPENINGELEMENT', name: 'Positional Opening', reason: 'host-excluded' },
+      { entityId: 41, type: 'IFCPROJECTIONELEMENT', name: 'Positional Projection', reason: 'host-excluded' },
+      { entityId: 42, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+      { entityId: 43, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+      { entityId: createdPos, type: 'IFCSURFACEFEATURE', name: 'Created Positional', reason: 'host-excluded' },
+      { entityId: createdCompeting, type: 'IFCPROJECTIONELEMENT', name: 'Created Winner', reason: 'host-excluded' },
+      { entityId: createdCleared, type: 'IFCSURFACEFEATURE', name: '', reason: 'host-excluded' },
+    ]);
+  });
 });

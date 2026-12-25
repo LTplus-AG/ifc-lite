@@ -4,4 +4,4 @@
 "@ifc-lite/viewer": patch
 ---
 
-Converting an IFC2X3 file to IFC4 or IFC4X3 now warns when data of its schedule is missing from the new file. This covers the dates, durations and progress of tasks, and the data that IfcMove, IfcOrderAction, IfcTimeSeriesSchedule and IfcProjectOrderRecord lose. The warning appears in the export dialog of the viewer, in `ifc-lite convert` and `ifc-lite merge`, and in the MCP tools `model_convert` and `model_merge`.
+Converting an IFC2X3 file to IFC4 or IFC4X3 now warns when populated schedule or order attributes cannot be carried over into the new file. This covers populated dates, durations, criticality, and progress on `IfcScheduleTimeControl`, and populated own attributes on `IfcMove`, `IfcOrderAction`, `IfcTimeSeriesSchedule`, and `IfcProjectOrderRecord` (unset slots are not reported). The warning appears in the export dialog of the viewer, in `ifc-lite convert`, `ifc-lite export --format ifc`, and `ifc-lite merge`, in `bim.export.ifc` via `onWarnings`, and in the MCP tools `model_convert` and `model_merge`.

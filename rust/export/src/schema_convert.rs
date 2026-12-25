@@ -208,7 +208,7 @@ fn convert_record(
     };
 
     if let Some(c) = checks.as_deref_mut() {
-        if cfrom == "IFC2X3" && matches!(cto, "IFC4" | "IFC4X3") { c.count_legacy_loss(&entity_type); }
+        if cfrom == "IFC2X3" && matches!(cto, "IFC4" | "IFC4X3") { c.count_legacy_loss(&entity_type, &args); }
         c.structural.varying.require_constant_load(express_id, &entity_type, &args)?;
         if let Some((body, dropped)) = c.structural.rewrite(express_id, &entity_type, &args) {
             c.attribute_values_dropped += dropped;

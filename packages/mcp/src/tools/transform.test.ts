@@ -263,7 +263,7 @@ describe('model_convert', () => {
     await writeFile(source, text, 'utf-8');
     ctx.registry.add(await loadIfcModel(source, { modelId: 's' }));
     const res = await call('model_convert', { model_id: 's', schema: 'IFC4', file_path: join(tmp, 'schedule-4.ifc') });
-    const lost = '1 IfcScheduleTimeControl record(s) were not converted: the dates, durations and progress of their tasks are missing from the exported file.';
+    const lost = '1 IfcScheduleTimeControl record(s) were not converted: the durations and criticality of their tasks are missing from the exported file.';
     expectMatchesOutputSchema('model_convert', res.structuredContent);
     expect(res.structuredContent.warnings).toContain(lost);
     expect(res.content[0]).toMatchObject({ text: expect.stringContaining(lost) });

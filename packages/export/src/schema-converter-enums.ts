@@ -36,6 +36,7 @@ import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
 import { isUnset } from './schema-converter-userdefined-label.js';
+import { LegacyScheduleLosses } from './schema-converter-legacy-losses.js';
 import { resolveMissingEnumMember, type EnumPolicyAttribute } from './schema-enum-policy.js';
 
 interface TargetEntity {
@@ -76,15 +77,6 @@ const LOSS_TEXT: Record<Loss, string> = {
   refuse: 'KEPT as written, so the file is not valid against its header; the target schema offers no value for it',
 };
 
-/** IFC2X3 records of schedules and orders that an upgrade cannot carry over whole, and what is lost. Twin of Rust `LEGACY_LOSSES`. */
-const LEGACY_LOSSES: readonly (readonly [string, string])[] = [
-  ['IFCSCHEDULETIMECONTROL', 'IfcScheduleTimeControl record(s) were not converted: the dates, durations and progress of their tasks are missing from the exported file.'],
-  ['IFCMOVE', 'IfcMove record(s) were written as IfcTask: the places they move from and to and their punch lists are missing from the exported file.'],
-  ['IFCORDERACTION', 'IfcOrderAction record(s) were written as IfcTask: their action IDs are missing from the exported file.'],
-  ['IFCTIMESERIESSCHEDULE', 'IfcTimeSeriesSchedule record(s) were not converted: their dates, their type and the link to their time series are missing from the exported file.'],
-  ['IFCPROJECTORDERRECORD', 'IfcProjectOrderRecord record(s) were not converted: their type and the list of their orders are missing from the exported file.'],
-];
-
 /** Enum reconciliation for one export: rewrites, and counts what it lost. */
 export class EnumReconciliation {
   readonly typedProperties: TypedPropertyUpgrade;
@@ -107,7 +99,7 @@ export class EnumReconciliation {
   readonly tessellation = new TessellationConversion();
 
   /** Upgraded IFC2X3 records of the types in `LEGACY_LOSSES`, by type. */
-  private readonly legacyLosses = new Map<string, number>();
+  private readonly legacyLosses = new LegacyScheduleLosses();
 
   constructor(deferConversions = false, structural = new StructuralDiagnostics()) {
     this.structural = structural;
@@ -194,17 +186,14 @@ export class EnumReconciliation {
     return [...out, ...this.documents.warnings(), ...this.georef.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
   }
 
-  /** Count an upgraded IFC2X3 record whose data the target schema has no place for. */
-  countLegacyLoss(type: string): void {
-    if (LEGACY_LOSSES.some(([name]) => name === type)) this.legacyLosses.set(type, (this.legacyLosses.get(type) ?? 0) + 1);
+  /** Count an upgraded IFC2X3 record if any of its target-less own slots holds a value. */
+  countLegacyLoss(type: string, args: readonly string[]): void {
+    this.legacyLosses.record(type, args);
   }
 
   /** One line for each of these types. Apart from `warnings`, so that it can stand before messages about single records. */
   legacyLossWarnings(): string[] {
-    return LEGACY_LOSSES.flatMap(([type, loss]) => {
-      const count = this.legacyLosses.get(type);
-      return count ? [`${count} ${loss}`] : [];
-    });
+    return this.legacyLosses.warnings();
   }
 
   private record(loss: Loss, where: string): void {

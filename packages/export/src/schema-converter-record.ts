@@ -82,7 +82,7 @@ export function convertRecord(
   // must not still receive a type rename, proxy replacement, trim, or padding:
   // that would partially convert a record whose positions are untrustworthy.
   const args = requireTopLevelAttributes(attrsRaw, maxReferenceId);
-  if (fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3')) diagnostics?.countLegacyLoss(entityType);
+  if (fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3')) diagnostics?.countLegacyLoss(entityType, args);
 
   const newType = convertType(entityType, fromSchema, toSchema);
 

@@ -10,7 +10,7 @@
  */
 
 import type { IfcxFile, ProvenanceAuthor } from '@ifc-lite/ifcx';
-import { canonicalStringify, computeLayerId, createProvenanceManifest, setProvenance } from '@ifc-lite/ifcx';
+import { computeLayerId, createProvenanceManifest, setProvenance } from '@ifc-lite/ifcx';
 import type { ComponentAttributes, MergeOp } from './types.js';
 import type { StackState } from './component-state.js';
 import {
@@ -66,15 +66,7 @@ export function buildInverseOps(before: StackState, after: StackState): MergeOp[
     for (const key of keys) {
       const beforeAttrs = beforeComponents.get(key);
       const afterAttrs = afterComponents.get(key);
-      if (beforeAttrs === afterAttrs) {
-        // Validate unchanged real components on a suffix-touched/deleted entity
-        // so invalid values (Infinity, >512 nested arrays) still throw instead
-        // of silently emitting resurrect-entity.
-        if (beforeAttrs !== undefined && !key.startsWith('child:') && !key.startsWith('inherit:')) {
-          canonicalStringify(beforeAttrs);
-        }
-        continue;
-      }
+      if (beforeAttrs === afterAttrs) continue;
       const rel = compareRelationPseudo(key, beforeAttrs, afterAttrs);
       if (rel === true) continue;
       if (rel === false) {

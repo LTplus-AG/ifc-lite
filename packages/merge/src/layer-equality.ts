@@ -102,11 +102,19 @@ export function commonPrefixLength3(
   return i;
 }
 
+function isPlainAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
+}
+
 /**
  * Fast exact equality for `child:*` / `inherit:*` pseudo-components when both
- * sides carry valid string targets. Returns `true`/`false` without hashing, or
- * `undefined` to fall through to canonical hash+content comparison (preserving
- * validation errors on malformed non-string values).
+ * sides carry valid string targets. Returns `true` on `===`, `false` only when
+ * both targets are distinct plain-ASCII strings (non-ASCII strings such as
+ * NFC/NFD variants defer via `undefined` to canonical comparison), and
+ * `undefined` for non-string values.
  */
 export function compareRelationPseudo(
   key: ComponentKey,
@@ -114,11 +122,20 @@ export function compareRelationPseudo(
   y: ComponentAttributes | undefined
 ): boolean | undefined {
   if (x === undefined || y === undefined) return undefined;
+  let a: unknown;
+  let b: unknown;
   if (key.startsWith('child:')) {
-    if (typeof x.child === 'string' && typeof y.child === 'string') return x.child === y.child;
+    a = x.child;
+    b = y.child;
   } else if (key.startsWith('inherit:')) {
-    if (typeof x.inherit === 'string' && typeof y.inherit === 'string') return x.inherit === y.inherit;
+    a = x.inherit;
+    b = y.inherit;
+  } else {
+    return undefined;
   }
+  if (typeof a !== 'string' || typeof b !== 'string') return undefined;
+  if (a === b) return true;
+  if (isPlainAscii(a) && isPlainAscii(b)) return false;
   return undefined;
 }
 

@@ -25,7 +25,6 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { canonicalStringify } from '@ifc-lite/ifcx';
 import type {
   ComponentAttributes,
   ComponentKey,
@@ -181,12 +180,6 @@ function componentsEqual(
   return true;
 }
 
-/** Validate real attribute components on a suffix-deleted/resurrected entity so invalid values still throw. */
-function validateEntityComponents(entity: EntityState | undefined): void {
-  if (!entity) return;
-  for (const attrs of entity.components.values()) canonicalStringify(attrs);
-}
-
 function mergeEntity(
   path: string,
   aEntity: EntityState | undefined,
@@ -215,13 +208,6 @@ function mergeEntity(
   // components alone would silently drop it (or worse, re-delete it).
   const oChanged = oEntity !== aEntity && (oAlive !== aAlive || !componentsEqual(aComponents, oComponents, hashOf));
   const tChanged = tEntity !== aEntity && (tAlive !== aAlive || !componentsEqual(aComponents, tComponents, hashOf));
-
-  // Validate real components on any suffix-touched/deleted entity (at least one
-  // side differs from ancestor by ref) so invalid values (Infinity, >512 nested
-  // arrays) still throw instead of being masked by CoW component sharing.
-  validateEntityComponents(aEntity);
-  if (oEntity !== aEntity) validateEntityComponents(oEntity);
-  if (tEntity !== aEntity && tEntity !== oEntity) validateEntityComponents(tEntity);
 
   // Theirs didn't touch it (same alive-state, same components as the
   // ancestor): whatever ours did stands. Covers ours-only adds, edits,

@@ -598,50 +598,134 @@ describe('fast path ≡ reference (differential fuzz)', () => {
     oursFire[FIRE] = 'MUTATED';
     expect(baseFire[FIRE]).toBe('REI60');
 
-    // 6) Invalid values (Infinity, >512 nested arrays): untouched prefix element
-    // does not throw, but touching or deleting that element MUST throw.
+    // 6) Invalid values (Infinity, >512 nested arrays): never throw where full
+    // extraction does not; unchanged invalid components are not copied into
+    // ops or revert layers, and values written into an op or conflict still throw.
     let deepArr: unknown = 1;
     for (let i = 0; i < 520; i++) deepArr = [deepArr];
-    const badBase = layer(
+    // Case A: valid component precedes invalid component on the same entity —
+    // full extraction and fast path BOTH succeed and agree on the single op.
+    const badBaseValidFirst = layer(
       [
-        { path: 'bad-inf', attributes: { [FIRE]: Infinity } },
-        { path: 'bad-deep', attributes: { [FIRE]: deepArr } },
+        { path: 'bad-inf', attributes: { [ACOUSTIC]: 'S30', [FIRE]: Infinity } },
+        { path: 'bad-deep', attributes: { [ACOUSTIC]: 'S30', [FIRE]: deepArr } },
         { path: 'good', attributes: { [FIRE]: 'REI60' } },
       ],
-      'bad-base'
+      'bad-base-vf'
     );
+    const editAcoustic = layer([{ path: 'bad-inf', attributes: { [ACOUSTIC]: 'S40' } }], 'edit-ac');
+    const editDeepAc = layer([{ path: 'bad-deep', attributes: { [ACOUSTIC]: 'S40' } }], 'edit-deep-ac');
     const goodDel = layer([{ path: 'good', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'good-del');
+    const writeInf = layer([{ path: 'good', attributes: { [FIRE]: Infinity } }], 'write-inf');
+    const overwriteInf = layer([{ path: 'bad-inf', attributes: { [FIRE]: 'REI90' } }], 'overwrite-inf');
+
+    // Untouched invalid component alongside an edit to a different component:
+    // succeeds cleanly (matching main's tombstone-free fast path), emits only
+    // the edited component's op, and never copies Infinity into ops or revert.
+    const singleBad = layer([{ path: 'bad-inf', attributes: { [FIRE]: Infinity, [ACOUSTIC]: 'S30' } }], 'single-bad');
+    const planSingle = planThreeWayMerge({
+      ancestor: [singleBad],
+      ours: [singleBad],
+      theirs: [singleBad, editAcoustic],
+    });
+    expect(planSingle.conflicts).toEqual([]);
+    expect(planSingle.autoOps).toEqual([
+      {
+        op: 'set-component',
+        path: 'bad-inf',
+        componentKey: 'pset:Pset_Acoustics',
+        attributes: { [ACOUSTIC]: 'S40' },
+      },
+    ]);
+    expect(JSON.stringify(planSingle)).not.toContain('Infinity');
+
+    // Untouched invalid components (including deep arrays) never leak into plan or revert.
+    const planWithEdit = planThreeWayMerge({
+      ancestor: [badBaseValidFirst],
+      ours: [badBaseValidFirst],
+      theirs: [badBaseValidFirst, editAcoustic],
+    });
+    expect(planWithEdit.autoOps).toHaveLength(1);
+    expect(JSON.stringify(planWithEdit)).not.toContain('Infinity');
+
+    const planDeep = planThreeWayMerge({
+      ancestor: [badBaseValidFirst],
+      ours: [badBaseValidFirst],
+      theirs: [badBaseValidFirst, editDeepAc],
+    });
+    expect(planDeep.autoOps).toHaveLength(1);
+
     expect(() =>
-      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, goodDel] })
+      planThreeWayMerge({ ancestor: [badBaseValidFirst], ours: [badBaseValidFirst], theirs: [badBaseValidFirst, goodDel] })
     ).not.toThrow();
 
-    const delInf = layer([{ path: 'bad-inf', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'del-inf');
-    const touchInf = layer([{ path: 'bad-inf', attributes: { [ACOUSTIC]: 'S30' } }], 'touch-inf');
-    const delDeep = layer([{ path: 'bad-deep', attributes: { [IFCLITE_ATTR.DELETED]: true } }], 'del-deep');
+    const revAc = buildRevertLayer({
+      base: [badBaseValidFirst],
+      layer: editAcoustic,
+      author: AUTHOR,
+      created: '2026-06-10T00:00:00Z',
+    });
+    expect(revAc.ops).toHaveLength(1);
+    expect(revAc.layerId.startsWith('blake3:')).toBe(true);
+    expect(JSON.stringify(revAc.file)).not.toContain('Infinity');
+
+    // Values written into an op, conflict, or revert op STILL throw (never silently emitted).
     expect(() =>
-      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, delInf] })
+      planThreeWayMerge({ ancestor: [badBaseValidFirst], ours: [badBaseValidFirst], theirs: [badBaseValidFirst, writeInf] })
     ).toThrow();
     expect(() =>
-      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, touchInf] })
+      planThreeWayMerge({ ancestor: [badBaseValidFirst], ours: [badBaseValidFirst], theirs: [badBaseValidFirst, overwriteInf] })
     ).toThrow();
     expect(() =>
-      planThreeWayMerge({ ancestor: [badBase], ours: [badBase], theirs: [badBase, delDeep] })
-    ).toThrow();
-    expect(() => diffLayerStacks([badBase], [badBase, touchInf])).toThrow();
-    expect(() =>
-      buildRevertLayer({ base: [badBase], layer: delInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+      buildRevertLayer({ base: [badBaseValidFirst], layer: overwriteInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
     ).toThrow();
     expect(() =>
-      buildRevertLayer({ base: [badBase], layer: touchInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+      buildRevertLayer({ base: [badBaseValidFirst], layer: writeInf, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
     ).toThrow();
-    expect(() =>
-      buildRevertLayer({ base: [badBase], layer: delDeep, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
-    ).toThrow();
+
+    // 7) Child & inherit targets differing only in Unicode normalization form
+    // ('\u00e9' vs 'e\u0301') compare equal canonically across plan, diff, revert.
+    const unicodeBase = layer(
+      [{ path: 'p', children: { s2: '\u00e9' }, inherits: { t: '\u00e9' } }],
+      'u-base'
+    );
+    const unicodeEdit = layer(
+      [{ path: 'p', children: { s2: 'e\u0301' }, inherits: { t: 'e\u0301' } }],
+      'u-edit'
+    );
+    expect(
+      planThreeWayMerge({ ancestor: [unicodeBase], ours: [unicodeBase], theirs: [unicodeBase, unicodeEdit] })
+    ).toEqual(referencePlan([unicodeBase], [unicodeBase], [unicodeBase, unicodeEdit]));
+    expect(diffLayerStacks([unicodeBase], [unicodeBase, unicodeEdit])).toEqual(
+      diffStackStates(extractStackState([unicodeBase]), extractStackState([unicodeBase, unicodeEdit]))
+    );
+    expect(
+      buildRevertLayer({ base: [unicodeBase], layer: unicodeEdit, author: AUTHOR, created: '2026-06-10T00:00:00Z' })
+    ).toEqual(referenceRevertLayer([unicodeBase], unicodeEdit));
+
+    // 8) Delete-free equal-id prefixes where main's old fast path returned wrong
+    // content (0 ops): NFC-equivalent paths and derived nodes carrying live attrs.
+    const nfcLayer = contentAddressedLayer([{ path: '\u00e9', attributes: { [FIRE]: 'A' } }]);
+    const nfdLayer = contentAddressedLayer([{ path: 'e\u0301', attributes: { [FIRE]: 'A' } }]);
+    expect(nfcLayer.header.id).toBe(nfdLayer.header.id);
+    const nfcPlan = planThreeWayMerge({ ancestor: [nfcLayer], ours: [nfcLayer], theirs: [nfdLayer] });
+    expect(nfcPlan).toEqual(referencePlan([nfcLayer], [nfcLayer], [nfdLayer]));
+    expect(nfcPlan.autoOps).toHaveLength(2);
+
+    const plainLayer = contentAddressedLayer([{ path: 'w', attributes: { [FIRE]: 'A' } }]);
+    const derivedAttrLayer = contentAddressedLayer([
+      { path: 'w', attributes: { [FIRE]: 'A' } },
+      { path: 'w', attributes: { [IFCLITE_ATTR.DERIVED]: true, [FIRE]: 'B' } },
+    ]);
+    expect(plainLayer.header.id).toBe(derivedAttrLayer.header.id);
+    const derivedPlan = planThreeWayMerge({ ancestor: [plainLayer], ours: [plainLayer], theirs: [derivedAttrLayer] });
+    expect(derivedPlan).toEqual(referencePlan([plainLayer], [plainLayer], [derivedAttrLayer]));
+    expect(derivedPlan.autoOps).toHaveLength(1);
   });
 
-  it('content-addressed fuzz with real computeLayerId: reordered equal-id prefixes, NFC paths, derived nodes, null fields, __proto__, and unrelated stacks', () => {
+  it('content-addressed fuzz with real computeLayerId: reordered equal-id prefixes, NFC paths/targets, derived nodes, null fields, __proto__, invalid values, and unrelated stacks', () => {
     const specialPaths = ['e-0', 'e-1', 'e-2', '\u00e9', 'e\u0301', '__proto__'];
-    for (let seed = 101; seed <= 130; seed++) {
+    for (let seed = 101; seed <= 140; seed++) {
       const rand = lcg(seed);
       const baseNodes: IfcxNode[] = [];
       for (const path of specialPaths) {
@@ -657,8 +741,11 @@ describe('fast path ≡ reference (differential fuzz)', () => {
             ...(rand() < 0.2 ? { [IFCLITE_ATTR.DELETED]: rand() < 0.6 ? true : false } : {}),
           },
         };
-        if (rand() < 0.45) {
+        if (rand() < 0.5) {
           n.children = { C: specialPaths[Math.floor(rand() * specialPaths.length)] };
+        }
+        if (rand() < 0.3) {
+          n.inherits = { T: specialPaths[Math.floor(rand() * specialPaths.length)] };
         }
         baseNodes.push(n);
       }
@@ -677,12 +764,16 @@ describe('fast path ≡ reference (differential fuzz)', () => {
         {
           path: specialPaths[Math.floor(rand() * specialPaths.length)],
           attributes: { [FIRE]: `o-${seed}` },
+          ...(rand() < 0.4 ? { children: { C: specialPaths[Math.floor(rand() * specialPaths.length)] } } : {}),
+          ...(rand() < 0.3 ? { inherits: { T: specialPaths[Math.floor(rand() * specialPaths.length)] } } : {}),
         },
       ]);
       const theirsDelta = contentAddressedLayer([
         {
           path: specialPaths[Math.floor(rand() * specialPaths.length)],
           attributes: { [IFCLITE_ATTR.DELETED]: rand() < 0.5 ? true : false, [ACOUSTIC]: `t-${seed}` },
+          ...(rand() < 0.4 ? { children: { C: specialPaths[Math.floor(rand() * specialPaths.length)] } } : {}),
+          ...(rand() < 0.3 ? { inherits: { T: specialPaths[Math.floor(rand() * specialPaths.length)] } } : {}),
         },
       ]);
 

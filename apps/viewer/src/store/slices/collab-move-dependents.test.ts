@@ -15,13 +15,15 @@ import { afterEach, beforeEach, it } from 'node:test';
 import * as collab from '@ifc-lite/collab';
 import { IfcParser } from '@ifc-lite/parser';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import { liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { CollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { composeWorldPlacement } from '@/lib/compare/worldPlacement';
 import { exportModelStep } from '@/lib/export/model-step-export';
-import { useViewerStore } from '@/store';
-import { roomYjs, type RoomDoc } from '@/test/collab-room-harness';
+import { useViewerStore, type ViewerState } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { joiner, localIdOf, recipientState, roomYjs, type RoomDoc } from '@/test/collab-room-harness';
 import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
-import { NAMES, ON_WALL, WALL, WINDOW, HANDLE, withHostedElements } from '@/test/hosted-on-wall-fixture';
+import { CHAIR, NAMES, ON_WALL, WALL, WINDOW, HANDLE, withHostedElements } from '@/test/hosted-on-wall-fixture';
+import { reconcilePlacement } from './collabSlice.placement';
 
 type Vec3 = [number, number, number];
 const state = () => useViewerStore.getState();
@@ -33,7 +35,9 @@ beforeEach(async () => {
   await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
   const { ifcDataStore: store, geometryResult, idOffset } = model();
   await state().startCollab({ roomId: `dependents-${crypto.randomUUID()}`, role: 'admin', seed: { models: [{
-    modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4' }] } });
+    modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4',
+    portableStepSource: store!.source.materialize(), portableStepSourceFormat: 'step',
+  }] } });
   state().clearPendingMeshTranslations();
 });
 afterEach(() => { state().stopCollab(); state().clearPendingMeshTranslations(); });
@@ -87,4 +91,34 @@ it('the room holds the move of the moved element only, so no file counts it twic
   assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
   assert.deepEqual(collab.getEntityPlacement(room(), pathOf(WALL))?.location, [1, 0, 0]);
   for (const id of ON_WALL) assert.deepEqual(collab.getEntityPlacement(room(), pathOf(id))?.location ?? [0, 0, 0], [0, 0, 0], NAMES.get(id));
+});
+
+it('a recipient carries nested products through join, undo, and redo (#14992)', async () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+  const doc = room(), roomId = `dependents-join-${crypto.randomUUID()}`;
+  const recipient = recipientState(roomId), attempt = new CollabAttempt(roomId);
+  attempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, await liveCollabAttempt()!.blobStore(), roomId, {
+    store: recipient,
+    applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(attempt, () => recipient.get() as unknown as ViewerState, () => undefined, modelId, store, doc, entityId, placement),
+  });
+  try {
+    const shown = (id: number) => {
+      const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+      return pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id)))) ?? [0, 0, 0];
+    };
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(shown(id), [1, 0, 0], NAMES.get(id));
+    assert.deepEqual(shown(CHAIR), [0, 0, 0]);
+    state().undo(WALL_MODEL);
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [0, 0, 0], NAMES.get(id));
+    state().redo(WALL_MODEL);
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(shown(id), [1, 0, 0], NAMES.get(id));
+  } finally {
+    guest.reconstructor.teardown();
+  }
 });

@@ -67,6 +67,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       if (!attached.ok) return attached;
       // Same canonical placement as the plain move below; the remesh publishes the refit geometry.
       publishMove(get(), modelId, attached.mutation, expressId, delta);
+      attached.remesh();
       return { ok: true, newCoordinates: pointToMetres(dataStore, attached.newCoordinates) };
     }
     // Go through the slice's own `setPositionalAttribute` action so
@@ -124,6 +125,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (attached) {
       if (!attached.ok) return attached;
       if (dx !== 0 || dy !== 0 || dz !== 0) publishMove(get(), modelId, attached.mutation, expressId, [dx, dy, dz]);
+      attached.remesh();
       return { ok: true, newCoordinates: position };
     }
     const updated = moveWithGeneratedRooms(api, modelId, expressId, chain.cartesianPointId, pointToNative(dataStore, position));

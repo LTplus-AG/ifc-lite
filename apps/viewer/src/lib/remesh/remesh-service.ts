@@ -307,8 +307,7 @@ async function remeshHeld(
   const epoch = disposals;
 
   try {
-    const dropMeshedMoves = movesInFile(get, modelId);
-    const bakedPlacements = snapshotFilePlacements(store, targets, placementGraph(store, view).carriers);
+    const dropMeshedMoves = movesInFile(get, modelId), bakedPlacements = snapshotFilePlacements(store, targets, placementGraph(store, view).carriers);
     const sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable', turned);
     const revision = view?.getMutationRevision(), sent = contentStamp(sub.bytes); // the bytes go to the worker

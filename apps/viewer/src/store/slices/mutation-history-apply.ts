@@ -139,7 +139,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       const [x, y, z] = meshMove.rendererDelta;
-      moveElementMeshes(get(), modelId, [meshMove.globalId, ...meshMove.carried ?? []], [-x, -y, -z]);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.carried ?? [])], [-x, -y, -z]);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -239,7 +239,7 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // follows the redo — mirror of the undo reversal above.
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
-      moveElementMeshes(get(), modelId, [meshMove.globalId, ...meshMove.carried ?? []], meshMove.rendererDelta);
+      moveElementMeshes(get(), modelId, [meshMove.globalId, ...(meshMove.carried ?? [])], meshMove.rendererDelta);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;

@@ -73,13 +73,14 @@ export function reconcilePlacement(
     if (at) placementApi.setPlacementPoint(doc, path, [at[0] - shownBefore[0], at[1] - shownBefore[1], at[2] - shownBefore[2]]);
   }
 
-  if (own) reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
+  const followsFile = !own || reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
 
   const change = placementChange(baseline, placement, appliedLoc.get(appliedKey), appliedYaw.get(appliedKey));
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
-    const state = get(), carried = roomPlacementDependents(store, state.getMutationView(modelId), entityId);
+    // If the native write was refused, retain its existing display-only move and notice.
+    const state = get(), carried = followsFile ? roomPlacementDependents(store, state.mutationViews.get(modelId) ?? null, entityId) : [];
     const ids = [globalId, ...Array.from(carried, (id) => toGlobalIdFromModels(state.models, modelId, id))];
     moveElementMeshes(state, modelId, ids, move);
     appliedLoc.set(appliedKey, target);
@@ -111,7 +112,7 @@ function turnPoint(
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
-): void {
+): boolean {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId), change = placementChange(baseline, placement, has?.move, has?.yaw);
   const written = change && placementIntoFile(get, modelId, entityId, change.move, change.yaw);
@@ -127,6 +128,7 @@ function reconcileFile(
     const names = [...placementLeftOut.values()];
     set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
   }
+  return !change || Boolean(written);
 }
 
 /** The person who shares follows the room only once it is filled. Take what others moved until then. */

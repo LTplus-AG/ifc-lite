@@ -612,7 +612,63 @@ test.describe('narrowest sidebar', () => {
       });
       const globeRadiogroup = page.locator('[data-detach-root] fieldset[role="radiogroup"]').first();
       await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+      const globeRowGeometry = () => globeRadiogroup.evaluate((group) => {
+        const label = group.previousElementSibling;
+        if (!label) return null;
+        const groupBox = group.getBoundingClientRect();
+        const rects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+        const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) {
+            if (r.width > 0.5 && r.height > 0.5) rects.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+          }
+        }
+        if (rects.length === 0) return null;
+        const textRight = Math.max(...rects.map((r) => r.right));
+        const textBottom = Math.max(...rects.map((r) => r.bottom));
+        const textTop = Math.min(...rects.map((r) => r.top));
+        const overlapsSwitch = rects.some((r) =>
+          r.right > groupBox.left + 1 && r.left < groupBox.right - 1 && r.bottom > groupBox.top + 1 && r.top < groupBox.bottom - 1);
+        const stackedAbove = textBottom <= groupBox.top + 1;
+        const sideBySide = !overlapsSwitch && textRight <= groupBox.left + 1 && textBottom > groupBox.top && textTop < groupBox.bottom;
+        return { overlapsSwitch, stackedAbove, sideBySide };
+      });
       problems.push(...await controlProblems(page, 'properties, globe placement'));
+      const narrowGlobeGeo = await globeRowGeometry();
+      if (!narrowGlobeGeo?.stackedAbove || narrowGlobeGeo.overlapsSwitch) {
+        problems.push('properties, globe placement: label was not stacked cleanly above switch when narrow');
+      }
+      if (locale === 'de') {
+        // 800 px window (112 px pane): OrthogonalHeight checkbox description must stay inside the pane.
+        await page.setViewportSize({ width: 800, height: 800 });
+        await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(120);
+        problems.push(...await controlProblems(page, 'properties, globe placement 800px'));
+        // ~256 px boundary (just above @max-3xs/panel): real label text ranges must not overlap the radio group.
+        await page.setViewportSize({ width: 1000, height: 800 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(26));
+        await expect.poll(() => page.locator('[data-detach-root]').first().evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(256);
+        const at256GlobeGeo = await globeRowGeometry();
+        if (!at256GlobeGeo || at256GlobeGeo.overlapsSwitch) {
+          problems.push('properties, globe placement 256px: label text overlapped switch');
+        }
+        problems.push(...await controlProblems(page, 'properties, globe placement 256px'));
+        await page.setViewportSize({ width: 900, height: 800 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
+      }
+      if (locale === 'it') {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
+        await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
+        problems.push(...await controlProblems(page, 'properties normal width, globe placement'));
+        const itNormalGeo = await globeRowGeometry();
+        if (!itNormalGeo || itNormalGeo.overlapsSwitch || (!itNormalGeo.sideBySide && !itNormalGeo.stackedAbove)) {
+          problems.push('properties normal width: Italian globe placement label text overlapped switch');
+        }
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+      }
 
       // 7. Normal width (1440×900, default sidebar): touched panels keep single-row desktop layout.
       if (locale === 'en' || locale === 'de') {
@@ -623,14 +679,10 @@ test.describe('narrowest sidebar', () => {
           problems.push(...await controlProblems(page, `${panelId} normal width`));
           if (panelId === 'properties') {
             await expect(globeRadiogroup).toBeVisible({ timeout: 15_000 });
-            const globeNormalSingleRow = await globeRadiogroup.evaluate((group) => {
-              const label = group.previousElementSibling;
-              if (!label) return false;
-              const a = label.getBoundingClientRect();
-              const b = group.getBoundingClientRect();
-              return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) <= 3 && b.left >= a.right - 1;
-            });
-            if (!globeNormalSingleRow) problems.push('properties normal width: globe placement label and switch did not stay on one row');
+            const normalGlobeGeo = await globeRowGeometry();
+            if (!normalGlobeGeo || normalGlobeGeo.overlapsSwitch || !normalGlobeGeo.sideBySide) {
+              problems.push('properties normal width: globe placement label and switch did not stay on one row without overlap');
+            }
             await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
           }
           if (panelId === 'validation') {

@@ -34,8 +34,8 @@ export default function GlobePlacementControl() {
   const contradicts = status?.prescribed != null && mode !== 'auto' && mode !== status.prescribed;
   return (
     <div className="ml-5 space-y-1 @max-3xs/panel:ml-0">
-      <div className="flex items-center gap-2 @max-3xs/panel:flex-wrap @max-3xs/panel:gap-1">
-        <span className="text-xs text-muted-foreground flex-1 min-w-0 @max-3xs/panel:basis-full">{t('properties.georef.globePlacement.label')}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-xs text-muted-foreground flex-1 @max-3xs/panel:min-w-0 @max-3xs/panel:basis-full">{t('properties.georef.globePlacement.label')}</span>
         <SegmentedControl size="sm" label={t('properties.georef.globePlacement.label')} value={mode} options={options} onValueChange={setMode} />
       </div>
       {status && (

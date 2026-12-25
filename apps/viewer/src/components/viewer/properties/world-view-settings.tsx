@@ -37,7 +37,7 @@ export function WorldViewSettings({ onSetOrthogonalHeight }: {
     <div className="px-3 py-1.5 border-t border-border space-y-1">
       <div className="flex items-center gap-2 @max-3xs/panel:flex-wrap">
         <Mountain className="h-3 w-3 text-muted-foreground shrink-0" />
-        <span className="text-xs text-muted-foreground flex-1 min-w-0">{t('properties.georef.groundHeight')}</span>
+        <span className="text-xs text-muted-foreground flex-1 @max-3xs/panel:min-w-0">{t('properties.georef.groundHeight')}</span>
         {cesiumTerrainHeight !== null ? (
           <span className="text-xs font-mono text-foreground">
             {t('properties.georef.heightMeters', { value: metres(cesiumTerrainHeight) })}
@@ -71,7 +71,7 @@ export function WorldViewSettings({ onSetOrthogonalHeight }: {
         containerClassName="ml-5 @max-3xs/panel:ml-0"
         className="mt-0.5 h-3 w-3"
         label={<span className="text-xs text-muted-foreground">{t('properties.georef.heightsEllipsoidalLabel')}</span>}
-        description={<span className="text-xs text-muted-foreground">{t('properties.georef.heightsEllipsoidalHelp')}</span>}
+        description={<span className="text-xs text-muted-foreground @max-3xs/panel:wrap-anywhere">{t('properties.georef.heightsEllipsoidalHelp')}</span>}
       />
       <Suspense fallback={null}><GlobePlacementControl /></Suspense>
     </div>

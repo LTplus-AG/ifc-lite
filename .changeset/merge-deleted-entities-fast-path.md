@@ -2,4 +2,4 @@
 "@ifc-lite/merge": patch
 ---
 
-Layer merge, rebase, diff, and revert now keep their incremental fast path when a layer history includes deleted or restored elements, instead of re-reading and hashing the entire model on every side. Mass deletions and deep hierarchies that conflict with edits on descendant elements also scale linearly rather than re-filtering all merge operations or re-walking ancestor chains per conflict. Also fixes a prefix-matching bug where two separately loaded layers with the same content hash but different node order, Unicode normalization forms, or derived nodes could be treated as identical even without deletions, producing different merge operations than full extraction.
+Merging, rebasing, comparing and reverting layers stay fast when the history contains deleted or restored elements: only the elements the new layers can affect are read, instead of the whole model on every side. Two copies of a layer that share an id but differ in raw content (Unicode form of a path, derived nodes, node order) are no longer taken for identical, so a merge plans the same operations as the full computation.

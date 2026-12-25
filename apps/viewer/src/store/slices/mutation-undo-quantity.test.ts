@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
-import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
 import { changeOperations } from '@/lib/changes/change-operations.js';
 import { revertChangeOperation } from '@/lib/changes/revert-change-operation.js';
@@ -42,6 +42,7 @@ afterEach(() => useViewerStore.setState(initial));
 async function session() {
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer as ArrayBuffer);
   const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
   view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }), mutationViews: new Map([['m', view]]),

@@ -195,13 +195,23 @@ describe('replacing a session property set edge cases (#14667)', () => {
     expect(view.getPropertyMutation(WALL, 'Shared', 'A')).toBeUndefined();
   });
 
-  it('preserves rename-hiding flags when replacing a session set over a vacated renamed set', () => {
-    const view = fileView();
-    // Renaming whole set File -> Moved masks File and leaves renameRemoval: 'vacated' on File.A.
-    view.renameProperty([WALL], { psetName: 'File' }, { psetName: 'Moved' });
+  it('preserves rename-hiding flags when replacing a session set over a detached renamed member', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [{
+      name: 'File',
+      globalId: 'p',
+      properties: [
+        Object.assign({ name: 'A', type: Label, value: 'file' }, { expressId: 42 }),
+        { name: 'B', type: Label, value: 'b' },
+      ],
+    }]);
+    // Renaming File.A -> File.A2 writes { operation: 'DELETE', renameRemoval: 'member', removedId: 42 } on File.A;
+    // detaching File by GlobalId hides the file set without clearing that row.
+    view.renameProperty([WALL], { psetName: 'File', propName: 'A' }, { psetName: 'File', propName: 'A2' });
+    view.deletePropertySet(WALL, 'File', { globalId: 'p' });
     view.createPropertySet(WALL, 'File', [{ name: 'A', value: 'old', type: Label }]);
     view.createPropertySet(WALL, 'File', [{ name: 'C', value: 'new', type: Label }]);
     const hidden = view.getPropertyMutation(WALL, 'File', 'A');
-    expect(hidden).toMatchObject({ operation: 'DELETE', renameRemoval: 'vacated' });
+    expect(hidden).toEqual({ operation: 'DELETE', renameRemoval: 'member', removedId: 42 });
   });
 });

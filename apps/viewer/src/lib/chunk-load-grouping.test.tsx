@@ -15,7 +15,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, Suspense, type ComponentType } from 'react';
+import { act, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
@@ -388,5 +388,60 @@ describe('caught chunk load failures report once and use outdated-file recovery 
     assert.equal(captured.length, 1, 'reported once');
     assert.equal(captured[0].props?.context, 'lazy_chunk_boundary');
     assert.equal(captured[0].props?.lazy_chunk, 'Site panel');
+  });
+
+  it('lazyToolComponent cold load keeps tool mounted and preserves local state across parent re-renders', async () => {
+    let mounts = 0;
+    let resolveLoad: ((component: ComponentType) => void) | undefined;
+    function StatefulTool() {
+      const [count, setCount] = useState(0);
+      useEffect(() => { mounts += 1; }, []);
+      return (
+        <button type="button" data-testid="tool-counter" onClick={() => setCount((c) => c + 1)}>
+          {count}
+        </button>
+      );
+    }
+
+    const tool = lazyToolComponent(
+      () => new Promise<ComponentType>((resolve) => { resolveLoad = resolve; }),
+      'SectionToolbar',
+    );
+
+    let bumpParent: (() => void) | undefined;
+    function Host() {
+      const [tick, setTick] = useState(0);
+      bumpParent = () => setTick((t) => t + 1);
+      return (
+        <div data-testid="host-tick" data-tick={String(tick)}>
+          <Suspense fallback={<div data-testid="loading-fallback">loading</div>}>
+            <tool.Component />
+          </Suspense>
+        </div>
+      );
+    }
+
+    const ui = render(<Host />);
+    await settle();
+    assert.equal(ui.querySelector('[data-testid="loading-fallback"]')?.textContent, 'loading');
+
+    // Complete cold load and edit local state inside the mounted tool.
+    act(() => { resolveLoad?.(StatefulTool); });
+    await settle();
+    const button = ui.querySelector('[data-testid="tool-counter"]') as HTMLButtonElement | null;
+    assert.ok(button, 'tool mounted after cold load');
+    assert.equal(mounts, 1, 'mounted once');
+    assert.equal(button.textContent, '0');
+
+    act(() => { button.click(); });
+    await settle();
+    assert.equal(ui.querySelector('[data-testid="tool-counter"]')?.textContent, '1', 'local state updated');
+
+    // Trigger an unrelated parent re-render with the same parent and key.
+    act(() => { bumpParent?.(); });
+    await settle();
+    assert.equal(ui.querySelector('[data-testid="host-tick"]')?.getAttribute('data-tick'), '1');
+    assert.equal(mounts, 1, 'parent re-render must not remount the tool');
+    assert.equal(ui.querySelector('[data-testid="tool-counter"]')?.textContent, '1', 'local state must survive parent re-render');
   });
 });

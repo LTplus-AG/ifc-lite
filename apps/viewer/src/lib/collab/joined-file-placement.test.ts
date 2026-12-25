@@ -130,7 +130,7 @@ it('the export has what the room holds at that moment, not what it held when the
     move([0, 2, 0], Math.PI / 2)(doc);
     collab.setAttribute(doc, WALL_PATH, 'bsi::ifc::prop::Name', 'Core wall');
     collab.setPropertyValue(doc, WALL_PATH, 'Pset_WallCommon', 'FireRating', { type: 'IfcLabel', value: 'REI 90' });
-    collab.setQuantityValue(doc, WALL_PATH, 'Qto_WallBaseQuantities', 'Length', 4);
+    collab.setQuantityValue(doc, WALL_PATH, 'Qto_WallBaseQuantities', 'Length', 4, { type: 'IfcQuantityLength' });
   } });
   near(file.point, [3, 3, 0]); near(file.direction, [0, 1, 0]);
   assert.match(file.text, /IFCWALL\('3cUkl32yn9qRSPvBJVyWYp',[^,]*,'Core wall'/);

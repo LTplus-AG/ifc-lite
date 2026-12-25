@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/scripts/check-viewer-vercel-layout.mjs b/scripts/check-viewer-vercel-layout.mjs
+--- a/scripts/check-viewer-vercel-layout.mjs
++++ b/scripts/check-viewer-vercel-layout.mjs
+@@ -72,6 +72,7 @@
+   try {
+     const copy = join(work, 'apps', 'viewer', 'dist');
+     cpSync(dist, copy, { recursive: true });
++    toVercelLayout(copy);
+     const failed = [];
+     for (const check of checks) {
+       const script = resolve(viewer, check);

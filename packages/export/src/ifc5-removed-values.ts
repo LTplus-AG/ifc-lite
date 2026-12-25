@@ -11,7 +11,9 @@ import { StringTable } from '@ifc-lite/data';
 import { composeIfcx, extractProperties, isTypedPropertyValue, parseIfcxJson, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
+import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
 
@@ -24,11 +26,22 @@ const BASE_QUANTITIES = /^(Qto_.*)?BaseQuantities$/;
 class Members {
   private readonly values = new Map<string, string>();
   private readonly byName = new Map<string, Set<string>>();
+  /** The properties with their type and unit: 3 ft is not 3 m. */
+  private readonly properties = new Map<string, { name: string; text: string }>();
   add(set: string, name: string, value: unknown): void {
     const text = JSON.stringify(value) ?? 'null';
     this.values.set(JSON.stringify([set, name]), text);
     const known = this.byName.get(name);
     if (known) known.add(text); else this.byName.set(name, new Set([text]));
+  }
+  addProperty(set: string, { name, value, dataType, unit }: { name: string; value: unknown; dataType?: string; unit?: string }): void {
+    this.add(set, name, value);
+    this.properties.set(JSON.stringify([set, name]), { name, text: JSON.stringify([value, dataType?.toUpperCase(), unit]) });
+  }
+  /** The properties that `other` has too, with another value, type or unit. */
+  editedIn(other: Members): { members: Set<string>; names: Set<string> } {
+    const edited = [...this.properties].filter(([member, { text }]) => { const now = other.properties.get(member); return now !== undefined && now.text !== text; });
+    return { members: new Set(edited.map(([member]) => member)), names: new Set(edited.map(([, { name }]) => name)) };
   }
   has(set: string, name: string): boolean { return this.values.has(JSON.stringify([set, name])); }
   hasValue(name: string, value: unknown): boolean { return this.byName.get(name)?.has(JSON.stringify(isTypedPropertyValue(value) ? value.value : value) ?? 'null') ?? false; }
@@ -59,9 +72,12 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
 export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
 
 /** For a changes-only export of `view`; without one there is nothing to remove. */
-export function removedValues(store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true): RemovedValues {
+export function removedValues(
+  store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true, parentOf: ReadonlyMap<number, number> = new Map(),
+): RemovedValues {
   if (!view) return () => {};
   const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
+  const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
 
   const cleared = (id: number, now: { name: string; description: string }): string[] => [
@@ -78,16 +94,16 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
           ? extractPropertiesOnDemand(store, base, own).map((set) => ({ ...set, globalId: set.globalId ?? '' })) : store.properties?.getForEntity(base) ?? []);
 
   /** The source is a file this exporter writes from the unedited model, with all properties or only the official ones. */
-  const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter): Attributes => {
+  const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter, units: Ifc5PropertyUnits): Attributes => {
     const attributes: Attributes = {};
-    writePsetProperties(attributes, id, propertySets(id, own), false, { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] });
+    writePsetProperties(attributes, id, propertySets(id, own), false, units, { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [], propertiesLeftOut: [] });
     quantities.write(attributes, id);
     return attributes;
   };
 
   const members = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityReader): Members => {
     const result = new Members();
-    for (const { name: set, properties } of propertySets(id, own)) for (const { name, value } of properties) result.add(set, name, value);
+    for (const { name: set, properties } of propertySets(id, own)) for (const property of properties) result.addProperty(set, property);
     for (const { setName, quantity, missing } of quantities.read(id)) if (!missing) result.add(setName, quantity.name, quantity.value);
     return result;
   };
@@ -110,18 +126,25 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
     if (node?.attributes.has(LEGACY_NAME) && now.name !== store.entities.getName(id)) gone.push(LEGACY_NAME);
     if (includeProperties) {
       if (!node) {
-        const current = written(id, view, after);
-        gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
+        const current = written(id, view, after, unitsAfter);
+        const source = written(id, null, before, unitsBefore);
+        // A file with official names only does not hold the new value of a typed key.
+        const outdated = (key: string): boolean => onlyKnown && IFC5_KNOWN_PROP_NAMES.has(parseV5aKey(key)?.name ?? '') && JSON.stringify(current[key]) !== JSON.stringify(source[key]);
+        gone.push(...Object.keys(source).filter((key) => !Object.hasOwn(current, key) || outdated(key)));
       } else {
         const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
         const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
-        if (!current.hasAll(source)) for (const [key, value] of node.attributes) {
+        const edited = source.editedIn(current);
+        if (edited.members.size > 0 || !current.hasAll(source)) for (const [key, value] of node.attributes) {
           if (key === NAME || key === LEGACY_NAME || key === DESCRIPTION) continue;
           const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
+          // Where the file does not hold the new value under this key, the old one must not stay. Names it never holds are not its concern.
+          const outdated = !Object.hasOwn(attributes, key) && (stated.some(([set, name]) => edited.members.has(JSON.stringify([set, name])) && (!onlyKnown || IFC5_KNOWN_PROP_NAMES.has(name)))
+            || (repeats !== undefined && edited.names.has(repeats)));
           const lost = stated.filter(([set, name]) => !current.has(set, name));
           // The new value of an edited member is in the file under this exporter's own key.
           const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
-          if (replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
+          if (outdated || replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
         }
       }
     }

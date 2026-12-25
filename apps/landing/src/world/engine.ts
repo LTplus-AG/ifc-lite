@@ -169,7 +169,7 @@ export class Engine implements World {
     const goal = this.flight?.goal ?? null;
     streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
-    plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
+    plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle, goal);
     // Time runs on through the short wait before settling, so the water has to run on with it, or it would jump.
     const draw = moved || this.wanted || (!this.still && this.waiting(now, plates));
     this.wanted = false;

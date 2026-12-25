@@ -17,11 +17,16 @@ type Size = 'small' | 'full';
 /** Milliseconds until a still that could not be had is asked for again. */
 const RETRY = 15_000;
 
+/** The browser asks to save data. Then the small stills have to do, and at rest the live picture stays. */
+const savesData = (): boolean => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+
 const shapeOf = ({ image }: Texture): number => (image as ImageBitmap).width / (image as ImageBitmap).height;
 
 export class Plates {
   private readonly textures = new Map<string, Texture | null>();
   private readonly camera = new PerspectiveCamera();
+  /** Large stills on their way, and for which stop. Whoever leaves that stop has no use for its still any more. */
+  private readonly coming = new Map<string, { index: number; abort: AbortController }>();
   /** Stills that did not come. They are asked for again after a while. */
   private readonly failed = new Set<string>();
   private loading = 0;
@@ -65,20 +70,26 @@ export class Plates {
   want(index: number, size: Size): void {
     const path = this.path(index);
     const key = `${size} ${path}`;
-    if (this.textures.has(key) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' && this.loading > 1)) return;
+    if (this.textures.has(key) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
+    const abort = new AbortController();
+    if (size === 'full') this.coming.set(key, { index, abort });
     this.textures.set(key, null);
     this.loading += 1;
-    this.load(assetUrl(path, size === 'small' ? 'low' : this.quality))
+    this.load(assetUrl(path, size === 'small' ? 'low' : this.quality), abort.signal)
       .then((texture) => {
-        if (this.closed) texture.dispose();
+        if (this.closed || abort.signal.aborted) texture.dispose();
         else this.textures.set(key, texture);
         this.invalidate();
       }, (error: unknown) => {
+        if (abort.signal.aborted) return;
         console.warn(`[world] no ${size} plate for ${STOPS[index].id}`, error);
         this.failed.add(key);
         setTimeout(() => { if (this.failed.delete(key)) this.textures.delete(key); }, RETRY);
       })
-      .finally(() => { this.loading -= 1; });
+      .finally(() => {
+        this.loading -= 1;
+        if (this.coming.get(key)?.abort === abort) this.coming.delete(key);
+      });
   }
 
   /** The network is back: stills that did not come may be asked for at once. */
@@ -87,15 +98,36 @@ export class Plates {
     this.failed.clear();
   }
 
-  /** Asks for what the place needs: stand-ins for missing levels, the large still at rest, then the small ones. */
-  plan(p: number, streamer: Streamer, settle: number): void {
+  /** Lets go of the large stills that are on their way to anywhere but these stops. */
+  private leave(...stops: number[]): void {
+    for (const [key, { index, abort }] of this.coming) {
+      if (stops.includes(index)) continue;
+      abort.abort();
+      this.coming.delete(key);
+      this.textures.delete(key);
+    }
+  }
+
+  /**
+   * Asks for what the place needs: stand-ins for missing levels, the large still at rest, then the small ones. `goal` is
+   * where a flight ends.
+   */
+  plan(p: number, streamer: Streamer, settle: number, goal: number | null = null): void {
     const near = Math.round(p);
+    const place = goal === null ? near : Math.round(goal);
+    this.leave(wrap(near), wrap(place));
     for (const k of [near - 1, near, near + 1]) {
       if (!streamer.isReal(k)) continue;
       if (streamer.layer(k)?.level.still === false) this.outdated.add(wrap(k));
       else this.outdated.delete(wrap(k));
     }
     for (const k of [near, near + 1, near - 1]) if (!streamer.layer(k)) this.want(wrap(k), 'small');
+    // The files of the level come first. Once they are here only the graphics card is waited for, which may take long, and
+    // the large still makes good use of that time. On a slow machine it is the small one again.
+    if ((goal !== null || settle > 0) && !streamer.isReal(place) && streamer.hasFiles(place) && this.quality !== 'low') {
+      this.want(wrap(place), 'full');
+      if (settle > 0.5) this.keepFull(wrap(place));
+    }
     // The real level comes first, unless there is none to wait for.
     if (!streamer.isReal(near) && !streamer.isLost(near)) return;
     if (settle > 0.2) this.want(wrap(near), 'full');
@@ -114,8 +146,8 @@ export class Plates {
     }
   }
 
-  private async load(url: string): Promise<Texture> {
-    const image = await createImageBitmap(await fetchFile(url), { colorSpaceConversion: 'none' });
+  private async load(url: string, signal: AbortSignal): Promise<Texture> {
+    const image = await createImageBitmap(await fetchFile(url, { signal }), { colorSpaceConversion: 'none' });
     const texture = new Texture(image);
     texture.flipY = false;
     // Mixed in after tone mapping, so the values stay as the file has them.
@@ -154,6 +186,7 @@ export class Plates {
 
   dispose(): void {
     this.closed = true;
+    this.leave();
     for (const texture of this.textures.values()) texture?.dispose();
     this.textures.clear();
   }

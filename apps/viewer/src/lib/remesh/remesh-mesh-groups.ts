@@ -10,7 +10,13 @@ import type { FederatedModel } from '@/store/types';
 export function colourMergedAmong(model: FederatedModel, globalIds: ReadonlySet<number>): Set<number> {
   const merged = new Set<number>();
   for (const mesh of model.geometryResult?.meshes ?? []) {
-    if (globalIds.has(mesh.expressId) && hostsOtherEntities(mesh)) merged.add(mesh.expressId);
+    if (!hostsOtherEntities(mesh)) continue;
+    if (globalIds.has(mesh.expressId)) merged.add(mesh.expressId);
+    const ids = mesh.entityIds;
+    if (!ids) continue;
+    for (let i = 0; i < ids.length; i++) {
+      if (globalIds.has(ids[i])) merged.add(ids[i]);
+    }
   }
   return merged;
 }

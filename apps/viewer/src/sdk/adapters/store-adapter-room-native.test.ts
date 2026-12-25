@@ -86,7 +86,8 @@ it('Room query refreshes its storey while an unrelated upper wall is colour-merg
   const spanningMeshes = geometry.meshes.filter(mesh => mesh.expressId === spanningWall.expressId);
   assert.ok(spanningMeshes.length, 'the spanning wall has actual native geometry');
   const spanBounds = new CoordinateHandler().calculateBounds(spanningMeshes);
-  const changed = geometry.meshes.filter(mesh => mesh.expressId !== spanningWall.expressId).map(mesh => mesh.expressId === upperWall.expressId ? { ...mesh, entityIds: Uint32Array.from(mesh.positions.filter((_value, index) => index % 3 === 0), () => 1222) } : mesh);
+  // Colour-merge upperWall with an unrelated entity (not storey 42's #1222, which would legitimately refuse a storey-42 remesh).
+  const changed = geometry.meshes.filter(mesh => mesh.expressId !== spanningWall.expressId).map(mesh => mesh.expressId === upperWall.expressId ? { ...mesh, entityIds: Uint32Array.from(mesh.positions.filter((_value, index) => index % 3 === 0), (_value, index) => (index === 0 ? 999_999 : upperWall.expressId)) } : mesh);
   useViewerStore.setState({ models: new Map([[MODEL, { ...model, geometryResult: { ...geometry, meshes: changed, instancedGeometryAabbs: new Map([[spanningWall.expressId, { min: [spanBounds.min.x, spanBounds.min.y, spanBounds.min.z], max: [spanBounds.max.x, spanBounds.max.y, spanBounds.max.z] }]]) } }]]) });
   const before = structuredClone(view.getEffectiveChanges()), history = depth();
   assert.deepEqual(await requestRemesh(useViewerStore.getState, MODEL, [upperWall.expressId], 'shape'), { status: 'refused', reason: 'colourMerged' }, 'the unrelated wall genuinely refuses shape remeshing');

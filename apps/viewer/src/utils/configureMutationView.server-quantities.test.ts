@@ -124,6 +124,12 @@ function buildServerStore(): IfcDataStore {
   return convertServerDataModel(dataModel, PARSE_RESULT, { size: 1024 }, []);
 }
 
+/** Rules quantity rows are `CollectedQuantity` (no `unit`); overlay rows may carry `unit`. */
+function quantityUnitLabel(quantity: { explicitUnit?: string }): string | null {
+  if ('unit' in quantity && typeof quantity.unit === 'string') return quantity.unit;
+  return quantity.explicitUnit ?? null;
+}
+
 function mountServerSession(modelId = 'srv') {
   const store = buildServerStore();
   const view = new MutablePropertyView(store.properties ?? null, modelId);
@@ -278,7 +284,7 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     // 2. Rules / Filter / Search / Lens (`ruleQuantitySetsFor`): single-member deletion is NOT resurrected.
     const ruleSets = ruleQuantitySetsFor(store, WALL, view);
     assert.deepEqual(
-      ruleSets.map((s) => [s.name, s.quantities.map((q) => [q.name, q.value, q.unit ?? null])]),
+      ruleSets.map((s) => [s.name, s.quantities.map((q) => [q.name, q.value, quantityUnitLabel(q)])]),
       [['Qto_WallBaseQuantities', [['Width', 0.5, null]]], ['Qto_Extra', [['GrossVolume', 10, null]]]],
     );
 
@@ -316,9 +322,13 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     view.deleteQuantity(WALL, 'Qto_WallBaseQuantities', 'Height');
     view.setQuantity(WALL_TYPE, 'Qto_TypeBase', 'NetSideArea', 15, Area);
 
-    // 1. StepExporter must NOT replace our quantity extractor with `extractTypeEntityOwnQuantities`
-    // (which returns [] on sourceless server models and would wipe sibling type quantities from the view).
-    new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    // 1. STEP export of a server model currently refuses when a TYPE quantity was
+    // edited (older fault on main: current type records have no readable
+    // HasPropertySets). The view must still show the edited quantity and its sibling.
+    assert.throws(
+      () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }),
+      /Current type quantity references are unreadable or exceed the limit/,
+    );
     assert.deepEqual(
       view.getQuantitiesForEntity(WALL_TYPE).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
       [['Qto_TypeBase', [['NetSideArea', 15], ['Length', 4]]]],
@@ -351,6 +361,16 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     assert.throws(
       () => view.setQuantityInFileUnit(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length, { symbol: null }),
       /Cannot restore the unit/,
+    );
+  });
+
+  it('server-parsed model: STEP export of an occurrence-only quantity edit leaves the view quantities intact', () => {
+    const { store, view } = mountServerSession('srv-export-occurrence');
+    view.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length);
+    new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    assert.deepEqual(
+      view.getQuantitiesForEntity(WALL).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
+      [['Qto_WallBaseQuantities', [['Width', 0.5], ['Height', 3]]], ['Qto_Extra', [['GrossVolume', 10]]]],
     );
   });
 

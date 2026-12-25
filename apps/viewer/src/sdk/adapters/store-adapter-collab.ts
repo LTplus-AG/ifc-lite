@@ -5,7 +5,7 @@
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { attributeNamesForStore, entityOnlyReferenceSlotsForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import {
   encodeRoomAttributeValue,
   normalizeStepRealAttribute,
@@ -126,11 +126,11 @@ export function ensureSourceRoomEntities(
     const entity = overlay ?? dataStore.getEntity?.(expressId);
     if (!entity) continue;
     const names = attributeNamesForStore(dataStore, entity.type);
+    const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
     const values: unknown[] = [...entity.attributes];
     if (!overlay) {
-      const entityOnlySlots = entityOnlyReferenceSlotsForStore(dataStore, entity.type);
       for (let index = 0; index < values.length; index += 1) {
-        if (entityOnlySlots[index]) values[index] = withStepReferences(values[index], true, budget);
+        if (referenceSlots[index]) values[index] = withStepReferences(values[index], true, budget);
       }
     }
     for (const [index, value] of mutationView?.getPositionalMutationsForEntity(expressId) ?? []) {
@@ -149,7 +149,6 @@ export function ensureSourceRoomEntities(
       roomKey,
       ...(overlay ? {} : { sourceExpressId: expressId }),
     });
-    const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
     values.forEach((value, index) => {
       pending.push(...referencedExpressIds(value, referenceSlots[index] ?? false, new Set(), overlay ? undefined : budget));
     });

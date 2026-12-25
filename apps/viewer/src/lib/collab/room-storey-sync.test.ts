@@ -956,4 +956,78 @@ describe('#15103 shared room storey sync', () => {
       useViewerStore.getState().stopCollab();
     }
   });
+
+  it('materializes mixed SELECT entity references such as IfcTrimmedCurve Cartesian-point trims while preserving typed scalars', async () => {
+    const trimmedCurveStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('trimmed-curve.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPERSON($,$,'Author',$,$,$,$,$);",
+      "#2=IFCORGANIZATION($,'Org',$,$,$);",
+      '#3=IFCPERSONANDORGANIZATION(#1,#2,$);',
+      "#4=IFCAPPLICATION(#2,'1.0','Test','Test');",
+      '#5=IFCOWNERHISTORY(#3,#4,$,.NOCHANGE.,$,$,$,0);',
+      '#6=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#7=IFCAXIS2PLACEMENT3D(#6,$,$);',
+      "#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#7,$);",
+      '#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#10=IFCUNITASSIGNMENT((#9));',
+      "#11=IFCPROJECT('0ProjTrim0000000000001',#5,'Project',$,$,$,$,(#8),#10);",
+      '#12=IFCLOCALPLACEMENT($,#7);',
+      "#13=IFCSITE('0SiteTrim0000000000001',#5,'Site',$,$,#12,$,$,.ELEMENT.,$,$,$,$,$);",
+      '#14=IFCLOCALPLACEMENT(#12,#7);',
+      "#15=IFCBUILDING('0BldgTrim0000000000001',#5,'Building',$,$,#14,$,$,.ELEMENT.,$,$,$);",
+      "#16=IFCRELAGGREGATES('0RelPSTrim000000000001',#5,$,$,#11,(#13));",
+      "#17=IFCRELAGGREGATES('0RelSBTrim000000000001',#5,$,$,#13,(#15));",
+      '#20=IFCCARTESIANPOINT((1.,0.,0.));',
+      '#21=IFCCARTESIANPOINT((0.,1.,0.));',
+      '#22=IFCCIRCLE(#7,1.);',
+      '#23=IFCTRIMMEDCURVE(#22,(#20,IFCPARAMETERVALUE(0.)),(#21,IFCPARAMETERVALUE(1.5)),.T.,.CARTESIAN.);',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const parseTrimmed = () => new IfcParser().parseColumnar(
+      new TextEncoder().encode(trimmedCurveStep).buffer as ArrayBuffer,
+      { disableWorkerScan: true },
+    );
+    const authorStore = await parseTrimmed();
+    const peerStore = await parseTrimmed();
+    const { session, authorView } = await startAuthorRoom(authorStore);
+    const peerDoc = collab.createCollabDoc();
+    syncDocs(session.doc, peerDoc);
+    const { rejected, detach } = attachStepPeer(peerDoc, peerStore);
+
+    try {
+      const editor = new StoreEditor(authorStore, authorView);
+      const published = ensureSourceRoomEntities(useViewerStore, MODEL, editor, [23], authorStore);
+      assert.equal(published, true, 'IfcTrimmedCurve source graph publishes cleanly');
+
+      const curvePath = pathForEntity(authorStore, 23);
+      const p1Path = pathForEntity(authorStore, 20);
+      const p2Path = pathForEntity(authorStore, 21);
+      assert.ok(curvePath, 'IfcTrimmedCurve gets a room path');
+      assert.ok(p1Path, 'Trim1 IfcCartesianPoint #20 is materialized into the room');
+      assert.ok(p2Path, 'Trim2 IfcCartesianPoint #21 is materialized into the room');
+      assert.deepEqual(
+        collab.getAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim1'),
+        [{ 'ifc-lite::entityPath': p1Path }, ['IFCPARAMETERVALUE', 0]],
+        'Trim1 encodes point reference as room path while preserving IFCPARAMETERVALUE',
+      );
+      assert.deepEqual(
+        collab.getAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim2'),
+        [{ 'ifc-lite::entityPath': p2Path }, ['IFCPARAMETERVALUE', 1.5]],
+        'Trim2 encodes point reference as room path while preserving IFCPARAMETERVALUE',
+      );
+
+      syncDocs(session.doc, peerDoc);
+      assert.deepEqual(rejected, [], 'STEP peer accepts materialized IfcTrimmedCurve and trim points cleanly');
+    } finally {
+      detach();
+      useViewerStore.getState().stopCollab();
+    }
+  });
 });

@@ -42,26 +42,7 @@ function referenceType(registry: SchemaRegistry, type: string, seen = new Set<st
   return Boolean(members?.length) && members.some(member => referenceType(registry, member, new Set(seen)));
 }
 
-const AGGREGATE_ELEMENT = /^(?:SET|LIST|ARRAY|BAG)\b.*\bOF\s+(?:UNIQUE\s+)?(\w+)$/i;
-
-function entityOnlyType(registry: SchemaRegistry, type: string, seen = new Set<string>()): boolean {
-  if (registry.entities[type]) return true;
-  if (seen.has(type)) return false;
-  seen.add(type);
-  const members = registry.selects[type];
-  if (members?.length) return members.every(member => entityOnlyType(registry, member, new Set(seen)));
-  const underlying = registry.types[type]?.trim();
-  if (!underlying) return false;
-  const agg = AGGREGATE_ELEMENT.exec(underlying);
-  return entityOnlyType(registry, agg ? agg[1] : underlying, new Set(seen));
-}
-
-function referenceSlots(
-  registry: SchemaRegistry,
-  type: string,
-  names: readonly string[],
-  check: (registry: SchemaRegistry, declaredType: string) => boolean = referenceType,
-): boolean[] | null {
+function referenceSlots(registry: SchemaRegistry, type: string, names: readonly string[]): boolean[] | null {
   // Same alias resolution as `getAttributeNamesAcrossSchemas`, so a folded
   // leaf (IfcSolidStratum → IfcGeotechnicalStratum) keeps its reference slots.
   const candidates = new Set([type.toUpperCase(), resolveEntityNameAlias(type).toUpperCase()]);
@@ -70,7 +51,7 @@ function referenceSlots(
   const byName = new Map(entity.allAttributes?.map(attribute => [attribute.name, attribute.type]) ?? []);
   return names.map(name => {
     const declaredType = byName.get(name);
-    return declaredType ? check(registry, declaredType) : false;
+    return declaredType ? referenceType(registry, declaredType) : false;
   });
 }
 
@@ -89,17 +70,4 @@ export const referenceAttributeSlotsForStore = perClass((store, type): readonly 
     .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names))
     .filter((slots): slots is boolean[] => slots !== null);
   return names.map((_, index) => perRegistry.some(slots => slots[index]));
-});
-
-/** Slots whose EXPRESS type can only hold entity references (never scalar measures). */
-export const entityOnlyReferenceSlotsForStore = perClass((store, type): readonly boolean[] => {
-  const names = attributeNamesForStore(store, type);
-  const own = store.schemaVersion === 'IFC5'
-    ? null
-    : referenceSlots(getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry), type, names, entityOnlyType);
-  if (own) return own;
-  const perRegistry = REGISTRY_VERSIONS
-    .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names, entityOnlyType))
-    .filter((slots): slots is boolean[] => slots !== null);
-  return names.map((_, index) => perRegistry.length > 0 && perRegistry.every(slots => slots[index]));
 });

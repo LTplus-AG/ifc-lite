@@ -76,7 +76,7 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
   const state = useViewerStore.getState();
   if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return false; }
   const refusal = loadingPlacementRefusal(state.modelPlacement, state.models.keys());
-  if (refusal) { toast.info(refusal); return false; }
+  if (refusal) { chooseAlignedReference(); toast.info(refusal); return false; }
 
   const selection = findReferenceSpatialModel();
   if (!selection) {

@@ -444,7 +444,10 @@ it('#14889 the place of a loading model with an old record cannot be changed in 
   useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, undo: [command], redo: [command] } });
   for (const replay of [() => state().undoModelTranslation(), () => state().redoModelTranslation()]) assert.throws(replay, { message: STILL_LOADING });
   for (const direction of ['undo', 'redo'] as const) replayWorkspaceHistory(state(), direction);
-  await federation.realignFederation();
+  const reference = state().anchorModelIdOverride;
+  state().setAnchorModelIdOverride('block');
+  assert.equal(await federation.realignFederation(), false);
+  assert.equal(state().anchorModelIdOverride, reference, 'the menu names the reference the models still stand in');
   assert.deepEqual(getToasts().map(({ message, count }) => [message, count]), [[STILL_LOADING, 3]]);
   useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, undo: [], redo: [] } });
   state().setModelPositionLocked('far', true); // another model stays free, and saving it leaves the record

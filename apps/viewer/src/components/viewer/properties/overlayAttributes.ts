@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
-import { getAttributeNames, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { getAttributeNames, getAttributeNamesAcrossSchemas, SKIP_DISPLAY_ATTRS } from '@ifc-lite/parser';
 import { authoredText } from '@/utils/spatialHierarchy';
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
@@ -49,6 +49,7 @@ export function attributesFromOverlayEntity(
   const out: Array<{ name: string; value: string }> = [];
   const len = Math.min(names.length, entity.attributes.length);
   for (let i = 0; i < len; i++) {
+    if (SKIP_DISPLAY_ATTRS.has(names[i])) continue;
     const raw = entity.attributes[i];
     const value = authoredText(raw);
     let display: string;

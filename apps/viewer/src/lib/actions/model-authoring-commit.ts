@@ -38,7 +38,7 @@ import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workp
 import { commitElementAlignment, commitElementTransform, planSelectionTransform } from '@/lib/element-transform/commit';
 import { writeReviewedStoreyReassignment } from './model-authoring-storey-reassignment';
 import { writeNativeSplit } from './model-authoring-split';
-import { authoredElementName } from '@/utils/spatialHierarchy';
+import { authoredText } from '@/utils/spatialHierarchy';
 import { recordModellingEdit, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { takeLayerFollow, type LayerFollow } from '@/lib/authoring/material-layers';
 import { reportLayerFollow } from '@/lib/authoring/layer-follow-report';
@@ -223,7 +223,8 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
         if (!entity || typeof globalId !== 'string') throw new Error('A native copy has no GlobalId');
         const ref = copyRefs(op)[i];
         ids.set(ref, id); refs.set(ref, globalId);
-        return { ...base, globalId, field: entity.type, before: null, after: authoredElementName(entity) || null };
+        const name = authoredText(entity.attributes[2]);
+        return { ...base, globalId, field: entity.type, before: null, after: typeof name === 'string' ? name : null };
       });
     }
     case 'material.layers': {

@@ -65,6 +65,13 @@ export function extractRawStepTokens(
   return tokens.length === 1 && tokens[0] === '' ? [] : tokens;
 }
 
+function quoteStepString(value: string): string {
+  // Backslash must double before the quote does — same order as
+  // `escapeStepString` in @ifc-lite/export — or a value containing both
+  // (e.g. `C:\O'Brien`) mis-escapes.
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
+
 /**
  * Serialize an overlay attribute value to the canonical STEP token
  * form. Mirrors `serializeStepValue` in `@ifc-lite/export` for the
@@ -75,13 +82,6 @@ export function extractRawStepTokens(
  * null / array), but the row UI needs a STEP literal to look right
  * next to the unmodified base tokens.
  */
-function quoteStepString(value: string): string {
-  // Backslash must double before the quote does — same order as
-  // `escapeStepString` in @ifc-lite/export — or a value containing both
-  // (e.g. `C:\O'Brien`) mis-escapes.
-  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
-}
-
 export function serializeStepToken(value: IfcAttributeValue): string {
   if (value === null || value === undefined) return '$';
   if (typeof value === 'boolean') return value ? '.T.' : '.F.';

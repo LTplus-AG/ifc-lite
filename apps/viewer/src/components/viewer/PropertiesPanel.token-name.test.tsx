@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { stepString } from '@ifc-lite/data';
 import { addWallToStore, resolveSpatialAnchor } from '@ifc-lite/create';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { extractAllEntityAttributes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { cleanup, render } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -42,6 +42,9 @@ DATA;
 #43=IFCAXIS2PLACEMENT3D(#12,$,$);
 #41=IFCBUILDINGSTOREY('0Storey000000000000041',$,'Level 0',$,$,#40,$,$,.ELEMENT.,0.);
 #45=IFCRELAGGREGATES('0RelProject00000000045',$,$,$,#1,(#41));
+#46=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);
+#47=IFCPRODUCTDEFINITIONSHAPE($,$,());
+#48=IFCWALL('0LoadedWall00000000048',#46,'#12','$','*',#40,#47,'.A.',.STANDARD.);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -71,12 +74,12 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
     // Explicit { literal } payload so revert-oracle catches regressions even if create is reverted.
     const explicit = editor.addEntity('IfcWall', [
       '0WallExplicit000000001',
-      null,
+      '#46',
       stepString('#12'),
       stepString('$'),
       stepString('*'),
-      null,
-      null,
+      '#40',
+      '#47',
       stepString('.A.'),
       '.STANDARD.',
     ]);
@@ -87,6 +90,8 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
       Name: '#12', Description: '$', ObjectType: '*', Tag: '.A.',
     });
 
+    const loadedAttrNames = extractAllEntityAttributes(store, 48).map((a) => a.name);
+
     for (const expressId of [explicit.expressId, built.expressId]) {
       useViewerStore.setState({
         ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
@@ -96,6 +101,8 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
         activeModelId: 'm',
         selectedEntity: { modelId: 'm', expressId },
         selectedEntityId: expressId,
+        editEnabled: true,
+        collabRole: null,
       });
 
       const panel = render(
@@ -107,6 +114,16 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
       assert.equal(heading?.textContent?.trim(), '#12', 'header must show the authored Name, not IfcWall');
       assert.ok(panel.textContent?.includes('.A.'), 'Tag attribute must appear in Properties');
       assert.ok(!panel.textContent?.includes('[object Object]'), 'Properties must never show [object Object]');
+
+      // Attributes section lists the exact same display attribute names as a loaded wall
+      // and never exposes GlobalId / OwnerHistory / ObjectPlacement / Representation for editing.
+      const editableAttrNames = [...panel.querySelectorAll('.inspector-kv')]
+        .filter((row) => row.querySelector('[class*="group/attr"]'))
+        .map((row) => row.querySelector(':scope > span')?.textContent?.trim() ?? '');
+      assert.deepEqual(editableAttrNames, loadedAttrNames);
+      for (const forbidden of ['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation']) {
+        assert.equal(editableAttrNames.includes(forbidden), false, `${forbidden} must not be editable in Attributes`);
+      }
       cleanup();
 
       const raw = render(

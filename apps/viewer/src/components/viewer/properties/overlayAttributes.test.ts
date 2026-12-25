@@ -7,6 +7,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { stepString } from '@ifc-lite/data';
 import { MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
+import { extractAllEntityAttributes, IfcParser } from '@ifc-lite/parser';
 import { attributesFromOverlayEntity, mergeAttributeMutations } from './overlayAttributes';
 
 const SITE = [{ name: 'Name', value: 'Site' }, { name: 'RefElevation', value: 12 }];
@@ -24,13 +25,28 @@ it('returns the attributes unchanged without a view or edits', () => {
   assert.deepEqual(mergeAttributeMutations(SITE, new MutablePropertyView(null, 'm'), 6, 'IfcSite'), SITE);
 });
 
-it('unwraps { literal } text attributes on overlay entities while still omitting unset $ (#14568)', () => {
+it('unwraps { literal } text attributes on overlay entities and omits the same non-display slots as loaded elements (#14568)', async () => {
+  const ifc = [
+    'ISO-10303-21;',
+    "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('w.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;",
+    'DATA;',
+    "#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);",
+    '#5=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);',
+    '#50=IFCLOCALPLACEMENT($,$);',
+    '#60=IFCPRODUCTDEFINITIONSHAPE($,$,());',
+    "#10=IFCWALL('0Wall00000000000000010',#5,'#12','$','*',#50,#60,'.A.',.STANDARD.);",
+    'ENDSEC;END-ISO-10303-21;',
+  ].join('\n');
+  const bytes = new TextEncoder().encode(ifc);
+  const store = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const loadedNames = extractAllEntityAttributes(store, 10).map((a) => a.name);
+
   const wall: NewEntity = {
     expressId: 90,
     type: 'IfcWall',
     attributes: [
       '0Wall00000000000000090',
-      '$',
+      '#5',
       stepString('#12'),
       stepString('$'),
       stepString('*'),
@@ -41,9 +57,32 @@ it('unwraps { literal } text attributes on overlay entities while still omitting
     ],
   };
   const attrs = attributesFromOverlayEntity(wall);
+  assert.deepEqual(attrs.map((a) => a.name), ['Name', 'Description', 'ObjectType', 'Tag', 'PredefinedType']);
+  assert.deepEqual(attrs.map((a) => a.name), loadedNames);
   assert.deepEqual(attrs.find((a) => a.name === 'Name'), { name: 'Name', value: '#12' });
   assert.deepEqual(attrs.find((a) => a.name === 'Description'), { name: 'Description', value: '$' });
   assert.deepEqual(attrs.find((a) => a.name === 'ObjectType'), { name: 'ObjectType', value: '*' });
   assert.deepEqual(attrs.find((a) => a.name === 'Tag'), { name: 'Tag', value: '.A.' });
-  assert.equal(attrs.find((a) => a.name === 'OwnerHistory'), undefined);
+
+  const wallType: NewEntity = {
+    expressId: 91,
+    type: 'IfcWallType',
+    attributes: [
+      '0Type00000000000000091',
+      '#5',
+      stepString('#12'),
+      'Desc',
+      'TagLike',
+      ['#70'],
+      ['#80'],
+      stepString('.A.'),
+      'ElemType',
+      '.STANDARD.',
+    ],
+  };
+  const typeNames = attributesFromOverlayEntity(wallType).map((a) => a.name);
+  assert.equal(typeNames.includes('GlobalId'), false);
+  assert.equal(typeNames.includes('OwnerHistory'), false);
+  assert.equal(typeNames.includes('HasPropertySets'), false);
+  assert.equal(typeNames.includes('RepresentationMaps'), false);
 });

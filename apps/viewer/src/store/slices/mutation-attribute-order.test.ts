@@ -11,6 +11,8 @@ import { mergeAttributeMutations } from '@/components/viewer/properties/overlayA
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { applyRemoteAttribute } from '@/lib/collab/mutation-bridge';
 import { effectiveListStringAttribute } from '@/lib/lists/effective-provider-entities';
+import { changeOperations } from '@/lib/changes/change-operations';
+import { revertChangeOperation } from '@/lib/changes/revert-change-operation';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { configureMutationView } from '@/utils/configureMutationView';
@@ -93,4 +95,70 @@ it('the newest room attribute is shown and saved by STEP, merged STEP and IFCX (
   assert.match(ifcx.content, /My newer text/);
   assert.equal(applyRemoteAttribute(view, store, 50, 'Description', 'Peer newest'), null);
   checkReaders('Peer newest');
+});
+
+for (const positionalLast of [true, false]) {
+  const order = positionalLast ? 'named then positional' : 'positional then named';
+  it(`refuses an older ${order} revert of the same slot (#15337)`, async () => {
+    const store = await parse(), view = new MutablePropertyView(null, 'm');
+    configureMutationView(view, store);
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', view]]), undoStacks: new Map(), redoStacks: new Map(),
+      mutationBatchTags: new Map(), storeEditors: new Map(), editEnabled: true, collabRoomId: null,
+    });
+    const state = useViewerStore.getState();
+    const named = () => state.setAttribute('m', 50, 'Description', 'Named', 'As drawn');
+    const positional = () => state.setPositionalAttribute('m', 50, 3, 'Raw');
+    const older = positionalLast ? named() : positional();
+    assert.ok(older);
+    assert.ok(positionalLast ? positional() : named());
+    const latest = positionalLast ? "'Raw'" : "'Named'";
+    assert.equal(slot(saved(store, view), 50, 3), latest);
+    const current = useViewerStore.getState();
+    const operation = changeOperations(current.undoStacks, current.mutationBatchTags)
+      .find(row => row.mutations.some(mutation => mutation.id === older.id));
+    assert.ok(operation);
+    assert.deepEqual(revertChangeOperation(useViewerStore, operation), { ok: false, reason: 'newer-conflict' });
+    assert.equal(slot(saved(store, view), 50, 3), latest);
+    const replayed = new MutablePropertyView(null, 'm');
+    configureMutationView(replayed, store);
+    replayed.importMutations(view.exportMutations());
+    assert.equal(slot(saved(store, replayed), 50, 3), latest);
+  });
+
+  it(`restores the previous ${order} spelling without history (#15337)`, async () => {
+    const store = await parse(), view = new MutablePropertyView(null, 'm');
+    configureMutationView(view, store);
+    const named = (skipHistory = false) => view.setAttribute(50, 'Description', 'Named', undefined, skipHistory);
+    const positional = (skipHistory = false) => view.setPositionalAttribute(50, 3, null, skipHistory);
+    const [first, second] = positionalLast ? [named, positional] : [positional, named];
+    const latest = positionalLast ? '$' : "'Named'";
+    const previous = positionalLast ? "'Named'" : '$';
+    const check = (expected: string) => {
+      assert.equal(slot(saved(store, view), 50, 3), expected, 'live STEP');
+      const replayed = new MutablePropertyView(null, 'm');
+      configureMutationView(replayed, store);
+      replayed.importMutations(view.exportMutations());
+      assert.equal(slot(saved(store, replayed), 50, 3), expected, 'replayed STEP');
+    };
+    first();
+    second();
+    check(latest);
+    first(true);
+    check(previous);
+    second(true);
+    check(latest);
+  });
+}
+
+it('shows the positional value of an initially unset numeric attribute in Properties (#15337)', async () => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source.replace(',0.,1.5);', ',0.,$);')).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  configureMutationView(view, store);
+  view.setAttribute(60, 'Scale', '2.25');
+  assert.deepEqual(mergeAttributeMutations([], view, 60, 'IfcMapConversion', store.schemaVersion), [{ name: 'Scale', value: '2.25' }]);
+  view.setPositionalAttribute(60, 7, 3.5);
+  assert.deepEqual(mergeAttributeMutations([], view, 60, 'IfcMapConversion', store.schemaVersion), [{ name: 'Scale', value: 3.5 }]);
+  assert.equal(slot(saved(store, view), 60, 7), '3.5');
 });

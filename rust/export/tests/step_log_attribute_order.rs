@@ -1,8 +1,47 @@
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+//! Shared IFC4.3 stratum alias witnesses for the Rust and TypeScript STEP writers (#15337).
 
 use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Deserialize)]
+struct Fixture {
+    schema: String,
+    classes: Vec<String>,
+    source: Vec<String>,
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    description: String,
+    edits: Vec<Value>,
+}
+
+#[test]
+fn issue_15337_last_description_write_wins_for_stratum_aliases() {
+    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/stratum_attribute_order.json"))
+        .expect("shared fixture parses");
+    let options = StepOptions {
+        schema: Some(fixture.schema),
+        ..StepOptions::default()
+    };
+    for class in fixture.classes {
+        let source = fixture.source.join("\n").replace("=CLASS(", &format!("={class}("));
+        for case in &fixture.cases {
+            let log = MutationLog::from_json(&serde_json::json!({ "mutations": case.edits }).to_string())
+                .expect("edits parse");
+            let (content, _) = export_step_with_log(source.as_bytes(), &options, &log).expect("export succeeds");
+            let row = content.lines().find(|line| line.starts_with("#50=")).expect("stratum survives");
+            assert!(
+                row.contains(&format!(",'Stratum','{}',", case.description)),
+                "{class}: newest Description {} missing from {row}",
+                case.description
+            );
+        }
+    }
+}
 
 #[test]
 fn issue_15337_last_attribute_edit_wins_across_log_spellings() {

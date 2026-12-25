@@ -22,6 +22,17 @@ const surfaceOf = (reader: GeometryEntityReader, connection: number) => {
 /** How much of an outline is read. Its curves can share parts or name themselves, so a small file can describe an endless one. */
 const MAX_OUTLINE_PARTS = 1_000;
 
+/** Take the segments of an indexed curve and every index they write off what is `left`, before any of them is read. */
+function affordsSegments(segments: unknown, left: { parts: number }): boolean {
+  if (!Array.isArray(segments)) return true;
+  if ((left.parts -= segments.length) < 0) return false;
+  for (const segment of segments) {
+    const indices: unknown = Array.isArray(segment) ? segment[1] : (segment as { typed?: { value?: unknown } } | null)?.typed?.value;
+    if (Array.isArray(indices) && (left.parts -= indices.length) < 0) return false;
+  }
+  return true;
+}
+
 /**
  * The corners of a plane curve made of straight parts; null for any other, and for one of more than
  * {@link MAX_OUTLINE_PARTS} curves, segments and points. `left` is what the curves around it have not used up.
@@ -54,8 +65,9 @@ function corners(reader: GeometryEntityReader, ref: unknown, left = { parts: MAX
     points.push([x, y, 0]);
   }
   // Segments name the points of the curve. The list can hold more: other curves can use it too.
+  if (!affordsSegments(curve.attributes[1], left)) return null;
   const order = segmentOrder(curve.attributes[1], points.length);
-  if (typeof order === 'string' || (order && (left.parts -= order.length) < 0)) return null;
+  if (typeof order === 'string') return null;
   const named = order ? order.map(i => points[i]) : points;
   return named.length > 1 ? named : null;
 }

@@ -61,6 +61,8 @@ describe('#14972 the outline of a boundary', () => {
       ['an arc', [['IFCARCINDEX', [1, 2, 3]]]],
       ['a point that is not in the list', [['IFCLINEINDEX', [1, 4]]]],
       ['more points than are read', [['IFCLINEINDEX', Array.from({ length: 1_001 }, (_, i) => 1 + i % 3)]]],
+      ['one point named more often than is read', [['IFCLINEINDEX', [...Array<number>(1_001).fill(1), 3]]]],
+      ['more segments than are read', Array.from({ length: 1_001 }, () => ['IFCLINEINDEX', [1, 3]])],
     ])('is left unread with %s', (_, segments) => expect(indexed(segments)).toBeNull());
   });
 

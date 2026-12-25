@@ -16,7 +16,7 @@ const SELECT_SCHEMAS = [
  * Schema-masked `SELECT_SLOTS` and `SELECT_LEAVES` Rust literal rows across
  * IFC2X3 (bit 1), IFC4 (bit 2), and IFC4X3 (bit 4).
  */
-export function selectQualificationRows({ getSchemaRegistryForVersion, getSelectDefinedLeaves }) {
+export function selectQualificationRows({ getSchemaRegistryForVersion, getSelectDefinedLeaves, getSelectMembers }) {
   const selectSlotMasks = new Map();
   const selectsBySchema = new Map(SELECT_SCHEMAS.map(([s]) => [s, new Set()]));
 
@@ -45,6 +45,7 @@ export function selectQualificationRows({ getSchemaRegistryForVersion, getSelect
 
   const selectLeafMasks = new Map();
   const selectLeafOrder = [];
+  const selectEntityMasks = new Map();
   const allSelectsUsed = [...new Set([...selectsBySchema.values()].flatMap((set) => [...set]))].sort();
 
   for (const sel of allSelectsUsed) {
@@ -56,12 +57,18 @@ export function selectQualificationRows({ getSchemaRegistryForVersion, getSelect
         if (!selectLeafMasks.has(key)) selectLeafOrder.push([sel, member, base, key]);
         selectLeafMasks.set(key, (selectLeafMasks.get(key) ?? 0) | bit);
       }
+      if (getSelectMembers(sel, registry).some((m) => Object.hasOwn(registry.entities, m))) {
+        selectEntityMasks.set(sel, (selectEntityMasks.get(sel) ?? 0) | bit);
+      }
     }
   }
 
   const selectLeafRows = selectLeafOrder.map(
     ([sel, member, base, key]) => `    (${JSON.stringify(sel)}, ${JSON.stringify(member)}, ${JSON.stringify(base)}, ${selectLeafMasks.get(key)}),`,
   );
+  const selectEntityBearingRows = [...selectEntityMasks.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([sel, bits]) => `    (${JSON.stringify(sel)}, ${bits}),`);
 
-  return { selectSlotRows, selectLeafRows };
+  return { selectSlotRows, selectLeafRows, selectEntityBearingRows };
 }

@@ -119,7 +119,7 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   // resolves across the bundled schemas.
   const names = getAttributeNamesForSchema(entityType, dataVersion);
   const registry = getSchemaRegistryForVersion(dataVersion);
-  const { entities } = registry;
+  const { entities, selects } = registry;
   const declared = entities[IFC_ENTITY_NAMES[upperType] ?? entityType]?.allAttributes;
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
@@ -130,7 +130,9 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
     if (!xsd.includes('xs:integer') || (own && resolveExpressBase(own.type, registry) === 'REAL')) {
       // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it. A list
       // of such records stays refused, as one edit by name cannot give a list.
-      if (own && !own.isList && !own.isSet && !own.isArray && Object.hasOwn(entities, own.type)) continue;
+      // A scalar SELECT slot needs a member type name (`IFCLENGTHMEASURE(1.5)`), never a bare REAL (#14985).
+      if (own && !own.isList && !own.isSet && !own.isArray
+        && (Object.hasOwn(entities, own.type) || Object.hasOwn(selects, own.type))) continue;
       slots.add(i);
     }
   }

@@ -93,13 +93,14 @@ export function applyOverlayEntityOverrides(
   // has taken args.length to at least that, so each one lands.
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
   for (const [index, value] of named) {
+    let reason: string | undefined;
     const serialized = noteSlot(rounded, index, (note) =>
-      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
+      serializeNamedAttribute(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (r) => { reason = r; }));
     // Overlay-created entities take the same rejection: a non-numeric REAL is
     // invalid STEP whoever authored the record. The slot keeps the `$` this
     // path padded it with, rather than gaining a quoted string.
     if (serialized === null) {
-      onRejected?.(attrNames[index], notANumber(value, realSlots.has(index)));
+      onRejected?.(attrNames[index], reason ?? notANumber(value, realSlots.has(index)));
       continue;
     }
     args[index] = serialized;

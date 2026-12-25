@@ -188,16 +188,36 @@ fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> Strin
     quoted(value)
 }
 
-/// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
-/// that is not a number. An error is a number no whole one can be written for.
-/// `name` is the attribute that was set: `index` can be the place of another one
-/// in its schema, and that one is not rounded.
-pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, to: WriteAs, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
+/// `serializeNamedAttribute`. `None` is a refusal (with the reason recorded in
+/// `reason` when supplied): a REAL/whole slot handed text that is not a number,
+/// or a SELECT of measures handed an ambiguous or invalid value (#14985).
+/// An error is a number no whole one can be written for. `name` is the
+/// attribute that was set: `index` can be the place of another one in its
+/// schema, and that one is not rounded.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn named_attribute(
+    upper: &str,
+    name: &str,
+    index: usize,
+    value: &str,
+    current: &str,
+    to: WriteAs,
+    notes: &mut Notes,
+    reason: &mut Option<String>,
+) -> Result<Option<String>, super::values::Unwritable> {
     if is_enum_slot(upper, index) {
         return Ok(Some(enum_token(value)));
     }
     if is_string_slot(upper, index) {
         return Ok(Some(string_slot(value)));
+    }
+    match super::select_named::named_select(upper, index, value, to, notes)? {
+        super::select_named::NamedSelect::Written(tok) => return Ok(Some(tok)),
+        super::select_named::NamedSelect::Rejected(msg) => {
+            *reason = Some(msg);
+            return Ok(None);
+        }
+        super::select_named::NamedSelect::NotNumericSelect => {}
     }
     if is_real_slot(upper, index, to.schema) {
         let trimmed = value.trim();
@@ -205,7 +225,11 @@ pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str
             return Ok(Some("$".to_string()));
         }
         let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
-        return Ok(to_step_real(n).ok());
+        let written = to_step_real(n).ok();
+        if written.is_none() {
+            *reason = Some(not_a_number(value, true));
+        }
+        return Ok(written);
     }
     let whole = whole_slot(upper, index, to) == Some(Whole::Scalar);
     // Before IFC4X3 a count may have a fraction, but it is a number there too.
@@ -219,11 +243,13 @@ pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str
         }
         // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
         if !is_step_number(trimmed) {
+            *reason = Some(not_a_number(value, false));
             return Ok(None);
         }
         if !whole {
             // No double holds `1e400`: refused, as in a REAL slot.
             if ifc_lite_core::parse_step_real(trimmed.as_bytes()).is_none() {
+                *reason = Some(not_a_number(value, false));
                 return Ok(None);
             }
             // Only a number tells how to write another one: `$` would have it quoted.
@@ -291,12 +317,13 @@ pub(crate) fn apply_named(
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        match rounded.slot(index, |notes| if is_text(name) { Ok(Some(quoted(value))) } else { named_attribute(upper, name, index, value, &args[index], to, notes) }) {
+        let mut reason = None;
+        match rounded.slot(index, |notes| if is_text(name) { Ok(Some(quoted(value))) } else { named_attribute(upper, name, index, value, &args[index], to, notes, &mut reason) }) {
             Some(serialized) => {
                 args[index] = serialized;
                 changed = true;
             }
-            None => rejected.push((name.clone(), not_a_number(value, is_real_slot(upper, index, to.schema)))),
+            None => rejected.push((name.clone(), reason.unwrap_or_else(|| not_a_number(value, is_real_slot(upper, index, to.schema))))),
         }
     }
     if !changed {

@@ -9008,7 +9008,9 @@ their existing optimization level.
 
 A room was loaded from S3 one update per request, and updates were merged with one `Y.mergeUpdates` call whose time grows with the square of their number. Loads now share a small number of requests, and merges go in groups of 64.
 
-**Lesson:** keep the order snapshot, log listing, log entries. Listing first loses an update that arrives before the snapshot is read, because the close of the room then deletes it. A listed entry that is gone means another server compacted the room, and only a new read of the snapshot has it. Keep the first snapshot as well: the server that compacted may never have seen all of it.
+**Lesson:** keep the order snapshot, log listing, log entries. Listing first loses an update that arrives before the snapshot is read, because the close of the room then deletes it.
+
+**Rejected:** reading the snapshot again when a listed entry is gone, because another server compacted the room meanwhile. Taking only the new snapshot loses what that server never saw, and taking both mixes a deleted room with its successor. A load skips such an entry, as before; a correct answer needs a mark that says which log a snapshot holds.
 
 **Rejected:** retries for throttled requests. A second listing during a compaction sees updates that came after the merge and deletes them, and a failed load kept its requests open. The AWS SDK retries single requests already. Writing the audit log in batches is not worth its failure handling: it only helps with file sync on and hundreds of entries at once.
 

@@ -179,10 +179,7 @@ export class S3Persistence implements Persistence {
   }
 
   async load(roomId: string): Promise<Uint8Array | null> {
-    // Snapshot first, then the log frames after it, in key order. If a listed
-    // frame is gone, another server has compacted the room since: its snapshot
-    // holds that frame, so it is read too. The first snapshot is kept, because
-    // that server may never have seen all of it.
+    // Snapshot first, then the log frames after it, in key order.
     const load = {};
     const release = await this.loadSlots.take(load);
     let snap: Uint8Array | null;
@@ -194,10 +191,7 @@ export class S3Persistence implements Persistence {
       release();
     }
     const log = await fetchAll(keys, this.loadSlots, load, (key, signal) => this.getObjectBytes(key, signal));
-    const snapSince = log.includes(null)
-      ? await fetchAll([this.snapKey(roomId)], this.loadSlots, load, (key, signal) => this.getObjectBytes(key, signal))
-      : [];
-    const frames = [snap, ...snapSince, ...log].filter((bytes) => bytes !== null);
+    const frames = [snap, ...log].filter((bytes) => bytes !== null);
     if (frames.length === 0) return null;
 
     // Merge, not byte-concatenate: applyUpdate reads only the first frame of a

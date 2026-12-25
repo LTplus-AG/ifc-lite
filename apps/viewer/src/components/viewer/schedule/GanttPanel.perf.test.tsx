@@ -10,6 +10,7 @@ import type { IfcDataStore, ScheduleExtraction, ScheduleTaskInfo } from '@ifc-li
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
 import { GanttPanel } from './GanttPanel.js';
+import { formatDateTime } from './schedule-utils.js';
 
 const originalState = useViewerStore.getState();
 
@@ -167,7 +168,7 @@ test('a playback tick re-renders only bars whose playback phase changed and skip
   );
 });
 
-test('bar fills, opacities, and tooltips match exact phase boundaries (pending, active, done, milestone)', () => {
+test('bars show done, active and pending at the start of a task, and a click still selects and clears', () => {
   const data = buildSchedule(3);
   // task-0: [0, 1d] critical; task-1: [2d, 3d] normal; task-2: [4d, 5d] normal.
   // At t = 2d (exact start of task-1): task-0 is done, task-1 is active, task-2 is pending.
@@ -201,4 +202,40 @@ test('bar fills, opacities, and tooltips match exact phase boundaries (pending, 
   assert.deepEqual(Array.from(useViewerStore.getState().selectedTaskGlobalIds), ['task-0']);
   click(firstCell);
   assert.deepEqual(Array.from(useViewerStore.getState().selectedTaskGlobalIds), []);
+});
+
+test('a bar and a milestone change exactly at their first and last moment and keep their tooltips', () => {
+  // task-1 runs [2d, 3d]; task-24 is a milestone, start and finish both at 48d.
+  const data = buildSchedule(25);
+  seedStore(data, BASE);
+  const container = render(<GanttPanel />);
+  const body = container.querySelector('[data-testid="gantt-timeline-body"]');
+  assert.ok(body);
+  const tint = (color: string, share: number) => `color-mix(in srgb, var(${color}) ${share}%, var(--color-background))`;
+  const accent = '--color-overlay-accent';
+  const warn = '--color-status-warn';
+
+  const start = BASE + 2 * DAY, finish = BASE + 3 * DAY, milestone = BASE + 48 * DAY;
+  const bar = () => body.querySelectorAll('g > rect[rx="3"]')[1];
+  const diamond = () => body.querySelectorAll('g > polygon')[0];
+  const cases: Array<[string, () => Element, number, string]> = [
+    ['bar before its start', bar, start - 1, tint(accent, 45)],
+    ['bar at its start', bar, start, tint(accent, 82)],
+    ['bar before its finish', bar, finish - 1, tint(accent, 82)],
+    ['bar at its finish', bar, finish, tint(accent, 82)],
+    ['bar after its finish', bar, finish + 1, `var(${accent})`],
+    ['milestone before its moment', diamond, milestone - 1, 'var(--color-muted-foreground)'],
+    ['milestone at its moment', diamond, milestone, tint(warn, 82)],
+    ['milestone after its moment', diamond, milestone + 1, `var(${warn})`],
+  ];
+  for (const [name, element, time, fill] of cases) {
+    act(() => {
+      useViewerStore.getState().seekSchedule(time);
+    });
+    assert.equal(element().getAttribute('fill'), fill, name);
+  }
+
+  const tooltip = (element: Element) => element.parentElement?.querySelector('title')?.textContent;
+  assert.equal(tooltip(bar()), `Task 1\n${formatDateTime(start)} → ${formatDateTime(finish)}`);
+  assert.equal(tooltip(diamond()), `Task 24\n${formatDateTime(milestone)}`);
 });
